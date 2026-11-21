@@ -1,12 +1,13 @@
 //! `tickwave`: convert captures into tickwave's recording format, describe a recording, check one
-//! against its source, repair one cut off before its end, re-cut one into full-size blocks, and
-//! open one in the browser.
+//! against its source, repair one cut off before its end, re-cut one into full-size blocks, run
+//! protocol decoders over one, and open one in the browser.
 
+mod decode;
 mod open;
 
 use std::cell::RefCell;
 use std::fs;
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -48,7 +49,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 #[command(
     name = "tickwave",
     version,
-    about = "Convert, describe, verify, repair, re-cut and open tickwave recordings"
+    about = "Convert, describe, verify, repair, re-cut, decode and open tickwave recordings"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -155,6 +156,32 @@ enum Command {
     Annotations {
         #[command(subcommand)]
         command: AnnotationsCommand,
+    },
+    /// Run a recipe's protocol decoders over a recording, from its start, and count the items of
+    /// each kind they decode, or with --json write each item out.
+    Decode {
+        recording: PathBuf,
+        /// The recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels
+        /// or the analysis it reads.
+        #[arg(long)]
+        recipe: PathBuf,
+        /// Only these kinds of item, separated by commas, each `<kind>` of any analysis or
+        /// `<analysis>/<kind>`. Analyses that none of them needs are not run.
+        #[arg(long, value_delimiter = ',', value_name = "KINDS")]
+        kinds: Vec<String>,
+        /// Only items that end after this time on the recording's axis: a whole number of its
+        /// ticks, or a decimal with a unit, such as 1.5ms.
+        #[arg(long, value_name = "TIME")]
+        from: Option<String>,
+        /// Only items that start before this time. The decoders stop once each of those has
+        /// closed.
+        #[arg(long, value_name = "TIME")]
+        to: Option<String>,
+        /// Write one JSON object a line for each item, in the order the items close: its
+        /// citation, kind, span in axis ticks, label, fields, links, who drives each part, and
+        /// its kind's measure as an inset shows it.
+        #[arg(long)]
+        json: bool,
     },
     /// Finish a recording cut off before its footer, by a crash, a power cut or a full disk: a
     /// copy with every whole record and a footer for them. Each annotation generator's file goes
@@ -599,6 +626,34 @@ fn execute(command: Command, max: usize) -> Result<()> {
                     json,
                 },
         } => check_annotations(&recording, &sidecar, json),
+        Command::Decode {
+            recording,
+            recipe,
+            kinds,
+            from,
+            to,
+            json,
+        } => {
+            let text = fs::read_to_string(&recipe)
+                .with_context(|| format!("reading {}", recipe.display()))?;
+            let asked = decode::Asked {
+                kinds,
+                from,
+                to,
+                json,
+            };
+            let registry = escapement_tickwave_decoders::recipe::registry();
+            // Through the bars' writer only on a terminal, where they share the screen.
+            if std::io::stdout().is_terminal()
+                && let Some(w) = tracing_indicatif::writer::get_indicatif_stdout_writer()
+            {
+                let mut out = std::io::BufWriter::with_capacity(1 << 16, w);
+                decode::decode(&registry, &recording, &text, &asked, &mut out)
+            } else {
+                let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
+                decode::decode(&registry, &recording, &text, &asked, &mut out)
+            }
+        }
         Command::Repair {
             file,
             output,

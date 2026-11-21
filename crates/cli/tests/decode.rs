@@ -1,0 +1,311 @@
+//! `tickwave decode` as a script runs it, on a synthetic SWD recording: its JSON lines, the kinds
+//! and the span it is asked for.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use escapement_tickwave_format::header::{
+    Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader,
+};
+use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+use serde_json::Value;
+
+fn tickwave(args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_tickwave"))
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// SWD's bits, LSB first, one turnaround cycle, for a `(read, address, data)` transfer to the
+/// DP, OK and followed by two idle cycles.
+fn bits(&(read, addr, data): &(bool, u8, u32)) -> Vec<bool> {
+    let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);
+    let mut out = vec![true, false, read, a2, a3, read ^ a2 ^ a3, false, true, true];
+    out.extend([true, false, false]);
+    let data: Vec<bool> = (0..32).map(|k| data >> k & 1 != 0).collect();
+    let parity = data.iter().filter(|&&b| b).count() % 2 == 1;
+    if !read {
+        out.push(true);
+    }
+    out.extend(data);
+    out.push(parity);
+    if read {
+        out.push(true);
+    }
+    out.extend([false, false]);
+    out
+}
+
+/// Reads and writes of the DP: SWCLK at 50 MHz on a 1 GS/s axis, its rises 20 ticks apart, SWDIO
+/// set 10 ticks before each. The clock stops for 40 ns in the second's data, at its rise 30, and
+/// for `PAUSE` after each transfer, so the pass reads several windows.
+const TRANSFERS: [(bool, u8, u32); 6] = [
+    (true, 0x0, 0x2BA0_1477),
+    (true, 0x4, 0x1234_5678),
+    (false, 0x8, 0x0000_00F0),
+    (true, 0x0, 0x2BA0_1477),
+    (true, 0xC, 0x0000_0001),
+    (false, 0x4, 0x5000_0000),
+];
+const PAUSE: i64 = 150_000;
+/// The first transfer's first rise.
+const FIRST: i64 = 100;
+
+fn recording(dir: &Path) -> PathBuf {
+    let (mut clk, mut dio) = (vec![], vec![]);
+    let (mut rise, mut level) = (FIRST, false);
+    for (n, t) in TRANSFERS.iter().enumerate() {
+        for (k, b) in bits(t).into_iter().enumerate() {
+            if b != level {
+                dio.push(rise - 10);
+                level = b;
+            }
+            clk.extend([rise, rise + 10]);
+            rise += if (n, k) == (1, 30) { 60 } else { 20 };
+        }
+        rise += PAUSE;
+    }
+    let channel = |name: &str| DeclaredChannel {
+        name: name.into(),
+        source_name: name.to_lowercase(),
+        source: 0,
+        data: DeclaredKind::Digital { initial: false },
+        shaping: Shaping::default(),
+        overview_shift: None,
+        codec: None,
+        requires: Vec::new(),
+    };
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let d = Declaration {
+        timebase,
+        channels: vec![channel("SWCLK"), channel("SWDIO")],
+        derived: vec![],
+        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        title: None,
+        meta: BTreeMap::new(),
+        overview_shift: 6,
+        requires: Vec::new(),
+    };
+    let options = WriteOptions {
+        block_bytes: 256,
+        ..WriteOptions::default()
+    };
+    let mut w = Writer::new(d, options).unwrap();
+    let mut bytes = w.take_output();
+    let mut edges: Vec<(i64, usize)> = clk.iter().map(|&t| (t, 0)).collect();
+    edges.extend(dio.iter().map(|&t| (t, 1)));
+    edges.sort();
+    for (t, c) in edges {
+        w.edge(c, t).unwrap();
+    }
+    bytes.extend(w.take_output());
+    bytes.extend(
+        &w.finish(rise, &[rise, rise], Finish::default())
+            .unwrap()
+            .tail,
+    );
+    let path = dir.join("swd.tickwave");
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+const RECIPE: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+"#;
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    rec: PathBuf,
+    recipe: PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = recording(dir.path());
+    let recipe = dir.path().join("swd.toml");
+    std::fs::write(&recipe, RECIPE).unwrap();
+    Fixture {
+        _dir: dir,
+        rec,
+        recipe,
+    }
+}
+
+impl Fixture {
+    /// `tickwave decode` with `args`, each line of its output.
+    fn decode(&self, args: &[&str]) -> Vec<String> {
+        let mut all = vec![
+            "decode",
+            self.rec.to_str().unwrap(),
+            "--recipe",
+            self.recipe.to_str().unwrap(),
+        ];
+        all.extend(args);
+        let (ok, out, err) = tickwave(&all);
+        assert!(ok, "{err}");
+        out.lines().map(str::to_owned).collect()
+    }
+
+    fn json(&self, args: &[&str]) -> Vec<Value> {
+        let mut all = vec!["--json"];
+        all.extend(args);
+        let lines = self.decode(&all);
+        lines
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+}
+
+#[test]
+fn each_item_is_a_line_with_its_citation_label_fields_paint_and_measure() {
+    let f = fixture();
+    let lines = f.json(&["--kinds", "transfer"]);
+    assert_eq!(lines.len(), 6);
+    let t = &lines[0];
+    assert_eq!(t["citation"], format!("swd/transfer/{FIRST}"));
+    assert_eq!(
+        (&t["analysis"], &t["kind"]),
+        (&"swd".into(), &"transfer".into())
+    );
+    assert_eq!(t["label"], "read DP 0x0 OK 0x2BA01477");
+    assert_eq!(t["fields"]["data"]["value"], "0x2BA01477");
+    assert_eq!(t["fields"]["ack"]["value"], "OK");
+    assert!(
+        t["fields"]["trn"]["value"].is_null(),
+        "a turnaround holds no value"
+    );
+    assert!(t["incomplete"].is_null() && t["parent"].is_null());
+    assert!(t["start"].as_i64().unwrap() < FIRST);
+    let roles: Vec<&str> = (t["paint"].as_array().unwrap().iter())
+        .map(|p| p["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles[..3], ["probe", "neither", "target"]);
+    let request = &t["fields"]["request"];
+    assert_eq!(
+        (&t["paint"][0]["start"], &t["paint"][0]["end"]),
+        (&request["start"], &request["end"]),
+        "the request's paint is its span"
+    );
+
+    // Rises 0 to 45 of a read, 20 ticks apart: 45 periods over 900 ticks, uncertain by 1 tick,
+    // so 50 MHz × 1 / 900 is 56 kHz and the last digit is 10 kHz's.
+    let measure = |l: &Value| {
+        l["measure"]["text"]
+            .as_str()
+            .unwrap()
+            .replace('\u{a0}', " ")
+    };
+    assert_eq!(measure(t), "SWCLK 50.00 MHz mean of 45 periods");
+    assert_eq!(
+        (&t["measure"]["channel"], &t["measure"]["what"]),
+        (&"SWCLK".into(), &"rate".into())
+    );
+    // The stop is fenced out, leaving 44 periods in two runs over 880 ticks: 50 MHz × 2 / 880 is
+    // 114 kHz, and the last digit 100 kHz's.
+    assert_eq!(
+        measure(&lines[1]),
+        "SWCLK 50.0 MHz mean of 44 of 45 periods"
+    );
+    assert_eq!(lines[2]["label"], "write DP 0x8 OK 0x000000F0");
+
+    let reads = f.json(&["--kinds", "adi/dp-read"]);
+    assert_eq!(reads.len(), 4);
+    assert_eq!(
+        reads[0]["citation"].as_str().unwrap().split('/').nth(1),
+        Some("dp-read")
+    );
+    assert_eq!(reads[0]["links"][0]["role"], "transfer");
+    assert_eq!(
+        reads[0]["links"][0]["to"], t["citation"],
+        "a link to the analysis read cites its item"
+    );
+    assert!(reads[0]["measure"].is_null(), "ADIv5 declares none");
+}
+
+#[test]
+fn only_the_kinds_asked_for_and_the_analyses_they_read_are_run() {
+    let f = fixture();
+    let counts = f.decode(&[]);
+    assert!(counts.contains(&"swd/transfer: 6".to_owned()), "{counts:?}");
+    assert!(counts.contains(&"adi/dp-write: 2".to_owned()), "{counts:?}");
+    assert_eq!(f.decode(&["--kinds", "transfer"]), ["swd/transfer: 6"]);
+    assert_eq!(
+        f.decode(&["--kinds", "dp-read,swd/transfer"]),
+        ["swd/transfer: 6", "adi/dp-read: 4"]
+    );
+    let (ok, _, err) = tickwave(&[
+        "decode",
+        f.rec.to_str().unwrap(),
+        "--recipe",
+        f.recipe.to_str().unwrap(),
+        "--kinds",
+        "adi/transfer",
+    ]);
+    assert!(
+        !ok && err.contains("--kinds adi/transfer: no analysis"),
+        "{err}"
+    );
+}
+
+/// A span's items are the whole pass's that meet it, though the decoders stop once nothing more
+/// can.
+#[test]
+fn a_span_gives_the_items_of_the_whole_pass_that_meet_it() {
+    let f = fixture();
+    let all = f.decode(&["--json"]);
+    let span = |l: &String| {
+        let v: Value = serde_json::from_str(l).unwrap();
+        (v["start"].as_i64().unwrap(), v["end"].as_i64().unwrap())
+    };
+    let starts: Vec<i64> = all.iter().map(|l| span(l).0).collect();
+    let middle = starts[starts.len() / 2];
+    let second = FIRST + 46 * 20 + PAUSE;
+    for (from, to) in [
+        (0, 300),
+        (FIRST, FIRST + 1),
+        (middle, middle + 1),
+        (middle - 1, middle + 500),
+        (second - 10, second + 2 * PAUSE),
+        (2_900, 100_000),
+        (3 * PAUSE, i64::MAX),
+    ] {
+        let meets = |l: &&String| {
+            let (s, e) = span(l);
+            s < to && from < e.max(s + 1)
+        };
+        let want: Vec<&String> = all.iter().filter(meets).collect();
+        assert_eq!(want.is_empty(), from == 2_900, "only the pause holds none");
+        let got = f.decode(&[
+            "--json",
+            "--from",
+            &from.to_string(),
+            "--to",
+            &to.to_string(),
+        ]);
+        assert_eq!(got.iter().collect::<Vec<_>>(), want, "{from}..{to}");
+    }
+    assert_eq!(
+        f.decode(&["--json", "--from", "150us", "--to", "0.31 ms"]),
+        f.decode(&["--json", "--from", "150000", "--to", "310000"]),
+        "a time with a unit"
+    );
+}
