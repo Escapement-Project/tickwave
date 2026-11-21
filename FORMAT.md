@@ -901,9 +901,10 @@ record (see Preamble). So a recording is bundled, re-cut or repaired first, and 
 
 Each frame is one zstd frame with a content checksum and nothing else, as Blocks says of a block's.
 It states its decoded size, which is the decoded length the record gives it. A reader refuses a
-frame that breaks either, or that is longer than zstd's bound for its decoded length. A reader
-ignores a record of a version it doesn't know. Any change to this section makes a new version: a
-reader that ignores the record only decodes as it would without one.
+frame that breaks either, or that is longer than zstd's bound for its decoded length. A refused
+density frame leaves every analysis without a density overview, and the rest of the record stands. A
+reader ignores a record of a version it doesn't know. Any change to this section makes a new
+version: a reader that ignores the record only decodes as it would without one.
 
 The version, the head, the density overview and the checkpoints, decoded, are the record's result.
 Compression gives the frames' bytes and their lengths, and nothing else in the record. Two records
@@ -974,7 +975,8 @@ A reader holds every item to its analysis's schema as the host holds an operatio
 (DECODING.md, "What the host checks"). Its kind, each field and the value's type and bounds, each
 link's role and the kinds it may name, its parent's kind, and every role, reason, need and cause it
 names are ones the schema declares. No field is set twice. Its anchor lies at or after its start.
-Each span starts at or after the item's start, and a closed item ends at or after every span's end.
+Each span starts at or after the item's start. A closed item ends at or after every span's end, and
+an open item's latest end, as its state gives it, lies at or after every span's end too.
 A list of items goes in order of id: anchor, then kind, then discriminator, and holds no id twice.
 
 ### The head
@@ -986,8 +988,11 @@ In order:
 2. u32, the host version: the version of a checkpoint's host part and of where tickwave's writer
    takes checkpoints (see Writing the record). A reader takes no checkpoint of a host version it
    doesn't run.
-3. The analyses: a list of 1 to 64, in the recipe's order, each as its `[[decode]]` table gives it
-   (ANNOTATIONS.md, "Decoding"). Its label is left out, since it changes no result. Each is:
+3. The analyses: a list of 1 to 64, each as its `[[decode]]` table gives it (ANNOTATIONS.md,
+   "Decoding"), in the recipe's order with each analysis after every analysis it reads: of those
+   left, the first the recipe lists whose inputs are all in the list comes next. So an input names
+   an earlier analysis, and tables listed after what they read keep their order. Its label is left
+   out, since it changes no result. Each is:
    - string, its id; string, its decoder; u32, the decoder's major version; u32, its output
      version; u32, its state version (DECODING.md, "Versions and state as data"). Ids are unique.
    - Its inputs: a list, in the byte order of their names, each: string, the input's name; then a
@@ -999,7 +1004,8 @@ In order:
      whole numbers, then a list of i64; 4, a time, then i64, the time in the analysis's ticks.
    - Its summaries: a list of every item of its summary kinds that the pass closed, in order of
      id. Each item's start is a tick against the start of the item before it, the first's against
-     0.
+     0. A summary item that breaks a rule leaves its analysis without summaries, and the rest of
+     the record stands.
 4. The checkpoint frames: a list of `f` as the payload gives it, each: u32, the index of the wire
    analysis of the chain whose checkpoints it holds; then a list of its checkpoints, at least 1,
    each: `consumed`, a tick against the one before it in its chain, the first's against 0; u64, the
@@ -1020,7 +1026,8 @@ overview's finest buckets, a view derives the window it shows from a checkpoint 
 It counts each kind of the analysis that is not a summary kind twice. Its starts are the items of
 the kind with no parent, which a track draws on their own. Its conditions are the items of the kind
 that closed incomplete or hold a value not known, parts included. An item counts in the bucket that
-holds the axis tick its start maps to. A level of shift `s` has a bucket for every `2^s` of the
+holds the axis tick its start maps to: the first bucket for a start before tick 0, and the last for
+one at or past the length. A level of shift `s` has a bucket for every `2^s` of the
 axis's ticks from tick 0, `ceil(length / 2^s)` buckets in all. Bucket `j` of the level of shift
 `s + 1` holds buckets `2j` and `2j + 1` of the level of shift `s`. The overview stores each count at
 its analysis's finest level alone, and a reader adds pairs of buckets to make each coarser level.
@@ -1069,16 +1076,19 @@ A reader holds a checkpoint's items to the rules above and these: an open item's
 item of the same analysis, no more items are open than its schema allows, and no more recent ids
 are held than the host holds. Its decoder makes a decoder from the state's bytes, or refuses them.
 A checkpoint that breaks any rule, whose frame doesn't decode, or whose state its decoder refuses,
-leaves its chain without checkpoints. The reader takes none of them and decodes the chain as it
-would without a record, and says so. The summaries and the density overview still stand.
+leaves its chain without checkpoints from then on. A reader fetches a checkpoint when a window
+needs it, so it stops using the chain's checkpoints at the first that fails, decodes the chain as
+it would without a record from then on, and says so. A window it derived from an earlier one was
+exact. The summaries and the density overview still stand.
 
 ### Using a record
 
-A reader runs the analyses its sidecar's `[[decode]]` tables give, through its own decoders. It uses
-an analysis's summaries and density overview where the record holds that analysis, and each analysis
-it reads, near or far, as the reader runs them: with the same id, decoder, major version, inputs and
-settings once bound, and with its own decoder's output version. It uses a chain's checkpoints where
-the record holds every analysis of the chain as it runs them, in the same order, with its own
+A reader runs the analyses its sidecar's `[[decode]]` tables give, through its own decoders. It
+finds each in the record by its id, whatever order the tables come in. It uses an analysis's
+summaries and density overview where the record holds that analysis, and each analysis it reads,
+near or far, as the reader runs them: with the same id, decoder, major version, inputs and settings
+once bound, and with its own decoder's output version. It uses a chain's checkpoints where the
+record holds the chain's analyses, no more and no fewer, each as it runs them, with its own
 decoders' state versions as well, and where the head's host version is its own. A chain whose
 checkpoints it doesn't use, it decodes as it would without a record: a window at once, provisional,
 with the forward pass behind it (DECODING.md, "Checkpoints and windows"). It says which, and why.
@@ -1089,10 +1099,11 @@ holds the summaries as items of their analyses whatever window it derives, so a 
 summary item through a link reads it at once.
 
 `tickwave decode --check` takes a record as current for a recipe where a reader with tickwave's
-decoders would use all of it: the record holds every analysis of the recipe, in order, and no other,
-with tickwave's output and state versions, its host version and its version of the record. With
-`--full` it also decodes the recording again and compares the two results. A missing record, or one
-that is not current, fails the check.
+decoders would use all of it: the record holds the recipe's analyses, each by its id, no more and no
+fewer, whatever order the tables come in, with tickwave's output and state versions, its host
+version and its version of the record. So reordering a sidecar's tables leaves a record current.
+With `--full` it also decodes the recording again and compares the two results. A missing record, or
+one that is not current, fails the check.
 
 ### Writing the record
 
@@ -1117,17 +1128,20 @@ takes one between two of the host's steps, where the chain is quiet, once the ch
 least 2^20 units of work since the one before, or since its start. A unit is an observation its wire
 analysis took, or an operation the host admitted from one of its analyses. Replaying a stretch costs
 about the same for each unit, whatever the protocol, so the work from a checkpoint to any window is
-about the same everywhere. It takes none once the wire analysis has finished, and leaves out a
-checkpoint whose bytes would pass 4 MiB.
+about the same everywhere. A checkpoint's `consumed` is past the one before it: a quiet point due
+where the wire analysis has taken no input since waits for one where it has. It takes none once the
+wire analysis has finished. It leaves out a checkpoint whose bytes would pass 4 MiB, and takes the
+next a full 2^20 units later, as after one it keeps.
 
 It puts a chain's checkpoints in frames in order, a frame closing once its checkpoints' decoded
-bytes reach 32 KiB, and at the chain's last. It compresses each frame whole, in one call, on one
-thread and with no dictionary, at zstd level 19 with a window log of 17, which zstd lowers for a
-smaller frame. It writes the content size and the content checksum, and leaves every other
-parameter at the level's default. tickwave raises the host version when it changes a host's part of
-a checkpoint or where checkpoints go: the window size, the spacing and the frames' size included. It
-raises it too when it changes how it picks the density overview's finest shifts, so a record written
-by the old rule is stale for `tickwave decode --check`.
+bytes reach 32 KiB, and at the chain's last. It compresses each frame of the record, the head's, the
+density overview's and each checkpoint frame, whole, in one call, on one thread and with no
+dictionary, at zstd level 19 with a window log of 17, which zstd lowers for a smaller frame. It
+writes the content size and the content checksum, and leaves every other parameter at the level's
+default. tickwave raises the host version when it changes a host's part of a checkpoint or where
+checkpoints go: the window size, the spacing, when a checkpoint is due or left out, and the frames'
+size included. It raises it too when it changes how it picks the density overview's finest shifts,
+so a record written by the old rule is stale for `tickwave decode --check`.
 
 Nothing in the record depends on the time, the machine, threads, hash-map order or tickwave's
 release, beyond its decoders' versions and the host version. So the same recording, recipe and
