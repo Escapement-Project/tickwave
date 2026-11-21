@@ -70,7 +70,8 @@ const selfLink = anchor.permalink.linkInsideHeader({
   class: "anchor",
   renderAttrs: () => ({ "aria-label": "Link to this section" }),
 });
-const md = new MarkdownIt({ html: false, linkify: false, typographer: false, highlight: await codeHighlighter() }).use(anchor, {
+const highlight = await codeHighlighter();
+const md = new MarkdownIt({ html: false, linkify: false, typographer: false, highlight }).use(anchor, {
   slugify,
   permalink: (slug, opts, state, i) => {
     if (["h2", "h3", "h4"].includes(state.tokens[i].tag)) selfLink(slug, opts, state, i);
@@ -260,8 +261,25 @@ function page(path: string, opts: { title: string; description: string; kind: st
   writeFileSync(join(out, path), html);
 }
 
+/** The entities a hand-written page's code block may hold, and the characters they stand for. */
+const ENTITIES: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
+
+/** `html` with each `<pre><code class="language-…">` block highlighted as the docs' are. */
+function highlightBlocks(html: string, name: string): string {
+  return html.replace(/<pre><code class="language-(\w+)">([\s\S]*?)<\/code><\/pre>/g, (whole, lang: string, escaped: string) => {
+    const code = escaped.replace(/&[#\w]+;/g, (e) => {
+      const c = ENTITIES[e];
+      if (c === undefined) throw new Error(`site/pages/${name}: a code block holds ${e}; add it to site.ts's entities`);
+      return c;
+    });
+    const inner = highlight(code, lang);
+    return inner ? `<pre><code class="language-${lang}">${inner}</code></pre>` : whole;
+  });
+}
+
 // HTML pages say their description and kind in comments at the top. A page's title is its name in
-// the header's group, and tickwave's main page is tickwave's.
+// the header's group, and tickwave's main page is tickwave's. A code block marked with its language
+// is highlighted.
 for (const name of ["index.html", "open.html"]) {
   const text = readFileSync(join(site, "pages", name), "utf8");
   const meta = (key: string) => {
@@ -270,7 +288,7 @@ for (const name of ["index.html", "open.html"]) {
     return m[1];
   };
   const title = titled(name === GROUP[0].href ? null : GROUP.find((g) => g.href === name)!.name);
-  const content = text
+  const content = highlightBlocks(text, name)
     .replace(/^<!-- \w+: .*? -->\n/gm, "")
     .replace("<!-- mark -->", () => plateMark)
     .replace("<!-- motion -->", () => motion)

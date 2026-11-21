@@ -534,6 +534,13 @@ test("a command in the docs has a Copy button, and a command's output has none",
   await expect(page.locator(".doc .codeblock > pre:has(> code.language-text)")).toHaveCount(0);
 });
 
+test("the main page's code takes the project's colours as a doc's does", async ({ page }) => {
+  await page.goto(`${SITE}index.html`);
+  const string = (lang: string, text: string) => page.locator(`pre > code.language-${lang} span`, { hasText: text }).first();
+  await expect(string("html", '"identify-swd.tickwave"')).toHaveAttribute("style", "color:var(--code-string)");
+  await expect(string("toml", '"dpidr-read"')).toHaveAttribute("style", "color:var(--code-string)");
+});
+
 test("a doc's code takes the project's colours, follows the face, and its output stays plain", async ({ page }) => {
   await page.goto(`${SITE}docs/annotations.html`);
   const block = page.locator(".doc pre:has(> code.language-toml)").first();
