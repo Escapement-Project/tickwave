@@ -9,7 +9,8 @@ use std::sync::{Arc, atomic::AtomicBool};
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    AnalysisId, HostOptions, Item, Measure, Ref, Schema, Status, Tick, Value, citation,
+    AnalysisId, HostOptions, Id, Item, KindId, LabelPiece, LinkTo, Measure, Ref, Schema, Status,
+    Tick, Value, citation,
 };
 use escapement_tickwave_format::times::{Time, ticks};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -17,6 +18,7 @@ use escapement_tickwave_view::readouts::format_count;
 use escapement_tickwave_view::{Cache, Recording};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
+use std::collections::HashMap;
 use tracing::info_span;
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
@@ -52,10 +54,54 @@ struct Run {
     written: Vec<bool>,
     /// Items written out, by kind.
     counts: Vec<u64>,
+    /// The kinds a label reads a field of through a link, and their items once closed.
+    targets: Vec<KindId>,
+    closed: HashMap<Id, Item>,
+}
+
+/// The kinds `schema`'s labels read a field of through a link.
+fn label_targets(schema: &Schema) -> Vec<KindId> {
+    let mut out = vec![];
+    for k in &schema.kinds {
+        for l in &k.labels {
+            for p in &l.0 {
+                let LabelPiece::Linked { link, .. } = p else {
+                    continue;
+                };
+                let to = k.links.get(usize::from(link.0)).map(|l| &l.to[..]);
+                if let Some([LinkTo::Own(n)]) = to
+                    && let Some(t) = schema.kind_id(n)
+                    && !out.contains(&t)
+                {
+                    out.push(t);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What a pass does with the items handed over.
+enum Pass {
+    /// Keeps the closed items of the kinds labels read through links, and writes nothing.
+    Linked,
+    /// Writes or counts the items asked for, their labels reading the items of `closed`, by
+    /// analysis.
+    Write(HashMap<String, HashMap<Id, Item>>),
+}
+
+/// The span, the times asked for and the items asked for, which every pass takes alike.
+struct Asking<'a> {
+    from: Option<i64>,
+    to: Option<i64>,
+    json: bool,
+    wanted: &'a BTreeMap<String, Vec<String>>,
 }
 
 /// Runs `recipe_text`'s analyses over the recording at `path` through `registry`, writing the
-/// items `asked` names to `out`.
+/// items `asked` names to `out`. Where a label written out reads a field of an item it links to,
+/// a first pass keeps the items labels read, so the second writes every line whole in the order
+/// the items close.
 pub fn decode(
     registry: &Registry,
     path: &Path,
@@ -109,9 +155,69 @@ pub fn decode(
     for id in unneeded {
         recipe = recipe.without(&id);
     }
-    let window = recipe::window(&rec);
-    let mut bound = recipe.bind(registry, &rec, window, &[], HostOptions::default())?;
+    let asking = Asking {
+        from,
+        to,
+        json: asked.json,
+        wanted: &wanted,
+    };
+    let closed = if asked.json && reads_links(registry, &recipe, &wanted) {
+        let runs = pass(registry, &rec, &recipe, &asking, Pass::Linked, out)?;
+        runs.into_iter().map(|r| (r.name, r.closed)).collect()
+    } else {
+        HashMap::new()
+    };
+    let runs = pass(registry, &rec, &recipe, &asking, Pass::Write(closed), out)?;
+    if !asked.json {
+        for run in &runs {
+            for (k, kind) in run.schema.kinds.iter().enumerate() {
+                if run.written[k] {
+                    let n = format_count(run.counts[k] as i64);
+                    writeln!(out, "{}/{}: {n}", run.name, kind.name)?;
+                }
+            }
+        }
+    }
+    out.flush()?;
+    Ok(())
+}
+
+/// Whether a label of a kind `wanted` names reads a field of an item it links to.
+fn reads_links(
+    registry: &Registry,
+    recipe: &Recipe,
+    wanted: &BTreeMap<String, Vec<String>>,
+) -> bool {
+    (recipe.analyses.iter()).any(|a| {
+        let (Some(kinds), Some(e)) = (wanted.get(&a.id), registry.find(&a.decoder, a.version))
+        else {
+            return false;
+        };
+        let schema = &e.definition.schema;
+        (schema.kinds.iter().enumerate()).any(|(k, kind)| {
+            let id = KindId(u16::try_from(k).unwrap_or(u16::MAX));
+            (kinds.is_empty() || kinds.iter().any(|n| *n == kind.name)) && schema.reads_links(id)
+        })
+    })
+}
+
+/// One pass of `recipe`'s analyses over `rec`, from its start until every item asked for that
+/// starts before `--to` has closed, doing with each item handed over what `mode` says.
+fn pass(
+    registry: &Registry,
+    rec: &Arc<Recording>,
+    recipe: &Recipe,
+    asking: &Asking<'_>,
+    mode: Pass,
+    out: &mut dyn Write,
+) -> Result<Vec<Run>> {
+    let window = recipe::window(rec);
+    let mut bound = recipe.bind(registry, rec, window, &[], HostOptions::default())?;
     let host = &mut bound.host;
+    let (collect, mut closed) = match mode {
+        Pass::Linked => (true, HashMap::new()),
+        Pass::Write(closed) => (false, closed),
+    };
     let mut runs: Vec<Run> = vec![];
     for b in &bound.analyses {
         let name = host.name(b.id).to_owned();
@@ -121,24 +227,30 @@ pub fn decode(
             (host.name(up).to_owned(), host.definition(up).schema.clone())
         });
         let analysis = recipe.analyses.iter().find(|a| a.id == name);
+        // A stacked analysis's measure reads its chain's wire.
         let measures = (schema.kinds.iter())
             .map(|kind| {
                 let m = kind.measure.as_ref()?;
-                let c = analysis?.channel(&m.port)?;
+                let c = recipe.chain_channel(&analysis?.id, &m.port)?;
                 Some((m.what, rec.channel(c)?, c.to_owned()))
             })
             .collect();
-        let wants = wanted.get(&name);
+        let wants = asking.wanted.get(&name);
         let written: Vec<bool> = (schema.kinds.iter())
             .map(|k| wants.is_some_and(|w| w.is_empty() || w.iter().any(|n| *n == k.name)))
             .collect();
-        if written.contains(&true) {
+        let targets = label_targets(&schema);
+        // The first pass needs only the items labels read; the second, those it writes.
+        let handed = written.contains(&true) && (!collect || !targets.is_empty());
+        if handed {
             host.hand_over(b.id);
         }
         runs.push(Run {
             id: b.id,
-            name,
             counts: vec![0; schema.kinds.len()],
+            targets,
+            closed: closed.remove(&name).unwrap_or_default(),
+            name,
             schema,
             map: b.map,
             upstream,
@@ -146,7 +258,11 @@ pub fn decode(
             written,
         });
     }
-    let span = info_span!("decode");
+    let span = if collect {
+        info_span!("linked items")
+    } else {
+        info_span!("decode")
+    };
     span.pb_set_style(
         &indicatif::ProgressStyle::with_template("{span_name} {wide_bar} {percent}% {eta}")
             .expect("a fixed template"),
@@ -159,10 +275,17 @@ pub fn decode(
         .collect();
     let never = AtomicBool::new(false);
     let (mut steps, mut text) = (0u64, vec![]);
+    let (from, to) = (asking.from, asking.to);
     loop {
         let more = host.step()?;
         for run in &mut runs {
             for item in host.handed(run.id) {
+                if collect {
+                    if run.targets.contains(&item.id.kind) {
+                        run.closed.insert(item.id, item);
+                    }
+                    continue;
+                }
                 let k = usize::from(item.id.kind.0);
                 if !run.written.get(k).copied().unwrap_or(false) {
                     continue;
@@ -175,12 +298,8 @@ pub fn decode(
                     continue;
                 }
                 run.counts[k] += 1;
-                if asked.json {
-                    // Written whole, so a closed pipe comes back as the write's own error.
-                    text.clear();
-                    serde_json::to_writer(&mut text, &line(run, &rec, &item, &never)?)?;
-                    text.push(b'\n');
-                    out.write_all(&text)?;
+                if asking.json {
+                    write_line(out, &mut text, run, rec, &item, &never)?;
                 }
             }
         }
@@ -203,18 +322,7 @@ pub fn decode(
         }
     }
     drop(entered);
-    if !asked.json {
-        for run in &runs {
-            for (k, kind) in run.schema.kinds.iter().enumerate() {
-                if run.written[k] {
-                    let n = format_count(run.counts[k] as i64);
-                    writeln!(out, "{}/{}: {n}", run.name, kind.name)?;
-                }
-            }
-        }
-    }
-    out.flush()?;
-    Ok(())
+    Ok(runs)
 }
 
 /// Whether analysis `r` will hand over no more items that start before axis tick `to`: it has
@@ -265,6 +373,22 @@ fn wanted_kinds(
         }
     }
     Ok(wanted)
+}
+
+/// Writes `item` as a JSON line, whole, so a closed pipe comes back as the write's own error.
+fn write_line(
+    out: &mut dyn Write,
+    text: &mut Vec<u8>,
+    run: &Run,
+    rec: &Recording,
+    item: &Item,
+    never: &AtomicBool,
+) -> Result<()> {
+    text.clear();
+    serde_json::to_writer(&mut *text, &line(run, rec, item, never)?)?;
+    text.push(b'\n');
+    out.write_all(text)?;
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -436,7 +560,7 @@ fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> 
             _ => None,
         },
         parent: item.parent.map(|p| citation(&run.name, schema, &p)),
-        label: schema.heading(item),
+        label: schema.heading_with(item, &|id| run.closed.get(id)),
         fields: Fields(fields),
         links,
         paint,
@@ -449,7 +573,8 @@ mod tests {
     use super::*;
     use escapement_tickwave_decode::recipe::Entry;
     use escapement_tickwave_decode::{
-        Decoder, Definition, Exchange, Id, KindDecl, KindId, Pause, Request,
+        Decoder, Definition, Exchange, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl,
+        LinkId, LinkTo, Notation, Pause, Request, field, name,
     };
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat, SourceHeader,
@@ -598,5 +723,129 @@ inputs = { line = "line" }
             assert_eq!(lines(end - 1, end + 1000), got);
             assert_eq!(lines(end, end + 1000), "", "it ends at {end}");
         }
+    }
+
+    /// Reads the wire 100 ticks a turn. A group opens at 100 and closes at 1000 with its count,
+    /// and two members of it close well before it does, at 300 and 500.
+    struct Groups {
+        at: Tick,
+    }
+
+    const GROUP: Id = Id::new(KindId(0), 100);
+
+    impl Decoder for Groups {
+        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
+            if let Some(w) = ex.reply() {
+                let inside = |t: Tick| (w.from..w.upto).contains(&t);
+                if inside(GROUP.anchor) {
+                    ex.out.open(GROUP, None, GROUP.anchor);
+                }
+                for (a, z) in [(200, 300), (400, 500)] {
+                    if inside(a) {
+                        let m = Id::new(KindId(1), a);
+                        ex.out.open(m, None, a);
+                        ex.out.link(m, LinkId(0), Ref::Own(GROUP));
+                        ex.out.close(m, z, Status::Complete);
+                    }
+                }
+                if inside(1000) {
+                    let count = Value::Word { value: 2, bits: 64 };
+                    ex.out.set(GROUP, FieldId(0), count);
+                    ex.out.close(GROUP, 1000, Status::Complete);
+                }
+                self.at = w.upto;
+                ex.frontier(w.upto);
+                if let Some(end) = w.end {
+                    ex.finish(end);
+                    return Pause::Finished;
+                }
+            }
+            ex.request(Request::Window {
+                from: self.at,
+                upto: self.at + 100,
+            });
+            Pause::Input
+        }
+    }
+
+    fn groups_registry() -> Registry {
+        let count = FieldId(0);
+        let schema = Schema::new(vec![
+            KindDecl::new("group")
+                .with_fields(vec![
+                    field("count", FieldType::Word { bits: 64 }).in_notation(Notation::Grouped),
+                ])
+                .with_labels(vec![Label::default().field(count).text(" members")]),
+            KindDecl::new("member")
+                .with_links(vec![LinkDecl::new(
+                    "group",
+                    vec![LinkTo::Own(name("group"))],
+                )])
+                .with_labels(vec![
+                    Label::default()
+                        .text("a member of ")
+                        .linked(LinkId(0), count),
+                    Label::default().text("a member"),
+                ]),
+        ])
+        .with_open_at_most(2);
+        let def = Definition::new("groups", 1, schema).with_ports(["line"]);
+        let entry = Entry::new(Arc::new(def), "Groups", |_| {
+            Box::new(|_, _| Box::new(Groups { at: 0 }))
+        });
+        Registry {
+            decoders: vec![entry],
+            presets: vec![],
+        }
+    }
+
+    const GROUPS: &str = r#"
+[[decode]]
+id = "groups"
+decoder = "groups"
+version = 1
+inputs = { line = "line" }
+"#;
+
+    /// A label that reads a linked item is whole in every line, which come out in the order the
+    /// items close.
+    #[test]
+    fn an_item_whose_label_reads_a_linked_item_is_headed_with_it_in_close_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("line.tickwave");
+        recording(&path, 0);
+        let lines = |kinds: Option<&str>| {
+            let a = Asked {
+                json: true,
+                kinds: kinds.into_iter().map(str::to_owned).collect(),
+                ..Asked::default()
+            };
+            let mut out = vec![];
+            decode(&groups_registry(), &path, GROUPS, &a, &mut out).unwrap();
+            (String::from_utf8(out).unwrap().lines())
+                .map(|l| {
+                    let v: serde_json::Value = serde_json::from_str(l).unwrap();
+                    let text = |k: &str| v[k].as_str().unwrap().to_owned();
+                    (text("citation"), text("label"))
+                })
+                .collect::<Vec<_>>()
+        };
+        let pair = |c: &str, l: &str| (c.to_owned(), l.to_owned());
+        let members = [
+            pair("groups/member/200", "a member of 2"),
+            pair("groups/member/400", "a member of 2"),
+        ];
+        let mut all = members.to_vec();
+        all.push(pair("groups/group/100", "2 members"));
+        assert_eq!(
+            lines(None),
+            all,
+            "the members before the group, which closes last"
+        );
+        assert_eq!(
+            lines(Some("groups/member")),
+            members,
+            "and for a group not written out"
+        );
     }
 }
