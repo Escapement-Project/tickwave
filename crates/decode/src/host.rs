@@ -8,7 +8,7 @@ use crate::{
         CONTRACT, Contract, Definition, InputId, Mismatch, Name, Resolved, SchemaError, Setting,
         SettingId, SettingType,
     },
-    store::{Closed, Field, Refused, Store},
+    store::{Closed, Field, Item, Refused, Store},
 };
 use foldhash::{HashMap, HashSet};
 use std::{
@@ -1154,6 +1154,8 @@ struct Slot {
     windows: Vec<Run>,
     /// Whether its forward runs record each item as it closes (`Host::tally`).
     tally: bool,
+    /// Whether its forward runs hand each item over whole as it closes (`Host::hand_over`).
+    hand_over: bool,
 }
 
 /// A live window chain's fork of its wire analysis's source.
@@ -1513,6 +1515,7 @@ impl Host {
             run,
             windows: vec![],
             tally: false,
+            hand_over: false,
         });
         // A run stacked on one under way would miss what it emitted already.
         if let Input::Upstream { index: up, .. } = &self.analyses[index].input {
@@ -2457,6 +2460,7 @@ impl Host {
             let decoder = (an.factory)(&an.bound, local);
             an.run = Run::new(id, local, decoder, Store::with_keep(an.keep.clone()), bound);
             an.run.store.tally = an.tally.then(Vec::new);
+            an.run.store.handed = an.hand_over.then(Vec::new);
             retired.push(old);
             queue.extend(an.downstream.iter().map(|&d| (d, local)));
             self.note(|order| LogEntry::Replaced {
@@ -2544,6 +2548,7 @@ impl Host {
                 store: {
                     let mut store = r.store.clone();
                     store.tally = None;
+                    store.handed = None;
                     store
                 },
                 inbox: r.inbox.clone(),
@@ -2628,6 +2633,22 @@ impl Host {
     /// order they closed; none where it does not tally.
     pub fn closed(&mut self, a: AnalysisId) -> Vec<Closed> {
         (self.analyses[a.index()].run.store.tally.as_mut()).map_or_else(Vec::new, std::mem::take)
+    }
+
+    /// Has analysis `a`'s forward runs hand each item over whole as it closes, for `handed` to
+    /// take, whatever they keep: so a pass that keeps no items can still read each one. An item
+    /// holds the elements that meet a kept span. A run that starts again, replaced or restored
+    /// from a checkpoint, hands over again what it decodes again.
+    pub fn hand_over(&mut self, a: AnalysisId) {
+        let an = &mut self.analyses[a.index()];
+        an.hand_over = true;
+        an.run.store.handed.get_or_insert_with(Vec::new);
+    }
+
+    /// The items analysis `a`'s forward run handed over since the last call, in the order they
+    /// closed; none where it does not hand them over.
+    pub fn handed(&mut self, a: AnalysisId) -> Vec<Item> {
+        (self.analyses[a.index()].run.store.handed.as_mut()).map_or_else(Vec::new, std::mem::take)
     }
 
     /// Sets the spans analysis `a` keeps whole items in, for its run under way from its next
@@ -2887,6 +2908,7 @@ impl Host {
             renamed.insert(snap.taken, id);
             an.run = Run::restored(snap, id, decoder, bound, an.keep.clone(), &renamed);
             an.run.store.tally = an.tally.then(Vec::new);
+            an.run.store.handed = an.hand_over.then(Vec::new);
             retired.push(old);
             self.note(|order| LogEntry::Replaced {
                 order,

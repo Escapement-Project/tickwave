@@ -435,6 +435,8 @@ pub struct Store {
     batch: u64,
     /// Each item as it closed, where the host tallies the run, until the host hands them over.
     pub(crate) tally: Option<Vec<Closed>>,
+    /// Each item whole as it closed, where the host hands the run's items over, until it does.
+    pub(crate) handed: Option<Vec<Item>>,
 }
 
 impl Store {
@@ -490,8 +492,8 @@ impl Store {
     }
 
     /// About how many bytes the store holds, for a checkpoint budget: its open items, its kept
-    /// items with their fields, elements and links, and what it has tallied. An estimate, not an
-    /// exact figure.
+    /// items with their fields, elements and links, and what it has tallied or holds to hand
+    /// over. An estimate, not an exact figure.
     pub fn bytes(&self) -> usize {
         use std::mem::size_of;
         let open = self.open.capacity() * (size_of::<Id>() + size_of::<Open>());
@@ -510,7 +512,14 @@ impl Store {
             .sum();
         let log = self.log.ids.capacity() * size_of::<Id>();
         let tally = (self.tally.as_ref()).map_or(0, |t| t.capacity() * size_of::<Closed>());
-        size_of::<Self>() + open + items + log + tally + self.keep.capacity() * size_of::<Span>()
+        let handed = (self.handed.as_ref()).map_or(0, |h| h.capacity() * size_of::<Item>());
+        size_of::<Self>()
+            + open
+            + items
+            + log
+            + tally
+            + handed
+            + self.keep.capacity() * size_of::<Span>()
     }
 
     /// Drops the closed items held past the retained spans whose ends are at or before `to`, and
@@ -788,14 +797,24 @@ impl Store {
                     if let Some(tally) = &mut self.tally {
                         tally.extend(Closed::of(item));
                     }
-                    if !self.keep.iter().any(|s| meets(item.start, *end, s)) {
+                    if self.keep.iter().any(|s| meets(item.start, *end, s)) {
+                        if let Some(h) = &mut self.handed {
+                            h.push(item.clone());
+                        }
+                    } else {
                         match self.passed {
                             Some(p) if *end > p => {
+                                if let Some(h) = &mut self.handed {
+                                    h.push(item.clone());
+                                }
                                 self.ahead.insert((*end, *id));
                             }
-                            _ => {
-                                self.items.remove(id);
-                            }
+                            _ => match &mut self.handed {
+                                Some(h) => h.extend(self.items.remove(id)),
+                                None => {
+                                    self.items.remove(id);
+                                }
+                            },
                         }
                     }
                 }

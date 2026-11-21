@@ -3212,3 +3212,108 @@ fn a_binding_that_leaves_out_a_port_a_kind_measures_is_refused() {
         "a port no kind measures may still be left out"
     );
 }
+
+/// What an item holds besides its elements, to compare items handed over with items kept.
+fn whole(i: &escapement_tickwave_decode::Item) -> String {
+    format!(
+        "{:?}",
+        (
+            i.id, i.parent, i.start, i.end, i.status, &i.fields, &i.links
+        )
+    )
+}
+
+/// A pass keeping nothing hands each item over whole as it closes, as a pass keeping everything
+/// holds it: kept, held for a checkpoint, or dropped at once. Window chains and checkpoints hold
+/// none of it, and a run that replaces the forward one hands over from its own start.
+#[test]
+fn a_forward_run_hands_each_item_over_whole_as_it_closes() {
+    let input = || {
+        // A gap from inside the pulse that rises at 510.
+        let mut l = line(80, 3, 20, vec![]);
+        l.gaps = vec![Span {
+            start: 511,
+            end: 560,
+        }];
+        l
+    };
+    // Each pulse ends 5 past its fall, so some end past the input a checkpoint has taken.
+    let host = || pulses_host_tail(input(), 15, None, HostOptions::default(), 5);
+    let (mut all, [ap, aq]) = host();
+    run_all(&mut all);
+    let want = |a| -> Vec<String> { all.store(a).items().values().map(whole).collect() };
+    let (want_p, want_q) = (want(ap), want(aq));
+    assert!(
+        (all.store(ap).items().values()).any(|i| matches!(i.status, Some(Status::Incomplete(_)))),
+        "a pulse the gap cuts"
+    );
+    assert!(all.store(aq).items().values().all(|i| !i.links.is_empty()));
+    let handed = |keep: bool, checkpoints: bool| {
+        let (mut h, [p, q]) = host();
+        if !keep {
+            h.set_keep(p, vec![]);
+            h.set_keep(q, vec![]);
+        }
+        if checkpoints {
+            h.keep_checkpoints(p, Keeping::new(1, usize::MAX)).unwrap();
+        }
+        h.hand_over(p);
+        h.hand_over(q);
+        let (mut got_p, mut got_q) = (vec![], vec![]);
+        while h.step().unwrap() {
+            got_p.extend(h.handed(p));
+            got_q.extend(h.handed(q));
+        }
+        let sorted = |mut v: Vec<escapement_tickwave_decode::Item>| {
+            assert!(v.iter().all(|i| i.end.is_some() && i.status.is_some()));
+            v.sort_by_key(|i| i.id);
+            v.iter().map(whole).collect::<Vec<_>>()
+        };
+        (sorted(got_p), sorted(got_q), h, [p, q])
+    };
+    for (keep, checkpoints) in [(false, false), (false, true), (true, false)] {
+        let (got_p, got_q, h, [_, q]) = handed(keep, checkpoints);
+        let case = format!("keeping {keep}, checkpoints {checkpoints}");
+        assert_eq!(got_p, want_p, "{case}");
+        assert_eq!(got_q, want_q, "{case}");
+        assert_eq!(h.store(q).items().is_empty(), !keep, "{case}");
+    }
+
+    let (_, _, mut h, [p, q]) = handed(false, true);
+    let (mut unhanded, [u, v]) = host();
+    unhanded.set_keep(u, vec![]);
+    unhanded.set_keep(v, vec![]);
+    unhanded
+        .keep_checkpoints(u, Keeping::new(1, usize::MAX))
+        .unwrap();
+    run_all(&mut unhanded);
+    assert_eq!(
+        h.kept(p).map(|k| k.bytes),
+        unhanded.kept(u).map(|k| k.bytes),
+        "a checkpoint holds nothing to hand over"
+    );
+    let window = Span {
+        start: 700,
+        end: 800,
+    };
+    let w = h.derive(p, window).unwrap().window;
+    run_all(&mut h);
+    assert!(!win(&h, w, q).store().items().is_empty());
+    assert!(
+        h.handed(p).is_empty() && h.handed(q).is_empty(),
+        "the window hands over nothing"
+    );
+    h.seek(p, 700).unwrap();
+    run_all(&mut h);
+    let again = h.handed(q);
+    assert!(
+        !again.is_empty() && again.len() < want_q.len(),
+        "from the checkpoint on"
+    );
+    assert_eq!(h.seek(p, Tick::MIN).unwrap(), Seek::FromStart);
+    run_all(&mut h);
+    assert_eq!(h.handed(q).len(), want_q.len(), "from the start, all again");
+    let (mut off, [o, _]) = host();
+    run_all(&mut off);
+    assert!(off.handed(o).is_empty(), "nothing where it is not asked");
+}
