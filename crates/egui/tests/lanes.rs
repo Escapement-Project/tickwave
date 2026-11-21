@@ -181,6 +181,27 @@ fn kinds_in_different_rows_do_not_compete_for_lanes() {
 }
 
 #[test]
+fn items_under_a_point_that_follow_each_other_share_a_lane() {
+    // 2 ticks a point. A long item of kind 0 keeps the track out of density; kinds 1 and 2
+    // share the row under it, one lane.
+    let schema = Schema::new(vec![
+        KindDecl::new("a"),
+        KindDecl::new("b").with_row(1),
+        KindDecl::new("c").with_row(1),
+    ]);
+    let long = (0, 0, 1000);
+    let (b, m, _) = drawn(
+        &schema,
+        &[long, (1, 100, 101), (1, 101, 102), (1, 102, 103)],
+    );
+    assert_eq!((b, m), (4, 0), "half a point each, one after another");
+    let (b, m, _) = drawn(&schema, &[long, (1, 100, 102), (1, 101, 103)]);
+    assert_eq!((b, m), (2, 1), "overlapping by a tick");
+    let (b, m, _) = drawn(&schema, &[long, (1, 100, 100), (2, 100, 100)]);
+    assert_eq!((b, m), (2, 1), "two instants at one tick");
+}
+
+#[test]
 fn lost_input_shades_the_spans_the_window_meets_and_no_others() {
     let lost = [
         (-500, -400),

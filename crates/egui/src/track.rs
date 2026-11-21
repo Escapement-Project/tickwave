@@ -1163,8 +1163,10 @@ impl Track<'_> {
         let axis = |t: Tick| self.map.axis_saturating(t) as f64;
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let least = Least::new(ui);
-        // Where each lane's last item ends, in points.
-        let mut ends = vec![f32::NEG_INFINITY; lanes.len()];
+        // Where each lane's last item ends, in axis ticks, an instant taking its tick. A box is
+        // at least a point wide and may reach over the next item's start: only items that
+        // overlap in time take another lane.
+        let mut ends = vec![f64::NEG_INFINITY; lanes.len()];
         let meeting = self.density.meeting(self.items, &self.map, w, self.settled);
         for item in meeting {
             let start = axis(item.start);
@@ -1172,9 +1174,9 @@ impl Track<'_> {
             let (x0, x1) = (s.x(start).max(s.left), s.x(end).min(s.right));
             let x1 = x1.max(x0 + 1.0);
             let row = (self.rows.get(usize::from(item.id.kind.0))).map_or(0..1, Clone::clone);
-            let Some(lane) = row.clone().find(|&l| ends[l] <= x0) else {
-                // Every lane of its row busy: an overflow mark over the first, never a box over
-                // another.
+            let Some(lane) = row.clone().find(|&l| ends[l] <= start) else {
+                // Every lane of its row holds an item it overlaps: an overflow mark over the
+                // first lane instead of a box.
                 let top = lanes[row.start].top();
                 shapes.push(Shape::line_segment(
                     [pos2(x0, top), pos2(x0, top + PAD)],
@@ -1182,7 +1184,7 @@ impl Track<'_> {
                 ));
                 continue;
             };
-            ends[lane] = x1;
+            ends[lane] = end.max(start + 1.0);
             let row = lanes[lane];
             let r = Rect::from_min_max(pos2(x0, row.top() + PAD), pos2(x1, row.bottom() - PAD));
             if pointer.is_some_and(|q| r.contains(q)) {
