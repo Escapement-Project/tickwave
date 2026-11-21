@@ -1021,6 +1021,117 @@ fn a_label_naming_a_field_the_item_lacks_gives_way_to_the_next() {
     assert!(!drawn.iter().any(|t| t.contains("done")), "{drawn:?}");
 }
 
+/// A member's label reads its group's count once the group has closed, and leaves it out until
+/// then.
+#[test]
+fn a_label_reads_a_linked_items_field_once_that_item_has_closed() {
+    use escapement_tickwave_decode::{
+        FieldDecl, FieldId, FieldType, Label, LinkDecl, LinkId, LinkTo, Ref, Value,
+    };
+    let schema = Schema::new(vec![
+        KindDecl::new("group").with_fields(vec![FieldDecl::new("n", FieldType::Word { bits: 8 })]),
+        KindDecl::new("member")
+            .with_row(1)
+            .with_links(vec![LinkDecl::new(
+                "group",
+                vec![LinkTo::Own("group".into())],
+            )])
+            .with_labels(vec![
+                Label::default()
+                    .text("member of ")
+                    .linked(LinkId(0), FieldId(0)),
+                Label::default().text("member"),
+            ]),
+    ])
+    .with_rows(["groups", "members"]);
+    let drawn = |closed: bool| {
+        let mut store = Store::with_keep(vec![Span {
+            start: Tick::MIN,
+            end: Tick::MAX,
+        }]);
+        let (g, m) = (Id::new(KindId(0), 50), Id::new(KindId(1), 100));
+        let mut ops = vec![
+            Op::Open {
+                id: g,
+                parent: None,
+                start: 50,
+            },
+            Op::Set {
+                id: g,
+                field: FieldId(0),
+                value: Value::Word { value: 2, bits: 8 },
+                span: None,
+                driver: None,
+            },
+            Op::Open {
+                id: m,
+                parent: None,
+                start: 100,
+            },
+            Op::Link {
+                id: m,
+                link: LinkId(0),
+                other: Ref::Own(g),
+            },
+            Op::Close {
+                id: m,
+                end: 900,
+                status: Status::Complete,
+            },
+        ];
+        if closed {
+            ops.push(Op::Close {
+                id: g,
+                end: 950,
+                status: Status::Complete,
+            });
+        }
+        store.apply_batch(&ops, 8).unwrap();
+        let shown = Shown::new(0..1000, 0.0..500.0);
+        let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+        let density = Density::of(store.items(), &map, |_| false);
+        let palette = Palette::from_visuals(&egui::Visuals::default());
+        let labels = Labels::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 200.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut out = egui::Context::default().run_ui(input, |ui| {
+            ui.add(Track::new(
+                &shown,
+                "t",
+                &schema,
+                store.items(),
+                &density,
+                &labels,
+                &palette,
+                map,
+            ));
+        });
+        out.textures_delta.clear();
+        fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                _ => {}
+            }
+        }
+        let mut drawn = vec![];
+        for c in &out.shapes {
+            walk(&c.shape, &mut drawn);
+        }
+        drawn
+    };
+    let done = drawn(true);
+    assert!(done.contains(&"member of 0x02".to_owned()), "{done:?}");
+    let open = drawn(false);
+    assert!(open.contains(&"member".to_owned()), "{open:?}");
+    assert!(!open.iter().any(|t| t.contains("of")), "{open:?}");
+}
+
 /// Resting the pointer on a box shows its first label that applies, a value it could not know as a
 /// question mark, then its start and its length, even where the box is too narrow for any label.
 #[test]

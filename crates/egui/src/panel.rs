@@ -476,7 +476,7 @@ impl<'a> Panel<'a> {
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
         let time = self.time(item.start);
-        let label = heading(an.schema, an.labels, item);
+        let label = heading(an.schema, an.labels, an.store.items(), item);
         let kind = (at.kind)
             .and_then(|_| an.schema.kind(item.id.kind))
             .map(|k| k.name.to_string());
@@ -693,8 +693,11 @@ impl<'a> Panel<'a> {
             end: i.end.unwrap_or(i.start),
         };
         let head = ui.add(
-            egui::Label::new(self.text(heading(schema, an.labels, item)).strong())
-                .sense(Sense::hover()),
+            egui::Label::new(
+                self.text(heading(schema, an.labels, an.store.items(), item))
+                    .strong(),
+            )
+            .sense(Sense::hover()),
         );
         if head.hovered() {
             *lit = Some(span(item));
@@ -825,7 +828,7 @@ impl<'a> Panel<'a> {
         let rb = &self.analyses[b];
         format!(
             "read as {}  ({}, its {})",
-            heading(rb.schema, rb.labels, reader),
+            heading(rb.schema, rb.labels, rb.store.items(), reader),
             rb.name,
             link_role(rb.schema, reader, link)
         )
@@ -837,7 +840,7 @@ impl<'a> Panel<'a> {
         let an = &self.analyses[a];
         let schema = an.schema;
         let mut lines = vec![
-            heading(schema, an.labels, item),
+            heading(schema, an.labels, an.store.items(), item),
             self.when(item.start, item.end),
             status(schema, item),
             citation(an.name, schema, &item.id),

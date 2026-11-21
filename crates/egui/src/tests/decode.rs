@@ -1169,6 +1169,75 @@ fn a_setting_changed_in_the_decoders_tab_decodes_its_chain_again() {
     assert_eq!(counted(&h.state().decode), before);
 }
 
+/// SWD and its sessions, whose pause is a time.
+const SESSIONS: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+"#;
+
+#[test]
+fn a_time_setting_is_typed_with_its_unit_and_kept_in_ticks() {
+    use escapement_tickwave_decode::Time;
+    let mut h = configuring(SESSIONS, 0..1_000_000);
+    stepped(&mut h, "decoded", finished);
+    h.get_by_label("Decoders").click();
+    h.run_steps(2);
+    let pause = |d: &Decode| match &d.lock().phase {
+        Phase::Running(r) => {
+            let b = r.host.settings(r.lanes[1].id);
+            b.time(SettingId(0)).zip(b.tick())
+        }
+        _ => None,
+    };
+    let (ticks, tick) = pause(&h.state().decode).unwrap();
+    assert_eq!(Some(ticks), Time::ms(20).ticks(tick));
+    let typed = |h: &mut Harness<'_, Configuring>, from: &str, text: &str| {
+        let input = || {
+            let role = egui::accesskit::Role::TextInput;
+            egui_kittest::kittest::by().value(from).role(role)
+        };
+        h.get(input()).focus();
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.get(input()).type_text(text);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+    };
+    typed(&mut h, "20 ms", "1.5 us");
+    assert_eq!(
+        pause(&h.state().decode).map(|p| p.0),
+        Time::ns(1500).ticks(tick)
+    );
+    assert_eq!(
+        h.state().decode.recipe().analyses[1].settings,
+        [("pause".to_owned(), Setting::Time(Time::ns(1500)))]
+    );
+    // Something it does not read leaves the setting as it was, and says what it takes.
+    typed(&mut h, "1500 ns", "soon");
+    assert_eq!(
+        pause(&h.state().decode).map(|p| p.0),
+        Time::ns(1500).ticks(tick)
+    );
+    h.get_by_label("A number and its unit: s, ms, us, ns or ps.");
+    typed(&mut h, "soon", "20 ms");
+    assert_eq!(
+        pause(&h.state().decode).map(|p| p.0),
+        Time::ms(20).ticks(tick)
+    );
+    assert!(
+        h.state().decode.recipe().analyses[1].settings.is_empty(),
+        "back at its default, the recipe leaves it out"
+    );
+}
+
 /// From nothing decoded: SWD added with its ports bound by name, ADIv5 stacked on it, the SWD
 /// preset beside them under fresh ids, and ADIv5 removed with what reads it.
 #[test]

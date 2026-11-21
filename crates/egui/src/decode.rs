@@ -1121,8 +1121,9 @@ fn panel(
                 *refused = None;
                 let id = r.host.name(r.lanes[k].id);
                 let def = r.host.definition(r.lanes[k].id);
+                let tick = r.host.settings(r.lanes[k].id).tick();
                 if let Some(a) = recipe.analyses.iter_mut().find(|a| a.id == id) {
-                    a.settings = not_default(def, settings);
+                    a.settings = not_default(def, settings, tick);
                 }
             }
             Err(why) => *refused = Some(why),
@@ -1154,16 +1155,22 @@ fn panel(
     ui.ctx().request_repaint();
 }
 
-/// Of `settings`, those not at their default, as a recipe keeps them.
+/// Of `settings`, those not at their default, as a recipe keeps them: a time as long as its
+/// default in ticks `tick` long is at it.
 fn not_default(
     def: &escapement_tickwave_decode::Definition,
     settings: Vec<(String, Setting)>,
+    tick: Option<escapement_tickwave_decode::TickLength>,
 ) -> Vec<(String, Setting)> {
     (settings.into_iter())
         .filter(|(n, v)| {
             let Some(d) = def.settings.iter().find(|d| d.name == n.as_str()) else {
                 return true;
             };
+            if let (SettingType::Time { default }, Setting::Time(t)) = (&d.ty, v) {
+                let ticks = |x: escapement_tickwave_decode::Time| tick.and_then(|k| x.ticks(k));
+                return t != default && (ticks(*t).is_none() || ticks(*t) != ticks(*default));
+            }
             let default = match &d.ty {
                 SettingType::Flag { default } => Setting::Flag(*default),
                 SettingType::Int { default, .. } => Setting::Int(*default),

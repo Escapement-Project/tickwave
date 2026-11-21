@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use egui::{Align, Button, ComboBox, Grid, Layout, ScrollArea, TextEdit, Ui};
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
 use escapement_tickwave_decode::{
-    Bound, Definition, InputDecl, Notation, Setting, SettingDecl, SettingId, SettingType,
+    Bound, Definition, InputDecl, Notation, Setting, SettingDecl, SettingId, SettingType, Time,
 };
 
 use super::Panel;
@@ -57,7 +57,8 @@ pub(crate) enum Change {
 pub(crate) struct StackState {
     /// What is being added, its ports given channels in the form; and the control that opened it.
     adding: Option<(Opened, Recipe)>,
-    /// A list setting's rows as typed, by analysis id, setting and row, until taken in.
+    /// A list setting's rows or a time setting as typed, by analysis id, setting and row (0 for
+    /// a time), until taken in.
     typed: BTreeMap<(String, usize, usize), String>,
 }
 
@@ -70,7 +71,7 @@ enum Opened {
 
 /// How far an analysis stacked on another sits in from it, in points.
 const INDENT: f32 = 12.0;
-/// A list setting's row as typed, wide enough for a 32-bit word in hex.
+/// A list setting's row or a time setting as typed, wide enough for a 32-bit word in hex.
 const TYPED: f32 = 96.0;
 
 impl Panel<'_> {
@@ -325,10 +326,41 @@ impl Panel<'_> {
                     }
                 }
             }
+            SettingType::Time { .. } => {
+                let key = (a.id.to_owned(), s, 0);
+                let held = time(a.bound, id).map(|t| t.to_string()).unwrap_or_default();
+                let mut text = (self.state.stack.typed.get(&key).cloned()).unwrap_or(held);
+                let edit = TextEdit::singleline(&mut text)
+                    .font(self.palette.figures.clone())
+                    .desired_width(TYPED);
+                let r = ui.add(edit);
+                if r.changed() {
+                    self.state.stack.typed.insert(key.clone(), text.clone());
+                }
+                let typed = self.state.stack.typed.contains_key(&key);
+                if r.lost_focus()
+                    && typed
+                    && let Some(t) = Time::parse(&text)
+                {
+                    *change = Some(set(Setting::Time(t)));
+                    self.state.stack.typed.remove(&key);
+                }
+                if typed && !r.has_focus() && Time::parse(&text).is_none() {
+                    ui.label(self.quiet("A number and its unit: s, ms, us, ns or ps."));
+                }
+            }
             _ => {
                 ui.label(self.quiet("not shown here"));
             }
         }
+    }
+}
+
+/// Time setting `id` as `bound` holds it: its ticks, as a time.
+fn time(bound: &Bound, id: SettingId) -> Option<Time> {
+    match bound.time(id)? {
+        0 => Some(Time::ZERO),
+        t => Time::from_ticks(t, bound.tick()?),
     }
 }
 
@@ -345,6 +377,7 @@ fn held(def: &Definition, bound: &Bound) -> Vec<(String, Setting)> {
                     Setting::Name(names.get(bound.choice(id)?)?.clone())
                 }
                 SettingType::List { .. } => Setting::List(bound.list(id)?.to_vec()),
+                SettingType::Time { .. } => Setting::Time(time(bound, id)?),
                 _ => return None,
             };
             Some((d.name.to_string(), value))

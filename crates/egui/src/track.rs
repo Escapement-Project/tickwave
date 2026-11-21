@@ -63,9 +63,20 @@ impl Labels {
 }
 
 /// What a view heads `item` with (`Schema::heading`), from the host's labels for its kind where
-/// it gives them.
-pub(crate) fn heading(schema: &Schema, labels: &Labels, item: &Item) -> String {
-    schema.heading_from(labels.of(schema, item.id.kind), item)
+/// it gives them, reading the items its links point to among `items`, its analysis's.
+pub(crate) fn heading(
+    schema: &Schema,
+    labels: &Labels,
+    items: &BTreeMap<Id, Item>,
+    item: &Item,
+) -> String {
+    let labels = labels.of(schema, item.id.kind);
+    schema.heading_from_with(labels, item, &|id| closed(items, id))
+}
+
+/// Item `id` of `items` once it has closed: what a label naming a linked item's field reads.
+fn closed<'a>(items: &'a BTreeMap<Id, Item>, id: &Id) -> Option<&'a Item> {
+    items.get(id).filter(|i| i.status.is_some())
 }
 
 /// A tick of an item's timeline as a time on the recording's axis, `timebase`'s ticks a second,
@@ -1205,9 +1216,10 @@ impl Track<'_> {
             // A box narrower than any glyph holds no label: none is formatted or laid out.
             let holds = least.holds(room, &p.labels);
             let labels = self.labels.of(self.schema, item.id.kind);
-            let tried = (labels.iter()).filter(|l| holds && l.applies(item));
+            let find = |id: &Id| closed(self.items, id);
+            let tried = (labels.iter()).filter(|l| holds && l.applies_with(item, &find));
             for t in tried {
-                let text = self.schema.label_text(t, item);
+                let text = self.schema.label_text_with(t, item, &find);
                 if text.is_empty() {
                     continue;
                 }
@@ -1327,7 +1339,7 @@ impl Track<'_> {
     /// (`Schema::label_from`), then its start and duration.
     fn hover(&self, item: &Item) -> String {
         let labels = self.labels.of(self.schema, item.id.kind);
-        let label = self.schema.label_from(labels, item);
+        let label = (self.schema).label_from_with(labels, item, &|id| closed(self.items, id));
         match self.timebase {
             Some(tb) => format!("{label}\n{}", when(&self.map, tb, item.start, item.end)),
             None => label,
