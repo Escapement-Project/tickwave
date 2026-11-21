@@ -110,6 +110,7 @@ fn resolved(text: &str) -> Vec<(String, Option<String>)> {
     }];
     resolve(text, &included, &header(), Some("rec.tickwave"))
         .unwrap_or_else(|problems| panic!("{problems:?}\n{text}"))
+        .annotations
         .into_iter()
         .filter(|a| a.source.is_none())
         .map(|a| (a.id, a.values.map(|v| format!("{v:?}"))))

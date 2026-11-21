@@ -1293,7 +1293,8 @@ fn a_writer_bundles_its_annotations_with_a_sidecar_that_checks() {
         &head.header,
         Some("cap.tickwave"),
     )
-    .unwrap();
+    .unwrap()
+    .annotations;
     assert_eq!(
         resolved.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
         ["verge/marker/100", "verge/marker-after-loss/200"]

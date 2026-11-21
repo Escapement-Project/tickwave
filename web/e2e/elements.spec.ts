@@ -103,8 +103,8 @@ test("a view showing some of a recording's channels goes only as far as they end
 });
 
 test("a sidecar of a later minor version draws as this one, and its notice says what was left out without an error", async ({ page }) => {
-  const later = readFileSync("fixtures/identify-swd.annotations.toml", "utf8").replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"');
-  await page.route("**/fixtures/later.annotations.toml", (route) => route.fulfill({ contentType: "text/plain", body: `${later}\n[[decode]]\nid = "swd"\n` }));
+  const later = readFileSync("fixtures/identify-swd.annotations.toml", "utf8").replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.2"');
+  await page.route("**/fixtures/later.annotations.toml", (route) => route.fulfill({ contentType: "text/plain", body: `${later}\n[[chart]]\nid = "swd"\n` }));
   const said: string[] = [];
   page.on("console", (m) => {
     if (m.text().startsWith('<tickwave-view id="v">')) said.push(`${m.type()} ${m.text()}`);
@@ -115,7 +115,7 @@ test("a sidecar of a later minor version draws as this one, and its notice says 
   const withLane = await drawn(view);
   await expect(notice(view)).toBeHidden();
   await view.evaluate((v) => v.setAttribute("annotations", "../../fixtures/later.annotations.toml"));
-  const note = 'the TOML file: "tickwave-annotations/1.1" is newer than this reader, which leaves out decode';
+  const note = 'the TOML file: "tickwave-annotations/1.2" is newer than this reader, which leaves out chart';
   await expect(notice(view)).toHaveText(note, { timeout: 20_000 });
   expect(await drawn(view)).toBe(withLane);
   // Its hand-written and generated annotations are there: showing one that isn't would be a problem.
@@ -133,7 +133,7 @@ test("a bundled sidecar of a later minor version draws as this one, and a view's
   page.on("console", (m) => {
     if (m.type() === "warning") errors.push(m.text());
   });
-  const note = 'the TOML file: "tickwave-annotations/1.1" is newer than this reader, which leaves out decode';
+  const note = 'the TOML file: "tickwave-annotations/1.2" is newer than this reader, which leaves out chart';
   await page.goto(`${VIEW}?open&src=fixtures/later.bundle.tickwave`);
   const view = page.locator("#v");
   await expect(notice(view)).toHaveText(note, { timeout: 20_000 });

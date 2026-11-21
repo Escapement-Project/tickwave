@@ -2,7 +2,7 @@
 // What reads a URL is up to the loaders registered here: tickwave.js registers one for .tickwave
 // files; the dev page registers one for its fixtures.
 
-import { NONE_DECLARED, type Annotation, type Declared, type Sidecar } from "./annotations.ts";
+import { NONE_DECLARED, type Analysis, type Annotation, type Declared, type Sidecar, type Waiting } from "./annotations.ts";
 import { named, type RecordingInfo, type Source } from "./source.ts";
 
 /** Bundled annotations as far as they are read: a recording's parts are read a range at a time
@@ -19,6 +19,10 @@ export interface BundledRead {
   /** The roles and the stored view the bundle declares, whole before any part is read; none
    * where a loader gives none. */
   readonly declared?: Declared;
+  /** The analyses the bundle's `[[decode]]` tables give, and its hand-written file's aliases of
+   * decoded items, each at the index it takes in `annotations`, where a loader gives them. */
+  readonly analyses?: readonly Analysis[];
+  readonly pending?: readonly Waiting[];
 }
 
 /** A loader's answer as a sidecar: a list alone declares nothing. */
@@ -160,7 +164,7 @@ export async function bundledIn(recording: URL, span: readonly [number, number] 
   const loader = await loaderFor(recording);
   if (loader.bundledIn) return loader.bundledIn(recording, await sourceFor(recording), span);
   const whole = await bundledFor(recording);
-  return whole && { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole };
+  return whole && { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending };
 }
 
 /** A span no annotation part meets: a read of a bundled sidecar's annotations for it reads the

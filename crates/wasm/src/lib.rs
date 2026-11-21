@@ -12,7 +12,9 @@ use std::collections::HashMap;
 use std::ops::ControlFlow;
 
 #[cfg(feature = "annotations")]
-use escapement_tickwave_format::annotations::{self, Annotation, Included, Role, View};
+use escapement_tickwave_format::annotations::{
+    self, Analysis, Annotation, Included, Pending, Role, View,
+};
 use escapement_tickwave_format::decode::{
     self, BlockChannel, BlockRef, DecodeError, Footer, Index, LevelRef, List,
 };
@@ -317,9 +319,11 @@ impl Recording {
     }
 
     /// Resolves and checks a sidecar: the hand-written TOML file parsed and written out as JSON,
-    /// and the generator files it includes, by name and text. Returns JSON: its `annotations`, the
-    /// `roles` it declares and its stored `view`, or null. Throws with every problem found, one a
-    /// line.
+    /// and the generator files it includes, by name and text. Returns JSON: its `annotations`, its
+    /// aliases of decoded items, which wait for a decode, as `pending`, each with the `place` in
+    /// `annotations` it takes once resolved, those before it first, the `analyses` its
+    /// `[[decode]]` tables give, the `roles` it declares and its stored `view`, or null. Throws
+    /// with every problem found, one a line.
     #[cfg(feature = "annotations")]
     #[wasm_bindgen(js_name = resolveAnnotations)]
     pub fn resolve_annotations(
@@ -338,9 +342,11 @@ impl Recording {
         let resolved =
             annotations::resolve_json(hand, &included, header, recording_file.as_deref())
                 .map_err(|problems| JsError::new(&problems.join("\n")))?;
-        // Resolving checked the roles and the view, so neither has a problem left.
+        // Resolving checked the roles, the view and the analyses, so none has a problem left.
         let out = Sidecar {
-            annotations: &resolved,
+            annotations: &resolved.annotations,
+            pending: placed(&resolved.pending),
+            analyses: annotations::analyses_json(hand, &included, header).0,
             notes: annotations::notes_json(hand, &included),
             roles: annotations::roles_json(hand, &included).0,
             view: annotations::view_json(hand, header).ok().flatten(),
@@ -1010,8 +1016,10 @@ impl Recording {
     /// "Annotations"). `hand` is the TOML file parsed and written out as JSON, `names` and
     /// `texts` the bundle's generator files, each its first line alone, and `targets` a JSON
     /// array of the generated annotations its refs may name; a ref to one not there is left out.
-    /// JSON: its `annotations`, each with its `place` in the file; its included `files` in
-    /// sidecar order, each with whether its lines are `kept`; and its `problems`.
+    /// JSON: its `annotations`, each with its `place` in the file; its aliases of decoded items,
+    /// which wait for a decode, as `pending`, each with its `place` in the file too; the `analyses`
+    /// its `[[decode]]` tables give; its included `files` in sidecar order, each with whether its
+    /// lines are `kept`; and its `problems`.
     #[cfg(feature = "annotations")]
     #[wasm_bindgen(js_name = resolveBundled)]
     pub fn resolve_bundled(
@@ -1035,7 +1043,8 @@ impl Recording {
             by_id.get(t).map(|a| (*a).clone())
         });
         // A downloaded file shows the roles and the view before any part is read: they are in
-        // the bundle, the hand-written file's and the generator files' first lines.
+        // the bundle, the hand-written file's and the generator files' first lines. So are the
+        // analyses.
         let roles = annotations::roles_json(hand, &included).0;
         let view = annotations::view_json(hand, header).ok().flatten();
         let out = Apart {
@@ -1047,6 +1056,8 @@ impl Recording {
                     annotation,
                 })
                 .collect(),
+            pending: placed(&apart.pending),
+            analyses: annotations::analyses_json(hand, &included, header).0,
             files: apart
                 .files
                 .iter()
@@ -1125,6 +1136,8 @@ struct PartOut<'a> {
 #[derive(Serialize)]
 struct Apart<'a> {
     annotations: Vec<Placed<'a>>,
+    pending: Vec<Waiting<'a>>,
+    analyses: Vec<Analysis>,
     files: Vec<Kept<'a>>,
     problems: &'a [String],
     /// What a later minor version holds that this reader leaves out: not problems.
@@ -1138,6 +1151,8 @@ struct Apart<'a> {
 #[derive(Serialize)]
 struct Sidecar<'a> {
     annotations: &'a [Annotation],
+    pending: Vec<Waiting<'a>>,
+    analyses: Vec<Analysis>,
     /// As `Apart`'s.
     notes: Vec<String>,
     roles: Vec<Role>,
@@ -1149,6 +1164,25 @@ struct Sidecar<'a> {
 struct Placed<'a> {
     place: usize,
     annotation: &'a Annotation,
+}
+
+/// An alias of a decoded item, and its place, as `Placed` gives an annotation's.
+#[cfg(feature = "annotations")]
+#[derive(Serialize)]
+struct Waiting<'a> {
+    place: usize,
+    alias: &'a Pending,
+}
+
+#[cfg(feature = "annotations")]
+fn placed(pending: &[(usize, Pending)]) -> Vec<Waiting<'_>> {
+    pending
+        .iter()
+        .map(|(place, alias)| Waiting {
+            place: *place,
+            alias,
+        })
+        .collect()
 }
 
 #[cfg(feature = "annotations")]

@@ -185,7 +185,8 @@ fn the_energy_fixture_holds_what_its_example_says() {
         h,
         Some("energy.tickwave"),
     )
-    .unwrap();
+    .unwrap()
+    .annotations;
     let kinds: Vec<_> = resolved
         .iter()
         .map(|a| a.kind.as_deref().unwrap())

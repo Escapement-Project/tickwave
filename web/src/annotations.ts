@@ -31,6 +31,44 @@ export interface Sidecar extends Declared {
   /** What a sidecar of a later minor version holds that this reader leaves out (ANNOTATIONS.md,
    * "Versions"): not problems, since the rest reads as the file means it. */
   readonly notes?: readonly string[];
+  /** The analyses its `[[decode]]` tables give, where a reader gives them. */
+  readonly analyses?: readonly Analysis[];
+  /** Its aliases of decoded items, which wait for a decode, where a reader gives them. */
+  readonly pending?: readonly Waiting[];
+}
+
+/** An analysis a sidecar runs over its recording, as its `[[decode]]` table gives it
+ * (ANNOTATIONS.md, "Decoding"). */
+export interface Analysis {
+  readonly id: string;
+  readonly decoder: string;
+  /** The decoder's major version. */
+  readonly version: number;
+  /** The name its track shows; null for the decoder's. */
+  readonly label: string | null;
+  /** What each input reads, by the decoder's name for it: a channel's name, or another analysis. */
+  readonly inputs: Readonly<Record<string, string | { readonly analysis: string }>>;
+  /** The decoder's settings by name, as the file gives them: the decoder checks them. */
+  readonly settings: Readonly<Record<string, unknown>>;
+}
+
+/** A hand-written alias of a decoded item, which needs a decode to resolve (ANNOTATIONS.md,
+ * "Decoded items"): its own fields, and the item's citation as `ref`. */
+export interface PendingAlias {
+  readonly id: string;
+  readonly ref: string;
+  readonly label: string | null;
+  readonly kind: string | null;
+  readonly text: string | null;
+  readonly paint: string | null;
+  readonly values: Readonly<Record<string, string>> | null;
+}
+
+/** A pending alias and its place: the index it takes among the annotations it came with once it
+ * is resolved, those before it put in first. */
+export interface Waiting {
+  readonly place: number;
+  readonly alias: PendingAlias;
 }
 
 /** What a measure reads from a channel's edges in a span (ANNOTATIONS.md, "Measures"). */

@@ -86,6 +86,30 @@ test(
     assert.deepEqual(later.list, known.list);
     assert.deepEqual(later.problems, known.problems);
     assert.deepEqual(known.notes, []);
-    assert.deepEqual(later.notes, ['identify-swd.swd.jsonl: "tickwave-annotations/1.1" is newer than this reader, which leaves out annotation.confidence']);
+    assert.deepEqual(later.notes, ['identify-swd.swd.jsonl: "tickwave-annotations/1.2" is newer than this reader, which leaves out annotation.confidence']);
+  },
+);
+
+test(
+  "a bundled 1.1 sidecar gives its analyses, and each alias of a decoded item at the index it takes in the list",
+  { skip: !existsSync(at("fixtures/decoding.bundle.tickwave")) && "needs target/release/tickwave: scripts/generate.ts bundles with it" },
+  async () => {
+    const file = new Uint8Array(readFileSync(at("fixtures/decoding.bundle.tickwave")));
+    const r = await Opened.open(wasm(), new MemoryBytes(file, "decoding.bundle.tickwave"));
+    const alias = { id: "first-read", ref: "wire/transfer/377094557", label: "The first read", kind: null, text: null, paint: null, values: null };
+    // The bundle alone: of the eight before it, only attach and reset-clock resolve without the
+    // generated annotations, so the alias's place in the file, 8, is index 2 in the list.
+    const bundle = (await r.annotations([0, 0]))!;
+    assert.deepEqual(
+      bundle.list.map((a) => a.id),
+      ["attach", "reset-clock"],
+    );
+    assert.deepEqual(bundle.pending, [{ place: 2, alias }]);
+    assert.deepEqual(bundle.analyses, [{ id: "wire", decoder: "swd", version: 1, label: null, inputs: { SWCLK: "SWCLK", SWDIO: "SWDIO" }, settings: {} }]);
+    // Every part read, every alias of a generated annotation resolves: index 8.
+    const whole = (await r.annotations(null))!;
+    assert.ok(whole.complete);
+    assert.deepEqual(whole.pending, [{ place: 8, alias }]);
+    assert.ok(!whole.list.some((a) => a.id === "first-read"));
   },
 );

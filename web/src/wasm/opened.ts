@@ -33,7 +33,7 @@ import {
   type Samples,
   type SourceHeader,
 } from "../source.ts";
-import type { CoreAnnotation, StoredView } from "../annotations.ts";
+import type { Analysis, CoreAnnotation, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
 import { join, type Bytes } from "./bytes.ts";
 import { handJson } from "./hand.ts";
@@ -246,6 +246,10 @@ export interface AnnotationsRead {
   /** The roles and the stored view the bundle declares, whole before any part is read. */
   readonly roles: Role[];
   readonly view: StoredView | null;
+  /** The analyses the bundle's `[[decode]]` tables give, whole before any part is read. */
+  readonly analyses: Analysis[];
+  /** The hand-written file's aliases of decoded items, each at the index it takes in `list`. */
+  readonly pending: Waiting[];
 }
 
 /** The generator a bundled file's first line names, where it is a generator file's head. */
@@ -1270,14 +1274,20 @@ export class Opened {
     const targets = complete ? generated.filter((g) => b.refs.has(g.a.id)).map((g) => g.a) : [];
     const apart = JSON.parse(this.#rec.resolveBundled(b.hand, b.names, b.texts, JSON.stringify(targets))) as {
       annotations: { place: number; annotation: CoreAnnotation }[];
+      pending: Waiting[];
+      analyses: Analysis[];
       problems: string[];
       notes: string[];
       roles: Role[];
       view: StoredView | null;
     };
     if (complete) problems.push(...apart.problems);
-    const hand = apart.annotations.sort((x, y) => x.place - y.place).map((h) => h.annotation);
-    return { list: [...hand, ...generated.map((g) => g.a)], problems, notes: [...apart.notes, ...notes], complete, roles: apart.roles, view: apart.view };
+    const placed = apart.annotations.sort((x, y) => x.place - y.place);
+    const hand = placed.map((h) => h.annotation);
+    // From its place in the hand-written file to the index it takes in the list, as a sidecar
+    // resolved whole gives it.
+    const pending = apart.pending.map((w, before) => ({ place: placed.filter((h) => h.place < w.place).length + before, alias: w.alias }));
+    return { list: [...hand, ...generated.map((g) => g.a)], problems, notes: [...apart.notes, ...notes], complete, roles: apart.roles, view: apart.view, analyses: apart.analyses, pending };
   }
 
   /** Resolves a sidecar (the hand-written file as JSON, and the files it includes) against this recording. */

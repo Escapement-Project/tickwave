@@ -317,12 +317,12 @@ fn a_later_minor_versions_lines_read_without_what_this_version_doesnt_know() {
             .collect();
         (ids, rec.markers_left_out().to_vec())
     };
-    let (ids, left) = bundled(".1");
+    let (ids, left) = bundled(".2");
     assert_eq!(ids, ["beta/x/0", "beta/x/1"]);
     assert_eq!(
         left,
         [
-            "rec.b.jsonl: \"tickwave-annotations/1.1\" is newer than this reader, which leaves out \
+            "rec.b.jsonl: \"tickwave-annotations/1.2\" is newer than this reader, which leaves out \
           annotation.confidence, annotation.measure.what \"skew\""
         ]
     );
@@ -646,8 +646,8 @@ fn a_later_minor_version_gives_the_same_markers_and_names_what_it_left_out() {
     };
     let known = bundled("tickwave-annotations/1", "");
     let later = bundled(
-        "tickwave-annotations/1.1",
-        "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\n",
+        "tickwave-annotations/1.2",
+        "[[chart]]\nid = \"rate\"\nseries = \"swd\"\n",
     );
     assert_eq!(within(&later, 0..100_000), within(&known, 0..100_000));
     assert_eq!(within(&later, 0..100_000).len(), 2);
@@ -655,8 +655,8 @@ fn a_later_minor_version_gives_the_same_markers_and_names_what_it_left_out() {
     assert_eq!(
         later.markers_left_out(),
         [
-            "the TOML file: \"tickwave-annotations/1.1\" is newer than this reader, which leaves \
-             out decode"
+            "the TOML file: \"tickwave-annotations/1.2\" is newer than this reader, which leaves \
+             out chart"
         ]
     );
 }

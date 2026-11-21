@@ -197,3 +197,71 @@ fn annotations_check_json_gives_each_annotation_resolved_with_every_field() {
         ])
     );
 }
+
+/// A 1.1 sidecar's alias of a decoded item checks without a decode: `--json` gives it at its place,
+/// with its `ref` and its own fields, and no span, channels or measure.
+#[test]
+fn annotations_check_json_gives_an_alias_of_a_decoded_item_with_no_span() {
+    let dir = tempfile::tempdir().unwrap();
+    let recording = repo().join("web/fixtures/identify-swd.tickwave");
+    let id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
+    let sidecar = dir.path().join("rec.annotations.toml");
+    std::fs::write(
+        &sidecar,
+        format!(
+            "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n\
+             include = [\"rec.dec.jsonl\"]\n\n\
+             [[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+             inputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\n\n\
+             [[annotation]]\nid = \"first\"\nref = \"dec/pulse/1\"\n\n\
+             [[annotation]]\nid = \"read\"\nref = \"swd/transfer/377094557\"\n\
+             label = \"The first read\"\nvalues = {{ asked = \"1 MHz\" }}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("rec.dec.jsonl"),
+        format!(
+            "{{\"format\":\"tickwave-annotations/1\",\"source\":\"dec\",\"recording_id\":\"{id}\"}}\n\
+             {{\"id\":\"pulse/1\",\"start\":1000}}\n"
+        ),
+    )
+    .unwrap();
+    let check = |json: bool| {
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            "annotations".as_ref(),
+            "check".as_ref(),
+            recording.as_ref(),
+            sidecar.as_ref(),
+        ];
+        if json {
+            args.push("--json".as_ref());
+        }
+        tickwave(&args)
+    };
+    let (ok, _, err) = check(false);
+    assert!(ok, "{err}");
+    assert!(
+        err.contains("all check, and 1 alias of a decoded item, which a decode resolves"),
+        "{err}"
+    );
+    let (ok, out, err) = check(true);
+    assert!(ok, "{err}");
+    let got: Value = serde_json::from_str(&out).unwrap();
+    let ids: Vec<&str> = got
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["first", "read", "dec/pulse/1"]);
+    let none = Value::Null;
+    assert_eq!(
+        got[1],
+        json!({
+            "id": "read", "source": none, "ref": "swd/transfer/377094557",
+            "label": "The first read", "kind": none, "text": none, "paint": none,
+            "values": {"asked": "1 MHz"},
+        })
+    );
+}

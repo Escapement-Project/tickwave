@@ -974,7 +974,9 @@ fn an_annotation_its_bundle_would_not_resolve_is_refused_at_the_call() {
         .filter(|(name, _)| name.ends_with(".jsonl"))
         .map(|(name, text)| escapement_tickwave_format::annotations::Included { name, text })
         .collect();
-    let resolved = resolve(&files["rec.annotations.toml"], &included, &header, None).unwrap();
+    let resolved = resolve(&files["rec.annotations.toml"], &included, &header, None)
+        .unwrap()
+        .annotations;
     let spans: Vec<_> = resolved.iter().map(|a| (a.id.as_str(), a.end)).collect();
     // The span past the length ends there. The generators go in the order of their first
     // annotations, verge's first.

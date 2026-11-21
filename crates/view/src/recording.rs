@@ -1134,8 +1134,10 @@ impl Recording {
                 ));
             }
         };
-        let mut list =
-            markers_of(resolved.map_err(|problems| Error::Annotations(problems.join("; ")))?);
+        // An alias of a decoded item waits for a decode (ANNOTATIONS.md, "Decoded items"), and is
+        // no marker until one resolves it.
+        let resolved = resolved.map_err(|problems| Error::Annotations(problems.join("; ")))?;
+        let mut list = markers_of(resolved.annotations);
         self.declared = OnceLock::from(declared);
         let mut left_out = Vec::new();
         self.keep_available(&mut list, &mut left_out);

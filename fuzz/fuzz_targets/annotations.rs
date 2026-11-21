@@ -1,6 +1,7 @@
 //! Sidecars: the hand-written file and its included files, resolved against a fixture's header as
-//! TOML and as JSON, leniently, their roles and their stored view, and the helpers that read one
-//! file alone.
+//! TOML and as JSON, leniently, their roles, their stored view and their analyses, each alias of a
+//! decoded item joined with an annotation the sidecar gives as its item, and the helpers that read
+//! one file alone.
 #![no_main]
 
 use std::sync::LazyLock;
@@ -28,7 +29,21 @@ fuzz_target!(|data: &[u8]| {
             text: p.get(1).copied().unwrap_or_default(),
         })
         .collect();
-    let _ = annotations::resolve_lenient(hand, &included, &HEADER, None);
+    let lenient = annotations::resolve_lenient(hand, &included, &HEADER, None);
+    if let Some(a) = lenient.annotations.first() {
+        for (_, alias) in &lenient.pending {
+            let _ = alias.resolve(annotations::Item {
+                start: a.start,
+                end: a.end,
+                channels: a.channels.clone(),
+                label: a.label.clone(),
+                measure: a.measure.clone(),
+                values: a.values.clone(),
+            });
+        }
+    }
+    let _ = annotations::analyses(hand, &included, &HEADER);
+    let _ = annotations::analyses_json(hand, &included, &HEADER);
     let _ = annotations::roles(hand, &included);
     let _ = annotations::roles_json(hand, &included);
     let _ = annotations::view(hand, &HEADER);
@@ -40,7 +55,8 @@ fuzz_target!(|data: &[u8]| {
         let _ = annotations::generator_source(i.text);
         let _ = annotations::generator_roles(i.text);
     }
-    for time in hand.lines().take(8) {
-        let _ = annotations::ticks(&annotations::Time::Text(time.into()), HEADER.timebase);
+    for line in hand.lines().take(8) {
+        let _ = annotations::ticks(&annotations::Time::Text(line.into()), HEADER.timebase);
+        let _ = annotations::Citation::parse(line);
     }
 });

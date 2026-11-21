@@ -1505,6 +1505,7 @@ fn repair_and_recut_leave_out_an_annotation_its_bundle_would_not_resolve() {
             .collect();
         resolve(&files["rec.annotations.toml"], &included, header, None)
             .unwrap()
+            .annotations
             .into_iter()
             .map(|a| a.id)
             .collect()

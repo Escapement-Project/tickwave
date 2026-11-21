@@ -237,6 +237,31 @@ pub fn declared<'a>(
     (firsts, problems)
 }
 
+/// The roles a view keys and paints with where decoders run (ANNOTATIONS.md, "Roles"): `declared`,
+/// the sidecar's, in their order, then each role a decoder names that the sidecar doesn't declare,
+/// `decoders` in `[[decode]]` order and each one's roles in its own. A role the sidecar declares
+/// wins by name, and that is no problem. A decoder's role takes what a declaration of its name
+/// alone gives: its name as its label, no weight, its colour from its place, and a solid line.
+pub fn with_decoders<'a>(
+    declared: &[Role],
+    decoders: impl IntoIterator<Item = &'a [&'a str]>,
+) -> Vec<Role> {
+    let mut roles = declared.to_vec();
+    let mut names: BTreeSet<&str> = declared.iter().map(|r| r.name.as_str()).collect();
+    for &name in decoders.into_iter().flatten() {
+        if names.insert(name) {
+            roles.push(Role {
+                name: name.to_owned(),
+                label: name.to_owned(),
+                colour: None,
+                weight: 0.0,
+                dash: None,
+            });
+        }
+    }
+    roles
+}
+
 /// The names `files` declare, as `declared` reads their tables: a declaration the schema refuses
 /// still names its role, so a paint naming it is not undeclared as well.
 pub(crate) fn names<'a>(files: impl IntoIterator<Item = &'a [Value]>) -> BTreeSet<&'a str> {

@@ -1262,7 +1262,8 @@ fn generated_annotations_come_over_mapped_and_hand_written_ones_are_counted() {
         &h,
         Some("merged.tickwave"),
     )
-    .unwrap();
+    .unwrap()
+    .annotations;
     let got: Vec<Resolved> = resolved
         .iter()
         .map(|a| {
@@ -1344,6 +1345,7 @@ fn resolved_in(file: &[u8], h: &Header) -> Vec<Measured> {
         .collect();
     escapement_tickwave_format::annotations::resolve(&files[toml], &included, h, None)
         .unwrap()
+        .annotations
         .into_iter()
         .map(|a| {
             (
@@ -2504,7 +2506,7 @@ fn a_later_minor_versions_generator_file_comes_over_whole() {
     let id = footer.header.content_id;
     let head = |id: &dyn std::fmt::Display| {
         format!(
-            r#"{{"format":"tickwave-annotations/1.1","source":"dec","version":"9f3c2e1","recording_id":"{id}","role":[{{"name":"probe","shade":1}}],"palette":"warm"}}"#
+            r#"{{"format":"tickwave-annotations/1.2","source":"dec","version":"9f3c2e1","recording_id":"{id}","role":[{{"name":"probe","shade":1}}],"palette":"warm"}}"#
         )
     };
     let lines = [

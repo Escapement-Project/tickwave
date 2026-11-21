@@ -1476,7 +1476,7 @@ fn load_sidecar(
     header: &Header,
     recording: &Path,
     sidecar: &Path,
-) -> Result<(Vec<annotations::Annotation>, SidecarFiles)> {
+) -> Result<(annotations::Checked, SidecarFiles)> {
     let files = read_sidecar(sidecar)?;
     let resolved = resolve_sidecar(header, recording, sidecar, &files)?;
     Ok((resolved, files))
@@ -1525,13 +1525,13 @@ fn with_includes(sidecar: &Path, hand: String) -> SidecarFiles {
     files
 }
 
-/// Checks a sidecar's `files` against the recording whose header is `header`: the annotations,
-/// or every problem.
+/// Checks a sidecar's `files` against the recording whose header is `header`: the annotations and
+/// the aliases of decoded items, or every problem.
 fn resolve_files(
     header: &Header,
     recording: &Path,
     files: &SidecarFiles,
-) -> Result<Vec<annotations::Annotation>, Vec<String>> {
+) -> Result<annotations::Checked, Vec<String>> {
     let included: Vec<Included<'_>> = files[1..]
         .iter()
         .map(|(name, text)| Included { name, text })
@@ -1549,7 +1549,7 @@ fn resolve_sidecar(
     recording: &Path,
     sidecar: &Path,
     files: &SidecarFiles,
-) -> Result<Vec<annotations::Annotation>> {
+) -> Result<annotations::Checked> {
     match resolve_files(header, recording, files) {
         Ok(resolved) => Ok(resolved),
         Err(problems) => {
@@ -1568,18 +1568,36 @@ fn check_annotations(recording: &Path, sidecar: &Path, json: bool) -> Result<()>
     let (_, _, head) = read_footer(recording)?;
     let (resolved, _) = load_sidecar(&head.header, recording, sidecar)?;
     if json {
+        // An alias of a decoded item has its `ref` and no span until a decode resolves it
+        // (ANNOTATIONS.md, "Resolved annotations").
+        let mut list = resolved
+            .annotations
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<serde_json::Result<Vec<_>>>()?;
+        for (at, alias) in &resolved.pending {
+            let mut alias = serde_json::to_value(alias)?;
+            alias["source"] = serde_json::Value::Null;
+            list.insert((*at).min(list.len()), alias);
+        }
         writeln!(
             std::io::stdout(),
             "{}",
-            serde_json::to_string_pretty(&resolved)?
+            serde_json::to_string_pretty(&list)?
         )?;
     } else {
-        let generated = resolved.iter().filter(|a| a.source.is_some()).count();
+        let all = &resolved.annotations;
+        let generated = all.iter().filter(|a| a.source.is_some()).count();
+        let waiting = match resolved.pending.len() {
+            0 => String::new(),
+            1 => ", and 1 alias of a decoded item, which a decode resolves".into(),
+            n => format!(", and {n} aliases of decoded items, which a decode resolves"),
+        };
         info!(
-            "{}: {} annotations, {} hand-written and {generated} generated, all check",
+            "{}: {} annotations, {} hand-written and {generated} generated, all check{waiting}",
             sidecar.display(),
-            resolved.len(),
-            resolved.len() - generated
+            all.len(),
+            all.len() - generated
         );
     }
     Ok(())
@@ -1645,7 +1663,7 @@ fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()> {
         "{}: {} with {} annotations",
         output.display(),
         recording.display(),
-        resolved.len()
+        resolved.annotations.len() + resolved.pending.len()
     );
     Ok(())
 }
@@ -1992,7 +2010,7 @@ fn sidecar_for(
                 "{}: with its sidecar {}, {} annotations",
                 recording.display(),
                 path.display(),
-                resolved.len()
+                resolved.annotations.len() + resolved.pending.len()
             );
             true
         }

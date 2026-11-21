@@ -1,7 +1,7 @@
 // The page's side of the decoder: a Source for each .tickwave recording, answered by one worker that
 // holds the WASM module. The worker starts when something first needs a recording.
 
-import { declaredFromCore, fromCore, NONE_DECLARED, type CoreAnnotation, type Sidecar, type StoredView } from "../annotations.ts";
+import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type CoreAnnotation, type Sidecar, type StoredView, type Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
 import type { PeriodStats } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
@@ -212,7 +212,7 @@ export class WasmSource implements Source {
    * whole. */
   async bundled(): Promise<Sidecar | null> {
     const read = await this.bundledIn(null);
-    return read && { annotations: read.annotations, ...(read.declared ?? NONE_DECLARED), notes: read.notes };
+    return read && { annotations: read.annotations, ...(read.declared ?? NONE_DECLARED), notes: read.notes, analyses: read.analyses, pending: read.pending };
   }
 
   /** A local file's sidecar files when it came with them, whole; else the recording's bundled
@@ -227,17 +227,27 @@ export class WasmSource implements Source {
       const [text, ...texts] = await Promise.all([hand[0].text(), ...rest.map((f) => f.text())]);
       const json = await call<string>({ op: "resolve", key: this.#key, hand: text, names: rest.map((f) => f.name), texts, recordingFile: this.fileName });
       const whole = sidecarFromCore(json);
-      return { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole };
+      return { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending };
     }
     const read = await call<AnnotationsRead | null>({ op: "bundled", key: this.#key, span });
-    return read && { annotations: read.list.map(fromCore), problems: read.problems, notes: read.notes, complete: read.complete, declared: declaredFromCore(read.roles, read.view) };
+    return (
+      read && {
+        annotations: read.list.map(fromCore),
+        problems: read.problems,
+        notes: read.notes,
+        complete: read.complete,
+        declared: declaredFromCore(read.roles, read.view),
+        analyses: read.analyses,
+        pending: read.pending,
+      }
+    );
   }
 }
 
 /** A sidecar as the decoder resolves it whole (`Recording.resolveAnnotations`). */
 function sidecarFromCore(json: string): Sidecar {
-  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; notes: string[]; roles: Role[]; view: StoredView | null };
-  return { annotations: s.annotations.map(fromCore), notes: s.notes, ...declaredFromCore(s.roles, s.view) };
+  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; pending: Waiting[]; analyses: Analysis[]; notes: string[]; roles: Role[]; view: StoredView | null };
+  return { annotations: s.annotations.map(fromCore), notes: s.notes, analyses: s.analyses, pending: s.pending, ...declaredFromCore(s.roles, s.view) };
 }
 
 function abortOf(signal: AbortSignal): Promise<never> {

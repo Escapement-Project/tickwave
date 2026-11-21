@@ -14,8 +14,12 @@ use crate::model::Ratio;
 use crate::record::check_source;
 pub use crate::times::{ExactTicks, Time, exact_ticks, ticks};
 
+pub mod analyses;
+pub mod items;
 pub mod roles;
 pub mod view;
+pub use analyses::{Analysis, Input};
+pub use items::{Citation, Item, Pending, joined_label, joined_values};
 pub use roles::{Colour, Role};
 pub use view::View;
 
@@ -23,9 +27,9 @@ pub const FORMAT: &str = "tickwave-annotations/1";
 
 /// The latest minor version of `FORMAT` this reader knows. A file that names a later one,
 /// `tickwave-annotations/1.<minor>`, may hold keys this reader doesn't, at its top level, in an
-/// annotation, a role, a `measure` or `[view]`, and `measure`s of a `what` it doesn't know, which
-/// it leaves out (ANNOTATIONS.md, "Versions").
-const MINOR: u32 = 0;
+/// annotation, a role, a `measure`, `[view]` or a `[[decode]]` table, and `measure`s of a `what`
+/// it doesn't know, which it leaves out (ANNOTATIONS.md, "Versions").
+const MINOR: u32 = 1;
 
 /// The minor version a format names, `FORMAT` itself being minor 0: None for any other format.
 fn minor(format: &str) -> Option<u32> {
@@ -53,13 +57,14 @@ fn newer(format: Option<FormatOnly>) -> bool {
         .is_some_and(|m| m > MINOR)
 }
 
-const HAND_KEYS: [&str; 7] = [
+const HAND_KEYS: [&str; 8] = [
     "format",
     "recording",
     "recording_id",
     "include",
     "role",
     "view",
+    "decode",
     "annotation",
 ];
 const HEAD_KEYS: [&str; 5] = ["format", "source", "version", "recording_id", "role"];
@@ -73,7 +78,7 @@ type Map = serde_json::Map<String, Value>;
 
 /// What a reader leaves out of a file of a later minor version than it knows (ANNOTATIONS.md,
 /// "Versions"), each named in `left` by where it sits: the top-level keys outside `top`, and the
-/// keys it doesn't know of each annotation, role and `[view]` the file holds.
+/// keys it doesn't know of each annotation, role, `[view]` and `[[decode]]` table the file holds.
 fn known_file(file: &mut Map, top: &[&str], left: &mut BTreeSet<String>) {
     file.retain(|k, _| known(top, k, "", left));
     if let Some(Value::Array(list)) = file.get_mut("annotation") {
@@ -84,6 +89,11 @@ fn known_file(file: &mut Map, top: &[&str], left: &mut BTreeSet<String>) {
     if let Some(Value::Array(list)) = file.get_mut("role") {
         for r in list.iter_mut().filter_map(Value::as_object_mut) {
             r.retain(|k, _| known(&roles::KEYS, k, "role.", left));
+        }
+    }
+    if let Some(Value::Array(list)) = file.get_mut("decode") {
+        for t in list.iter_mut().filter_map(Value::as_object_mut) {
+            t.retain(|k, _| known(&analyses::KEYS, k, "decode.", left));
         }
     }
     if let Some(Value::Object(v)) = file.get_mut("view") {
@@ -305,6 +315,9 @@ struct HandFile {
     role: Vec<serde_json::Value>,
     /// Checked by `view::view`.
     view: Option<serde_json::Value>,
+    /// Checked by `analyses::read`, which names a table in each problem.
+    #[serde(default)]
+    decode: Vec<serde_json::Value>,
     #[serde(default)]
     annotation: Vec<Entry>,
 }
@@ -735,6 +748,65 @@ pub fn view_json(hand: &str, header: &Header) -> Result<Option<View>, Vec<String
     }
 }
 
+/// The analyses a sidecar runs over its recording (ANNOTATIONS.md, "Decoding"), `hand` its
+/// hand-written file's TOML and `included` the files it includes, each whole or its first line
+/// alone, held to the recording's `header`: the `[[decode]]` tables that hold to the rules, in the
+/// file's order, and every problem with them, as `resolve` reports them. A table that breaks a
+/// rule is left out, and so is each that reads it.
+#[cfg(feature = "toml")]
+pub fn analyses(
+    hand: &str,
+    included: &[Included<'_>],
+    header: &Header,
+) -> (Vec<Analysis>, Vec<String>) {
+    match hand_toml(hand) {
+        Ok(file) => {
+            let read = analyses_in(&file, included, header);
+            (read.kept, read.problems)
+        }
+        Err(e) => (Vec::new(), vec![format!("the TOML file: {e}")]),
+    }
+}
+
+/// As `analyses`, with the hand-written file's TOML already parsed and written out as JSON.
+pub fn analyses_json(
+    hand: &str,
+    included: &[Included<'_>],
+    header: &Header,
+) -> (Vec<Analysis>, Vec<String>) {
+    match hand_json(hand) {
+        Ok(file) => {
+            let read = analyses_in(&file, included, header);
+            (read.kept, read.problems)
+        }
+        Err(e) => (Vec::new(), vec![format!("the TOML file: {e}")]),
+    }
+}
+
+/// `file`'s `[[decode]]` tables read against `header`'s channels and the names of the generators
+/// `included` holds. A file of minor version 0 holds none: tables in one are a problem, and are not
+/// read.
+fn analyses_in(file: &HandFile, included: &[Included<'_>], header: &Header) -> analyses::Read {
+    match minor(&file.format) {
+        Some(0) if !file.decode.is_empty() => analyses::Read {
+            problems: vec![format!(
+                "the TOML file: [[decode]] needs format \"{FORMAT}.1\""
+            )],
+            ..analyses::Read::default()
+        },
+        Some(1..) => {
+            let generators: Vec<String> = included
+                .iter()
+                .filter_map(|inc| generator_source(inc.text))
+                .collect();
+            analyses::read(&file.decode, &generators, |c| {
+                header.channels.iter().any(|h| h.name == c)
+            })
+        }
+        _ => analyses::Read::default(),
+    }
+}
+
 /// The roles `file` and the generator files' first lines declare, in sidecar order. A first line
 /// that doesn't read declares none: `find` names its problem.
 fn declared_in(file: &HandFile, included: &[Included<'_>]) -> (Vec<Role>, Vec<String>) {
@@ -751,16 +823,27 @@ fn declared_in(file: &HandFile, included: &[Included<'_>]) -> (Vec<Role>, Vec<St
     )
 }
 
+/// A sidecar that checks, resolved: its annotations, and its aliases of decoded items, which wait
+/// for a decode (ANNOTATIONS.md, "Decoded items").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Checked {
+    /// In sidecar order.
+    pub annotations: Vec<Annotation>,
+    /// Each with the index it takes in `annotations` once it is resolved and each before it is put
+    /// in first: so in sidecar order.
+    pub pending: Vec<(usize, Pending)>,
+}
+
 /// Resolves and checks a sidecar against the recording's header, and against the recording's
 /// file name when the caller knows it. `hand` is the hand-written file's TOML. Returns the
-/// annotations, or every problem found.
+/// annotations and the aliases of decoded items, or every problem found.
 #[cfg(feature = "toml")]
 pub fn resolve(
     hand: &str,
     included: &[Included<'_>],
     header: &Header,
     recording_file: Option<&str>,
-) -> Result<Vec<Annotation>, Vec<String>> {
+) -> Result<Checked, Vec<String>> {
     match hand_toml(hand) {
         Ok(file) => resolve_file(file, included, header, recording_file),
         Err(e) => Err(vec![format!("the TOML file: {e}")]),
@@ -779,7 +862,7 @@ pub fn resolve_json(
     included: &[Included<'_>],
     header: &Header,
     recording_file: Option<&str>,
-) -> Result<Vec<Annotation>, Vec<String>> {
+) -> Result<Checked, Vec<String>> {
     match hand_json(hand) {
         Ok(file) => resolve_file(file, included, header, recording_file),
         // The position is in the JSON the page made from the TOML, not in any file its author has.
@@ -821,18 +904,43 @@ enum Owner<'a> {
     Sidecar,
 }
 
-/// A sidecar resolved as far as it goes: each annotation that resolved, with its place in
-/// sidecar order and its file, and every problem found, with whom it belongs to.
+/// A sidecar resolved as far as it goes: each annotation that resolved and each alias of a decoded
+/// item, with its place in sidecar order and its file, the ids of the analyses the file declares
+/// and leaves out, and every problem found, with whom it belongs to.
 struct Found<'a> {
     annotations: Vec<(usize, At<'a>, Annotation)>,
+    pending: Vec<(usize, At<'a>, Pending)>,
+    analyses_left_out: BTreeSet<String>,
     problems: Vec<(Owner<'a>, String)>,
 }
 
+/// What a lenient reader keeps of a `Found`, each with its place in sidecar order, and why it
+/// leaves out each alias whose target it leaves out.
+struct Kept<'f> {
+    annotations: Vec<(usize, &'f Annotation)>,
+    pending: Vec<(usize, &'f Pending)>,
+    problems: Vec<String>,
+}
+
+/// `pending`, each at its place in sidecar order, with that made the index it takes among the
+/// annotations at places `kept` and the pending before it. Both are in sidecar order.
+fn merged(
+    kept: &[usize],
+    pending: impl IntoIterator<Item = (usize, Pending)>,
+) -> Vec<(usize, Pending)> {
+    pending
+        .into_iter()
+        .enumerate()
+        .map(|(before, (place, alias))| (kept.partition_point(|&k| k < place) + before, alias))
+        .collect()
+}
+
 impl Found<'_> {
-    /// The annotations a lenient reader keeps, with their places: those but the ones that break a
-    /// rule, or whose file's first line does. And why it leaves out each `ref` whose target it
-    /// leaves out: a `ref` resolves only to an annotation the reader keeps.
-    fn kept(&self) -> (Vec<(usize, &Annotation)>, Vec<String>) {
+    /// What a lenient reader keeps: the annotations and aliases but the ones that break a rule, or
+    /// whose file's first line does. A `ref` resolves only to an annotation the reader keeps, and
+    /// cites only an item of an analysis it keeps, so it leaves out an alias of one it leaves out,
+    /// and says why.
+    fn kept(&self) -> Kept<'_> {
         let mut entries = BTreeSet::new();
         let mut files = BTreeSet::new();
         for (owner, _) in &self.problems {
@@ -880,7 +988,30 @@ impl Found<'_> {
             })
             .map(|(p, _, a)| (*p, a))
             .collect();
-        (kept, problems)
+        let pending = self
+            .pending
+            .iter()
+            .filter(|(p, at, alias)| {
+                if dropped(*p, at) {
+                    return false;
+                }
+                let analysis = alias.citation.split('/').next().unwrap_or_default();
+                if self.analyses_left_out.contains(analysis) {
+                    problems.push(format!(
+                        "{at}: ref {:?} cites an item of analysis {analysis:?}, which is left out",
+                        alias.citation
+                    ));
+                    return false;
+                }
+                true
+            })
+            .map(|(p, _, alias)| (*p, alias))
+            .collect();
+        Kept {
+            annotations: kept,
+            pending,
+            problems,
+        }
     }
 }
 
@@ -889,13 +1020,16 @@ fn resolve_file(
     included: &[Included<'_>],
     header: &Header,
     recording_file: Option<&str>,
-) -> Result<Vec<Annotation>, Vec<String>> {
+) -> Result<Checked, Vec<String>> {
     let found = find(file, included, header, recording_file, None);
-    if found.problems.is_empty() {
-        Ok(found.annotations.into_iter().map(|(.., a)| a).collect())
-    } else {
-        Err(found.problems.into_iter().map(|(_, p)| p).collect())
+    if !found.problems.is_empty() {
+        return Err(found.problems.into_iter().map(|(_, p)| p).collect());
     }
+    let places: Vec<usize> = found.annotations.iter().map(|(p, ..)| *p).collect();
+    Ok(Checked {
+        annotations: found.annotations.into_iter().map(|(.., a)| a).collect(),
+        pending: merged(&places, found.pending.into_iter().map(|(p, _, a)| (p, a))),
+    })
 }
 
 /// A sidecar resolved the way a reader shows one (FORMAT.md, "Annotations"): each annotation that
@@ -904,6 +1038,8 @@ fn resolve_file(
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Resolved {
     pub annotations: Vec<Annotation>,
+    /// The aliases of decoded items kept, each with its index, as `Checked`'s.
+    pub pending: Vec<(usize, Pending)>,
     pub problems: Vec<String>,
 }
 
@@ -1061,8 +1197,16 @@ fn apart<'a>(
 ) -> Apart<'a> {
     let order = in_include_order(&file.include, included);
     let found = find(file, included, header, None, Some(targets));
-    let (kept, left_out) = found.kept();
-    let annotations = kept.into_iter().map(|(p, a)| (p, a.clone())).collect();
+    let Kept {
+        annotations,
+        pending,
+        problems: left_out,
+    } = found.kept();
+    let annotations = annotations
+        .into_iter()
+        .map(|(p, a)| (p, a.clone()))
+        .collect();
+    let pending = pending.into_iter().map(|(p, a)| (p, a.clone())).collect();
     let dropped = |owner: Owner<'_>| found.problems.iter().any(|(o, _)| *o == owner);
     let files = order
         .into_iter()
@@ -1072,6 +1216,7 @@ fn apart<'a>(
     problems.extend(left_out);
     Apart {
         annotations,
+        pending,
         files,
         problems,
     }
@@ -1082,6 +1227,9 @@ fn apart<'a>(
 pub struct Apart<'a> {
     /// The hand-written file's annotations kept, each with its place in it.
     pub annotations: Vec<(usize, Annotation)>,
+    /// The hand-written file's aliases of decoded items kept, each with its place in it, as
+    /// `annotations`'.
+    pub pending: Vec<(usize, Pending)>,
     /// The included files in sidecar order, which puts their lines after the hand-written file's
     /// annotations, each with whether its lines are kept: not where its first line breaks a rule.
     pub files: Vec<(&'a str, bool)>,
@@ -1099,18 +1247,25 @@ pub fn resolve_lenient(
     match hand_toml(hand) {
         Ok(file) => {
             let found = find(file, included, header, recording_file, None);
-            let (kept, left_out) = found.kept();
-            let annotations = kept.into_iter().map(|(_, a)| a.clone()).collect();
+            let Kept {
+                annotations,
+                pending,
+                problems: left_out,
+            } = found.kept();
+            let places: Vec<usize> = annotations.iter().map(|(p, _)| *p).collect();
+            let pending = merged(&places, pending.into_iter().map(|(p, a)| (p, a.clone())));
+            let annotations = annotations.into_iter().map(|(_, a)| a.clone()).collect();
             let mut problems: Vec<String> = found.problems.into_iter().map(|(_, p)| p).collect();
             problems.extend(left_out);
             Resolved {
                 annotations,
+                pending,
                 problems,
             }
         }
         Err(e) => Resolved {
-            annotations: Vec::new(),
             problems: vec![format!("the TOML file: {e}")],
+            ..Resolved::default()
         },
     }
 }
@@ -1177,6 +1332,10 @@ fn find<'a>(
     if let Some(Err(view_problems)) = file.view.as_ref().map(|v| view::view(v, header)) {
         problems.extend(view_problems.into_iter().map(|p| (Owner::Sidecar, p)));
     }
+    // A reader leaves out an analysis that breaks a rule, and keeps the rest of the file.
+    let mut tables = analyses_in(&file, included, header);
+    problems.extend(tables.problems.drain(..).map(|p| (Owner::Sidecar, p)));
+    let item_refs = minor(&file.format).is_some_and(|m| m >= 1);
     let listed: BTreeSet<&str> = file.include.iter().map(String::as_str).collect();
     let given: BTreeSet<&str> = included.iter().map(|i| i.name).collect();
     for name in listed.difference(&given) {
@@ -1248,6 +1407,7 @@ fn find<'a>(
     // (position in sidecar order, where it came from, annotation)
     let mut plain = Vec::with_capacity(entries.len());
     let mut refs = Vec::new();
+    let mut pending = Vec::new();
     for (position, (source, entry, at)) in entries.into_iter().enumerate() {
         let id = match &source {
             Some(s) => format!("{s}/{}", entry.id),
@@ -1281,6 +1441,43 @@ fn find<'a>(
                     own,
                     format!("{at}: a ref takes its span from its target; drop start and end"),
                 ));
+            }
+            // No analysis takes a generator's name, so a first segment that names an analysis
+            // makes the ref a citation.
+            let analysis = target.split('/').next().unwrap_or_default();
+            if source.is_none() && tables.declared.contains(analysis) {
+                if let Err(why) = Citation::parse(&target) {
+                    problems.push((own, format!("{at}: ref {target:?}: {why}")));
+                }
+                for (given, field, from) in [
+                    (entry.channels.is_some(), "channels", "the item's channels"),
+                    (
+                        entry.measure.is_some(),
+                        "measure",
+                        "the measure the item's kind declares",
+                    ),
+                ] {
+                    if given {
+                        problems.push((
+                            own,
+                            format!("{at}: an alias of a decoded item takes {from}; drop {field}"),
+                        ));
+                    }
+                }
+                pending.push((
+                    position,
+                    at,
+                    Pending {
+                        id,
+                        citation: target,
+                        label: entry.label,
+                        kind: entry.kind,
+                        text: entry.text,
+                        paint: entry.paint,
+                        values: entry.values,
+                    },
+                ));
+                continue;
             }
             refs.push((position, id, target, entry, at));
             continue;
@@ -1350,6 +1547,12 @@ fn find<'a>(
                     format!(
                         "{at}: ref {target:?} names a hand-written annotation, not a generated one"
                     )
+                } else if item_refs {
+                    let first = target.split('/').next().unwrap_or_default();
+                    format!(
+                        "{at}: ref {target:?} does not resolve: no generated annotation has this \
+                         id, and no [[decode]] table is {first:?}"
+                    )
                 } else {
                     format!("{at}: ref {target:?} does not resolve")
                 },
@@ -1395,6 +1598,8 @@ fn find<'a>(
     plain.sort_by_key(|(position, ..)| *position);
     Found {
         annotations: plain,
+        pending,
+        analyses_left_out: tables.left_out,
         problems,
     }
 }
@@ -1432,6 +1637,7 @@ mod tests {
     fn the_keys_a_later_version_keeps_are_the_fields_this_one_reads() {
         assert_eq!(fields_of::<Entry>(), ENTRY_KEYS);
         assert_eq!(fields_of::<Measure>(), MEASURE_KEYS);
+        assert_eq!(fields_of::<HandFile>(), HAND_KEYS);
     }
 
     #[test]

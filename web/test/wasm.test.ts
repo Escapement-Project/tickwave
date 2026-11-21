@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { HttpBytes, MemoryBytes, type Bytes, type Fetch } from "../src/wasm/bytes.ts";
 import { Opened, setCacheBytes } from "../src/wasm/opened.ts";
 import { handJson } from "../src/wasm/hand.ts";
+import type { Analysis, Waiting } from "../src/annotations.ts";
 import { FIRST_READ } from "../src/wasm/protocol.ts";
 import { readFixture } from "../src/fixture-file.ts";
 import { formatLevels, MemorySource } from "../src/memory-source.ts";
@@ -698,10 +699,38 @@ test("a sidecar of a later minor version resolves as this one, with a note of wh
   const resolve = (toml: string) =>
     JSON.parse(r.resolveAnnotations(handJson(toml, "hand.toml").json, ["identify-swd.swd.jsonl"], [jsonl], "identify-swd.tickwave")) as { annotations: unknown[]; notes: string[] };
   const known = resolve(toml);
-  const later = resolve(toml.replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"') + '\n[[decode]]\nid = "swd"\n');
+  const later = resolve(toml.replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.2"') + '\n[[chart]]\nid = "swd"\n');
   assert.deepEqual(later.annotations, known.annotations);
   assert.deepEqual(known.notes, []);
-  assert.deepEqual(later.notes, ['the TOML file: "tickwave-annotations/1.1" is newer than this reader, which leaves out decode']);
+  assert.deepEqual(later.notes, ['the TOML file: "tickwave-annotations/1.2" is newer than this reader, which leaves out chart']);
+});
+
+test("a 1.1 sidecar's analyses come through, and its aliases of decoded items wait for a decode at their places", async () => {
+  const r = await openTickwave("fixtures/identify-swd.tickwave");
+  const jsonl = execFileSync(process.execPath, ["scripts/swd-annotations.ts", "fixtures/identify-swd.tickwave"], { encoding: "utf8" });
+  const toml =
+    readFileSync(at("fixtures/identify-swd.annotations.toml"), "utf8").replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"') +
+    '\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\nsettings = { pause = "20 ms" }\n' +
+    '\n[[annotation]]\nid = "first-read"\nref = "wire/transfer/377094557"\nlabel = "The first read"\nvalues = { asked = "1 MHz" }\n';
+  const hand = handJson(toml, "hand.toml").json;
+  type Read = { annotations: { id: string }[]; pending: Waiting[]; analyses: Analysis[] };
+  const whole = JSON.parse(r.resolveAnnotations(hand, ["identify-swd.swd.jsonl"], [jsonl], "identify-swd.tickwave")) as Read;
+  assert.deepEqual(whole.analyses, [{ id: "wire", decoder: "swd", version: 1, label: null, inputs: { SWCLK: "SWCLK", SWDIO: "SWDIO" }, settings: { pause: "20 ms" } }]);
+  const alias = { id: "first-read", ref: "wire/transfer/377094557", label: "The first read", kind: null, text: null, paint: null, values: { asked: "1 MHz" } };
+  // After the file's 8 others, each resolved: the ninth place in the list.
+  assert.deepEqual(whole.pending, [{ place: 8, alias }]);
+  assert.ok(!whole.annotations.some((a) => a.id === "first-read"));
+  // Read as a bundle's, with no generated annotation to follow a ref to: only attach and
+  // reset-clock resolve, and the alias's place is still its place in the file.
+  const head = jsonl.split("\n", 1)[0];
+  const raw = new (wasm().Recording)(ONE, ONE.length);
+  const apart = JSON.parse(raw.resolveBundled(hand, ["identify-swd.swd.jsonl"], [head], "[]")) as Omit<Read, "annotations"> & { annotations: { place: number }[] };
+  assert.deepEqual(
+    apart.annotations.map((a) => a.place),
+    [1, 7],
+  );
+  assert.deepEqual(apart.pending, [{ place: 8, alias }]);
+  assert.deepEqual(apart.analyses, whole.analyses);
 });
 
 test("the sidecar resolves through the Rust core, and its problems come back", async () => {

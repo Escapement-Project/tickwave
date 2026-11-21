@@ -447,6 +447,45 @@ fn main() {
     );
     let declaring = [&serde_json::to_vec(&head).unwrap()[..], &jsonl[head_end..]].concat();
     c.put("annotations", "roles", &[&roles[..], b"\0identify-swd.swd.jsonl\0", &declaring[..]].concat());
+    // A 1.1 file: `[[decode]]` tables, one reading another, and aliases of decoded items, one with
+    // a discriminator. Then each rule broken: a table named as the generator, a cycle, a channel
+    // the recording lacks, and a citation of no item's shape.
+    let format = |text: &[u8]| {
+        String::from_utf8_lossy(text).replacen(
+            "format = \"tickwave-annotations/1\"",
+            "format = \"tickwave-annotations/1.1\"",
+            1,
+        )
+    };
+    let decoding = format(&toml)
+        + "\n[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\nlabel = \"SWD\"\n\
+           inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n\n[[decode]]\nid = \"adi\"\n\
+           decoder = \"adiv5\"\nversion = 1\ninputs = { transfers = { analysis = \"wire\" } }\n\
+           settings = { pause = \"20 ms\", list = [1, 2] }\n\n[[annotation]]\nid = \"read\"\n\
+           ref = \"wire/transfer/377094557\"\nlabel = \"The first read\"\n\
+           values = { asked = \"1 MHz\" }\n\n[[annotation]]\nid = \"access\"\n\
+           ref = \"adi/access/377094557.1\"\n";
+    c.put(
+        "annotations",
+        "decode",
+        &[
+            decoding.as_bytes(),
+            b"\0identify-swd.swd.jsonl\0",
+            &jsonl[..],
+        ]
+        .concat(),
+    );
+    let broken = format(&toml)
+        + "\n[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\ninputs = {}\n\n\
+           [[decode]]\nid = \"a\"\ndecoder = \"d\"\nversion = 1\n\
+           inputs = { up = { analysis = \"b\" }, clock = \"TCK\" }\n\n[[decode]]\nid = \"b\"\n\
+           decoder = \"d\"\nversion = 4294967296\ninputs = { up = { analysis = \"a\" } }\n\n\
+           [[annotation]]\nid = \"bad\"\nref = \"a/kind/0123\"\nchannels = [\"SWCLK\"]\n";
+    c.put(
+        "annotations",
+        "decode-broken",
+        &[broken.as_bytes(), b"\0identify-swd.swd.jsonl\0", &jsonl[..]].concat(),
+    );
     for (name, op) in [
         (
             "insert",

@@ -468,3 +468,43 @@ mod common {
         }
     }
 }
+
+/// ANNOTATIONS.md, "Roles": where decoders run, the sidecar's roles come first, in their order, a
+/// declared one winning by name without a problem; then each decoder's others, decoders in
+/// `[[decode]]` order and each one's in its own. A decoder's role takes what a declaration of its
+/// name alone gives.
+#[test]
+fn a_decoders_roles_join_the_declared_after_them() {
+    use escapement_tickwave_format::annotations::roles::with_decoders;
+    let (declared, problems) = roles_of(
+        "[[role]]\nname = \"neither\"\nlabel = \"neither drives\"\ncolour = [\"#8a8a8a\", \"#5c5c5c\"]\ndash = [2, 1]\n",
+        r#"[{"name": "probe", "label": "probe drives"}]"#,
+    );
+    assert_eq!(problems, Vec::<String>::new());
+    let swd: &[&str] = &["probe", "target", "neither"];
+    let jtag: &[&str] = &["tap", "target", "probe"];
+    let got = with_decoders(&declared, [swd, jtag]);
+    let names: Vec<&str> = got.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["neither", "probe", "target", "tap"]);
+    // The declarations stand as declared, in their places: a page that declares its first role
+    // keeps the trace's colour on it.
+    assert_eq!(got[..2], declared[..]);
+    assert_eq!(
+        got[2],
+        Role {
+            name: "target".into(),
+            label: "target".into(),
+            colour: None,
+            weight: 0.0,
+            dash: None,
+        }
+    );
+    // In [[decode]] order: the second decoder's own order puts tap before target, but target is
+    // the first decoder's already.
+    let got = with_decoders(&declared, [jtag, swd]);
+    let names: Vec<&str> = got.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["neither", "probe", "tap", "target"]);
+    // With none declared, the first decoder's first role is first.
+    let got = with_decoders(&[], [swd]);
+    assert_eq!(got[0].name, "probe");
+}
