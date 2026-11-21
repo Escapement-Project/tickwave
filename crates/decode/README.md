@@ -60,6 +60,8 @@ analysis under it and everything stacked on that.
 - `recipe`: the analyses to run over a recording, as a recipe's `[[decode]]` tables name them,
   bound through a `Registry` of decoders the host application passes; and `recipe::reading`, a
   kind's measure taken over an item's span on the channel its port is bound to.
+- `serde`: `Serialize` and `Deserialize` for the output's types (`Id`, `Span`, `Value`,
+  `Element` and the rest), for a decoder that writes its state with serde.
 
 With no default features, the crate is the contract and the host alone, and builds for wasm32.
 
@@ -96,7 +98,15 @@ checkpoints. `CONTRACT` is the version this host runs. A host whose contract is 
 decoder that targets `M.m` for any `m` up to `h`, since a minor version only adds. A host refuses
 a decoder that targets any other when the decoder is added, never mid-run. Version 1.1 adds
 measures on kinds, a stacked kind's measure on its chain's wire port, time settings, counts with
-their thousands marked (`Notation::Grouped`) and labels that name a linked item's field; a decoder
-that declares any of them targets 1.1. A decoder's own major version is its
-output schema's: its kinds and fields keep their meaning within it. A recipe names the major
-version it binds.
+their thousands marked (`Notation::Grouped`), labels that name a linked item's field, and what a
+decode record needs (below); a decoder that declares any of them targets 1.1. A decoder's own
+major version is its output schema's: its kinds and fields keep their meaning within it. A recipe
+names the major version it binds.
+
+`Definition::with_versions` gives a decoder's output and state versions, as `DECODING.md` defines
+them ("Versions and state as data"). `KindDecl::as_summary` marks a summary kind, whose parents
+are summary kinds too. A decoder with a state version writes its state as bytes between turns
+(`Decoder::write_state`). Its `Restorer`, given beside its factory, makes a decoder from those
+bytes and a binding, or a `StateError` from bytes that make no state. A registry's `Entry` holds
+one (`Entry::with_restorer`). `Decoder::save` copies a state for the host's checkpoints in
+memory.

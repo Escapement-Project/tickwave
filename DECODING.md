@@ -256,13 +256,13 @@ a version, and `tickwave decode --check` then reports each recording to decode a
 gate holds each reference decoder's items on its test recordings, and its state at their
 checkpoints, to what the repository stores, so either changing without its version fails the gate.
 
-A decoder whose state version is not 0 writes its state as bytes, between turns, and its definition
-makes a decoder again from those bytes and the binding it is restored with. So a checkpoint can be
-kept in a file and restored by another program, as a decode record's are. Its state keeps these
-rules:
+A decoder whose state version is not 0 writes its state as bytes, between turns. Its restorer is
+given beside its factory, and makes a decoder from those bytes and the binding it is restored with.
+A registry's entry holds it, made for a window size as the factory is. So a checkpoint can be kept
+in a file and restored by another program, as a decode record's are. Its state keeps these rules:
 
 - The bytes hold what the decoder's input so far left it, and not what it was bound with. Its
-  settings, and the size of window its factory takes, come from the binding that restores it.
+  settings come from the binding that restores it, and the window size from the restorer's.
 - A state has one spelling. Writing a state, making a decoder from the bytes and writing that
   decoder's state gives the same bytes. A map goes in key order, never in a hash map's, and nothing
   depends on an address, a buffer's capacity or the time.

@@ -131,6 +131,16 @@ cargo +nightly fuzz run decode_swd corpus/decode_swd -- \
     -rss_limit_mb=2048 -malloc_limit_mb=1024 -timeout=10
 ```
 
+`restore` makes one of those stacks' decoders from arbitrary bytes, as a decode record's
+checkpoint would, then runs the stack. `seeds` writes its seeds from the states the decoders wrote
+on a sample of the three decoder targets' corpora, so run those first:
+
+```sh
+mkdir -p corpus/restore
+cargo +nightly fuzz run restore corpus/restore seeds/restore -- \
+    -rss_limit_mb=2048 -malloc_limit_mb=1024 -timeout=10
+```
+
 The converter carries the viewer for `tickwave open` when it's built after the web build, with the
 `viewer` feature:
 
