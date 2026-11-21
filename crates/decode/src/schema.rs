@@ -5,6 +5,7 @@
 
 use crate::Mode;
 use crate::output::{FieldId, Id, KindId, Op, Ref, Status, Value};
+use crate::store::Item;
 use std::{borrow::Cow, collections::HashSet, fmt};
 
 pub type Name = Cow<'static, str>;
@@ -293,6 +294,14 @@ impl Label {
     pub fn field(mut self, f: FieldId) -> Self {
         self.0.push(LabelPiece::Field(f));
         self
+    }
+
+    /// Whether `item` holds every field it names.
+    pub fn applies(&self, item: &Item) -> bool {
+        (self.0.iter()).all(|p| match p {
+            LabelPiece::Field(f) => item.field(*f).is_some(),
+            LabelPiece::Text(_) => true,
+        })
     }
 }
 
@@ -1025,6 +1034,100 @@ impl Schema {
     pub fn kind_id(&self, name: &str) -> Option<KindId> {
         let k = self.kinds.iter().position(|k| k.name == name)?;
         Some(KindId(u16::try_from(k).ok()?))
+    }
+
+    /// A field's value as a label shows it: a word in hex as wide as its bits unless its field
+    /// declares another notation, a name by its declared name, a bool as 1 or 0, an unknown one
+    /// as a question mark.
+    pub fn value_text(&self, kind: KindId, field: FieldId, value: &Value) -> String {
+        let decl = (self.kind(kind)).and_then(|k| k.fields.get(usize::from(field.0)));
+        let notation = decl.and_then(|d| d.notation).unwrap_or(Notation::Hex);
+        match value {
+            Value::Word { value, bits } => match notation {
+                Notation::Decimal => value.to_string(),
+                Notation::Binary => {
+                    format!("0b{value:0width$b}", width = usize::from(*bits).max(1))
+                }
+                Notation::Hex => {
+                    let digits = usize::from(bits.div_ceil(4)).max(1);
+                    format!("0x{value:0digits$X}")
+                }
+            },
+            Value::Name(n) => match decl.map(|d| &d.ty) {
+                Some(FieldType::Name(list)) => {
+                    (list.get(usize::from(*n))).map_or_else(|| "?".into(), |s| s.to_string())
+                }
+                _ => "?".into(),
+            },
+            Value::Bool(b) => u8::from(*b).to_string(),
+            Value::Text(t) => t.clone(),
+            Value::Bits { bytes, bits } if notation == Notation::Binary => (0..*bits as usize)
+                .rev()
+                .map(|k| bytes.get(k / 8).is_some_and(|b| b >> (k % 8) & 1 == 1))
+                .map(|bit| if bit { '1' } else { '0' })
+                .collect(),
+            Value::Bits { bytes, .. } => bytes.iter().rev().map(|b| format!("{b:02X}")).collect(),
+            Value::Phase => String::new(),
+            Value::Unknown { .. } => "?".into(),
+        }
+    }
+
+    /// `kind`'s labels, in the order it lists them; none for no such kind.
+    pub fn labels(&self, kind: KindId) -> &[Label] {
+        self.kind(kind).map_or(&[], |k| &k.labels)
+    }
+
+    /// `label` written for `item`: its text, and each field it names as `value_text` writes it,
+    /// a field the item lacks left out; trimmed.
+    pub fn label_text(&self, label: &Label, item: &Item) -> String {
+        let mut out = String::new();
+        for p in &label.0 {
+            match p {
+                LabelPiece::Text(s) => out.push_str(s),
+                LabelPiece::Field(f) => {
+                    if let Some(x) = item.field(*f) {
+                        out.push_str(&self.value_text(item.id.kind, *f, &x.value));
+                    }
+                }
+            }
+        }
+        out.trim().to_string()
+    }
+
+    /// What a view heads `item` with: the first of its kind's labels, in the order it lists
+    /// them, that applies to the item, shows no value it could not know and is not empty,
+    /// written for it; else its kind's name. A kind lists its labels fullest first.
+    pub fn heading(&self, item: &Item) -> String {
+        self.heading_from(self.labels(item.id.kind), item)
+    }
+
+    /// `heading`, from `labels` in place of the kind's.
+    pub fn heading_from(&self, labels: &[Label], item: &Item) -> String {
+        self.first_label(labels, item, true)
+    }
+
+    /// The first of `labels` that applies to `item` and is not empty, written for it with a
+    /// value it could not know as a question mark; else its kind's name.
+    pub fn label_from(&self, labels: &[Label], item: &Item) -> String {
+        self.first_label(labels, item, false)
+    }
+
+    /// The first of `labels` that applies to `item` and is not empty, written for it, passing
+    /// over one that shows a value the item could not know where `known`; else its kind's name.
+    fn first_label(&self, labels: &[Label], item: &Item, known: bool) -> String {
+        let shows_unknown = |l: &Label| {
+            (l.0.iter()).any(|p| match p {
+                LabelPiece::Field(f) => {
+                    (item.field(*f)).is_some_and(|x| matches!(x.value, Value::Unknown { .. }))
+                }
+                LabelPiece::Text(_) => false,
+            })
+        };
+        (labels.iter())
+            .filter(|l| l.applies(item) && !(known && shows_unknown(l)))
+            .map(|l| self.label_text(l, item))
+            .find(|t| !t.is_empty())
+            .unwrap_or_else(|| (self.kind(item.id.kind)).map_or("?".into(), |k| k.name.to_string()))
     }
 
     /// Checks the schema on its own: unique names, bounds within the host's, and parents and links

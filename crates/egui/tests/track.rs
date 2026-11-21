@@ -24,7 +24,7 @@ use escapement_tickwave_decode::{
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
 use escapement_tickwave_egui::panel::{Analysis, Panel, PanelState};
 use escapement_tickwave_egui::track::{
-    self, Density, Labels, Track, condition, decoder_roles, driver_paints, value_text,
+    self, Density, Labels, Track, condition, decoder_roles, driver_paints,
 };
 use escapement_tickwave_egui::{Graph, ViewState, Viewer, Window};
 use escapement_tickwave_view::cursor::timeline_map;
@@ -481,54 +481,19 @@ fn a_tracks_rows_are_reserved_before_anything_is_decoded() {
     );
 }
 
+/// The decoders' own fields as a label writes them (`Schema::value_text`, whose notations
+/// decode's tests cover).
 #[test]
-fn a_bool_reads_as_a_bit_and_a_check_by_its_name() {
-    let tms = value_text(
-        &cjtag::schema(),
-        cjtag::PACKET,
-        cjtag::PACKET_TMS,
-        &Value::Bool(true),
-    );
-    let tdo = value_text(
-        &cjtag::schema(),
-        cjtag::PACKET,
-        cjtag::PACKET_TDO,
-        &Value::Bool(false),
-    );
+fn a_bool_reads_as_a_bit_a_check_by_its_name_and_a_length_in_decimal() {
+    let cjtag = cjtag::schema();
+    let tms = cjtag.value_text(cjtag::PACKET, cjtag::PACKET_TMS, &Value::Bool(true));
+    let tdo = cjtag.value_text(cjtag::PACKET, cjtag::PACKET_TDO, &Value::Bool(false));
     assert_eq!((tms.as_str(), tdo.as_str()), ("1", "0"));
-    let parity = |n| value_text(&swd::schema(), swd::TRANSFER, swd::PARITY, &Value::Name(n));
+    let parity = |n| swd::schema().value_text(swd::TRANSFER, swd::PARITY, &Value::Name(n));
     assert_eq!(parity(swd::PARITY_OK), "ok");
     assert_eq!(parity(swd::PARITY_BAD), "bad");
-}
-
-#[test]
-fn a_value_reads_in_its_fields_notation() {
-    use escapement_tickwave_decode::{
-        FieldDecl, FieldId, FieldType, KindDecl, KindId, Notation, Schema,
-    };
-    let schema = Schema::new(vec![KindDecl::new("k").with_fields(vec![
-        FieldDecl::new("address", FieldType::Word { bits: 12 }),
-        FieldDecl::new("length", FieldType::Word { bits: 32 }).in_notation(Notation::Decimal),
-        FieldDecl::new("mask", FieldType::Word { bits: 4 }).in_notation(Notation::Binary),
-        FieldDecl::new("bits", FieldType::Bits { max: 16 }).in_notation(Notation::Binary),
-        FieldDecl::new("bytes", FieldType::Bits { max: 16 }),
-    ])]);
-    let text = |f, v: &Value| value_text(&schema, KindId(0), FieldId(f), v);
-    let word = |value, bits| Value::Word { value, bits };
-    let bits = Value::Bits {
-        bytes: vec![0b0000_0110, 0b1].into(),
-        bits: 9,
-    };
-    assert_eq!(text(0, &word(0x2A, 12)), "0x02A");
-    assert_eq!(text(1, &word(256, 32)), "256");
-    assert_eq!(text(2, &word(0b0101, 4)), "0b0101");
-    assert_eq!(
-        text(3, &bits),
-        "100000110",
-        "the last bit first, as hex puts it"
-    );
-    assert_eq!(text(4, &bits), "0106");
-    let length = value_text(&jtag::schema(), jtag::IR_SCAN, jtag::LENGTH, &word(4, 32));
+    let word = Value::Word { value: 4, bits: 32 };
+    let length = jtag::schema().value_text(jtag::IR_SCAN, jtag::LENGTH, &word);
     assert_eq!(length, "4", "a scan's length in decimal");
 }
 
@@ -1070,7 +1035,7 @@ fn the_panel_shows_a_selected_transfer_in_full_and_an_access_with_its_links() {
     // Its fullest label: direction, port, address, acknowledgement and data.
     let text = |f| {
         let v = &transfer.field(f).unwrap().value;
-        value_text(&decoded[0].schema, transfer.id.kind, f, v)
+        decoded[0].schema.value_text(transfer.id.kind, f, v)
     };
     let fullest = [swd::DIR, swd::PORT, swd::A, swd::ACK, swd::DATA]
         .map(text)
@@ -1292,7 +1257,7 @@ fn pointing_at_a_section_or_the_heading_lights_its_span() {
     let fullest = [swd::DIR, swd::PORT, swd::A, swd::ACK, swd::DATA]
         .map(|f| {
             let v = &transfer.field(f).unwrap().value;
-            value_text(&decoded[0].schema, transfer.id.kind, f, v)
+            decoded[0].schema.value_text(transfer.id.kind, f, v)
         })
         .join(" ");
     h.get_by_label(&fullest).hover();

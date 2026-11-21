@@ -13,8 +13,7 @@
 
 use egui::{Align2, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2};
 use escapement_tickwave_decode::{
-    Closed, Element, FieldId, FieldType, Id, Item, KindId, Label, LabelPiece, Notation, Schema,
-    Span, Status, Tick, Value,
+    Closed, Element, Id, Item, KindId, Label, Schema, Span, Status, Tick, Value,
 };
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::Role;
@@ -55,113 +54,18 @@ impl Labels {
         self
     }
 
-    fn of(&self, kind: KindId) -> Option<&[Label]> {
+    /// `kind`'s labels: the host's, else `schema`'s.
+    fn of<'s>(&'s self, schema: &'s Schema, kind: KindId) -> &'s [Label] {
         (self.by_kind.iter())
             .find(|(k, _)| *k == kind)
-            .map(|(_, l)| l.as_slice())
+            .map_or_else(|| schema.labels(kind), |(_, l)| l.as_slice())
     }
 }
 
-/// A field's value as a label shows it: a word in hex as wide as its bits, a name by its
-/// declared name, a bool as 1 or 0, an unknown one as a question mark.
-pub fn value_text(schema: &Schema, kind: KindId, field: FieldId, value: &Value) -> String {
-    let decl = schema
-        .kind(kind)
-        .and_then(|k| k.fields.get(usize::from(field.0)));
-    let notation = decl.and_then(|d| d.notation).unwrap_or(Notation::Hex);
-    match value {
-        Value::Word { value, bits } => match notation {
-            Notation::Decimal => value.to_string(),
-            Notation::Binary => format!("0b{value:0width$b}", width = usize::from(*bits).max(1)),
-            _ => {
-                let digits = usize::from(bits.div_ceil(4)).max(1);
-                format!("0x{value:0digits$X}")
-            }
-        },
-        Value::Name(n) => match decl.map(|d| &d.ty) {
-            Some(FieldType::Name(list)) => list
-                .get(usize::from(*n))
-                .map_or_else(|| "?".into(), |s| s.to_string()),
-            _ => "?".into(),
-        },
-        Value::Bool(b) => u8::from(*b).to_string(),
-        Value::Text(t) => t.clone(),
-        Value::Bits { bytes, bits } if notation == Notation::Binary => (0..*bits as usize)
-            .rev()
-            .map(|k| bytes.get(k / 8).is_some_and(|b| b >> (k % 8) & 1 == 1))
-            .map(|bit| if bit { '1' } else { '0' })
-            .collect(),
-        Value::Bits { bytes, .. } => bytes.iter().rev().map(|b| format!("{b:02X}")).collect(),
-        Value::Phase => String::new(),
-        _ => "?".into(),
-    }
-}
-
-fn label(schema: &Schema, item: &Item, t: &Label) -> String {
-    let mut out = String::new();
-    for p in &t.0 {
-        match p {
-            LabelPiece::Text(s) => out.push_str(s),
-            LabelPiece::Field(f) => {
-                if let Some(x) = item.field(*f) {
-                    out.push_str(&value_text(schema, item.id.kind, *f, &x.value));
-                }
-            }
-            // A piece newer than this view: left out.
-            _ => {}
-        }
-    }
-    out.trim().to_string()
-}
-
-/// The labels that apply to `item`, fullest first: `labels`' for its kind, else its schema's, each
-/// only where the item holds every field it names.
-fn applying<'s>(
-    schema: &'s Schema,
-    labels: &'s Labels,
-    item: &'s Item,
-) -> impl Iterator<Item = &'s Label> {
-    let declared = schema.kind(item.id.kind).map_or(&[][..], |k| &k.labels[..]);
-    let held = |t: &&Label| {
-        (t.0.iter()).all(|p| match p {
-            LabelPiece::Field(f) => item.field(*f).is_some(),
-            _ => true,
-        })
-    };
-    (labels.of(item.id.kind).unwrap_or(declared).iter()).filter(held)
-}
-
-/// The fullest label that applies to the item, is not empty and holds no value the item could not
-/// know; else its kind's name.
+/// What a view heads `item` with (`Schema::heading`), from the host's labels for its kind where
+/// it gives them.
 pub(crate) fn heading(schema: &Schema, labels: &Labels, item: &Item) -> String {
-    let known = |t: &&Label| {
-        !(t.0.iter()).any(|p| match p {
-            LabelPiece::Field(f) => item
-                .field(*f)
-                .is_some_and(|x| matches!(x.value, Value::Unknown { .. })),
-            _ => false,
-        })
-    };
-    applying(schema, labels, item)
-        .filter(known)
-        .map(|t| label(schema, item, t))
-        .find(|t| !t.is_empty())
-        .unwrap_or_else(|| kind_name(schema, item))
-}
-
-/// The fullest label that applies to the item and is not empty, a value it could not know as a
-/// question mark; else its kind's name.
-fn fullest(schema: &Schema, labels: &Labels, item: &Item) -> String {
-    applying(schema, labels, item)
-        .map(|t| label(schema, item, t))
-        .find(|t| !t.is_empty())
-        .unwrap_or_else(|| kind_name(schema, item))
-}
-
-fn kind_name(schema: &Schema, item: &Item) -> String {
-    schema
-        .kind(item.id.kind)
-        .map_or_else(|| "?".into(), |k| k.name.to_string())
+    schema.heading_from(labels.of(schema, item.id.kind), item)
 }
 
 /// A tick of an item's timeline as a time on the recording's axis, `timebase`'s ticks a second,
@@ -1283,9 +1187,10 @@ impl Track<'_> {
             let room = r.width() - 2.0 * PAD;
             // A box narrower than any glyph holds no label: none is formatted or laid out.
             let holds = least.holds(room, &p.labels);
-            let tried = applying(self.schema, self.labels, item).filter(|_| holds);
+            let labels = self.labels.of(self.schema, item.id.kind);
+            let tried = (labels.iter()).filter(|l| holds && l.applies(item));
             for t in tried {
-                let text = label(self.schema, item, t);
+                let text = self.schema.label_text(t, item);
                 if text.is_empty() {
                     continue;
                 }
@@ -1378,7 +1283,7 @@ impl Track<'_> {
             }
             // Its value where that fits, else its field's name, else the short name its field
             // declares or the name's first three letters, else nothing.
-            let value = value_text(self.schema, item.id.kind, f.field, &f.value);
+            let value = self.schema.value_text(item.id.kind, f.field, &f.value);
             let field = name.map_or(String::new(), |n| n.to_string());
             let decl = kind.and_then(|k| k.fields.get(usize::from(f.field.0)));
             let short = (decl.and_then(|d| d.short.as_ref()))
@@ -1401,9 +1306,11 @@ impl Track<'_> {
 }
 
 impl Track<'_> {
-    /// What resting the pointer on `item` shows: its fullest label, then its start and duration.
+    /// What resting the pointer on `item` shows: the first of its labels that applies
+    /// (`Schema::label_from`), then its start and duration.
     fn hover(&self, item: &Item) -> String {
-        let label = fullest(self.schema, self.labels, item);
+        let labels = self.labels.of(self.schema, item.id.kind);
+        let label = self.schema.label_from(labels, item);
         match self.timebase {
             Some(tb) => format!("{label}\n{}", when(&self.map, tb, item.start, item.end)),
             None => label,

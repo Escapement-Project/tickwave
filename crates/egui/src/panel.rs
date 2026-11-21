@@ -53,7 +53,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 
 use crate::palette::Palette;
-use crate::track::{self, Labels, condition, heading, value_text};
+use crate::track::{self, Labels, condition, heading};
 
 mod index;
 mod stack;
@@ -936,7 +936,7 @@ fn flat_fields(schema: &Schema, item: &Item) -> Vec<(String, String)> {
     (item.fields.iter())
         .filter(|f| f.span.is_none() && !matches!(f.value, Value::Unknown { .. }))
         .map(|f| {
-            let value = value_text(schema, item.id.kind, f.field, &f.value);
+            let value = schema.value_text(item.id.kind, f.field, &f.value);
             (field_name(schema, item, f), value)
         })
         .collect()
@@ -947,7 +947,7 @@ fn part_title(schema: &Schema, item: &Item, f: &escapement_tickwave_decode::Fiel
     let field = field_name(schema, item, f);
     let value = match f.value {
         Value::Unknown { .. } => "?".to_owned(),
-        _ => value_text(schema, item.id.kind, f.field, &f.value),
+        _ => schema.value_text(item.id.kind, f.field, &f.value),
     };
     match value.as_str() {
         "" => field,

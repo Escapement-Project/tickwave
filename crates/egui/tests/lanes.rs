@@ -998,13 +998,13 @@ fn a_label_naming_a_field_the_item_lacks_gives_way_to_the_next() {
     assert!(!drawn.iter().any(|t| t.contains("done")), "{drawn:?}");
 }
 
-/// Resting the pointer on a box shows its fullest label, its start and its length, even where the
-/// box is too narrow for any label.
+/// Resting the pointer on a box shows its first label that applies, a value it could not know as a
+/// question mark, then its start and its length, even where the box is too narrow for any label.
 #[test]
 fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use escapement_tickwave_decode::{FieldDecl, FieldId, FieldType, Label, Value};
+    use escapement_tickwave_decode::{FieldDecl, FieldId, FieldType, Label, Reason, Value};
     let schema = Schema::new(vec![
         KindDecl::new("a")
             .with_fields(vec![FieldDecl::new("value", FieldType::Word { bits: 8 })])
@@ -1038,6 +1038,31 @@ fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
         Op::Close {
             id,
             end: 108,
+            status: Status::Complete,
+        },
+    ];
+    store.apply_batch(&ops, 8).unwrap();
+    // A second box, whose value is not known: a heading would pass its first label over.
+    let unsure = Id::new(KindId(0), 300);
+    let ops = [
+        Op::Open {
+            id: unsure,
+            parent: None,
+            start: 300,
+        },
+        Op::Set {
+            id: unsure,
+            field: FieldId(0),
+            value: Value::Unknown {
+                reason: Reason(0),
+                needs: None,
+            },
+            span: None,
+            driver: None,
+        },
+        Op::Close {
+            id: unsure,
+            end: 308,
             status: Status::Complete,
         },
     ];
@@ -1082,6 +1107,10 @@ fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
     let shows = |h: &Harness<'_>, t: &str| h.query_all_by_label_contains(t).next().is_some();
     // Figures and units joined by a no-break space.
     assert!(shows(&h, "value 0x2A\n100\u{a0}µs for 8\u{a0}µs"));
+    let x = corner.x + 304.0 * (500.0 - corner.x) / 1000.0;
+    h.event(egui::Event::PointerMoved(egui::pos2(x, corner.y + 12.0)));
+    h.run_steps(4);
+    assert!(shows(&h, "value ?\n300\u{a0}µs for 8\u{a0}µs"));
     // Away from the box, nothing.
     h.event(egui::Event::PointerMoved(egui::pos2(
         300.0,
