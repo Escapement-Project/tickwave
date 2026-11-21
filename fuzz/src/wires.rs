@@ -4,9 +4,10 @@
 
 use arbitrary::Arbitrary;
 use escapement_tickwave_decode::{
-    AnalysisId, Host, InputSpec, Observed, Source, SourceError, Span, Tick, Window, name,
+    AnalysisId, Host, InputSpec, Observed, Setting, Source, SourceError, Span, Tick, TickLength,
+    Time, Window, name,
 };
-use escapement_tickwave_decoders::{adiv5, cjtag, jtag, jtagdp, swd};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// One line: its level from tick 0, the steps between its edges, and its gaps, each an offset
@@ -160,6 +161,14 @@ impl Source for Wires {
             .map(|p| self.without != Some(p as u8))
             .collect()
     }
+
+    /// Ticks of a nanosecond, so time settings bind.
+    fn tick(&self) -> Option<TickLength> {
+        Some(TickLength {
+            num: 1,
+            den: 1_000_000_000,
+        })
+    }
 }
 
 /// Where a window of `points`, sorted by tick, ends to hold at most `most` ticks of them and at
@@ -256,7 +265,41 @@ pub fn swd(c: &Case) {
         all(),
     )
     .unwrap();
-    run(h, s);
+    // SWD's sessions, and a clock on SWCLK, at times a case's short steps reach.
+    let ns = |n: u8| Setting::Time(Time::ns(u64::from(n)));
+    let summaries = [("pause", ns(c.setting)), ("stretch", ns(c.setting % 8))];
+    h.add(
+        name("sessions"),
+        sessions::definition(),
+        InputSpec::Upstream(s),
+        sessions::Sessions::factory(),
+        &summaries,
+        all(),
+    )
+    .unwrap();
+    let (source, window, local) = wires(c, 1, None);
+    let share = Setting::Int(i64::from(c.setting % 4));
+    let k = h
+        .add(
+            name("clock"),
+            clock::definition(),
+            InputSpec::Wire { source, local },
+            clock::Clock::factory(window),
+            &[
+                ("pause", ns(c.setting)),
+                ("gap", ns(c.setting / 4)),
+                ("share", share),
+            ],
+            all(),
+        )
+        .unwrap();
+    if let Err(why) = h.run_until(|_| false) {
+        panic!("refused: {why:?}");
+    }
+    assert!(
+        h.finished(s).is_some() && h.finished(k).is_some(),
+        "a wire analysis did not finish"
+    );
 }
 
 /// Chains a JTAG case is cut by: none, one TAP, a few short ones, and two with a 4-bit TAP

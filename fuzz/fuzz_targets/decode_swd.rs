@@ -1,5 +1,5 @@
-//! SWD with ADIv5 and MEM-AP through the host on wires a structured input builds: no panic, and
-//! no batch the host refuses.
+//! SWD with ADIv5, MEM-AP and its sessions, and a clock on SWCLK, through the host on wires a
+//! structured input builds: no panic, and no batch the host refuses.
 #![no_main]
 
 use escapement_tickwave_fuzz::wires::{self, Case};

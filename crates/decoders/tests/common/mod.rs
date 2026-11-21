@@ -115,7 +115,17 @@ impl Source for Wires {
     fn fork(&self) -> Option<Box<dyn Source>> {
         Some(Box::new(self.clone()))
     }
+    /// The tests' ticks are nanoseconds.
+    fn tick(&self) -> Option<escapement_tickwave_decode::TickLength> {
+        Some(NS)
+    }
 }
+
+/// A tick of a nanosecond.
+pub const NS: escapement_tickwave_decode::TickLength = escapement_tickwave_decode::TickLength {
+    num: 1,
+    den: 1_000_000_000,
+};
 
 /// `wires` with port `port` left without a channel: its line is not read.
 #[derive(Clone, Debug)]
@@ -162,6 +172,9 @@ impl Source for Without {
     }
     fn fork(&self) -> Option<Box<dyn Source>> {
         Some(Box::new(self.clone()))
+    }
+    fn tick(&self) -> Option<escapement_tickwave_decode::TickLength> {
+        Some(NS)
     }
 }
 

@@ -5,6 +5,10 @@
 //!   built: the per-transfer path from framing to admission and delivery.
 //! - `cjtag_session`: cJTAG with JTAG stacked on it over an OScan1 session of about 2,700 Scan
 //!   Packets: per-bit framing, packets and the TAP engine stacked by pieces.
+//! - `sessions_session`: SWD and its sessions stacked on it over the 2,000 transfers: per
+//!   transfer, its clocks, its group, its own item and its label read from SWD's.
+//! - `clock_bursts`: the clock over 2,000 bursts of 64 periods: per rise, bursts, medians and
+//!   groups.
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in
@@ -16,9 +20,10 @@ use std::sync::atomic::AtomicBool;
 
 use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_decode::{
-    Host, InputSpec, Observed, Schema, Source, SourceError, Span, Store, Tick, Window, name,
+    Host, InputSpec, Observed, Schema, Source, SourceError, Span, Store, Tick, TickLength, Window,
+    name,
 };
-use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, sessions, swd};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -153,6 +158,67 @@ impl Source for Wires {
 
     fn ports(&self) -> Vec<bool> {
         vec![true; 2]
+    }
+
+    /// Ticks of a nanosecond, so a decoder's time settings bind.
+    fn tick(&self) -> Option<TickLength> {
+        Some(NS)
+    }
+}
+
+const NS: TickLength = TickLength {
+    num: 1,
+    den: 1_000_000_000,
+};
+
+/// One clock line rising at `rises`, low between, served from its edges.
+struct Clock {
+    edges: Vec<Tick>,
+    end: Tick,
+}
+
+impl Source for Clock {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        _: usize,
+        _: &AtomicBool,
+    ) -> Result<Option<Window>, SourceError> {
+        let mut w = Window::new(from, upto);
+        let before = self.edges.partition_point(|&e| e < from);
+        w.events.push(Observed::Start {
+            port: 0,
+            level: (from > 0).then_some(before % 2 == 1),
+        });
+        if from <= 0 {
+            w.events.push(Observed::Known {
+                at: 0,
+                port: 0,
+                level: false,
+            });
+        }
+        let after = self.edges.partition_point(|&e| e < upto.min(self.end));
+        for (k, &at) in self.edges[before..after].iter().enumerate() {
+            let level = (before + k) % 2 == 0;
+            w.events.push(Observed::Edge { at, port: 0, level });
+        }
+        if self.end < upto {
+            w.end = Some(self.end);
+        }
+        Ok(Some(w))
+    }
+
+    fn binding(&self) -> escapement_tickwave_decode::Binding {
+        escapement_tickwave_decode::Binding::new([self.end as u64, self.edges.len() as u64])
+    }
+
+    fn ports(&self) -> Vec<bool> {
+        vec![true]
+    }
+
+    fn tick(&self) -> Option<TickLength> {
+        Some(NS)
     }
 }
 
@@ -366,6 +432,79 @@ fn swd_session(mut h: Host) -> Host {
     h
 }
 
+/// SWD and its sessions over the session, counting their items only.
+fn sessions_host(_: ()) -> Host {
+    let mut h = Host::default();
+    let s = h
+        .add(
+            name("swd"),
+            swd::definition(),
+            InputSpec::Wire {
+                source: Box::new(Wires::new()),
+                local: None,
+            },
+            swd::Swd::factory(4096),
+            &[],
+            vec![],
+        )
+        .unwrap();
+    h.add(
+        name("sessions"),
+        sessions::definition(),
+        InputSpec::Upstream(s),
+        sessions::Sessions::factory(),
+        &[],
+        vec![],
+    )
+    .unwrap();
+    h
+}
+
+#[library_benchmark]
+#[bench::counted(args = ((),), setup = sessions_host)]
+fn sessions_session(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
+/// The clock over 2,000 bursts of 64 periods, 33 ns and 34 ns in turn as a 30 MHz clock sampled
+/// each nanosecond reads, 6 us apart; counting its items only.
+fn clock_host(_: ()) -> Host {
+    let mut edges = vec![];
+    let mut at = 100;
+    for _ in 0..2_000 {
+        for k in 0..65 {
+            edges.extend([at, at + 10]);
+            at += if k % 3 == 2 { 34 } else { 33 };
+        }
+        at += 6_000;
+    }
+    let end = at;
+    let mut h = Host::default();
+    h.add(
+        name("clock"),
+        clock::definition(),
+        InputSpec::Wire {
+            source: Box::new(Clock { edges, end }),
+            local: None,
+        },
+        clock::Clock::factory(1 << 16),
+        &[],
+        vec![],
+    )
+    .unwrap();
+    h
+}
+
+#[library_benchmark]
+#[bench::counted(args = ((),), setup = clock_host)]
+fn clock_bursts(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
 /// What a host keeps to draw a track.
 struct Drawn {
     name: &'static str,
@@ -518,7 +657,14 @@ fn driver_paint(d: Drawn) -> Drawn {
 
 library_benchmark_group!(
     name = decode,
-    benchmarks = [swd_session, cjtag_session, track_frame, driver_paint]
+    benchmarks = [
+        swd_session,
+        cjtag_session,
+        sessions_session,
+        clock_bursts,
+        track_frame,
+        driver_paint
+    ]
 );
 
 main!(
