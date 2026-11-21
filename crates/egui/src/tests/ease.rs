@@ -88,7 +88,9 @@ fn a_zoom_step_sets_the_hosts_window_at_once_and_eases_the_window_drawn_there() 
         widths[0] - widths[1] > widths[frames - 1] - widths[frames],
         "{widths:?}"
     );
-    // Landed: no more frames asked for.
+    // Landed, with the step's answer in, which under load can come after the ease's last frame:
+    // no more frames asked for.
+    answered(&mut h, to);
     h.step();
     assert!(!asks_again(&h));
 }
