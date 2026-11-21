@@ -4,8 +4,8 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Counts, FieldId, Host, HostOptions, InputSpec, Item, KindId, Ref, Span,
-    Status, Tick, Value, name,
+    AnalysisId, BindError, Counts, FieldId, Host, HostOptions, InputSpec, Item, KindId,
+    Observation, Ref, Span, Status, Tick, Value, name,
 };
 use escapement_tickwave_decoders::{adiv5, swd};
 
@@ -1131,20 +1131,26 @@ fn the_turnaround_is_a_setting_of_one_to_four_cycles() {
             .map(|t| (t.ack == 1).then_some(u64::from(t.data)))
             .collect();
         assert_eq!(data, want, "turnaround {trn}");
-        let trn2 = got[1].field(swd::TRN2).and_then(|f| f.span).unwrap();
-        let cells = (trn2.end - trn2.start) / P;
         assert_eq!(
-            cells,
-            Tick::from(trn),
-            "a write's second turnaround spans its cycles"
+            turnarounds(&got[..2]),
+            [Tick::from(trn); 2],
+            "the first turnaround spans its cycles"
         );
+        let trn2 = got[1].field(swd::TRN2).and_then(|f| f.span).unwrap();
         let data = got[1].field(swd::DATA).and_then(|f| f.span).unwrap();
         assert_eq!(
             data.start, trn2.end,
             "a write's data follows its second turnaround"
         );
         let bits = got[1].seq(swd::DATA_BITS);
-        assert_eq!(bits.first().map(|e| e.cell.start), Some(data.start));
+        // After 8 idle bits and a read of 46 bits and two turnarounds.
+        let tr = usize::from(trn);
+        let first = rise(8 + 46 + 2 * tr + 11 + 2 * tr, P);
+        assert_eq!(
+            bits.first().map(|e| (e.cell.end, e.at)),
+            Some((first, Observation::Wire(first))),
+            "the data's first bit is on the line up to the rise that samples it"
+        );
         let read = got[0].field(swd::TRN2).and_then(|f| f.span).unwrap();
         let parity = got[0].field(swd::PARITY).and_then(|f| f.span).unwrap();
         assert_eq!(
@@ -1186,9 +1192,10 @@ fn a_transfer_whose_rises_are_not_held_closes_incomplete_rather_than_going_missi
     };
     let mut track = swd::Track::default();
     let mut out = escapement_tickwave_decode::Out::default();
-    let rises: Vec<Tick> = (0..10).map(|k| 1_000 + k * P).collect();
-    let levels = vec![false; rises.len()];
-    track.emit(&t, None, 0, &rises, &levels, &mut out);
+    let rises: Vec<swd::Rise> = (0..10)
+        .map(|k| swd::Rise::new(1_000 + k * P, false))
+        .collect();
+    track.emit(&t, None, 0, &rises, &[], &mut out);
     let id = escapement_tickwave_decode::Id::new(swd::TRANSFER, 1_000);
     assert_eq!(
         out.ops,

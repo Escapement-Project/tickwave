@@ -1,5 +1,22 @@
 //! Serial Wire Debug (ADIv5.2, B4): each transfer framed from SWDIO sampled at SWCLK's rise, with
-//! its request, acknowledge, data and parity as spanned parts and their bits as elements.
+//! its request, acknowledge, data and parity as fields and their bits as elements, its parts as
+//! items of their own, and an item for each WAIT, FAULT, missing or invalid acknowledge, and wrong
+//! data parity.
+//!
+//! Rise k is the one that samples bit k, counted from the request's start bit, and bit k is on the
+//! line from rise k − 1 to rise k: the fields, their bits and who drives the line (the fields'
+//! drivers) use those stretches. The parts are the rises they take, from the first's tick to one
+//! past the last's, so a part's measure reads exactly those rises' periods: the request (rises 0
+//! to 7), the turnaround and acknowledge (8 to the acknowledge's last), the period after the
+//! acknowledge where a read checks it or a write turns the line around (the longer of the two
+//! periods that follow the acknowledge's last rise), and the data and parity (a read's 12 to 44,
+//! a write's 13 to 45, with one turnaround cycle). Each part is anchored at its first rise.
+//!
+//! The probe drives the line until rise 7, which samples the park bit; nobody drives it through
+//! the turnaround; the target drives from then until the rise that samples its last bit (a read's
+//! parity, else the acknowledge's last). Nobody drives it again until the probe takes it back: at
+//! SWDIO's first change after that rise, where the change comes before SWCLK falls after the rise
+//! that ends the turnaround, which only the probe can make; else at that rise. Then the probe.
 //!
 //! A transfer is recognised by its request's start, stop and park bits and its parity, outside
 //! the line resets and JTAG-to-SWD selection sequences, which are masked. Recognition looks a
@@ -17,9 +34,9 @@
 
 use escapement_tickwave_decode::{
     Cause, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldDecl, FieldId,
-    FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure, Observation,
-    Observed, Out, Pause, PortDecl, Reason, Ref, Request, Role, Schema, SeqId, Setting,
-    SettingDecl, SettingId, Span, Status, Tick, Value, field, name, seq,
+    FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure, Notation,
+    Observation, Observed, Out, Pause, PortDecl, Reason, Ref, Request, Role, Schema, SeqId,
+    Setting, SettingDecl, SettingId, Span, Status, Tick, Value, field, name, seq,
 };
 use std::{collections::VecDeque, sync::Arc};
 
@@ -27,6 +44,20 @@ pub const SWCLK: u8 = 0;
 pub const SWDIO: u8 = 1;
 
 pub const TRANSFER: KindId = KindId(0);
+/// The parts: rises 0 to 7; the turnaround and acknowledge; the data and parity.
+pub const REQUEST_PART: KindId = KindId(1);
+pub const ACK_PART: KindId = KindId(2);
+pub const DATA_PART: KindId = KindId(3);
+/// The longer of the two periods after the acknowledge: a read's acknowledge check, a write's
+/// turnaround.
+pub const ACK_CHECK: KindId = KindId(4);
+pub const TURNAROUND_PART: KindId = KindId(5);
+/// The protocol's errors: an acknowledge other than OK, and an OK transfer's data parity wrong.
+pub const WAIT: KindId = KindId(6);
+pub const FAULT: KindId = KindId(7);
+pub const NO_ACK: KindId = KindId(8);
+pub const BAD_ACK: KindId = KindId(9);
+pub const PARITY_WRONG: KindId = KindId(10);
 
 pub const PORT: FieldId = FieldId(0);
 pub const DIR: FieldId = FieldId(1);
@@ -37,6 +68,17 @@ pub const ACK: FieldId = FieldId(5);
 pub const TRN2: FieldId = FieldId(6);
 pub const DATA: FieldId = FieldId(7);
 pub const PARITY: FieldId = FieldId(8);
+/// The line after the probe takes it back, to the transfer's end.
+pub const IDLE: FieldId = FieldId(9);
+
+/// The data part's field: present where the clock changes mid-word.
+pub const CLOCK: FieldId = FieldId(0);
+
+/// An error's fields: its transfer's request, and an invalid acknowledge's bits.
+pub const ERROR_DIR: FieldId = FieldId(0);
+pub const ERROR_PORT: FieldId = FieldId(1);
+pub const ERROR_A: FieldId = FieldId(2);
+pub const ERROR_ACK: FieldId = FieldId(3);
 
 pub const REQUEST_BITS: SeqId = SeqId(0);
 pub const ACK_BITS: SeqId = SeqId(1);
@@ -69,8 +111,8 @@ pub const DROPPED: Cause = Cause(0);
 pub fn transfer_fields() -> Vec<FieldDecl> {
     vec![
         field("port", FieldType::Name(vec![name("AP"), name("DP")])),
-        field("dir", FieldType::Name(vec![name("read"), name("write")])),
-        field("a", FieldType::Word { bits: 4 }),
+        field("dir", FieldType::Name(vec![name("Read"), name("Write")])),
+        field("a", FieldType::Word { bits: 8 }),
         field("request", FieldType::Word { bits: 8 }),
         field("trn", FieldType::Phase),
         field("ack", FieldType::Name(ACKS.map(name).to_vec())),
@@ -80,7 +122,7 @@ pub fn transfer_fields() -> Vec<FieldDecl> {
     ]
 }
 
-/// A transfer's labels, fullest first.
+/// A transfer's labels, fullest first: "Read AP 0x0C: OK, 0x00080027".
 pub fn transfer_labels() -> Vec<Label> {
     let head = || {
         Label::default()
@@ -89,21 +131,90 @@ pub fn transfer_labels() -> Vec<Label> {
             .field(PORT)
             .text(" ")
             .field(A)
-            .text(" ")
+            .text(": ")
             .field(ACK)
     };
     vec![
-        head().text(" ").field(DATA),
+        head().text(", ").field(DATA),
         head(),
         Label::default().field(PORT),
     ]
 }
 
+/// An error over its transfer's request: "WAIT to a read DP 0x0C".
+fn error(kind: &'static str, head: &'static str) -> KindDecl {
+    KindDecl::new(kind)
+        .with_parents(["transfer"])
+        .with_row(3)
+        .with_fields(error_fields(vec![name("read"), name("write")]))
+        .with_labels(vec![
+            (Label::default().text(head).text(" to a "))
+                .field(ERROR_DIR)
+                .text(" ")
+                .field(ERROR_PORT)
+                .text(" ")
+                .field(ERROR_A),
+            Label::default().text(head),
+        ])
+}
+
+fn error_fields(dir: Vec<escapement_tickwave_decode::Name>) -> Vec<FieldDecl> {
+    vec![
+        field("dir", FieldType::Name(dir)),
+        field("port", FieldType::Name(vec![name("AP"), name("DP")])),
+        field("a", FieldType::Word { bits: 8 }),
+    ]
+}
+
+/// A part of a transfer: its rises, labelled `label`, taking `what` on SWCLK.
+fn part(kind: &'static str, label: &'static str, what: Measure, row: usize) -> KindDecl {
+    KindDecl::new(kind)
+        .with_parents(["transfer"])
+        .with_row(row)
+        .with_labels(vec![Label::default().text(label)])
+        .with_measure(what, "SWCLK")
+}
+
 pub fn schema() -> Schema {
     let bit = || ElementType::Bit;
+    let mut fields = transfer_fields();
+    fields.push(field("idle", FieldType::Phase));
+    let mut bad_ack = error("bad-ack", "Invalid acknowledge");
+    (bad_ack.fields).push(field("ack", FieldType::Bits { max: 3 }).in_notation(Notation::Binary));
+    bad_ack.labels.insert(
+        0,
+        (Label::default()
+            .text("Invalid acknowledge ")
+            .field(ERROR_ACK))
+        .text(" to a ")
+        .field(ERROR_DIR)
+        .text(" ")
+        .field(ERROR_PORT)
+        .text(" ")
+        .field(ERROR_A),
+    );
+    let parity = KindDecl::new("parity")
+        .with_parents(["transfer"])
+        .with_row(3)
+        .with_fields(error_fields(vec![name("Read"), name("Write")]))
+        .with_labels(vec![
+            Label::default().field(ERROR_DIR).text(" data parity wrong"),
+            Label::default().text("Data parity wrong"),
+        ]);
+    let data = part("data", "Data and parity", Measure::Rate, 1)
+        .with_fields(vec![field(
+            "clock",
+            FieldType::Name(vec![name("changes mid-word")]),
+        )])
+        .with_labels(vec![
+            Label::default()
+                .text("Data and parity; the clock ")
+                .field(CLOCK),
+            Label::default().text("Data and parity"),
+        ]);
     Schema::new(vec![
         KindDecl::new("transfer")
-            .with_fields(transfer_fields())
+            .with_fields(fields)
             .with_sequences(vec![
                 seq("request", bit()),
                 seq("ack", bit()),
@@ -114,12 +225,23 @@ pub fn schema() -> Schema {
                 "retry of",
                 vec![LinkTo::Own(name("transfer"))],
             )])
-            .with_labels(transfer_labels())
-            .with_measure(Measure::Rate, "SWCLK"),
+            .with_labels(transfer_labels()),
+        part("request", "Request", Measure::Rate, 1),
+        part("ack", "Turnaround and acknowledge", Measure::Rate, 1),
+        data,
+        part("ack-check", "Acknowledge check", Measure::Period, 2),
+        part("turnaround", "Turnaround", Measure::Period, 2),
+        error("wait", "WAIT"),
+        error("fault", "FAULT"),
+        error("no-ack", "No acknowledge"),
+        bad_ack,
+        parity,
     ])
     .with_roles(["probe", "target", "neither"])
     .with_reasons(["with overrun detection on, nothing drives a WAIT or FAULT read's data cycles"])
     .with_causes(["the decoder no longer held the clock rises the transfer spans"])
+    .with_rows(["transfers", "parts", "after ack", "errors"])
+    .with_open_at_most(2)
 }
 
 /// The turnaround at the start, in cycles.
@@ -424,81 +546,139 @@ pub fn start_bound(prev: Option<Tick>, floor: Tick, first: Tick) -> Tick {
     prev.map_or(floor, |q| q + (first - q) / 2)
 }
 
-/// Emits transfers as items: their parts spanned by the cells between rises, and their bits.
+/// A clock rise as SWD holds it: its tick, the level it sampled, and where SWCLK next fell, None
+/// until seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rise {
+    pub at: Tick,
+    pub level: bool,
+    pub fall: Option<Tick>,
+}
+
+impl Rise {
+    pub fn new(at: Tick, level: bool) -> Self {
+        Self {
+            at,
+            level,
+            fall: None,
+        }
+    }
+}
+
+/// Where the probe has the line back after the target's last bit, sampled at rise `last`: at
+/// SWDIO's first change after it, where that comes before SWCLK falls after rise `next`, the one
+/// that ends the turnaround; else at `next`. Only the probe can make that change. `changes` are
+/// SWDIO's, in order; one at the rise's own tick counts after it. A fall not seen came after
+/// every change seen.
+fn take_back(r: &[Rise], changes: &[Tick], last: usize, next: usize) -> Tick {
+    let moved = changes.get(changes.partition_point(|&c| c < r[last].at));
+    match (moved, r[next].fall) {
+        (Some(&m), Some(f)) if m < f => m,
+        (Some(&m), None) => m,
+        _ => r[next].at,
+    }
+}
+
+/// Whether the clock changes within the periods between rises `a` and `z`: one of the periods
+/// inside the quartile fences, as a measure keeps them, is over 1.5 times another.
+fn changes_mid_word(r: &[Rise], a: usize, z: usize) -> bool {
+    let mut q = [0 as Tick; 32];
+    let n = (z - a).min(q.len());
+    if n == 0 {
+        return false;
+    }
+    for (k, x) in q[..n].iter_mut().enumerate() {
+        *x = r[a + k + 1].at - r[a + k].at;
+    }
+    let q = &mut q[..n];
+    q.sort_unstable();
+    let (q1, q3) = (q[(n - 1) / 4], q[(3 * (n - 1)).div_ceil(4)]);
+    let iqr = (q3 - q1).max(1);
+    // Within q1 - 1.5 iqr and q3 + 1.5 iqr, doubled to stay in whole ticks.
+    let kept = || {
+        q.iter()
+            .filter(|&&p| 2 * p >= 2 * q1 - 3 * iqr && 2 * p <= 2 * q3 + 3 * iqr)
+    };
+    match (kept().min(), kept().max()) {
+        (Some(&lo), Some(&hi)) => 2 * hi > 3 * lo,
+        _ => false,
+    }
+}
+
+/// Emits transfers as items: their fields and bits over the stretches the bits are on the line,
+/// their parts and errors as items within them.
 #[derive(Clone, Debug, Default)]
 pub struct Track {
     last_wait: Option<(Id, u8)>,
-    /// Transfers whose first cell `start_bound` moved later than the mirrored half-period.
+    /// Transfers whose start `start_bound` moved later than the mirrored half-period.
     pub clamped: u64,
-    /// A transfer's cell bounds and a part's elements, kept to reuse.
-    cells: Vec<Tick>,
+    /// A part's elements, kept to reuse.
     elements: Vec<Element>,
 }
 
 impl Track {
-    /// Emits transfer `t`. `rises` and `levels` start at its anchor and hold its clocks. `prev` is
-    /// the rise before the anchor, if one was seen since `floor`. The first cell mirrors the next
-    /// half-period but never starts before `start_bound`: it must not depend on later rises
-    /// alone, or no start frontier could bound where the next transfer starts.
+    /// Emits transfer `t`. `rises` start at its anchor and hold its clocks, and `changes` are
+    /// SWDIO's, in order, from its first rise on at least. `prev` is the rise before the anchor,
+    /// if one was seen since `floor`. The transfer starts half its first period
+    /// before its first rise but never before `start_bound`: it must not depend on later rises
+    /// alone, or no start frontier could bound where the next transfer starts. It ends half its
+    /// last period after its last rise.
     pub fn emit(
         &mut self,
         t: &Transfer,
         prev: Option<Tick>,
         floor: Tick,
-        rises: &[Tick],
-        levels: &[bool],
+        rises: &[Rise],
+        changes: &[Tick],
         out: &mut Out,
     ) {
         let n = t.rises();
-        if rises.len() < n || levels.len() < n {
+        if rises.len() < n {
             self.dropped(t.anchor, out);
             return;
         }
-        let p = &rises[..n];
-        let mut c = std::mem::take(&mut self.cells);
-        c.clear();
-        c.resize(n + 1, 0);
-        for j in 1..n {
-            c[j] = p[j - 1] + (p[j] - p[j - 1]) / 2;
-        }
-        let mirrored = p[0] - (c[1] - p[0]);
-        let bound = start_bound(prev, floor, p[0]);
+        let r = &rises[..n];
+        let p = |j: usize| r[j].at;
+        let mirrored = p(0) - (p(1) - p(0)) / 2;
+        let bound = start_bound(prev, floor, p(0));
         if bound > mirrored {
             self.clamped += 1;
         }
-        c[0] = mirrored.max(bound);
-        c[n] = p[n - 1] + (p[n - 1] - c[n - 1]);
-        let span = |a: usize, b: usize| Span {
-            start: c[a],
-            end: c[b],
-        };
+        let start = mirrored.max(bound);
+        let last = p(n - 1) - p(n - 2);
+        let end = (p(n - 1) + last - last / 2).max(p(n - 1) + 1);
+        // Bit j is on the line from rise j - 1 to rise j, the first from the transfer's start.
+        let from = |j: usize| if j == 0 { start } else { p(j - 1) };
+        let span = |a: Tick, b: Tick| Span { start: a, end: b };
+        let bits_of = |a: usize, b: usize| span(from(a), from(b));
         let mut buf = std::mem::take(&mut self.elements);
         let mut bits = |out: &mut Out, id: Id, seq: SeqId, a: usize, b: usize| {
             buf.clear();
             buf.extend((a..b).map(|j| {
-                Element::new(u8::from(levels[j]), Observation::Wire(p[j]), span(j, j + 1))
+                let cell = span(from(j), p(j));
+                Element::new(u8::from(r[j].level), Observation::Wire(p(j)), cell)
             }));
             out.extend(id, seq, 0, &buf);
         };
-        let request = (0..8).fold(0u64, |v, j| v | (u64::from(levels[j]) << j));
+        let request = (0..8).fold(0u64, |v, j| v | (u64::from(r[j].level) << j));
         let id = Id::new(TRANSFER, t.anchor);
-        out.open(id, None, c[0]);
-        out.set(id, PORT, Value::Name(if t.ap { AP } else { DP }));
-        out.set(id, DIR, Value::Name(if t.read { READ } else { WRITE }));
-        let a = u64::from(t.address);
-        out.set(id, A, Value::Word { value: a, bits: 4 });
+        out.open(id, None, start);
+        let port = Value::Name(if t.ap { AP } else { DP });
+        let dir = if t.read { READ } else { WRITE };
+        let a = Value::Word {
+            value: u64::from(t.address),
+            bits: 8,
+        };
+        out.set(id, PORT, port.clone());
+        out.set(id, DIR, Value::Name(dir));
+        out.set(id, A, a.clone());
         let word = |value, bits| Value::Word { value, bits };
-        out.part(id, REQUEST, word(request, 8), span(0, 8), Some(PROBE));
+        out.part(id, REQUEST, word(request, 8), bits_of(0, 8), Some(PROBE));
         bits(out, id, REQUEST_BITS, 0, 8);
         let tr = t.turnaround;
         let ack_at = 8 + tr;
-        // The second turnaround, before a write's data or after a read's parity.
-        let trn2 = if t.data_phase && t.read {
-            44 + tr
-        } else {
-            ack_at + 3
-        };
-        out.part(id, TRN, Value::Phase, span(8, ack_at), Some(NEITHER));
+        let ack_end = ack_at + 2;
+        out.part(id, TRN, Value::Phase, bits_of(8, ack_at), Some(NEITHER));
         let ack = match t.ack {
             1 => 0,
             2 => 1,
@@ -510,46 +690,114 @@ impl Track {
             id,
             ACK,
             Value::Name(ack),
-            span(ack_at, ack_at + 3),
+            bits_of(ack_at, ack_at + 3),
             Some(TARGET),
         );
         bits(out, id, ACK_BITS, ack_at, ack_at + 3);
-        let turn2 = |out: &mut Out| {
-            out.part(id, TRN2, Value::Phase, span(trn2, trn2 + tr), Some(NEITHER));
+        // The data's first rise, and the rise of the last bit the target drives.
+        let d = if t.read { ack_at + 3 } else { ack_at + 3 + tr };
+        let target_last = match (t.data_phase, t.read) {
+            (true, true) => d + 32,
+            _ => ack_end,
         };
+        let back = take_back(r, changes, target_last, target_last + tr);
+        let turn2 = |out: &mut Out| {
+            let s = span(p(target_last), back.min(end).max(p(target_last)));
+            out.part(id, TRN2, Value::Phase, s, Some(NEITHER));
+        };
+        let idle = |out: &mut Out, from: Tick| {
+            if from < end {
+                out.part(id, IDLE, Value::Phase, span(from, end), Some(PROBE));
+            }
+        };
+        match (t.data_phase, t.word) {
+            (true, Some(w)) if t.read => {
+                out.part(
+                    id,
+                    DATA,
+                    word(u64::from(w), 32),
+                    bits_of(d, d + 32),
+                    Some(TARGET),
+                );
+                bits(out, id, DATA_BITS, d, d + 32);
+                out.part(id, PARITY, parity(t), bits_of(d + 32, d + 33), Some(TARGET));
+                bits(out, id, PARITY_BITS, d + 32, d + 33);
+                turn2(out);
+                idle(out, back);
+            }
+            (true, Some(w)) => {
+                turn2(out);
+                let data = span(back.min(p(d + 31)), p(d + 31));
+                out.part(id, DATA, word(u64::from(w), 32), data, Some(PROBE));
+                bits(out, id, DATA_BITS, d, d + 32);
+                out.part(id, PARITY, parity(t), bits_of(d + 32, d + 33), Some(PROBE));
+                bits(out, id, PARITY_BITS, d + 32, d + 33);
+                idle(out, p(d + 32));
+            }
+            // A WAIT or FAULT read under ORUNDETECT: 33 cycles nobody drives.
+            (true, None) => {
+                let undriven = Value::Unknown {
+                    reason: UNDRIVEN,
+                    needs: None,
+                };
+                out.part(id, DATA, undriven, bits_of(d, d + 33), Some(NEITHER));
+                turn2(out);
+                idle(out, back);
+            }
+            (false, _) => {
+                turn2(out);
+                idle(out, back);
+            }
+        }
+        // Its parts and errors, each over the rises it takes.
+        let child =
+            |out: &mut Out, kind: KindId, a: usize, z: usize, fields: &[(FieldId, Value)]| {
+                let c = Id::new(kind, p(a));
+                out.open(c, Some(id), p(a));
+                for (f, v) in fields {
+                    out.set(c, *f, v.clone());
+                }
+                out.close(c, p(z) + 1, Status::Complete);
+            };
+        child(out, REQUEST_PART, 0, 7, &[]);
+        child(out, ACK_PART, 8, ack_end, &[]);
         if t.data_phase {
-            let at = if t.read { ack_at + 3 } else { ack_at + 3 + tr };
-            if !t.read {
-                turn2(out);
+            // The longer of the two periods after the acknowledge's last rise.
+            let at = if p(ack_end + 1) - p(ack_end) > p(ack_end + 2) - p(ack_end + 1) {
+                ack_end
+            } else {
+                ack_end + 1
+            };
+            let check = if t.read { ACK_CHECK } else { TURNAROUND_PART };
+            child(out, check, at, at + 1, &[]);
+            let clock = changes_mid_word(r, d, d + 32).then_some((CLOCK, Value::Name(0)));
+            child(out, DATA_PART, d, d + 32, clock.as_slice());
+        }
+        let request_of = [
+            (ERROR_DIR, Value::Name(dir)),
+            (ERROR_PORT, port),
+            (ERROR_A, a),
+        ];
+        let wrong = match t.ack {
+            1 => None,
+            2 => Some(WAIT),
+            4 => Some(FAULT),
+            7 => Some(NO_ACK),
+            _ => Some(BAD_ACK),
+        };
+        if let Some(kind) = wrong {
+            let mut fields = request_of.to_vec();
+            if kind == BAD_ACK {
+                let bits = Value::Bits {
+                    bytes: [t.ack & 7][..].into(),
+                    bits: 3,
+                };
+                fields.push((ERROR_ACK, bits));
             }
-            match t.word {
-                Some(w) => {
-                    let driver = Some(if t.read { TARGET } else { PROBE });
-                    let data = word(u64::from(w), 32);
-                    out.part(id, DATA, data, span(at, at + 32), driver);
-                    bits(out, id, DATA_BITS, at, at + 32);
-                    let ok = if t.parity == Some(true) {
-                        PARITY_OK
-                    } else {
-                        PARITY_BAD
-                    };
-                    out.part(id, PARITY, Value::Name(ok), span(at + 32, at + 33), driver);
-                    bits(out, id, PARITY_BITS, at + 32, at + 33);
-                }
-                // A WAIT or FAULT read under ORUNDETECT: 33 cycles nobody drives.
-                None => {
-                    let undriven = Value::Unknown {
-                        reason: UNDRIVEN,
-                        needs: None,
-                    };
-                    out.part(id, DATA, undriven, span(at, at + 33), Some(NEITHER));
-                }
-            }
-            if t.read {
-                turn2(out);
-            }
-        } else {
-            turn2(out);
+            child(out, kind, 0, ack_end, &fields);
+        }
+        if t.ack == 1 && t.parity == Some(false) {
+            child(out, PARITY_WRONG, d, d + 32, &request_of);
         }
         if let Some((wait, req)) = self.last_wait.take()
             && u64::from(req) == request
@@ -559,9 +807,8 @@ impl Track {
         if t.ack == 2 {
             self.last_wait = Some((id, request as u8));
         }
-        out.close(id, c[n], Status::Complete);
+        out.close(id, end, Status::Complete);
         self.elements = buf;
-        self.cells = c;
     }
 
     /// Closes the transfer framed at `anchor` incomplete, its rises no longer held: it breaks
@@ -574,6 +821,15 @@ impl Track {
     }
 }
 
+/// Whether a transfer's data parity matched, as `PARITY` names it.
+fn parity(t: &Transfer) -> Value {
+    Value::Name(if t.parity == Some(true) {
+        PARITY_OK
+    } else {
+        PARITY_BAD
+    })
+}
+
 /// SWD under the host: SWCLK and SWDIO in windows of `window` ticks, a window a turn. SWDIO is
 /// sampled at each SWCLK rise: an SWDIO change at the rise's own tick counts after it. A stretch
 /// where either line is unknown is lost input.
@@ -581,8 +837,10 @@ impl Track {
 pub struct Swd {
     recogniser: Recogniser,
     track: Track,
-    /// The rises the recogniser holds, and up to a transfer's worth before them.
-    ring: VecDeque<(Tick, bool)>,
+    /// The rises the recogniser holds, and up to a transfer's worth before them; and SWDIO's
+    /// changes from the first of them on.
+    ring: VecDeque<Rise>,
+    changes: VecDeque<Tick>,
     next: Tick,
     window: Tick,
     eof: Option<Tick>,
@@ -595,8 +853,8 @@ pub struct Swd {
     data_before: Option<(Tick, Option<bool>)>,
     /// Where input became unknown, while it is.
     gap: Option<Tick>,
-    /// A framed transfer's rises and levels, kept to reuse.
-    held: (Vec<Tick>, Vec<bool>),
+    /// A framed transfer's rises, kept to reuse.
+    held: Vec<Rise>,
 }
 
 impl Swd {
@@ -612,6 +870,7 @@ impl Swd {
             recogniser,
             track: Track::default(),
             ring: VecDeque::new(),
+            changes: VecDeque::new(),
             next: at,
             window: window.max(1),
             eof: None,
@@ -620,7 +879,7 @@ impl Swd {
             data: None,
             data_before: None,
             gap: None,
-            held: (Vec::new(), Vec::new()),
+            held: Vec::new(),
         }
     }
 
@@ -648,30 +907,27 @@ impl Swd {
         let held = self.recogniser.retained();
         let k = self.ring.len() - held.min(self.ring.len());
         match (held, k) {
-            (0, _) => self.ring.back().map_or(self.floor, |r| r.0),
+            (0, _) => self.ring.back().map_or(self.floor, |r| r.at),
             (_, 0) => self.floor,
-            _ => start_bound(Some(self.ring[k - 1].0), self.floor, self.ring[k].0),
+            _ => start_bound(Some(self.ring[k - 1].at), self.floor, self.ring[k].at),
         }
     }
 
     fn drain(&mut self, out: &mut Out) {
         while let Some(t) = self.recogniser.poll() {
-            let k = self.ring.partition_point(|&(at, _)| at < t.anchor);
-            if self.ring.get(k).map(|r| r.0) != Some(t.anchor) {
+            let k = self.ring.partition_point(|r| r.at < t.anchor);
+            if self.ring.get(k).map(|r| r.at) != Some(t.anchor) {
                 self.track.dropped(t.anchor, out);
                 continue;
             }
             let n = t.rises();
-            let (mut rises, mut levels) = std::mem::take(&mut self.held);
+            let mut rises = std::mem::take(&mut self.held);
             rises.clear();
-            levels.clear();
-            for &(at, level) in self.ring.range(k..(k + n).min(self.ring.len())) {
-                rises.push(at);
-                levels.push(level);
-            }
-            let prev = k.checked_sub(1).map(|j| self.ring[j].0);
-            self.track.emit(&t, prev, self.floor, &rises, &levels, out);
-            self.held = (rises, levels);
+            rises.extend(self.ring.range(k..(k + n).min(self.ring.len())));
+            let prev = k.checked_sub(1).map(|j| self.ring[j].at);
+            let changes = self.changes.make_contiguous();
+            self.track.emit(&t, prev, self.floor, &rises, changes, out);
+            self.held = rises;
         }
     }
 
@@ -686,6 +942,7 @@ impl Swd {
             self.recogniser.gap();
             self.drain(out);
             self.ring.clear();
+            self.changes.clear();
         }
     }
 
@@ -707,7 +964,7 @@ impl Swd {
         let Some(level) = level else {
             return;
         };
-        self.ring.push_back((at, level));
+        self.ring.push_back(Rise::new(at, level));
         self.recogniser.push(at, level);
         self.drain(out);
     }
@@ -749,13 +1006,20 @@ impl Decoder for Swd {
                 Observed::Edge { at, port, level } => match port {
                     SWCLK => {
                         self.clock = Some(level);
-                        if level && self.known() {
-                            self.rise(at, &mut ex.out);
+                        if level {
+                            if self.known() {
+                                self.rise(at, &mut ex.out);
+                            }
+                        } else if let Some(r) = self.ring.back_mut()
+                            && r.fall.is_none()
+                        {
+                            r.fall = Some(at);
                         }
                     }
                     SWDIO => {
                         self.data_before = Some((at, self.data));
                         self.data = Some(level);
+                        self.changes.push_back(at);
                     }
                     _ => {}
                 },
@@ -787,6 +1051,10 @@ impl Decoder for Swd {
         while self.ring.len() > keep {
             self.ring.pop_front();
         }
+        let oldest = self.ring.front().map_or(w.upto, |r| r.at);
+        while self.changes.front().is_some_and(|&c| c < oldest) {
+            self.changes.pop_front();
+        }
         // In a gap, nothing new starts before the gap did.
         let frontier = self.gap.unwrap_or_else(|| self.frontier());
         ex.frontier(frontier.min(w.upto));
@@ -810,10 +1078,9 @@ impl Decoder for Swd {
         let r = &self.recogniser;
         crate::held::<Bit>(r.bits.capacity())
             + crate::held::<Transfer>(r.out.capacity())
-            + crate::held::<Tick>(self.track.cells.capacity())
             + crate::held::<Element>(self.track.elements.capacity())
-            + crate::held::<(Tick, bool)>(self.ring.capacity())
-            + crate::held::<Tick>(self.held.0.capacity())
-            + crate::held::<bool>(self.held.1.capacity())
+            + crate::held::<Rise>(self.ring.capacity())
+            + crate::held::<Tick>(self.changes.capacity())
+            + crate::held::<Rise>(self.held.capacity())
     }
 }

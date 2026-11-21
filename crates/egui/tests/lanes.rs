@@ -30,14 +30,15 @@ fn a_tracks_height_follows_the_rows_and_lanes_its_schema_declares() {
     };
     let swd = swd::definition().schema.clone();
     let adi = adiv5::adi_definition().schema.clone();
-    let one = height(&swd, false);
+    let one = height(&Schema::new(vec![KindDecl::new("a")]), false);
     assert!(one > 0.0);
     assert_eq!(
         height(&adi, false),
         2.0 * one,
         "ADIv5's AP reads declare two lanes"
     );
-    assert_eq!(height(&swd, true), 2.0 * one, "and a row for the parts");
+    assert_eq!(height(&swd, false), 4.0 * one, "SWD's four rows");
+    assert_eq!(height(&swd, true), 5.0 * one, "and a row for the parts");
     let three = Schema::new(vec![KindDecl::new("a"), KindDecl::new("b").with_lanes(3)]);
     assert_eq!(
         height(&three, true),
@@ -921,7 +922,7 @@ fn a_tracks_gutter_holds_its_name_and_each_rows_name_beside_the_row() {
     }
     assert_eq!(texts.len(), 4, "{texts:?}");
     // A schema that names no rows: the name alone, and the gutter only as wide as it.
-    let (plot, texts) = gutter_texts("SWD", &swd::definition().schema);
+    let (plot, texts) = gutter_texts("SWD", &Schema::new(vec![KindDecl::new("transfer")]));
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].1.right() < plot && plot - texts[0].1.right() < 12.0);
 }

@@ -476,8 +476,9 @@ fn a_tracks_rows_are_reserved_before_anything_is_decoded() {
     assert_eq!(h.state().heights, full);
     assert_eq!(full.len(), 2);
     assert_eq!(
-        full[0], full[1],
-        "SWD's parts row and ADIv5's second lane are reserved"
+        (full[0], full[1]),
+        (5.0 * full[1] / 2.0, full[1]),
+        "SWD's four rows and its parts row, and ADIv5's second lane, are reserved"
     );
 }
 
@@ -1037,9 +1038,8 @@ fn the_panel_shows_a_selected_transfer_in_full_and_an_access_with_its_links() {
         let v = &transfer.field(f).unwrap().value;
         decoded[0].schema.value_text(transfer.id.kind, f, v)
     };
-    let fullest = [swd::DIR, swd::PORT, swd::A, swd::ACK, swd::DATA]
-        .map(text)
-        .join(" ");
+    let [dir, port, a, ack, data] = [swd::DIR, swd::PORT, swd::A, swd::ACK, swd::DATA].map(text);
+    let fullest = format!("{dir} {port} {a}: {ack}, {data}");
     h.get_by_label(&fullest);
     h.get_by_label(&format!("SWD/transfer/{}", transfer.id.anchor));
     h.get_by_label_contains(" for ");
@@ -1254,12 +1254,11 @@ fn pointing_at_a_section_or_the_heading_lights_its_span() {
     h.get_by_label_contains("data  0x").hover();
     h.run();
     assert_eq!(h.state().lit, transfer.field(swd::DATA).unwrap().span);
-    let fullest = [swd::DIR, swd::PORT, swd::A, swd::ACK, swd::DATA]
-        .map(|f| {
-            let v = &transfer.field(f).unwrap().value;
-            decoded[0].schema.value_text(transfer.id.kind, f, v)
-        })
-        .join(" ");
+    let [dir, port, a, ack, data] = [swd::DIR, swd::PORT, swd::A, swd::ACK, swd::DATA].map(|f| {
+        let v = &transfer.field(f).unwrap().value;
+        decoded[0].schema.value_text(transfer.id.kind, f, v)
+    });
+    let fullest = format!("{dir} {port} {a}: {ack}, {data}");
     h.get_by_label(&fullest).hover();
     h.run();
     let whole = Span {
@@ -1319,10 +1318,10 @@ fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
     h.run();
     assert_eq!(h.state().tab, Tab::List);
     h.get_by_label_contains(&time(t[1]));
-    // SWD's one kind goes unsaid.
+    // SWD has kinds besides its transfers, so each row says its kind.
     assert!(
         h.query_by_label_contains(&format!("{}transfer  ", time(t[1])))
-            .is_none()
+            .is_some()
     );
     h.get_by_label_contains(&time(t[3])).click();
     h.run();

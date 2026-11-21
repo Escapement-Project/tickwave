@@ -151,7 +151,7 @@ impl JtagDp {
                 out.open(id, None, span.start);
                 out.set(id, swd::PORT, Value::Name(swd::DP));
                 out.set(id, swd::DIR, Value::Name(swd::WRITE));
-                out.set(id, swd::A, word(0, 4));
+                out.set(id, swd::A, word(0, 8));
                 out.set(id, swd::ACK, Value::Name(0));
                 out.part(id, swd::DATA, word(number(&tdi, 3, 35), 32), span, None);
                 out.close(id, span.end, Status::Complete);
@@ -191,7 +191,7 @@ impl JtagDp {
         out.set(id, swd::PORT, Value::Name(port));
         let dir = if read { swd::READ } else { swd::WRITE };
         out.set(id, swd::DIR, Value::Name(dir));
-        out.set(id, swd::A, word(number(tdi, 1, 3) << 2, 4));
+        out.set(id, swd::A, word(number(tdi, 1, 3) << 2, 8));
         let ack = match ack {
             Some(OK) => Value::Name(0),
             Some(WAIT) => Value::Name(1),
