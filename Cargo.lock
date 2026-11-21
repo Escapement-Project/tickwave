@@ -1468,7 +1468,6 @@ dependencies = [
  "foldhash 0.2.0",
  "smallvec",
  "thiserror 2.0.21",
- "toml",
 ]
 
 [[package]]

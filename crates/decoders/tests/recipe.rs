@@ -143,12 +143,17 @@ fn every_rule_of_the_table_is_held_to() {
     let refused = |text: &str| bind(text).err().map(|e| e.to_string()).unwrap_or_default();
     assert!(matches!(bind("decode = 3"), Err(RecipeError::Table(_))));
     assert!(matches!(bind("[view]\n"), Err(RecipeError::Table(_))));
-    assert!(matches!(bind("[[decode]"), Err(RecipeError::Toml(_))));
-    assert!(refused(&wire("colour = \"red\"")).contains("takes no colour"));
+    assert!(refused("[[decode]").starts_with("the recipe: "), "not TOML");
+    assert!(refused(&wire("colour = \"red\"")).contains("unknown field \"colour\""));
+    let no_inputs = wire("").replace("inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n", "");
+    assert!(
+        refused(&no_inputs).contains("has no inputs"),
+        "as a sidecar's table, it needs them"
+    );
     assert!(
         refused(&wire("").replace("\"swd\"\ndecoder", "\"s w\"\ndecoder")).contains("whitespace")
     );
-    assert!(refused(&format!("{}{}", wire(""), wire(""))).contains("named twice"));
+    assert!(refused(&format!("{}{}", wire(""), wire(""))).contains("id is used twice"));
     assert!(matches!(
         bind(&wire("").replace("version = 1", "version = 2")),
         Err(RecipeError::UnknownDecoder { .. })
@@ -177,10 +182,10 @@ fn every_rule_of_the_table_is_held_to() {
         )
     };
     assert!(bind(&stacked("{ transfers = { analysis = \"swd\" } }")).is_ok());
-    assert!(matches!(
-        bind(&stacked("{ transfers = { analysis = \"jtag\" } }")),
-        Err(RecipeError::UnknownAnalysis { .. })
-    ));
+    assert!(
+        refused(&stacked("{ transfers = { analysis = \"jtag\" } }"))
+            .contains("no [[decode]] table is \"jtag\"")
+    );
     assert!(matches!(
         bind(&stacked("{ scans = { analysis = \"swd\" } }")),
         Err(RecipeError::UnknownPort { .. })
@@ -193,10 +198,11 @@ fn every_rule_of_the_table_is_held_to() {
     ));
     let cycle = "[[decode]]\nid = \"a\"\ndecoder = \"adiv5\"\nversion = 1\ninputs = { transfers = { analysis = \"b\" } }\n\
                  [[decode]]\nid = \"b\"\ndecoder = \"adiv5\"\nversion = 1\ninputs = { transfers = { analysis = \"a\" } }\n";
-    assert!(matches!(bind(cycle), Err(RecipeError::Cycle)));
+    assert!(refused(cycle).contains("the analyses read each other in a cycle, a reads b reads a"));
     let missing = cycle.replace("{ analysis = \"a\" }", "{ analysis = \"x\" }");
     assert!(
-        matches!(bind(&missing), Err(RecipeError::UnknownAnalysis { analysis, upstream }) if analysis == "b" && upstream == "x"),
+        refused(&missing)
+            .contains("decode \"b\": input \"transfers\": no [[decode]] table is \"x\""),
         "the analysis that names one missing, though another is first"
     );
     let analyses = |n: usize| -> String {

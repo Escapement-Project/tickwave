@@ -237,7 +237,7 @@ fn a_bind_that_fails_shows_in_progress() {
     let ctx = egui::Context::default();
     let d = decoding(
         &ctx,
-        "[[decode]]\nid = \"x\"\ndecoder = \"none\"\nversion = 1\n",
+        "[[decode]]\nid = \"x\"\ndecoder = \"none\"\nversion = 1\ninputs = {}\n",
     );
     until("refused", || matches!(d.progress(), Progress::Refused(_)));
     let Progress::Refused(why) = d.progress() else {
