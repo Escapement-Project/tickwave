@@ -1,7 +1,7 @@
 //! Sidecars: the hand-written file and its included files, resolved against a fixture's header as
 //! TOML and as JSON, leniently, their roles, their stored view and their analyses, each alias of a
-//! decoded item joined with an annotation the sidecar gives as its item, and the helpers that read
-//! one file alone.
+//! decoded item joined with an annotation the sidecar gives as its item, the hand-written file read
+//! as a recipe, and the helpers that read one file alone.
 #![no_main]
 
 use std::sync::LazyLock;
@@ -44,6 +44,7 @@ fuzz_target!(|data: &[u8]| {
     }
     let _ = annotations::analyses(hand, &included, &HEADER);
     let _ = annotations::analyses_json(hand, &included, &HEADER);
+    let _ = annotations::recipe(hand);
     let _ = annotations::roles(hand, &included);
     let _ = annotations::roles_json(hand, &included);
     let _ = annotations::view(hand, &HEADER);

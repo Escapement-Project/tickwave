@@ -768,6 +768,35 @@ pub fn analyses(
     }
 }
 
+/// A recipe file's analyses: `[[decode]]` tables and nothing else, each held to the rules a
+/// hand-written file's are (ANNOTATIONS.md, "Decoding"), in the file's order; or every problem.
+/// A recipe names no recording, so whether its channels exist is checked when it binds.
+#[cfg(feature = "toml")]
+pub fn recipe(text: &str) -> Result<Vec<Analysis>, Vec<String>> {
+    let table: toml::Table = toml::from_str(text).map_err(|e| vec![format!("the recipe: {e}")])?;
+    if let Some(k) = table.keys().find(|k| *k != "decode") {
+        return Err(vec![format!(
+            "the recipe holds [[decode]] tables and nothing else, not {k}"
+        )]);
+    }
+    let file = toml_map(table).map_err(|e| vec![format!("the recipe: {e}")])?;
+    let tables = match file.get("decode") {
+        None => return Ok(Vec::new()),
+        Some(Value::Array(tables)) => tables,
+        Some(_) => {
+            return Err(vec![
+                "the recipe: decode is an array of tables, [[decode]]".into(),
+            ]);
+        }
+    };
+    let read = analyses::read(tables, &[], |_| true);
+    if read.problems.is_empty() {
+        Ok(read.kept)
+    } else {
+        Err(read.problems)
+    }
+}
+
 /// As `analyses`, with the hand-written file's TOML already parsed and written out as JSON.
 pub fn analyses_json(
     hand: &str,

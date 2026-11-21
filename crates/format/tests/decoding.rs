@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use escapement_tickwave_format::annotations::{
     Analysis, Citation, Included, Input, Item, Measure, MeasureKind, Pending, analyses,
-    analyses_json, joined_label, joined_values, notes, resolve, resolve_apart, resolve_apart_json,
-    resolve_json, resolve_lenient,
+    analyses_json, joined_label, joined_values, notes, recipe, resolve, resolve_apart,
+    resolve_apart_json, resolve_json, resolve_lenient,
 };
 use escapement_tickwave_format::header::{
     ChannelHeader, ChannelKind, Header, SourceFormat, SourceHeader,
@@ -173,6 +173,44 @@ fn decode_tables_read_as_the_file_gives_them() {
     );
     // The resolver checks them as the entry point does.
     resolve(&hand(".1", DECODE), &included(GENERATED), &header(), None).unwrap();
+}
+
+/// A recipe file is `[[decode]]` tables and nothing else, each held to a sidecar's rules, with
+/// every problem. It names no recording, so a channel of any name reads.
+#[test]
+fn a_recipe_is_decode_tables_held_to_a_sidecars_rules() {
+    let table = |id: &str, inputs: &str| {
+        format!("[[decode]]\nid = \"{id}\"\ndecoder = \"d\"\nversion = 1\ninputs = {inputs}\n")
+    };
+    let swd = table("swd", "{ SWCLK = \"C9\" }");
+    let upon = table("adi", "{ transfers = { analysis = \"swd\" } }");
+    let got = recipe(&format!("{swd}{upon}settings = {{ pause = \"20 ms\" }}\n")).unwrap();
+    assert_eq!(ids(&got), ["swd", "adi"]);
+    assert_eq!(got[0].inputs["SWCLK"], Input::Channel("C9".into()));
+    assert_eq!(got[1].settings["pause"], json!("20 ms"));
+    assert_eq!(recipe(""), Ok(vec![]));
+    let refused = |text: &str| recipe(text).unwrap_err();
+    assert_eq!(
+        refused(&format!("format = \"tickwave-annotations/1.1\"\n{swd}")),
+        ["the recipe holds [[decode]] tables and nothing else, not format"]
+    );
+    assert_eq!(
+        refused("[decode]\nid = \"a\"\n"),
+        ["the recipe: decode is an array of tables, [[decode]]"]
+    );
+    assert!(
+        refused("[[decode]")[0].starts_with("the recipe: "),
+        "not TOML"
+    );
+    let no_inputs = "[[decode]]\nid = \"x\"\ndecoder = \"d\"\nversion = 1\n";
+    assert_eq!(
+        refused(&format!("{no_inputs}{swd}{swd}")),
+        [
+            "decode \"x\": has no inputs",
+            "decode \"swd\": id is used twice"
+        ],
+        "every problem"
+    );
 }
 
 /// Each field's rule broken once, in a table of its own between two that hold: a problem naming
