@@ -58,8 +58,9 @@ fn a_tracks_height_follows_the_rows_and_lanes_its_schema_declares() {
     );
     assert_eq!(
         height(&cjtag::schema(), false),
-        4.0 * one,
-        "the format, the level, what is inside it, and the bits"
+        7.0 * one,
+        "the format, the level, what is inside it, the bits, the frames in two lanes and their \
+         TDO packets"
     );
 }
 

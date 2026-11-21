@@ -447,6 +447,21 @@ fn length(i: &Item) -> Option<u64> {
     }
 }
 
+/// That the only items cJTAG closed incomplete are its last frame and that frame's TDO packet,
+/// which the recording ends before the rise that would end them.
+fn only_the_last_frame_is_cut(h: &Host, c: AnalysisId) {
+    let cut: Vec<Item> = (h.store(c).items().values())
+        .filter(|i| matches!(i.status, Some(Status::Incomplete(_))))
+        .cloned()
+        .collect();
+    let last = of(h, c, &[cjtag::FRAME]).pop().unwrap();
+    let kinds: Vec<KindId> = cut.iter().map(|i| i.id.kind).collect();
+    assert_eq!(kinds, [cjtag::FRAME, cjtag::TDO_PACKET], "{cut:?}");
+    assert_eq!(cut[0].id, last.id);
+    let ends = Some(Status::Incomplete(cjtag::RECORDING_ENDS));
+    assert!(cut.iter().all(|i| i.status == ends), "{cut:?}");
+}
+
 /// The 256-bit DR scan with TDI, the first at or after `after`.
 fn long_scan(h: &Host, j: AnalysisId, after: Tick) -> Item {
     of(h, j, &[jtag::DR_SCAN])
@@ -549,7 +564,7 @@ fn the_activation_and_the_packets_decode() {
     );
     let long = long_scan(&h, j, 0);
     assert_eq!(bytes_of(long.seq(jtag::TDI_BITS)), DR_TEXT);
-    assert_eq!(h.store(c).counts.incomplete, 0);
+    only_the_last_frame_is_cut(&h, c);
     assert!(h.lost(c).is_empty() && h.lost(j).is_empty());
 }
 
@@ -1270,7 +1285,7 @@ fn a_deselection_parks_the_controller_offline_and_a_selection_brings_oscan1_back
     );
     assert_eq!(of(&h, c, &[cjtag::PACKET]).len(), session_clocks().len());
     assert!(idcode_read(&h, j), "JTAG follows the parked TAP through it");
-    assert_eq!(h.store(c).counts.incomplete, 0);
+    only_the_last_frame_is_cut(&h, c);
 }
 
 #[test]

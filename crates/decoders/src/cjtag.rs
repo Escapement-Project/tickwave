@@ -22,15 +22,24 @@
 //! controller keeps of the commands and SSDs it sees: the target, no one, or unknown, for a reason.
 //! Until a reset or Test-Logic-Reset makes those counts known, the setting `assume_qualified`
 //! assumes the target drives.
+//!
+//! A Scan Packet with a TDO element is also a frame: its packets, a packet being one TCKC period,
+//! carry one JTAG bit, or none before a Check Packet. A frame runs from its first element's rise to
+//! the rise after its TDO element, and its TDO packet, a part of it, from the TDO element's rise to
+//! that same rise. Each span takes the rise it ends at, so a frame meets the next one's first tick.
+//! A Scan Packet whose TDO element runs from fall to fall for less than the setting `tdo_at_least`
+//! names no driver at all: the target has not had time to drive TDO. Who drives an element holds
+//! from the fall before its rise where the low phase between is inside a burst (`burst_gap`), as
+//! after a TDO element, when the probe takes TMSC back at the fall.
 
 mod tap7;
 
 use crate::jtag::{self, Clocked, Inputs, Tap};
 use escapement_tickwave_decode::{
     Cause, Decoder, Definition, Delivery, Element, ElementType, Exchange, Factory, FieldId,
-    FieldType, Id, KindDecl, KindId, Label, Notation, Observation, Observed, Op, Out, Pause,
-    PortDecl, Reason, Request, Role, Schema, SeqId, Setting, SettingDecl, SettingId, Span, Status,
-    Tick, Value, Window, field, name, seq,
+    FieldType, Id, KindDecl, KindId, Label, Measure, Notation, Observation, Observed, Op, Out,
+    Pause, PortDecl, Reason, Request, Role, Schema, SeqId, Setting, SettingDecl, SettingId, Span,
+    Status, Tick, Value, Window, field, name, seq,
 };
 use std::sync::Arc;
 use tap7::{
@@ -53,6 +62,8 @@ pub const OFFLINE: KindId = KindId(8);
 pub const CR_SCAN: KindId = KindId(9);
 pub const ALERT: KindId = KindId(10);
 pub const SSD: KindId = KindId(11);
+pub const FRAME: KindId = KindId(12);
+pub const TDO_PACKET: KindId = KindId(13);
 
 /// `ESCAPE`'s fields and sequences: in the Standard Protocol a selection or deselection escape's
 /// bit is a TMS bit.
@@ -119,6 +130,8 @@ pub const SSD_CID: FieldId = FieldId(1);
 pub const SSD_TCA: FieldId = FieldId(2);
 pub const SSD_OUTCOME: FieldId = FieldId(3);
 pub const SSD_STATE: FieldId = FieldId(4);
+/// `FRAME`'s field: how many packets, TCKC periods, it takes.
+pub const PACKETS: FieldId = FieldId(0);
 
 pub const PROBE: Role = Role(0);
 pub const TARGET: Role = Role(1);
@@ -129,6 +142,7 @@ pub const NOT_ON_TMSC: Reason = Reason(2);
 pub const CGM_UNKNOWN: Reason = Reason(3);
 pub const SREDGE_UNKNOWN: Reason = Reason(4);
 pub const SSD_STATE_UNKNOWN: Reason = Reason(5);
+pub const SHORT_TDO: Reason = Reason(6);
 
 pub const GAP_CUT: Cause = Cause(0);
 pub const NEEDS_TAP: Cause = Cause(1);
@@ -138,6 +152,7 @@ pub const FORMAT_UNFRAMED: Cause = Cause(4);
 pub const READY_DELAY: Cause = Cause(5);
 pub const TRANSPORT: Cause = Cause(6);
 pub const SSD_UNKNOWN: Cause = Cause(7);
+pub const RECORDING_ENDS: Cause = Cause(8);
 
 /// `MEANING`'s names.
 pub const MEANINGS: [&str; 4] = ["reset", "selection", "deselection", "custom"];
@@ -460,6 +475,20 @@ pub fn schema() -> Schema {
                 Label::default().field(DIRECTIVE),
                 Label::default().text("SSD"),
             ]),
+        // A frame takes the rise the next one starts at, so two meet: a lane each.
+        KindDecl::new("frame")
+            .with_row(4)
+            .with_lanes(2)
+            .with_fields(vec![
+                field("packets", FieldType::Word { bits: 2 }).in_notation(Notation::Decimal),
+            ])
+            .with_labels(vec![Label::default().field(PACKETS).text(" packets")])
+            .with_measure(Measure::Duration, "TCKC"),
+        KindDecl::new("tdo")
+            .with_row(5)
+            .with_parents(["frame"])
+            .with_labels(vec![Label::default().text("TDO packet")])
+            .with_measure(Measure::Period, "TCKC"),
     ])
     .with_roles(["probe", "target"])
     .with_reasons([
@@ -469,6 +498,7 @@ pub fn schema() -> Schema {
         "CGM unknown, so the scan may reach the EPU bypass bit instead",
         "SREDGE unknown: no reset decoded, or stored conditionally while CGM was unknown",
         "the SSD state is unknown: no reset decoded, a selection by TCA, or SSDs off TMSC",
+        "the TDO element runs shorter than tdo_at_least, too short for the target to drive TDO",
     ])
     .with_causes([
         "a recording gap interrupts it",
@@ -479,10 +509,18 @@ pub fn schema() -> Schema {
         "ready or delay elements change the framing",
         "transport packets change the framing",
         "an escape whose qualification the unknown SSD state decides",
+        "the recording ends before the rise that ends it",
     ])
-    .with_rows(["format", "control", "commands", "packets"])
-    // One on each row: a row's items never overlap.
-    .with_open_at_most(4)
+    .with_rows([
+        "format",
+        "control",
+        "commands",
+        "packets",
+        "frames",
+        "TDO packets",
+    ])
+    // One on each row, and a frame with its TDO packet waiting for the next rise.
+    .with_open_at_most(6)
 }
 
 /// Whether the target is assumed to drive the TDO elements where the controller's group counts
@@ -507,6 +545,35 @@ pub fn start_up(offline: bool) -> (&'static str, Setting) {
     )
 }
 
+/// The least a TDO element runs from fall to fall, in ticks of TCKC's source, for its Scan Packet
+/// to name drivers; 0 for every one.
+pub const TDO_AT_LEAST: SettingId = SettingId(2);
+
+/// The TDO setting, as a binding gives it.
+pub fn tdo_at_least(ticks: i64) -> (&'static str, Setting) {
+    ("tdo_at_least", Setting::Int(ticks))
+}
+
+/// The longest low phase of TCKC inside a burst, in ticks of TCKC's source; 0 for four times the
+/// period before it.
+pub const BURST_GAP: SettingId = SettingId(3);
+
+/// The burst setting, as a binding gives it.
+pub fn burst_gap(ticks: i64) -> (&'static str, Setting) {
+    ("burst_gap", Setting::Int(ticks))
+}
+
+/// Who drives TMSC through OScan6's PAD element: the names of the setting `pad`. IEEE 1149.7
+/// lets the probe drive it to either level or leave TMSC undriven (25.4.1.4), and the wire shows
+/// no difference.
+pub const PAD_DRIVER: SettingId = SettingId(4);
+pub const PAD_DRIVERS: [&str; 2] = ["probe", "nobody"];
+
+/// The PAD setting, as a binding gives it.
+pub fn pad(nobody: bool) -> (&'static str, Setting) {
+    ("pad", Setting::Name(name(PAD_DRIVERS[usize::from(nobody)])))
+}
+
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("cjtag", 1, schema())
@@ -524,6 +591,21 @@ pub fn definition() -> Arc<Definition> {
                 ),
                 SettingDecl::choice("start_up", START_UPS, 0)
                     .about("Whether a reset leaves the controller online or offline."),
+                SettingDecl::int("tdo_at_least", 0..=1 << 40, 0).about(
+                    "The least a TDO element runs from fall to fall, in ticks of TCKC's \
+                     source, for the target to have driven it: a Scan Packet whose TDO element \
+                     runs shorter names no driver. 0 takes every one.",
+                ),
+                SettingDecl::int("burst_gap", 0..=1 << 40, 0).about(
+                    "The longest low phase of TCKC inside a burst, in ticks of TCKC's source: \
+                     who drives TMSC through a Scan Packet element runs from the fall before its \
+                     rise across a shorter one. 0 takes one no longer than four times the period \
+                     before it.",
+                ),
+                SettingDecl::choice("pad", PAD_DRIVERS, 0).about(
+                    "Who drives TMSC through OScan6's PAD element: the probe, as reference \
+                     probes do, or nobody. The standard allows either.",
+                ),
             ]),
     )
 }
@@ -686,7 +768,12 @@ struct Slot {
     value: bool,
     driver: Driver,
     at: Tick,
+    /// The rise its TCKC period starts at.
+    rise: Tick,
     cell: Span,
+    /// Where its stretch starts for who drives TMSC: the fall before its rise inside a burst,
+    /// else its cell's start.
+    from: Tick,
 }
 
 /// The most TMSC toggles one TCKC high phase keeps: eight already mean reset.
@@ -725,6 +812,15 @@ pub struct Oscan {
     ssd_from: Option<Tick>,
     /// The starts of the last two DR scans: a command's two parts.
     dr_begins: [Tick; 2],
+    /// The `tdo_at_least` and `burst_gap` settings.
+    tdo_at_least: Tick,
+    burst_gap: Tick,
+    /// Whether the probe drives OScan6's PAD element, as the setting `pad` says.
+    pad_probe: bool,
+    /// The last TCKC period from fall to fall, where both falls were seen.
+    last_period: Option<Tick>,
+    /// A frame and its TDO packet, open until the next rise ends them.
+    frame: Option<(Id, Id)>,
     /// One phase's events, kept to reuse.
     events: Vec<Ev>,
     /// What JTAG reads of it since this was last cleared.
@@ -758,6 +854,11 @@ impl Oscan {
             packet_to: start,
             ssd_from: None,
             dr_begins: [start; 2],
+            tdo_at_least: 0,
+            burst_gap: 0,
+            pad_probe: true,
+            last_period: None,
+            frame: None,
             events: vec![],
             clocks: vec![],
         }
@@ -767,6 +868,51 @@ impl Oscan {
     pub fn with_start_up(mut self, offline: bool) -> Self {
         self.tap = Tap7::new(offline);
         self
+    }
+
+    /// Scan Packets whose TDO element runs shorter than `ticks` from fall to fall name no driver.
+    pub fn with_tdo_at_least(mut self, ticks: Tick) -> Self {
+        self.tdo_at_least = ticks;
+        self
+    }
+
+    /// Scan Packet elements run from the fall before their rise across a low phase shorter than
+    /// `ticks`; across one no longer than four times the period before it where `ticks` is 0.
+    pub fn with_burst_gap(mut self, ticks: Tick) -> Self {
+        self.burst_gap = ticks;
+        self
+    }
+
+    /// OScan6's PAD element is driven by the probe, or by nobody where `probe` is false.
+    pub fn with_pad(mut self, probe: bool) -> Self {
+        self.pad_probe = probe;
+        self
+    }
+
+    /// Where the stretch starts that says who drives TMSC through the element rising at `rise`
+    /// whose cell starts at `cell_start`: the fall before the rise where the low phase between is
+    /// inside a burst, else the cell's start.
+    fn stretch_from(&self, rise: Tick, cell_start: Tick) -> Tick {
+        let Some(fall) = self.last_fall else {
+            return cell_start;
+        };
+        let low = rise.saturating_sub(fall);
+        let inside = match self.burst_gap {
+            0 => self.last_period.is_some_and(|p| low <= p.saturating_mul(4)),
+            gap => low < gap,
+        };
+        if inside {
+            fall.min(cell_start)
+        } else {
+            cell_start
+        }
+    }
+
+    fn close_frame(&mut self, at: Tick, status: Status, out: &mut Out) {
+        if let Some((frame, tdo)) = self.frame.take() {
+            out.close(tdo, at, status);
+            out.close(frame, at, status);
+        }
     }
 
     /// The earliest a new item, part or element can start: the next bit's cell, from the last fall
@@ -782,7 +928,7 @@ impl Oscan {
             f = f.min(s);
         }
         if let Some(s) = self.slots.first() {
-            f = f.min(s.cell.start);
+            f = f.min(s.from);
         }
         if let Some(back) = self.tap.pending_scan() {
             f = f.min(self.dr_begins[1 - back.min(1)]);
@@ -827,6 +973,7 @@ impl Oscan {
                 self.tap.gap();
                 self.alert_from = None;
                 self.ssd_from = None;
+                self.close_frame(from, Status::Incomplete(GAP_CUT), out);
                 self.close_all(from, Status::Incomplete(GAP_CUT), out);
                 self.toggles.clear();
                 self.high_since = clock.then_some(to);
@@ -842,6 +989,7 @@ impl Oscan {
                     return;
                 }
                 if level {
+                    self.close_frame(t.saturating_add(1), Status::Complete, out);
                     self.high_since = Some(t);
                     self.rise_seen = true;
                     self.toggles.clear();
@@ -871,6 +1019,7 @@ impl Oscan {
                         1 => Some(cell.start),
                         _ => self.alert_from,
                     };
+                    self.last_period = self.last_fall.map(|f| t.saturating_sub(f));
                     self.last_fall = Some(t);
                 }
                 self.clock = level;
@@ -1161,13 +1310,16 @@ impl Oscan {
                 value,
             } => {
                 self.close_jscan(cell.start, out);
+                let from = self.stretch_from(rise, cell.start);
                 if self.slots.len() < 3 {
                     self.slots.push(Slot {
                         format,
                         value,
                         driver,
                         at,
+                        rise,
                         cell,
+                        from,
                     });
                 }
             }
@@ -1299,7 +1451,7 @@ impl Oscan {
             Some(_) => &[ntdi, tms_part, tdo_part],
         };
         let id = Id::new(PACKET, first.at);
-        out.open(id, None, first.cell.start);
+        out.open(id, None, first.from);
         self.packet_from = first.cell.start;
         self.before_to = self.packet_to;
         self.packet_to = last.cell.end;
@@ -1310,13 +1462,23 @@ impl Oscan {
             Drive::Unknown if self.qualified => Drive::Target,
             d => d,
         };
+        // A TDO element too short for the target to have driven: no driver in the packet.
+        let n = self.slots.len();
+        let short = (self.tdo_at_least > 0 && last.driver == Driver::Target && n >= 2)
+            && last.cell.end.saturating_sub(self.slots[n - 2].cell.end) < self.tdo_at_least;
         for (k, (slot, &(f, s))) in self.slots.iter().zip(parts).enumerate() {
             let driver = match slot.driver {
+                _ if short => None,
                 Driver::Host => Some(PROBE),
                 Driver::Target if drive == Drive::Target => Some(TARGET),
+                Driver::Padding if self.pad_probe => Some(PROBE),
                 Driver::Target | Driver::Padding => None,
             };
-            out.part(id, f, Value::Bool(slot.value), slot.cell, driver);
+            let stretch = Span {
+                start: slot.from,
+                end: slot.cell.end,
+            };
+            out.part(id, f, Value::Bool(slot.value), stretch, driver);
             out.extend(id, s, 0, &[Self::element(slot.value, slot.at, slot.cell)]);
             if slot.driver == Driver::Target {
                 let why = |reason| Value::Unknown {
@@ -1324,6 +1486,7 @@ impl Oscan {
                     needs: None,
                 };
                 match drive {
+                    Drive::Target if short => out.set(id, DRIVER, why(SHORT_TDO)),
                     Drive::Target => {}
                     Drive::NoOne => out.set(id, DRIVER, Value::Name(2)),
                     Drive::Inhibited => out.set(id, DRIVER, why(INHIBITED)),
@@ -1344,6 +1507,18 @@ impl Oscan {
             out.set(id, ADVANCE, Value::Bool(false));
         }
         out.close(id, last.cell.end, Status::Complete);
+        if last.driver == Driver::Target {
+            let frame = Id::new(FRAME, first.at);
+            out.open(frame, None, first.rise);
+            let packets = Value::Word {
+                value: n as u64,
+                bits: 2,
+            };
+            out.set(frame, PACKETS, packets);
+            let tdo = Id::new(TDO_PACKET, last.at);
+            out.open(tdo, Some(frame), last.rise);
+            self.frame = Some((frame, tdo));
+        }
         let rise = self
             .slots
             .get(tms_slot.unwrap_or(0))
@@ -1377,6 +1552,7 @@ impl Oscan {
     }
 
     pub fn finish(&mut self, end: Tick, out: &mut Out) {
+        self.close_frame(end, Status::Incomplete(RECORDING_ENDS), out);
         self.close_all(end, Status::Complete, out);
     }
 }
@@ -1394,6 +1570,10 @@ pub struct Cjtag {
     qualified: bool,
     /// Offline at start-up, as bound.
     offline_start: bool,
+    /// The `tdo_at_least`, `burst_gap` and `pad` settings, as bound.
+    tdo_at_least: Tick,
+    burst_gap: Tick,
+    pad_probe: bool,
     next: Tick,
     window: Tick,
     first: [Option<bool>; 2],
@@ -1409,6 +1589,9 @@ impl Cjtag {
             oscan: None,
             qualified,
             offline_start: false,
+            tdo_at_least: 0,
+            burst_gap: 0,
+            pad_probe: true,
             next: local.unwrap_or(0),
             window: window.max(1),
             first: [None; 2],
@@ -1417,12 +1600,15 @@ impl Cjtag {
         }
     }
 
-    /// Makes runs of cJTAG in windows of `window` ticks, qualified and started up as bound.
+    /// Makes runs of cJTAG in windows of `window` ticks, with the settings as bound.
     pub fn factory(window: Tick) -> Factory {
         Box::new(move |b, local| {
             let qualified = b.flag(ASSUME_QUALIFIED).unwrap_or(false);
             let mut c = Self::new(local, qualified, window);
             c.offline_start = b.choice(START_UP) == Some(1);
+            c.tdo_at_least = b.int(TDO_AT_LEAST).unwrap_or(0);
+            c.burst_gap = b.int(BURST_GAP).unwrap_or(0);
+            c.pad_probe = b.choice(PAD_DRIVER) != Some(1);
             Box::new(c)
         })
     }
@@ -1434,13 +1620,21 @@ impl Cjtag {
         }
     }
 
+    /// A session with the settings as bound.
+    fn set_up(&self, o: Oscan) -> Oscan {
+        (o.with_start_up(self.offline_start))
+            .with_tdo_at_least(self.tdo_at_least)
+            .with_burst_gap(self.burst_gap)
+            .with_pad(self.pad_probe)
+    }
+
     /// The lines from the first window's start, and the session if both levels are known there.
     #[cold]
     fn start(&mut self, from: Tick) -> &mut Lines {
         let first = self.first;
         if let [Some(clock), Some(line)] = first {
-            let o = Oscan::new(from, clock, line, self.qualified).with_start_up(self.offline_start);
-            self.oscan = Some(o);
+            let o = Oscan::new(from, clock, line, self.qualified);
+            self.oscan = Some(self.set_up(o));
         }
         self.lines.insert(Lines::new(from, first))
     }
@@ -1466,7 +1660,7 @@ impl Cjtag {
                     None,
                 ) => {
                     let o = Oscan::new(to, clock, line, self.qualified);
-                    self.oscan = Some(o.with_start_up(self.offline_start));
+                    self.oscan = Some(self.set_up(o));
                     if from < to {
                         ex.lost(from, to);
                     }
