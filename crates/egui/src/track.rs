@@ -163,7 +163,7 @@ pub fn driver_paints(
         return out;
     }
     let axis = |t: Tick| map.axis_saturating(t);
-    for item in density.meeting(items, map, window, Tick::MAX) {
+    for item in density.driving(items, map, window) {
         for f in &item.fields {
             let (Some(span), Some(d)) = (f.span, f.driver) else {
                 continue;
@@ -241,13 +241,29 @@ impl Level {
 }
 
 /// An item a density holds apart, with its span on the axis: a long one, or one open when it was
-/// counted. `marked` says whether it was counted as a condition.
+/// counted. `marked` says whether it was counted as a condition, and `drives` whether it held a
+/// field some role drives once closed.
 #[derive(Clone, Copy, Debug)]
 struct Held {
     id: Id,
     start: i64,
     end: Option<i64>,
     marked: bool,
+    drives: bool,
+}
+
+/// A closed item shorter than `Density::long` with a field some role drives, and its span on the
+/// axis: what `driver_paints` walks, where `meeting` walks every item.
+#[derive(Clone, Copy, Debug)]
+struct Driving {
+    id: Id,
+    start: i64,
+    end: i64,
+}
+
+/// Whether `item` holds a field some role drives over a span of its own.
+fn drives(item: &Item) -> bool {
+    (item.fields.iter()).any(|f| f.span.is_some() && f.driver.is_some())
 }
 
 /// Which items, by anchor, a density has counted.
@@ -281,6 +297,9 @@ pub struct Density {
     long: u32,
     reach: i64,
     held: Vec<Held>,
+    /// The closed short items counted that hold a driven field, in id order. A field's span lies
+    /// within its item's, so these are every item a window's paint can come from, with `held`.
+    driving: Vec<Driving>,
     /// Closed items counted, by length class: what `long` is chosen from.
     classes: [u64; 65],
     counted: Counted,
@@ -331,6 +350,7 @@ impl Default for Density {
             long: 0,
             reach: 0,
             held: vec![],
+            driving: vec![],
             classes: [0; 65],
             counted: Counted::None,
         }
@@ -459,6 +479,7 @@ impl Density {
                 Some(end),
                 closed_condition(c),
                 c.parent.is_none(),
+                false,
             );
             (a, b) = (a.min(at), b.max(at));
         }
@@ -479,14 +500,26 @@ impl Density {
         }
         self.long = long;
         let mut reach = self.reach;
+        let mut now_short = vec![];
         self.held.retain(|h| match h.end {
             Some(e) if class(e.saturating_sub(h.start)) < long => {
                 reach = reach.max(e.saturating_sub(h.start));
+                if h.drives {
+                    now_short.push(Driving {
+                        id: h.id,
+                        start: h.start,
+                        end: e,
+                    });
+                }
                 false
             }
             _ => true,
         });
         self.reach = reach;
+        if !now_short.is_empty() {
+            self.driving.extend(now_short);
+            self.driving.sort_unstable_by_key(|d| d.id);
+        }
     }
 
     /// Counts item `i` at the finest level, which `widen` has made hold it, and returns its
@@ -498,12 +531,22 @@ impl Density {
         marked: &dyn Fn(&Item) -> bool,
     ) -> i64 {
         let top = i.parent.is_none();
-        self.add_at(i.id, axis(i.start), i.end.map(axis), marked(i), top)
+        let d = i.end.is_some() && drives(i);
+        self.add_at(i.id, axis(i.start), i.end.map(axis), marked(i), top, d)
     }
 
     /// Counts an item starting at `start` (on the axis), closed at `end` or open, as `add` does;
-    /// in the buckets' counts only where it is `top`, no part of another.
-    fn add_at(&mut self, id: Id, start: i64, end: Option<i64>, m: bool, top: bool) -> i64 {
+    /// in the buckets' counts only where it is `top`, no part of another. `drives` says whether a
+    /// closed one holds a driven field.
+    fn add_at(
+        &mut self,
+        id: Id,
+        start: i64,
+        end: Option<i64>,
+        m: bool,
+        top: bool,
+        drives: bool,
+    ) -> i64 {
         self.items += 1;
         let l = &mut self.levels[0];
         let at = start >> l.shift;
@@ -517,6 +560,7 @@ impl Density {
             start,
             end: None,
             marked: m,
+            drives,
         };
         match end {
             Some(e) => self.closed(held, e),
@@ -532,6 +576,17 @@ impl Density {
         self.classes[class(len) as usize] += 1;
         if class(len) < self.long {
             self.reach = self.reach.max(len);
+            if h.drives {
+                // Counted in id order, past those counted before, but for one counted open that
+                // closed since: those are recent, so near the end.
+                let d = Driving {
+                    id: h.id,
+                    start: h.start,
+                    end,
+                };
+                let at = self.driving.partition_point(|x| x.id < d.id);
+                self.driving.insert(at, d);
+            }
         } else {
             self.held.push(Held {
                 end: Some(end),
@@ -563,6 +618,10 @@ impl Density {
                 self.mark(h.start, 1);
             }
             if let Some(e) = i.end {
+                let h = Held {
+                    drives: drives(i),
+                    ..h
+                };
                 self.closed(h, axis(e));
             }
         }
@@ -676,6 +735,44 @@ impl Density {
                 short && meets(start, end)
             });
         // Items not yet counted, past where it has grown to: few, so each is tried.
+        let tail = match self.counted {
+            Counted::None => Some(items.range(..)),
+            Counted::Before(t) => Some(items.range(Id::new(KindId(0), t)..)),
+            Counted::All => None,
+        };
+        let tail = (tail.into_iter().flatten().map(|(_, i)| i))
+            .filter(move |i| meets(axis(i.start), i.end.map(axis)));
+        let long = (self.held.iter())
+            .filter(move |h| meets(h.start, h.end))
+            .filter_map(|h| items.get(&h.id));
+        Merge {
+            a: short.chain(tail).peekable(),
+            b: long.peekable(),
+        }
+    }
+
+    /// The items of `items` that meet `window` and may hold a driven field, in id order, as
+    /// `meeting` gives them with `settled` past every tick: the short ones from `driving`, the
+    /// held ones and those not yet counted.
+    fn driving<'a>(
+        &'a self,
+        items: &'a BTreeMap<Id, Item>,
+        map: &'a Mapping,
+        window: &'a std::ops::Range<i64>,
+    ) -> impl Iterator<Item = &'a Item> + 'a {
+        let axis = |t: Tick| map.axis_saturating(t);
+        let meets = move |start: i64, end: Option<i64>| {
+            start < window.end && end.unwrap_or(axis(Tick::MAX)) >= window.start
+        };
+        let lo = Id::new(
+            KindId(0),
+            map.first_at(window.start.saturating_sub(self.reach.saturating_add(1))),
+        );
+        let from = self.driving.partition_point(|d| d.id < lo);
+        let short = (self.driving[from..].iter())
+            .take_while(move |d| d.start < window.end.saturating_add(self.reach))
+            .filter(move |d| meets(d.start, Some(d.end)))
+            .filter_map(|d| items.get(&d.id));
         let tail = match self.counted {
             Counted::None => Some(items.range(..)),
             Counted::Before(t) => Some(items.range(Id::new(KindId(0), t)..)),
@@ -1574,6 +1671,167 @@ mod tests {
             start: Tick::MIN,
             end: Tick::MAX,
         }
+    }
+
+    /// The paint of every item of `items` that `of` gives, as `driver_paints` writes it.
+    fn paint_of<'a>(
+        schema: &Schema,
+        of: impl Iterator<Item = &'a Item>,
+        map: &Mapping,
+        w: &std::ops::Range<i64>,
+    ) -> Vec<Driven> {
+        let axis = |t: Tick| map.axis_saturating(t);
+        let mut out = vec![];
+        for item in of {
+            for f in &item.fields {
+                let (Some(span), Some(d)) = (f.span, f.driver) else {
+                    continue;
+                };
+                let span = axis(span.start)..axis(span.end);
+                if usize::from(d.0) < schema.roles.len() && span.end > w.start && span.start < w.end
+                {
+                    out.push(Driven { role: d.0, span });
+                }
+            }
+        }
+        out
+    }
+
+    /// A store growing as a host's does, its items driven over fields set as they open or later,
+    /// some long, some with a part that is driven itself; and the paint `driver_paints` takes at
+    /// each snapshot is the paint of every item the window meets, in id order, as walking each
+    /// of them gives it. Once with the frontier always behind, so long items turn short as more
+    /// are counted, and once at no lag a third of the time.
+    #[test]
+    fn the_paint_from_the_driven_items_is_the_paint_of_every_item() {
+        paint_of_every_item(false);
+        paint_of_every_item(true);
+    }
+
+    fn paint_of_every_item(no_lag: bool) {
+        use escapement_tickwave_decode::{FieldId, Op, Role, Store};
+        let mut rng = 0xd71e_u64;
+        let mut next = |n: u64| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng % n
+        };
+        let map = Mapping::new(
+            0,
+            0,
+            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
+        );
+        let schema = Schema::new(vec![]).with_roles(["probe", "target"]);
+        let driven = |id, field, start, end, role| Op::Set {
+            id,
+            field: FieldId(field),
+            value: Value::Phase,
+            span: Some(Span { start, end }),
+            driver: Some(Role(role)),
+        };
+        // (start, end, anchor, driven when it opens, driven when it closes, with a driven part)
+        let mut items = vec![];
+        let mut t = 0i64;
+        for _ in 0..3_000 {
+            // Apart by more than an anchor can lie past its start, so no two ids meet.
+            t += 11 + next(400) as i64;
+            let len = match next(40) {
+                0 => 100_000 + next(400_000) as i64,
+                _ => 10 + next(600) as i64,
+            };
+            let anchor = t + if next(4) == 0 { next(10) as i64 } else { 0 };
+            items.push((t, t + len, anchor, next(3) == 0, next(3) == 0, next(5) == 0));
+        }
+        let mut store = Store::with_keep(vec![all()]);
+        let mut d = Density::default();
+        let (mut opened, mut closed) = (0, vec![false; items.len()]);
+        let mut now = 0;
+        let mut checked = 0;
+        while closed.iter().any(|c| !c) {
+            now += 1 + next(20_000) as i64;
+            let mut ops = vec![];
+            let upto = items.partition_point(|i| i.0 < now);
+            let opening = items.iter().enumerate().take(upto).skip(opened);
+            for (k, &(start, end, anchor, at_open, _, part)) in opening {
+                let id = Id::new(KindId(0), anchor);
+                ops.push(Op::Open {
+                    id,
+                    parent: None,
+                    start,
+                });
+                if at_open {
+                    ops.push(driven(id, 0, start, start + 5, (k % 2) as u16));
+                }
+                if part {
+                    let p = Id::new(KindId(1), start);
+                    ops.push(Op::Open {
+                        id: p,
+                        parent: Some(id),
+                        start,
+                    });
+                    ops.push(driven(p, 0, start, (start + 4).min(end), 1));
+                    ops.push(Op::Close {
+                        id: p,
+                        end: (start + 4).min(end),
+                        status: Status::Complete,
+                    });
+                }
+            }
+            opened = upto;
+            for (&(_, end, anchor, _, at_close, _), closed) in
+                items.iter().zip(&mut closed).take(opened)
+            {
+                if !*closed && end <= now {
+                    let id = Id::new(KindId(0), anchor);
+                    if at_close {
+                        ops.push(driven(id, 1, end - 3, end, 0));
+                    }
+                    ops.push(Op::Close {
+                        id,
+                        end,
+                        status: Status::Complete,
+                    });
+                    *closed = true;
+                }
+            }
+            store.apply_batch(&ops, 1 << 20).unwrap();
+            // At no lag, a short item still open is counted, and closes after later ones are.
+            let lag = if no_lag && next(3) == 0 {
+                0
+            } else {
+                next(30_000) as i64
+            };
+            let frontier = now.saturating_sub(lag);
+            d.grow(store.items(), &map, condition, frontier);
+            for _ in 0..8 {
+                let from = next(now.max(1) as u64 + 50_000) as i64 - 20_000;
+                let w = from..from + 1 + next(60_000) as i64;
+                let got = driver_paints(&schema, store.items(), &d, &map, &w, 1e12);
+                // Before an item is counted every window is crowded, and draws no paint.
+                if d.crowded(&w, 1e12) {
+                    assert!(got.is_empty());
+                    continue;
+                }
+                let walked = paint_of(
+                    &schema,
+                    d.meeting(store.items(), &map, &w, Tick::MAX),
+                    &map,
+                    &w,
+                );
+                let every = (store.items().values())
+                    .filter(|i| i.start < w.end && i.end.unwrap_or(Tick::MAX) >= w.start);
+                assert_eq!(got, walked, "{w:?} at {now}, frontier {frontier}");
+                assert_eq!(got, paint_of(&schema, every, &map, &w), "{w:?} at {now}");
+                checked += usize::from(!got.is_empty());
+            }
+        }
+        assert!(checked > 100, "windows that hold paint: {checked}");
+        assert!(d.driving.len() > 1_000, "{}", d.driving.len());
+        assert!(
+            d.held.iter().any(|h| h.drives),
+            "a long driven item is held"
+        );
     }
 
     /// A density tallied from a pass that keeps nothing, batch by batch in the order items close,
