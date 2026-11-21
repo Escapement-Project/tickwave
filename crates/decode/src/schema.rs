@@ -1235,37 +1235,63 @@ impl Schema {
     /// declares another notation, a name by its declared name, a bool as 1 or 0, an unknown one
     /// as a question mark.
     pub fn value_text(&self, kind: KindId, field: FieldId, value: &Value) -> String {
+        let mut out = String::new();
+        self.write_value(&mut out, kind, field, value);
+        out
+    }
+
+    /// `value_text`, written onto the end of `out`.
+    fn write_value(&self, out: &mut String, kind: KindId, field: FieldId, value: &Value) {
+        use fmt::Write;
         let decl = (self.kind(kind)).and_then(|k| k.fields.get(usize::from(field.0)));
         let notation = decl.and_then(|d| d.notation).unwrap_or(Notation::Hex);
-        match value {
+        // Writing to a String never fails.
+        let _ = match value {
             Value::Word { value, bits } => match notation {
-                Notation::Decimal => value.to_string(),
-                Notation::Grouped => grouped(*value),
+                Notation::Decimal => write!(out, "{value}"),
+                Notation::Grouped => {
+                    out.push_str(&grouped(*value));
+                    Ok(())
+                }
                 Notation::Binary => {
-                    format!("0b{value:0width$b}", width = usize::from(*bits).max(1))
+                    write!(out, "0b{value:0width$b}", width = usize::from(*bits).max(1))
                 }
                 Notation::Hex => {
                     let digits = usize::from(bits.div_ceil(4)).max(1);
-                    format!("0x{value:0digits$X}")
+                    write!(out, "0x{value:0digits$X}")
                 }
             },
-            Value::Name(n) => match decl.map(|d| &d.ty) {
-                Some(FieldType::Name(list)) => {
-                    (list.get(usize::from(*n))).map_or_else(|| "?".into(), |s| s.to_string())
-                }
-                _ => "?".into(),
-            },
-            Value::Bool(b) => u8::from(*b).to_string(),
-            Value::Text(t) => t.clone(),
-            Value::Bits { bytes, bits } if notation == Notation::Binary => (0..*bits as usize)
-                .rev()
-                .map(|k| bytes.get(k / 8).is_some_and(|b| b >> (k % 8) & 1 == 1))
-                .map(|bit| if bit { '1' } else { '0' })
-                .collect(),
-            Value::Bits { bytes, .. } => bytes.iter().rev().map(|b| format!("{b:02X}")).collect(),
-            Value::Phase => String::new(),
-            Value::Unknown { .. } => "?".into(),
-        }
+            Value::Name(n) => {
+                let named = match decl.map(|d| &d.ty) {
+                    Some(FieldType::Name(list)) => list.get(usize::from(*n)).map(|s| s.as_ref()),
+                    _ => None,
+                };
+                out.push_str(named.unwrap_or("?"));
+                Ok(())
+            }
+            Value::Bool(b) => write!(out, "{}", u8::from(*b)),
+            Value::Text(t) => {
+                out.push_str(t);
+                Ok(())
+            }
+            Value::Bits { bytes, bits } if notation == Notation::Binary => {
+                out.extend(
+                    (0..*bits as usize)
+                        .rev()
+                        .map(|k| bytes.get(k / 8).is_some_and(|b| b >> (k % 8) & 1 == 1))
+                        .map(|bit| if bit { '1' } else { '0' }),
+                );
+                Ok(())
+            }
+            Value::Bits { bytes, .. } => {
+                bytes.iter().rev().try_for_each(|b| write!(out, "{b:02X}"))
+            }
+            Value::Phase => Ok(()),
+            Value::Unknown { .. } => {
+                out.push('?');
+                Ok(())
+            }
+        };
     }
 
     /// `kind`'s labels, in the order it lists them; none for no such kind.
@@ -1284,7 +1310,7 @@ impl Schema {
         let mut out = String::new();
         let write = |out: &mut String, of: &Item, f: FieldId| {
             if let Some(x) = of.field(f) {
-                out.push_str(&self.value_text(of.id.kind, f, &x.value));
+                self.write_value(out, of.id.kind, f, &x.value);
             }
         };
         for p in &label.0 {
@@ -1298,7 +1324,10 @@ impl Schema {
                 }
             }
         }
-        out.trim().to_string()
+        match out.trim() {
+            t if t.len() == out.len() => out,
+            t => t.to_string(),
+        }
     }
 
     /// What a view heads `item` with: the first of its kind's labels, in the order it lists
