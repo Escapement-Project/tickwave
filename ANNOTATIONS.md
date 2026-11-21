@@ -43,6 +43,9 @@ ref = "wire_swd/misread/412093311"
 label = "NXP's firmware misreads at 25 MHz"
 ```
 
+A file that uses what version 1.1 adds says so: `format = "tickwave-annotations/1.1"`. Its
+`[[decode]]` tables and its refs to decoded items are below.
+
 ## A generator's file
 
 The first line names the generator. Each later line is one annotation. Blank lines are skipped.
@@ -75,7 +78,7 @@ one (below).
 | `paint` | A role the sidecar declares (below), such as `probe`: the annotation's channels draw over its span in the role's look. |
 | `measure` | `{channel, what}`: the inset shows a measure taken from the channel's edges inside the span (below). The channel must be digital, and the annotation a span. |
 | `values` | Figures the annotation states, by name, each a decimal and its unit (below). |
-| `ref` | Hand-written only: the full id of a generated annotation. This one takes its span and channels, and any field it leaves out. |
+| `ref` | Hand-written only: the full id of a generated annotation, whose fields this one takes where it leaves them out; or, in a 1.1 file, the citation of a decoded item, whose label it adds to (see "Decoded items"). This one takes its span and channels. |
 
 A file may hold no other fields, `measure`'s included: a misspelt one is an error, not ignored. A
 key stated twice in any object of an annotation, its `measure` and `values` included, is an error
@@ -116,6 +119,14 @@ compared once its default is filled in, a label left out being the name, a weigh
 one colour being the pair of it. A colour or a dash left out equals only one left out. A name
 declared differently in two files is a problem. A name declared alike again keeps the place it
 first took. A file that declares one name twice is a problem.
+
+A decoder declares the roles it paints with, such as `probe`, `target` and `neither`. Where
+decoders run, a role the sidecar declares wins by name, with its label, colour and dash, and that is
+not a problem. A decoder's role the sidecar doesn't declare takes what a declaration of its name
+alone gives: its name as its label, its colour by its place, and a solid line. The sidecar's roles
+come first, in their order, then the decoders' others, in the order of the `[[decode]]` tables and
+each decoder's own. The first role takes the trace's colour, so a page that declares its roles
+keeps it.
 
 Each field of a role's look comes from the first of these that gives it:
 
@@ -159,6 +170,95 @@ colour = ["#d9480f", "#ff8a50"]
 
 Each channel is the recording's, and named once; `channels` lists one at least. The span lies in
 the capture and ends after it starts. The table takes no other field.
+
+## Decoding
+
+The hand-written file may hold `[[decode]]` tables, at most 64. Each one is an analysis a reader
+runs over the recording: a protocol decoder reading some of its channels, or reading another
+analysis's output.
+
+```toml
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+label = "SWD"
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+settings = { pause = "20 ms" }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The analysis's name, which citations use. Not empty, no whitespace, `/` or `\`, and not the name of another analysis or a generator in the sidecar. |
+| `decoder` | The decoder's name. |
+| `version` | The decoder's major version, a whole number. A reader runs the newest decoder it has with that major. |
+| `label` | Optional: the name its track shows. The decoder's name where it is left out. |
+| `inputs` | One entry per input the analysis uses, by the decoder's name for it: a channel's name, or `{ analysis = "<id>" }` for another analysis's output. An input the decoder marks optional may be left out. |
+| `settings` | Optional: the decoder's settings by name. One left out takes the decoder's default. |
+
+The table takes no other field. Each channel an input names is the recording's, each analysis an
+input reads is another table's, and the analyses read each other in no cycle. A reader checks the
+decoder, its inputs' names and its settings when it binds the analysis, not when it reads the file.
+
+A reader leaves out an analysis that breaks a rule here, and one whose decoder or major it lacks, or
+can't run. It leaves out every analysis that reads one it leaves out too, and says why. It shows the
+rest: the recording, its annotations, roles and view as before. Losing a decoder never loses the
+file.
+
+The tables travel with the hand-written file, so a bundle carries them as it carries `[view]`. A
+merge carries none of them, as it carries none of the hand-written file.
+
+## Decoded items
+
+A decoded item is cited as `<analysis>/<kind>/<anchor>`, with `.<discriminator>` after it where the
+decoder gives one: `swd/transfer/412093311`. The anchor is a tick on the analysis's timeline, its
+source's ticks: the axis's ticks where the recording has one source starting at the axis's tick 0,
+and unmoved when a merge moves the source on the axis. It is the clock edge the decoder reads the
+item's first bit on, such as the rise that samples an SWD transfer's start bit. An item with no bits
+of its own, such as one clock period, is anchored at the edge it starts at. A span's padding never
+moves an anchor. A decoder gives a discriminator only where two items of one kind can share an
+anchor, and takes it from the wire too, such as a TAP's place in the chain. A decoder keeps both
+across its versions, so a citation stays put. An item's parts are items too, of their own kinds,
+and cited the same way: `swd/request/412093311`.
+
+The anchor is written in digits, with a `-` before them where it is negative and no leading zero,
+and lies within 2^53 of 0. The discriminator is a whole number from 1, in digits with no leading
+zero. The kind is not empty and holds no whitespace.
+
+A page may cite a decoded item directly, as it cites an annotation by its id, without an alias.
+
+In a 1.1 file, a `ref` whose first segment is a `[[decode]]` table's id cites a decoded item. No
+analysis takes a generator's name, so that segment says which a `ref` names. An alias of a decoded
+item takes the item's span and channels, the measure its kind declares, and its values. It gives no
+`start`, `end`, `channels` or `measure` of its own: one it gives is a problem. Its own `label` comes
+before the item's, joined by a colon and a space, as one label: "50 MHz asked: 17,095 transfers,
+17,010 OK, 85 WAIT; read data 37.5 MHz, write data 49.9 MHz". An empty label, the alias's or the
+item's, counts as none. Its own `values` add names the item doesn't have. One that names a value
+the item has is a problem, so a file can't restate a figure from the wire. A page can state one the
+wire doesn't hold beside the ones it does. Its own `kind`, `text` and `paint` stand, its kind being
+the item's where it gives none.
+
+```toml
+[[annotation]]
+id = "session-50"
+ref = "sessions/session/377858886"
+label = "50 MHz asked"
+values = { asked = "50 MHz" }
+```
+
+An alias of a generated annotation joins nothing: its own fields replace the annotation's.
 
 ## Measures
 
@@ -211,7 +311,8 @@ tick, halves away from zero. A time still lies in `0..2^53` ticks once converted
 
 Page text cites ids, so they must survive a decoder's rerun. A generator derives each id from the
 recording, not from the run: its kind and start tick, as `misread/412093311`, not a counter. A
-hand-written `ref` gives a generated annotation a name that reads well in prose.
+hand-written `ref` gives a generated annotation a name that reads well in prose. A decoded item's
+anchor follows the same rule: it comes from the wire, not from the run.
 
 ## Order
 
@@ -229,6 +330,13 @@ null for a hand-written one), `start` and `end` in ticks, and the fields above. 
 that leaves out a generated annotation leaves out an alias of it too, and says so: a `ref` resolves
 only to an annotation the reader keeps.
 
+Resolving an alias of a decoded item needs the item. `tickwave annotations check --decode` resolves
+it from the recording's decode record. Where the record is missing or stale, it decodes to resolve
+the aliases, and still exits non-zero. Without `--decode`, check prints the alias with its `ref` and
+no span, and that is not a problem. The browser resolves it when a view or inset shows it, which
+loads the decoders. A reader that leaves out an analysis leaves out each alias of its items too,
+and says so.
+
 ## Checks
 
 `tickwave annotations check rec.tickwave rec.annotations.toml` reports every problem it finds, then
@@ -241,7 +349,10 @@ the prose cites breaks the build instead of the page. It checks that:
 - every included file is named without a directory, is provided, and every provided file is
   included;
 - each generator's name is one the rule above allows;
-- ids are unique, hand-written ids hold no `/`, and every `ref` names a generated annotation;
+- ids are unique, hand-written ids hold no `/`, and every `ref` names a generated annotation, or,
+  in a 1.1 file, has a decoded item's shape and names a declared analysis;
+- an alias of a decoded item gives no span, channels or measure, and names no value the item has
+  (with `--decode`, where the item's values are known);
 - every channel exists, a point and a span's `start` lie in `0..length`, and a span's `end` is
   not before its `start` and not past `length`;
 - every `measure` names a digital channel, or one of a kind this version doesn't know, which may
@@ -251,20 +362,35 @@ the prose cites breaks the build instead of the page. It checks that:
 - each role declaration holds to the rules above, no name is declared twice in a file or
   differently in two, and no file declares more than 64 roles, nor the files between them;
 - every `paint` names a declared role;
-- a `[view]` table holds to the rules above.
+- a `[view]` table holds to the rules above;
+- each `[[decode]]` table holds to the rules above: its fields, a unique id, every channel it names
+  exists, every `{ analysis }` names another table, and the analyses read each other in no cycle;
+  a file holds at most 64, and a file of minor version 0 holds none;
+- with `--decode`: each analysis binds (its decoder is known, its major available, its inputs and
+  settings fit), each decoded item a `ref` names exists and is of its kind, and the recording's
+  decode record is present and up to date. Anything else exits non-zero.
+
+`--cite <citation>...` checks citations a page makes directly, as `--decode` checks a `ref`: each
+decoded item exists and is of the kind its citation names. With `--json`, it prints each one's kind
+and span.
 
 ## Versions
 
 A file's `format` names its version: `tickwave-annotations/1` is version 1, minor version 0, and
 `tickwave-annotations/1.<n>` is minor version `n`. A minor version adds what a reader of an earlier
 one can leave out and still read everything else as the file means it: top-level keys of the
-hand-written file or of a generator's first line, fields of an annotation, of a role, of `measure`
-and of the `[view]` table, and values of `measure`'s `what`. In a file of a later minor version
-than it knows, a reader leaves out each such key it doesn't know, and each `measure` whose `what`
-it doesn't know, says which in a note that is not a problem, and keeps the annotation, role or view
-they were in. In a file of its own minor version or an earlier one, a key it doesn't know is an
-error, as everywhere else in these files. Any other version is another format, which `check`
-refuses.
+hand-written file or of a generator's first line, fields of an annotation, of a role, of `measure`,
+of the `[view]` table and of a `[[decode]]` table, and values of `measure`'s `what`. In a file of a
+later minor version than it knows, a reader leaves out each such key it doesn't know, and each
+`measure` whose `what` it doesn't know, says which in a note that is not a problem, and keeps the
+annotation, role, view or analysis they were in. In a file of its own minor version or an earlier
+one, a key it doesn't know is an error, as everywhere else in these files. Any other version is
+another format, which `check` refuses.
+
+Version 1.1 adds `[[decode]]` tables and refs to decoded items. A file that names minor version 0
+and holds `[[decode]]` tables is a problem, and its tables are not read. A 1.0 reader leaves out
+`[[decode]]` in a 1.1 file, with a note. It can't resolve a ref to a decoded item, so it leaves that
+annotation out, as a problem, and reads everything else.
 
 A tool that writes these files again carries what it doesn't know rather than leaving it out. A
 re-cut and repair carry an annotation's keys and `measure`s they don't know, whatever its file's
@@ -281,7 +407,8 @@ leaves out, and names, a line that breaks a rule on a key it knows.
 writes a copy of the recording with the sidecar's files in it, for a single-file share: the
 hand-written file and each generator file's first line in its annotation bundle, and each generator
 file's other lines in annotation parts (FORMAT.md, "Annotations"). The content id stays the same.
-The roles and the stored view are in the bundle, so a reader has them before it reads any part.
+The roles, the stored view and the `[[decode]]` tables are in the bundle, so a reader has them
+before it reads any part.
 
 ## Merging
 
@@ -315,4 +442,5 @@ generators declare one name differently, or a declaration that breaks a rule abo
 the merged sidecar would fail its check.
 
 A hand-written file's annotations are not carried, since their times are the input's. The merge
-says how many it left out. Its roles and its stored view are not carried either.
+says how many it left out. Its roles, its stored view and its `[[decode]]` tables are not carried
+either.
