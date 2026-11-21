@@ -638,6 +638,92 @@ fn a_control_path_dr_scan_s_tdo_is_driven_by_no_one_but_a_cr_scan_s_is() {
     );
 }
 
+type Driver = Option<escapement_tickwave_decode::Role>;
+
+/// For each of `packets`, clocked with TMS bits `tms` from Run-Test/Idle: its index, its TDO
+/// element's driver, and the driver it should have, `shift` in Shift-DR and the target elsewhere.
+fn tdo_drivers_by_state(
+    packets: &[Item],
+    tms: &[u8],
+    shift: Driver,
+) -> Vec<(usize, Driver, Driver)> {
+    // Run-Test/Idle, Select-DR, Capture-DR, Shift-DR, Exit1-DR, Update-DR: enough for DR scans.
+    let mut state = 0;
+    let mut out = vec![];
+    for (k, (&b, p)) in tms.iter().zip(packets).enumerate() {
+        let want = if state == 3 {
+            shift
+        } else {
+            Some(cjtag::TARGET)
+        };
+        out.push((k, p.field(cjtag::PACKET_TDO).unwrap().driver, want));
+        state = match (state, b) {
+            (0, 1) => 1,
+            (1, 0) => 2,
+            (2 | 3, 0) => 3,
+            (2 | 3, 1) => 4,
+            (4, 1) => 5,
+            (5, 0) => 0,
+            (s, _) => panic!("TMS {b} in state {s}: not a DR scan from Run-Test/Idle"),
+        };
+    }
+    out
+}
+
+#[test]
+fn on_the_control_path_tdo_is_driven_but_in_a_command_parts_shift_dr() {
+    // Table 14-4 with the Control Path: a TDO bit outside Shift-DR is driven, jointly. In Shift-DR
+    // a command part's is not, and a control level four or five DR scan's is driven by the only
+    // Conditional Group Member (tables 13-15, 14-3). After a reset there is none until MCM makes
+    // this controller, which has the reset's ID 0, the one.
+    let mut g = Gen::new();
+    g.activate_oscan1();
+    g.oscan1(&enter_command_level());
+    let at = |g: &Gen| {
+        let (h, [c, _]) = decode(g, false);
+        of(&h, c, &[cjtag::PACKET]).len()
+    };
+    let command_from = at(&g);
+    g.oscan1_command(7, 0);
+    // Out of the control level through Select-IR, then into level `n`.
+    let to_level = |n| {
+        let mut v = vec![1, 1, 0, 1, 1, 0];
+        v.extend(ZBS.repeat(n));
+        v.extend(dr_scan(1));
+        v
+    };
+    g.oscan1(&to_level(4));
+    let alone_from = at(&g);
+    g.oscan1(&dr_scan(8));
+    g.oscan1(&to_level(2));
+    g.oscan1_command(6, 0);
+    g.oscan1(&to_level(4));
+    let member_from = at(&g);
+    g.oscan1(&dr_scan(8));
+    let (h, [c, _]) = decode(&g, false);
+    let packets = of(&h, c, &[cjtag::PACKET]);
+    let levels: Vec<_> = (of(&h, c, &[cjtag::LEVEL]).iter())
+        .map(|l| value(l, cjtag::CONTROL_LEVEL))
+        .collect();
+    let word = |n| Some(Value::Word { value: n, bits: 3 });
+    assert_eq!(
+        levels[levels.len() - 4..],
+        [word(2), word(4), word(2), word(4)]
+    );
+    let check = |from: usize, tms: &[u8], shift| {
+        let got = tdo_drivers_by_state(&packets[from..], tms, shift);
+        assert_eq!(got.len(), tms.len());
+        let wrong: Vec<_> = got.iter().filter(|(_, d, w)| d != w).collect();
+        assert!(wrong.is_empty(), "packets from {from}: {wrong:?}");
+    };
+    check(command_from, &command(7, 0), None);
+    check(alone_from, &dr_scan(8), None);
+    check(member_from, &dr_scan(8), Some(cjtag::TARGET));
+    let no_one = Some(Value::Name(2));
+    let shifted = &packets[alone_from + 3..alone_from + 11];
+    assert!(shifted.iter().all(|p| value(p, cjtag::DRIVER) == no_one));
+}
+
 #[test]
 fn a_controller_not_the_one_candidate_does_not_drive_tdo_in_a_shift_state() {
     // SGC 0, then MSC for controller 5, which after a reset does nothing to this one but still

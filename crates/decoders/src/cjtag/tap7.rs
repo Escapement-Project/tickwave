@@ -24,12 +24,13 @@
 //! (11.9.7), as the `start_up` setting or a CNFG0 read's DAS bit says, comes up Offline after a
 //! reset escape and takes a selection escape only after its alternating preamble.
 //!
-//! The controller's counts of Scan Group Candidates and Potential Scan Group Members (13.8.5) and
-//! its Idle Group Membership (13.8.4.2.1) follow the commands and SSDs that change them, as the
-//! controller keeps them, and give each TDO element's driver (14.8): the target, alone or jointly;
-//! no one, in a Control Path DR scan other than an SCNB or SCNS CR scan or control levels four and
-//! five; or not known where this controller is not the one member its count allows, or where the
-//! counts are not known.
+//! The controller's counts of Scan Group Candidates, Potential Scan Group Members (13.8.5) and
+//! Conditional Group Members (13.9), and its Idle Group Membership (13.8.4.2.1), follow the
+//! commands and SSDs that change them, as the controller keeps them, and give each TDO element's
+//! driver (14.8): the target, alone or jointly; no one, in a Control Path DR scan other than an
+//! SCNB or SCNS CR scan or control levels four and five, and in those where no controller is the
+//! only Conditional Group Member; or not known where this controller is not the one member its
+//! count allows, or where the counts are not known.
 //!
 //! Scan Selection Directives (20.10) are followed where they are on TMSC, in OScan1 and OScan5:
 //! their SSD state, one TCK late, qualifies escapes (11.6.2), and in Run-Test/Idle they store SGC.
@@ -127,7 +128,8 @@ fn add(count: Option<Count>) -> Option<Count> {
 pub enum Drive {
     /// The target: this controller alone, or every controller jointly with a 1.
     Target,
-    /// No controller: a Control Path DR scan whose TDO is inhibited (table 14-4).
+    /// No controller: a Control Path DR scan whose TDO is inhibited, or that only the only
+    /// Conditional Group Member drives where there is none (tables 13-15, 14-4).
     NoOne,
     /// This controller is not the one member its count allows: another may drive it, or none.
     Inhibited,
@@ -401,6 +403,8 @@ pub struct Tap7 {
     sredge: Option<bool>,
     /// CGM, where known: conditional stores and the CR scans of SCNS and private SCNB depend on it.
     cgm: Option<bool>,
+    /// How many controllers may be Conditional Group Members, where known (table 13-14).
+    cgmc: Option<Count>,
     /// SGC, where known.
     sgc: Option<bool>,
     cid: Cid,
@@ -456,6 +460,7 @@ impl Default for Tap7 {
             inhibited: false,
             sredge: None,
             cgm: None,
+            cgmc: None,
             sgc: None,
             cid: Cid::Unknown,
             suspend: false,
@@ -569,6 +574,7 @@ impl Tap7 {
     fn registers_reset(&mut self) {
         self.sredge = Some(false);
         self.cgm = Some(false);
+        self.cgmc = Some(Count::None);
         self.sgc = self.offline_start.then_some(false);
         self.cid = Cid::Reset;
         self.suspend = false;
@@ -602,6 +608,7 @@ impl Tap7 {
         self.tap = ALL;
         self.sredge = None;
         self.cgm = None;
+        self.cgmc = None;
         self.sgc = None;
         self.cid = Cid::Unknown;
         self.sgcc = None;
@@ -888,13 +895,17 @@ impl Tap7 {
                 return Drive::Target;
             }
             // An SCNB or SCNS CR scan, or levels four and five: the only Conditional Group Member
-            // drives, or every one jointly; another DR scan, none (MScan's CIDA voting is not
+            // drives (tables 13-15, 14-3, 14-4); another DR scan, none (MScan's CIDA voting is not
             // framed here).
             let cr = self.part == 2 && self.cr.as_ref().is_some_and(|c| c.opcode != 10);
-            return if cr || matches!(self.level, Some(4 | 5)) {
-                Drive::Target
-            } else {
-                Drive::NoOne
+            if !cr && !matches!(self.level, Some(4 | 5)) {
+                return Drive::NoOne;
+            }
+            return match (self.cgmc, self.cgm) {
+                (Some(Count::One), Some(true)) => Drive::Target,
+                (Some(Count::One), Some(false)) => Drive::Inhibited,
+                (Some(Count::None | Count::Many), _) => Drive::NoOne,
+                _ => Drive::Unknown,
             };
         }
         if state != SHIFT_DR && state != SHIFT_IR {
@@ -1113,7 +1124,13 @@ impl Tap7 {
             ssd: self.ssd,
             ssd_late: self.ssd_late,
             idle: self.idle,
-            // Drive conflict protection makes the counts many (table 11-3; tables 13-5, 13-6).
+            // Drive conflict protection makes the counts many (table 11-3; tables 13-5, 13-6,
+            // 13-14).
+            cgmc: if ec & 4 != 0 {
+                Some(Count::Many)
+            } else {
+                self.cgmc
+            },
             sgcc: if ec & 4 != 0 {
                 Some(Count::Many)
             } else {
@@ -1383,7 +1400,10 @@ impl Tap7 {
                 self.sgc = last;
                 self.sgcc = count;
             }
-            (8, 1) => self.cgm = last,
+            (8, 1) => {
+                self.cgm = last;
+                self.cgmc = count;
+            }
             (9, 2) if cr.on_wire && cr.tdo.len() >= 32 => {
                 self.offline_start = cr.tdo[19];
                 self.dsel_alerts = Some(cr.tdo[31]);
@@ -1451,6 +1471,7 @@ impl Tap7 {
                 }
                 (1, 1, v) => {
                     self.cgm = Some(v == 1);
+                    self.cgmc = Some(if v == 1 { Count::Many } else { Count::None });
                     format!("Conditional Group Member CGM = {v}")
                 }
                 (4, 0, v) => {
@@ -1498,7 +1519,9 @@ impl Tap7 {
             }
             5 => format!("test mode {operand:#07b}"),
             6 => {
-                self.cgm = self.member(operand & 16 != 0, operand & 15, self.cgm);
+                let m = operand & 16 != 0;
+                self.cgm = self.member(m, operand & 15, self.cgm);
+                self.cgmc = self.counted(m, self.cgmc);
                 format!("Conditional Group Member for controller {}", operand & 15)
             }
             7 => {
