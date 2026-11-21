@@ -35,6 +35,7 @@
 //! kind's limit, the limit, or one past it, as the body's first byte picks: a block's and an
 //! annotation part's 4 MiB, a bundle's 64 MiB.
 
+pub mod decode_record;
 pub mod host;
 pub mod restore;
 pub mod wires;

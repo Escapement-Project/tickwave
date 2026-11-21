@@ -310,8 +310,13 @@ fn main() {
         root,
         count: BTreeMap::new(),
     };
-    // The restore target's first, from no fixture: states the decoders wrote on a sample of
-    // their targets' local corpora, where those are there.
+    // The record target's first, from a recording it writes itself: its record's payload and
+    // each of its checkpoints.
+    for (k, input) in fz::decode_record::seeds().iter().enumerate() {
+        c.put("record", &format!("fixture-{k}"), input);
+    }
+    // The restore target's, from no fixture: states the decoders wrote on a sample of their
+    // targets' local corpora, where those are there.
     for (stack, target) in ["decode_swd", "decode_jtag", "decode_cjtag"]
         .iter()
         .enumerate()
@@ -465,7 +470,11 @@ fn main() {
         serde_json::json!([{"name": "probe", "label": "probe drives"}, {"name": "target", "label": "target drives", "weight": 1}]),
     );
     let declaring = [&serde_json::to_vec(&head).unwrap()[..], &jsonl[head_end..]].concat();
-    c.put("annotations", "roles", &[&roles[..], b"\0identify-swd.swd.jsonl\0", &declaring[..]].concat());
+    c.put(
+        "annotations",
+        "roles",
+        &[&roles[..], b"\0identify-swd.swd.jsonl\0", &declaring[..]].concat(),
+    );
     // A 1.1 file: `[[decode]]` tables, one reading another, and aliases of decoded items, one with
     // a discriminator. Then each rule broken: a table named as the generator, a cycle, a channel
     // the recording lacks, and a citation of no item's shape.
