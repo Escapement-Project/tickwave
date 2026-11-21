@@ -296,6 +296,16 @@ tickwave decode identify-swd.tickwave --recipe swd.toml
 
 ```text
 swd/transfer: 175
+swd/request: 175
+swd/ack: 175
+swd/data: 159
+swd/ack-check: 127
+swd/turnaround: 32
+swd/wait: 16
+swd/fault: 0
+swd/no-ack: 0
+swd/bad-ack: 0
+swd/parity: 0
 adi/context: 0
 adi/dp-read: 28
 adi/dp-write: 12
@@ -305,17 +315,17 @@ adi/ap-read: 84
 
 `decode` runs the decoders from the recording's start and counts the items of each kind. `--kinds` counts only the kinds it names, each as `dp-read` or `adi/dp-read`, and runs only the decoders they need. `--from` and `--to` keep the items that meet that stretch of the recording, in ticks or as times with a unit, and stop the decoders once every item that starts before `--to` has closed.
 
-`--json` writes each item as a line of JSON instead, in the order the items close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives each of its parts, and the measure its kind takes:
+`--json` writes each item as a line of JSON instead, in the order the items close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives the line, and the measure its kind takes:
 
 ```sh
 tickwave decode identify-swd.tickwave --recipe swd.toml --kinds dp-read --json --from 377.5ms --to 377.6ms
 ```
 
 ```text
-{"citation":"adi/dp-read/377536228","analysis":"adi","kind":"dp-read","start":377535728,"end":377581731,"incomplete":null,"parent":null,"label":"DP read CTRL/STAT 0x00000040","fields":{"reg":{"value":"CTRL/STAT"},"value":{"value":"0x00000040","start":377547729,"end":377579731}},"links":[{"role":"transfer","to":"swd/transfer/377536228"},{"role":"context","to":"adi/dp-write/377384480"}],"paint":[],"measure":null}
+{"citation":"adi/dp-read/377536228","analysis":"adi","kind":"dp-read","start":377535728,"end":377581731,"incomplete":null,"parent":null,"label":"DP read CTRL/STAT 0x00000040","fields":{"reg":{"value":"CTRL/STAT"},"value":{"value":"0x00000040","start":377547229,"end":377579231}},"links":[{"role":"transfer","to":"swd/transfer/377536228"},{"role":"context","to":"adi/dp-write/377384480"}],"paint":[],"measure":null}
 ```
 
-A measure reads as an inset's does: an SWD transfer's `measure` holds `"text":"SWCLK 999.93 kHz mean of 45 periods"`, the figure's number and unit joined by a no-break space.
+A transfer's parts are items too, each citable, such as `swd/request` and `swd/data`, and each takes the measure its kind declares as an inset's does: the first data part here holds `"text":"SWCLK 999.94 kHz mean of 32 periods"`, the figure's number and unit joined by a no-break space.
 
 ## Repairing a recording
 

@@ -109,8 +109,9 @@ with the same anchor. It carries no order of execution. So decoding a recording 
 item the same id, and an id names the same item in a citation, in a view, and in a rerun.
 
 A field can be spanned: it covers part of its item's time, as a transfer's acknowledge and data do.
-A sequence holds the elements an item is made of, such as the bits of a scan, each with the
-observation it came from.
+A spanned field may name the role that drives the line through it. A sequence holds the elements an
+item is made of, such as the bits of a scan, each with the observation it came from. A part that a
+citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent.
 
 A decoder says what it cannot know. A field whose value depends on input the decoder has not seen is
 unknown, with a reason from the schema, such as SELECT not having been written yet. An item cut
@@ -223,7 +224,7 @@ With `--json` it writes one JSON object a line for each item, in the order the i
 | `label` | what a view heads it with: the first of its kind's labels, in the order the schema lists them (fullest first), that names only fields the item holds and knows and is not empty; else the kind's name |
 | `fields` | each field it holds, by name: `value` as a label writes it (a bool as itself, null for a part with no value or one not known), `unknown` and `needs` for one not known, `start` and `end` for a spanned one |
 | `links` | each link, its `role` and the citation it points `to` |
-| `paint` | each spanned field a role drives, as `role`, `start` and `end` |
+| `paint` | who drives the line: each stretch a field's driver gives, as `role`, `start` and `end`, adjacent stretches of one role joined |
 | `measure` | its kind's measure, or null: the `channel` it reads, `what` (rate, period or duration), the `value` and `note` an inset shows, and `text`, the inset's line, empty where the span says nothing. A value's number and unit are joined by a no-break space, as the inset sets them |
 
 The anchor in a citation is on the analysis's timeline, its source's ticks moved by the channel's

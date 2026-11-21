@@ -5,7 +5,7 @@ alone, as a decoder loaded at run time would be.
 
 | Decoder | Reads | Decodes |
 |---|---|---|
-| `swd` | SWCLK and SWDIO | Serial Wire Debug transfers: request, acknowledge, data and parity, and their bits |
+| `swd` | SWCLK and SWDIO | Serial Wire Debug transfers: request, acknowledge, data and parity, and their bits; who drives SWDIO; each transfer's parts; WAIT, FAULT, a missing or invalid acknowledge and wrong data parity |
 | `jtag` | TCK, TMS, TDI and TDO, or cJTAG's output | the TAP controller's states and paths, and the IR and DR scans with their TDI and TDO bits; with `chain` set, each TAP's part of a scan |
 | `cjtag` | TCKC and TMSC | IEEE 1149.7: escapes, control levels and commands, Check Packets, scan formats and the OScan1, 2, 5 and 6 Scan Packets, and the clocks JTAG reads from them |
 | `jtag-dp` | JTAG's TAP parts | Arm's JTAG Debug Port: its instruction, and each DPACC and APACC access as a transfer |
@@ -16,10 +16,33 @@ So the stacks are SWD, ADIv5 and MEM-AP; JTAG, JTAG-DP, ADIv5 and MEM-AP; and cJ
 stack on its JTAG. Each module's doc says what its decoder follows and what it leaves unknown,
 with the reason.
 
-## Measures
+## SWD's parts, paint and errors
 
-SWD's transfer declares a rate on SWCLK: whatever reads the recording takes the clock's rate over
-each transfer, as an inset reads an annotation's `measure`.
+Rise k of SWCLK samples bit k of a transfer, counted from its request's start bit, and bit k is on
+SWDIO from rise k − 1 to rise k. A transfer's parts are items of their own, each over the rises
+it takes, from the first's tick to one past the last's, and anchored at its first rise. Each
+declares a measure on SWCLK, which whatever reads the recording takes as an inset reads an
+annotation's `measure`:
+
+| Part | Rises (one turnaround cycle) | Measure |
+| --- | --- | --- |
+| `request` | 0 to 7 | rate |
+| `ack`, the turnaround and acknowledge | 8 to 11 | rate |
+| `ack-check` in a read, `turnaround` in a write | the longer of the periods after rises 11 and 12; the later where they are equal | period |
+| `data`, the data and parity | a read's 12 to 44, a write's 13 to 45 | rate |
+
+A data part whose clock changes within the word says so in its label: one of the word's periods
+inside the quartile fences a measure keeps is over 1.5 times another.
+
+The fields' drivers say who drives SWDIO. The probe drives it until rise 7, nobody through the
+turnaround, and the target from then until the rise that samples its last bit: a read's parity,
+otherwise the acknowledge's last. Nobody drives it again until the probe takes it back: at SWDIO's
+first change after that rise, where the change comes before SWCLK falls after the rise that ends
+the turnaround, and otherwise at that rise. The probe drives it from then on.
+
+An acknowledge other than OK is an item over rises 0 to 11, of kind `wait`, `fault`, `no-ack` (the
+line left high) or `bad-ack` (any other pattern, its bits written most significant first). An
+OK transfer whose data parity is wrong has a `parity` item over its data and parity.
 
 ## Settings
 
