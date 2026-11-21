@@ -6,7 +6,7 @@ use crate::{
     output::{Id, KindId, Op, Out, Ref, SeqId, Span, Status, Tick},
     schema::{
         CONTRACT, Contract, Definition, InputId, Mismatch, Name, Resolved, SchemaError, Setting,
-        SettingId, SettingType,
+        SettingId, SettingType, TickLength, Time,
     },
     store::{Closed, Field, Item, Refused, Store},
 };
@@ -143,6 +143,12 @@ pub trait Source: Send {
     /// A second source over the same input, reading on its own, for a window re-derived beside
     /// the forward pass. None where it cannot be had.
     fn fork(&self) -> Option<Box<dyn Source>> {
+        None
+    }
+
+    /// How long one of its ticks is, where it knows: what converts a time-valued setting to
+    /// ticks, for this analysis and every one stacked on it.
+    fn tick(&self) -> Option<TickLength> {
         None
     }
 }
@@ -545,6 +551,7 @@ pub struct Bound {
     settings: Vec<Held>,
     ports: Vec<bool>,
     input: InputId,
+    tick: Option<TickLength>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -553,15 +560,19 @@ enum Held {
     Int(i64),
     Choice(usize),
     List(Vec<i64>),
+    /// A time, in ticks.
+    Ticks(i64),
 }
 
 impl Bound {
-    /// Binds `given` to `def`'s settings by name, each one left out at its default.
+    /// Binds `given` to `def`'s settings by name, each one left out at its default; a time in
+    /// ticks `tick` long.
     fn new(
         def: &Definition,
         given: &[(&str, Setting)],
         ports: Vec<bool>,
         input: InputId,
+        tick: Option<TickLength>,
     ) -> Result<Self, BindError> {
         for (k, (n, _)) in given.iter().enumerate() {
             let Some(d) = def.settings.iter().find(|d| d.name == *n) else {
@@ -582,6 +593,7 @@ impl Bound {
                 (&SettingType::Int { default, .. }, None) => Some(Held::Int(default)),
                 (&SettingType::Choice { default, .. }, None) => Some(Held::Choice(default)),
                 (SettingType::List { default, .. }, None) => Some(Held::List(default.clone())),
+                (&SettingType::Time { default }, None) => Some(ticks(&d.name, default, tick)?),
                 (SettingType::Flag { .. }, Some(&Setting::Flag(f))) => Some(Held::Flag(f)),
                 (&SettingType::Int { min, max, .. }, Some(&Setting::Int(i))) => {
                     (min..=max).contains(&i).then_some(Held::Int(i))
@@ -596,6 +608,13 @@ impl Bound {
                     Some(Setting::List(v)),
                 ) => (v.len() <= at_most && v.iter().all(|x| (min..=max).contains(x)))
                     .then(|| Held::List(v.clone())),
+                (SettingType::Time { .. }, Some(&Setting::Time(t))) => {
+                    Some(ticks(&d.name, t, tick)?)
+                }
+                (SettingType::Time { .. }, Some(Setting::Name(n))) => match Time::parse(n) {
+                    Some(t) => Some(ticks(&d.name, t, tick)?),
+                    None => None,
+                },
                 _ => None,
             };
             settings.push(held.ok_or_else(|| BindError::SettingValue(d.name.clone()))?);
@@ -604,6 +623,7 @@ impl Bound {
             settings,
             ports,
             input,
+            tick,
         })
     }
 
@@ -640,6 +660,20 @@ impl Bound {
             Held::List(l) => Some(l),
             _ => None,
         }
+    }
+
+    /// The time setting `s` holds, in the nearest whole number of the timeline's ticks.
+    pub fn time(&self, s: SettingId) -> Option<i64> {
+        match self.settings.get(usize::from(s.0))? {
+            &Held::Ticks(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// How long one tick of the analysis's timeline is, where its wire source says: a stacked
+    /// analysis's is its chain's wire analysis's.
+    pub fn tick(&self) -> Option<TickLength> {
+        self.tick
     }
 
     /// Whether port `p` has a channel. A stacked analysis has none.
@@ -996,6 +1030,20 @@ pub enum BindError {
     /// An optional port a kind measures, left out.
     #[error("kind {kind} measures port {port}, which the binding gives no channel")]
     Unmeasured { kind: Name, port: Name },
+    /// A time setting other than zero, where the source does not say how long a tick is.
+    #[error("setting {0} is a time, and the source does not say how long its ticks are")]
+    NoTick(Name),
+}
+
+/// Time `t` as setting `name` holds it, in ticks `tick` long: zero needs no tick length.
+fn ticks(name: &Name, t: Time, tick: Option<TickLength>) -> Result<Held, BindError> {
+    if t == Time::ZERO {
+        return Ok(Held::Ticks(0));
+    }
+    let tick = tick.ok_or_else(|| BindError::NoTick(name.clone()))?;
+    t.ticks(tick)
+        .map(Held::Ticks)
+        .ok_or_else(|| BindError::SettingValue(name.clone()))
 }
 
 /// One line of the host's record, for tests and the trace.
@@ -1404,7 +1452,7 @@ impl Host {
         }
         let index = self.analyses.len();
         let analysis = u16::try_from(index).map_err(|_| BindError::TooManyAnalyses)?;
-        let (input, local, bound, resolved, binding, ports, picked) = match input {
+        let (input, local, bound, resolved, binding, ports, picked, tick) = match input {
             InputSpec::Wire { source, local } => {
                 let picked = def.wire_input().ok_or(BindError::NoWireInput)?;
                 let r = def
@@ -1434,7 +1482,17 @@ impl Host {
                     }
                 }
                 let binding = source.binding();
-                (Input::Wire(source), local, None, r, binding, ports, picked)
+                let tick = source.tick();
+                (
+                    Input::Wire(source),
+                    local,
+                    None,
+                    r,
+                    binding,
+                    ports,
+                    picked,
+                    tick,
+                )
             }
             InputSpec::Upstream(upstream) => {
                 let up = upstream.index();
@@ -1478,8 +1536,23 @@ impl Host {
                     mode: sub.mode,
                     sequences,
                 };
+                // A stacked kind measures a port of the wire analysis at its chain's root.
+                let root = &self.analyses[self.root_of(up)];
+                for k in &def.schema.kinds {
+                    let Some(m) = &k.measure else {
+                        continue;
+                    };
+                    let port = root.def.ports.iter().position(|p| p.name == m.port);
+                    if !port.is_some_and(|p| p < 256 && root.bound.port(p as u8)) {
+                        return Err(BindError::Unmeasured {
+                            kind: k.name.clone(),
+                            port: m.port.clone(),
+                        });
+                    }
+                }
                 let (local, bound) = (ua.run.local, Some(ua.run.id));
                 let binding = sub.binding(up);
+                let tick = ua.bound.tick();
                 (
                     Input::Upstream { index: up, sub },
                     local,
@@ -1488,10 +1561,11 @@ impl Host {
                     binding,
                     vec![],
                     picked,
+                    tick,
                 )
             }
         };
-        let with = Bound::new(&def, settings, ports, picked)?;
+        let with = Bound::new(&def, settings, ports, picked, tick)?;
         // Only once nothing can refuse it, so that a refused binding leaves its upstream as it was.
         if let Input::Upstream { index: up, .. } = input {
             self.analyses[up].downstream.push(index);
@@ -2485,7 +2559,8 @@ impl Host {
         settings: &[(&str, Setting)],
     ) -> Result<Vec<RunId>, BindError> {
         let an = &self.analyses[a.index()];
-        let with = Bound::new(&an.def, settings, an.bound.ports.clone(), an.bound.input)?;
+        let (ports, input, tick) = (an.bound.ports.clone(), an.bound.input, an.bound.tick);
+        let with = Bound::new(&an.def, settings, ports, input, tick)?;
         self.analyses[a.index()].bound = with;
         Ok(self.restart(self.root_of(a.index())))
     }

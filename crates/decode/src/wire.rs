@@ -3,7 +3,7 @@
 //! the recording's cache, so the waveform and a decoder share what either decoded.
 
 use crate::{
-    Binding,
+    Binding, TickLength,
     host::{Observed, Source, SourceError, Window},
     output::Tick,
 };
@@ -152,6 +152,25 @@ impl Source for WireSource {
 
     fn ports(&self) -> Vec<bool> {
         self.ports.iter().map(Option::is_some).collect()
+    }
+
+    /// Its source's tick: `m` axis ticks, each the reciprocal of the recording's timebase.
+    fn tick(&self) -> Option<TickLength> {
+        let tb = self.recording.timebase();
+        let m = self.recording.mapping(*self.channels.first()?).ok()?.m();
+        let (n, d) = (
+            u128::from(m.num()) * u128::from(tb.den()),
+            u128::from(m.den()) * u128::from(tb.num()),
+        );
+        let (mut a, mut b) = (n, d);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        let g = a.max(1);
+        Some(TickLength {
+            num: u64::try_from(n / g).ok()?,
+            den: u64::try_from(d / g).ok()?,
+        })
     }
 
     fn window(

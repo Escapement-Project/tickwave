@@ -4,7 +4,7 @@
 //! every operation against it.
 
 use crate::Mode;
-use crate::output::{FieldId, Id, KindId, Op, Ref, Status, Value};
+use crate::output::{FieldId, Id, KindId, LinkId, Op, Ref, Status, Value};
 use crate::store::Item;
 use std::{borrow::Cow, collections::HashSet, fmt};
 
@@ -18,11 +18,17 @@ pub struct Contract {
     pub minor: u16,
 }
 
-/// The contract this host implements. 1.1 adds measures on kinds.
+/// The contract this host implements. 1.1 adds measures on kinds, a stacked analysis's measures on
+/// its chain's wire ports, time-valued settings with the timeline's tick, grouped counts, and
+/// labels that name a linked item's field.
 pub const CONTRACT: Contract = Contract { major: 1, minor: 1 };
 
 /// The first contract with measures on kinds.
 const MEASURES: Contract = Contract { major: 1, minor: 1 };
+
+/// The first contract with what summaries need: time-valued settings, grouped counts, and labels
+/// that name a linked item's field.
+const SUMMARIES: Contract = Contract { major: 1, minor: 1 };
 
 impl Contract {
     /// Whether a host of this contract runs a decoder that targets `wanted`.
@@ -202,9 +208,128 @@ pub enum SettingType {
         at_most: usize,
         default: Vec<i64>,
     },
+    /// A length of time, given with its unit ("20 ms"). A binding converts it to the nearest
+    /// whole number of ticks of the analysis's timeline, which the decoder reads (`Bound::time`).
+    Time {
+        default: Time,
+    },
 }
 
-/// A setting's value as a binding gives it, as a recipe's TOML holds it: a choice by its name.
+/// A length of time, held exactly in picoseconds: what a time-valued setting gives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Time(u64);
+
+impl Time {
+    pub const ZERO: Time = Time(0);
+
+    pub const fn ps(ps: u64) -> Self {
+        Self(ps)
+    }
+
+    pub const fn ns(ns: u64) -> Self {
+        Self(ns.saturating_mul(1_000))
+    }
+
+    pub const fn us(us: u64) -> Self {
+        Self(us.saturating_mul(1_000_000))
+    }
+
+    pub const fn ms(ms: u64) -> Self {
+        Self(ms.saturating_mul(1_000_000_000))
+    }
+
+    pub fn picoseconds(self) -> u64 {
+        self.0
+    }
+
+    /// A decimal, one space and a unit (s, ms, us or µs, ns, ps), as a recipe gives it: "20 ms",
+    /// "1.5 us". None for anything else, a fraction finer than a picosecond, or a time past
+    /// 2^64 ps.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (number, unit) = text.split_once(' ')?;
+        let scale: u32 = match unit {
+            "s" => 12,
+            "ms" => 9,
+            "us" | "µs" => 6,
+            "ns" => 3,
+            "ps" => 0,
+            _ => return None,
+        };
+        let digits = |d: &str| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit());
+        let (whole, fraction) = match number.split_once('.') {
+            Some((w, f)) if digits(f) => (w, f),
+            Some(_) => return None,
+            None => (number, ""),
+        };
+        if !digits(whole) || fraction.len() > scale as usize || whole.len() > 20 {
+            return None;
+        }
+        let mut ps: u128 = whole.parse().ok()?;
+        ps = ps.checked_mul(10u128.pow(scale))?;
+        if !fraction.is_empty() {
+            let f: u128 = fraction.parse().ok()?;
+            ps = ps.checked_add(f * 10u128.pow(scale - fraction.len() as u32))?;
+        }
+        u64::try_from(ps).ok().map(Self)
+    }
+
+    /// `ticks` ticks `tick` long, to the nearest picosecond: where a tick is a picosecond or
+    /// longer, a time that converts back to them. None for a negative count, or past 2^64 ps.
+    pub fn from_ticks(ticks: i64, tick: TickLength) -> Option<Self> {
+        let n = (u128::try_from(ticks).ok()?)
+            .checked_mul(u128::from(tick.num))?
+            .checked_mul(1_000_000_000_000)?;
+        u64::try_from(nearest(n, u128::from(tick.den))?)
+            .ok()
+            .map(Self)
+    }
+
+    /// The nearest whole number of ticks `tick` long, half away from zero; None past `Tick`.
+    pub fn ticks(self, tick: TickLength) -> Option<i64> {
+        // ps / (num / den s) = ps * den / (num * 10^12). Each product is of two u64s, and the
+        // second's factors are below 2^64 and 2^40: neither overflows.
+        let n = u128::from(self.0) * u128::from(tick.den);
+        let d = u128::from(tick.num) * 1_000_000_000_000;
+        i64::try_from(nearest(n, d)?).ok()
+    }
+}
+
+/// `n / d` to the nearest whole number, half up; None where `d` is zero.
+fn nearest(n: u128, d: u128) -> Option<u128> {
+    let (q, r) = (n.checked_div(d)?, n % d);
+    Some(if r >= d - r { q + 1 } else { q })
+}
+
+impl fmt::Display for Time {
+    /// In the largest unit that writes it whole, or picoseconds.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let units = [
+            (1_000_000_000_000, "s"),
+            (1_000_000_000, "ms"),
+            (1_000_000, "us"),
+            (1_000, "ns"),
+        ];
+        for (scale, unit) in units {
+            if self.0 != 0 && self.0.is_multiple_of(scale) {
+                return write!(f, "{} {unit}", self.0 / scale);
+            }
+        }
+        if self.0 == 0 {
+            return write!(f, "0 ns");
+        }
+        write!(f, "{} ps", self.0)
+    }
+}
+
+/// How long one tick of a timeline is: `num / den` seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TickLength {
+    pub num: u64,
+    pub den: u64,
+}
+
+/// A setting's value as a binding gives it, as a recipe's TOML holds it: a choice by its name, a
+/// time as text with its unit or as a `Time`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Setting {
@@ -212,6 +337,7 @@ pub enum Setting {
     Int(i64),
     Name(Name),
     List(Vec<i64>),
+    Time(Time),
 }
 
 /// A setting, by its index in the definition's settings.
@@ -270,14 +396,32 @@ pub enum Notation {
     Decimal,
     /// A binary digit for each bit.
     Binary,
+    /// A word in decimal with its thousands grouped by commas, as a count of many reads: 33,690.
+    Grouped,
 }
 
-/// A piece of a label: text, or one of the item's fields, by its index in its kind's fields.
+/// A piece of a label: text, one of the item's fields, by its index in its kind's fields, or a
+/// field of the item of this analysis that one of its links points to, which the label shows once
+/// that item has closed (contract 1.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LabelPiece {
     Text(Name),
     Field(FieldId),
+    Linked { link: LinkId, field: FieldId },
+}
+
+/// Finds an item of the same analysis by its id, once it has closed: what a label naming a linked
+/// item's field reads. One that finds nothing leaves out every label naming one.
+pub type Find<'a> = dyn Fn(&Id) -> Option<&'a Item> + 'a;
+
+/// The closed item `item`'s link `link` points to, where `closed` finds it.
+fn linked<'a>(item: &Item, link: LinkId, closed: &Find<'a>) -> Option<&'a Item> {
+    let (_, to) = item.links.iter().find(|(l, _)| *l == link)?;
+    match to {
+        Ref::Own(id) => closed(id),
+        Ref::Upstream(_) => None,
+    }
 }
 
 /// A label over an item's typed values. It applies only to an item holding every field it names: a
@@ -296,11 +440,27 @@ impl Label {
         self
     }
 
-    /// Whether `item` holds every field it names.
+    /// Field `field` of the item that link `link` points to.
+    pub fn linked(mut self, link: LinkId, field: FieldId) -> Self {
+        self.0.push(LabelPiece::Linked { link, field });
+        self
+    }
+
+    /// Whether `item` holds every field it names; a label naming a linked item's field never
+    /// applies here.
     pub fn applies(&self, item: &Item) -> bool {
+        self.applies_with(item, &|_| None)
+    }
+
+    /// Whether `item` holds every field it names, and `closed` finds every item it links to that
+    /// the label reads, holding the field it names.
+    pub fn applies_with<'a>(&self, item: &Item, closed: &Find<'a>) -> bool {
         (self.0.iter()).all(|p| match p {
             LabelPiece::Field(f) => item.field(*f).is_some(),
             LabelPiece::Text(_) => true,
+            &LabelPiece::Linked { link, field } => {
+                linked(item, link, closed).is_some_and(|i| i.field(field).is_some())
+            }
         })
     }
 }
@@ -563,9 +723,35 @@ impl Definition {
                     at_most(*most, MAX_LIST, "list entries")?;
                     default.len() <= *most && default.iter().all(|d| (min..=max).contains(&d))
                 }
+                SettingType::Time { .. } => true,
             };
             if !fits {
                 return Err(SchemaError::SettingDefault(s.name.clone()));
+            }
+        }
+        if !self.contract.runs(SUMMARIES) {
+            let addition = |what: String| {
+                Err(SchemaError::Addition {
+                    what: what.into(),
+                    targets: self.contract,
+                })
+            };
+            for s in &self.settings {
+                if let SettingType::Time { .. } = s.ty {
+                    return addition(format!("setting {} is a time", s.name));
+                }
+            }
+            for k in &self.schema.kinds {
+                if let Some(f) = (k.fields.iter()).find(|f| f.notation == Some(Notation::Grouped)) {
+                    return addition(format!("kind {}'s field {} is grouped", k.name, f.name));
+                }
+                let links = |l: &Label| l.0.iter().any(|p| matches!(p, LabelPiece::Linked { .. }));
+                if k.labels.iter().any(links) {
+                    return addition(format!(
+                        "kind {}'s label names a linked item's field",
+                        k.name
+                    ));
+                }
             }
         }
         for k in &self.schema.kinds {
@@ -578,7 +764,9 @@ impl Definition {
                     targets: self.contract,
                 });
             }
-            let read = self.wire_input().is_some() && self.ports.iter().any(|p| p.name == m.port);
+            // A decoder that reads only another analysis's output measures a port of its chain's
+            // wire analysis, which binding it checks.
+            let read = self.wire_input().is_none() || self.ports.iter().any(|p| p.name == m.port);
             if !read {
                 return Err(SchemaError::MeasurePort {
                     kind: k.name.clone(),
@@ -654,6 +842,11 @@ impl SettingDecl {
                 default,
             },
         )
+    }
+
+    /// A length of time, `default` where a binding leaves it out.
+    pub fn time(name: impl Into<Name>, default: Time) -> Self {
+        Self::new(name, SettingType::Time { default })
     }
 
     pub fn choice<N: Into<Name>>(
@@ -912,6 +1105,8 @@ pub enum SchemaError {
     MeasureContract { kind: Name, targets: Contract },
     #[error("kind {kind} measures {port}, which is not a wire port the decoder reads")]
     MeasurePort { kind: Name, port: Name },
+    #[error("{what}, which contract {SUMMARIES} adds; the decoder targets {targets}")]
+    Addition { what: Name, targets: Contract },
 }
 
 /// An operation its analysis's schema does not allow.
@@ -1045,6 +1240,7 @@ impl Schema {
         match value {
             Value::Word { value, bits } => match notation {
                 Notation::Decimal => value.to_string(),
+                Notation::Grouped => grouped(*value),
                 Notation::Binary => {
                     format!("0b{value:0width$b}", width = usize::from(*bits).max(1))
                 }
@@ -1080,13 +1276,24 @@ impl Schema {
     /// `label` written for `item`: its text, and each field it names as `value_text` writes it,
     /// a field the item lacks left out; trimmed.
     pub fn label_text(&self, label: &Label, item: &Item) -> String {
+        self.label_text_with(label, item, &|_| None)
+    }
+
+    /// `label_text`, with each linked item's field `closed` finds.
+    pub fn label_text_with<'a>(&self, label: &Label, item: &Item, closed: &Find<'a>) -> String {
         let mut out = String::new();
+        let write = |out: &mut String, of: &Item, f: FieldId| {
+            if let Some(x) = of.field(f) {
+                out.push_str(&self.value_text(of.id.kind, f, &x.value));
+            }
+        };
         for p in &label.0 {
             match p {
                 LabelPiece::Text(s) => out.push_str(s),
-                LabelPiece::Field(f) => {
-                    if let Some(x) = item.field(*f) {
-                        out.push_str(&self.value_text(item.id.kind, *f, &x.value));
+                LabelPiece::Field(f) => write(&mut out, item, *f),
+                &LabelPiece::Linked { link, field } => {
+                    if let Some(of) = linked(item, link, closed) {
+                        write(&mut out, of, field);
                     }
                 }
             }
@@ -1103,31 +1310,66 @@ impl Schema {
 
     /// `heading`, from `labels` in place of the kind's.
     pub fn heading_from(&self, labels: &[Label], item: &Item) -> String {
-        self.first_label(labels, item, true)
+        self.first_label(labels, item, true, &|_| None)
+    }
+
+    /// `heading`, reading linked items' fields where `closed` finds them.
+    pub fn heading_with<'a>(&self, item: &Item, closed: &Find<'a>) -> String {
+        self.first_label(self.labels(item.id.kind), item, true, closed)
+    }
+
+    /// `heading_from`, reading linked items' fields where `closed` finds them.
+    pub fn heading_from_with<'a>(
+        &self,
+        labels: &[Label],
+        item: &Item,
+        closed: &Find<'a>,
+    ) -> String {
+        self.first_label(labels, item, true, closed)
     }
 
     /// The first of `labels` that applies to `item` and is not empty, written for it with a
     /// value it could not know as a question mark; else its kind's name.
     pub fn label_from(&self, labels: &[Label], item: &Item) -> String {
-        self.first_label(labels, item, false)
+        self.first_label(labels, item, false, &|_| None)
+    }
+
+    /// `label_from`, reading linked items' fields where `closed` finds them.
+    pub fn label_from_with<'a>(&self, labels: &[Label], item: &Item, closed: &Find<'a>) -> String {
+        self.first_label(labels, item, false, closed)
     }
 
     /// The first of `labels` that applies to `item` and is not empty, written for it, passing
     /// over one that shows a value the item could not know where `known`; else its kind's name.
-    fn first_label(&self, labels: &[Label], item: &Item, known: bool) -> String {
+    fn first_label<'a>(
+        &self,
+        labels: &[Label],
+        item: &Item,
+        known: bool,
+        closed: &Find<'a>,
+    ) -> String {
+        let unknown = |i: Option<&Item>, f: FieldId| {
+            (i.and_then(|i| i.field(f))).is_some_and(|x| matches!(x.value, Value::Unknown { .. }))
+        };
         let shows_unknown = |l: &Label| {
             (l.0.iter()).any(|p| match p {
-                LabelPiece::Field(f) => {
-                    (item.field(*f)).is_some_and(|x| matches!(x.value, Value::Unknown { .. }))
-                }
+                LabelPiece::Field(f) => unknown(Some(item), *f),
+                &LabelPiece::Linked { link, field } => unknown(linked(item, link, closed), field),
                 LabelPiece::Text(_) => false,
             })
         };
         (labels.iter())
-            .filter(|l| l.applies(item) && !(known && shows_unknown(l)))
-            .map(|l| self.label_text(l, item))
+            .filter(|l| l.applies_with(item, closed) && !(known && shows_unknown(l)))
+            .map(|l| self.label_text_with(l, item, closed))
             .find(|t| !t.is_empty())
             .unwrap_or_else(|| (self.kind(item.id.kind)).map_or("?".into(), |k| k.name.to_string()))
+    }
+
+    /// Whether any of `kind`'s labels names a linked item's field: a writer that shows its items
+    /// as they close may wait for those it links to.
+    pub fn reads_links(&self, kind: KindId) -> bool {
+        (self.labels(kind).iter())
+            .any(|l| l.0.iter().any(|p| matches!(p, LabelPiece::Linked { .. })))
     }
 
     /// Checks the schema on its own: unique names, bounds within the host's, and parents and links
@@ -1244,6 +1486,19 @@ impl Schema {
                             return Err(SchemaError::LabelField(k.name.clone()));
                         }
                         LabelPiece::Field(_) => {}
+                        &LabelPiece::Linked { link, field } => {
+                            // A link to one kind of this analysis's, holding the field.
+                            let to = k.links.get(usize::from(link.0)).map(|l| &l.to[..]);
+                            let fits = match to {
+                                Some([LinkTo::Own(n)]) => (self.kind_id(n))
+                                    .and_then(|t| self.kinds.get(usize::from(t.0)))
+                                    .is_some_and(|t| usize::from(field.0) < t.fields.len()),
+                                _ => false,
+                            };
+                            if !fits {
+                                return Err(SchemaError::LabelField(k.name.clone()));
+                            }
+                        }
                     }
                 }
             }
@@ -1420,4 +1675,17 @@ impl Schema {
         }
         Ok(())
     }
+}
+
+/// `n` in decimal, its thousands grouped by commas.
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (k, c) in digits.chars().enumerate() {
+        if k > 0 && (digits.len() - k).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }

@@ -81,6 +81,18 @@ pub struct Field {
     pub driver: Option<Role>,
 }
 
+impl Field {
+    /// Field `field` holding `value`, over no span.
+    pub fn new(field: FieldId, value: Value) -> Self {
+        Self {
+            field,
+            value,
+            span: None,
+            driver: None,
+        }
+    }
+}
+
 /// An item as it closed: what a view counts of a forward pass that keeps no items
 /// (`Host::tally`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +136,21 @@ pub struct Item {
 }
 
 impl Item {
+    /// An item of `id` from `start`, still open and holding nothing: what a stacked decoder
+    /// builds of an item it read in pieces, to label it as its own analysis would.
+    pub fn new(id: Id, start: Tick) -> Self {
+        Self {
+            id,
+            parent: None,
+            start,
+            end: None,
+            status: None,
+            fields: vec![],
+            seqs: vec![],
+            links: vec![],
+        }
+    }
+
     pub fn field(&self, f: FieldId) -> Option<&Field> {
         self.fields.iter().find(|x| x.field == f)
     }

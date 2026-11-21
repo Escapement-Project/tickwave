@@ -207,6 +207,20 @@ fn table(why: impl Into<String>) -> RecipeError {
 }
 
 impl Recipe {
+    /// The channel the wire analysis at analysis `id`'s chain's root binds port `port` to: what a
+    /// stacked analysis's measure reads.
+    pub fn chain_channel(&self, id: &str, port: &str) -> Option<&str> {
+        let mut a = self.analyses.iter().find(|a| a.id == id)?;
+        // At most as many steps as analyses: a cycle the recipe refuses can't loop here.
+        for _ in 0..self.analyses.len() {
+            match a.upstream() {
+                Some(up) => a = self.analyses.iter().find(|x| x.id == up)?,
+                None => return a.channel(port),
+            }
+        }
+        None
+    }
+
     /// Reads a recipe: a file of `[[decode]]` tables and nothing else.
     pub fn parse(text: &str) -> Result<Self, RecipeError> {
         let doc: toml::Table = text
@@ -456,6 +470,14 @@ impl Analysis {
         (self.inputs.iter()).find_map(|(p, i)| match i {
             Input::Channel(c) if p == port => Some(c.as_str()),
             _ => None,
+        })
+    }
+
+    /// The analysis it reads the output of, by its id; None for a wire analysis.
+    pub fn upstream(&self) -> Option<&str> {
+        (self.inputs.iter()).find_map(|(_, i)| match i {
+            Input::Analysis(a) => Some(a.as_str()),
+            Input::Channel(_) => None,
         })
     }
 
