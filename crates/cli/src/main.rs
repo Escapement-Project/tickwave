@@ -2,6 +2,7 @@
 //! against its source, repair one cut off before its end, re-cut one into full-size blocks, run
 //! protocol decoders over one, and open one in the browser.
 
+mod check;
 mod decode;
 mod open;
 
@@ -283,6 +284,17 @@ enum AnnotationsCommand {
         /// Print the resolved annotations as JSON.
         #[arg(long)]
         json: bool,
+        /// Bind the sidecar's [[decode]] tables, decode the whole recording, and resolve each alias
+        /// of a decoded item with its item: its span, label, measure and values. No recording
+        /// holds a decode record in this version, so it reports that one has none, and exits with
+        /// status 3 where that is the only problem.
+        #[arg(long)]
+        decode: bool,
+        /// Check that each decoded item a page cites directly exists and is of the kind its
+        /// citation names, as `<analysis>/<kind>/<anchor>`. Decodes as --decode does. With
+        /// --json, prints an object of the annotations and each citation's kind and span.
+        #[arg(long, num_args = 1.., value_name = "CITATION")]
+        cite: Vec<String>,
     },
 }
 
@@ -456,6 +468,10 @@ fn main() -> std::process::ExitCode {
         {
             std::process::ExitCode::SUCCESS
         }
+        // The problems are printed already: the status tells this one from the rest.
+        Err(e) if e.downcast_ref::<check::OnlyNoRecord>().is_some() => {
+            std::process::ExitCode::from(check::NO_RECORD_EXIT)
+        }
         Err(e) => {
             eprintln!("Error: {e:?}");
             std::process::ExitCode::FAILURE
@@ -624,8 +640,17 @@ fn execute(command: Command, max: usize) -> Result<()> {
                     recording,
                     sidecar,
                     json,
+                    decode,
+                    cite,
                 },
-        } => check_annotations(&recording, &sidecar, json),
+        } => check_annotations(
+            &recording,
+            &sidecar,
+            json,
+            decode,
+            &cite,
+            &mut std::io::stdout(),
+        ),
         Command::Decode {
             recording,
             recipe,
@@ -1564,9 +1589,31 @@ fn resolve_sidecar(
     }
 }
 
-fn check_annotations(recording: &Path, sidecar: &Path, json: bool) -> Result<()> {
+/// Checks a sidecar against its recording, the JSON written to `out`.
+fn check_annotations(
+    recording: &Path,
+    sidecar: &Path,
+    json: bool,
+    decode: bool,
+    cite: &[String],
+    out: &mut dyn Write,
+) -> Result<()> {
     let (_, _, head) = read_footer(recording)?;
-    let (resolved, _) = load_sidecar(&head.header, recording, sidecar)?;
+    let (resolved, files) = load_sidecar(&head.header, recording, sidecar)?;
+    if decode || !cite.is_empty() {
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        return check_decoded(
+            &registry,
+            recording,
+            sidecar,
+            &head.header,
+            &files,
+            &resolved,
+            json,
+            cite,
+            out,
+        );
+    }
     if json {
         // An alias of a decoded item has its `ref` and no span until a decode resolves it
         // (ANNOTATIONS.md, "Resolved annotations").
@@ -1580,11 +1627,7 @@ fn check_annotations(recording: &Path, sidecar: &Path, json: bool) -> Result<()>
             alias["source"] = serde_json::Value::Null;
             list.insert((*at).min(list.len()), alias);
         }
-        writeln!(
-            std::io::stdout(),
-            "{}",
-            serde_json::to_string_pretty(&list)?
-        )?;
+        writeln!(out, "{}", serde_json::to_string_pretty(&list)?)?;
     } else {
         let all = &resolved.annotations;
         let generated = all.iter().filter(|a| a.source.is_some()).count();
@@ -1601,6 +1644,65 @@ fn check_annotations(recording: &Path, sidecar: &Path, json: bool) -> Result<()>
         );
     }
     Ok(())
+}
+
+/// `check --decode` and `--cite`: the sidecar's decoded items resolved and its citations checked
+/// through `registry`, the JSON written to `out`, with each problem.
+#[expect(clippy::too_many_arguments, reason = "each is the check's own")]
+fn check_decoded(
+    registry: &escapement_tickwave_decode::recipe::Registry,
+    recording: &Path,
+    sidecar: &Path,
+    header: &Header,
+    files: &SidecarFiles,
+    resolved: &annotations::Checked,
+    json: bool,
+    cite: &[String],
+    out: &mut dyn Write,
+) -> Result<()> {
+    let included: Vec<Included<'_>> = files[1..]
+        .iter()
+        .map(|(name, text)| Included { name, text })
+        .collect();
+    let d = check::decode(
+        registry,
+        recording,
+        header,
+        &files[0].1,
+        &included,
+        resolved,
+        cite,
+    )?;
+    if json {
+        let printed = if cite.is_empty() {
+            serde_json::Value::Array(d.annotations)
+        } else {
+            serde_json::json!({ "annotations": d.annotations, "cited": d.cited })
+        };
+        writeln!(out, "{}", serde_json::to_string_pretty(&printed)?)?;
+    } else {
+        let aliases = match resolved.pending.len() {
+            1 => "1 alias of a decoded item".to_owned(),
+            n => format!("{n} aliases of decoded items"),
+        };
+        let cited = match cite.len() {
+            1 => "1 citation".to_owned(),
+            n => format!("{n} citations"),
+        };
+        info!(
+            "{}: decoded the recording for {aliases} and {cited}",
+            sidecar.display()
+        );
+    }
+    for problem in &d.problems {
+        eprintln!("{}: {problem}", sidecar.display());
+    }
+    match &d.problems[..] {
+        [] => Ok(()),
+        [only] if only == check::NO_RECORD => Err(check::OnlyNoRecord.into()),
+        [_] => bail!("1 problem"),
+        all => bail!("{} problems", all.len()),
+    }
 }
 
 fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()> {

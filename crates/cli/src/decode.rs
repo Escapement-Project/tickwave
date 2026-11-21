@@ -569,7 +569,7 @@ fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use escapement_tickwave_decode::recipe::Entry;
     use escapement_tickwave_decode::{
@@ -633,7 +633,7 @@ mod tests {
     /// A recording of a channel `line` with no edges, its source's tick 0 at axis tick `origin`
     /// and its data from the axis's tick 0 or its source's, whichever is later, for 5,000 ticks.
     /// Beside it, a channel of a source that starts at the axis's tick 0.
-    fn recording(path: &Path, origin: i64) {
+    pub(crate) fn recording(path: &Path, origin: i64) {
         let timebase = Ratio::integer(1_000_000).unwrap();
         let from = (-origin).max(0);
         let length = origin + from + 5000;
@@ -727,8 +727,8 @@ inputs = { line = "line" }
 
     /// Reads the wire 100 ticks a turn. A group opens at 100 and closes at 1000 with its count,
     /// and two members of it close well before it does, at 300 and 500.
-    struct Groups {
-        at: Tick,
+    pub(crate) struct Groups {
+        pub(crate) at: Tick,
     }
 
     const GROUP: Id = Id::new(KindId(0), 100);
