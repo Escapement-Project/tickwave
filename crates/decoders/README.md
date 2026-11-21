@@ -7,7 +7,7 @@ alone, as a decoder loaded at run time would be.
 |---|---|---|
 | `swd` | SWCLK and SWDIO | Serial Wire Debug transfers: request, acknowledge, data and parity, and their bits; who drives SWDIO; each transfer's parts; WAIT, FAULT, a missing or invalid acknowledge and wrong data parity |
 | `jtag` | TCK, TMS, TDI and TDO, or cJTAG's output | the TAP controller's states and paths, and the IR and DR scans with their TDI and TDO bits; with `chain` set, each TAP's part of a scan |
-| `cjtag` | TCKC and TMSC | IEEE 1149.7: escapes, control levels and commands, Check Packets, scan formats and the OScan1, 2, 5 and 6 Scan Packets, and the clocks JTAG reads from them |
+| `cjtag` | TCKC and TMSC | IEEE 1149.7: escapes, control levels and commands, Check Packets, scan formats and the OScan1, 2, 5 and 6 Scan Packets, and the clocks JTAG reads from them; who drives TMSC; each JTAG bit's frame and its TDO packet |
 | `jtag-dp` | JTAG's TAP parts | Arm's JTAG Debug Port: its instruction, and each DPACC and APACC access as a transfer |
 | `adiv5` | SWD's or JTAG-DP's transfers | ADIv5 DP and AP register accesses, each AP's registers named by the class its IDR gives |
 | `mem-ap` | ADIv5's accesses | MEM-AP memory accesses: the address, size and bytes each moved, single, packed, wide or banked |
@@ -44,6 +44,34 @@ An acknowledge other than OK is an item over rises 0 to 11, of kind `wait`, `fau
 line left high) or `bad-ack` (any other pattern, its bits written most significant first). An
 OK transfer whose data parity is wrong has a `parity` item over its data and parity.
 
+## cJTAG's frames and paint
+
+A frame is the packets of a Scan Packet that has a TDO element, a packet being one period of
+TCKC. It carries one JTAG bit, but for the Scan Packet before a Check Packet, which doesn't advance
+the TAP. That is three packets in OScan1, in a Shift state in OScan2, and outside one in
+OScan5; two in a Shift state in OScan5 and OScan6, or three for OScan6's first there, which
+carries a PAD element. A packet of TMS alone, as OScan2 and OScan6 send outside Shift, has no TDO
+element and is no frame.
+
+| Kind | Span | Anchor | Measure on TCKC |
+| --- | --- | --- | --- |
+| `frame` | its first element's rise to the rise after its TDO element | where its first element is read | duration |
+| `tdo`, its TDO packet | its TDO element's rise to the same rise | where its TDO element is read | period |
+
+Each span takes the rise it ends at, so a duration runs rise to rise, and a frame meets the next
+on that rise's tick. A frame and its TDO packet end at the next rise of TCKC, or incomplete at a
+gap or the recording's end. A frame's label is its count of packets, and its duration comes from
+its measure.
+
+A Scan Packet's elements say who drives TMSC, each over its stretch to the fall after its rise.
+Inside a burst the stretch starts at the fall before the rise; after a pause, where the element's
+cell does, no more than four high phases before the rise. The probe drives every element but the
+TDO element, which the target drives where the TDO Bit Drive Policy says so. IEEE 1149.7 lets the
+probe drive OScan6's PAD element to either level or leave TMSC undriven (25.4.1.4), and the wire
+shows no difference: the setting `pad` says which. A packet whose TDO element runs shorter, from
+fall to fall, than the setting `tdo_at_least` names no driver for any of its elements: the target
+can't have driven TDO in that time.
+
 ## Settings
 
 Each setting gives what a decoder can't learn from a recording that starts partway through a
@@ -58,6 +86,14 @@ session, or a choice the wire leaves open:
 - `adiv5`: `idr`, each AP's IDR where the recording starts, until an IDR read gives it.
 - `cjtag`: `start_up`, whether a reset leaves the controller online or offline, and
   `assume_qualified`, whether the target drives TDO where the controller's counts aren't known.
+  `tdo_at_least`, in ticks of TCKC's source, is the least a TDO element runs from fall to fall
+  for its packet to name drivers. 0, the default, takes every packet. For a TDO delay of n cycles
+  of the probe's clock, give n − ½ cycles in ticks: a recording reads an n-cycle length a tick or
+  two either side of it. 8 cycles of 150 MHz, 53.3 ns, is 50 ticks at 1 ns, which keeps the
+  8-cycle packets a recording reads as 52 ns and drops the 7-cycle ones it reads as 46 or 47 ns.
+  `burst_gap`, in the same ticks, is the longest low phase of TCKC inside a burst. 0, the default,
+  takes a low phase no longer than four times the period before it. `pad` says who drives OScan6's
+  PAD element: the probe, the default, as reference probes do, or nobody.
 
 ## Recipes
 
