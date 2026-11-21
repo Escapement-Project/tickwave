@@ -92,6 +92,8 @@ pub struct Closed {
     pub status: Status,
     /// Whether a field of it holds a value it could not know.
     pub unknown: bool,
+    /// The item it is a part of, if any.
+    pub parent: Option<Id>,
 }
 
 impl Closed {
@@ -103,6 +105,7 @@ impl Closed {
             end: item.end?,
             status: item.status?,
             unknown: (item.fields.iter()).any(|f| matches!(f.value, Value::Unknown { .. })),
+            parent: item.parent,
         })
     }
 }

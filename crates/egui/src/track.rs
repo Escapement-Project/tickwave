@@ -250,7 +250,10 @@ enum Counted {
 
 /// How many items start where, on the axis, at a ladder of bucket sizes: what a zoomed-out
 /// track draws. It grows with its store (`grow`), counting each item once, so a frame costs
-/// nothing past the columns drawn and a snapshot only what it added.
+/// nothing past the columns drawn and a snapshot only what it added. Its counts are of the items
+/// that are no part of another. A part lies within its item, so counting it would turn a
+/// decoder that emits parts to density sooner than one that doesn't. Conditions are marked
+/// wherever they are, parts included.
 #[derive(Clone, Debug)]
 pub struct Density {
     levels: Vec<Level>,
@@ -439,7 +442,13 @@ impl Density {
         let (mut a, mut b) = (i64::MAX, i64::MIN);
         for c in closed {
             let (start, end) = (axis(c.start), axis(c.end));
-            let at = self.add_at(c.id, start, Some(end), closed_condition(c));
+            let at = self.add_at(
+                c.id,
+                start,
+                Some(end),
+                closed_condition(c),
+                c.parent.is_none(),
+            );
             (a, b) = (a.min(at), b.max(at));
         }
         self.carry(a, b);
@@ -477,17 +486,19 @@ impl Density {
         axis: &impl Fn(Tick) -> i64,
         marked: &dyn Fn(&Item) -> bool,
     ) -> i64 {
-        self.add_at(i.id, axis(i.start), i.end.map(axis), marked(i))
+        let top = i.parent.is_none();
+        self.add_at(i.id, axis(i.start), i.end.map(axis), marked(i), top)
     }
 
-    /// Counts an item starting at `start` (on the axis), closed at `end` or open, as `add` does.
-    fn add_at(&mut self, id: Id, start: i64, end: Option<i64>, m: bool) -> i64 {
+    /// Counts an item starting at `start` (on the axis), closed at `end` or open, as `add` does;
+    /// in the buckets' counts only where it is `top`, no part of another.
+    fn add_at(&mut self, id: Id, start: i64, end: Option<i64>, m: bool, top: bool) -> i64 {
         self.items += 1;
         let l = &mut self.levels[0];
         let at = start >> l.shift;
         let k = (at - l.first) as usize;
         if let (Some(c), Some(n)) = (l.counts.get_mut(k), l.marked.get_mut(k)) {
-            *c = c.saturating_add(1);
+            *c = c.saturating_add(u32::from(top));
             *n = n.saturating_add(u32::from(m));
         }
         let held = Held {
@@ -607,13 +618,13 @@ impl Density {
         }
     }
 
-    /// How many items it counts.
+    /// How many items it has counted, parts included.
     pub fn items(&self) -> u64 {
         self.items
     }
 
     /// Whether `window` (axis ticks) over `width` points is too crowded to draw items apart: the
-    /// longest a few points wide, or more of them than the width shows apart.
+    /// longest a few points wide, or more of them than the width shows apart, parts not counted.
     pub(crate) fn crowded(&self, window: &std::ops::Range<i64>, width: f32) -> bool {
         let per = (window.end - window.start) as f64 / f64::from(width);
         let (count, _) = self.count(window.start, window.end, 0.0);
@@ -1083,7 +1094,7 @@ impl Track<'_> {
             })
         };
         for &(x0, x1, a, b, c, m) in &bins {
-            if c == 0 {
+            if c == 0 && m == 0 {
                 continue;
             }
             let x = s.x(x0).max(s.left);
@@ -1093,14 +1104,18 @@ impl Track<'_> {
                 true => p.ink_2.gamma_multiply(p.pale),
                 false => p.ink_2,
             };
-            shapes.push(Shape::rect_filled(
-                Rect::from_min_max(
-                    pos2(x, row.bottom() - PAD - h),
-                    pos2(x1, row.bottom() - PAD),
-                ),
-                0.0,
-                ink,
-            ));
+            // A part that is a condition marks the column it starts in, which may hold no item
+            // of the top row.
+            if c > 0 {
+                shapes.push(Shape::rect_filled(
+                    Rect::from_min_max(
+                        pos2(x, row.bottom() - PAD - h),
+                        pos2(x1, row.bottom() - PAD),
+                    ),
+                    0.0,
+                    ink,
+                ));
+            }
             if m > 0 {
                 shapes.push(Shape::rect_filled(
                     Rect::from_min_max(pos2(x, row.top()), pos2(x1, row.top() + PAD)),
@@ -1858,5 +1873,198 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// `n` transfers 100 ticks apart, each 80 long with a field the probe drives; where `parts`,
+    /// each with four parts of 15 ticks inside it, every third transfer's last part closing
+    /// incomplete.
+    fn transfers(n: i64, parts: bool) -> BTreeMap<Id, Item> {
+        use escapement_tickwave_decode::{Cause, FieldId, Op, Role, Store};
+        let mut store = Store::with_keep(vec![all()]);
+        for k in 0..n {
+            let start = 100 * k;
+            let id = Id::new(KindId(0), start);
+            let mut ops = vec![
+                Op::Open {
+                    id,
+                    parent: None,
+                    start,
+                },
+                Op::Set {
+                    id,
+                    field: FieldId(0),
+                    value: Value::Phase,
+                    span: Some(Span {
+                        start,
+                        end: start + 40,
+                    }),
+                    driver: Some(Role(0)),
+                },
+            ];
+            for j in (0..4).filter(|_| parts) {
+                let at = start + 20 * j;
+                let part = Id::new(KindId(1), at);
+                let status = match (j, k % 3) {
+                    (3, 0) => Status::Incomplete(Cause(0)),
+                    _ => Status::Complete,
+                };
+                ops.push(Op::Open {
+                    id: part,
+                    parent: Some(id),
+                    start: at,
+                });
+                ops.push(Op::Close {
+                    id: part,
+                    end: at + 15,
+                    status,
+                });
+            }
+            ops.push(Op::Close {
+                id,
+                end: start + 80,
+                status: Status::Complete,
+            });
+            store.apply_batch(&ops, 8).unwrap();
+        }
+        store.items().clone()
+    }
+
+    /// A decoder that gives its items parts turns to density at the same zoom as one that gives
+    /// none: its parts lie within its items, so the top row is no fuller. Its parts' conditions
+    /// still mark the columns they start in.
+    #[test]
+    fn parts_do_not_make_a_track_crowded_sooner() {
+        let map = Mapping::new(
+            0,
+            0,
+            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
+        );
+        let n = 2_000;
+        let (plain, parted) = (transfers(n, false), transfers(n, true));
+        assert_eq!(parted.len() as i64, 5 * n);
+        let built = Density::of(&parted, &map, condition);
+        let mut tallied = Density::default();
+        let mut closed: Vec<Closed> = parted.values().filter_map(Closed::of).collect();
+        closed.sort_by_key(|c| (c.end, c.id));
+        tallied.tally(&closed, &map);
+        let alone = Density::of(&plain, &map, condition);
+        assert_eq!((built.items(), alone.items()), (5 * n as u64, n as u64));
+        // Windows of 100 to 200,000 ticks over 800 points: from 8 transfers to all of them.
+        let (mut sparse, mut crowded) = (0, 0);
+        for span in [
+            100, 1_000, 10_000, 20_000, 24_000, 26_000, 40_000, 80_000, 200_000,
+        ] {
+            let w = 1_000..1_000 + span;
+            let want = alone.crowded(&w, 800.0);
+            assert_eq!(built.crowded(&w, 800.0), want, "{span} ticks");
+            assert_eq!(tallied.crowded(&w, 800.0), want, "{span} ticks, tallied");
+            (sparse, crowded) = (sparse + u32::from(!want), crowded + u32::from(want));
+            assert_eq!(
+                built.count(w.start, w.end, 0.0).0,
+                alone.count(w.start, w.end, 0.0).0
+            );
+        }
+        assert!(sparse > 0 && crowded > 0, "the sweep crosses the switch");
+        // 200 transfers of 3.2 points each take 600 of 800 points: drawn apart, with their
+        // paint, though with their parts they would be 1,000 items.
+        let w = 0..20_000;
+        let schema = Schema::new(vec![]).with_roles(["probe"]);
+        let paint = driver_paints(&schema, &parted, &built, &map, &w, 800.0);
+        assert_eq!(paint.len(), 200);
+        let marked = (0..n).filter(|k| k % 3 == 0).count() as u64;
+        assert_eq!(
+            built.count(i64::MIN / 2, i64::MAX / 2, 1e18),
+            (n as u64, marked)
+        );
+        assert_eq!(
+            tallied.count(i64::MIN / 2, i64::MAX / 2, 1e18),
+            (n as u64, marked)
+        );
+    }
+
+    /// Zoomed out, a part that is a condition marks the column it starts in, though no item of
+    /// the top row starts there.
+    #[test]
+    fn a_parts_condition_marks_its_column_without_a_bar() {
+        use escapement_tickwave_decode::{Cause, Op, Store};
+        // An item of 2,000 ticks, and its part closing incomplete at 1,900: at 1,000 ticks a
+        // column, in the columns after the item's.
+        let mut store = Store::with_keep(vec![all()]);
+        let (id, part) = (Id::new(KindId(0), 0), Id::new(KindId(1), 1_900));
+        let ops = [
+            Op::Open {
+                id,
+                parent: None,
+                start: 0,
+            },
+            Op::Open {
+                id: part,
+                parent: Some(id),
+                start: 1_900,
+            },
+            Op::Close {
+                id: part,
+                end: 1_950,
+                status: Status::Incomplete(Cause(0)),
+            },
+            Op::Close {
+                id,
+                end: 2_000,
+                status: Status::Complete,
+            },
+        ];
+        store.apply_batch(&ops, 8).unwrap();
+        let schema = Schema::new(vec![
+            escapement_tickwave_decode::KindDecl::new("item"),
+            escapement_tickwave_decode::KindDecl::new("part").with_parents(["item"]),
+        ]);
+        let map = Mapping::new(
+            0,
+            0,
+            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
+        );
+        let density = Density::of(store.items(), &map, condition);
+        let shown = Shown::new(0..100_000, 0.0..100.0);
+        let (labels, palette) = (
+            Labels::default(),
+            Palette::from_visuals(&egui::Visuals::default()),
+        );
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 100.0))),
+            ..egui::RawInput::default()
+        };
+        let mut out = egui::Context::default().run_ui(input, |ui| {
+            let track = Track::new(
+                &shown,
+                "t",
+                &schema,
+                store.items(),
+                &density,
+                &labels,
+                &palette,
+                map,
+            );
+            ui.add(track);
+        });
+        out.textures_delta.clear();
+        fn walk(s: &Shape, ink: egui::Color32, marks: &mut Vec<Rect>, bars: &mut Vec<Rect>) {
+            match s {
+                Shape::Vec(v) => v.iter().for_each(|s| walk(s, ink, marks, bars)),
+                Shape::Rect(r) if r.fill == ink => bars.push(r.rect),
+                Shape::Rect(r) if r.stroke.width == 0.0 && r.rect.height() <= PAD => {
+                    marks.push(r.rect)
+                }
+                _ => {}
+            }
+        }
+        let (mut marks, mut bars) = (vec![], vec![]);
+        for c in &out.shapes {
+            walk(&c.shape, palette.ink_2, &mut marks, &mut bars);
+        }
+        // The columns whose ticks meet the bucket the part starts in, all after the item's.
+        assert_eq!(bars.len(), 1, "the item's column: {bars:?}");
+        assert!(!marks.is_empty(), "the part's columns");
+        let after = |m: &Rect| m.left() >= bars[0].right();
+        assert!(marks.iter().all(after), "{marks:?} after {bars:?}");
     }
 }
