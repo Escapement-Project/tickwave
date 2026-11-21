@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    Host, InputSpec, Item, KindId, Measure, Setting, Span, Status, Tick, Value, name,
+    Host, InputSpec, Item, KindId, Measure, Setting, Span, Status, Tick, Time, Value, name,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 
@@ -434,7 +434,8 @@ fn drivers(low: Tick, high: Tick, least: Option<i64>) -> Vec<(Vec<Option<u16>>, 
     let mut g = Gen::new(high);
     g.tdo_low = low;
     g.session(9, true);
-    let settings: Vec<_> = least.into_iter().map(cjtag::tdo_at_least).collect();
+    let ns = |t: i64| cjtag::tdo_at_least(Time::ns(t as u64));
+    let settings: Vec<_> = least.into_iter().map(ns).collect();
     let (_, items) = decode(g.wires(g.t + 200), &settings);
     (of(&items, cjtag::PACKET).into_iter())
         .filter(|p| p.start >= g.activated)
@@ -510,7 +511,8 @@ fn stretches(low: Tick, gap: Option<i64>) -> Vec<(Tick, Tick, Tick, Tick)> {
     let mut g = Gen::new(70);
     g.first_low = low;
     g.session(9, true);
-    let settings: Vec<_> = gap.into_iter().map(cjtag::burst_gap).collect();
+    let ns = |t: i64| cjtag::burst_gap(Time::ns(t as u64));
+    let settings: Vec<_> = gap.into_iter().map(ns).collect();
     let (_, items) = decode(g.wires(g.t + 200), &settings);
     let packets = of(&items, cjtag::PACKET);
     (packets.windows(2))

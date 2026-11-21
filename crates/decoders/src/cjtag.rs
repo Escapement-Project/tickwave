@@ -39,7 +39,7 @@ use escapement_tickwave_decode::{
     Cause, Decoder, Definition, Delivery, Element, ElementType, Exchange, Factory, FieldId,
     FieldType, Id, KindDecl, KindId, Label, Measure, Notation, Observation, Observed, Op, Out,
     Pause, PortDecl, Reason, Request, Role, Schema, SeqId, Setting, SettingDecl, SettingId, Span,
-    Status, Tick, Value, Window, field, name, seq,
+    Status, Tick, Time, Value, Window, field, name, seq,
 };
 use std::sync::Arc;
 use tap7::{
@@ -545,22 +545,21 @@ pub fn start_up(offline: bool) -> (&'static str, Setting) {
     )
 }
 
-/// The least a TDO element runs from fall to fall, in ticks of TCKC's source, for its Scan Packet
-/// to name drivers; 0 for every one.
+/// The least time a TDO element runs from fall to fall for its Scan Packet to name drivers; 0 for
+/// every one.
 pub const TDO_AT_LEAST: SettingId = SettingId(2);
 
 /// The TDO setting, as a binding gives it.
-pub fn tdo_at_least(ticks: i64) -> (&'static str, Setting) {
-    ("tdo_at_least", Setting::Int(ticks))
+pub fn tdo_at_least(t: Time) -> (&'static str, Setting) {
+    ("tdo_at_least", Setting::Time(t))
 }
 
-/// The longest low phase of TCKC inside a burst, in ticks of TCKC's source; 0 for four times the
-/// period before it.
+/// The longest low phase of TCKC inside a burst; 0 for four times the period before it.
 pub const BURST_GAP: SettingId = SettingId(3);
 
 /// The burst setting, as a binding gives it.
-pub fn burst_gap(ticks: i64) -> (&'static str, Setting) {
-    ("burst_gap", Setting::Int(ticks))
+pub fn burst_gap(t: Time) -> (&'static str, Setting) {
+    ("burst_gap", Setting::Time(t))
 }
 
 /// Who drives TMSC through OScan6's PAD element: the names of the setting `pad`. IEEE 1149.7
@@ -591,16 +590,15 @@ pub fn definition() -> Arc<Definition> {
                 ),
                 SettingDecl::choice("start_up", START_UPS, 0)
                     .about("Whether a reset leaves the controller online or offline."),
-                SettingDecl::int("tdo_at_least", 0..=1 << 40, 0).about(
-                    "The least a TDO element runs from fall to fall, in ticks of TCKC's \
-                     source, for the target to have driven it: a Scan Packet whose TDO element \
-                     runs shorter names no driver. 0 takes every one.",
+                SettingDecl::time("tdo_at_least", Time::ZERO).about(
+                    "The least time a TDO element runs from fall to fall for the target to have \
+                     driven it: a Scan Packet whose TDO element runs shorter names no driver. 0 \
+                     takes every one.",
                 ),
-                SettingDecl::int("burst_gap", 0..=1 << 40, 0).about(
-                    "The longest low phase of TCKC inside a burst, in ticks of TCKC's source: \
-                     who drives TMSC through a Scan Packet element runs from the fall before its \
-                     rise across a shorter one. 0 takes one no longer than four times the period \
-                     before it.",
+                SettingDecl::time("burst_gap", Time::ZERO).about(
+                    "The longest low phase of TCKC inside a burst: who drives TMSC through a Scan \
+                     Packet element runs from the fall before its rise across a shorter one. 0 \
+                     takes one no longer than four times the period before it.",
                 ),
                 SettingDecl::choice("pad", PAD_DRIVERS, 0).about(
                     "Who drives TMSC through OScan6's PAD element: the probe, as reference \
@@ -1606,8 +1604,8 @@ impl Cjtag {
             let qualified = b.flag(ASSUME_QUALIFIED).unwrap_or(false);
             let mut c = Self::new(local, qualified, window);
             c.offline_start = b.choice(START_UP) == Some(1);
-            c.tdo_at_least = b.int(TDO_AT_LEAST).unwrap_or(0);
-            c.burst_gap = b.int(BURST_GAP).unwrap_or(0);
+            c.tdo_at_least = b.time(TDO_AT_LEAST).unwrap_or(0);
+            c.burst_gap = b.time(BURST_GAP).unwrap_or(0);
             c.pad_probe = b.choice(PAD_DRIVER) != Some(1);
             Box::new(c)
         })
