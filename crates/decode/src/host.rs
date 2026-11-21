@@ -835,6 +835,14 @@ pub enum CheckpointError {
     /// A window chain needs a second source over the wire analysis's input.
     #[error("{0}'s source cannot be forked for a window")]
     CannotFork(Name),
+    /// A checkpoint kept as data breaks a rule the host holds it to, or a decoder refuses its
+    /// state.
+    #[error("the checkpoint doesn't restore: {0}")]
+    Broken(String),
+    /// A checkpoint kept as data is taken where everything stacked on the wire analysis has taken
+    /// what was delivered to it.
+    #[error("{0} has deliveries waiting")]
+    NotQuiet(Name),
 }
 
 /// A window chain `derive` made: a run of its wire analysis and of each analysis stacked on it,
@@ -1173,6 +1181,11 @@ impl Default for HostOptions {
     }
 }
 
+#[cfg(feature = "record")]
+mod data;
+#[cfg(feature = "record")]
+pub(crate) use data::item_data;
+
 struct Run {
     id: RunId,
     local: Option<Tick>,
@@ -1227,6 +1240,8 @@ struct Slot {
     resolved: Resolved,
     input: Input,
     factory: Arc<Factory>,
+    /// What makes its decoder from a state's bytes, for a checkpoint kept as data.
+    restorer: Option<Arc<Restorer>>,
     keep: Vec<Span>,
     downstream: Vec<usize>,
     /// What it reads, and what it was bound with, as checkpoints are keyed by them.
@@ -1237,8 +1252,10 @@ struct Slot {
     windows: Vec<Run>,
     /// Whether its forward runs record each item as it closes (`Host::tally`).
     tally: bool,
-    /// Whether its forward runs hand each item over whole as it closes (`Host::hand_over`).
+    /// Whether its forward runs hand each item over whole as it closes (`Host::hand_over`), and
+    /// the kinds they hand over, by kind, where not all (`Host::hand_over_summaries`).
     hand_over: bool,
+    hand_kinds: Option<Vec<bool>>,
 }
 
 /// A live window chain's fork of its wire analysis's source.
@@ -1621,6 +1638,7 @@ impl Host {
             resolved,
             input,
             factory: Arc::new(factory),
+            restorer: None,
             keep,
             downstream: vec![],
             binding,
@@ -1629,6 +1647,7 @@ impl Host {
             windows: vec![],
             tally: false,
             hand_over: false,
+            hand_kinds: None,
         });
         // A run stacked on one under way would miss what it emitted already.
         if let Input::Upstream { index: up, .. } = &self.analyses[index].input {
@@ -1640,6 +1659,12 @@ impl Host {
             }
         }
         Ok(AnalysisId(analysis))
+    }
+
+    /// Gives analysis `a` what makes its decoder from a state's bytes, so a checkpoint kept as
+    /// data restores its chain.
+    pub fn set_restorer(&mut self, a: AnalysisId, restorer: Restorer) {
+        self.analyses[a.index()].restorer = Some(Arc::new(restorer));
     }
 
     pub fn index(&self, name: &str) -> Option<AnalysisId> {
@@ -2588,6 +2613,7 @@ impl Host {
             an.run = Run::new(id, local, decoder, Store::with_keep(an.keep.clone()), bound);
             an.run.store.tally = an.tally.then(Vec::new);
             an.run.store.handed = an.hand_over.then(Vec::new);
+            an.run.store.handed_kinds = an.hand_kinds.clone();
             retired.push(old);
             queue.extend(an.downstream.iter().map(|&d| (d, local)));
             self.note(|order| LogEntry::Replaced {
@@ -2773,6 +2799,17 @@ impl Host {
         an.run.store.handed.get_or_insert_with(Vec::new);
     }
 
+    /// Has analysis `a`'s forward runs hand over, as `hand_over` does, only the items of its
+    /// schema's summary kinds: what a decode record keeps of a pass that keeps no items.
+    pub fn hand_over_summaries(&mut self, a: AnalysisId) {
+        let an = &mut self.analyses[a.index()];
+        let kinds: Vec<bool> = an.def.schema.kinds.iter().map(|k| k.summary).collect();
+        an.hand_over = true;
+        an.hand_kinds = Some(kinds.clone());
+        an.run.store.handed.get_or_insert_with(Vec::new);
+        an.run.store.handed_kinds = Some(kinds);
+    }
+
     /// The items analysis `a`'s forward run handed over since the last call, in the order they
     /// closed; none where it does not hand them over.
     pub fn handed(&mut self, a: AnalysisId) -> Vec<Item> {
@@ -2878,28 +2915,58 @@ impl Host {
     /// stays open in the chain. Their stores are read until `retire`.
     pub fn derive(&mut self, a: AnalysisId, window: Span) -> Result<Derived, CheckpointError> {
         let root = a.index();
+        if !matches!(self.analyses[root].input, Input::Wire(_)) {
+            return Err(CheckpointError::NotARoot(self.analyses[root].name.clone()));
+        }
+        // Ahead of the forward pass, no checkpoint holds the context: start there without it.
+        let r = &self.analyses[root].run;
+        let provisional = r.finished.is_none() && window.start > r.consumed;
+        let keeper = (!provisional)
+            .then(|| self.keepers.iter().position(|k| k.root == a))
+            .flatten();
+        let held = keeper.map(|k| std::mem::take(&mut self.keepers[k].held));
+        let kept = held.as_ref().and_then(|held| {
+            let at = held.partition_point(|(c, _)| c.consumed <= window.start);
+            at.checked_sub(1).map(|at| &held[at].0)
+        });
+        let derived = self.derive_with(a, window, kept, provisional);
+        if let (Some(k), Some(held)) = (keeper, held) {
+            self.keepers[k].held = held;
+        }
+        derived
+    }
+
+    /// Re-derives `window` of wire analysis `a` and everything stacked on it from checkpoint
+    /// `cut`, as `derive` does from a kept one, wherever the forward pass stands: a checkpoint kept
+    /// as data (`Host::checkpoint_from_data`) holds the context the pass would.
+    pub fn derive_from(
+        &mut self,
+        a: AnalysisId,
+        window: Span,
+        cut: &Checkpoint,
+    ) -> Result<Derived, CheckpointError> {
+        self.derive_with(a, window, Some(cut), false)
+    }
+
+    fn derive_with(
+        &mut self,
+        a: AnalysisId,
+        window: Span,
+        kept: Option<&Checkpoint>,
+        provisional: bool,
+    ) -> Result<Derived, CheckpointError> {
+        let root = a.index();
         let name = self.analyses[root].name.clone();
         let Input::Wire(source) = &self.analyses[root].input else {
             return Err(CheckpointError::NotARoot(name));
         };
         let source = source.fork().ok_or(CheckpointError::CannotFork(name))?;
         let order = self.below(root);
-        let generation = self.fresh();
-        // Ahead of the forward pass, no checkpoint holds the context: start there without it.
-        let r = &self.analyses[root].run;
-        let provisional = r.finished.is_none() && window.start > r.consumed;
         let local = provisional.then_some(window.start);
-        let kept = (!provisional)
-            .then(|| self.keepers.iter().position(|k| k.root == a))
-            .flatten()
-            .map(|k| &self.keepers[k].held)
-            .and_then(|held| {
-                let at = held.partition_point(|(c, _)| c.consumed <= window.start);
-                at.checked_sub(1).map(|at| &held[at].0)
-            });
         if kept.is_some_and(|cut| cut.chain != self.chain(root)) {
             return Err(CheckpointError::Incompatible);
         }
+        let generation = self.fresh();
         let mut decoders = Vec::with_capacity(order.len());
         for (k, &x) in order.iter().enumerate() {
             let an = &self.analyses[x];
@@ -2978,6 +3045,16 @@ impl Host {
         })
     }
 
+    /// Whether window chain `w` takes no more turns: none of its runs will emit an item starting
+    /// before its window's end, or each has finished. True of a chain retired.
+    pub fn window_settled(&self, w: WindowId) -> bool {
+        let id = RunId {
+            analysis: w.root,
+            generation: w.generation,
+        };
+        !self.chains.iter().any(|c| c.id == w) || self.window_done(id)
+    }
+
     /// Retires window chain `w`: its runs never run again, and their decoders, stores, queues,
     /// reads and forked source are dropped. `window_run` finds none of them afterwards. A chain
     /// retired already is left as it is.
@@ -3037,6 +3114,7 @@ impl Host {
             an.run = Run::restored(snap, id, decoder, bound, an.keep.clone(), &renamed);
             an.run.store.tally = an.tally.then(Vec::new);
             an.run.store.handed = an.hand_over.then(Vec::new);
+            an.run.store.handed_kinds = an.hand_kinds.clone();
             retired.push(old);
             self.note(|order| LogEntry::Replaced {
                 order,

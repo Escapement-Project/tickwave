@@ -51,6 +51,13 @@ without what came before.
 `rebind` changes an analysis's settings and decodes its chain again from the start: the wire
 analysis under it and everything stacked on that.
 
+A chain's checkpoint can also be kept as data, as a decode record keeps it (FORMAT.md,
+"Checkpoints"). `checkpoint_data` writes one where the chain is quiet, each decoder's state through
+`write_state`. `checkpoint_from_data` makes a checkpoint from such data again: it holds each item
+to its schema and makes each decoder through the restorer `set_restorer` gave its analysis.
+`derive_from` derives a window from that checkpoint wherever the forward pass stands, and
+`window_settled` says when the window chain takes no more turns.
+
 ## Features
 
 - `wire` (default): a wire analysis's input read from a recording through the view core's
@@ -62,6 +69,11 @@ analysis under it and everything stacked on that.
   kind's measure taken over an item's span on the channel its port is bound to.
 - `serde`: `Serialize` and `Deserialize` for the output's types (`Id`, `Span`, `Value`,
   `Element` and the rest), for a decoder that writes its state with serde.
+- `record`: the decode record (FORMAT.md, "Decode record"), with `recipe`. `record::write` runs
+  the forward pass that writes a recipe's record over a recording. `record::Reading` takes what a
+  reader uses of a record, as "Using a record" says: each analysis's summaries and density
+  overview, and the checkpoints a window is derived from. The format crate's `decode_record` holds
+  the record's encoding and its bounds.
 
 With no default features, the crate is the contract and the host alone, and builds for wasm32.
 

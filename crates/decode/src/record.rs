@@ -1,0 +1,877 @@
+//! A recipe's decode record over a recording (FORMAT.md, "Decode record"): the forward pass that
+//! writes one, and what a reader takes of one where it matches what the reader runs: each
+//! analysis's summaries and density overview, and windows derived from a chain's checkpoints.
+
+use crate::recipe::{self, Binding, Recipe, RecipeError, Registry};
+use crate::{
+    AnalysisId, Checkpoint, CheckpointError, Closed, Derived, Host, HostOptions, Item, Refusal,
+    SettingId, SettingType, Span, Status, Tick,
+};
+use escapement_tickwave_view::Recording;
+use escapement_tickwave_view::format::decode_record as rec;
+use escapement_tickwave_view::format::mapping::Mapping;
+use foldhash::HashMap;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// The version of a checkpoint's host part and of where this writer takes checkpoints: the
+/// window size, the spacing, the frames' size, and how it picks the density overview's finest
+/// shifts.
+pub const HOST_VERSION: u32 = 1;
+/// The work, in units, between a chain's checkpoints: an observation its wire analysis took, or
+/// an operation the host admitted from one of its analyses.
+pub const SPACING: u64 = 1 << 20;
+/// A density overview's finest level spans the axis in at most 2^24 buckets, and an analysis's
+/// counts take at most 2^21 buckets that aren't 0; 1,024 buckets in a row at the chain's shift take
+/// no more than `SPACING` units.
+const BUCKETS_LOG: u32 = 24;
+const NONZERO_AT_MOST: usize = 1 << 21;
+const IN_A_ROW: usize = 1024;
+
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum WriteError {
+    #[error("{0}")]
+    Recipe(#[from] RecipeError),
+    #[error("a decoder's turn was refused: {0}")]
+    Refused(#[from] Refusal),
+    #[error("{0}")]
+    Record(#[from] rec::RecordError),
+    #[error("{0}")]
+    Checkpoint(#[from] CheckpointError),
+    #[error("the recording is still being written")]
+    Live,
+}
+
+/// What a pass that wrote a record did, for a report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PassStats {
+    pub steps: u64,
+    pub checkpoints: usize,
+    /// Quiet points due a checkpoint where a decoder wrote no state, and checkpoints past 4 MiB
+    /// left out.
+    pub declined: u64,
+    pub left_out: usize,
+}
+
+/// A record written: its bytes, framing included, and what they hold.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Written {
+    pub record: Vec<u8>,
+    pub head: rec::Head,
+    pub density: Vec<rec::Density>,
+    pub chains: Vec<rec::Chain>,
+    pub stats: PassStats,
+}
+
+/// The `[[decode]]` table `table` of analysis `a`, as `host` bound it, for a record's head: its
+/// inputs by name, an analysis among them by `index_of` its id, and its settings as bound. No
+/// summaries.
+fn entry(
+    host: &Host,
+    a: AnalysisId,
+    table: &recipe::Analysis,
+    index_of: impl Fn(&str) -> Option<u32>,
+) -> Option<rec::Analysis> {
+    let def = host.definition(a);
+    let mut inputs: Vec<(String, rec::Input)> = vec![];
+    for (name, i) in &table.inputs {
+        let i = match i {
+            recipe::Input::Channel(c) => rec::Input::Channel(c.clone()),
+            recipe::Input::Analysis(up) => rec::Input::Analysis(index_of(up)?),
+        };
+        inputs.push((name.clone(), i));
+    }
+    inputs.sort_by(|x, y| x.0.as_bytes().cmp(y.0.as_bytes()));
+    let b = host.settings(a);
+    let mut settings = vec![];
+    for (k, d) in def.settings.iter().enumerate() {
+        let s = SettingId(k as u16);
+        let v = match &d.ty {
+            SettingType::Flag { .. } => rec::Setting::Flag(b.flag(s)?),
+            SettingType::Int { .. } => rec::Setting::Int(b.int(s)?),
+            SettingType::Choice { names, .. } => {
+                rec::Setting::Choice(names.get(b.choice(s)?)?.to_string())
+            }
+            SettingType::List { .. } => rec::Setting::List(b.list(s)?.to_vec()),
+            SettingType::Time { .. } => rec::Setting::Time(b.time(s)?),
+        };
+        settings.push((d.name.to_string(), v));
+    }
+    Some(rec::Analysis {
+        id: table.id.clone(),
+        decoder: def.name.to_string(),
+        major: def.version,
+        output: def.output,
+        state: def.state,
+        inputs,
+        settings,
+        summaries: vec![],
+    })
+}
+
+/// The finest shift at which `length` axis ticks take at most 2^24 buckets.
+fn base_shift(length: i64) -> u8 {
+    let n = length.max(1) as u64;
+    (0..=rec::MAX_SHIFT)
+        .find(|&s| n.div_ceil(1u64 << s) <= 1 << BUCKETS_LOG)
+        .unwrap_or(rec::MAX_SHIFT)
+}
+
+/// Buckets of a level of shift `s`, each its index and its sum, merged into those of shift `s + 1`.
+fn coarser(buckets: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(buckets.len());
+    for &(b, n) in buckets {
+        match out.last_mut() {
+            Some((c, m)) if *c == b >> 1 => *m = m.saturating_add(n),
+            _ => out.push((b >> 1, n)),
+        }
+    }
+    out
+}
+
+/// The most any `IN_A_ROW` buckets in a row hold, `buckets` in order of index.
+fn most_in_a_row(buckets: &[(u64, u64)]) -> u64 {
+    let (mut most, mut sum, mut from) = (0u64, 0u64, 0usize);
+    for &(b, n) in buckets {
+        sum += n;
+        while buckets[from].0 + (IN_A_ROW as u64) <= b {
+            sum -= buckets[from].1;
+            from += 1;
+        }
+        most = most.max(sum);
+    }
+    most
+}
+
+/// A chain's shift: the coarsest from `base` at which no 1,024 buckets in a row take more than
+/// `spacing` units of `work`, its units by bucket of shift `base`, in order; `base` where none.
+fn work_shift(work: &[(u64, u64)], base: u8, spacing: u64) -> u8 {
+    let mut level = work.to_vec();
+    if most_in_a_row(&level) > spacing {
+        return base;
+    }
+    let mut s = base;
+    while s < rec::MAX_SHIFT {
+        let next = coarser(&level);
+        if most_in_a_row(&next) > spacing {
+            break;
+        }
+        (level, s) = (next, s + 1);
+    }
+    s
+}
+
+/// An analysis's counts as its items close: at the finest shift at which they take at most 2^21
+/// buckets that aren't 0, so far.
+struct Counter {
+    summary: Vec<bool>,
+    map: Mapping,
+    shift: u8,
+    series: BTreeMap<(u16, bool), HashMap<u64, u64>>,
+    nonzero: usize,
+    /// The most buckets that aren't 0 it holds: `NONZERO_AT_MOST`.
+    cap: usize,
+}
+
+impl Counter {
+    fn count(&mut self, c: &Closed, length: i64) {
+        if length <= 0
+            || self
+                .summary
+                .get(usize::from(c.id.kind.0))
+                .copied()
+                .unwrap_or(true)
+        {
+            return;
+        }
+        let axis = self.map.axis_saturating(c.start).clamp(0, length - 1) as u64;
+        let bucket = axis >> self.shift;
+        let conditions = c.unknown || matches!(c.status, Status::Incomplete(_));
+        for (cond, counts) in [(false, c.parent.is_none()), (true, conditions)] {
+            if !counts {
+                continue;
+            }
+            let s = self.series.entry((c.id.kind.0, cond)).or_default();
+            let n = s.entry(bucket).or_insert(0);
+            if *n == 0 {
+                self.nonzero += 1;
+            }
+            *n += 1;
+        }
+        while self.nonzero > self.cap && self.shift < rec::MAX_SHIFT {
+            self.coarsen();
+        }
+    }
+
+    fn coarsen(&mut self) {
+        self.shift += 1;
+        self.nonzero = 0;
+        for s in self.series.values_mut() {
+            let mut next: HashMap<u64, u64> = HashMap::default();
+            for (&b, &n) in s.iter() {
+                *next.entry(b >> 1).or_insert(0) += n;
+            }
+            self.nonzero += next.len();
+            *s = next;
+        }
+    }
+
+    fn density(&self) -> rec::Density {
+        if self.series.is_empty() {
+            return rec::Density::default();
+        }
+        let counts = (self.series.iter())
+            .map(|(&(kind, conditions), s)| {
+                let mut buckets: Vec<(u64, u64)> = s.iter().map(|(&b, &n)| (b, n)).collect();
+                buckets.sort_unstable();
+                rec::Count {
+                    kind,
+                    conditions,
+                    buckets,
+                }
+            })
+            .collect();
+        rec::Density {
+            shift: self.shift,
+            counts,
+        }
+    }
+}
+
+/// A chain as the pass follows it: its wire analysis, its analyses, its work by bucket and its
+/// checkpoints.
+struct Followed {
+    root: AnalysisId,
+    members: Vec<AnalysisId>,
+    eligible: bool,
+    units: u64,
+    next: u64,
+    last: Option<Tick>,
+    work: Vec<(u64, u64)>,
+    checkpoints: Vec<(i64, u64, Vec<u8>)>,
+}
+
+/// How a pass writes a record. The default is FORMAT.md's, which `HOST_VERSION` names; another
+/// spacing still writes a record any reader restores, with its checkpoints elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Options {
+    pub spacing: u64,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { spacing: SPACING }
+    }
+}
+
+/// Writes the decode record of `recipe` over `recording`, through `registry`'s decoders: one
+/// forward pass from the start, keeping no items, with the host's default bounds and each wire
+/// decoder reading windows of about 100 µs (`recipe::window`), as FORMAT.md's "Writing the record"
+/// says.
+pub fn write(
+    recording: &Arc<Recording>,
+    recipe: &Recipe,
+    registry: &Registry,
+) -> Result<Written, WriteError> {
+    write_with(recording, recipe, registry, Options::default())
+}
+
+/// `write`, as `options` say.
+pub fn write_with(
+    recording: &Arc<Recording>,
+    recipe: &Recipe,
+    registry: &Registry,
+    options: Options,
+) -> Result<Written, WriteError> {
+    let content_id = *recording.content_id().ok_or(WriteError::Live)?.as_bytes();
+    let window = recipe::window(recording);
+    let Binding {
+        host: mut h,
+        analyses: bound,
+    } = recipe.bind(registry, recording, window, &[], HostOptions::default())?;
+    let length = recording.length();
+    let base = base_shift(length);
+    // The record's order: the recipe's, each analysis after everything it reads, as `bind` adds
+    // them.
+    let ids: Vec<AnalysisId> = bound.iter().map(|b| b.id).collect();
+    let recipe = &Recipe {
+        analyses: (ids.iter())
+            .filter_map(|&a| recipe.analyses.iter().find(|t| t.id == h.name(a)).cloned())
+            .collect(),
+    };
+    let index_of = |id: &str| (recipe.analyses.iter()).position(|a| a.id == id);
+    let root_of = |mut k: usize| {
+        while let Some(up) = recipe.analyses[k].upstream().and_then(index_of) {
+            k = up;
+        }
+        k
+    };
+    let mut counters: Vec<Counter> = vec![];
+    let mut summaries: Vec<Vec<rec::Item>> = vec![];
+    for (k, &a) in ids.iter().enumerate() {
+        h.tally(a);
+        let def = h.definition(a);
+        let summary: Vec<bool> = def.schema.kinds.iter().map(|k| k.summary).collect();
+        if summary.contains(&true) {
+            h.hand_over_summaries(a);
+        }
+        counters.push(Counter {
+            summary,
+            map: bound[k].map,
+            shift: base,
+            series: BTreeMap::new(),
+            nonzero: 0,
+            cap: NONZERO_AT_MOST,
+        });
+        summaries.push(vec![]);
+    }
+    let mut chains: Vec<Followed> = vec![];
+    for k in 0..ids.len() {
+        if root_of(k) != k {
+            continue;
+        }
+        let members: Vec<usize> = (0..ids.len()).filter(|&m| root_of(m) == k).collect();
+        let eligible = members.iter().all(|&m| {
+            let a = &recipe.analyses[m];
+            let entry = registry.find(&a.decoder, a.version);
+            h.definition(ids[m]).state != 0 && entry.is_some_and(|e| e.restorer(1).is_some())
+        }) && members
+            .iter()
+            .any(|&m| (h.definition(ids[m]).schema.kinds.iter()).any(|kind| !kind.summary));
+        chains.push(Followed {
+            root: ids[k],
+            members: members.iter().map(|&m| ids[m]).collect(),
+            eligible,
+            units: 0,
+            next: options.spacing,
+            last: None,
+            work: vec![],
+            checkpoints: vec![],
+        });
+    }
+    let mut stats = PassStats::default();
+    let root_maps: Vec<Mapping> = (chains.iter())
+        .map(|c| bound[ids.iter().position(|&a| a == c.root).expect("bound")].map)
+        .collect();
+    loop {
+        let more = h.step()?;
+        stats.steps += 1;
+        for (k, &a) in ids.iter().enumerate() {
+            for c in h.closed(a) {
+                counters[k].count(&c, length);
+            }
+            let handed = h.handed(a);
+            let schema = &h.definition(a).schema;
+            for item in handed {
+                let seqs = schema.kind(item.id.kind).map_or(0, |k| k.sequences.len());
+                summaries[k].push(crate::host::item_data(&item, None, seqs));
+            }
+        }
+        for (c, map) in chains.iter_mut().zip(&root_maps) {
+            let ops: u64 = c.members.iter().map(|&m| h.store(m).counts.ops).sum();
+            let units = h.observed(c.root) + ops;
+            if units > c.units && length > 0 {
+                let axis = map.axis_saturating(h.consumed(c.root)).clamp(0, length - 1);
+                let b = (axis as u64) >> base;
+                match c.work.last_mut() {
+                    Some((at, n)) if *at == b => *n += units - c.units,
+                    _ => c.work.push((b, units - c.units)),
+                }
+                c.units = units;
+            }
+            let consumed = h.consumed(c.root);
+            let due = c.eligible
+                && units >= c.next
+                && h.finished(c.root).is_none()
+                && c.last.is_none_or(|l| consumed > l)
+                && h.quiet_below(c.root);
+            if !due {
+                continue;
+            }
+            match h.checkpoint_data(c.root) {
+                Ok((consumed, observed, data)) => {
+                    c.next = units.saturating_add(options.spacing);
+                    let bytes = rec::encode_checkpoint(&data, consumed)?;
+                    if bytes.len() <= rec::MAX_CHECKPOINT {
+                        c.checkpoints.push((consumed, observed, bytes));
+                        c.last = Some(consumed);
+                        stats.checkpoints += 1;
+                    } else {
+                        stats.left_out += 1;
+                    }
+                }
+                Err(CheckpointError::Unsupported(_) | CheckpointError::NotQuiet(_)) => {
+                    stats.declined += 1;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if !more {
+            break;
+        }
+    }
+    // Each analysis's finest shift: the coarser of its chain's and its counts' own.
+    let shifts: Vec<u8> = (chains.iter())
+        .map(|c| work_shift(&c.work, base, options.spacing))
+        .collect();
+    let mut density: Vec<rec::Density> = vec![];
+    for (k, counter) in counters.iter_mut().enumerate() {
+        let chain = (chains.iter()).position(|c| c.members.contains(&ids[k]));
+        let want = chain.map_or(base, |c| shifts[c]);
+        if counter.series.is_empty() {
+            density.push(rec::Density::default());
+            continue;
+        }
+        while counter.shift < want {
+            counter.coarsen();
+        }
+        density.push(counter.density());
+    }
+    // Past its limit, the finest levels coarsen first, until the overview fits.
+    while rec::encode_density(&density)?.len() > rec::MAX_DENSITY {
+        let Some(k) = (0..density.len())
+            .filter(|&k| !density[k].counts.is_empty() && density[k].shift < rec::MAX_SHIFT)
+            .min_by_key(|&k| (density[k].shift, k))
+        else {
+            break;
+        };
+        counters[k].coarsen();
+        density[k] = counters[k].density();
+    }
+    let mut analyses = vec![];
+    for (k, &a) in ids.iter().enumerate() {
+        let index = |id: &str| index_of(id).map(|i| i as u32);
+        let mut e = entry(&h, a, &recipe.analyses[k], index).ok_or_else(|| {
+            let why = format!(
+                "analysis {}'s inputs aren't the record's",
+                recipe.analyses[k].id
+            );
+            WriteError::Record(rec::RecordError(why))
+        })?;
+        let mut items = std::mem::take(&mut summaries[k]);
+        items.sort_by_key(|i| i.id);
+        e.summaries = items;
+        analyses.push(e);
+    }
+    let head = rec::Head {
+        content_id,
+        host_version: HOST_VERSION,
+        analyses,
+        frames: vec![],
+    };
+    let wires: Vec<rec::Chain> = (chains.into_iter())
+        .map(|c| rec::Chain {
+            wire: ids.iter().position(|&a| a == c.root).expect("bound") as u32,
+            checkpoints: c.checkpoints,
+        })
+        .collect();
+    let (payload, head) = rec::payload(&head, &density, &wires)?;
+    Ok(Written {
+        record: rec::record(&payload),
+        head,
+        density,
+        chains: wires,
+        stats,
+    })
+}
+
+/// A record's checkpoint a chain can restore: where it lies, and what the head says of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct At {
+    pub frame: usize,
+    pub index: usize,
+    pub entry: rec::Entry,
+}
+
+/// What a reader takes of a decode record, by the rules of FORMAT.md's "Using a record": for
+/// each analysis it runs, the record's summaries and density overview where the record holds the
+/// analysis and each one it reads as the reader runs them; for each chain, the checkpoints where
+/// the record holds every analysis of the chain so, with its decoders' state versions and the
+/// host version. Each part it doesn't take says why.
+#[derive(Debug)]
+pub struct Reading {
+    pub opened: rec::Opened,
+    /// For each analysis of the recipe, in its order: the host's analysis, the record's one it
+    /// matches, its summaries and its density overview.
+    hosts: Vec<Option<AnalysisId>>,
+    matched: Vec<Result<usize, String>>,
+    summaries: Vec<Result<Vec<Item>, String>>,
+    density: Vec<Result<rec::Density, String>>,
+    /// Each chain by its wire analysis.
+    chains: Vec<(AnalysisId, Result<Taken, String>)>,
+    /// The chains a checkpoint broke as it was restored, and why: from then on the reader takes
+    /// none of their checkpoints.
+    broken: std::sync::Mutex<Vec<(AnalysisId, String)>>,
+}
+
+/// A chain's checkpoints a reader takes, and the host's analysis of each of a checkpoint's
+/// entries, in the record's order.
+#[derive(Debug)]
+struct Taken {
+    at: Vec<At>,
+    order: Vec<AnalysisId>,
+}
+
+impl Reading {
+    /// The parts of `opened` that `host`, bound from `recipe`, takes.
+    pub fn new(opened: rec::Opened, host: &Host, recipe: &Recipe) -> Self {
+        let head = &opened.head;
+        let n = recipe.analyses.len();
+        let host_id = |id: &str| host.index(id);
+        // Each host analysis's own entry, its inputs' analyses by the record's index for them.
+        let record_index = |id: &str| {
+            head.analyses
+                .iter()
+                .position(|a| a.id == id)
+                .map(|i| i as u32)
+        };
+        let own: Vec<Option<rec::Analysis>> = (recipe.analyses.iter())
+            .map(|t| entry(host, host_id(&t.id)?, t, record_index))
+            .collect();
+        let mut matched: Vec<Result<usize, String>> = vec![];
+        for (k, t) in recipe.analyses.iter().enumerate() {
+            let r = (|| {
+                let mine = own[k].as_ref().ok_or("its inputs aren't the record's")?;
+                let at = record_index(&t.id).ok_or("the record doesn't hold it")? as usize;
+                let theirs = &head.analyses[at];
+                let alike = theirs.id == mine.id
+                    && theirs.decoder == mine.decoder
+                    && theirs.major == mine.major
+                    && theirs.inputs == mine.inputs
+                    && theirs.settings == mine.settings;
+                if !alike {
+                    return Err("the record holds it with another decoder, inputs or settings");
+                }
+                if theirs.output != mine.output {
+                    return Err("the record's output version isn't its decoder's");
+                }
+                Ok(at)
+            })();
+            matched.push(r.map_err(str::to_owned));
+        }
+        // An analysis is taken where each one it reads, near or far, is too.
+        for k in 0..n {
+            let mut up = recipe.analyses[k].upstream();
+            while let Some(u) = up {
+                let Some(j) = recipe.analyses.iter().position(|a| a.id == u) else {
+                    break;
+                };
+                if matched[j].is_err() && matched[k].is_ok() {
+                    matched[k] = Err(format!("the analysis it reads, {u}, isn't taken"));
+                }
+                up = recipe.analyses[j].upstream();
+            }
+        }
+        let mut summaries = vec![];
+        let mut density = vec![];
+        for (k, t) in recipe.analyses.iter().enumerate() {
+            let (s, d) = match (&matched[k], host_id(&t.id)) {
+                (Ok(at), Some(a)) => {
+                    let s = host
+                        .summaries_from_data(a, &head.analyses[*at].summaries)
+                        .map_err(|e| e.to_string());
+                    let d = opened.density[*at].clone().map_err(|e| e.0).and_then(|d| {
+                        let schema = &host.definition(a).schema;
+                        let fits = (d.counts.iter()).all(|c| {
+                            schema
+                                .kind(crate::KindId(c.kind))
+                                .is_some_and(|k| !k.summary)
+                        });
+                        if fits {
+                            Ok(d)
+                        } else {
+                            Err("a density count of a kind its schema doesn't count".into())
+                        }
+                    });
+                    (s, d)
+                }
+                (Err(why), _) => (Err(why.clone()), Err(why.clone())),
+                (_, None) => (Err("not bound".into()), Err("not bound".into())),
+            };
+            summaries.push(s);
+            density.push(d);
+        }
+        let mut chains = vec![];
+        for (k, t) in recipe.analyses.iter().enumerate() {
+            if t.upstream().is_some() {
+                continue;
+            }
+            let Some(root) = host_id(&t.id) else {
+                continue;
+            };
+            let mine: Vec<usize> = (0..n).filter(|&m| chain_root(recipe, m) == k).collect();
+            let r = (|| {
+                if head.host_version != HOST_VERSION {
+                    return Err("the record's host version isn't this host's".to_owned());
+                }
+                let wire = matched[k].clone()?;
+                let theirs: Vec<usize> = (0..head.analyses.len())
+                    .filter(|&m| record_root(&head.analyses, m) == wire)
+                    .collect();
+                // The same analyses, by id, whatever order the tables come in.
+                let mut order: Vec<(usize, AnalysisId)> = vec![];
+                for &m in &mine {
+                    let (Ok(r), Some(a)) = (&matched[m], host_id(&recipe.analyses[m].id)) else {
+                        break;
+                    };
+                    if theirs.contains(r) && host.definition(a).state == head.analyses[*r].state {
+                        order.push((*r, a));
+                    }
+                }
+                if order.len() != mine.len() || theirs.len() != mine.len() {
+                    return Err(
+                        "the record holds the chain with other analyses or state versions".into(),
+                    );
+                }
+                order.sort_unstable();
+                let mut at = vec![];
+                for (f, frame) in head.frames.iter().enumerate() {
+                    if frame.wire as usize != wire {
+                        continue;
+                    }
+                    for (index, &entry) in frame.checkpoints.iter().enumerate() {
+                        at.push(At {
+                            frame: f,
+                            index,
+                            entry,
+                        });
+                    }
+                }
+                let order = order.into_iter().map(|(_, a)| a).collect();
+                Ok(Taken { at, order })
+            })();
+            chains.push((root, r));
+        }
+        let hosts = recipe.analyses.iter().map(|t| host_id(&t.id)).collect();
+        Self {
+            opened,
+            hosts,
+            matched,
+            summaries,
+            density,
+            chains,
+            broken: std::sync::Mutex::default(),
+        }
+    }
+
+    /// The record's index of the analysis `host` holds at `a`, or why the reader doesn't take it.
+    pub fn analysis(&self, a: AnalysisId) -> Result<usize, &str> {
+        self.at(a, &self.matched).copied()
+    }
+
+    fn at<'s, T>(&'s self, a: AnalysisId, of: &'s [Result<T, String>]) -> Result<&'s T, &'s str> {
+        let k = self.hosts.iter().position(|&h| h == Some(a));
+        match k.and_then(|k| of.get(k)) {
+            Some(Ok(v)) => Ok(v),
+            Some(Err(why)) => Err(why),
+            None => Err("not an analysis of the recipe"),
+        }
+    }
+
+    /// Analysis `a`'s summaries, as items of its own.
+    pub fn summaries(&self, a: AnalysisId) -> Result<&[Item], &str> {
+        self.at(a, &self.summaries).map(|v| &v[..])
+    }
+
+    /// Analysis `a`'s density overview.
+    pub fn density(&self, a: AnalysisId) -> Result<&rec::Density, &str> {
+        self.at(a, &self.density)
+    }
+
+    /// The checkpoints of wire analysis `root`'s chain the reader takes: none once one of them
+    /// has failed to restore.
+    pub fn checkpoints(&self, root: AnalysisId) -> Result<&[At], String> {
+        let broken = self.broken.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, why)) = broken.iter().find(|(r, _)| *r == root) {
+            return Err(format!("a checkpoint broke: {why}"));
+        }
+        match self.chains.iter().find(|(r, _)| *r == root) {
+            Some((_, Ok(t))) => Ok(&t.at),
+            Some((_, Err(why))) => Err(why.clone()),
+            None => Err("not a chain of the recipe".into()),
+        }
+    }
+
+    /// The latest checkpoint of `root`'s chain that had taken its input no further than `t`.
+    pub fn latest_at(&self, root: AnalysisId, t: Tick) -> Option<At> {
+        let at = self.checkpoints(root).ok()?;
+        let k = at.partition_point(|c| c.entry.consumed <= t);
+        k.checked_sub(1).map(|k| at[k])
+    }
+
+    /// Derives `window` of `root`'s chain on `host` from checkpoint `at`, frame `frame` holding
+    /// its bytes: decoded, held to the host's rules and restored as a window chain beside the
+    /// forward pass, wherever that stands.
+    pub fn derive(
+        &self,
+        host: &mut Host,
+        root: AnalysisId,
+        window: Span,
+        at: At,
+        frame: &[u8],
+    ) -> Result<Derived, CheckpointError> {
+        let cut = self.checkpoint(host, root, at, frame)?;
+        host.derive_from(root, window, &cut)
+    }
+
+    /// Checkpoint `at` of `root`'s chain, restored on `host` from `frame`, its frame's bytes.
+    /// One that breaks a rule leaves the chain without checkpoints from then on.
+    pub fn checkpoint(
+        &self,
+        host: &Host,
+        root: AnalysisId,
+        at: At,
+        frame: &[u8],
+    ) -> Result<Checkpoint, CheckpointError> {
+        if let Err(why) = self.checkpoints(root) {
+            return Err(CheckpointError::Broken(why));
+        }
+        let order = match self.chains.iter().find(|(r, _)| *r == root) {
+            Some((_, Ok(t))) => &t.order,
+            _ => {
+                return Err(CheckpointError::Broken(
+                    "not a chain the reader takes".into(),
+                ));
+            }
+        };
+        let restored = (self.opened.checkpoints(at.frame, frame))
+            .map_err(|e| CheckpointError::Broken(e.0))
+            .and_then(|mut cps| {
+                if at.index >= cps.len() {
+                    return Err(CheckpointError::Broken("no such checkpoint".into()));
+                }
+                let mut data = cps.swap_remove(at.index);
+                if data.analyses.len() != order.len() {
+                    return Err(CheckpointError::Broken(
+                        "a checkpoint of another number of analyses than the chain".into(),
+                    ));
+                }
+                // In the host's order of the analyses, which its tables' order can change.
+                let mut by: Vec<(AnalysisId, rec::State)> =
+                    order.iter().copied().zip(data.analyses).collect();
+                by.sort_by_key(|(a, _)| *a);
+                data.analyses = by.into_iter().map(|(_, s)| s).collect();
+                host.checkpoint_from_data(root, at.entry.consumed, at.entry.observed, &data)
+            });
+        if let Err(CheckpointError::Broken(why)) = &restored {
+            let mut broken = self.broken.lock().unwrap_or_else(|e| e.into_inner());
+            broken.push((root, why.clone()));
+        }
+        restored
+    }
+}
+
+/// The index of the wire analysis under analysis `k` of `recipe`.
+fn chain_root(recipe: &Recipe, mut k: usize) -> usize {
+    for _ in 0..recipe.analyses.len() {
+        match (recipe.analyses[k].upstream())
+            .and_then(|u| recipe.analyses.iter().position(|a| a.id == u))
+        {
+            Some(up) => k = up,
+            None => break,
+        }
+    }
+    k
+}
+
+/// The index of the wire analysis under analysis `k` of a record's `analyses`.
+fn record_root(analyses: &[rec::Analysis], mut k: usize) -> usize {
+    for _ in 0..analyses.len() {
+        let up = analyses[k].inputs.iter().find_map(|(_, i)| match i {
+            &rec::Input::Analysis(u) => Some(u as usize),
+            rec::Input::Channel(_) => None,
+        });
+        match up {
+            Some(u) if u < analyses.len() => k = u,
+            _ => break,
+        }
+    }
+    k
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Id, KindId};
+
+    /// A chain's shift is the coarsest at which 1,024 buckets in a row hold at most the spacing,
+    /// and its base where even that holds more.
+    #[test]
+    fn a_chains_shift_is_the_coarsest_whose_runs_of_buckets_hold_the_spacing() {
+        // 512 units a bucket: 1,024 in a row hold 2^19 at the base, 2^20 one shift up, 2^21 two.
+        let even: Vec<(u64, u64)> = (0..8192).map(|b| (b, 512)).collect();
+        assert_eq!(work_shift(&even, 10, 1 << 20), 11);
+        // One bucket of 2^19 more: one shift up, its 1,024 hold more than 2^20.
+        let mut dense = even.clone();
+        dense[100].1 += 1 << 19;
+        assert_eq!(work_shift(&dense, 10, 1 << 20), 10);
+        // More than the spacing in a row at the base: the base.
+        assert_eq!(work_shift(&[(0, (1 << 20) + 1)], 10, 1 << 20), 10);
+        // Little work: as coarse as a shift goes.
+        assert_eq!(work_shift(&[(0, 5), (900, 5)], 4, 1 << 20), rec::MAX_SHIFT);
+        assert_eq!(work_shift(&[], 4, 1 << 20), rec::MAX_SHIFT);
+        assert_eq!(base_shift(1 << 24), 0);
+        assert_eq!(base_shift((1 << 24) + 1), 1);
+        assert_eq!(base_shift(1_100_000_000), 7);
+    }
+
+    fn closed(kind: u16, start: Tick, parent: bool, incomplete: bool) -> Closed {
+        Closed {
+            id: Id::new(KindId(kind), start),
+            start,
+            end: start + 1,
+            status: if incomplete {
+                Status::Incomplete(crate::Cause(0))
+            } else {
+                Status::Complete
+            },
+            unknown: false,
+            parent: parent.then(|| Id::new(KindId(kind), start)),
+        }
+    }
+
+    /// Items count where they start, kinds with no parent as starts and those cut short as
+    /// conditions, summary kinds not at all; past the buckets it holds, it counts a level coarser.
+    #[test]
+    fn a_counter_counts_starts_and_conditions_and_coarsens_past_its_buckets() {
+        let mut c = Counter {
+            summary: vec![false, false, true],
+            map: Mapping::IDENTITY,
+            shift: 0,
+            series: BTreeMap::new(),
+            nonzero: 0,
+            cap: 4,
+        };
+        let length = 100;
+        c.count(&closed(0, 2, false, false), length);
+        c.count(&closed(0, 3, false, false), length);
+        c.count(&closed(0, 3, true, true), length);
+        c.count(&closed(2, 3, false, false), length);
+        c.count(&closed(0, 6, false, false), length);
+        let d = c.density();
+        assert_eq!(d.shift, 0);
+        let got: Vec<_> = (d.counts.iter())
+            .map(|k| (k.kind, k.conditions, k.buckets.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0, false, vec![(2, 1), (3, 1), (6, 1)]),
+                (0, true, vec![(3, 1)])
+            ]
+        );
+        // A fifth bucket that isn't 0: two buckets a bucket from then on.
+        c.count(&closed(0, 7, false, false), length);
+        let d = c.density();
+        assert_eq!(d.shift, 1);
+        assert_eq!(d.counts[0].buckets, [(1, 2), (3, 2)]);
+        assert_eq!(d.counts[1].buckets, [(1, 1)]);
+        // An item past the axis counts in its last bucket.
+        c.count(&closed(0, 500, false, false), length);
+        assert_eq!(c.density().counts[0].buckets, [(1, 2), (3, 2), (49, 1)]);
+    }
+}

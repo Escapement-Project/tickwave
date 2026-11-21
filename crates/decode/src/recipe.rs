@@ -580,12 +580,13 @@ impl Analysis {
             .map(|(n, s)| (n.as_str(), s.clone()))
             .collect();
         let label = (self.label.clone()).unwrap_or_else(|| entry.label.clone());
+        let window = on_timeline(window, &map);
         let id = h
             .add(
                 Name::Owned(self.id.clone()),
                 def,
                 input,
-                entry.factory(on_timeline(window, &map)),
+                entry.factory(window),
                 &settings,
                 keep.to_vec(),
             )
@@ -593,6 +594,9 @@ impl Analysis {
                 analysis: analysis(),
                 source,
             })?;
+        if let Some(r) = entry.restorer(window) {
+            h.set_restorer(id, r);
+        }
         Ok(Bound {
             id,
             label,

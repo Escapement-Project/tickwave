@@ -20,6 +20,8 @@ mod host;
 mod output;
 #[cfg(feature = "recipe")]
 pub mod recipe;
+#[cfg(feature = "record")]
+pub mod record;
 mod schema;
 mod store;
 #[cfg(feature = "wire")]

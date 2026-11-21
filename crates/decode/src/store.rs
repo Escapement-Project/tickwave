@@ -55,6 +55,11 @@ pub enum Refused {
     TooManyOpen { open: usize, at_most: usize },
 }
 
+/// What a checkpoint keeps of an open item's bookkeeping: where the latest of its spans, elements
+/// and closed children ends, and each sequence's elements so far, by index.
+#[cfg(feature = "record")]
+pub(crate) type OpenState = (Tick, [u32; crate::MAX_SEQUENCES]);
+
 /// Bookkeeping for an open item: enough to check its remaining ops, nothing more.
 #[derive(Clone, Debug)]
 struct Open {
@@ -468,6 +473,8 @@ pub struct Store {
     pub(crate) tally: Option<Vec<Closed>>,
     /// Each item whole as it closed, where the host hands the run's items over, until it does.
     pub(crate) handed: Option<Vec<Item>>,
+    /// The kinds it hands over, by kind; every kind where None.
+    pub(crate) handed_kinds: Option<Vec<bool>>,
     /// How many fields each kind declares, by kind: the room an item takes for its fields when it
     /// is first given one. Empty, each item's fields grow as they come.
     pub(crate) fields_of: Vec<u8>,
@@ -518,6 +525,57 @@ impl Store {
 
     pub fn open_count(&self) -> usize {
         self.open.len()
+    }
+
+    /// Open item `id`'s bookkeeping a checkpoint keeps: where the latest of its spans, elements
+    /// and closed children ends, and each sequence's elements so far, by index.
+    #[cfg(feature = "record")]
+    pub(crate) fn open_state(&self, id: &Id) -> Option<OpenState> {
+        self.open.get(id).map(|o| (o.latest, o.next))
+    }
+
+    /// A store holding `items` as a checkpoint gives them: those open with their bookkeeping
+    /// (`open_state`), and those closed, which it drops once a pass goes past their ends, as it
+    /// does those it closes. Each item's parent and children are held as its open ones give them.
+    #[cfg(feature = "record")]
+    pub(crate) fn restored(items: Vec<(Item, Option<OpenState>)>, keep: Vec<Span>) -> Self {
+        let mut s = Self::with_keep(keep);
+        for (item, open) in items {
+            let id = item.id;
+            match open {
+                Some((latest, next)) => {
+                    let fields = (item.fields.iter()).fold(0u32, |b, f| {
+                        b | 1u32.checked_shl(u32::from(f.field.0)).unwrap_or(0)
+                    });
+                    s.open.insert(
+                        id,
+                        Open {
+                            start: item.start,
+                            parent: item.parent,
+                            children: 0,
+                            fields,
+                            latest,
+                            next,
+                            links: item.links.len(),
+                            stamp: 0,
+                        },
+                    );
+                }
+                None => {
+                    if let Some(end) = item.end {
+                        s.ahead.insert((end, id));
+                    }
+                }
+            }
+            s.items.insert(id, item);
+        }
+        let parents: Vec<Id> = s.open.values().filter_map(|o| o.parent).collect();
+        for p in parents {
+            if let Some(o) = s.open.get_mut(&p) {
+                o.children = o.children.saturating_add(1);
+            }
+        }
+        s
     }
 
     /// Where the earliest open item starts: nothing before it can still change.
@@ -836,19 +894,25 @@ impl Store {
                     if let Some(tally) = &mut self.tally {
                         tally.extend(Closed::of(item));
                     }
+                    let kinds = &self.handed_kinds;
+                    let handed = (self.handed.as_mut()).filter(|_| {
+                        kinds
+                            .as_ref()
+                            .is_none_or(|k| k.get(usize::from(id.kind.0)).copied().unwrap_or(false))
+                    });
                     if self.keep.iter().any(|s| meets(item.start, *end, s)) {
-                        if let Some(h) = &mut self.handed {
+                        if let Some(h) = handed {
                             h.push(item.clone());
                         }
                     } else {
                         match self.passed {
                             Some(p) if *end > p => {
-                                if let Some(h) = &mut self.handed {
+                                if let Some(h) = handed {
                                     h.push(item.clone());
                                 }
                                 self.ahead.insert((*end, *id));
                             }
-                            _ => match &mut self.handed {
+                            _ => match handed {
                                 Some(h) => h.extend(self.items.remove(id)),
                                 None => {
                                     self.items.remove(id);
