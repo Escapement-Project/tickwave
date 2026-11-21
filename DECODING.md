@@ -117,6 +117,21 @@ A decoder says what it cannot know. A field whose value depends on input the dec
 unknown, with a reason from the schema, such as SELECT not having been written yet. An item cut
 short closes incomplete, with a cause, such as a gap in the recording.
 
+A kind lists its labels fullest first, and a view heads an item with the first that applies to it.
+A label writes text and the item's fields, each in its field's notation: hex, decimal, binary, or a
+count with its thousands marked, as 33,690. A label may also name a field of the item one of its
+links points to, in the same analysis. An SWD transfer's label gives its group's count that way:
+"one of 900 whose data periods are mostly 27 ns". Such a label applies once the item it reads
+has closed, so the transfer is headed without the count until its group closes.
+
+## Settings
+
+A decoder's settings are each a flag, a whole number in a range, a choice of names, a list of whole
+numbers, or a time. A recipe gives a time with its unit, as "20 ms", "5 us" or "50 ns". Binding it
+converts it to the nearest whole number of the analysis's ticks, which is what the decoder reads.
+The wire source says how long a tick is, and a stacked analysis takes its chain's. Where the source
+does not say, a time of zero binds and any other is refused.
+
 ## Measures
 
 A kind may declare a measure on one of its definition's wire ports: the rate or the period of the
@@ -126,10 +141,13 @@ an inset takes an annotation's `measure` (ANNOTATIONS.md, "Measures"). The same 
 stretched period, and the figure keeps to the digits the recording supports. So an item and an
 annotation over the same span read the same figure.
 
-An analysis stacked on another's output reads no wire, so its items take no measure.
+A kind of a stacked analysis measures a port of the wire analysis at its chain's root: SWD's
+sessions measure SWCLK. Binding it is refused where that analysis has no such port, or leaves it
+without a channel.
 
-Measures are part of version 1.1 of the contract. A decoder that declares one targets 1.1, and a
-host of 1.0 refuses it when it is added.
+Measures are part of version 1.1 of the contract, as are time settings, counts with their thousands
+marked, and labels that name a linked item's field. A decoder that declares any of them targets
+1.1, and a host of 1.0 refuses it when it is added.
 
 ## Stacking
 
@@ -200,7 +218,8 @@ chain again from the start, since a stacked analysis takes its upstream's output
 `crates/egui`'s `Decode` runs a chain's forward pass on a worker thread. The pass keeps no items. It
 tallies them, and a track draws that tally zoomed out, as how many items start in each column.
 Zoomed in, the decode derives the window on screen and a width either side, and the tracks and the
-side panel read the window chain's items. The UI locks the host briefly each frame, waiting at most
+side panel read the window chain's items. A label that names a linked item's field reads it from
+the same store, once it has closed there. The UI locks the host briefly each frame, waiting at most
 for the decoder step under way.
 
 ## From the command line
@@ -212,7 +231,10 @@ meet that span of the recording's axis, and the pass stops once every item that 
 `--to` has closed. Its stores keep no items: each is handed over as it closes, so a pass over a long
 recording holds little.
 
-With `--json` it writes one JSON object a line for each item, in the order the items close:
+With `--json` it writes one JSON object a line for each item, in the order the items close. Where a
+label it writes names a field of an item it links to, as a transfer's names its group's count, the
+recording is decoded twice. The first pass writes nothing and keeps only the closed items of the
+kinds such labels read. The second writes each line with its label read through them.
 
 | Key | What |
 | --- | --- |
@@ -221,7 +243,7 @@ With `--json` it writes one JSON object a line for each item, in the order the i
 | `start`, `end` | the item's span, in the recording's axis ticks |
 | `incomplete` | why it closed incomplete, the schema's cause; null when it closed complete |
 | `parent` | its parent's citation, or null |
-| `label` | what a view heads it with: the first of its kind's labels, in the order the schema lists them (fullest first), that names only fields the item holds and knows and is not empty; else the kind's name |
+| `label` | what a view heads it with: the first of its kind's labels, in the order the schema lists them (fullest first), that names only fields the item and the closed items it links to hold and know, and is not empty; else the kind's name |
 | `fields` | each field it holds, by name: `value` as a label writes it (a bool as itself, null for a part with no value or one not known), `unknown` and `needs` for one not known, `start` and `end` for a spanned one |
 | `links` | each link, its `role` and the citation it points `to` |
 | `paint` | who drives the line: each stretch a field's driver gives, as `role`, `start` and `end`, adjacent stretches of one role joined |

@@ -13,10 +13,14 @@ recording's channels, or the output of another analysis it stacks on. It declare
 each with a default. And it holds the `Schema` of what the decoder emits: kinds of item, their
 fields, sequences, links and labels, and the rows and lanes a track draws them in. A port, a
 setting and an input may each carry a sentence saying what it is, for a form that binds the decoder.
-A kind may declare a measure: a rate, a period or a duration on one of the wire ports. The decoder
-computes no figure; whatever reads the recording takes it over each item's span, as an inset takes
-an annotation's. `Schema::heading` gives the label a view heads an item with, and
-`Schema::value_text` a field's value as a label writes it.
+A kind may declare a measure: a rate, a period or a duration on one of the wire ports, or for a
+stacked decoder on a port of the wire analysis its chain starts at. The decoder computes no figure;
+whatever reads the recording takes it over each item's span, as an inset takes an annotation's.
+`Schema::heading` gives the label a view heads an item with, and `Schema::value_text` a field's
+value as a label writes it. A label may name a field of the item a link points to, which it shows
+once that item has closed: `Schema::heading_with` takes a lookup of the closed items. A time
+setting (`SettingDecl::time`) is given with its unit and binds to the nearest whole number of the
+timeline's ticks, which `Bound::time` reads; `Source::tick` says how long a tick is.
 
 The `Decoder` a definition's factory makes runs a turn at a time. A turn takes the input that is
 ready and emits operations: it opens items, gives them fields and sequences, links them to other
@@ -82,8 +86,8 @@ inputs = { transfers = { analysis = "swd" } }
 and major version. `label` names its track; without one, the registry's name for the decoder
 does. `inputs` binds each port by the definition's name for it: a wire port to a channel by the
 channel's name, or a stacked input to another analysis by its id. An optional port may be left
-out. `settings` gives the definition's settings by name, a choice by its name, and a setting left
-out takes its default.
+out. `settings` gives the definition's settings by name, a choice by its name, a time as text with
+its unit (`pause = "20 ms"`), and a setting left out takes its default.
 
 ## Versions
 
@@ -91,6 +95,8 @@ The contract is versioned on its own, apart from how the host schedules, stores 
 checkpoints. `CONTRACT` is the version this host runs. A host whose contract is `M.h` runs a
 decoder that targets `M.m` for any `m` up to `h`, since a minor version only adds. A host refuses
 a decoder that targets any other when the decoder is added, never mid-run. Version 1.1 adds
-measures on kinds; a decoder that declares one targets 1.1. A decoder's own major version is its
+measures on kinds, a stacked kind's measure on its chain's wire port, time settings, counts with
+their thousands marked (`Notation::Grouped`) and labels that name a linked item's field; a decoder
+that declares any of them targets 1.1. A decoder's own major version is its
 output schema's: its kinds and fields keep their meaning within it. A recipe names the major
 version it binds.

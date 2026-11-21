@@ -327,6 +327,19 @@ tickwave decode identify-swd.tickwave --recipe swd.toml --kinds dp-read --json -
 
 A transfer's parts are items too, each citable, such as `swd/request` and `swd/data`, and each takes the measure its kind declares as an inset's does: the first data part here holds `"text":"SWCLK 999.94 kHz mean of 32 periods"`, the figure's number and unit joined by a no-break space.
 
+Some decoders summarise others. SWD's sessions read SWD's transfers, and give each session its transfers, its acknowledges and its clocks. A setting that is a time takes its unit:
+
+```toml
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+settings = { pause = "20 ms" }
+```
+
+A session's `request`, `read_data` and `write_data` read as a sidecar's values do, such as `"read_data":{"value":"1.0 MHz"}`. A transfer's label here says how many of its group there are: `"Read DP 0x00: OK, 0x6BA02477 (one of 127 whose data periods are mostly 1000 ns)"`. The group has that count only once it closes, at the session's end. So `decode` reads the recording twice. The first time it keeps the groups and sessions, and the second time it writes every line with its label whole.
+
 ## Repairing a recording
 
 A recorder writes a recording as it captures, and the file ends with an index of what it holds. A crash, a power cut or a full disk can stop the file before its index, and a viewer then can't open it. `tickwave repair` finishes such a file:

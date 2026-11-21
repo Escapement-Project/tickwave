@@ -11,10 +11,12 @@ alone, as a decoder loaded at run time would be.
 | `jtag-dp` | JTAG's TAP parts | Arm's JTAG Debug Port: its instruction, and each DPACC and APACC access as a transfer |
 | `adiv5` | SWD's or JTAG-DP's transfers | ADIv5 DP and AP register accesses, each AP's registers named by the class its IDR gives |
 | `mem-ap` | ADIv5's accesses | MEM-AP memory accesses: the address, size and bytes each moved, single, packed, wide or banked |
+| `swd-sessions` | SWD's transfers | SWD's sessions: their transfers by acknowledge and their clocks; groups of transfers by kind and typical data period; stretched data periods; each error numbered among its session's |
+| `clock` | any clock line | a clock's sessions, its bursts grouped by median period with each group's share, and an example run of each group |
 
 So the stacks are SWD, ADIv5 and MEM-AP; JTAG, JTAG-DP, ADIv5 and MEM-AP; and cJTAG with the same
-stack on its JTAG. Each module's doc says what its decoder follows and what it leaves unknown,
-with the reason.
+stack on its JTAG. SWD's sessions stack on SWD beside ADIv5, and the clock reads any channel. Each
+module's doc says what its decoder follows and what it leaves unknown, with the reason.
 
 ## SWD's parts, paint and errors
 
@@ -72,6 +74,51 @@ shows no difference: the setting `pad` says which. A packet whose TDO element ru
 fall to fall, than the setting `tdo_at_least` names no driver for any of its elements: the target
 can't have driven TDO in that time.
 
+## Summaries
+
+`swd-sessions` and `clock` summarise many transfers or periods in a few items, whose fields are the
+figures a script reads.
+
+An SWD session is a run of transfers whose pauses are no longer than the setting `pause`, 20 ms by
+default. Its label counts its transfers and their acknowledges and gives its clocks, as "1,000
+transfers, 990 OK, 10 WAIT; read data 30.0 MHz, write data 50.0 MHz". Its fields `request`,
+`read_data` and `write_data` are those clocks in MHz to a tenth, as an annotation's values are
+written: each the median over the session's OK transfers of each one's mean period across the
+phase. The request's phase is rises 0 to 7. A read's data runs from its data bit 1 to its parity,
+and a write's over its 32 data bits, rises 13 to 44 in both. That leaves out the period in which
+the probe checks a read's acknowledge, so a pause there moves nothing.
+
+Within a session, an OK transfer joins the group of its kind and its typical data period, the
+median of those 31 periods at the recording's resolution. Each has an item of its own, linked to
+SWD's transfer, its group and its session, and labelled with SWD's label and its group: "Read DP
+0x04: OK, 0x00000040 (one of 900 whose data periods are mostly 33 ns)". A data period at least
+the setting `stretch` past its group's typical is a stretch, an item with a period measure on
+SWCLK: "A read-data period of 6000 ns among mostly 100 ns ones; 10 of 900 reads have one". The
+4 ns default is half a cycle of a 150 MHz probe clock, 3.3 ns, rounded up to the nanosecond: a
+period counts once it runs closer to a cycle longer than to the typical. Each WAIT, FAULT, missing
+or invalid acknowledge and wrong data parity has an item numbering it among the session's of its
+kind, as "FAULT to a write DP 0x08 (1 of 1)". A count in a label shows once the group or session
+it counts has closed.
+
+A clock session is a run of a channel's rises whose pauses are no longer than `pause`, 20 ms by
+default. A gap of at least the setting `gap`, 5 us by default, ends a burst, and a burst of at
+least 8 periods joins the group of its median period. The session's label gives the four largest
+groups' shares of its periods, those of 1% or more: "Bursts at 33 ns 40%, 53 ns 20%, 100 ns 15%,
+200 ns 15% of the periods". Each group of at least the setting `share`, 2% by default, has an
+example: the first run of 32 periods or more each at most twice the group's period, up to 64 of
+them, among a burst's first 4,096 periods; else its longest burst's first 64. Its label gives the
+group's most common lengths, "Bursts at 33 ns: 33 ns 90%, 53 ns 5%, 73 ns 3% of their 20,000
+periods", and its measure the rate on the clock.
+
+Periods are counted at the recording's resolution, and lengths within a tick of the most common
+are counted together, written as their mean to the tick. The most common length not yet counted
+takes the lengths a tick either side of it, the shorter of two as common first. So a 33.3 ns clock
+read every nanosecond, 33 and 34 ns in turn, reads as 33 ns, and a 1000 ns clock that jitters by a
+tick as 1000 ns. Groups whose medians are within a tick of each other are counted as one in the
+same way, weighted by their periods, with the earliest example. A group is written as its most
+common lengths where those lie within a tick of its bursts' median, and as that median otherwise:
+where bursts mix lengths, they centre on none of them.
+
 ## Settings
 
 Each setting gives what a decoder can't learn from a recording that starts partway through a
@@ -86,14 +133,18 @@ session, or a choice the wire leaves open:
 - `adiv5`: `idr`, each AP's IDR where the recording starts, until an IDR read gives it.
 - `cjtag`: `start_up`, whether a reset leaves the controller online or offline, and
   `assume_qualified`, whether the target drives TDO where the controller's counts aren't known.
-  `tdo_at_least`, in ticks of TCKC's source, is the least a TDO element runs from fall to fall
-  for its packet to name drivers. 0, the default, takes every packet. For a TDO delay of n cycles
-  of the probe's clock, give n − ½ cycles in ticks: a recording reads an n-cycle length a tick or
-  two either side of it. 8 cycles of 150 MHz, 53.3 ns, is 50 ticks at 1 ns, which keeps the
-  8-cycle packets a recording reads as 52 ns and drops the 7-cycle ones it reads as 46 or 47 ns.
-  `burst_gap`, in the same ticks, is the longest low phase of TCKC inside a burst. 0, the default,
-  takes a low phase no longer than four times the period before it. `pad` says who drives OScan6's
-  PAD element: the probe, the default, as reference probes do, or nobody.
+  `tdo_at_least`, a time, is the least a TDO element runs from fall to fall for its packet to
+  name drivers. 0, the default, takes every packet. For a TDO delay of n cycles of the probe's
+  clock, give n − ½ cycles: a recording reads an n-cycle length a tick or two either side of it.
+  8 cycles of 150 MHz, 53.3 ns, gives 50 ns, which keeps the 8-cycle packets a recording at 1 ns
+  reads as 52 ns and drops the 7-cycle ones it reads as 46 or 47 ns. `burst_gap`, a time, is the
+  longest low phase of TCKC inside a burst. 0, the default, takes a low phase no longer than four
+  times the period before it. `pad` says who drives OScan6's PAD element: the probe, the default,
+  as reference probes do, or nobody.
+- `swd-sessions` and `clock`: their times and `share`, as Summaries says.
+
+A time is given with its unit, as `"50 ns"` or `"5 us"`, and binds to the nearest whole tick of the
+recording.
 
 ## Recipes
 
