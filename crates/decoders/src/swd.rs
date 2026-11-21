@@ -17,9 +17,9 @@
 
 use escapement_tickwave_decode::{
     Cause, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldDecl, FieldId,
-    FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Observation, Observed, Out,
-    Pause, PortDecl, Reason, Ref, Request, Role, Schema, SeqId, Setting, SettingDecl, SettingId,
-    Span, Status, Tick, Value, field, name, seq,
+    FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure, Observation,
+    Observed, Out, Pause, PortDecl, Reason, Ref, Request, Role, Schema, SeqId, Setting,
+    SettingDecl, SettingId, Span, Status, Tick, Value, field, name, seq,
 };
 use std::{collections::VecDeque, sync::Arc};
 
@@ -114,7 +114,8 @@ pub fn schema() -> Schema {
                 "retry of",
                 vec![LinkTo::Own(name("transfer"))],
             )])
-            .with_labels(transfer_labels()),
+            .with_labels(transfer_labels())
+            .with_measure(Measure::Rate, "SWCLK"),
     ])
     .with_roles(["probe", "target", "neither"])
     .with_reasons(["with overrun detection on, nothing drives a WAIT or FAULT read's data cycles"])
