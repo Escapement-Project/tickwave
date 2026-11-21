@@ -24,13 +24,14 @@
 
 use crate::wire::{BindWire, WireSource};
 use crate::{
-    AnalysisId, BindError, Definition, Factory, Host, HostOptions, InputDecl, InputSpec, Name,
-    Setting, Span, Tick,
+    AnalysisId, BindError, Definition, Factory, Host, HostOptions, InputDecl, InputSpec, Measure,
+    Name, Setting, Span, Tick,
 };
-use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::cursor::timeline_map;
 use escapement_tickwave_view::format::mapping::Mapping;
-use std::sync::Arc;
+use escapement_tickwave_view::readouts::{self, Reading};
+use escapement_tickwave_view::{Error, Recording};
+use std::sync::{Arc, atomic::AtomicBool};
 
 /// The most analyses a recipe holds.
 pub const ANALYSES_AT_MOST: usize = 64;
@@ -449,6 +450,15 @@ impl Analysis {
         })
     }
 
+    /// The channel it binds wire port `port` to, by the channel's name: None for a port it leaves
+    /// out, and for every port of an analysis that reads another's output.
+    pub fn channel(&self, port: &str) -> Option<&str> {
+        (self.inputs.iter()).find_map(|(p, i)| match i {
+            Input::Channel(c) if p == port => Some(c.as_str()),
+            _ => None,
+        })
+    }
+
     /// Adds it to `h` through `registry`, reading the analyses `bound` holds by their ids; a wire
     /// decoder reads windows of `window` ticks, and the analysis keeps whole items in `keep`.
     /// Stacked on an analysis whose chain has run, it decodes the chain again (`Host::add`).
@@ -570,6 +580,39 @@ impl Analysis {
             map,
         })
     }
+}
+
+/// What a kind's measure reads over an item's span on `channel`, as an inset reads an
+/// annotation's `measure` (ANNOTATIONS.md, "Measures"): the channel's edges in the span and its
+/// level before them, the figure to the digit of the channel's source's tick. `map` places the
+/// item's timeline on the recording's axis, as its analysis's `Bound::map`. None where the span
+/// has too few edges to say anything.
+pub fn reading(
+    recording: &Recording,
+    channel: usize,
+    map: &Mapping,
+    span: Span,
+    what: Measure,
+    cancel: &AtomicBool,
+) -> Result<Option<Reading>, Error> {
+    let (from, to) = (
+        map.axis_saturating(span.start),
+        map.axis_saturating(span.end),
+    );
+    let (level, ticks) = recording.edges(channel, from, to, cancel)?;
+    let step = recording.mapping(channel)?.m();
+    let what = match what {
+        Measure::Rate => readouts::Measure::Rate,
+        Measure::Period => readouts::Measure::Period,
+        Measure::Duration => readouts::Measure::Duration,
+    };
+    Ok(readouts::measure_reading(
+        what,
+        level,
+        &ticks,
+        recording.timebase(),
+        step,
+    ))
 }
 
 /// A setting's value as TOML gives it: a flag, a whole number, a choice by its name, or a list of

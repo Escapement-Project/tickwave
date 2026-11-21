@@ -993,6 +993,9 @@ pub enum BindError {
     Ports { declared: usize, given: usize },
     #[error("port {0} needs a channel")]
     Unbound(Name),
+    /// An optional port a kind measures, left out.
+    #[error("kind {kind} measures port {port}, which the binding gives no channel")]
+    Unmeasured { kind: Name, port: Name },
 }
 
 /// One line of the host's record, for tests and the trace.
@@ -1416,6 +1419,17 @@ impl Host {
                 let unbound = (def.ports.iter().zip(&ports)).find(|&(p, &b)| !b && !p.optional);
                 if let Some((p, _)) = unbound {
                     return Err(BindError::Unbound(p.name.clone()));
+                }
+                for k in &def.schema.kinds {
+                    let Some(m) = &k.measure else {
+                        continue;
+                    };
+                    if !(def.ports.iter().zip(&ports)).any(|(p, &b)| b && p.name == m.port) {
+                        return Err(BindError::Unmeasured {
+                            kind: k.name.clone(),
+                            port: m.port.clone(),
+                        });
+                    }
                 }
                 let binding = source.binding();
                 (Input::Wire(source), local, None, r, binding, ports, picked)

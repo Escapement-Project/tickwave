@@ -7,10 +7,10 @@ use escapement_tickwave_decode::{
     AnalysisId, Batch, BindError, Bound, CONTRACT, Cause, CheckpointError, Contract, Decoder,
     Definition, Delivery, Element, ElementType, Exchange, FieldDecl, FieldId, FieldType, Host,
     HostOptions, Id, InputDecl, InputId, InputSpec, Keeping, KindDecl, KindId, LinkDecl, LinkId,
-    LinkTo, LogEntry, MAX_PHRASE, Mismatch, Mode, Name, Need, Notation, Observation, Op, Pause,
-    PortDecl, Reason, Ref, Refusal, Refused, Reply, Request, Role, RunView, Schema, SchemaError,
-    Seek, SeqId, Setting, SettingDecl, SettingId, Source, SourceError, Span, Status, Tick,
-    UpstreamDecl, Value, Window, WindowId, field, name, seq,
+    LinkTo, LogEntry, MAX_PHRASE, Measure, Mismatch, Mode, Name, Need, Notation, Observation, Op,
+    Pause, PortDecl, Reason, Ref, Refusal, Refused, Reply, Request, Role, RunView, Schema,
+    SchemaError, Seek, SeqId, Setting, SettingDecl, SettingId, Source, SourceError, Span, Status,
+    Tick, UpstreamDecl, Value, Window, WindowId, field, name, seq,
 };
 use std::sync::{Arc, Mutex, atomic::Ordering::Relaxed};
 
@@ -3141,4 +3141,74 @@ fn an_analysis_added_on_a_chain_under_way_decodes_it_from_the_start() {
     let rp = h.run_id(p);
     pairs_on(&mut h, p);
     assert_eq!(h.run_id(p), rp, "nothing had run");
+}
+
+/// `pulses_schema` with its pulse taking a duration over the channel bound to `port`.
+fn measuring(port: &'static str) -> Schema {
+    let mut s = pulses_schema();
+    s.kinds[0] = s.kinds[0].clone().with_measure(Measure::Duration, port);
+    s
+}
+
+fn measured(port: &'static str) -> Definition {
+    Definition::new("set", 1, measuring(port))
+        .with_ports(["clock"])
+        .with_optional_ports(["data"])
+}
+
+#[test]
+fn a_measure_reads_a_wire_port_of_its_decoder_under_the_contract_that_adds_it() {
+    let refused = |e| Err(BindError::Schema(e));
+    assert!(bound(Arc::new(measured("clock")), vec![true, true], &[]).is_ok());
+    assert!(bound(Arc::new(measured("data")), vec![true, true], &[]).is_ok());
+    assert_eq!(
+        bound(Arc::new(measured("strobe")), vec![true, true], &[]),
+        refused(SchemaError::MeasurePort {
+            kind: name("pulse"),
+            port: name("strobe")
+        })
+    );
+    let first = Contract { major: 1, minor: 0 };
+    assert_eq!(
+        bound(
+            Arc::new(measured("clock").with_contract(first)),
+            vec![true, true],
+            &[]
+        ),
+        refused(SchemaError::MeasureContract {
+            kind: name("pulse"),
+            targets: first
+        })
+    );
+    let unmeasured = Definition::new("set", 1, pulses_schema()).with_ports(["clock"]);
+    assert!(
+        bound(Arc::new(unmeasured.with_contract(first)), vec![true], &[]).is_ok(),
+        "a decoder of 1.0 without measures still runs"
+    );
+    // Ports are read through the wire input: a decoder that takes none reads none of them.
+    let stacked = measured("clock").with_inputs([UpstreamDecl::new("in", Mode::Completed)]);
+    assert_eq!(
+        bound(Arc::new(stacked), vec![true, true], &[]),
+        refused(SchemaError::MeasurePort {
+            kind: name("pulse"),
+            port: name("clock")
+        })
+    );
+}
+
+#[test]
+fn a_binding_that_leaves_out_a_port_a_kind_measures_is_refused() {
+    let def = Arc::new(measured("data"));
+    assert_eq!(
+        bound(def.clone(), vec![true, false], &[]),
+        Err(BindError::Unmeasured {
+            kind: name("pulse"),
+            port: name("data")
+        })
+    );
+    assert!(bound(def, vec![true, true], &[]).is_ok());
+    assert!(
+        bound(Arc::new(measured("clock")), vec![true, false], &[]).is_ok(),
+        "a port no kind measures may still be left out"
+    );
 }

@@ -17,8 +17,11 @@ pub struct Contract {
     pub minor: u16,
 }
 
-/// The contract this host implements.
-pub const CONTRACT: Contract = Contract { major: 1, minor: 0 };
+/// The contract this host implements. 1.1 adds measures on kinds.
+pub const CONTRACT: Contract = Contract { major: 1, minor: 1 };
+
+/// The first contract with measures on kinds.
+const MEASURES: Contract = Contract { major: 1, minor: 1 };
 
 impl Contract {
     /// Whether a host of this contract runs a decoder that targets `wanted`.
@@ -316,6 +319,36 @@ pub struct LinkDecl {
     pub to: Vec<LinkTo>,
 }
 
+/// What a measure reads, as an annotation's `measure` does (ANNOTATIONS.md, "Measures"): the
+/// running clock's rate or period, or the time from the first edge to the last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Measure {
+    Rate,
+    Period,
+    Duration,
+}
+
+impl Measure {
+    /// Its name as an annotation's `what` gives it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Measure::Rate => "rate",
+            Measure::Period => "period",
+            Measure::Duration => "duration",
+        }
+    }
+}
+
+/// The measure a kind's items take: `what`, over an item's span on the channel bound to wire port
+/// `port`, by the definition's name for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MeasureDecl {
+    pub what: Measure,
+    pub port: Name,
+}
+
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct KindDecl {
@@ -324,6 +357,9 @@ pub struct KindDecl {
     pub fields: Vec<FieldDecl>,
     pub sequences: Vec<SeqDecl>,
     pub links: Vec<LinkDecl>,
+    /// The measure its items take (contract 1.1). The decoder computes no figure: whatever reads
+    /// the recording takes it, as an inset takes an annotation's.
+    pub measure: Option<MeasureDecl>,
     /// How many of its items may overlap, each drawn in a lane of its own, 1 to `MAX_LANES`.
     pub lanes: usize,
     /// The row its items draw in, below `MAX_LANES`. A track stacks its rows in order of their
@@ -523,6 +559,24 @@ impl Definition {
                 return Err(SchemaError::SettingDefault(s.name.clone()));
             }
         }
+        for k in &self.schema.kinds {
+            let Some(m) = &k.measure else {
+                continue;
+            };
+            if !self.contract.runs(MEASURES) {
+                return Err(SchemaError::MeasureContract {
+                    kind: k.name.clone(),
+                    targets: self.contract,
+                });
+            }
+            let read = self.wire_input().is_some() && self.ports.iter().any(|p| p.name == m.port);
+            if !read {
+                return Err(SchemaError::MeasurePort {
+                    kind: k.name.clone(),
+                    port: m.port.clone(),
+                });
+            }
+        }
         Ok(())
     }
 }
@@ -661,7 +715,17 @@ impl KindDecl {
             row: 0,
             labels: vec![],
             text: None,
+            measure: None,
         }
+    }
+
+    /// Its items take `what` over their span on the channel bound to wire port `port`.
+    pub fn with_measure(mut self, what: Measure, port: impl Into<Name>) -> Self {
+        self.measure = Some(MeasureDecl {
+            what,
+            port: port.into(),
+        });
+        self
     }
 
     pub fn with_lanes(mut self, lanes: usize) -> Self {
@@ -833,6 +897,12 @@ pub enum SchemaError {
     LabelField(Name),
     #[error("kind {0}: its text is not a field of 8-bit words or of bits it declares")]
     TextField(Name),
+    #[error(
+        "kind {kind} declares a measure, which contract {MEASURES} adds; the decoder targets {targets}"
+    )]
+    MeasureContract { kind: Name, targets: Contract },
+    #[error("kind {kind} measures {port}, which is not a wire port the decoder reads")]
+    MeasurePort { kind: Name, port: Name },
 }
 
 /// An operation its analysis's schema does not allow.
