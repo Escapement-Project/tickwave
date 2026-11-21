@@ -25,14 +25,15 @@
 //! moved by its size. A read whose result never came back still made its access and moved TAR. A
 //! CSW write is taken as the MEM-AP took it, until a CSW read shows otherwise.
 
-use crate::swd;
+use crate::{state, swd};
 use escapement_tickwave_decode::{
     Cause, Completed, Decoder, Definition, Delivery, Exchange, Factory, FieldId, FieldType, Id,
     InputId, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Mode, Need, Notation, Op, Out,
-    Pause, Reason, Ref, Schema, Setting, SettingDecl, SettingId, Span, Status, Tick, UpstreamDecl,
-    Value, field, name,
+    Pause, Reason, Ref, Restorer, Schema, Setting, SettingDecl, SettingId, Span, StateError,
+    Status, Tick, UpstreamDecl, Value, field, name,
 };
 use foldhash::HashMap;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 // ---- ADIv5 -------------------------------------------------------------------------------------
@@ -226,6 +227,7 @@ pub const IDR_NOT_GIVEN: i64 = -1;
 pub fn adi_definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("adiv5", 1, adi_schema())
+            .with_versions(1, 1)
             .with_inputs([
                 ("swd", "SWD's transfers, an AP read's data arriving in the next AP or RDBUFF read."),
                 ("jtag-dp", "JTAG-DP's transfers, each read carrying its own data."),
@@ -351,7 +353,7 @@ pub struct Closed {
 }
 
 /// An AP read waiting for its data.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct Pending {
     id: Id,
     /// The AP an IDR read identifies, whose class the read takes from its own value.
@@ -359,7 +361,7 @@ struct Pending {
 }
 
 /// What ADIv5 needs of an SWD transfer, gathered from its pieces.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Partial {
     start: Tick,
     ap: bool,
@@ -708,6 +710,85 @@ impl Decoder for Adi {
         crate::held::<(Id, Partial)>(self.building.capacity())
             + crate::held::<(u8, Result<u16, Reason>)>(self.classes.capacity())
     }
+
+    fn write_state(&self, out: &mut Vec<u8>) -> bool {
+        let mut building: Vec<(Id, Partial)> = (self.building.iter())
+            .map(|(k, v)| (*k, v.clone()))
+            .collect();
+        building.sort_unstable_by_key(|(k, _)| *k);
+        let mut classes: Vec<(u8, Result<u16, Reason>)> =
+            self.classes.iter().map(|(k, v)| (*k, *v)).collect();
+        classes.sort_unstable_by_key(|(k, _)| *k);
+        let s = AdiState {
+            select: self.select,
+            unknown: self.unknown,
+            pending: self.pending,
+            context: self.context,
+            local: self.local,
+            started: self.started,
+            building,
+            up: self.up,
+            classes,
+        };
+        state::write(&s, out)
+    }
+}
+
+/// The most SWD or JTAG-DP transfers ADIv5 reads at once.
+const BUILDING_AT_MOST: usize = 64;
+
+/// ADIv5's state as it writes it, its maps in key order. Each AP's class is the input's by now:
+/// the `idr` setting only gives it before an IDR read.
+#[derive(Serialize, Deserialize)]
+struct AdiState {
+    select: Option<(u32, Id)>,
+    unknown: Reason,
+    pending: Option<Pending>,
+    context: Option<Id>,
+    local: Option<Tick>,
+    started: bool,
+    building: Vec<(Id, Partial)>,
+    up: Option<Tick>,
+    classes: Vec<(u8, Result<u16, Reason>)>,
+}
+
+impl Adi {
+    /// Makes runs of ADIv5 from their state's bytes, reading what the binding's input gives.
+    pub fn restorer() -> Restorer {
+        Box::new(|b, bytes| {
+            let s: AdiState = state::read(bytes)?;
+            state::check(
+                s.building.len() <= BUILDING_AT_MOST,
+                "more transfers than it reads at once",
+            )?;
+            let ids = |v: &[(Id, Partial)]| v.windows(2).all(|w| w[0].0 < w[1].0);
+            state::check(ids(&s.building), "transfers out of order")?;
+            state::check(
+                s.classes.windows(2).all(|w| w[0].0 < w[1].0),
+                "APs out of order",
+            )?;
+            let mut ticks: Vec<Tick> = s.local.into_iter().chain(s.up).collect();
+            ticks.extend(s.select.map(|(_, id)| id.anchor));
+            ticks.extend(s.pending.map(|p| p.id.anchor));
+            ticks.extend(s.context.map(|id| id.anchor));
+            for (id, p) in &s.building {
+                ticks.extend([id.anchor, p.start]);
+                ticks.extend(p.data.iter().flat_map(|(_, sp)| state::span_ticks(sp)));
+            }
+            state::ticks(ticks)?;
+            let mut adi = Self::new(s.local);
+            adi.own_reads = b.input() == FROM_JTAG_DP;
+            adi.select = s.select;
+            adi.unknown = s.unknown;
+            adi.pending = s.pending;
+            adi.context = s.context;
+            adi.started = s.started;
+            adi.building = s.building.into_iter().collect();
+            adi.up = s.up;
+            adi.classes = s.classes.into_iter().collect();
+            Ok(Box::new(adi) as Box<dyn Decoder>)
+        })
+    }
 }
 
 // ---- MEM-AP ------------------------------------------------------------------------------------
@@ -830,13 +911,12 @@ pub fn mem_schema() -> Schema {
 
 pub fn mem_definition() -> Arc<Definition> {
     Arc::new(
-        Definition::new("mem-ap", 1, mem_schema()).with_inputs([UpstreamDecl::new(
-            "accesses",
-            Mode::Completed,
-        )
-        .from(["adiv5"])
-        .with_kinds(["ap-read", "ap-write"])
-        .about("ADIv5's AP reads and writes.")]),
+        Definition::new("mem-ap", 1, mem_schema())
+            .with_versions(1, 1)
+            .with_inputs([UpstreamDecl::new("accesses", Mode::Completed)
+                .from(["adiv5"])
+                .with_kinds(["ap-read", "ap-write"])
+                .about("ADIv5's AP reads and writes.")]),
     )
 }
 
@@ -950,7 +1030,7 @@ fn unknown_value(reason: Reason, needs: Option<Need>) -> Value {
 }
 
 /// An AP's CSW as MEM-AP last saw it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct Csw {
     value: u32,
     from: Id,
@@ -963,7 +1043,7 @@ type Tar = (Result<u32, Reason>, Ref);
 
 /// A memory access wider than a word, open over the DRW or banked data accesses it takes, the
 /// least significant word first (table C2-20, C2.6.2.2).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Wide {
     id: Id,
     write: bool,
@@ -971,6 +1051,7 @@ struct Wide {
     next: u32,
     /// Each word and its span, or why it is unknown.
     words: Vec<Result<(u32, Span), Reason>>,
+    #[serde(with = "state::small")]
     need: usize,
     /// TAR at the first word, for a DRW access; a banked data access leaves TAR as it is.
     tar: Option<Tar>,
@@ -1272,5 +1353,146 @@ impl Decoder for Mem {
             + (self.wide.values())
                 .map(|w| w.words.capacity() * size_of::<Result<(u32, Span), Reason>>())
                 .sum::<usize>()
+    }
+
+    fn write_state(&self, out: &mut Vec<u8>) -> bool {
+        fn sorted<V: Clone>(m: &HashMap<u8, V>) -> Vec<(u8, V)> {
+            let mut v: Vec<(u8, V)> = m.iter().map(|(k, v)| (*k, v.clone())).collect();
+            v.sort_unstable_by_key(|(k, _)| *k);
+            v
+        }
+        let s = MemState {
+            csw: sorted(&self.csw),
+            tar: sorted(&self.tar),
+            no_tar: self.no_tar,
+            wide: sorted(&self.wide),
+            context: self.context,
+            up: self.up,
+        };
+        state::write(&s, out)
+    }
+}
+
+/// The most words a wide access takes.
+const WIDE_AT_MOST: usize = 8;
+
+/// MEM-AP's state as it writes it, each AP's CSW, TAR and wide access in order of the AP.
+#[derive(Serialize, Deserialize)]
+struct MemState {
+    csw: Vec<(u8, Csw)>,
+    tar: Vec<(u8, Tar)>,
+    no_tar: Reason,
+    wide: Vec<(u8, Wide)>,
+    context: Option<Id>,
+    up: Option<Tick>,
+}
+
+impl Mem {
+    /// Makes runs of MEM-AP from their state's bytes.
+    pub fn restorer() -> Restorer {
+        Box::new(|_, bytes| Ok(Box::new(Self::restore(bytes)?) as Box<dyn Decoder>))
+    }
+
+    fn restore(bytes: &[u8]) -> Result<Self, StateError> {
+        let s: MemState = state::read(bytes)?;
+        let ordered = |keys: &mut dyn Iterator<Item = u8>| {
+            let keys: Vec<u8> = keys.collect();
+            keys.windows(2).all(|w| w[0] < w[1])
+        };
+        state::check(ordered(&mut s.csw.iter().map(|x| x.0)), "CSWs out of order")?;
+        state::check(ordered(&mut s.tar.iter().map(|x| x.0)), "TARs out of order")?;
+        state::check(
+            ordered(&mut s.wide.iter().map(|x| x.0)),
+            "wide accesses out of order",
+        )?;
+        let ref_tick = |r: &Ref| match r {
+            Ref::Own(id) | Ref::Upstream(id) => id.anchor,
+            _ => 0,
+        };
+        let mut ticks: Vec<Tick> = s.up.into_iter().collect();
+        ticks.extend(s.context.map(|id| id.anchor));
+        ticks.extend(s.csw.iter().map(|(_, c)| c.from.anchor));
+        ticks.extend(s.tar.iter().map(|(_, (_, r))| ref_tick(r)));
+        for (_, w) in &s.wide {
+            state::check(
+                (1..=WIDE_AT_MOST).contains(&w.need) && w.words.len() < w.need,
+                "a wide access past the words it takes",
+            )?;
+            // Its next word's register moves on by 4 from a banked data register.
+            state::check(
+                matches!(w.next, 0x0C | 0x10 | 0x14 | 0x18 | 0x1C),
+                "a wide access's next register is neither DRW nor a banked data register",
+            )?;
+            ticks.extend([w.id.anchor, w.csw.from.anchor]);
+            ticks.extend(w.tar.iter().map(|(_, r)| ref_tick(r)));
+            ticks.extend(
+                w.words
+                    .iter()
+                    .flatten()
+                    .flat_map(|(_, sp)| state::span_ticks(sp)),
+            );
+        }
+        state::ticks(ticks)?;
+        Ok(Self {
+            csw: s.csw.into_iter().collect(),
+            tar: s.tar.into_iter().collect(),
+            no_tar: s.no_tar,
+            wide: s.wide.into_iter().collect(),
+            context: s.context,
+            up: s.up,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MEM-AP's state with a wide read of `need` words under way, its next word through `next`.
+    fn wide(next: u32, need: usize) -> MemState {
+        let id = Id::new(MEM_READ, 0);
+        let csw = Csw {
+            value: 0x23,
+            from: id,
+            read: false,
+        };
+        let w = Wide {
+            id,
+            write: false,
+            next,
+            words: vec![],
+            need,
+            tar: None,
+            csw,
+        };
+        MemState {
+            csw: vec![],
+            tar: vec![],
+            no_tar: Mem::default().no_tar,
+            wide: vec![(0, w)],
+            context: None,
+            up: None,
+        }
+    }
+
+    fn restored(s: &MemState) -> Result<Mem, StateError> {
+        let mut bytes = vec![];
+        assert!(state::write(s, &mut bytes));
+        Mem::restore(&bytes)
+    }
+
+    /// A banked data access moves its next word's register on by 4: a state whose next register
+    /// is neither DRW nor a banked data register is refused, and one that is restores.
+    #[test]
+    fn a_wide_accesss_next_register_is_drw_or_a_banked_one() {
+        for (next, need) in [(0x0C, 8), (0x10, 2), (0x18, 2), (0x1C, 2)] {
+            restored(&wide(next, need)).unwrap();
+        }
+        for next in [u32::MAX, 0x20, 0x00, 0x11] {
+            let Err(e) = restored(&wide(next, 2)) else {
+                panic!("restored");
+            };
+            assert!(e.to_string().contains("next register"), "{e}");
+        }
     }
 }

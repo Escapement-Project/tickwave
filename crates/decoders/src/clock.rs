@@ -10,11 +10,13 @@
 //! written as its most common lengths where those lie within a tick of its bursts' median, and as
 //! that median otherwise.
 
+use crate::state;
 use escapement_tickwave_decode::{
-    Cause, Decoder, Definition, Exchange, Factory, FieldId, FieldType, Id, KindDecl, KindId, Label,
-    Measure, Notation, Observed, Out, Pause, PortDecl, Request, Schema, SettingDecl, SettingId,
-    Status, Tick, TickLength, Time, Value, field,
+    Bound, Cause, Decoder, Definition, Exchange, Factory, FieldId, FieldType, Id, KindDecl, KindId,
+    Label, Measure, Notation, Observed, Out, Pause, PortDecl, Request, Restorer, Schema,
+    SettingDecl, SettingId, StateError, Status, Tick, TickLength, Time, Value, field,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -57,6 +59,7 @@ pub fn schema() -> Schema {
     let grouped = |n| field(n, FieldType::Word { bits: 64 }).in_notation(Notation::Grouped);
     Schema::new(vec![
         KindDecl::new("session")
+            .as_summary()
             .with_fields(vec![
                 field("bursts", FieldType::Text { max: SHARES_MAX }),
                 grouped("periods"),
@@ -69,6 +72,7 @@ pub fn schema() -> Schema {
                 Label::default().text("Clock session"),
             ]),
         KindDecl::new("clock")
+            .as_summary()
             .with_row(1)
             .with_parents(["session"])
             .with_fields(vec![
@@ -95,6 +99,7 @@ pub fn schema() -> Schema {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("clock", 1, schema())
+            .with_versions(1, 1)
             .with_ports([PortDecl::new("clock").about("The clock, read at its rises.")])
             .with_settings(vec![
                 SettingDecl::time("pause", Time::ms(20))
@@ -176,24 +181,138 @@ pub struct Clock {
 impl Clock {
     /// Makes runs reading windows of `window` ticks.
     pub fn factory(window: Tick) -> Factory {
-        Box::new(move |b, local| {
-            Box::new(Self {
-                next: local.unwrap_or(0),
-                window: window.max(1),
-                eof: None,
-                pause: b.time(PAUSE).unwrap_or(0).max(1),
-                gap: b.time(GAP).unwrap_or(0).max(1),
-                share: b.int(SHARE).map_or(2, |s| s.clamp(0, 100) as u64),
-                tick: b.tick(),
-                lost: None,
-                last: None,
-                session: None,
-                head: vec![],
-                periods: 0,
-                lengths: BTreeMap::new(),
-                pending: vec![],
-            })
-        })
+        Box::new(move |b, local| Box::new(Self::bound(b, local, window)))
+    }
+
+    /// A run from `local` with the settings `b` binds.
+    fn bound(b: &Bound, local: Option<Tick>, window: Tick) -> Self {
+        let share = b.int(SHARE).map_or(2, |s| s.clamp(0, 100) as u64);
+        let (pause, gap) = (b.time(PAUSE).unwrap_or(0), b.time(GAP).unwrap_or(0));
+        Self::new(local, window, pause, gap, share, b.tick())
+    }
+
+    fn new(
+        local: Option<Tick>,
+        window: Tick,
+        pause: Tick,
+        gap: Tick,
+        share: u64,
+        tick: Option<TickLength>,
+    ) -> Self {
+        Self {
+            next: local.unwrap_or(0),
+            window: window.max(1),
+            eof: None,
+            pause: pause.max(1),
+            gap: gap.max(1),
+            share,
+            tick,
+            lost: None,
+            last: None,
+            session: None,
+            head: vec![],
+            periods: 0,
+            lengths: BTreeMap::new(),
+            pending: vec![],
+        }
+    }
+
+    /// Makes runs of the clock from their state's bytes, reading windows of `window` ticks, with
+    /// the settings as bound.
+    pub fn restorer(window: Tick) -> Restorer {
+        Box::new(move |b, bytes| Ok(Box::new(Self::bound(b, None, window).restored(bytes)?)))
+    }
+
+    /// This run, as made with its settings, holding the state `bytes` spell.
+    fn restored(mut self, bytes: &[u8]) -> Result<Self, StateError> {
+        let s: State = state::read(bytes)?;
+        state::check(
+            s.head.len() <= HEAD_AT_MOST,
+            "more of a burst's rises than it holds",
+        )?;
+        state::check(
+            s.pending.len() < HEAD_AT_MOST,
+            "more periods waiting than it holds",
+        )?;
+        state::check(
+            s.lengths.len() <= LENGTHS_AT_MOST,
+            "more lengths than it counts",
+        )?;
+        // A burst's median sums its lengths' counts.
+        state::total(s.lengths.values().copied())?;
+        let mut ticks: Vec<Tick> = vec![s.next];
+        ticks.extend(s.eof.into_iter().chain(s.lost).chain(s.last));
+        ticks.extend(s.pending.iter().copied().chain(s.lengths.keys().copied()));
+        let mut counts: Vec<u64> = vec![s.periods];
+        let usize_of =
+            |n: u64| usize::try_from(n).map_err(|_| StateError::new("a count past usize"));
+        let periods = usize_of(s.periods)?;
+        let session = match s.session {
+            Some(x) => {
+                state::check(
+                    x.groups.len() <= GROUPS_AT_MOST,
+                    "more groups than it holds",
+                )?;
+                // Its close sums the groups' periods, and merging groups sums their lengths'.
+                state::total(x.groups.values().map(|g| g.periods))?;
+                state::total(x.groups.values().flat_map(|g| g.lengths.values().copied()))?;
+                // It counts each length a group takes in once.
+                let distinct: usize = x.groups.values().map(|g| g.lengths.len()).sum();
+                state::check(
+                    usize_of(x.lengths)? == distinct,
+                    "a session's count of lengths isn't its groups'",
+                )?;
+                ticks.extend([x.id.anchor, x.last]);
+                ticks.extend(x.groups.keys().copied());
+                let mut groups = BTreeMap::new();
+                for (median, g) in x.groups {
+                    state::check(
+                        g.lengths.len() <= LENGTHS_AT_MOST,
+                        "more lengths than it counts",
+                    )?;
+                    state::check(
+                        g.medians.unsigned_abs() <= 1 << 114,
+                        "medians past their bound",
+                    )?;
+                    ticks.extend(g.lengths.keys().copied());
+                    ticks.extend(g.example.iter().flat_map(|&(a, z)| [a, z]));
+                    ticks.extend(g.longest.iter().flat_map(|&(_, a, z)| [a, z]));
+                    counts.extend(g.longest.map(|(n, _, _)| n));
+                    let longest = match g.longest {
+                        Some((n, a, z)) => Some((usize_of(n)?, a, z)),
+                        None => None,
+                    };
+                    let group = Group {
+                        periods: g.periods,
+                        medians: g.medians,
+                        lengths: g.lengths,
+                        example: g.example,
+                        longest,
+                    };
+                    groups.insert(median, group);
+                }
+                Some(Session {
+                    id: x.id,
+                    last: x.last,
+                    groups,
+                    lengths: distinct,
+                })
+            }
+            None => None,
+        };
+        state::counts(counts)?;
+        let head = state::undeltas(s.next, &s.head)?;
+        state::ticks(ticks)?;
+        self.next = s.next;
+        self.eof = s.eof;
+        self.lost = s.lost;
+        self.last = s.last;
+        self.session = session;
+        self.head = head;
+        self.periods = periods;
+        self.lengths = s.lengths;
+        self.pending = s.pending;
+        Ok(self)
     }
 
     fn rise(&mut self, t: Tick, out: &mut Out) {
@@ -383,6 +502,39 @@ impl Clock {
         let open = self.session.as_ref().map(|s| s.id.anchor);
         self.lost.or(open).unwrap_or(upto).min(upto)
     }
+}
+
+/// The clock's state as it writes it: the session's groups, the burst under way, and where it
+/// has read to. The burst's first rises are differences, the first from `next`. Its settings, the
+/// pause, the gap and the share, and the recording's tick are the binding's.
+#[derive(Serialize, Deserialize)]
+struct State {
+    next: Tick,
+    eof: Option<Tick>,
+    lost: Option<Tick>,
+    last: Option<Tick>,
+    session: Option<SessionState>,
+    head: Vec<i64>,
+    periods: u64,
+    lengths: BTreeMap<Tick, u64>,
+    pending: Vec<Tick>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SessionState {
+    id: Id,
+    last: Tick,
+    groups: BTreeMap<Tick, GroupState>,
+    lengths: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct GroupState {
+    periods: u64,
+    medians: i128,
+    lengths: BTreeMap<Tick, u64>,
+    example: Option<(Tick, Tick)>,
+    longest: Option<(u64, Tick, Tick)>,
 }
 
 /// Lengths counted together: those a class holds, how many they count, and their mean.
@@ -605,6 +757,38 @@ impl Decoder for Clock {
         Some(Box::new(self.clone()))
     }
 
+    fn write_state(&self, out: &mut Vec<u8>) -> bool {
+        let session = self.session.as_ref().map(|s| SessionState {
+            id: s.id,
+            last: s.last,
+            groups: (s.groups.iter())
+                .map(|(&m, g)| {
+                    let state = GroupState {
+                        periods: g.periods,
+                        medians: g.medians,
+                        lengths: g.lengths.clone(),
+                        example: g.example,
+                        longest: g.longest.map(|(n, a, z)| (n as u64, a, z)),
+                    };
+                    (m, state)
+                })
+                .collect(),
+            lengths: s.lengths as u64,
+        });
+        let s = State {
+            next: self.next,
+            eof: self.eof,
+            lost: self.lost,
+            last: self.last,
+            session,
+            head: state::deltas(self.next, self.head.iter().copied()),
+            periods: self.periods as u64,
+            lengths: self.lengths.clone(),
+            pending: self.pending.clone(),
+        };
+        state::write(&s, out)
+    }
+
     fn heap_bytes(&self) -> usize {
         let groups = self.session.as_ref().map_or(0, |s| {
             s.groups.len() * std::mem::size_of::<(Tick, Group)>()
@@ -669,5 +853,78 @@ mod tests {
         c.end_burst();
         let g = &c.session.as_ref().unwrap().groups[&33];
         assert_eq!((g.periods, g.example, g.longest), (8, None, None));
+    }
+
+    /// A group of `periods` periods all of length 10, with its longest burst.
+    fn group(periods: u64) -> GroupState {
+        GroupState {
+            periods,
+            medians: 20 * i128::from(periods),
+            lengths: BTreeMap::from([(10, periods)]),
+            example: None,
+            longest: Some((periods, 0, 10)),
+        }
+    }
+
+    /// A session of `groups`, counting `lengths` lengths, and a burst under way of `burst`.
+    fn session(groups: Vec<(Tick, GroupState)>, lengths: u64, burst: &[(Tick, u64)]) -> State {
+        State {
+            next: 0,
+            eof: None,
+            lost: None,
+            last: Some(0),
+            session: Some(SessionState {
+                id: Id::new(SESSION, 0),
+                last: 0,
+                groups: groups.into_iter().collect(),
+                lengths,
+            }),
+            head: vec![],
+            periods: burst.iter().map(|&(_, n)| n).sum(),
+            lengths: burst.iter().copied().collect(),
+            pending: vec![],
+        }
+    }
+
+    fn restored(s: &State) -> Result<Clock, StateError> {
+        let mut bytes = vec![];
+        assert!(state::write(s, &mut bytes));
+        Clock::new(None, 1000, 1000, 100, 2, None).restored(&bytes)
+    }
+
+    fn refused(s: &State, why: &str) {
+        match restored(s) {
+            Ok(_) => panic!("restored: {why}"),
+            Err(e) => assert!(e.to_string().contains(why), "{e}, not {why}"),
+        }
+    }
+
+    /// A burst's end and a session's close add up counts over maps and groups, and a session
+    /// counts its groups' lengths: a state past either is refused, and one just within closes.
+    #[test]
+    fn counts_the_close_adds_up_are_held_to_their_bound_together() {
+        let bound = state::COUNT_BOUND;
+        for ok in [
+            session(vec![(10, group(8))], 1, &[(10, 8)]),
+            session(vec![(10, group(bound))], 1, &[(10, bound)]),
+            session(vec![(10, group(bound / 2)), (20, group(bound / 2))], 2, &[]),
+        ] {
+            let mut c = restored(&ok).unwrap();
+            c.end_burst();
+            c.close(100, Status::Complete, &mut Out::default());
+        }
+        let together = "together";
+        let mut burst = session(vec![], 0, &[(10, bound), (11, 1)]);
+        burst.periods = 8;
+        refused(&burst, together);
+        let mut bare = group(bound);
+        bare.lengths.clear();
+        refused(&session(vec![(10, bare), (20, group(1))], 1, &[]), together);
+        let mut wide = group(1);
+        wide.lengths = BTreeMap::from([(10, bound), (11, 1)]);
+        refused(&session(vec![(10, wide)], 2, &[]), together);
+        let lengths = "a session's count of lengths";
+        refused(&session(vec![(10, group(8))], 0, &[]), lengths);
+        refused(&session(vec![(10, group(8))], u64::MAX, &[]), lengths);
     }
 }

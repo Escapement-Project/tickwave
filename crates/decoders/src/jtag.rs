@@ -23,12 +23,14 @@
 //! start, after lost input or after Test-Logic-Reset, which loads IDCODE or BYPASS.
 
 use crate::cjtag::JtagOnCjtag;
+use crate::state;
 use escapement_tickwave_decode::{
-    Cause, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldId, FieldType, Id,
-    InputDecl, InputId, KindDecl, KindId, Label, MAX_BITS, Mode, Need, Notation, Observation,
-    Observed, Out, Pause, PortDecl, Reason, Request, Schema, SeqId, Setting, SettingDecl,
-    SettingId, Span, Status, Tick, UpstreamDecl, Value, Window, field, name, seq,
+    Bound, Cause, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldId, FieldType,
+    Id, InputDecl, InputId, KindDecl, KindId, Label, MAX_BITS, Mode, Need, Notation, Observation,
+    Observed, Out, Pause, PortDecl, Reason, Request, Restorer, Schema, SeqId, Setting, SettingDecl,
+    SettingId, Span, StateError, Status, Tick, UpstreamDecl, Value, Window, field, name, seq,
 };
+use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -287,6 +289,7 @@ pub fn tdo_edge(edge: TdoEdge) -> (&'static str, Setting) {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("jtag", 1, schema())
+            .with_versions(1, 1)
             .with_ports([
                 PortDecl::new("TCK")
                     .about("The test clock. The TAP reads TMS and TDI at its rise."),
@@ -401,7 +404,7 @@ impl Clocked {
 /// The most elements a scan holds before emitting them.
 const CHUNK: usize = 64;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Scan {
     id: Id,
     /// Bits shifted.
@@ -428,7 +431,7 @@ struct Scan {
 /// The current state, None while ambiguous, from the rise that entered it, and its item once
 /// opened. A state's item opens when the state lasts a second clock, at once for Shift and
 /// Test-Logic-Reset, and at once for an unknown state.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Run {
     state: Option<u8>,
     start: Tick,
@@ -463,7 +466,7 @@ pub struct Tap {
 }
 
 /// Where a `Tap` reads TDO: as its edge fixes it, or as the IR captures last moved it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct Reading {
     at_fall: bool,
     /// IR scans in a row that read only at the other edge.
@@ -699,7 +702,8 @@ impl Tap {
         if n <= bypass {
             return Err(SPLIT_LENGTH);
         }
-        let bits = k..k + n - bypass;
+        // `k` is at most `bypass`, so the end never passes `n`; `k + n` could pass a 32-bit usize.
+        let bits = k..n - bypass + k;
         if bits.end > sc.head_tdi.len() {
             return Err(SPLIT_LONG);
         }
@@ -904,11 +908,99 @@ impl Tap {
         self.open_run(out);
         self.end_run(end, out);
     }
+
+    /// Its state: what its binding doesn't give, TDO's channel, its edge and the chain.
+    pub(crate) fn state(&self) -> TapState {
+        TapState {
+            set: self.set,
+            run: self.run.clone(),
+            path: self.path.clone(),
+            from: self.from.clone(),
+            scan: self.scan.clone(),
+            lost: self.lost,
+            reading: self.reading,
+            instructions: self.instructions.clone(),
+        }
+    }
+
+    /// This TAP, as its binding made it, with state `s`.
+    pub(crate) fn restored(mut self, s: TapState) -> Result<Self, StateError> {
+        let run = &s.run;
+        let mut ticks = vec![run.start, state::observation_ticks(&run.enter)];
+        ticks.extend(run.id.as_ref().map(state::id_ticks));
+        state::check(s.path.len() <= PATH_AT_MOST, "a path longer than it holds")?;
+        ticks.extend(s.path.iter().flat_map(state::element_ticks));
+        if let Some(v) = &s.from {
+            state::value(v)?;
+        }
+        if let Some(sc) = &s.scan {
+            let head = (sc.n as usize).min(MAX_BITS as usize);
+            state::check(
+                sc.head_tdi.len() == head && sc.head_tdo.len() == head,
+                "a scan's head doesn't fit its length",
+            )?;
+            state::check(
+                sc.cells.as_ref().is_none_or(|c| c.len() == head),
+                "a scan's cells don't fit its length",
+            )?;
+            state::check(
+                sc.tdi.len() <= CHUNK && sc.tdo.len() <= CHUNK,
+                "a scan holds more bits than a chunk",
+            )?;
+            state::check(
+                sc.other.as_ref().is_none_or(|o| o.len() <= CHUNK),
+                "a scan holds more of the other edge's reads than a chunk",
+            )?;
+            ticks.extend([sc.latest, state::id_ticks(&sc.id)]);
+            ticks.extend(sc.tdi.iter().chain(&sc.tdo).flat_map(state::element_ticks));
+            ticks.extend(
+                sc.other
+                    .iter()
+                    .flatten()
+                    .map(|(_, o)| state::observation_ticks(o)),
+            );
+            ticks.extend(sc.cells.iter().flatten().flat_map(state::span_ticks));
+        }
+        state::ticks(ticks)?;
+        state::check(
+            s.instructions.len() == self.chain.len(),
+            "an instruction for each TAP the chain doesn't have",
+        )?;
+        state::check(
+            s.instructions
+                .iter()
+                .flatten()
+                .all(|i| i.len() <= IR_AT_MOST as usize),
+            "an instruction longer than an IR",
+        )?;
+        self.set = s.set;
+        self.run = s.run;
+        self.path = s.path;
+        self.from = s.from;
+        self.scan = s.scan;
+        self.lost = s.lost;
+        self.reading = s.reading;
+        self.instructions = s.instructions;
+        Ok(self)
+    }
+}
+
+/// A TAP's state as JTAG and JTAG-on-cJTAG write it.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct TapState {
+    set: u16,
+    run: Run,
+    path: Vec<Element>,
+    from: Option<Value>,
+    scan: Option<Scan>,
+    lost: Reason,
+    reading: Reading,
+    instructions: Vec<Option<Vec<bool>>>,
 }
 
 /// A rise waiting for the fall after it, which ends its cell: the fall before it in TCK's known
 /// stretch, and the levels sampled.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct Rise {
     at: Tick,
     fall: Option<Tick>,
@@ -981,10 +1073,7 @@ impl Jtag {
     /// channel, at the edge bound; on cJTAG from its clocks.
     pub fn factory(window: Tick) -> Factory {
         Box::new(move |b, local| {
-            // Bound, each length is from 1 to `IR_AT_MOST`.
-            let chain = (b.list(CHAIN).unwrap_or(&[]).iter())
-                .map(|&l| l as u8)
-                .collect();
+            let chain = Self::chain_of(b);
             if b.input() == FROM_CJTAG {
                 return Box::new(JtagOnCjtag::new(local, chain));
             }
@@ -1222,5 +1311,89 @@ impl Decoder for Jtag {
 
     fn heap_bytes(&self) -> usize {
         self.tap.heap_bytes() + crate::window_bytes(&self.held)
+    }
+
+    /// None while it holds a window a turn left part read: the host takes no checkpoint there.
+    fn write_state(&self, out: &mut Vec<u8>) -> bool {
+        self.held.is_none() && state::write(&self.state(), out)
+    }
+}
+
+/// JTAG's state as it writes it: the TAP's, the lines' levels and the rise waiting for its fall.
+#[derive(Serialize, Deserialize)]
+struct State {
+    tap: TapState,
+    started: bool,
+    next: Tick,
+    level: [Option<bool>; 4],
+    before: [Option<(Tick, Option<bool>)>; 4],
+    fall: Option<Tick>,
+    rise: Option<Rise>,
+    floor: Tick,
+    bound: Tick,
+    gap: Option<Tick>,
+}
+
+impl Jtag {
+    fn state(&self) -> State {
+        State {
+            tap: self.tap.state(),
+            started: self.started,
+            next: self.next,
+            level: self.level,
+            before: self.before,
+            fall: self.fall,
+            rise: self.rise,
+            floor: self.floor,
+            bound: self.bound,
+            gap: self.gap,
+        }
+    }
+
+    /// Makes runs of JTAG from their state's bytes: on the wire in windows of `window` ticks,
+    /// on cJTAG's output as JTAG-on-cJTAG, as the factory makes them.
+    pub fn restorer(window: Tick) -> Restorer {
+        Box::new(
+            move |b: &Bound, bytes: &[u8]| -> Result<Box<dyn Decoder>, StateError> {
+                if b.input() == FROM_CJTAG {
+                    return Ok(Box::new(JtagOnCjtag::restore(Self::tap_of(b), bytes)?));
+                }
+                let s: State = state::read(bytes)?;
+                let mut ticks = vec![s.next, s.floor, s.bound];
+                ticks.extend(s.fall.into_iter().chain(s.gap));
+                ticks.extend(s.before.iter().flatten().map(|(t, _)| *t));
+                if let Some(r) = &s.rise {
+                    ticks.extend([r.at].into_iter().chain(r.fall));
+                    ticks.extend(r.tdo_fall.map(|(t, _)| t));
+                }
+                state::ticks(ticks)?;
+                let edge = TdoEdge::chosen(b.choice(TDO_EDGE));
+                let mut j = Self::new(None, b.port(TDO), window).tdo_edge(edge);
+                j.tap = j.tap.chain(Self::chain_of(b)).restored(s.tap)?;
+                j.started = s.started;
+                j.next = s.next;
+                j.level = s.level;
+                j.before = s.before;
+                j.fall = s.fall;
+                j.rise = s.rise;
+                j.floor = s.floor;
+                j.bound = s.bound;
+                j.gap = s.gap;
+                Ok(Box::new(j))
+            },
+        )
+    }
+
+    /// The chain `b` binds: each TAP's IR length, the TAP nearest TDO first.
+    fn chain_of(b: &Bound) -> Vec<u8> {
+        // Bound, each length is from 1 to `IR_AT_MOST`.
+        (b.list(CHAIN).unwrap_or(&[]).iter())
+            .map(|&l| l as u8)
+            .collect()
+    }
+
+    /// The TAP JTAG-on-cJTAG starts with, under binding `b`.
+    fn tap_of(b: &Bound) -> Tap {
+        Tap::new(0, true).chain(Self::chain_of(b))
     }
 }

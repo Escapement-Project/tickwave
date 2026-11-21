@@ -504,3 +504,95 @@ fn a_median_of_half_a_tick_is_written_rounded_up() {
         ["Bursts at 67 ns: 80 ns 50%, 53 ns 50% of their 8 periods"]
     );
 }
+
+/// The clock on `w` with `settings`, reading windows of `window` ticks, swapped every `every`th
+/// turn for one restored from its state where `every` is given.
+fn swapped(
+    w: Wires,
+    settings: &[(&str, Setting)],
+    window: Tick,
+    every: Option<usize>,
+) -> (Host, AnalysisId, Written) {
+    let written = Written::default();
+    let factory = match every {
+        Some(n) => swapping(
+            clock::Clock::factory(window),
+            clock::Clock::restorer(window),
+            n,
+            &written,
+        ),
+        None => clock::Clock::factory(window),
+    };
+    let mut h = Host::default();
+    let source = InputSpec::Wire {
+        source: Box::new(w),
+        local: None,
+    };
+    let a = (h.add(
+        name("clock"),
+        clock::definition(),
+        source,
+        factory,
+        settings,
+        all(),
+    ))
+    .unwrap();
+    h.run_until(|_| false).unwrap();
+    (h, a, written)
+}
+
+/// Two sessions 300 µs apart, past `PAUSE`, each with bursts in several groups and one long
+/// enough to count its periods in a batch.
+fn two_sessions() -> Wires {
+    let mut rises = bursts(&[(10, 33), (12, 53), (7, 20), (9, 33), (4_200, 40)], GAP);
+    let last = *rises.last().unwrap();
+    rises.extend(
+        bursts(&[(40, 25), (9, 60), (40, 25)], GAP)
+            .iter()
+            .map(|r| r + last + 300_000),
+    );
+    line(&rises)
+}
+
+/// A pause between rises that `two_sessions` passes once.
+fn pause() -> (&'static str, Setting) {
+    ("pause", Setting::Time(Time::us(100)))
+}
+
+/// Windows of a few ticks end turns mid-burst, among the periods a burst holds to count, and
+/// between sessions.
+#[test]
+fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+    let w = two_sessions();
+    let ns = |t: u64| Setting::Time(Time::ns(t));
+    let set = [
+        vec![pause()],
+        vec![pause(), ("gap", ns(1_000)), ("share", Setting::Int(10))],
+    ];
+    let cases = [
+        (0, 37, 1),
+        (0, 1000, 1),
+        (0, 1000, 7),
+        (0, 1 << 30, 1),
+        (1, 1000, 1),
+        (1, 1000, 7),
+    ];
+    for (s, window, every) in cases {
+        let settings = &set[s];
+        {
+            let (want, a, _) = swapped(w.clone(), settings, window, None);
+            let (got, _, written) = swapped(w.clone(), settings, window, Some(every));
+            let case = format!("windows of {window}, every {every}, {settings:?}");
+            assert_eq!(got.store(a).counts, want.store(a).counts, "{case}");
+            assert_eq!(of(&want, a, clock::SESSION).len(), 2, "{case}");
+            assert!(!written.lock().unwrap().is_empty(), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
+    let (h, a, written) = swapped(two_sessions(), &[pause()], 1000, Some(1));
+    let written = written.lock().unwrap();
+    refuses_broken_states(&clock::Clock::restorer(1000), h.settings(a), &written);
+}

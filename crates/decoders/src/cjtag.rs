@@ -34,13 +34,15 @@
 
 mod tap7;
 
-use crate::jtag::{self, Clocked, Inputs, Tap};
+use crate::jtag::{self, Clocked, Inputs, Tap, TapState};
+use crate::state;
 use escapement_tickwave_decode::{
     Cause, Decoder, Definition, Delivery, Element, ElementType, Exchange, Factory, FieldId,
     FieldType, Id, KindDecl, KindId, Label, Measure, Notation, Observation, Observed, Op, Out,
-    Pause, PortDecl, Reason, Request, Role, Schema, SeqId, Setting, SettingDecl, SettingId, Span,
-    Status, Tick, Time, Value, Window, field, name, seq,
+    Pause, PortDecl, Reason, Request, Restorer, Role, Schema, SeqId, Setting, SettingDecl,
+    SettingId, Span, StateError, Status, Tick, Time, Value, Window, field, name, seq,
 };
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tap7::{
     Cr, Drive, Driver, Escape, Ev, MNEMONICS, Offline, Outcome, Path, Response, Selection, Ssd,
@@ -576,6 +578,7 @@ pub fn pad(nobody: bool) -> (&'static str, Setting) {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("cjtag", 1, schema())
+            .with_versions(1, 1)
             .with_ports([
                 PortDecl::new("TCKC").about("The clock. A bit is TMSC's level at its fall."),
                 PortDecl::new("TMSC").about(
@@ -626,7 +629,7 @@ pub enum Change {
 
 /// What one line did at one tick: a boundary (known from here at a level, or not known from here),
 /// and how many edges, the last to `last`. A pulse the source stamped with one time is two.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct LineAt {
     boundary: Option<Option<bool>>,
     edges: u32,
@@ -638,7 +641,7 @@ struct LineAt {
 /// TMSC's, so a TMSC change at a TCKC edge's tick belongs to the phase after that edge, whatever
 /// order a window gives them in. Every edge counts, those at one tick on one line too. While either line is not known, that is one gap, reported once
 /// both are known again.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Lines {
     gap_from: Option<Tick>,
     unknown: [bool; 2],
@@ -669,6 +672,12 @@ impl Lines {
     /// The lines' levels as last known.
     pub fn levels(&self) -> [bool; 2] {
         self.level
+    }
+
+    /// Whether the edges gathered at the tick under way are within what a state holds: each
+    /// becomes a change when the tick is taken in.
+    fn holds(&self) -> bool {
+        self.at.iter().all(|l| l.edges <= EDGES_AT_MOST)
     }
 
     /// One observation, in window order. Other ports and start levels are ignored.
@@ -760,7 +769,7 @@ pub enum Feed {
     Gap { from: Tick, to: Tick },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct Slot {
     format: u8,
     value: bool,
@@ -776,6 +785,9 @@ struct Slot {
 
 /// The most TMSC toggles one TCKC high phase keeps: eight already mean reset.
 const TOGGLES_AT_MOST: usize = 16;
+
+/// The most edges of one line at one tick a state holds; past it, cJTAG writes none.
+const EDGES_AT_MOST: u32 = 1 << 16;
 
 /// TAP.7 over the lines' changes, as items.
 #[derive(Clone, Debug)]
@@ -1600,15 +1612,18 @@ impl Cjtag {
 
     /// Makes runs of cJTAG in windows of `window` ticks, with the settings as bound.
     pub fn factory(window: Tick) -> Factory {
-        Box::new(move |b, local| {
-            let qualified = b.flag(ASSUME_QUALIFIED).unwrap_or(false);
-            let mut c = Self::new(local, qualified, window);
-            c.offline_start = b.choice(START_UP) == Some(1);
-            c.tdo_at_least = b.time(TDO_AT_LEAST).unwrap_or(0);
-            c.burst_gap = b.time(BURST_GAP).unwrap_or(0);
-            c.pad_probe = b.choice(PAD_DRIVER) != Some(1);
-            Box::new(c)
-        })
+        Box::new(move |b, local| Box::new(Self::bound(b, local, window)))
+    }
+
+    /// A run from `local` with the settings `b` binds.
+    fn bound(b: &escapement_tickwave_decode::Bound, local: Option<Tick>, window: Tick) -> Self {
+        let qualified = b.flag(ASSUME_QUALIFIED).unwrap_or(false);
+        let mut c = Self::new(local, qualified, window);
+        c.offline_start = b.choice(START_UP) == Some(1);
+        c.tdo_at_least = b.time(TDO_AT_LEAST).unwrap_or(0);
+        c.burst_gap = b.time(BURST_GAP).unwrap_or(0);
+        c.pad_probe = b.choice(PAD_DRIVER) != Some(1);
+        c
     }
 
     fn lines(&mut self, from: Tick) -> &mut Lines {
@@ -1776,12 +1791,191 @@ impl Decoder for Cjtag {
         });
         oscan + crate::held::<Change>(self.changes.capacity()) + crate::window_bytes(&self.held)
     }
+
+    /// None while it holds a window a turn left part read, or changes or clocks a turn's end
+    /// never leaves.
+    fn write_state(&self, out: &mut Vec<u8>) -> bool {
+        self.state().is_some_and(|s| state::write(&s, out))
+    }
+}
+
+/// The most Scan Packet slots `Oscan` holds: a packet's three.
+const SLOTS_AT_MOST: usize = 3;
+
+/// cJTAG's state as it writes it: the lines and the session. What the binding sets, the TDO
+/// threshold, the burst gap, the PAD driver and whether TDO is assumed driven, it leaves out;
+/// whether a reset leaves the controller Offline is the controller's, which a CNFG0 read changes.
+#[derive(Serialize, Deserialize)]
+struct State {
+    lines: Option<Lines>,
+    oscan: Option<OscanState>,
+    next: Tick,
+    first: [Option<bool>; 2],
+}
+
+#[derive(Serialize, Deserialize)]
+struct OscanState {
+    tap: Tap7,
+    clock: bool,
+    line: bool,
+    high_since: Option<Tick>,
+    rise_seen: bool,
+    last_fall: Option<Tick>,
+    floor: Tick,
+    toggles: Vec<Tick>,
+    slots: Vec<Slot>,
+    jscan: Option<(Id, u32)>,
+    check: Option<(Id, u32)>,
+    selection: Option<(Id, u32)>,
+    offline: Option<Id>,
+    level: Option<Id>,
+    format: Option<(Id, u8)>,
+    alert_from: Option<Tick>,
+    packet_from: Tick,
+    before_to: Tick,
+    packet_to: Tick,
+    ssd_from: Option<Tick>,
+    dr_begins: [Tick; 2],
+    last_period: Option<Tick>,
+    frame: Option<(Id, Id)>,
+}
+
+impl Cjtag {
+    /// Its state; None while it holds a part-read window, changes or events not yet taken in, or
+    /// more edges at the tick under way than a state holds, which its restorer would refuse.
+    fn state(&self) -> Option<State> {
+        if self.held.is_some() || !self.changes.is_empty() {
+            return None;
+        }
+        if self.lines.as_ref().is_some_and(|l| !l.holds()) {
+            return None;
+        }
+        let oscan = match &self.oscan {
+            Some(o) if !o.events.is_empty() || !o.clocks.is_empty() => return None,
+            Some(o) => Some(OscanState {
+                tap: o.tap.clone(),
+                clock: o.clock,
+                line: o.line,
+                high_since: o.high_since,
+                rise_seen: o.rise_seen,
+                last_fall: o.last_fall,
+                floor: o.floor,
+                toggles: o.toggles.clone(),
+                slots: o.slots.clone(),
+                jscan: o.jscan,
+                check: o.check,
+                selection: o.selection,
+                offline: o.offline,
+                level: o.level,
+                format: o.format,
+                alert_from: o.alert_from,
+                packet_from: o.packet_from,
+                before_to: o.before_to,
+                packet_to: o.packet_to,
+                ssd_from: o.ssd_from,
+                dr_begins: o.dr_begins,
+                last_period: o.last_period,
+                frame: o.frame,
+            }),
+            None => None,
+        };
+        Some(State {
+            lines: self.lines.clone(),
+            oscan,
+            next: self.next,
+            first: self.first,
+        })
+    }
+
+    /// Makes runs of cJTAG from their state's bytes, in windows of `window` ticks, with the
+    /// settings as bound.
+    pub fn restorer(window: Tick) -> Restorer {
+        Box::new(move |b, bytes| {
+            let s: State = state::read(bytes)?;
+            Self::check(&s)?;
+            let mut made = Self::bound(b, None, window);
+            made.lines = s.lines;
+            made.next = s.next;
+            made.first = s.first;
+            made.oscan = s.oscan.map(|o| {
+                let mut x = Oscan::new(o.floor, o.clock, o.line, made.qualified)
+                    .with_tdo_at_least(made.tdo_at_least)
+                    .with_burst_gap(made.burst_gap)
+                    .with_pad(made.pad_probe);
+                x.tap = o.tap;
+                x.high_since = o.high_since;
+                x.rise_seen = o.rise_seen;
+                x.last_fall = o.last_fall;
+                x.toggles = o.toggles;
+                x.slots = o.slots;
+                x.jscan = o.jscan;
+                x.check = o.check;
+                x.selection = o.selection;
+                x.offline = o.offline;
+                x.level = o.level;
+                x.format = o.format;
+                x.alert_from = o.alert_from;
+                x.packet_from = o.packet_from;
+                x.before_to = o.before_to;
+                x.packet_to = o.packet_to;
+                x.ssd_from = o.ssd_from;
+                x.dr_begins = o.dr_begins;
+                x.last_period = o.last_period;
+                x.frame = o.frame;
+                x
+            });
+            Ok(Box::new(made))
+        })
+    }
+
+    /// Refuses state `s` where it passes the bounds a run keeps.
+    fn check(s: &State) -> Result<(), StateError> {
+        let mut ticks = vec![s.next];
+        if let Some(l) = &s.lines {
+            state::check(l.holds(), "more edges at a tick than it holds")?;
+            ticks.extend(l.gap_from.into_iter().chain(l.tick));
+        }
+        if let Some(o) = &s.oscan {
+            state::check(o.tap.holds(), "a TAP.7 controller past its bounds")?;
+            state::check(
+                o.toggles.len() <= TOGGLES_AT_MOST,
+                "more toggles than it holds",
+            )?;
+            state::check(
+                o.slots.len() <= SLOTS_AT_MOST,
+                "more slots than a packet holds",
+            )?;
+            ticks.extend([o.floor, o.packet_from, o.before_to, o.packet_to]);
+            ticks.extend(o.dr_begins);
+            ticks.extend(o.high_since.into_iter().chain(o.last_fall));
+            ticks.extend(
+                o.alert_from
+                    .into_iter()
+                    .chain(o.ssd_from)
+                    .chain(o.last_period),
+            );
+            ticks.extend(o.toggles.iter().copied());
+            ticks.extend(
+                o.slots
+                    .iter()
+                    .flat_map(|sl| [sl.at, sl.rise, sl.cell.start, sl.cell.end, sl.from]),
+            );
+            let ids = (o.jscan.iter().chain(&o.check).chain(&o.selection)).map(|(id, _)| id);
+            let ids = ids
+                .chain(&o.offline)
+                .chain(&o.level)
+                .chain(o.format.iter().map(|f| &f.0));
+            let frame = o.frame.iter().flat_map(|(a, b)| [a, b]);
+            ticks.extend(ids.chain(frame).map(state::id_ticks));
+        }
+        state::ticks(ticks)
+    }
 }
 
 // ---- JTAG on cJTAG -----------------------------------------------------------------------------
 
 /// What a Scan Packet's pieces have said so far.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct PacketSoFar {
     id: Id,
     start: Tick,
@@ -1988,5 +2182,116 @@ impl Decoder for JtagOnCjtag {
 
     fn heap_bytes(&self) -> usize {
         self.tap.heap_bytes()
+    }
+
+    fn write_state(&self, out: &mut Vec<u8>) -> bool {
+        let s = OnCjtagState {
+            tap: self.tap.state(),
+            started: self.started,
+            packet: self.packet,
+            up: self.up,
+        };
+        state::write(&s, out)
+    }
+}
+
+/// JTAG-on-cJTAG's state as it writes it: the TAP's, and the Scan Packet being read.
+#[derive(Serialize, Deserialize)]
+struct OnCjtagState {
+    tap: TapState,
+    started: bool,
+    packet: Option<PacketSoFar>,
+    up: Option<Tick>,
+}
+
+impl JtagOnCjtag {
+    /// JTAG-on-cJTAG from its state's bytes, on `tap` as its binding makes it.
+    pub(crate) fn restore(tap: Tap, bytes: &[u8]) -> Result<Self, StateError> {
+        let s: OnCjtagState = state::read(bytes)?;
+        let mut ticks: Vec<Tick> = s.up.into_iter().collect();
+        if let Some(p) = &s.packet {
+            ticks.extend([p.start, state::id_ticks(&p.id)]);
+            ticks.extend(p.tms_at.into_iter().chain(p.ntdi_at));
+        }
+        state::ticks(ticks)?;
+        Ok(Self {
+            tap: tap.restored(s.tap)?,
+            started: s.started,
+            packet: s.packet,
+            up: s.up,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(lines: Option<Lines>, tap: Option<Tap7>) -> State {
+        let oscan = tap.map(|tap| OscanState {
+            tap,
+            clock: false,
+            line: false,
+            high_since: None,
+            rise_seen: false,
+            last_fall: None,
+            floor: 0,
+            toggles: vec![],
+            slots: vec![],
+            jscan: None,
+            check: None,
+            selection: None,
+            offline: None,
+            level: None,
+            format: None,
+            alert_from: None,
+            packet_from: 0,
+            before_to: 0,
+            packet_to: 0,
+            ssd_from: None,
+            dr_begins: [0; 2],
+            last_period: None,
+            frame: None,
+        });
+        State {
+            lines,
+            oscan,
+            next: 0,
+            first: [None; 2],
+        }
+    }
+
+    fn checked(s: &State) -> Result<(), StateError> {
+        let mut bytes = vec![];
+        assert!(state::write(s, &mut bytes));
+        Cjtag::check(&state::read(&bytes)?)
+    }
+
+    /// Each edge gathered at a tick becomes a change once the tick is taken in, and a TAP.7
+    /// controller's counts step on by one: a state past either is refused, one at the bound restores.
+    #[test]
+    fn a_state_holds_the_edges_and_counts_its_steps_add_to() {
+        let lines = |edges| {
+            let mut l = Lines::new(0, [Some(false); 2]);
+            l.tick = Some(5);
+            l.at[1].edges = edges;
+            l
+        };
+        checked(&with(
+            Some(lines(EDGES_AT_MOST)),
+            Some(Tap7::with_counts(7, 0)),
+        ))
+        .unwrap();
+        for edges in [EDGES_AT_MOST + 1, u32::MAX] {
+            let e = checked(&with(Some(lines(edges)), None)).unwrap_err();
+            assert!(e.to_string().contains("more edges at a tick"), "{e}");
+        }
+        for tap in [Tap7::with_counts(8, 0), Tap7::with_counts(0, u8::MAX)] {
+            let e = checked(&with(None, Some(tap))).unwrap_err();
+            assert!(
+                e.to_string().contains("TAP.7 controller past its bounds"),
+                "{e}"
+            );
+        }
     }
 }

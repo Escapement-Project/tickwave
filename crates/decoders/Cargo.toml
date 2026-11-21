@@ -8,8 +8,10 @@ publish.workspace = true
 
 [dependencies]
 # The contract alone: a decoder reads no recording itself.
-escapement-tickwave-decode = { version = "0.1.2", path = "../decode", default-features = false }
+escapement-tickwave-decode = { version = "0.1.2", path = "../decode", default-features = false, features = ["serde"] }
 foldhash = "0.2.0"
+postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
+serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 
 [dev-dependencies]

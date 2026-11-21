@@ -146,6 +146,18 @@ session, or a choice the wire leaves open:
 A time is given with its unit, as `"50 ns"` or `"5 us"`, and binds to the nearest whole tick of the
 recording.
 
+## State as data
+
+Each decoder here has output version 1 and state version 1. It writes its state as postcard's
+encoding of a struct that mirrors it, with maps in key order and no `usize`. The longest lists of
+ticks, SWD's edges and a clock burst's rises, go as differences. Each decoder's `restorer` makes a
+decoder from those bytes. It refuses what the decoder's own steps never leave: a length past a
+bound it keeps, such as a scan's head of bits or a session's groups, and a value past the range
+its steps keep, such as a group's kind or cJTAG's count of zero-bit scans. It refuses a tick more
+than 2^60 from 0, and a count past 2^53, alone or added up with the others the decoder sums it
+with. `swd-sessions`' `session` and `group` are summary kinds, and so are the clock's `session`
+and `clock`.
+
 ## Recipes
 
 With the `recipe` feature, `recipe::registry()` holds these decoders for a host binding a recipe

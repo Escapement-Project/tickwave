@@ -12,6 +12,7 @@ pub mod jtagdp;
 #[cfg(feature = "recipe")]
 pub mod recipe;
 pub mod sessions;
+mod state;
 pub mod swd;
 
 /// The bytes a vector or queue has allocated, for a decoder's `heap_bytes`.

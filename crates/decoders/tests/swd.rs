@@ -1368,3 +1368,80 @@ fn with_orundetect_a_wait_or_fault_carries_a_data_phase() {
     assert_eq!(value(&ts[0], swd::DATA), undriven);
     assert_eq!(word(&ts[2], swd::DATA), Some(0xF000_0001));
 }
+
+/// SWD, ADIv5 and MEM-AP, each decoder swapped every `every`th turn for one restored from its
+/// state, in windows of `window` ticks; and the states each wrote.
+fn swapped(w: Wires, window: Tick, every: usize) -> (Host, [AnalysisId; 3], [Written; 3]) {
+    let written: [Written; 3] = Default::default();
+    let mut h = Host::default();
+    let s = h
+        .add(
+            name("swd"),
+            swd::definition(),
+            InputSpec::Wire {
+                source: Box::new(w),
+                local: None,
+            },
+            swapping(
+                swd::Swd::factory(window),
+                swd::Swd::restorer(window),
+                every,
+                &written[0],
+            ),
+            &[],
+            all(),
+        )
+        .unwrap();
+    let a = h
+        .add(
+            name("adi"),
+            adiv5::adi_definition(),
+            InputSpec::Upstream(s),
+            adiv5::Adi::factory(),
+            &[],
+            all(),
+        )
+        .unwrap();
+    let m = h
+        .add(
+            name("mem"),
+            adiv5::mem_definition(),
+            InputSpec::Upstream(a),
+            adiv5::Mem::factory(),
+            &[],
+            all(),
+        )
+        .unwrap();
+    (h, [s, a, m], written)
+}
+
+/// Windows of a few ticks put a turn's end inside every transfer, at every phase of it: the
+/// request, the turnaround, the acknowledge and the data.
+#[test]
+fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+    let (b, _) = bits(&session());
+    for (window, every) in [(3, 1), (7, 1), (50, 1), (50, 3), (1000, 1)] {
+        let want = decoded(wires(&b, P), window);
+        let (mut h, a, written) = swapped(wires(&b, P), window, every);
+        run(&mut h);
+        assert_eq!(
+            a.map(|x| h.store(x).counts),
+            want,
+            "windows of {window}, every {every}"
+        );
+        let n = written[0].lock().unwrap().len();
+        let transfers = of(&h, a[0], swd::TRANSFER).len();
+        if window < P {
+            assert!(n > 40 * transfers, "{n} states over {transfers} transfers");
+        }
+    }
+}
+
+#[test]
+fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
+    let (b, _) = bits(&session());
+    let (mut h, [s, ..], written) = swapped(wires(&b, P), 7, 1);
+    run(&mut h);
+    let written = written[0].lock().unwrap();
+    refuses_broken_states(&swd::Swd::restorer(7), h.settings(s), &written);
+}

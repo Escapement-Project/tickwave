@@ -584,3 +584,33 @@ fn the_probe_drives_oscan6_pad_elements_unless_the_setting_says_nobody() {
     assert_eq!(nobody.len(), probe.len());
     assert!(nobody.iter().all(|&d| d.is_none()), "{nobody:?}");
 }
+
+/// In every scan format, and with the TDO threshold, the burst gap and the PAD driver set.
+#[test]
+fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+    let ns = |t: u64| Time::ns(t);
+    let settings = [
+        vec![cjtag::assume_qualified(true)],
+        vec![
+            cjtag::assume_qualified(true),
+            cjtag::tdo_at_least(ns(60)),
+            cjtag::burst_gap(ns(500)),
+            cjtag::pad(true),
+        ],
+    ];
+    for (format, sredge) in [(9, true), (9, false), (10, true), (13, true), (14, true)] {
+        let g = session(format, sredge, 70);
+        let end = g.t + 200;
+        for set in &settings {
+            for (window, every) in [(11, 1), (90, 2)] {
+                let (want, a, _) = cjtag_stack(g.wires(end), window, set, None);
+                let (got, _, _) = cjtag_stack(g.wires(end), window, set, Some(every));
+                assert_eq!(
+                    a.map(|x| got.store(x).counts),
+                    a.map(|x| want.store(x).counts),
+                    "format {format}, SREDGE {sredge}, windows of {window}, {set:?}"
+                );
+            }
+        }
+    }
+}

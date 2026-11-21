@@ -2246,3 +2246,43 @@ fn the_scan_format_row_shows_a_jscan_format_stfmt_stores_and_ends_at_test_logic_
     assert_eq!(tms.len(), 7);
     assert!(formats[0].end.unwrap() <= tms[5].cell.start, "{formats:?}");
 }
+
+/// Windows of a few ticks end turns inside every escape, selection, command, Scan Packet and its
+/// elements, a TCKC high phase among its TMSC toggles, and a gap.
+#[test]
+fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+    let mid = 30_000;
+    let (gapped, _) = synth_with(&[(0, mid, mid + 400), (1, mid + 300, mid + 700)], 2);
+    let settings = [
+        vec![cjtag::assume_qualified(true)],
+        vec![cjtag::assume_qualified(false)],
+        vec![cjtag::assume_qualified(true), cjtag::start_up(true)],
+    ];
+    for w in [synth(), gapped] {
+        for set in &settings {
+            for (window, every) in [(13, 1), (100, 1), (100, 3), (1000, 1)] {
+                let (want, a, _) = cjtag_stack(w.clone(), window, set, None);
+                let (got, _, written) = cjtag_stack(w.clone(), window, set, Some(every));
+                let case = format!("windows of {window}, every {every}, {set:?}");
+                assert_eq!(
+                    a.map(|x| got.store(x).counts),
+                    a.map(|x| want.store(x).counts),
+                    "{case}"
+                );
+                assert!(
+                    written.iter().all(|w| !w.lock().unwrap().is_empty()),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
+    let (h, a, written) = cjtag_stack(synth(), 13, &[cjtag::assume_qualified(true)], Some(1));
+    let restorers = [Cjtag::restorer(13), jtag::Jtag::restorer(1 << 16)];
+    for ((r, &x), w) in restorers.iter().zip(&a).zip(&written) {
+        refuses_broken_states(r, h.settings(x), &w.lock().unwrap());
+    }
+}

@@ -32,12 +32,15 @@
 //! SELECT write the bank is not known, and a write at 0x4 then changes neither. The settings
 //! `turnaround` and `orundetect` give the state at the start.
 
+use crate::state;
 use escapement_tickwave_decode::{
     Cause, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldDecl, FieldId,
     FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure, Notation,
-    Observation, Observed, Out, Pause, PortDecl, Reason, Ref, Request, Role, Schema, SeqId,
-    Setting, SettingDecl, SettingId, Span, Status, Tick, Value, field, name, seq,
+    Observation, Observed, Out, Pause, PortDecl, Reason, Ref, Request, Restorer, Role, Schema,
+    SeqId, Setting, SettingDecl, SettingId, Span, StateError, Status, Tick, Value, field, name,
+    seq,
 };
+use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc};
 
 pub const SWCLK: u8 = 0;
@@ -264,6 +267,7 @@ pub fn turnaround(cycles: u8) -> (&'static str, Setting) {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("swd", 1, schema())
+            .with_versions(1, 1)
             .with_ports([
                 PortDecl::new("SWCLK").about("The clock. SWDIO is read at each of its rises."),
                 PortDecl::new("SWDIO")
@@ -1089,5 +1093,228 @@ impl Decoder for Swd {
             + crate::held::<Rise>(self.ring.capacity())
             + crate::held::<Tick>(self.changes.capacity())
             + crate::held::<Rise>(self.held.capacity())
+    }
+
+    fn write_state(&self, out: &mut Vec<u8>) -> bool {
+        self.state().is_some_and(|s| state::write(&s, out))
+    }
+}
+
+/// SWD's state as it writes it: the recogniser's held bits and the DP's link state, the
+/// tracker's retry chain, and the lines. The turnaround and ORUNDETECT the recogniser holds are
+/// the input's by now: a binding's settings only start them. Ticks in lists are differences, the
+/// first from `next`.
+#[derive(Serialize, Deserialize)]
+struct State {
+    turnaround: u8,
+    orundetect: bool,
+    bank: Option<u8>,
+    /// The held bits, one for each of the ring's last rises, which give their ticks and values.
+    held: Vec<HeldBit>,
+    recent: u128,
+    high: u8,
+    after: u32,
+    masks: [u64; 4],
+    last_wait: Option<(Id, u8)>,
+    clamped: u64,
+    ring: Vec<RingRise>,
+    changes: Vec<i64>,
+    next: Tick,
+    eof: Option<Tick>,
+    floor: Tick,
+    clock: Option<bool>,
+    data: Option<bool>,
+    data_before: Option<(Tick, Option<bool>)>,
+    gap: Option<Tick>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct HeldBit {
+    run: u8,
+    prior_run: u8,
+    masked: bool,
+}
+
+/// A rise, its tick from the one before it and its fall from its own tick.
+#[derive(Serialize, Deserialize)]
+struct RingRise {
+    at: i64,
+    level: bool,
+    fall: Option<i64>,
+}
+
+impl Swd {
+    /// Its state; None where the recogniser holds a transfer not yet taken, or holds bits the
+    /// ring doesn't, which a turn's end never leaves.
+    fn state(&self) -> Option<State> {
+        let r = &self.recogniser;
+        let tail = self.ring.len().checked_sub(r.bits.len())?;
+        let ring = self.ring.range(tail..);
+        if !r.out.is_empty()
+            || !(ring.zip(&r.bits)).all(|(x, b)| x.at == b.at && x.level == b.value)
+        {
+            return None;
+        }
+        let mut last = self.next;
+        let ring = (self.ring.iter())
+            .map(|x| {
+                let at = x.at.saturating_sub(last);
+                last = x.at;
+                RingRise {
+                    at,
+                    level: x.level,
+                    fall: x.fall.map(|f| f.saturating_sub(x.at)),
+                }
+            })
+            .collect();
+        Some(State {
+            turnaround: r.turnaround as u8,
+            orundetect: r.orundetect,
+            bank: r.bank,
+            held: (r.bits.iter())
+                .map(|b| HeldBit {
+                    run: b.run,
+                    prior_run: b.prior_run,
+                    masked: b.masked,
+                })
+                .collect(),
+            recent: r.recent,
+            high: r.high,
+            after: u32::try_from(r.after).ok()?,
+            masks: r.masks,
+            last_wait: self.track.last_wait,
+            clamped: self.track.clamped,
+            ring,
+            changes: state::deltas(self.next, self.changes.iter().copied()),
+            next: self.next,
+            eof: self.eof,
+            floor: self.floor,
+            clock: self.clock,
+            data: self.data,
+            data_before: self.data_before,
+            gap: self.gap,
+        })
+    }
+
+    /// SWD from its state's bytes, reading windows of `window` ticks.
+    fn restore(window: Tick, bytes: &[u8]) -> Result<Self, StateError> {
+        let s: State = state::read(bytes)?;
+        state::check(
+            (1..=4).contains(&s.turnaround),
+            "a turnaround outside 1 to 4",
+        )?;
+        state::check(s.ring.len() <= HELD + 64, "more rises than it holds")?;
+        state::check(
+            s.held.len() <= HELD.min(s.ring.len()),
+            "more held bits than it holds",
+        )?;
+        // Each counts on by one: a masked sequence seen, a start clamped.
+        state::counts(s.masks.into_iter().chain([s.clamped]))?;
+        let scalars = [s.next, s.floor].into_iter().chain(s.eof).chain(s.gap);
+        let before = s.data_before.map(|(t, _)| t);
+        let wait = s.last_wait.map(|(id, _)| state::id_ticks(&id));
+        state::ticks(scalars.chain(before).chain(wait))?;
+        let ats = state::undeltas(s.next, &s.ring.iter().map(|x| x.at).collect::<Vec<_>>())?;
+        let mut ring = VecDeque::with_capacity(s.ring.len());
+        for (x, &at) in s.ring.iter().zip(&ats) {
+            let fall = match x.fall {
+                Some(f) => Some(state::undeltas(at, &[f])?[0]),
+                None => None,
+            };
+            ring.push_back(Rise {
+                at,
+                level: x.level,
+                fall,
+            });
+        }
+        let tail = ring.len() - s.held.len();
+        let bits = (ring.range(tail..).zip(&s.held))
+            .map(|(x, h)| Bit {
+                at: x.at,
+                value: x.level,
+                run: h.run,
+                prior_run: h.prior_run,
+                masked: h.masked,
+            })
+            .collect();
+        let mut r = Recogniser::of(s.turnaround).orundetect(s.orundetect);
+        r.bank = s.bank;
+        r.bits = bits;
+        r.recent = s.recent;
+        r.high = s.high;
+        r.after = s.after as usize;
+        r.masks = s.masks;
+        let mut d = Self::with(None, window, r);
+        d.track.last_wait = s.last_wait;
+        d.track.clamped = s.clamped;
+        d.ring = ring;
+        d.changes = state::undeltas(s.next, &s.changes)?.into();
+        d.next = s.next;
+        d.eof = s.eof;
+        d.floor = s.floor;
+        d.clock = s.clock;
+        d.data = s.data;
+        d.data_before = s.data_before;
+        d.gap = s.gap;
+        Ok(d)
+    }
+
+    /// Makes runs of SWD from their state's bytes, in windows of `window` ticks. What the
+    /// binding sets, the turnaround and ORUNDETECT at the start, the state already holds.
+    pub fn restorer(window: Tick) -> Restorer {
+        Box::new(move |_, bytes| Ok(Box::new(Self::restore(window, bytes)?)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn idle(masks: [u64; 4], clamped: u64) -> State {
+        State {
+            turnaround: 1,
+            orundetect: false,
+            bank: None,
+            held: vec![],
+            recent: 0,
+            high: 0,
+            after: 0,
+            masks,
+            last_wait: None,
+            clamped,
+            ring: vec![],
+            changes: vec![],
+            next: 0,
+            eof: None,
+            floor: 0,
+            clock: None,
+            data: None,
+            data_before: None,
+            gap: None,
+        }
+    }
+
+    fn restored(s: &State) -> Result<Swd, StateError> {
+        let mut bytes = vec![];
+        assert!(state::write(s, &mut bytes));
+        Swd::restore(64, &bytes)
+    }
+
+    /// The masked sequences' counts and the clamped starts each count on by one: a state at their
+    /// bound restores, and one past it is refused.
+    #[test]
+    fn counts_that_count_on_are_held_to_their_bound() {
+        let bound = state::COUNT_BOUND;
+        restored(&idle([bound; 4], bound)).unwrap();
+        for (masks, clamped) in [
+            ([u64::MAX, 0, 0, 0], 0),
+            ([0, 0, 0, bound + 1], 0),
+            ([0; 4], u64::MAX),
+        ] {
+            let Err(e) = restored(&idle(masks, clamped)) else {
+                panic!("restored");
+            };
+            assert!(e.to_string().contains("a count past its bound"), "{e}");
+        }
     }
 }

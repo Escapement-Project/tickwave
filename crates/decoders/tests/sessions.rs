@@ -554,3 +554,103 @@ fn window_size_does_not_change_its_items() {
         assert_eq!(items(window), want, "window {window}");
     }
 }
+
+/// SWD and its sessions on `w` with `settings`, SWD reading windows of `window` ticks; each
+/// decoder swapped every `every`th turn for one restored from its state where `every` is given.
+fn swapped(
+    w: Wires,
+    settings: &[(&str, Setting)],
+    window: Tick,
+    every: Option<usize>,
+) -> (Host, [AnalysisId; 2], [Written; 2]) {
+    use escapement_tickwave_decode::{Factory, Restorer};
+    let written: [Written; 2] = Default::default();
+    let f = |k: usize, factory: Factory, restorer: Restorer| match every {
+        Some(n) => swapping(factory, restorer, n, &written[k]),
+        None => factory,
+    };
+    let mut h = Host::default();
+    let s = h
+        .add(
+            name("swd"),
+            swd::definition(),
+            InputSpec::Wire {
+                source: Box::new(w),
+                local: None,
+            },
+            f(0, swd::Swd::factory(window), swd::Swd::restorer(window)),
+            &[],
+            all(),
+        )
+        .unwrap();
+    let factory = sessions::Sessions::factory();
+    let a = h
+        .add(
+            name("sessions"),
+            sessions::definition(),
+            InputSpec::Upstream(s),
+            f(1, factory, sessions::Sessions::restorer()),
+            settings,
+            all(),
+        )
+        .unwrap();
+    h.run_until(|_| false).unwrap();
+    (h, [s, a], written)
+}
+
+/// Two sessions 30 µs apart, past `pause`, with reads, writes, WAITs and a FAULT at several
+/// clocks, and stretches.
+fn two_sessions() -> Wires {
+    let fault = |t: T| T { ack: 4, ..t };
+    let ts = [
+        (dp_read(0, 1), 10),
+        (ap_read(4, 2), 20),
+        (wait(dp_read(4, 0)), 10),
+        (dp_read(8, 3), 40),
+        (dp_write(8, 4), 10),
+        (ap_write(0, 5), 20),
+        (dp_read(0, 6), 10),
+        (fault(dp_write(4, 0)), 10),
+        (dp_read(0, 7), 10),
+        (ap_write(0, 8), 20),
+    ];
+    let stretch = |t: usize, k: usize| (t == 1 && k == 20 || t == 6 && k == 30).then_some(70);
+    let (w, _) = transfers(&ts, stretch, |t| (t == 6).then_some(30_000));
+    w
+}
+
+/// A pause between transfers that `two_sessions` passes once.
+fn pause() -> (&'static str, Setting) {
+    ("pause", ns(20_000))
+}
+
+/// Windows of a few ticks end turns inside every transfer, its parts and errors, and a
+/// session's groups and stretches.
+#[test]
+fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+    let w = two_sessions();
+    for settings in [vec![pause()], vec![pause(), ("stretch", ns(2))]] {
+        for (window, every) in [(3, 1), (40, 1), (40, 5), (1 << 20, 1)] {
+            let (want, a, _) = swapped(w.clone(), &settings, window, None);
+            let (got, _, written) = swapped(w.clone(), &settings, window, Some(every));
+            let case = format!("windows of {window}, every {every}, {settings:?}");
+            assert_eq!(
+                a.map(|x| got.store(x).counts),
+                a.map(|x| want.store(x).counts),
+                "{case}"
+            );
+            assert!(of(&want, a[1], sessions::SESSION).len() >= 2, "{case}");
+            assert!(
+                written.iter().all(|w| !w.lock().unwrap().is_empty()),
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
+    let (h, [_, a], written) = swapped(two_sessions(), &[pause()], 40, Some(1));
+    let written = written[1].lock().unwrap();
+    refuses_broken_states(&sessions::Sessions::restorer(), h.settings(a), &written);
+}

@@ -21,18 +21,26 @@ const PRESETS: [(&str, &str); 3] = [
 pub fn registry() -> Registry {
     Registry {
         decoders: vec![
-            Entry::new(swd::definition(), "SWD", swd::Swd::factory),
-            Entry::new(jtag::definition(), "JTAG", jtag::Jtag::factory),
-            Entry::new(cjtag::definition(), "cJTAG", cjtag::Cjtag::factory),
+            Entry::new(swd::definition(), "SWD", swd::Swd::factory)
+                .with_restorer(swd::Swd::restorer),
+            Entry::new(jtag::definition(), "JTAG", jtag::Jtag::factory)
+                .with_restorer(jtag::Jtag::restorer),
+            Entry::new(cjtag::definition(), "cJTAG", cjtag::Cjtag::factory)
+                .with_restorer(cjtag::Cjtag::restorer),
             Entry::new(jtagdp::definition(), "JTAG-DP", |_| {
                 jtagdp::JtagDp::factory()
-            }),
-            Entry::new(adiv5::adi_definition(), "ADIv5", |_| adiv5::Adi::factory()),
-            Entry::new(adiv5::mem_definition(), "MEM-AP", |_| adiv5::Mem::factory()),
+            })
+            .with_restorer(|_| jtagdp::JtagDp::restorer()),
+            Entry::new(adiv5::adi_definition(), "ADIv5", |_| adiv5::Adi::factory())
+                .with_restorer(|_| adiv5::Adi::restorer()),
+            Entry::new(adiv5::mem_definition(), "MEM-AP", |_| adiv5::Mem::factory())
+                .with_restorer(|_| adiv5::Mem::restorer()),
             Entry::new(sessions::definition(), "SWD sessions", |_| {
                 sessions::Sessions::factory()
-            }),
-            Entry::new(clock::definition(), "Clock", clock::Clock::factory),
+            })
+            .with_restorer(|_| sessions::Sessions::restorer()),
+            Entry::new(clock::definition(), "Clock", clock::Clock::factory)
+                .with_restorer(clock::Clock::restorer),
         ],
         presets: (PRESETS.iter())
             .map(|&(name, text)| Preset {

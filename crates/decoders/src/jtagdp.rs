@@ -13,11 +13,11 @@
 //! which ADIv5 reads with its `reads` setting at "own". An ABORT scan is a DP write to ABORT, and
 //! a 32-bit DR scan under IDCODE an `idcode` item.
 
-use crate::{jtag, swd};
+use crate::{jtag, state, swd};
 use escapement_tickwave_decode::{
     Cause, Completed, Decoder, Definition, Delivery, Exchange, Factory, FieldId, FieldType, Id,
-    KindDecl, KindId, Label, Mode, Out, Pause, Reason, Schema, SettingDecl, SettingId, Span,
-    Status, Tick, UpstreamDecl, Value, field,
+    KindDecl, KindId, Label, Mode, Out, Pause, Reason, Restorer, Schema, SettingDecl, SettingId,
+    Span, Status, Tick, UpstreamDecl, Value, field,
 };
 use std::sync::Arc;
 
@@ -69,6 +69,7 @@ pub fn schema() -> Schema {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("jtag-dp", 1, schema())
+            .with_versions(1, 1)
             .with_inputs([UpstreamDecl::new("scans", Mode::Completed)
                 .from(["jtag"])
                 .with_kinds(["instruction", "data"])
@@ -122,6 +123,18 @@ impl JtagDp {
 
     pub fn factory() -> Factory {
         Box::new(|b, _| Box::new(Self::new(b.int(TAP).unwrap_or(0) as u64)))
+    }
+
+    /// Makes runs of JTAG-DP from their state's bytes, on the TAP the binding names.
+    pub fn restorer() -> Restorer {
+        Box::new(|b, bytes| {
+            let s: State = state::read(bytes)?;
+            let pending = s.pending.map(|(id, t)| [state::id_ticks(&id), t]);
+            state::ticks(pending.into_iter().flatten().chain(s.up))?;
+            let mut d = Self::new(b.int(TAP).unwrap_or(0) as u64);
+            (d.ir, d.pending, d.up) = (s.ir, s.pending, s.up);
+            Ok(Box::new(d))
+        })
     }
 
     fn part(&mut self, item: &Completed, out: &mut Out) {
@@ -254,6 +267,24 @@ impl Decoder for JtagDp {
     fn save(&self) -> Option<Box<dyn Decoder>> {
         Some(Box::new(self.clone()))
     }
+
+    fn write_state(&self, out: &mut Vec<u8>) -> bool {
+        let s = State {
+            ir: self.ir,
+            pending: self.pending,
+            up: self.up,
+        };
+        state::write(&s, out)
+    }
+}
+
+/// JTAG-DP's state as it writes it: the DP's instruction, the read waiting for its result, and the
+/// upstream frontier. Its TAP is the binding's.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct State {
+    ir: Option<u8>,
+    pending: Option<(Id, Tick)>,
+    up: Option<Tick>,
 }
 
 #[cfg(test)]

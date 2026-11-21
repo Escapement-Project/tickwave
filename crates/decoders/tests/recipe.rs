@@ -263,3 +263,29 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         assert!(h.store(a).counts.closes > 0, "{}", reg.presets[preset].name);
     }
 }
+
+/// Each reference decoder writes its state, so the registry holds what makes one from it, and
+/// marks as summary kinds the sessions' and the clock's own: each session, each SWD group and each
+/// clock example.
+#[test]
+fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds() {
+    let r = registry();
+    let mut summaries = vec![];
+    for e in &r.decoders {
+        let d = &e.definition;
+        assert_eq!((d.output, d.state), (1, 1), "{}", d.name);
+        assert!(e.restorer(64).is_some(), "{} has no restorer", d.name);
+        for k in d.schema.kinds.iter().filter(|k| k.summary) {
+            summaries.push(format!("{}/{}", d.name, k.name));
+        }
+    }
+    assert_eq!(
+        summaries,
+        [
+            "swd-sessions/session",
+            "swd-sessions/group",
+            "clock/session",
+            "clock/clock"
+        ]
+    );
+}

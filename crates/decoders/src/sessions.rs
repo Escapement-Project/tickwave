@@ -14,14 +14,15 @@
 //! among the session's of its kind. A label gives a group's or a session's count once the group or
 //! session has closed.
 
-use crate::swd;
+use crate::{state, swd};
 use escapement_tickwave_decode::{
     Cause, Decoder, Definition, Delivery, Exchange, Factory, Field, FieldId, FieldType, Id, Item,
     KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure, Mode, Notation, Observation, Op,
-    Out, Pause, Ref, Schema, SettingDecl, SettingId, Status, Tick, TickLength, Time, UpstreamDecl,
-    Value, field, name,
+    Out, Pause, Ref, Restorer, Schema, SettingDecl, SettingId, StateError, Status, Tick,
+    TickLength, Time, UpstreamDecl, Value, field, name,
 };
 use foldhash::HashMap;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -128,6 +129,7 @@ pub fn schema() -> Schema {
     };
     Schema::new(vec![
         KindDecl::new("session")
+            .as_summary()
             .with_fields(vec![
                 grouped("transfers"),
                 text("acks", TEXT_MAX),
@@ -152,6 +154,7 @@ pub fn schema() -> Schema {
             ]),
         // A session's groups run side by side.
         KindDecl::new("group")
+            .as_summary()
             .with_row(1)
             .with_lanes(3)
             .with_parents(["session"])
@@ -237,6 +240,7 @@ pub fn schema() -> Schema {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("swd-sessions", 1, schema())
+            .with_versions(1, 1)
             .with_inputs([UpstreamDecl::new("transfers", Mode::Pieces)
                 .from(["swd"])
                 .with_kinds(["transfer", "wait", "fault", "no-ack", "bad-ack", "parity"])
@@ -254,7 +258,7 @@ pub fn definition() -> Arc<Definition> {
 }
 
 /// An SWD item being read: what its label and its clocks need.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Reading {
     parent: Option<Id>,
     start: Tick,
@@ -266,7 +270,7 @@ struct Reading {
     errors: Vec<(KindId, Id, Tick, Tick, Vec<Field>)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Group {
     id: Id,
     /// 0 for reads, 1 for writes.
@@ -676,5 +680,232 @@ impl Decoder for Sessions {
                 + errors.sum::<usize>()
         });
         s + self.reading.len() * std::mem::size_of::<(Id, Reading)>() + reading.sum::<usize>()
+    }
+
+    fn write_state(&self, out: &mut Vec<u8>) -> bool {
+        let mut reading: Vec<(Id, Reading)> = (self.reading.iter())
+            .map(|(k, v)| (*k, v.clone()))
+            .collect();
+        reading.sort_unstable_by_key(|(k, _)| *k);
+        let session = self.session.as_ref().map(|s| {
+            let mut groups: Vec<((u16, Tick), Group)> =
+                (s.groups.iter()).map(|(k, v)| (*k, v.clone())).collect();
+            groups.sort_unstable_by_key(|(k, _)| *k);
+            SessionState {
+                id: s.id,
+                end: s.end,
+                transfers: s.transfers,
+                acks: s.acks,
+                errors: s.errors,
+                request: s.request.clone(),
+                read: s.read.clone(),
+                write: s.write.clone(),
+                groups,
+            }
+        });
+        let s = State {
+            reading,
+            session,
+            up: self.up,
+        };
+        state::write(&s, out)
+    }
+}
+
+/// The most SWD items sessions reads at once: a transfer and its parts and errors.
+const READING_AT_MOST: usize = 64;
+/// The most bits of one of a transfer's phases it holds.
+const PHASE_AT_MOST: usize = 64;
+
+/// SWD sessions' state as it writes it, its maps in key order. Its settings, the pause and the
+/// stretch, and the recording's tick are the binding's.
+#[derive(Serialize, Deserialize)]
+struct State {
+    reading: Vec<(Id, Reading)>,
+    session: Option<SessionState>,
+    up: Option<Tick>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SessionState {
+    id: Id,
+    end: Tick,
+    transfers: u64,
+    acks: [u64; 5],
+    errors: [u64; 5],
+    request: BTreeMap<Tick, u64>,
+    read: BTreeMap<Tick, u64>,
+    write: BTreeMap<Tick, u64>,
+    groups: Vec<((u16, Tick), Group)>,
+}
+
+impl Sessions {
+    /// Makes runs of SWD sessions from their state's bytes, with the settings as bound.
+    pub fn restorer() -> Restorer {
+        Box::new(move |b, bytes| {
+            let s: State = state::read(bytes)?;
+            let mut d = Self::check(s)?;
+            d.pause = b.time(PAUSE).unwrap_or(0);
+            d.stretch = b.time(STRETCH_BY).unwrap_or(0).max(1);
+            d.tick = b.tick();
+            Ok(Box::new(d) as Box<dyn Decoder>)
+        })
+    }
+
+    /// A run holding state `s`, its bounds held; settings at their defaults.
+    fn check(s: State) -> Result<Self, StateError> {
+        state::check(
+            s.reading.len() <= READING_AT_MOST,
+            "more items than it reads at once",
+        )?;
+        state::check(
+            s.reading.windows(2).all(|w| w[0].0 < w[1].0),
+            "items out of order",
+        )?;
+        let mut ticks: Vec<Tick> = s.up.into_iter().collect();
+        for (id, r) in &s.reading {
+            state::check(
+                r.request.len() <= PHASE_AT_MOST
+                    && r.data.len() <= PHASE_AT_MOST
+                    && r.fields.len() <= escapement_tickwave_decode::MAX_FIELDS
+                    && r.errors.len() <= READING_AT_MOST,
+                "an item past what it holds",
+            )?;
+            ticks.extend([id.anchor, r.start]);
+            ticks.extend(r.parent.map(|p| p.anchor).into_iter().chain(r.parity));
+            ticks.extend(r.request.iter().chain(&r.data).copied());
+            let fields = r.fields.iter().chain(r.errors.iter().flat_map(|e| &e.4));
+            for f in fields {
+                state::value(&f.value)?;
+                ticks.extend(state::field_ticks(f));
+            }
+            for (_, id, start, end, _) in &r.errors {
+                ticks.extend([id.anchor, *start, *end]);
+            }
+        }
+        let session = match s.session {
+            Some(x) => {
+                state::check(
+                    x.groups.len() <= GROUPS_AT_MOST,
+                    "more groups than it holds",
+                )?;
+                state::check(
+                    x.groups.windows(2).all(|w| w[0].0 < w[1].0),
+                    "groups out of order",
+                )?;
+                let spans = [&x.request, &x.read, &x.write];
+                state::check(
+                    spans.iter().all(|m| m.len() <= SPANS_AT_MOST),
+                    "more lengths than it counts",
+                )?;
+                // The median of each sums its counts.
+                for m in spans {
+                    state::total(m.values().copied())?;
+                }
+                ticks.extend([x.id.anchor, x.end]);
+                ticks.extend(spans.iter().flat_map(|m| m.keys().copied()));
+                for ((kind, typical), g) in &x.groups {
+                    // A group's kind names it at its close, as itself or, for a group of one, 2
+                    // past itself.
+                    state::check(
+                        g.kind <= 1 && g.kind == *kind,
+                        "a group's kind is neither a read's nor a write's, or not its key's",
+                    )?;
+                    ticks.extend([*typical, g.id.anchor, g.end]);
+                }
+                let groups = x.groups.iter().flat_map(|(_, g)| [g.count, g.stretched]);
+                let lengths = spans.iter().flat_map(|m| m.values().copied());
+                let all = [x.transfers].into_iter().chain(x.acks).chain(x.errors);
+                state::counts(all.chain(groups).chain(lengths))?;
+                Some(Session {
+                    id: x.id,
+                    end: x.end,
+                    transfers: x.transfers,
+                    acks: x.acks,
+                    errors: x.errors,
+                    request: x.request,
+                    read: x.read,
+                    write: x.write,
+                    groups: x.groups.into_iter().collect(),
+                })
+            }
+            None => None,
+        };
+        state::ticks(ticks)?;
+        Ok(Self {
+            pause: 0,
+            stretch: 1,
+            tick: None,
+            swd: Arc::new(swd::schema()),
+            reading: s.reading.into_iter().collect(),
+            session,
+            up: s.up,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A session with one group of one transfer, of `kind` under the key's `key`, and the
+    /// request lengths `request` counts.
+    fn one_group(key: u16, kind: u16, request: &[(Tick, u64)]) -> State {
+        let id = Id::new(SESSION, 0);
+        let group = Group {
+            id: Id::new(GROUP, 0),
+            kind,
+            count: 1,
+            stretched: 0,
+            end: 100,
+        };
+        State {
+            reading: vec![],
+            session: Some(SessionState {
+                id,
+                end: 100,
+                transfers: 1,
+                acks: [1, 0, 0, 0, 0],
+                errors: [0; 5],
+                request: request.iter().copied().collect(),
+                read: BTreeMap::new(),
+                write: BTreeMap::new(),
+                groups: vec![((key, 10), group)],
+            }),
+            up: None,
+        }
+    }
+
+    fn restored(s: &State) -> Result<Sessions, StateError> {
+        let mut bytes = vec![];
+        assert!(state::write(s, &mut bytes));
+        Sessions::check(state::read(&bytes)?)
+    }
+
+    fn refused(s: &State, why: &str) {
+        match restored(s) {
+            Ok(_) => panic!("restored: {why}"),
+            Err(e) => assert!(e.to_string().contains(why), "{e}, not {why}"),
+        }
+    }
+
+    /// A group's kind takes 2 more at its close where it holds one transfer, and a session's
+    /// clocks add up a map's counts: a state past either is refused, and one just within closes.
+    #[test]
+    fn a_groups_kind_and_a_maps_counts_are_held_to_what_the_close_takes() {
+        let bound = state::COUNT_BOUND;
+        for ok in [
+            one_group(0, 0, &[(70, 1)]),
+            one_group(1, 1, &[(70, bound)]),
+            one_group(0, 0, &[(70, bound / 2), (71, bound / 2)]),
+        ] {
+            let mut d = restored(&ok).unwrap();
+            d.close(Status::Complete, &mut Out::default());
+        }
+        let kind = "a group's kind is neither a read's nor a write's";
+        refused(&one_group(u16::MAX, u16::MAX, &[]), kind);
+        refused(&one_group(2, 2, &[]), kind);
+        refused(&one_group(0, 1, &[]), kind);
+        refused(&one_group(0, 0, &[(70, bound), (71, 1)]), "together");
     }
 }
