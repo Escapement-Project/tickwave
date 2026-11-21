@@ -87,7 +87,8 @@ A decoder may be loaded at run time, so the host treats every decoder as untrust
 reader treats a file. Every rule a decoder can break comes back as a refusal, never a panic.
 
 When an analysis is added, the host checks its definition: the schema's names and bounds, its inputs
-and settings, and the contract version it targets. Each turn, it checks every operation:
+and settings, each kind's measure, and the contract version it targets. A binding to the wire that
+leaves a measured port without a channel is refused. Each turn, it checks every operation:
 
 - each field, sequence and link is one the schema declares, and each value fits its type;
 - an item opens once, before anything touches it; each field is set once, a sequence's elements come
@@ -115,6 +116,20 @@ A decoder says what it cannot know. A field whose value depends on input the dec
 unknown, with a reason from the schema, such as SELECT not having been written yet. An item cut
 short closes incomplete, with a cause, such as a gap in the recording.
 
+## Measures
+
+A kind may declare a measure on one of its definition's wire ports: the rate or the period of the
+clock there, or the time from the first edge to the last. The decoder computes no figure. Whatever
+reads the recording takes the measure over each item's span, on the channel bound to that port, as
+an inset takes an annotation's `measure` (ANNOTATIONS.md, "Measures"). The same fences leave out a
+stretched period, and the figure keeps to the digits the recording supports. So an item and an
+annotation over the same span read the same figure.
+
+An analysis stacked on another's output reads no wire, so its items take no measure.
+
+Measures are part of version 1.1 of the contract. A decoder that declares one targets 1.1, and a
+host of 1.0 refuses it when it is added.
+
 ## Stacking
 
 A stacked analysis declares which definitions it accepts as its upstream, which of their kinds it
@@ -134,7 +149,8 @@ it receives again, so a gap shows on every track of the chain.
 A store holds the items still open, and whole items only where they meet a span a view asked to
 keep. So the forward pass over a long recording holds a few items at any moment, however many it
 decodes. A store can also tally each item as it closes, so a view zoomed out can count items without
-keeping them.
+keeping them. Or it can hand each item over whole as it closes, so a program reads every item of a
+long recording without the store keeping any.
 
 A store logs which items each change touched. A view that keeps its own reading of a store, such as
 the side panel's list, takes in only what changed.
@@ -186,6 +202,33 @@ Zoomed in, the decode derives the window on screen and a width either side, and 
 side panel read the window chain's items. The UI locks the host briefly each frame, waiting at most
 for the decoder step under way.
 
+## From the command line
+
+`tickwave decode REC --recipe FILE` runs a recipe's analyses over a recording, from its start, and
+counts the items of each kind. `--kinds` names the kinds to count, each as `<kind>` or
+`<analysis>/<kind>`, and only the analyses they need run. `--from` and `--to` keep the items that
+meet that span of the recording's axis, and the pass stops once every item that starts before
+`--to` has closed. Its stores keep no items: each is handed over as it closes, so a pass over a long
+recording holds little.
+
+With `--json` it writes one JSON object a line for each item, in the order the items close:
+
+| Key | What |
+| --- | --- |
+| `citation` | `<analysis>/<kind>/<anchor>`, with `.<discriminator>` where there is one, as a citation names the item |
+| `analysis`, `kind` | the analysis's id in the recipe, and the kind's name |
+| `start`, `end` | the item's span, in the recording's axis ticks |
+| `incomplete` | why it closed incomplete, the schema's cause; null when it closed complete |
+| `parent` | its parent's citation, or null |
+| `label` | what a view heads it with: the first of its kind's labels, in the order the schema lists them (fullest first), that names only fields the item holds and knows and is not empty; else the kind's name |
+| `fields` | each field it holds, by name: `value` as a label writes it (a bool as itself, null for a part with no value or one not known), `unknown` and `needs` for one not known, `start` and `end` for a spanned one |
+| `links` | each link, its `role` and the citation it points `to` |
+| `paint` | each spanned field a role drives, as `role`, `start` and `end` |
+| `measure` | its kind's measure, or null: the `channel` it reads, `what` (rate, period or duration), the `value` and `note` an inset shows, and `text`, the inset's line, empty where the span says nothing. A value's number and unit are joined by a no-break space, as the inset sets them |
+
+The anchor in a citation is on the analysis's timeline, its source's ticks moved by the channel's
+offset. That is the axis tick where the recording has one source starting at the axis's tick 0.
+
 ## Writing a decoder
 
 A decoder implements `Decoder` and comes with a `Definition` and a factory that makes it from the
@@ -197,6 +240,7 @@ is the shortest. A decoder should:
   for input again;
 - keep its start frontier moving, so the items before it settle and views can draw them as final;
 - say what it cannot know, with the schema's reasons, rather than guess;
+- declare a measure on a kind whose figure a reader wants, rather than compute it;
 - give the same items whatever size its windows are, which the reference decoders' tests check;
 - copy its state for checkpoints (`save`), and say about how many bytes it holds (`heap_bytes`), so
   the host can seek without replaying from the start.

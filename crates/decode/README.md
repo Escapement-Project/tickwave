@@ -13,6 +13,10 @@ recording's channels, or the output of another analysis it stacks on. It declare
 each with a default. And it holds the `Schema` of what the decoder emits: kinds of item, their
 fields, sequences, links and labels, and the rows and lanes a track draws them in. A port, a
 setting and an input may each carry a sentence saying what it is, for a form that binds the decoder.
+A kind may declare a measure: a rate, a period or a duration on one of the wire ports. The decoder
+computes no figure; whatever reads the recording takes it over each item's span, as an inset takes
+an annotation's. `Schema::heading` gives the label a view heads an item with, and
+`Schema::value_text` a field's value as a label writes it.
 
 The `Decoder` a definition's factory makes runs a turn at a time. A turn takes the input that is
 ready and emits operations: it opens items, gives them fields and sequences, links them to other
@@ -32,11 +36,13 @@ gives a decoder a bounded span of input however wide a window it asks for.
 
 The forward pass runs each analysis from the start of the recording. A view sets what each
 analysis keeps: whole items only where they meet a span it asked for, or none, with each item
-tallied as it closes so a zoomed-out view can count without keeping. As the pass goes, the host
-keeps checkpoints within a byte budget. `derive` decodes a window again from the nearest
-checkpoint before it, in a window chain of its own beside the forward pass, and stops once
-nothing more will start in the window. A window the pass has not reached yet is decoded from its
-own start, and its items are provisional: they say what they cannot know without what came before.
+tallied as it closes so a zoomed-out view can count without keeping. `hand_over` has the pass hand
+each item over whole as it closes, for a program that reads every item without the store keeping
+any. As the pass goes, the host keeps checkpoints within a byte budget. `derive` decodes a window
+again from the nearest checkpoint before it, in a window chain of its own beside the forward
+pass, and stops once nothing more will start in the window. A window the pass has not reached yet
+is decoded from its own start, and its items are provisional: they say what they cannot know
+without what came before.
 
 `rebind` changes an analysis's settings and decodes its chain again from the start: the wire
 analysis under it and everything stacked on that.
@@ -48,7 +54,8 @@ analysis under it and everything stacked on that.
   a decoder share what either decoded.
 - `live` (default): wire input from a recording a writer in the same process is still writing.
 - `recipe`: the analyses to run over a recording, as a recipe's `[[decode]]` tables name them,
-  bound through a `Registry` of decoders the host application passes.
+  bound through a `Registry` of decoders the host application passes; and `recipe::reading`, a
+  kind's measure taken over an item's span on the channel its port is bound to.
 
 With no default features, the crate is the contract and the host alone, and builds for wasm32.
 
@@ -83,6 +90,7 @@ out takes its default.
 The contract is versioned on its own, apart from how the host schedules, stores and keeps
 checkpoints. `CONTRACT` is the version this host runs. A host whose contract is `M.h` runs a
 decoder that targets `M.m` for any `m` up to `h`, since a minor version only adds. A host refuses
-a decoder that targets any other when the decoder is added, never mid-run. A decoder's own major
-version is its output schema's: its kinds and fields keep their meaning within it. A recipe names
-the major version it binds.
+a decoder that targets any other when the decoder is added, never mid-run. Version 1.1 adds
+measures on kinds; a decoder that declares one targets 1.1. A decoder's own major version is its
+output schema's: its kinds and fields keep their meaning within it. A recipe names the major
+version it binds.

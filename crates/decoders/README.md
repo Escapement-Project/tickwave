@@ -16,6 +16,11 @@ So the stacks are SWD, ADIv5 and MEM-AP; JTAG, JTAG-DP, ADIv5 and MEM-AP; and cJ
 stack on its JTAG. Each module's doc says what its decoder follows and what it leaves unknown,
 with the reason.
 
+## Measures
+
+SWD's transfer declares a rate on SWCLK: whatever reads the recording takes the clock's rate over
+each transfer, as an inset reads an annotation's `measure`.
+
 ## Settings
 
 Each setting gives what a decoder can't learn from a recording that starts partway through a

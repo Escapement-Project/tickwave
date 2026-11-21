@@ -272,6 +272,51 @@ tickwave bundle identify-swd.tickwave identify-swd.annotations.toml -o identify-
 
 This writes a copy of the recording with the sidecar's files inside, so one file carries both. It checks the sidecar first. The copy's content id is the recording's: a bundle holds the same capture. A view of a bundled recording shows its annotations when the page names no sidecar.
 
+## Decoding a recording
+
+A recipe names the protocol decoders to run over a recording: a TOML file of `[[decode]]` tables, each naming a decoder, its version and what it reads. SWD reads two channels, and ADIv5 reads what SWD decodes:
+
+```toml
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+```
+
+```sh
+tickwave decode identify-swd.tickwave --recipe swd.toml
+```
+
+```text
+swd/transfer: 175
+adi/context: 0
+adi/dp-read: 28
+adi/dp-write: 12
+adi/ap-write: 20
+adi/ap-read: 84
+```
+
+`decode` runs the decoders from the recording's start and counts the items of each kind. `--kinds` counts only the kinds it names, each as `dp-read` or `adi/dp-read`, and runs only the decoders they need. `--from` and `--to` keep the items that meet that stretch of the recording, in ticks or as times with a unit, and stop the decoders once every item that starts before `--to` has closed.
+
+`--json` writes each item as a line of JSON instead, in the order the items close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives each of its parts, and the measure its kind takes:
+
+```sh
+tickwave decode identify-swd.tickwave --recipe swd.toml --kinds dp-read --json --from 377.5ms --to 377.6ms
+```
+
+```text
+{"citation":"adi/dp-read/377536228","analysis":"adi","kind":"dp-read","start":377535728,"end":377581731,"incomplete":null,"parent":null,"label":"DP read CTRL/STAT 0x00000040","fields":{"reg":{"value":"CTRL/STAT"},"value":{"value":"0x00000040","start":377547729,"end":377579731}},"links":[{"role":"transfer","to":"swd/transfer/377536228"},{"role":"context","to":"adi/dp-write/377384480"}],"paint":[],"measure":null}
+```
+
+A measure reads as an inset's does: an SWD transfer's `measure` holds `"text":"SWCLK 999.93 kHz mean of 45 periods"`, the figure's number and unit joined by a no-break space.
+
 ## Repairing a recording
 
 A recorder writes a recording as it captures, and the file ends with an index of what it holds. A crash, a power cut or a full disk can stop the file before its index, and a viewer then can't open it. `tickwave repair` finishes such a file:

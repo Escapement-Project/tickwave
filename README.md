@@ -16,7 +16,7 @@ computer.
 | --- | --- |
 | `crates/format` | the `.tickwave` recording format: encoding, decoding, the block index, and the sidecar annotations' resolver |
 | `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files and VCD, and the conversion the CLI and the browser share |
-| `crates/cli` | `tickwave`, the command-line converter: convert, describe, verify, check and bundle |
+| `crates/cli` | `tickwave`, the command-line converter: convert, describe, verify, check, bundle and decode |
 | `crates/wasm` | the same decoder compiled to WASM, for the browser |
 | `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
 | `crates/decode-wasm` | the protocol decoders and their host compiled to WASM, for the browser; for now one call that runs a recipe's whole pass, to measure their size and speed there |
