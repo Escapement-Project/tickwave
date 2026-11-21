@@ -7,11 +7,13 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-escapement-tickwave-decode = { version = "0.1.2", path = "../decode" }
+# The contract alone: a decoder reads no recording itself.
+escapement-tickwave-decode = { version = "0.1.2", path = "../decode", default-features = false }
 foldhash = "0.2.0"
 thiserror = "2.0.21"
 
 [dev-dependencies]
+escapement-tickwave-decode = { version = "0.1.2", path = "../decode" }
 escapement-tickwave-format = { version = "0.1.2", path = "../format" }
 escapement-tickwave-view = { version = "0.1.2", path = "../view" }
 fastrand = "2.5.0"

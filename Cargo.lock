@@ -1469,6 +1469,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "escapement-tickwave-decode-wasm"
+version = "0.1.2"
+dependencies = [
+ "escapement-tickwave-decode",
+ "escapement-tickwave-decoders",
+ "escapement-tickwave-view",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "escapement-tickwave-decoders"
 version = "0.1.2"
 dependencies = [

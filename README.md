@@ -19,6 +19,7 @@ computer.
 | `crates/cli` | `tickwave`, the command-line converter: convert, describe, verify, check and bundle |
 | `crates/wasm` | the same decoder compiled to WASM, for the browser |
 | `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
+| `crates/decode-wasm` | the protocol decoders and their host compiled to WASM, for the browser; for now one call that runs a recipe's whole pass, to measure their size and speed there |
 | `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, and the web's readouts, times, value scale, time axis and point probes |
 | `crates/egui` | the native renderer: a recording drawn with egui through `crates/view`, as a graph of a trace and digital lanes with a strip of the whole recording under it, for verge's desktop app; with its `decode` feature, protocol decoders' items as tracks under the graph, and a side panel for the one selected |
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
@@ -90,11 +91,12 @@ cargo run --release -p escapement-tickwave-egui --features decode --example demo
 cargo run --release -p escapement-tickwave-egui --features decode --example demo -- --live 100000
 ```
 
-The browser's decoder and converter also need `wasm-bindgen` and `wasm-opt`:
+The browser's decoder, converter and protocol decoders also need `wasm-bindgen` and `wasm-opt`:
 
 ```sh
 crates/wasm/build.sh                      # the decoder, into crates/wasm/pkg
 crates/convert-wasm/build.sh              # the converter, into crates/convert-wasm/pkg
+crates/decode-wasm/build.sh               # the protocol decoders, into crates/decode-wasm/pkg
 ```
 
 Then the web build and its tests, from `web/`:
