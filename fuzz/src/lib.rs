@@ -36,6 +36,7 @@
 //! annotation part's 4 MiB, a bundle's 64 MiB.
 
 pub mod host;
+pub mod restore;
 pub mod wires;
 
 use std::collections::HashMap;

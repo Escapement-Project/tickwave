@@ -4,11 +4,12 @@
 
 use arbitrary::Arbitrary;
 use escapement_tickwave_decode::{
-    AnalysisId, Host, InputSpec, Observed, Setting, Source, SourceError, Span, Tick, TickLength,
-    Time, Window, name,
+    AnalysisId, Decoder, Exchange, Factory, Host, InputSpec, Observed, Pause, Restorer, Setting,
+    Source, SourceError, Span, Tick, TickLength, Time, Window, name,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 
 /// One line: its level from tick 0, the steps between its edges, and its gaps, each an offset
 /// from the last gap's end and a length.
@@ -219,18 +220,108 @@ fn wires(c: &Case, ports: usize, without: Option<u8>) -> (Box<Wires>, Tick, Opti
     (Box::new(w), window, c.local.map(Tick::from))
 }
 
-/// Runs the host to the end, which must finish what it read without refusing a batch.
-fn run(mut h: Host, root: AnalysisId) {
-    if let Err(why) = h.run_until(|_| false) {
-        panic!("refused: {why:?}");
-    }
-    assert!(
-        h.finished(root).is_some(),
-        "the wire analysis did not finish"
-    );
+/// How a stack's decoders are made: from the start; one of them from a state's bytes, for the
+/// restore target; or each writing its state at every turn, to give that target seeds.
+pub enum Mode {
+    Plain,
+    /// Analysis `which`, counted in the order its stack adds them, made from `state` where those
+    /// bytes restore. `made` says whether they did, and the decoder then writes its state at each
+    /// turn too.
+    Restore {
+        which: usize,
+        state: Arc<Vec<u8>>,
+        made: Arc<AtomicBool>,
+    },
+    /// Every analysis's states, as it wrote them at each turn, with its place in the stack.
+    Capture(Arc<Mutex<Vec<(usize, Vec<u8>)>>>),
 }
 
+/// A restored decoder, writing its state before each turn: a state that restores may still be
+/// one no decoder wrote.
+struct Writing(Box<dyn Decoder>);
+
+impl Decoder for Writing {
+    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
+        self.0.write_state(&mut vec![]);
+        self.0.turn(ex)
+    }
+}
+
+/// A decoder whose states go to `into` as it writes them, before each turn.
+struct Capturing {
+    inner: Box<dyn Decoder>,
+    k: usize,
+    into: Arc<Mutex<Vec<(usize, Vec<u8>)>>>,
+}
+
+impl Decoder for Capturing {
+    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
+        let mut bytes = vec![];
+        if self.inner.write_state(&mut bytes) {
+            self.into.lock().unwrap().push((self.k, bytes));
+        }
+        self.inner.turn(ex)
+    }
+}
+
+/// Analysis `k`'s factory under `mode`.
+fn pick(k: usize, mode: &Mode, factory: Factory, restorer: Restorer) -> Factory {
+    match mode {
+        Mode::Plain => factory,
+        Mode::Restore { which, state, made } if *which == k => {
+            let (state, made) = (state.clone(), made.clone());
+            Box::new(move |b, local| match restorer(b, &state) {
+                Ok(d) => {
+                    made.store(true, Relaxed);
+                    Box::new(Writing(d))
+                }
+                Err(_) => factory(b, local),
+            })
+        }
+        Mode::Restore { .. } => factory,
+        Mode::Capture(into) => {
+            let into = into.clone();
+            Box::new(move |b, local| {
+                Box::new(Capturing {
+                    inner: factory(b, local),
+                    k,
+                    into: into.clone(),
+                })
+            })
+        }
+    }
+}
+
+/// Runs the host to the end, which must finish what it read without refusing a batch. A stack
+/// with a decoder restored from arbitrary bytes runs only where they restored, and only without
+/// a panic: a reader leaves out a chain whose decoder breaks a rule.
+fn run(mut h: Host, roots: &[AnalysisId], mode: &Mode) {
+    match mode {
+        Mode::Restore { made, .. } => {
+            if made.load(Relaxed) {
+                let _ = h.run_until(|_| false);
+            }
+        }
+        _ => {
+            if let Err(why) = h.run_until(|_| false) {
+                panic!("refused: {why:?}");
+            }
+            for &r in roots {
+                assert!(h.finished(r).is_some(), "a wire analysis did not finish");
+            }
+        }
+    }
+}
+
+/// The analyses `swd_with` adds, in order.
+pub const SWD_STACK: usize = 5;
+
 pub fn swd(c: &Case) {
+    swd_with(c, &Mode::Plain)
+}
+
+/// SWD, ADIv5, MEM-AP and its sessions, and a clock on SWCLK.
+pub fn swd_with(c: &Case, mode: &Mode) {
     let (source, window, local) = wires(c, 2, None);
     let mut h = Host::default();
     let s = h
@@ -238,7 +329,12 @@ pub fn swd(c: &Case) {
             name("swd"),
             swd::definition(),
             InputSpec::Wire { source, local },
-            swd::Swd::factory(window),
+            pick(
+                0,
+                mode,
+                swd::Swd::factory(window),
+                swd::Swd::restorer(window),
+            ),
             &[
                 swd::turnaround(c.setting % 4 + 1),
                 swd::orundetect(c.setting & 4 != 0),
@@ -251,7 +347,7 @@ pub fn swd(c: &Case) {
             name("adi"),
             adiv5::adi_definition(),
             InputSpec::Upstream(s),
-            adiv5::Adi::factory(),
+            pick(1, mode, adiv5::Adi::factory(), adiv5::Adi::restorer()),
             &[],
             all(),
         )
@@ -260,7 +356,7 @@ pub fn swd(c: &Case) {
         name("mem"),
         adiv5::mem_definition(),
         InputSpec::Upstream(a),
-        adiv5::Mem::factory(),
+        pick(2, mode, adiv5::Mem::factory(), adiv5::Mem::restorer()),
         &[],
         all(),
     )
@@ -272,7 +368,12 @@ pub fn swd(c: &Case) {
         name("sessions"),
         sessions::definition(),
         InputSpec::Upstream(s),
-        sessions::Sessions::factory(),
+        pick(
+            3,
+            mode,
+            sessions::Sessions::factory(),
+            sessions::Sessions::restorer(),
+        ),
         &summaries,
         all(),
     )
@@ -284,7 +385,12 @@ pub fn swd(c: &Case) {
             name("clock"),
             clock::definition(),
             InputSpec::Wire { source, local },
-            clock::Clock::factory(window),
+            pick(
+                4,
+                mode,
+                clock::Clock::factory(window),
+                clock::Clock::restorer(window),
+            ),
             &[
                 ("pause", ns(c.setting)),
                 ("gap", ns(c.setting / 4)),
@@ -293,20 +399,22 @@ pub fn swd(c: &Case) {
             all(),
         )
         .unwrap();
-    if let Err(why) = h.run_until(|_| false) {
-        panic!("refused: {why:?}");
-    }
-    assert!(
-        h.finished(s).is_some() && h.finished(k).is_some(),
-        "a wire analysis did not finish"
-    );
+    run(h, &[s, k], mode);
 }
 
 /// Chains a JTAG case is cut by: none, one TAP, a few short ones, and two with a 4-bit TAP
 /// nearest TDO, which JTAG-DP and ADIv5 are stacked on.
 const CHAINS: [&[u8]; 6] = [&[], &[1], &[2, 1], &[1, 1, 1], &[4], &[4, 1]];
 
+/// The analyses `jtag_with` adds at most, in order.
+pub const JTAG_STACK: usize = 3;
+
 pub fn jtag(c: &Case) {
+    jtag_with(c, &Mode::Plain)
+}
+
+/// JTAG, and on a chain whose TAP nearest TDO is 4 bits, JTAG-DP and ADIv5.
+pub fn jtag_with(c: &Case, mode: &Mode) {
     let has_tdo = c.setting & 1 != 0;
     let chain = CHAINS[usize::from(c.setting >> 4) % CHAINS.len()];
     let (source, window, local) = wires(c, 4, (!has_tdo).then_some(jtag::TDO));
@@ -316,7 +424,12 @@ pub fn jtag(c: &Case) {
             name("jtag"),
             jtag::definition(),
             InputSpec::Wire { source, local },
-            jtag::Jtag::factory(window),
+            pick(
+                0,
+                mode,
+                jtag::Jtag::factory(window),
+                jtag::Jtag::restorer(window),
+            ),
             &[
                 jtag::tdo_edge(
                     [
@@ -337,7 +450,12 @@ pub fn jtag(c: &Case) {
                 name("jtag-dp"),
                 jtagdp::definition(),
                 InputSpec::Upstream(j),
-                jtagdp::JtagDp::factory(),
+                pick(
+                    1,
+                    mode,
+                    jtagdp::JtagDp::factory(),
+                    jtagdp::JtagDp::restorer(),
+                ),
                 &[],
                 all(),
             )
@@ -346,16 +464,24 @@ pub fn jtag(c: &Case) {
             name("adiv5"),
             adiv5::adi_definition(),
             InputSpec::Upstream(dp),
-            adiv5::Adi::factory(),
+            pick(2, mode, adiv5::Adi::factory(), adiv5::Adi::restorer()),
             &[],
             all(),
         )
         .unwrap();
     }
-    run(h, j);
+    run(h, &[j], mode);
 }
 
+/// The analyses `cjtag_with` adds, in order.
+pub const CJTAG_STACK: usize = 2;
+
 pub fn cjtag(c: &Case) {
+    cjtag_with(c, &Mode::Plain)
+}
+
+/// cJTAG, and JTAG on it.
+pub fn cjtag_with(c: &Case, mode: &Mode) {
     let (source, window, local) = wires(c, 2, None);
     let mut h = Host::default();
     let k = h
@@ -363,7 +489,12 @@ pub fn cjtag(c: &Case) {
             name("cjtag"),
             cjtag::definition(),
             InputSpec::Wire { source, local },
-            cjtag::Cjtag::factory(window),
+            pick(
+                0,
+                mode,
+                cjtag::Cjtag::factory(window),
+                cjtag::Cjtag::restorer(window),
+            ),
             &[
                 cjtag::assume_qualified(c.setting & 1 != 0),
                 cjtag::start_up(c.setting & 2 != 0),
@@ -375,10 +506,15 @@ pub fn cjtag(c: &Case) {
         name("jtag"),
         jtag::definition(),
         InputSpec::Upstream(k),
-        jtag::Jtag::factory(1 << 16),
+        pick(
+            1,
+            mode,
+            jtag::Jtag::factory(1 << 16),
+            jtag::Jtag::restorer(1 << 16),
+        ),
         &[],
         all(),
     )
     .unwrap();
-    run(h, k);
+    run(h, &[k], mode);
 }

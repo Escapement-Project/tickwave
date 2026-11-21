@@ -182,6 +182,14 @@ bench = false
 required-features = ["fuzz"]
 
 [[bin]]
+name = "restore"
+path = "fuzz_targets/restore.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
+[[bin]]
 name = "decode_jtag"
 path = "fuzz_targets/decode_jtag.rs"
 test = false

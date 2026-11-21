@@ -310,6 +310,25 @@ fn main() {
         root,
         count: BTreeMap::new(),
     };
+    // The restore target's first, from no fixture: states the decoders wrote on a sample of
+    // their targets' local corpora, where those are there.
+    for (stack, target) in ["decode_swd", "decode_jtag", "decode_cjtag"]
+        .iter()
+        .enumerate()
+    {
+        let mut cases: Vec<PathBuf> = match fs::read_dir(repo.join("fuzz/corpus").join(target)) {
+            Ok(d) => d.flatten().map(|e| e.path()).collect(),
+            Err(_) => continue,
+        };
+        cases.sort();
+        let every = (cases.len() / 64).max(1);
+        for p in cases.iter().step_by(every) {
+            let case = fs::read(p).unwrap();
+            for (k, input) in fz::restore::seeds(stack, &case).iter().enumerate() {
+                c.put("restore", &format!("{}-{k}", stem(p)), input);
+            }
+        }
+    }
     let fixtures = repo.join("web/fixtures");
     let mut recordings: Vec<(String, Vec<u8>, bool)> = files(&fixtures, "tickwave")
         .iter()
