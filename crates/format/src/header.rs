@@ -411,10 +411,13 @@ pub struct Header {
     pub auxiliary: Option<Auxiliary>,
 }
 
-/// A header's `auxiliary` object: what a later version says of its auxiliary records. This
-/// version defines no key of it, and a reader leaves out every key it holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Auxiliary;
+/// A header's `auxiliary` object: where its auxiliary records are. `decode` places the decode
+/// record, None where the key is missing or isn't an object of three whole numbers: a reader then
+/// decodes as without a record, and still reads the file. A reader leaves out every other key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Auxiliary {
+    pub decode: Option<crate::decode_record::Place>,
+}
 
 impl<'de> Deserialize<'de> for Auxiliary {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -428,14 +431,100 @@ impl<'de> Deserialize<'de> for Auxiliary {
                 self,
                 mut map: A,
             ) -> Result<Auxiliary, A::Error> {
-                while map
-                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
-                    .is_some()
-                {}
-                Ok(Auxiliary)
+                let mut decode = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "decode" && decode.is_none() {
+                        decode = Some(map.next_value_seed(Lenient::Place)?);
+                    } else {
+                        map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(Auxiliary {
+                    decode: decode.flatten().and_then(|w| match w {
+                        Read::Place(p) => Some(p),
+                        Read::Whole(_) => None,
+                    }),
+                })
             }
         }
         d.deserialize_map(Object)
+    }
+}
+
+/// What `Auxiliary`'s reader takes at one level of `decode`: the place's object, or one of its
+/// numbers. Either takes any value, and one not of its shape reads as None.
+#[derive(Clone, Copy)]
+enum Lenient {
+    Place,
+    Whole,
+}
+
+enum Read {
+    Place(crate::decode_record::Place),
+    Whole(u64),
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for Lenient {
+    type Value = Option<Read>;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Option<Read>, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Lenient {
+    type Value = Option<Read>;
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("any value")
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Option<Read>, E> {
+        Ok(matches!(self, Lenient::Whole).then_some(Read::Whole(v)))
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Option<Read>, E> {
+        let whole = matches!(self, Lenient::Whole);
+        Ok(u64::try_from(v).ok().filter(|_| whole).map(Read::Whole))
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<Option<Read>, E> {
+        Ok(None)
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<Option<Read>, E> {
+        Ok(None)
+    }
+    fn visit_str<E>(self, _: &str) -> Result<Option<Read>, E> {
+        Ok(None)
+    }
+    fn visit_unit<E>(self) -> Result<Option<Read>, E> {
+        Ok(None)
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> Result<Option<Read>, A::Error> {
+        while s.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Option<Read>, A::Error> {
+        let mut at = [None; 3];
+        while let Some(key) = m.next_key::<String>()? {
+            let k = ["offset", "length", "head"].iter().position(|n| *n == key);
+            match k.filter(|_| matches!(self, Lenient::Place)) {
+                Some(k) => {
+                    at[k] = match m.next_value_seed(Lenient::Whole)? {
+                        Some(Read::Whole(v)) => Some(v),
+                        _ => None,
+                    }
+                }
+                None => {
+                    m.next_value::<serde::de::IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(match at {
+            [Some(offset), Some(length), Some(head)] => {
+                Some(Read::Place(crate::decode_record::Place {
+                    offset,
+                    length,
+                    head,
+                }))
+            }
+            _ => None,
+        })
     }
 }
 

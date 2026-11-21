@@ -9,6 +9,7 @@ pub mod bundle;
 pub mod codec;
 pub mod compress;
 pub mod decode;
+pub mod decode_record;
 #[cfg(feature = "edit")]
 pub mod edit;
 #[cfg(feature = "encode")]

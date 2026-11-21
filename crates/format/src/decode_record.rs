@@ -1,0 +1,1478 @@
+//! The decode record (FORMAT.md, "Decode record"): what decoding a recording gives, kept beside it
+//! in an auxiliary record of kind 192. Its payload's prefix, its head, its density overview and its
+//! checkpoint frames, written and read, every tick on its analysis's timeline. This module holds
+//! the record to its own rules: lengths, bounds, order and ranges. What an item means, its kind,
+//! fields and values against its analysis's schema, the decode crate holds it to.
+
+use crate::decode::{DecodeError, inflate_limited};
+use crate::record::{self, CHECK_LEN, compress_bound};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+/// The record's kind.
+pub const KIND: u8 = 192;
+/// The version of the record this module writes and reads.
+pub const VERSION: u16 = 1;
+/// The most the head, the density overview, one checkpoint and one checkpoint frame decode to.
+pub const MAX_HEAD: usize = 64 << 20;
+pub const MAX_DENSITY: usize = 64 << 20;
+pub const MAX_CHECKPOINT: usize = 4 << 20;
+pub const MAX_FRAME: usize = 8 << 20;
+/// A writer closes a checkpoint frame once its checkpoints' decoded bytes reach this.
+pub const FRAME_AT: usize = 32 << 10;
+/// The most analyses a record holds.
+pub const MAX_ANALYSES: usize = 64;
+/// Every tick, and every tick it is against, lies in `-TICK_LIMIT..TICK_LIMIT`.
+pub const TICK_LIMIT: i64 = 1 << 62;
+/// The coarsest density level's shift.
+pub const MAX_SHIFT: u8 = 62;
+/// The payload's fixed fields before the frames' lengths.
+pub const PREFIX: usize = 22;
+/// zstd's level and window log for every frame of the record.
+pub const LEVEL: i32 = 19;
+pub const WINDOW_LOG: u32 = 17;
+
+/// Why a record, or part of one, is not taken: a reader decodes as it would without it.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct RecordError(pub String);
+
+fn bad<T>(why: impl Into<String>) -> Result<T, RecordError> {
+    Err(RecordError(why.into()))
+}
+
+fn check(holds: bool, why: &str) -> Result<(), RecordError> {
+    if holds { Ok(()) } else { bad(why) }
+}
+
+impl From<DecodeError> for RecordError {
+    fn from(e: DecodeError) -> Self {
+        Self(e.to_string())
+    }
+}
+
+/// Where a header's `auxiliary` places the decode record: its offset in the file, its length with
+/// its framing, and its bytes from its start to the end of its density frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub offset: u64,
+    pub length: u64,
+    pub head: u64,
+}
+
+/// What a reader holds a record against: the header's content id, and the axis's length, which
+/// bounds the density overview's buckets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Expect {
+    pub content_id: [u8; 32],
+    pub length: i64,
+}
+
+/// An item of another analysis or of this one, by its id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Id {
+    pub anchor: i64,
+    pub kind: u16,
+    pub disc: u32,
+}
+
+/// An item as an analysis's store holds it, without elements.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub id: Id,
+    pub start: i64,
+    pub parent: Option<Id>,
+    pub state: ItemState,
+    pub fields: Vec<Field>,
+    pub links: Vec<Link>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ItemState {
+    /// Where the latest of its spans, elements and closed children ends, and how many elements
+    /// each sequence its kind declares has had, in order.
+    Open { latest: i64, elements: Vec<u32> },
+    /// Where it ended, and the cause where it closed incomplete.
+    Closed { end: i64, cause: Option<u16> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub field: u16,
+    pub value: Value,
+    pub span: Option<(i64, i64)>,
+    pub driver: Option<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Value {
+    Phase,
+    Flag(bool),
+    Word { bits: u8, value: u64 },
+    Name(u16),
+    Text(String),
+    Bits { bits: u32, bytes: Vec<u8> },
+    Unknown { reason: u16, need: Option<u16> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub link: u16,
+    /// Whether it names an item of the analysis this one reads.
+    pub upstream: bool,
+    pub id: Id,
+}
+
+/// One analysis of the recipe, as its `[[decode]]` table bound it, and its summaries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Analysis {
+    pub id: String,
+    pub decoder: String,
+    pub major: u32,
+    pub output: u32,
+    pub state: u32,
+    /// Each input, in the byte order of their names.
+    pub inputs: Vec<(String, Input)>,
+    /// Each setting its decoder declares, in the order it declares them.
+    pub settings: Vec<(String, Setting)>,
+    /// Every item of its summary kinds, in order of id.
+    pub summaries: Vec<Item>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Input {
+    Channel(String),
+    /// An earlier analysis, by its index in the head.
+    Analysis(u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Setting {
+    Flag(bool),
+    Int(i64),
+    Choice(String),
+    List(Vec<i64>),
+    /// A time, in the analysis's ticks.
+    Time(i64),
+}
+
+/// One checkpoint as the head lists it: the input its chain's wire analysis had taken, how many
+/// observations that was from the start, and its decoded length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub consumed: i64,
+    pub observed: u64,
+    pub length: u32,
+}
+
+/// A checkpoint frame as the head lists it: the wire analysis of its chain, by its index in the
+/// head, and its checkpoints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    pub wire: u32,
+    pub checkpoints: Vec<Entry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Head {
+    pub content_id: [u8; 32],
+    pub host_version: u32,
+    pub analyses: Vec<Analysis>,
+    pub frames: Vec<Frame>,
+}
+
+/// One analysis's density overview: its finest level's shift, and its counts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Density {
+    pub shift: u8,
+    pub counts: Vec<Count>,
+}
+
+/// How many items of a kind start in each bucket of the finest level, starts or conditions: each
+/// bucket that isn't 0, by its index, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Count {
+    pub kind: u16,
+    pub conditions: bool,
+    pub buckets: Vec<(u64, u64)>,
+}
+
+/// What a host restores of one analysis of a chain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct State {
+    pub run: Run,
+    pub items: Vec<Item>,
+    pub recent: Vec<Id>,
+    pub decoder: Vec<u8>,
+}
+
+/// A run's frontiers and losses, None where it has had none yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Run {
+    pub frontier: Option<i64>,
+    pub settled: Option<i64>,
+    pub input: Option<i64>,
+    pub finished: Option<i64>,
+    /// Its losses not yet settled, each its start and end.
+    pub lost: Vec<(i64, i64)>,
+    pub lost_end: Option<i64>,
+    pub lost_total: u64,
+    pub lost_input: Option<i64>,
+}
+
+/// A chain's checkpoint, each analysis's state in the chain's order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub analyses: Vec<State>,
+}
+
+// ---- The encoding: postcard's, of these structs, every tick against its base ----------------
+
+#[derive(Serialize, Deserialize)]
+struct WId {
+    kind: u16,
+    anchor: i64,
+    disc: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WItem {
+    start: i64,
+    kind: u16,
+    anchor: u64,
+    disc: u32,
+    parent: Option<WId>,
+    state: WState,
+    fields: Vec<WField>,
+    links: Vec<WLink>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum WState {
+    Open { latest: u64, elements: Vec<u32> },
+    Closed { end: u64, cause: Option<u16> },
+}
+
+#[derive(Serialize, Deserialize)]
+struct WField {
+    field: u16,
+    value: WValue,
+    span: Option<(u64, u64)>,
+    driver: Option<u16>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum WValue {
+    Phase,
+    Flag(bool),
+    Word {
+        bits: u8,
+        value: u64,
+    },
+    Name(u16),
+    Text(String),
+    Bits {
+        bits: u32,
+        #[serde(with = "serde_bytes")]
+        bytes: Vec<u8>,
+    },
+    Unknown {
+        reason: u16,
+        need: Option<u16>,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct WLink {
+    link: u16,
+    upstream: bool,
+    id: WId,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WHead {
+    content_id: [u8; 32],
+    host_version: u32,
+    analyses: Vec<WAnalysis>,
+    frames: Vec<WFrame>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WAnalysis {
+    id: String,
+    decoder: String,
+    major: u32,
+    output: u32,
+    state: u32,
+    inputs: Vec<(String, WInput)>,
+    settings: Vec<(String, WSetting)>,
+    summaries: Vec<WItem>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum WInput {
+    Channel(String),
+    Analysis(u32),
+}
+
+#[derive(Serialize, Deserialize)]
+enum WSetting {
+    Flag(bool),
+    Int(i64),
+    Choice(String),
+    List(Vec<i64>),
+    Time(i64),
+}
+
+#[derive(Serialize, Deserialize)]
+struct WFrame {
+    wire: u32,
+    checkpoints: Vec<WEntry>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WEntry {
+    consumed: i64,
+    observed: u64,
+    length: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WDensity {
+    shift: u8,
+    counts: Vec<WCount>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WCount {
+    kind: u16,
+    conditions: bool,
+    buckets: Vec<(u64, u64)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WAnalysisState {
+    run: WRun,
+    items: Vec<WItem>,
+    recent: Vec<WId>,
+    #[serde(with = "serde_bytes")]
+    decoder: Vec<u8>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WRun {
+    frontier: Option<i64>,
+    settled: Option<i64>,
+    input: Option<i64>,
+    finished: Option<i64>,
+    lost: Vec<(i64, u64)>,
+    lost_end: Option<i64>,
+    lost_total: u64,
+    lost_input: Option<i64>,
+}
+
+fn to_bytes<T: Serialize>(v: &T) -> Result<Vec<u8>, RecordError> {
+    postcard::to_allocvec(v).map_err(|e| RecordError(e.to_string()))
+}
+
+/// The value `bytes` spell whole: none left after its last field.
+fn from_bytes<T: DeserializeOwned>(bytes: &[u8], what: &str) -> Result<T, RecordError> {
+    let (v, rest) =
+        postcard::take_from_bytes::<T>(bytes).map_err(|e| RecordError(format!("{what}: {e}")))?;
+    if !rest.is_empty() {
+        return bad(format!("{what}: {} bytes after its last field", rest.len()));
+    }
+    Ok(v)
+}
+
+fn in_range(t: i64) -> bool {
+    (-TICK_LIMIT..TICK_LIMIT).contains(&t)
+}
+
+/// The tick `d` after `base`, held to the range.
+fn tick(base: i64, d: i64) -> Result<i64, RecordError> {
+    match base.checked_add(d) {
+        Some(t) if in_range(t) => Ok(t),
+        _ => bad("a tick past its range"),
+    }
+}
+
+/// The tick `d` after `start`, held to the range.
+fn after(start: i64, d: u64) -> Result<i64, RecordError> {
+    tick(
+        start,
+        i64::try_from(d).map_err(|_| RecordError("a tick past its range".into()))?,
+    )
+}
+
+/// `t` against `base`, both held to the range.
+fn delta(base: i64, t: i64) -> Result<i64, RecordError> {
+    check(in_range(base) && in_range(t), "a tick past its range")?;
+    Ok(t - base)
+}
+
+/// How far `t` lies after `start`.
+fn offset(start: i64, t: i64) -> Result<u64, RecordError> {
+    check(t >= start, "a tick before what it is after")?;
+    Ok(delta(start, t)? as u64)
+}
+
+fn maybe_delta(base: i64, t: Option<i64>) -> Result<Option<i64>, RecordError> {
+    t.map(|t| delta(base, t)).transpose()
+}
+
+fn maybe_tick(base: i64, d: Option<i64>) -> Result<Option<i64>, RecordError> {
+    d.map(|d| tick(base, d)).transpose()
+}
+
+fn read_id(w: WId, base: i64) -> Result<Id, RecordError> {
+    Ok(Id {
+        anchor: tick(base, w.anchor)?,
+        kind: w.kind,
+        disc: w.disc,
+    })
+}
+
+fn write_id(i: &Id, base: i64) -> Result<WId, RecordError> {
+    Ok(WId {
+        kind: i.kind,
+        anchor: delta(base, i.anchor)?,
+        disc: i.disc,
+    })
+}
+
+fn read_value(w: WValue) -> Result<Value, RecordError> {
+    Ok(match w {
+        WValue::Phase => Value::Phase,
+        WValue::Flag(b) => Value::Flag(b),
+        WValue::Word { bits, value } => {
+            check((1..=64).contains(&bits), "a word of no bits or past 64")?;
+            check(bits == 64 || value >> bits == 0, "a word past its bits")?;
+            Value::Word { bits, value }
+        }
+        WValue::Name(n) => Value::Name(n),
+        WValue::Text(t) => Value::Text(t),
+        WValue::Bits { bits, bytes } => {
+            check(
+                bytes.len() as u64 == u64::from(bits).div_ceil(8),
+                "a bit string's bytes don't fit its length",
+            )?;
+            let pad = bits % 8;
+            check(
+                pad == 0 || bytes.last().is_none_or(|b| b >> pad == 0),
+                "a bit string's padding is set",
+            )?;
+            Value::Bits { bits, bytes }
+        }
+        WValue::Unknown { reason, need } => Value::Unknown { reason, need },
+    })
+}
+
+fn write_value(v: &Value) -> WValue {
+    match v {
+        Value::Phase => WValue::Phase,
+        &Value::Flag(b) => WValue::Flag(b),
+        &Value::Word { bits, value } => WValue::Word { bits, value },
+        &Value::Name(n) => WValue::Name(n),
+        Value::Text(t) => WValue::Text(t.clone()),
+        Value::Bits { bits, bytes } => WValue::Bits {
+            bits: *bits,
+            bytes: bytes.clone(),
+        },
+        &Value::Unknown { reason, need } => WValue::Unknown { reason, need },
+    }
+}
+
+/// An item from its encoding, its start against `base`.
+fn read_item(w: WItem, base: i64) -> Result<Item, RecordError> {
+    let start = tick(base, w.start)?;
+    let id = Id {
+        anchor: after(start, w.anchor)?,
+        kind: w.kind,
+        disc: w.disc,
+    };
+    let parent = w.parent.map(|p| read_id(p, start)).transpose()?;
+    let state = match w.state {
+        WState::Open { latest, elements } => ItemState::Open {
+            latest: after(start, latest)?,
+            elements,
+        },
+        WState::Closed { end, cause } => ItemState::Closed {
+            end: after(start, end)?,
+            cause,
+        },
+    };
+    let reach = match &state {
+        ItemState::Open { latest, .. } => *latest,
+        ItemState::Closed { end, .. } => *end,
+    };
+    let mut fields = Vec::with_capacity(w.fields.len());
+    for f in w.fields {
+        check(
+            !fields.iter().any(|g: &Field| g.field == f.field),
+            "a field set twice",
+        )?;
+        let span = match f.span {
+            Some((s, len)) => {
+                let s = after(start, s)?;
+                let e = after(s, len)?;
+                check(e <= reach, "a span past where its item reaches")?;
+                Some((s, e))
+            }
+            None => None,
+        };
+        fields.push(Field {
+            field: f.field,
+            value: read_value(f.value)?,
+            span,
+            driver: f.driver,
+        });
+    }
+    let links = (w.links.into_iter())
+        .map(|l| {
+            Ok(Link {
+                link: l.link,
+                upstream: l.upstream,
+                id: read_id(l.id, start)?,
+            })
+        })
+        .collect::<Result<_, RecordError>>()?;
+    Ok(Item {
+        id,
+        start,
+        parent,
+        state,
+        fields,
+        links,
+    })
+}
+
+fn write_item(i: &Item, base: i64) -> Result<WItem, RecordError> {
+    let start = i.start;
+    let state = match &i.state {
+        ItemState::Open { latest, elements } => WState::Open {
+            latest: offset(start, *latest)?,
+            elements: elements.clone(),
+        },
+        ItemState::Closed { end, cause } => WState::Closed {
+            end: offset(start, *end)?,
+            cause: *cause,
+        },
+    };
+    let fields = (i.fields.iter())
+        .map(|f| {
+            let span = match f.span {
+                Some((s, e)) => Some((offset(start, s)?, offset(s, e)?)),
+                None => None,
+            };
+            Ok(WField {
+                field: f.field,
+                value: write_value(&f.value),
+                span,
+                driver: f.driver,
+            })
+        })
+        .collect::<Result<_, RecordError>>()?;
+    let links = (i.links.iter())
+        .map(|l| {
+            Ok(WLink {
+                link: l.link,
+                upstream: l.upstream,
+                id: write_id(&l.id, start)?,
+            })
+        })
+        .collect::<Result<_, RecordError>>()?;
+    Ok(WItem {
+        start: delta(base, start)?,
+        kind: i.id.kind,
+        anchor: offset(start, i.id.anchor)?,
+        disc: i.id.disc,
+        parent: i.parent.as_ref().map(|p| write_id(p, start)).transpose()?,
+        state,
+        fields,
+        links,
+    })
+}
+
+/// A list of items in order of id, none twice, each start against `base`, or against the start of
+/// the item before it where `chained`.
+fn read_items(ws: Vec<WItem>, base: i64, chained: bool) -> Result<Vec<Item>, RecordError> {
+    let mut out: Vec<Item> = Vec::with_capacity(ws.len());
+    let mut b = base;
+    for w in ws {
+        let item = read_item(w, b)?;
+        if chained {
+            b = item.start;
+        }
+        check(
+            out.last().is_none_or(|p| p.id < item.id),
+            "items out of order of id, or one twice",
+        )?;
+        out.push(item);
+    }
+    Ok(out)
+}
+
+fn write_items(items: &[Item], base: i64, chained: bool) -> Result<Vec<WItem>, RecordError> {
+    check(
+        items.windows(2).all(|w| w[0].id < w[1].id),
+        "items out of order of id, or one twice",
+    )?;
+    let mut b = base;
+    let mut out = Vec::with_capacity(items.len());
+    for i in items {
+        out.push(write_item(i, b)?);
+        if chained {
+            b = i.start;
+        }
+    }
+    Ok(out)
+}
+
+fn read_run(w: WRun, consumed: i64) -> Result<Run, RecordError> {
+    let mut lost = Vec::with_capacity(w.lost.len());
+    for (s, len) in w.lost {
+        check(len >= 1, "a loss of no length")?;
+        let s = tick(consumed, s)?;
+        lost.push((s, after(s, len)?));
+    }
+    Ok(Run {
+        frontier: maybe_tick(consumed, w.frontier)?,
+        settled: maybe_tick(consumed, w.settled)?,
+        input: maybe_tick(consumed, w.input)?,
+        finished: maybe_tick(consumed, w.finished)?,
+        lost,
+        lost_end: maybe_tick(consumed, w.lost_end)?,
+        lost_total: w.lost_total,
+        lost_input: maybe_tick(consumed, w.lost_input)?,
+    })
+}
+
+fn write_run(r: &Run, consumed: i64) -> Result<WRun, RecordError> {
+    let lost = (r.lost.iter())
+        .map(|&(s, e)| {
+            check(e > s, "a loss of no length")?;
+            Ok((delta(consumed, s)?, offset(s, e)?))
+        })
+        .collect::<Result<_, RecordError>>()?;
+    Ok(WRun {
+        frontier: maybe_delta(consumed, r.frontier)?,
+        settled: maybe_delta(consumed, r.settled)?,
+        input: maybe_delta(consumed, r.input)?,
+        finished: maybe_delta(consumed, r.finished)?,
+        lost,
+        lost_end: maybe_delta(consumed, r.lost_end)?,
+        lost_total: r.lost_total,
+        lost_input: maybe_delta(consumed, r.lost_input)?,
+    })
+}
+
+/// A checkpoint's decoded bytes, every tick against `consumed`.
+pub fn encode_checkpoint(c: &Checkpoint, consumed: i64) -> Result<Vec<u8>, RecordError> {
+    let states = (c.analyses.iter())
+        .map(|s| {
+            check(
+                s.recent.windows(2).all(|w| w[0] < w[1]),
+                "recent ids out of order, or one twice",
+            )?;
+            Ok(WAnalysisState {
+                run: write_run(&s.run, consumed)?,
+                items: write_items(&s.items, consumed, false)?,
+                recent: (s.recent.iter())
+                    .map(|i| write_id(i, consumed))
+                    .collect::<Result<_, RecordError>>()?,
+                decoder: s.decoder.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, RecordError>>()?;
+    to_bytes(&states)
+}
+
+/// A checkpoint from its decoded bytes, every tick against `consumed`.
+pub fn decode_checkpoint(bytes: &[u8], consumed: i64) -> Result<Checkpoint, RecordError> {
+    let states: Vec<WAnalysisState> = from_bytes(bytes, "a checkpoint")?;
+    let mut analyses = Vec::with_capacity(states.len());
+    for s in states {
+        let mut recent: Vec<Id> = Vec::with_capacity(s.recent.len());
+        for w in s.recent {
+            let id = read_id(w, consumed)?;
+            check(
+                recent.last().is_none_or(|p| *p < id),
+                "recent ids out of order, or one twice",
+            )?;
+            recent.push(id);
+        }
+        analyses.push(State {
+            run: read_run(s.run, consumed)?,
+            items: read_items(s.items, consumed, false)?,
+            recent,
+            decoder: s.decoder,
+        });
+    }
+    Ok(Checkpoint { analyses })
+}
+
+fn write_analysis(a: &Analysis, index: usize) -> Result<WAnalysis, RecordError> {
+    check(
+        a.inputs
+            .windows(2)
+            .all(|w| w[0].0.as_bytes() < w[1].0.as_bytes()),
+        "inputs out of the byte order of their names",
+    )?;
+    let inputs = (a.inputs.iter())
+        .map(|(n, i)| {
+            let i = match i {
+                Input::Channel(c) => WInput::Channel(c.clone()),
+                &Input::Analysis(k) => {
+                    check(
+                        (k as usize) < index,
+                        "an input of an analysis not before it",
+                    )?;
+                    WInput::Analysis(k)
+                }
+            };
+            Ok((n.clone(), i))
+        })
+        .collect::<Result<_, RecordError>>()?;
+    let settings = (a.settings.iter())
+        .map(|(n, s)| {
+            let s = match s {
+                &Setting::Flag(b) => WSetting::Flag(b),
+                &Setting::Int(i) => WSetting::Int(i),
+                Setting::Choice(c) => WSetting::Choice(c.clone()),
+                Setting::List(l) => WSetting::List(l.clone()),
+                &Setting::Time(t) => WSetting::Time(t),
+            };
+            (n.clone(), s)
+        })
+        .collect();
+    Ok(WAnalysis {
+        id: a.id.clone(),
+        decoder: a.decoder.clone(),
+        major: a.major,
+        output: a.output,
+        state: a.state,
+        inputs,
+        settings,
+        summaries: write_items(&a.summaries, 0, true)?,
+    })
+}
+
+fn read_analysis(w: WAnalysis, index: usize) -> Result<Analysis, RecordError> {
+    check(
+        w.inputs
+            .windows(2)
+            .all(|p| p[0].0.as_bytes() < p[1].0.as_bytes()),
+        "inputs out of the byte order of their names",
+    )?;
+    let mut inputs = Vec::with_capacity(w.inputs.len());
+    for (n, i) in w.inputs {
+        let i = match i {
+            WInput::Channel(c) => Input::Channel(c),
+            WInput::Analysis(k) => {
+                check(
+                    (k as usize) < index,
+                    "an input of an analysis not before it",
+                )?;
+                Input::Analysis(k)
+            }
+        };
+        inputs.push((n, i));
+    }
+    let settings = (w.settings.into_iter())
+        .map(|(n, s)| {
+            let s = match s {
+                WSetting::Flag(b) => Setting::Flag(b),
+                WSetting::Int(i) => Setting::Int(i),
+                WSetting::Choice(c) => Setting::Choice(c),
+                WSetting::List(l) => Setting::List(l),
+                WSetting::Time(t) => Setting::Time(t),
+            };
+            (n, s)
+        })
+        .collect();
+    Ok(Analysis {
+        id: w.id,
+        decoder: w.decoder,
+        major: w.major,
+        output: w.output,
+        state: w.state,
+        inputs,
+        settings,
+        summaries: read_items(w.summaries, 0, true)?,
+    })
+}
+
+/// Whether analysis `k` of `analyses` reads the wire: it has no input from another analysis.
+fn wire(analyses: &[Analysis], k: usize) -> bool {
+    analyses
+        .get(k)
+        .is_some_and(|a| (a.inputs.iter()).all(|(_, i)| matches!(i, Input::Channel(_))))
+}
+
+fn read_head(w: WHead) -> Result<Head, RecordError> {
+    check(
+        (1..=MAX_ANALYSES).contains(&w.analyses.len()),
+        "no analysis, or more than 64",
+    )?;
+    let mut analyses: Vec<Analysis> = Vec::with_capacity(w.analyses.len());
+    for (k, a) in w.analyses.into_iter().enumerate() {
+        let a = read_analysis(a, k)?;
+        check(
+            !analyses.iter().any(|b| b.id == a.id),
+            "two analyses of one id",
+        )?;
+        analyses.push(a);
+    }
+    let mut frames: Vec<Frame> = Vec::with_capacity(w.frames.len());
+    // Where the chain under way stands: its wire analysis, its last consumed and observations.
+    let mut chain: Option<(u32, i64, u64)> = None;
+    for f in w.frames {
+        check(
+            wire(&analyses, f.wire as usize),
+            "a checkpoint frame of an analysis that doesn't read the wire",
+        )?;
+        check(
+            !f.checkpoints.is_empty(),
+            "a checkpoint frame of no checkpoint",
+        )?;
+        let (mut consumed, mut observed) = match chain {
+            Some((w, c, o)) if w == f.wire => (c, o),
+            Some((w, ..)) => {
+                check(
+                    w < f.wire,
+                    "a chain's checkpoints out of the order of the analyses",
+                )?;
+                (0, 0)
+            }
+            None => (0, 0),
+        };
+        let first = chain.is_none_or(|(w, ..)| w != f.wire);
+        let mut entries = Vec::with_capacity(f.checkpoints.len());
+        let mut decoded = 0usize;
+        for (k, e) in f.checkpoints.into_iter().enumerate() {
+            let c = tick(consumed, e.consumed)?;
+            check(
+                (first && k == 0) || c > consumed,
+                "a chain's checkpoints out of the order of their input",
+            )?;
+            observed = (observed.checked_add(e.observed))
+                .ok_or_else(|| RecordError("observations past their count".into()))?;
+            check(
+                (e.length as usize) <= MAX_CHECKPOINT,
+                "a checkpoint past 4 MiB",
+            )?;
+            decoded += e.length as usize;
+            check(decoded <= MAX_FRAME, "a checkpoint frame past 8 MiB")?;
+            consumed = c;
+            entries.push(Entry {
+                consumed: c,
+                observed,
+                length: e.length,
+            });
+        }
+        chain = Some((f.wire, consumed, observed));
+        frames.push(Frame {
+            wire: f.wire,
+            checkpoints: entries,
+        });
+    }
+    // A chain's frames lie together.
+    let mut seen: Vec<u32> = vec![];
+    for f in &frames {
+        if seen.last() != Some(&f.wire) {
+            check(!seen.contains(&f.wire), "a chain's frames apart")?;
+            seen.push(f.wire);
+        }
+    }
+    Ok(Head {
+        content_id: w.content_id,
+        host_version: w.host_version,
+        analyses,
+        frames,
+    })
+}
+
+fn write_head(head: &Head) -> Result<WHead, RecordError> {
+    check(
+        (1..=MAX_ANALYSES).contains(&head.analyses.len()),
+        "no analysis, or more than 64",
+    )?;
+    let analyses = (head.analyses.iter().enumerate())
+        .map(|(k, a)| write_analysis(a, k))
+        .collect::<Result<_, RecordError>>()?;
+    let mut last: Option<(u32, i64, u64)> = None;
+    let mut frames = Vec::with_capacity(head.frames.len());
+    for f in &head.frames {
+        let (mut consumed, mut observed) = match last {
+            Some((w, c, o)) if w == f.wire => (c, o),
+            _ => (0, 0),
+        };
+        let mut entries = Vec::with_capacity(f.checkpoints.len());
+        for e in &f.checkpoints {
+            let since = (e.observed.checked_sub(observed))
+                .ok_or_else(|| RecordError("observations that go back".into()))?;
+            entries.push(WEntry {
+                consumed: delta(consumed, e.consumed)?,
+                observed: since,
+                length: e.length,
+            });
+            (consumed, observed) = (e.consumed, e.observed);
+        }
+        last = Some((f.wire, consumed, observed));
+        frames.push(WFrame {
+            wire: f.wire,
+            checkpoints: entries,
+        });
+    }
+    Ok(WHead {
+        content_id: head.content_id,
+        host_version: head.host_version,
+        analyses,
+        frames,
+    })
+}
+
+/// One analysis's density overview from its encoding, its buckets held to the `length` of the
+/// axis.
+fn read_density(w: WDensity, length: i64) -> Result<Density, RecordError> {
+    check(w.shift <= MAX_SHIFT, "a density shift past 62")?;
+    let buckets = (length.max(0) as u64).div_ceil(1u64 << w.shift);
+    let mut counts: Vec<Count> = Vec::with_capacity(w.counts.len());
+    for c in w.counts {
+        check(
+            counts
+                .last()
+                .is_none_or(|p| (p.kind, p.conditions) < (c.kind, c.conditions)),
+            "density counts out of order of kind, or one twice",
+        )?;
+        let mut out = Vec::with_capacity(c.buckets.len());
+        let mut next = 0u64;
+        for (zeros, n) in c.buckets {
+            let at = next
+                .checked_add(zeros)
+                .filter(|&at| at < buckets)
+                .ok_or_else(|| RecordError("a density bucket past the level's last".into()))?;
+            check(n >= 1, "a density bucket of 0")?;
+            out.push((at, n));
+            next = at + 1;
+        }
+        counts.push(Count {
+            kind: c.kind,
+            conditions: c.conditions,
+            buckets: out,
+        });
+    }
+    Ok(Density {
+        shift: w.shift,
+        counts,
+    })
+}
+
+fn write_density(d: &Density) -> Result<WDensity, RecordError> {
+    let counts = (d.counts.iter())
+        .map(|c| {
+            let mut next = 0u64;
+            let mut buckets = Vec::with_capacity(c.buckets.len());
+            for &(at, n) in &c.buckets {
+                check(
+                    at >= next && n >= 1,
+                    "density buckets out of order, or of 0",
+                )?;
+                buckets.push((at - next, n));
+                next = at + 1;
+            }
+            Ok(WCount {
+                kind: c.kind,
+                conditions: c.conditions,
+                buckets,
+            })
+        })
+        .collect::<Result<_, RecordError>>()?;
+    Ok(WDensity {
+        shift: d.shift,
+        counts,
+    })
+}
+
+/// The density overview's decoded bytes.
+pub fn encode_density(density: &[Density]) -> Result<Vec<u8>, RecordError> {
+    let ws = density
+        .iter()
+        .map(write_density)
+        .collect::<Result<Vec<_>, _>>()?;
+    to_bytes(&ws)
+}
+
+/// `raw` as one zstd frame at the record's level and window log, with its content size and
+/// checksum, compressed in one call.
+pub fn compress_frame(raw: &[u8]) -> Result<Vec<u8>, RecordError> {
+    use zstd::zstd_safe::{CCtx, CParameter};
+    let zstd = |code: usize| RecordError(zstd::zstd_safe::get_error_name(code).to_owned());
+    let mut c = CCtx::try_create().ok_or_else(|| RecordError("no zstd context".into()))?;
+    c.set_parameter(CParameter::CompressionLevel(LEVEL))
+        .map_err(zstd)?;
+    c.set_parameter(CParameter::WindowLog(WINDOW_LOG))
+        .map_err(zstd)?;
+    c.set_parameter(CParameter::ChecksumFlag(true))
+        .map_err(zstd)?;
+    c.set_parameter(CParameter::ContentSizeFlag(true))
+        .map_err(zstd)?;
+    let mut out = Vec::with_capacity(compress_bound(raw.len()));
+    c.compress2(&mut out, raw).map_err(zstd)?;
+    Ok(out)
+}
+
+/// A frame's decoded bytes: exactly `len` of them, at most `max`, the frame stating its size and
+/// its checksum matching.
+pub fn inflate_frame(frame: &[u8], len: usize, max: usize) -> Result<Vec<u8>, RecordError> {
+    check(len <= max, "a frame past what it decodes to at most")?;
+    match zstd::zstd_safe::get_frame_content_size(frame) {
+        Ok(Some(n)) if n == len as u64 => {}
+        _ => return bad("a frame that doesn't state its decoded length"),
+    }
+    Ok(inflate_limited(frame, len, max)?)
+}
+
+/// One chain's checkpoints, encoded, for a writer to frame: each with the input it had taken and
+/// the observations that was from the start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chain {
+    pub wire: u32,
+    pub checkpoints: Vec<(i64, u64, Vec<u8>)>,
+}
+
+/// The payload of a decode record holding `head`'s content id, host version and analyses, the
+/// density overview `density` (one entry an analysis) and `chains`' checkpoints, in frames that
+/// close once their checkpoints reach `FRAME_AT` and at each chain's last. `head.frames` is
+/// ignored: the frames are these. Returns the payload and the head it states.
+pub fn payload(
+    head: &Head,
+    density: &[Density],
+    chains: &[Chain],
+) -> Result<(Vec<u8>, Head), RecordError> {
+    check(
+        density.len() == head.analyses.len(),
+        "a density entry not for each analysis",
+    )?;
+    let mut frames: Vec<Frame> = vec![];
+    let mut raws: Vec<Vec<u8>> = vec![];
+    for c in chains {
+        check(
+            wire(&head.analyses, c.wire as usize),
+            "checkpoints of an analysis that doesn't read the wire",
+        )?;
+        let mut open: Option<(Frame, Vec<u8>)> = None;
+        for (consumed, observed, bytes) in &c.checkpoints {
+            check(bytes.len() <= MAX_CHECKPOINT, "a checkpoint past 4 MiB")?;
+            let (f, raw) = open.get_or_insert_with(|| {
+                (
+                    Frame {
+                        wire: c.wire,
+                        checkpoints: vec![],
+                    },
+                    vec![],
+                )
+            });
+            f.checkpoints.push(Entry {
+                consumed: *consumed,
+                observed: *observed,
+                length: bytes.len() as u32,
+            });
+            raw.extend_from_slice(bytes);
+            if raw.len() >= FRAME_AT {
+                let (f, raw) = open.take().expect("just filled");
+                frames.push(f);
+                raws.push(raw);
+            }
+        }
+        if let Some((f, raw)) = open {
+            frames.push(f);
+            raws.push(raw);
+        }
+    }
+    let head = Head {
+        frames,
+        ..head.clone()
+    };
+    let head_raw = to_bytes(&write_head(&head)?)?;
+    // Held as a reader holds it, so a writer never states what a reader refuses.
+    read_head(from_bytes(&head_raw, "the head")?)?;
+    check(head_raw.len() <= MAX_HEAD, "a head past 64 MiB")?;
+    let density_raw = encode_density(density)?;
+    check(
+        density_raw.len() <= MAX_DENSITY,
+        "a density overview past 64 MiB",
+    )?;
+    let head_frame = compress_frame(&head_raw)?;
+    let density_frame = compress_frame(&density_raw)?;
+    let frame_bytes = raws
+        .iter()
+        .map(|r| compress_frame(r))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut out = Vec::new();
+    out.extend_from_slice(&VERSION.to_le_bytes());
+    for n in [
+        frame_bytes.len(),
+        head_raw.len(),
+        head_frame.len(),
+        density_raw.len(),
+        density_frame.len(),
+    ] {
+        out.extend_from_slice(&(n as u32).to_le_bytes());
+    }
+    for f in &frame_bytes {
+        out.extend_from_slice(&(f.len() as u32).to_le_bytes());
+    }
+    out.extend_from_slice(&head_frame);
+    out.extend_from_slice(&density_frame);
+    for f in &frame_bytes {
+        out.extend_from_slice(f);
+    }
+    Ok((out, head))
+}
+
+/// The record around `payload`, its framing included.
+pub fn record(payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(record::FRAMING + payload.len());
+    record::write_of(&mut out, KIND, &[payload]);
+    out
+}
+
+/// The record's bytes from its start to the end of its density frame, as a header places it: what
+/// a reader with random access fetches first.
+pub fn head_length(payload: &[u8]) -> Option<u64> {
+    let p = Prefix::of(payload).ok()?;
+    Some(record::PAYLOAD_AT as u64 + p.frames_at as u64)
+}
+
+/// The payload's fixed fields and the frames' lengths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Prefix {
+    head_len: u32,
+    head_frame: u32,
+    density_len: u32,
+    density_frame: u32,
+    frame_lens: Vec<u32>,
+    /// Where the checkpoint frames start, in the payload.
+    frames_at: usize,
+}
+
+impl Prefix {
+    /// From the payload's first bytes: at least up to its density frame's end.
+    fn of(bytes: &[u8]) -> Result<Self, RecordError> {
+        let u32_at = |k: usize| {
+            bytes
+                .get(k..k + 4)
+                .map(|b| u32::from_le_bytes(b.try_into().expect("4 bytes")))
+                .ok_or_else(|| RecordError("a record too short for its prefix".into()))
+        };
+        let version = (bytes.get(..2)).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        check(
+            version == Some(VERSION),
+            "a record of a version this reader doesn't know",
+        )?;
+        let f = u32_at(2)? as usize;
+        let (head_len, head_frame, density_len, density_frame) =
+            (u32_at(6)?, u32_at(10)?, u32_at(14)?, u32_at(18)?);
+        check(head_len as usize <= MAX_HEAD, "a head past 64 MiB")?;
+        check(
+            density_len as usize <= MAX_DENSITY,
+            "a density overview past 64 MiB",
+        )?;
+        check(
+            head_frame as usize <= compress_bound(head_len as usize)
+                && density_frame as usize <= compress_bound(density_len as usize),
+            "a frame longer than zstd's bound for its decoded length",
+        )?;
+        // Each length takes 4 bytes, so the bytes bound the count.
+        let lens_end = (f.checked_mul(4))
+            .and_then(|n| n.checked_add(PREFIX))
+            .filter(|&n| n <= bytes.len())
+            .ok_or_else(|| RecordError("a record too short for its frames' lengths".into()))?;
+        let frame_lens = (0..f)
+            .map(|k| u32_at(PREFIX + 4 * k))
+            .collect::<Result<_, _>>()?;
+        let frames_at = lens_end + head_frame as usize + density_frame as usize;
+        Ok(Self {
+            head_len,
+            head_frame,
+            density_len,
+            density_frame,
+            frame_lens,
+            frames_at,
+        })
+    }
+}
+
+/// A decode record opened: its head, each analysis's density overview, and where each checkpoint
+/// frame lies, for a reader to fetch as a window needs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opened {
+    pub head: Head,
+    /// Each analysis's density overview, in the head's order; the reason where it breaks a rule,
+    /// which leaves that analysis without one.
+    pub density: Vec<Result<Density, RecordError>>,
+    /// Each checkpoint frame's offset and length in the record, from its start.
+    frames: Vec<(u64, u32)>,
+    length: u64,
+}
+
+impl Opened {
+    /// The record placed at `place`, from its first `place.head` bytes, `head`: its framing, prefix,
+    /// head and density frame. Its own check covers bytes a reader with random access doesn't
+    /// fetch, so each frame's checksum stands for it.
+    pub fn open(head: &[u8], place: Place, expect: &Expect) -> Result<Self, RecordError> {
+        check(
+            head.len() as u64 == place.head,
+            "the record's head bytes are not all there",
+        )?;
+        check(place.head <= place.length, "a head past its record")?;
+        check(
+            place.length >= record::FRAMING as u64,
+            "a record shorter than its framing",
+        )?;
+        check(head.first() == Some(&KIND), "not a decode record")?;
+        let n = (head.get(1..5))
+            .map(|b| u32::from_le_bytes(b.try_into().expect("4 bytes")) as u64)
+            .ok_or_else(|| RecordError("a record too short for its framing".into()))?;
+        check(
+            n + record::FRAMING as u64 == place.length,
+            "a record whose length isn't the one its header places",
+        )?;
+        let payload = &head[record::PAYLOAD_AT..];
+        let p = Prefix::of(payload)?;
+        check(
+            (record::PAYLOAD_AT + p.frames_at) as u64 == place.head,
+            "a head that doesn't end at its density frame's end",
+        )?;
+        let frames_total: u64 = p.frame_lens.iter().map(|&l| u64::from(l)).sum();
+        check(
+            p.frames_at as u64 + frames_total == n,
+            "frames that don't fill the payload to its end",
+        )?;
+        let lens_end = PREFIX + 4 * p.frame_lens.len();
+        let head_frame = &payload[lens_end..lens_end + p.head_frame as usize];
+        let density_frame = &payload[lens_end + p.head_frame as usize..p.frames_at];
+        let raw = inflate_frame(head_frame, p.head_len as usize, MAX_HEAD)?;
+        let head = read_head(from_bytes(&raw, "the head")?)?;
+        check(
+            head.content_id == expect.content_id,
+            "a record of another recording's content",
+        )?;
+        check(
+            head.frames.len() == p.frame_lens.len(),
+            "a head that lists another number of frames than the payload",
+        )?;
+        for (f, &len) in head.frames.iter().zip(&p.frame_lens) {
+            let decoded: usize = f.checkpoints.iter().map(|e| e.length as usize).sum();
+            check(
+                len as usize <= compress_bound(decoded),
+                "a frame longer than zstd's bound for its decoded length",
+            )?;
+        }
+        let density = match inflate_frame(density_frame, p.density_len as usize, MAX_DENSITY)
+            .and_then(|raw| from_bytes::<Vec<WDensity>>(&raw, "the density overview"))
+        {
+            Ok(ws) if ws.len() == head.analyses.len() => (ws.into_iter())
+                .map(|w| read_density(w, expect.length))
+                .collect(),
+            Ok(_) => (head.analyses.iter())
+                .map(|_| bad("a density overview not of each analysis"))
+                .collect(),
+            Err(e) => (head.analyses.iter()).map(|_| Err(e.clone())).collect(),
+        };
+        let mut at = (record::PAYLOAD_AT + p.frames_at) as u64;
+        let mut frames = Vec::with_capacity(p.frame_lens.len());
+        for &len in &p.frame_lens {
+            frames.push((at, len));
+            at += u64::from(len);
+        }
+        Ok(Self {
+            head,
+            density,
+            frames,
+            length: place.length,
+        })
+    }
+
+    /// The whole record, `bytes`, its check verified, as `open` reads its head.
+    pub fn open_whole(bytes: &[u8], expect: &Expect) -> Result<Self, RecordError> {
+        let len = match record::next(bytes, u32::MAX as usize) {
+            record::Next::Record { kind, len, .. } if kind == KIND && len == bytes.len() => len,
+            _ => return bad("not one whole decode record"),
+        };
+        let payload = &bytes[record::PAYLOAD_AT..len - CHECK_LEN];
+        let head = head_length(payload).ok_or_else(|| RecordError("a record's prefix".into()))?;
+        // `head_length` fails where the prefix does, so this only bounds it.
+        let head = head.min(bytes.len() as u64);
+        let place = Place {
+            offset: 0,
+            length: bytes.len() as u64,
+            head,
+        };
+        Self::open(&bytes[..head as usize], place, expect)
+    }
+
+    /// Checkpoint frame `k`'s offset and length in the record, from its start.
+    pub fn frame_at(&self, k: usize) -> Option<(u64, u32)> {
+        self.frames.get(k).copied()
+    }
+
+    /// The checkpoints of frame `k`, from its bytes `frame`.
+    pub fn checkpoints(&self, k: usize, frame: &[u8]) -> Result<Vec<Checkpoint>, RecordError> {
+        let f = (self.head.frames.get(k)).ok_or_else(|| RecordError("no such frame".into()))?;
+        let (_, len) = self.frames[k];
+        check(frame.len() == len as usize, "a frame of another length")?;
+        let decoded: usize = f.checkpoints.iter().map(|e| e.length as usize).sum();
+        let raw = inflate_frame(frame, decoded, MAX_FRAME)?;
+        let mut at = 0;
+        let mut out = Vec::with_capacity(f.checkpoints.len());
+        for e in &f.checkpoints {
+            let bytes = &raw[at..at + e.length as usize];
+            at += e.length as usize;
+            out.push(decode_checkpoint(bytes, e.consumed)?);
+        }
+        Ok(out)
+    }
+
+    /// The record's length, its framing included.
+    pub fn length(&self) -> u64 {
+        self.length
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::header::Auxiliary;
+
+    /// A header's `auxiliary` places the record by `decode`, leaves out every other key, and
+    /// reads one it can't take as none.
+    #[test]
+    fn a_headers_decode_key_places_the_record_or_says_nothing() {
+        let read = |json: &str| serde_json::from_str::<Auxiliary>(json).unwrap().decode;
+        let place = Place {
+            offset: 10,
+            length: 200,
+            head: 60,
+        };
+        assert_eq!(
+            read(r#"{"decode":{"offset":10,"length":200,"head":60}}"#),
+            Some(place)
+        );
+        assert_eq!(
+            read(r#"{"later":[1],"decode":{"offset":10,"length":200,"head":60,"x":1}}"#),
+            Some(place)
+        );
+        assert_eq!(read(r#"{}"#), None);
+        assert_eq!(
+            read(r#"{"decode":{"offset":-1,"length":200,"head":60}}"#),
+            None
+        );
+        assert_eq!(read(r#"{"decode":"there"}"#), None);
+        assert_eq!(read(r#"{"decode":[1,2,3]}"#), None);
+        assert_eq!(
+            read(r#"{"decode":{"offset":1.5,"length":200,"head":60}}"#),
+            None
+        );
+        assert_eq!(
+            read(r#"{"decode":{"offset":{"a":[1]},"length":200,"head":60}}"#),
+            None
+        );
+        assert_eq!(read(r#"{"decode":{"length":200,"head":60}}"#), None);
+        assert_eq!(read(r#"{"decode":{"offset":10,"length":200}}"#), None);
+        assert_eq!(read(r#"{"decode":null,"x":{"decode":1}}"#), None);
+        assert_eq!(read(r#"{"decode":true}"#), None);
+        assert_eq!(read(r#"{"decode":5}"#), None);
+        assert_eq!(
+            read(r#"{"decode":{"offset":"10","length":200,"head":60}}"#),
+            None
+        );
+        assert_eq!(
+            read(r#"{"decode":{"offset":1e20,"length":200,"head":60}}"#),
+            None
+        );
+    }
+
+    fn item(w: WItem) -> Result<Item, RecordError> {
+        let bytes = postcard::to_allocvec(&w).unwrap();
+        read_item(from_bytes(&bytes, "an item")?, 0)
+    }
+
+    fn plain(value: WValue, start: i64) -> WItem {
+        WItem {
+            start,
+            kind: 0,
+            anchor: 0,
+            disc: 0,
+            parent: None,
+            state: WState::Closed {
+                end: 10,
+                cause: None,
+            },
+            fields: vec![WField {
+                field: 0,
+                value,
+                span: Some((2, 3)),
+                driver: None,
+            }],
+            links: vec![],
+        }
+    }
+
+    /// An item's value is held to its type's bounds, its ticks to their range, and its spans to
+    /// where it reaches.
+    #[test]
+    fn an_items_values_ticks_and_spans_are_held_to_their_bounds() {
+        let word = |bits, value| WValue::Word { bits, value };
+        assert!(item(plain(word(8, 255), 0)).is_ok());
+        assert!(item(plain(word(8, 256), 0)).is_err(), "past its bits");
+        assert!(item(plain(word(0, 0), 0)).is_err(), "no bits");
+        assert!(item(plain(word(64, u64::MAX), 0)).is_ok());
+        let bits = |bits, bytes: &[u8]| WValue::Bits {
+            bits,
+            bytes: bytes.to_vec(),
+        };
+        assert!(item(plain(bits(12, &[0xFF, 0x0F]), 0)).is_ok());
+        assert!(
+            item(plain(bits(12, &[0xFF, 0x1F]), 0)).is_err(),
+            "padding set"
+        );
+        assert!(item(plain(bits(12, &[0xFF]), 0)).is_err(), "bytes short");
+        assert!(item(plain(WValue::Phase, TICK_LIMIT - 20)).is_ok());
+        assert!(
+            item(plain(WValue::Phase, TICK_LIMIT - 5)).is_err(),
+            "its end past the range"
+        );
+        assert!(item(plain(WValue::Phase, -TICK_LIMIT)).is_ok());
+        assert!(
+            item(plain(WValue::Phase, -TICK_LIMIT - 1)).is_err(),
+            "its start past the range"
+        );
+        let mut past = plain(WValue::Phase, 0);
+        past.fields[0].span = Some((8, 3));
+        assert!(item(past).is_err(), "a span past its end");
+        let open = |span| {
+            let mut w = plain(WValue::Phase, 0);
+            w.state = WState::Open {
+                latest: 10,
+                elements: vec![],
+            };
+            w.fields[0].span = Some(span);
+            w
+        };
+        assert!(item(open((2, 8))).is_ok());
+        assert!(
+            item(open((8, 3))).is_err(),
+            "a span past an open item's latest"
+        );
+        let mut twice = plain(WValue::Phase, 0);
+        twice.fields.push(WField {
+            field: 0,
+            value: WValue::Flag(true),
+            span: None,
+            driver: None,
+        });
+        assert!(item(twice).is_err(), "a field set twice");
+    }
+}

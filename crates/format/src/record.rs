@@ -186,14 +186,19 @@ fn check(kind: u8, parts: &[&[u8]]) -> [u8; CHECK_LEN] {
 
 /// Appends a record whose payload is `parts` joined. The caller keeps the payload under 4 GiB.
 pub fn write(out: &mut Vec<u8>, kind: Kind, parts: &[&[u8]]) {
+    write_of(out, kind as u8, parts);
+}
+
+/// `write`, for a record of any kind byte: an auxiliary record's, which `Kind` leaves out.
+pub fn write_of(out: &mut Vec<u8>, kind: u8, parts: &[&[u8]]) {
     let len: usize = parts.iter().map(|p| p.len()).sum();
     out.reserve(FRAMING + len);
-    out.push(kind as u8);
+    out.push(kind);
     out.extend_from_slice(&(len as u32).to_le_bytes());
     for part in parts {
         out.extend_from_slice(part);
     }
-    out.extend_from_slice(&check(kind as u8, parts));
+    out.extend_from_slice(&check(kind, parts));
 }
 
 /// What the bytes at a record's start hold.
