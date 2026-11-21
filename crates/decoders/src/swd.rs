@@ -591,6 +591,13 @@ fn changes_mid_word(r: &[Rise], a: usize, z: usize) -> bool {
         *x = r[a + k + 1].at - r[a + k].at;
     }
     let q = &mut q[..n];
+    // The fences keep a subset, so where every period passes, the ones kept do too.
+    let (lo, hi) = (q.iter().min(), q.iter().max());
+    if let (Some(&lo), Some(&hi)) = (lo, hi)
+        && 2 * hi <= 3 * lo
+    {
+        return false;
+    }
     q.sort_unstable();
     let (q1, q3) = (q[(n - 1) / 4], q[(3 * (n - 1)).div_ceil(4)]);
     let iqr = (q3 - q1).max(1);

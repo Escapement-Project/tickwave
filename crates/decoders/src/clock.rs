@@ -239,10 +239,41 @@ impl Clock {
 
     /// Counts the periods waiting into the burst's lengths, each length once.
     fn count_pending(&mut self) {
-        self.pending.sort_unstable();
-        for run in self.pending.chunk_by(|a, b| a == b) {
-            let full = self.lengths.len() >= LENGTHS_AT_MOST;
-            crate::tally(&mut self.lengths, run[0], run.len() as u64, full);
+        if self.lengths.len() + self.pending.len() < LENGTHS_AT_MOST {
+            // The map cannot fill, so no tally takes a nearest length and the order they come in
+            // changes nothing. A clock's periods take a few lengths: those count here first.
+            const FEW: usize = 8;
+            let mut few = [(0 as Tick, 0u64); FEW];
+            let mut n = 0;
+            let mut past = self.pending.len();
+            for (k, &p) in self.pending.iter().enumerate() {
+                match few[..n].iter_mut().find(|(t, _)| *t == p) {
+                    Some((_, c)) => *c += 1,
+                    None if n < FEW => {
+                        few[n] = (p, 1);
+                        n += 1;
+                    }
+                    None => {
+                        past = k;
+                        break;
+                    }
+                }
+            }
+            // More lengths than that: the rest sorted, each run of one length counted once.
+            let rest = &mut self.pending[past..];
+            rest.sort_unstable();
+            for run in rest.chunk_by(|a, b| a == b) {
+                *self.lengths.entry(run[0]).or_insert(0) += run.len() as u64;
+            }
+            for &(t, c) in &few[..n] {
+                *self.lengths.entry(t).or_insert(0) += c;
+            }
+        } else {
+            self.pending.sort_unstable();
+            for run in self.pending.chunk_by(|a, b| a == b) {
+                let full = self.lengths.len() >= LENGTHS_AT_MOST;
+                crate::tally(&mut self.lengths, run[0], run.len() as u64, full);
+            }
         }
         self.pending.clear();
     }

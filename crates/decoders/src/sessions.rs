@@ -21,7 +21,8 @@ use escapement_tickwave_decode::{
     Out, Pause, Ref, Schema, SettingDecl, SettingId, Status, Tick, TickLength, Time, UpstreamDecl,
     Value, field, name,
 };
-use std::collections::{BTreeMap, HashMap};
+use foldhash::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub const SESSION: KindId = KindId(0);
@@ -311,7 +312,7 @@ impl Sessions {
                 stretch: b.time(STRETCH_BY).unwrap_or(0).max(1),
                 tick: b.tick(),
                 swd: Arc::new(swd::schema()),
-                reading: HashMap::new(),
+                reading: HashMap::default(),
                 session: None,
                 up: None,
             })
@@ -346,21 +347,27 @@ impl Sessions {
                     _ => None,
                 });
                 match *seq {
-                    swd::REQUEST_BITS => r.request.extend(at),
-                    swd::DATA_BITS => r.data.extend(at),
+                    swd::REQUEST_BITS => {
+                        r.request.reserve(elements.len());
+                        r.request.extend(at);
+                    }
+                    swd::DATA_BITS => {
+                        r.data.reserve(elements.len());
+                        r.data.extend(at);
+                    }
                     swd::PARITY_BITS => r.parity = at.next_back(),
                     _ => {}
                 }
             }
             Op::Close { id, end, status } => {
-                let Some(r) = self.reading.remove(id) else {
+                let Some(mut r) = self.reading.remove(id) else {
                     return;
                 };
                 if *status != Status::Complete {
                     return;
                 }
                 if id.kind == swd::TRANSFER {
-                    self.transfer(*id, *end, &r, out);
+                    self.transfer(*id, *end, &mut r, out);
                 } else if let Some(p) = r.parent.and_then(|p| self.reading.get_mut(&p)) {
                     p.errors.push((id.kind, *id, r.start, *end, r.fields));
                 }
@@ -370,15 +377,15 @@ impl Sessions {
     }
 
     /// SWD's label for an item of kind `kind` with `fields`.
-    fn swd_text(&self, id: Id, start: Tick, fields: &[Field]) -> String {
+    fn swd_text(&self, id: Id, start: Tick, fields: Vec<Field>) -> String {
         let mut item = Item::new(id, start);
-        item.fields = fields.to_vec();
+        item.fields = fields;
         let mut text = self.swd.heading(&item);
         text.truncate(TEXT_MAX);
         text
     }
 
-    fn transfer(&mut self, id: Id, end: Tick, r: &Reading, out: &mut Out) {
+    fn transfer(&mut self, id: Id, end: Tick, r: &mut Reading, out: &mut Out) {
         let name_of = |f: FieldId| {
             r.fields
                 .iter()
@@ -414,7 +421,7 @@ impl Sessions {
                     request: BTreeMap::new(),
                     read: BTreeMap::new(),
                     write: BTreeMap::new(),
-                    groups: HashMap::new(),
+                    groups: HashMap::default(),
                 })
             }
         };
@@ -426,14 +433,20 @@ impl Sessions {
         let sid = s.id;
         // An OK read or write with every bit: its clocks, group and stretches.
         let read = dir == swd::READ;
-        let points: Vec<Tick> = match r.parity {
+        let mut points = [0 as Tick; 32];
+        let whole = match r.parity {
             Some(p) if read && r.data.len() == 32 => {
-                r.data[1..].iter().copied().chain([p]).collect()
+                points[..31].copy_from_slice(&r.data[1..]);
+                points[31] = p;
+                true
             }
-            Some(_) if !read && r.data.len() == 32 => r.data.clone(),
-            _ => vec![],
+            Some(_) if !read && r.data.len() == 32 => {
+                points.copy_from_slice(&r.data);
+                true
+            }
+            _ => false,
         };
-        if ack == 0 && r.request.len() == 8 && points.len() == 32 {
+        if ack == 0 && r.request.len() == 8 && whole {
             let add = |m: &mut BTreeMap<Tick, u64>, t: Tick| {
                 let full = m.len() >= SPANS_AT_MOST;
                 crate::tally(m, t, 1, full);
@@ -443,8 +456,11 @@ impl Sessions {
                 if read { &mut s.read } else { &mut s.write },
                 points[31] - points[0],
             );
-            let periods: Vec<Tick> = points.windows(2).map(|w| w[1] - w[0]).collect();
-            let mut sorted = periods.clone();
+            let mut periods = [0 as Tick; 31];
+            for (k, p) in periods.iter_mut().enumerate() {
+                *p = points[k + 1] - points[k];
+            }
+            let mut sorted = periods;
             sorted.sort_unstable();
             let typical = sorted[15];
             let key = (u16::from(!read), typical);
@@ -469,7 +485,7 @@ impl Sessions {
                 let gid = g.id;
                 let mid = Id::new(TRANSFER, id.anchor);
                 out.open(mid, Some(gid), r.start);
-                let text = self.swd_text(id, r.start, &r.fields);
+                let text = self.swd_text(id, r.start, std::mem::take(&mut r.fields));
                 out.set(mid, TEXT, Value::Text(text));
                 out.link(mid, OF, Ref::Upstream(id));
                 out.link(mid, IN_GROUP, Ref::Own(gid));
@@ -504,8 +520,8 @@ impl Sessions {
             }
         }
         // Its errors, each numbered among the session's of its kind.
-        for (kind, eid, start, eend, fields) in &r.errors {
-            let Some(e) = ERRORS.iter().position(|(k, ..)| k == kind) else {
+        for (kind, eid, start, eend, fields) in std::mem::take(&mut r.errors) {
+            let Some(e) = ERRORS.iter().position(|(k, ..)| *k == kind) else {
                 continue;
             };
             let Some(s) = &mut self.session else {
@@ -514,13 +530,13 @@ impl Sessions {
             s.errors[e] += 1;
             let n = s.errors[e];
             let mid = Id::new(ERRORS[e].1, eid.anchor);
-            out.open(mid, Some(sid), *start);
-            let text = self.swd_text(*eid, *start, fields);
+            out.open(mid, Some(sid), start);
+            let text = self.swd_text(eid, start, fields);
             out.set(mid, TEXT, Value::Text(text));
             out.set(mid, NTH, count(n));
-            out.link(mid, OF, Ref::Upstream(*eid));
+            out.link(mid, OF, Ref::Upstream(eid));
             out.link(mid, ERROR_SESSION, Ref::Own(sid));
-            out.close(mid, *eend, Status::Complete);
+            out.close(mid, eend, Status::Complete);
         }
     }
 

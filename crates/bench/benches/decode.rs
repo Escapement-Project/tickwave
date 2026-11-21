@@ -9,6 +9,8 @@
 //!   transfer, its clocks, its group, its own item and its label read from SWD's.
 //! - `clock_bursts`: the clock over 2,000 bursts of 64 periods: per rise, bursts, medians and
 //!   groups.
+//! - `clock_jitter`: the clock over 40 bursts of 5,000 periods, each one of 16 lengths in no
+//!   order: a burst holding more lengths than a few.
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in
@@ -480,7 +482,19 @@ fn clock_host(_: ()) -> Host {
         }
         at += 6_000;
     }
-    let end = at;
+    clock_over(edges, at)
+}
+
+#[library_benchmark]
+#[bench::counted(args = ((),), setup = clock_host)]
+fn clock_bursts(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
+/// The clock alone over `edges`, ending at `end`, counting its items only.
+fn clock_over(edges: Vec<Tick>, end: Tick) -> Host {
     let mut h = Host::default();
     h.add(
         name("clock"),
@@ -497,9 +511,27 @@ fn clock_host(_: ()) -> Host {
     h
 }
 
+/// 40 bursts of 5,000 periods, 6 us apart, each period 90 to 105 ns in no order, as a clock that
+/// jitters reads when sampled each nanosecond.
+fn jitter_host(_: ()) -> Host {
+    let mut edges = vec![];
+    let (mut at, mut x) = (100, 0x2545_f491_u64);
+    for _ in 0..40 {
+        for _ in 0..5_001 {
+            edges.extend([at, at + 40]);
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            at += 90 + (x % 16) as Tick;
+        }
+        at += 6_000;
+    }
+    clock_over(edges, at)
+}
+
 #[library_benchmark]
-#[bench::counted(args = ((),), setup = clock_host)]
-fn clock_bursts(mut h: Host) -> Host {
+#[bench::counted(args = ((),), setup = jitter_host)]
+fn clock_jitter(mut h: Host) -> Host {
     h.run_until(|_| false).unwrap();
     black_box(&h);
     h
@@ -662,6 +694,7 @@ library_benchmark_group!(
         cjtag_session,
         sessions_session,
         clock_bursts,
+        clock_jitter,
         track_frame,
         driver_paint
     ]
