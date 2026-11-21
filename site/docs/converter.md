@@ -262,7 +262,75 @@ identify-swd.annotations.toml: annotation 1: ref "swd/wait/1" does not resolve
 Error: 1 problem
 ```
 
-`--json` prints the annotations as resolved: times in ticks, refs followed, in the sidecar's order.
+`--json` prints the annotations as resolved: times in ticks, refs followed, in the sidecar's order. An alias of a decoded item keeps its `ref` and has no span until a decode resolves it.
+
+### Checking what a sidecar decodes
+
+A sidecar can hold `[[decode]]` tables, as a [recipe](#decoding-a-recording) does, and an annotation can alias an item they decode ([Decoded items](annotations.html#decoded-items)). Here the sidecar holds the SWD and ADIv5 tables of the recipe below, and one alias:
+
+```toml
+[[annotation]]
+id = "ctrl-stat"
+ref = "adi/dp-read/377536228"
+label = "the debug port powered up"
+```
+
+`--decode` runs the decoders over the whole recording and resolves each alias with its item. The alias takes the item's span, channels and measure. Its label comes before the item's, and its values join the item's fields:
+
+```sh
+tickwave annotations check identify-swd.tickwave identify-swd.annotations.toml --decode --json
+```
+
+```text
+[
+  {
+    "channels": [
+      "SWCLK",
+      "SWDIO"
+    ],
+    "end": 377581731,
+    "id": "ctrl-stat",
+    "kind": "dp-read",
+    "label": "the debug port powered up: DP read CTRL/STAT 0x00000040",
+    "measure": null,
+    "paint": null,
+    "ref": "adi/dp-read/377536228",
+    "source": null,
+    "start": 377535728,
+    "text": null,
+    "values": {
+      "reg": "CTRL/STAT",
+      "value": "0x00000040"
+    }
+  }
+]
+identify-swd.annotations.toml: no decode record: the recording holds none, so the check decoded it to resolve the decoded items
+```
+
+Each of these is a problem:
+
+- a table that won't bind: its decoder is unknown, its version isn't available, or the decoder doesn't take one of its settings. The check leaves it out, with every table that reads it.
+- a `ref` that names no item, or an item of another kind.
+- an alias that gives a value its item has.
+
+The check resolves aliases from a decode record in the recording, and this version of tickwave writes none. So `--decode` decodes the recording and reports the missing record as a problem. Where that is the only problem, it exits with status 3; any other problem exits with status 1. A page's build can accept status 3 and still stop on the rest.
+
+`--cite` checks citations a page makes directly, with or without an alias. Each must name an item of the kind it gives:
+
+```sh
+tickwave annotations check identify-swd.tickwave identify-swd.annotations.toml --cite swd/transfer/377536228 adi/dp-write/377536228
+```
+
+```text
+identify-swd.annotations.toml: decoded the recording for 1 alias of a decoded item and 2 citations
+identify-swd.annotations.toml: --cite adi/dp-write/377536228: names a dp-read, not a dp-write
+identify-swd.annotations.toml: no decode record: the recording holds none, so the check decoded it to resolve the decoded items
+Error: 2 problems
+```
+
+`--cite` decodes as `--decode` does. With `--json`, it prints an object: `annotations`, the list `--decode` prints, and `cited`, each citation with its kind and its start and end in ticks.
+
+The decode holds only the items an alias or a citation names, and the items their labels read through links, so it holds little however long the recording.
 
 ## Bundling a sidecar into its recording
 
@@ -274,7 +342,7 @@ This writes a copy of the recording with the sidecar's files inside, so one file
 
 ## Decoding a recording
 
-A recipe names the protocol decoders to run over a recording: a TOML file of `[[decode]]` tables, each naming a decoder, its version and what it reads. SWD reads two channels, and ADIv5 reads what SWD decodes:
+A recipe names the protocol decoders to run over a recording: a TOML file of `[[decode]]` tables and nothing else, each naming a decoder, its version and what it reads. Its tables follow a sidecar's rules ([Decoding](annotations.html#decoding)), so they can be copied into a sidecar as they are. SWD reads two channels, and ADIv5 reads what SWD decodes:
 
 ```toml
 [[decode]]

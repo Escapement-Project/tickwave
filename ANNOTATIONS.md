@@ -241,7 +241,8 @@ A page may cite a decoded item directly, as it cites an annotation by its id, wi
 
 In a 1.1 file, a `ref` whose first segment is a `[[decode]]` table's id cites a decoded item. No
 analysis takes a generator's name, so that segment says which a `ref` names. An alias of a decoded
-item takes the item's span and channels, the measure its kind declares, and its values. It gives no
+item takes the item's span and channels, the measure its kind declares, and its values: its fields
+by name, each as its decoder writes it, such as `"0x00000040"` for a register's value. It gives no
 `start`, `end`, `channels` or `measure` of its own: one it gives is a problem. Its own `label` comes
 before the item's, joined by a colon and a space, as one label: "50 MHz asked: 17,095 transfers,
 17,010 OK, 85 WAIT; read data 37.5 MHz, write data 49.9 MHz". An empty label, the alias's or the
@@ -293,7 +294,8 @@ In a generator's file the same is `"values": {"asked": "50 MHz", ...}`. A name i
 letters, digits and `_`, starting with a letter. A value is a decimal, then one space and a unit
 where it has one: a count, such as a marker's number, has none. It is a string, so `"81.0 KiB/s"`
 keeps its last digit. tickwave never converts or rounds a value. A page compares units as text, so
-micro is always `µ` (U+00B5 MICRO SIGN), as in times, and never the Greek letter mu (U+03BC).
+micro is always `µ` (U+00B5 MICRO SIGN), as in times, and never the Greek letter mu (U+03BC). These
+rules hold a file's own values; a decoded item's are as its decoder writes them (Decoded items).
 
 ## Times
 
