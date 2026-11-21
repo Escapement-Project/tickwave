@@ -29,7 +29,7 @@
 use crate::wire::{BindWire, WireSource};
 use crate::{
     AnalysisId, BindError, Definition, Factory, Host, HostOptions, InputDecl, InputSpec, Measure,
-    Name, Setting, Span, Tick,
+    Name, Restorer, Setting, Span, Tick,
 };
 use escapement_tickwave_view::cursor::timeline_map;
 use escapement_tickwave_view::format::annotations;
@@ -57,12 +57,14 @@ impl Registry {
 }
 
 /// A decoder a registry holds: its definition, the name its track takes where a recipe gives none,
-/// and the factory of its runs.
+/// the factory of its runs, and where its definition gives a state version, what makes one from
+/// its state's bytes.
 #[derive(Clone)]
 pub struct Entry {
     pub definition: Arc<Definition>,
     pub label: String,
     factory: Arc<dyn Fn(Tick) -> Factory + Send + Sync>,
+    restorer: Option<Arc<dyn Fn(Tick) -> Restorer + Send + Sync>>,
 }
 
 impl Entry {
@@ -77,12 +79,29 @@ impl Entry {
             definition,
             label: label.into(),
             factory: Arc::new(factory),
+            restorer: None,
         }
+    }
+
+    /// `restorer` makes what makes a run from a state's bytes; a wire decoder's reads windows of
+    /// the ticks it is given, as its factory's do.
+    pub fn with_restorer(
+        mut self,
+        restorer: impl Fn(Tick) -> Restorer + Send + Sync + 'static,
+    ) -> Self {
+        self.restorer = Some(Arc::new(restorer));
+        self
     }
 
     /// The factory of its runs; a wire decoder's reads windows of `window` ticks of input.
     pub fn factory(&self, window: Tick) -> Factory {
         (self.factory)(window)
+    }
+
+    /// What makes a run from its state's bytes, reading windows of `window` ticks; None where it
+    /// writes no state.
+    pub fn restorer(&self, window: Tick) -> Option<Restorer> {
+        self.restorer.as_ref().map(|r| r(window))
     }
 }
 

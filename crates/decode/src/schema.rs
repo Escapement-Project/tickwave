@@ -52,6 +52,13 @@ pub struct Definition {
     /// Its major version, which is its output schema's: kinds and fields keep their meaning within
     /// it.
     pub version: u32,
+    /// Its output version, within the major: raised each time the items it emits for some input
+    /// change, or its schema's kinds, fields, sequences, links, roles, reasons, needs or causes do
+    /// (contract 1.1). A decode record is keyed to it.
+    pub output: u32,
+    /// Its state version: raised each time the bytes `Decoder::write_state` writes for some input
+    /// change, or what its `Restorer` makes of them; 0 where it writes no state (contract 1.1).
+    pub state: u32,
     /// The decoder contract it targets.
     pub contract: Contract,
     /// The inputs it takes, each a binding may pick: the wire, or another analysis's output. The
@@ -541,6 +548,10 @@ pub struct KindDecl {
     /// The field whose value reads as text, a byte as a word of 8 bits or bytes as bits: a view
     /// joins an analysis's text into lines, each character from its item.
     pub text: Option<FieldId>,
+    /// Whether it is a summary kind: its items are what the whole pass gives, few, and a view
+    /// wants them before it decodes any window, so a decode record keeps every one (contract
+    /// 1.1). Its parents are summary kinds too.
+    pub summary: bool,
 }
 
 /// What an analysis may emit.
@@ -574,6 +585,8 @@ impl Definition {
         Self {
             name: name.into(),
             version,
+            output: 0,
+            state: 0,
             contract: CONTRACT,
             inputs: vec![InputDecl::Wire],
             ports: vec![],
@@ -584,6 +597,12 @@ impl Definition {
 
     pub fn with_contract(mut self, contract: Contract) -> Self {
         self.contract = contract;
+        self
+    }
+
+    /// Its output and state versions (contract 1.1).
+    pub fn with_versions(mut self, output: u32, state: u32) -> Self {
+        (self.output, self.state) = (output, state);
         self
     }
 
@@ -741,7 +760,13 @@ impl Definition {
                     return addition(format!("setting {} is a time", s.name));
                 }
             }
+            if self.output != 0 || self.state != 0 {
+                return addition("it gives an output or a state version".to_owned());
+            }
             for k in &self.schema.kinds {
+                if k.summary {
+                    return addition(format!("kind {} is a summary kind", k.name));
+                }
                 if let Some(f) = (k.fields.iter()).find(|f| f.notation == Some(Notation::Grouped)) {
                     return addition(format!("kind {}'s field {} is grouped", k.name, f.name));
                 }
@@ -918,7 +943,14 @@ impl KindDecl {
             labels: vec![],
             text: None,
             measure: None,
+            summary: false,
         }
+    }
+
+    /// A summary kind (contract 1.1).
+    pub fn as_summary(mut self) -> Self {
+        self.summary = true;
+        self
     }
 
     /// Its items take `what` over their span on the channel bound to wire port `port`.
@@ -1053,6 +1085,8 @@ pub enum SchemaError {
     Duplicate { kind: Name, name: Name },
     #[error("kind {kind}: no kind {parent} to be its parent")]
     UnknownParent { kind: Name, parent: Name },
+    #[error("kind {kind} is a summary kind, and its parent {parent} isn't")]
+    SummaryParent { kind: Name, parent: Name },
     #[error("kind {kind}: {name} declares no names")]
     EmptyNames { kind: Name, name: Name },
     #[error("kind {kind}: {name} is past the host's bounds")]
@@ -1554,6 +1588,13 @@ impl Schema {
                     kind: k.name.clone(),
                     parent: p.clone(),
                 })?;
+                // A decode record keeps a summary item's parent with it.
+                if k.summary && !self.kind(id).is_some_and(|parent| parent.summary) {
+                    return Err(SchemaError::SummaryParent {
+                        kind: k.name.clone(),
+                        parent: p.clone(),
+                    });
+                }
                 parents.push(id);
             }
             let mut roles = HashSet::new();

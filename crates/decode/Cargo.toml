@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 escapement-tickwave-view = { version = "0.1.2", path = "../view", default-features = false, optional = true }
 foldhash = "0.2.0"
+serde = { version = "1.0.229", features = ["derive"], optional = true }
 smallvec = { version = "1.16.6", features = ["union"] }
 thiserror = "2.0.21"
 
@@ -22,3 +23,5 @@ live = ["wire", "escapement-tickwave-view/live"]
 # Recipes: the analyses to run over a recording, as `[[decode]]` tables name them, bound through a
 # registry of decoders.
 recipe = ["wire"]
+# Serde for the output's types: what a decoder writes its state with, where it holds them.
+serde = ["dep:serde"]

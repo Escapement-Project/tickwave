@@ -1,6 +1,9 @@
 //! What a decoder emits. Kinds, fields, sequences, links, roles, reasons and causes are named by
 //! their index in the decoder's schema, so an operation carries no strings of the schema's and an
 //! id stays small and `Copy`.
+//!
+//! With the `serde` feature, each type's field and variant order is part of the state bytes of any
+//! decoder that holds it, so reordering them raises that decoder's state version.
 
 use smallvec::SmallVec;
 
@@ -11,6 +14,7 @@ macro_rules! index {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
         pub struct $name(pub u16);
     };
 }
@@ -51,6 +55,7 @@ index!(
 /// items of one kind that share an anchor. It holds no execution order or batch number, so a rerun
 /// gives the same item the same id. The anchor lies at or after the item's start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Id {
     pub anchor: Tick,
     pub kind: KindId,
@@ -69,6 +74,7 @@ impl Id {
 
 /// An item of this analysis, or of the analysis it is stacked on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Ref {
     Own(Id),
@@ -76,12 +82,14 @@ pub enum Ref {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Span {
     pub start: Tick,
     pub end: Tick,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Value {
     /// A spanned part that carries no value, such as a turnaround.
@@ -150,9 +158,38 @@ impl FromIterator<u8> for BitBytes {
     }
 }
 
+#[cfg(feature = "serde")]
+impl serde::Serialize for BitBytes {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bytes(&self.0)
+    }
+}
+
+/// A bit string's bytes, no more than `MAX_BITS` fill.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for BitBytes {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Bytes;
+        impl<'de> serde::de::Visitor<'de> for Bytes {
+            type Value = BitBytes;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "at most {} bytes", MAX_BITS.div_ceil(8))
+            }
+            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> Result<BitBytes, E> {
+                if v.len() > MAX_BITS.div_ceil(8) as usize {
+                    return Err(E::invalid_length(v.len(), &self));
+                }
+                Ok(BitBytes::from(v))
+            }
+        }
+        d.deserialize_bytes(Bytes)
+    }
+}
+
 /// The input an element was decoded from: the wire observation that sampled it, or for a decoder
 /// stacked on another, the upstream element, so a view can follow it down to the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Observation {
     Wire(Tick),
@@ -162,6 +199,7 @@ pub enum Observation {
 /// One member of a sequence: its value, the observation that defines it, and the cell a view
 /// draws for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Element {
     pub value: u8,
@@ -176,6 +214,7 @@ impl Element {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Status {
     Complete,

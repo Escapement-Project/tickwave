@@ -3536,6 +3536,64 @@ fn a_decoder_of_1_0_declares_none_of_what_1_1_adds_for_summaries() {
 }
 
 #[test]
+fn a_decoder_of_1_0_gives_no_output_or_state_version_and_marks_no_summary_kind() {
+    let first = Contract { major: 1, minor: 0 };
+    let at = |def: Definition| bound(Arc::new(def.with_contract(first)), vec![true], &[]);
+    let refused = |what: &str| {
+        Err(BindError::Schema(SchemaError::Addition {
+            what: what.to_string().into(),
+            targets: first,
+        }))
+    };
+    let of = |schema| Definition::new("set", 1, schema).with_ports(["clock"]);
+    assert!(at(of(pulses_schema())).is_ok());
+    let refuses_versions = "it gives an output or a state version";
+    assert_eq!(
+        at(of(pulses_schema()).with_versions(1, 0)),
+        refused(refuses_versions)
+    );
+    assert_eq!(
+        at(of(pulses_schema()).with_versions(0, 1)),
+        refused(refuses_versions)
+    );
+    let mut summary = pulses_schema();
+    summary.kinds[0] = summary.kinds[0].clone().as_summary();
+    assert_eq!(
+        at(of(summary.clone())),
+        refused("kind pulse is a summary kind")
+    );
+    let current = |def| bound(Arc::new(def), vec![true], &[]);
+    assert!(
+        current(of(summary).with_versions(3, 2)).is_ok(),
+        "1.1 takes each"
+    );
+}
+
+#[test]
+fn a_summary_kinds_parents_are_summary_kinds() {
+    let kinds = |parent_summary: bool| {
+        let session = KindDecl::new("session");
+        let session = if parent_summary {
+            session.as_summary()
+        } else {
+            session
+        };
+        let group = KindDecl::new("group")
+            .with_parents(["session"])
+            .as_summary();
+        Definition::new("sessions", 1, Schema::new(vec![session, group])).with_ports(["clock"])
+    };
+    assert!(bound(Arc::new(kinds(true)), vec![true], &[]).is_ok());
+    assert_eq!(
+        bound(Arc::new(kinds(false)), vec![true], &[]),
+        Err(BindError::Schema(SchemaError::SummaryParent {
+            kind: name("group"),
+            parent: name("session"),
+        }))
+    );
+}
+
+#[test]
 fn a_stacked_kind_measures_a_port_its_chains_wire_analysis_binds() {
     assert_eq!(measured_chain(vec![true, true], "clock"), Ok(()));
     assert_eq!(measured_chain(vec![true, true], "data"), Ok(()));

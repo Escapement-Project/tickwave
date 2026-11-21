@@ -28,8 +28,8 @@ pub mod wire;
 pub use host::{
     AnalysisId, Batch, BindError, Binding, Bound, Checkpoint, CheckpointError, Completed, Decoder,
     Delivery, Derived, Exchange, Factory, Host, HostOptions, InputSpec, Keeping, Kept, LogEntry,
-    Mode, Observed, PIECE_CHUNK, Pause, Piece, Refusal, Reply, Request, RequestId, RunId, RunView,
-    Seek, Source, SourceError, Stats, Turn, Window, WindowId, citation,
+    Mode, Observed, PIECE_CHUNK, Pause, Piece, Refusal, Reply, Request, RequestId, Restorer, RunId,
+    RunView, Seek, Source, SourceError, StateError, Stats, Turn, Window, WindowId, citation,
 };
 pub use output::{
     BitBytes, Cause, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_CHUNK, MAX_FIELDS,

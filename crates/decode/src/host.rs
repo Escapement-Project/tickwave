@@ -419,6 +419,34 @@ pub trait Decoder: Send {
     fn heap_bytes(&self) -> usize {
         0
     }
+
+    /// Appends its state's bytes to `out`, between turns, for its definition's `Restorer` to make
+    /// a decoder from (contract 1.1). False where it writes none, having appended nothing: it
+    /// writes no state, as its definition's state version 0 says, or can't at this point. The
+    /// bytes hold what its input so far left it, never its binding's settings, and one state has
+    /// one spelling: restoring them and writing again gives the same bytes.
+    fn write_state(&self, _out: &mut Vec<u8>) -> bool {
+        false
+    }
+}
+
+/// Makes a decoder from the bytes another of the same definition wrote (`Decoder::write_state`),
+/// with the settings and ports its analysis is bound with, which the bytes don't hold. Its first
+/// turn comes with no reply and no delivery, whatever the decoder that wrote them was waiting for.
+/// The bytes are untrusted, as a file is: any that make no state are a `StateError`, never a
+/// panic, and it allocates no more than they can hold.
+pub type Restorer =
+    Box<dyn Fn(&Bound, &[u8]) -> Result<Box<dyn Decoder>, StateError> + Send + Sync>;
+
+/// Why bytes made no decoder's state, as the decoder says.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the state doesn't restore: {0}")]
+pub struct StateError(Name);
+
+impl StateError {
+    pub fn new(why: impl Into<Name>) -> Self {
+        Self(why.into())
+    }
 }
 
 /// Stands in for a decoder whose turn is under way. The host never runs it: `begin_turn` refuses
