@@ -10,7 +10,7 @@ and `crates/decoders` the reference decoders.
 
 A decoder turns input into items: a transfer, a scan, a register access. Each item has a start and
 an end in time, fields with values, and links to other items. A decoder declares what it emits up
-front, in its definition: its name and version, its inputs, its settings, and the schema of its
+front, in its definition: its name and versions, its inputs, its settings, and the schema of its
 items.
 
 An analysis is a decoder bound to its input with its settings, in a host. The host runs every
@@ -213,6 +213,73 @@ A checkpoint restores only onto the chain it was taken of: the same decoders, at
 and settings, reading the same input. Changing an analysis's settings (`rebind`) decodes its whole
 chain again from the start, since a stacked analysis takes its upstream's output only as it comes.
 
+A recording can carry checkpoints of its own, in its decode record (FORMAT.md, "Decode record"),
+with the summaries and a density overview: how many items start where, which a track draws zoomed
+out as it would draw a forward pass's tally. `tickwave decode --record` takes them in a forward pass
+before the recording is published. A host restores a chain from one of them as from a checkpoint of
+its own, where the record's recipe and versions are the ones it runs, so a view derives any window
+exactly at once, with no forward pass. Each one is taken between steps, where everything stacked
+on the wire analysis has taken what was delivered to it. It holds the items open there without
+their elements, as a forward pass that keeps no items holds them.
+
+## Summaries
+
+A kind may be a summary kind: its items are what the whole forward pass gives, they are few, and a
+view wants them before it decodes any window. SWD sessions' `session` and `group` are summary kinds,
+and so are a clock's `session` and `clock`. A recording's decode record holds every item of every
+summary kind, whole: its fields and links, without elements. A label that reads a summary item
+through a link, as a transfer's reads its group's count, then reads it at once in any window, rather
+than once the group has closed there.
+
+A decoder keeps its summary kinds' items few: one a session or a group, never one a transfer. A
+count that a session holds, such as how many WAITs it saw, is one of its fields. So an error item
+reads its count from its session, and the error items stay out of the summaries.
+
+## Versions and state as data
+
+A definition gives three versions of the decoder, besides the contract version it targets:
+
+- **Major**: what its kinds and fields mean. A recipe names it, and a citation keeps its meaning
+  within it.
+- **Output**: within a major, raised each time the items it emits for some input change, or its
+  schema's kinds, fields, sequences, links, roles, reasons, needs or causes do. A label's wording, a
+  row's name or a sentence about a setting changes no output.
+- **State**: raised each time the bytes it writes for its state change, for some input, or what it
+  makes of them. 0 where it writes no state.
+
+A recording's decode record is keyed to them. A reader uses the record's summaries where its own
+decoders have the output versions the record states, and its checkpoints where they have its state
+versions too.
+So a tickwave release that changes no decoder's output or state, nor the host's part of a
+checkpoint, leaves a decoded recording as it is, byte for byte. One that changes any of them raises
+a version, and `tickwave decode --check` then reports each recording to decode again. tickwave's
+gate holds each reference decoder's items on its test recordings, and its state at their
+checkpoints, to what the repository stores, so either changing without its version fails the gate.
+
+A decoder whose state version is not 0 writes its state as bytes, between turns, and its definition
+makes a decoder again from those bytes and the binding it is restored with. So a checkpoint can be
+kept in a file and restored by another program, as a decode record's are. Its state keeps these
+rules:
+
+- The bytes hold what the decoder's input so far left it, and not what it was bound with. Its
+  settings, and the size of window its factory takes, come from the binding that restores it.
+- A state has one spelling. Writing a state, making a decoder from the bytes and writing that
+  decoder's state gives the same bytes. A map goes in key order, never in a hash map's, and nothing
+  depends on an address, a buffer's capacity or the time.
+- A decoder made from the bytes emits from then on what the one that wrote them would have
+  emitted, for the same input.
+- Its first turn comes with no reply and no delivery, whatever it was waiting for: one that had
+  asked for a window asks again. A checkpoint the host keeps in memory restores the same way.
+- The bytes are untrusted, as a file is. Bytes that make no state come back as an error, never a
+  panic, and nothing is allocated past what the bytes can hold.
+
+A decoder that writes no state still copies it for the host's checkpoints in memory (`save`), and
+its chain has no checkpoints in a decode record.
+
+The output and state versions, a state written as bytes, and summary kinds are part of version 1.1
+of the contract, with measures and the rest of what "Measures" names. A decoder that targets 1.0
+has an output and a state version of 0, writes no state and marks no summary kind.
+
 ## In the native renderer
 
 `crates/egui`'s `Decode` runs a chain's forward pass on a worker thread. The pass keeps no items. It
@@ -266,7 +333,10 @@ is the shortest. A decoder should:
 - declare a measure on a kind whose figure a reader wants, rather than compute it;
 - give the same items whatever size its windows are, which the reference decoders' tests check;
 - copy its state for checkpoints (`save`), and say about how many bytes it holds (`heap_bytes`), so
-  the host can seek without replaying from the start.
+  the host can seek without replaying from the start;
+- write its state as bytes, and raise its output and state versions when either changes, so a
+  recording's decode record can carry its checkpoints;
+- mark as summary kinds those whose items the whole pass gives, few, that a view wants at once.
 
 The contract is versioned apart from the host. `crates/decode/README.md` describes the versions and
 the recipe files that name which decoders to run over a recording.

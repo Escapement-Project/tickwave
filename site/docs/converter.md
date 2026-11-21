@@ -313,7 +313,7 @@ Each of these is a problem:
 - a `ref` that names no item, or an item of another kind.
 - an alias that gives a value its item has.
 
-The check resolves aliases from a decode record in the recording, and this version of tickwave writes none. So `--decode` decodes the recording and reports the missing record as a problem. Where that is the only problem, it exits with status 3; any other problem exits with status 1. A page's build can accept status 3 and still stop on the rest.
+The check resolves aliases from the recording's decode record, which `tickwave decode --record` writes ([Writing the decode into the recording](#writing-the-decode-into-the-recording)). It takes a summary, such as a session, a group or a clock example, straight from the record, and decodes any other item from the record's nearest checkpoint, so it doesn't decode the whole recording. Where the recording has no record, or one that is stale for this tickwave's decoders or the sidecar's tables, `--decode` decodes the whole recording instead and reports the record as a problem. Where that is the only problem, it exits with status 3; any other problem exits with status 1. A page's build can accept status 3 and still stop on the rest.
 
 `--cite` checks citations a page makes directly, with or without an alias. Each must name an item of the kind it gives:
 
@@ -339,6 +339,14 @@ tickwave bundle identify-swd.tickwave identify-swd.annotations.toml -o identify-
 ```
 
 This writes a copy of the recording with the sidecar's files inside, so one file carries both. It checks the sidecar first. The copy's content id is the recording's: a bundle holds the same capture. A view of a bundled recording shows its annotations when the page names no sidecar.
+
+Bundling drops a recording's decode record, so a recording is bundled first and decoded after.
+
+```sh
+tickwave bundle --check identify-swd.bundle.tickwave identify-swd.annotations.toml
+```
+
+`--check` writes nothing. It bundles the recording with the sidecar as it would, and compares that copy with the recording, leaving out both files' decode records ([Files alike but for their auxiliary records](format.html#files-alike-but-for-their-auxiliary-records)). It exits with status 0 where they are alike, and 3 where they differ, naming where. Any other problem, such as a sidecar that fails its check, exits with status 1. A build runs it to check that a committed recording carries its sidecar as it is.
 
 ## Decoding a recording
 
@@ -407,6 +415,24 @@ settings = { pause = "20 ms" }
 ```
 
 A session's `request`, `read_data` and `write_data` read as a sidecar's values do, such as `"read_data":{"value":"1.0 MHz"}`. A transfer's label here says how many of its group there are: `"Read DP 0x00: OK, 0x6BA02477 (one of 127 whose data periods are mostly 1000 ns)"`. The group has that count only once it closes, at the session's end. So `decode` reads the recording twice. The first time it keeps the groups and sessions, and the second time it writes every line with its label whole.
+
+### Writing the decode into the recording
+
+A recording can carry what its decoders give, as its decode record ([Decode record](format.html#decode-record)): the sessions, groups and clock examples that take the whole recording to find, how many items start where, which a view draws zoomed out, and checkpoints from which a view decodes any stretch at once. A view and `annotations check` then don't decode the whole recording first, which takes minutes for a long JTAG or cJTAG capture.
+
+```sh
+tickwave decode identify-swd.bundle.tickwave --record
+```
+
+`--record` decodes the whole recording and writes its decode record into it, in place, or into a copy with `-o`. It reads which decoders to run from the `[[decode]]` tables of the sidecar bundled in the recording. `--sidecar` takes them from a sidecar's hand-written file instead, and `--recipe` from a recipe; only one of the two can be given. Where the recording's record already holds what it would write, it leaves the file as it is, byte for byte. Bundling, re-cutting, repairing and merging all drop the record, so `--record` comes last.
+
+```sh
+tickwave decode identify-swd.bundle.tickwave --check
+```
+
+`--check` writes nothing. It says whether the recording's record is current: written by this tickwave's decoders, at their versions, for the tables it reads as `--record` does. It exits with status 0 where the record is current, and 3 where it is missing or stale, naming the analysis that differs. A tickwave release that changes a decoder's output raises its version, so after an upgrade `--check` reports each recording to decode again.
+
+`--full`, with `--check`, also decodes the whole recording again and compares the result with the record. Where the versions match but the results differ, it exits with status 4. That is a fault in tickwave: a decoder whose output changed without a new version, or a decode that came out differently twice. Any other problem exits with status 1.
 
 ## Repairing a recording
 
