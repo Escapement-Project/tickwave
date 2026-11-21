@@ -467,6 +467,9 @@ pub struct Store {
     pub(crate) tally: Option<Vec<Closed>>,
     /// Each item whole as it closed, where the host hands the run's items over, until it does.
     pub(crate) handed: Option<Vec<Item>>,
+    /// How many fields each kind declares, by kind: the room an item takes for its fields when it
+    /// is first given one. Empty, each item's fields grow as they come.
+    pub(crate) fields_of: Vec<u8>,
 }
 
 impl Store {
@@ -782,6 +785,11 @@ impl Store {
                     c.spanned_sets += 1;
                 }
                 if let Some(item) = self.items.get_mut(id) {
+                    if item.fields.capacity() == 0
+                        && let Some(&n) = self.fields_of.get(usize::from(id.kind.0))
+                    {
+                        item.fields.reserve_exact(usize::from(n));
+                    }
                     item.fields.push(Field {
                         field: *field,
                         value: value.clone(),

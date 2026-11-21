@@ -441,6 +441,8 @@ pub struct Turn {
     reply: Option<Window>,
     inbox: VecDeque<Delivery>,
     budget: usize,
+    /// Room for the ops it produces, as many as the run's last batch held.
+    ops_hint: usize,
     interrupt: Arc<AtomicBool>,
     /// The run's `started` and `fresh` before the turn, which a turn handed back unrun restores.
     started: bool,
@@ -473,7 +475,10 @@ impl Turn {
         }
         let mut ex = Exchange {
             run: self.run,
-            out: Out::default(),
+            out: Out {
+                ops: Vec::new(),
+                hint: self.ops_hint,
+            },
             reply: self.reply.take(),
             taken: None,
             inbox: &mut self.inbox,
@@ -1175,6 +1180,8 @@ struct Run {
     /// refused here, and every older one would start too late to repeat.
     recent: BTreeSet<(Tick, Id)>,
     peak_recent: usize,
+    /// How many ops its last batch held: room its next turn's output starts with.
+    ops_hint: usize,
     /// The input lost, as declared, adjacent stretches joined: those not yet settled or meeting a
     /// kept span. `lost_end` is where the last ends, and `lost_total` counts every one.
     lost: Vec<Span>,
@@ -1309,6 +1316,9 @@ pub struct Host {
     /// The last run generation taken. Every run takes the next, so no two runs share an id, a
     /// forward run and a window run of one analysis included.
     generation: u64,
+    /// The ids a batch under admission closes: empty between batches, as each admitted batch
+    /// drains it, and kept for its room.
+    closing: HashSet<Id>,
 }
 
 impl Default for Host {
@@ -1330,6 +1340,7 @@ impl Host {
             chains: vec![],
             window_streak: 0,
             generation: 0,
+            closing: HashSet::default(),
         }
     }
 
@@ -1828,7 +1839,7 @@ impl Host {
             }
             (was, place) = (got.end, k);
         }
-        let mut closing = HashSet::default();
+        let mut closing = std::mem::take(&mut self.closing);
         for (k, op) in b.ops.iter().enumerate() {
             let at = match op {
                 Op::Open { id, start, .. } => {
@@ -1882,13 +1893,20 @@ impl Host {
                 at_most: recent_at_most,
             });
         }
+        if run.store.fields_of.is_empty() {
+            run.store.fields_of = (def.schema.kinds.iter())
+                .map(|k| u8::try_from(k.fields.len()).unwrap_or(u8::MAX))
+                .collect();
+        }
         run.store
             .apply_batch(&b.ops, at_most)
             .map_err(|(op, why)| Refusal::Lifecycle { op, why })?;
         run.next_batch += 1;
-        for id in closing {
+        run.ops_hint = b.ops.len();
+        for id in closing.drain() {
             run.recent.insert((id.anchor, id));
         }
+        self.closing = closing;
         let before = (run.frontier, run.settled);
         if b.frontier.is_some() {
             run.frontier = frontier;
@@ -1988,6 +2006,7 @@ impl Host {
         let slices = plain
             .into_iter()
             .chain(chunks.iter().map(|c| (&c[..], Some(c))));
+        let def = self.analyses[a].def.clone();
         // Admitted a moment ago, so the run is current.
         let mut asm = (self.run_of_mut(from))
             .map(|r| std::mem::take(&mut r.assembling))
@@ -2051,6 +2070,11 @@ impl Host {
                         driver,
                     } => {
                         if let Some(c) = asm.get_mut(id) {
+                            if c.fields.capacity() == 0
+                                && let Some(k) = def.schema.kind(id.kind)
+                            {
+                                c.fields.reserve_exact(k.fields.len());
+                            }
                             c.fields.push(Field {
                                 field: *field,
                                 value: value.clone(),
@@ -2258,6 +2282,7 @@ impl Host {
             reply: r.ready.take(),
             inbox: std::mem::take(&mut r.inbox),
             budget,
+            ops_hint: r.ops_hint,
             interrupt: r.interrupt.clone(),
             started,
             fresh,
@@ -3065,6 +3090,7 @@ impl Run {
             input: Tick::MIN,
             recent: BTreeSet::new(),
             peak_recent: 0,
+            ops_hint: 0,
             lost: vec![],
             lost_end: Tick::MIN,
             lost_total: 0,

@@ -254,15 +254,24 @@ pub const MAX_TEXT: usize = 256;
 #[non_exhaustive]
 pub struct Out {
     pub ops: Vec<Op>,
+    /// The room `ops` takes at its first op: as many as the run's last batch held.
+    pub(crate) hint: usize,
 }
 
 impl Out {
+    fn push(&mut self, op: Op) {
+        if self.ops.capacity() == 0 {
+            self.ops.reserve(self.hint);
+        }
+        self.ops.push(op);
+    }
+
     pub fn open(&mut self, id: Id, parent: Option<Id>, start: Tick) {
-        self.ops.push(Op::Open { id, parent, start });
+        self.push(Op::Open { id, parent, start });
     }
 
     pub fn set(&mut self, id: Id, field: FieldId, value: Value) {
-        self.ops.push(Op::Set {
+        self.push(Op::Set {
             id,
             field,
             value,
@@ -273,7 +282,7 @@ impl Out {
 
     /// A field with its own span, driven by `driver` where the decoder knows who drove it.
     pub fn part(&mut self, id: Id, field: FieldId, value: Value, span: Span, driver: Option<Role>) {
-        self.ops.push(Op::Set {
+        self.push(Op::Set {
             id,
             field,
             value,
@@ -287,7 +296,7 @@ impl Out {
     pub fn extend(&mut self, id: Id, seq: SeqId, offset: u32, elements: &[Element]) {
         let mut offset = offset;
         for chunk in elements.chunks(MAX_CHUNK) {
-            self.ops.push(Op::Extend {
+            self.push(Op::Extend {
                 id,
                 seq,
                 offset,
@@ -298,10 +307,10 @@ impl Out {
     }
 
     pub fn link(&mut self, id: Id, link: LinkId, other: Ref) {
-        self.ops.push(Op::Link { id, link, other });
+        self.push(Op::Link { id, link, other });
     }
 
     pub fn close(&mut self, id: Id, end: Tick, status: Status) {
-        self.ops.push(Op::Close { id, end, status });
+        self.push(Op::Close { id, end, status });
     }
 }
