@@ -186,7 +186,7 @@ fn each_item_is_a_line_with_its_citation_label_fields_paint_and_measure() {
         (&t["analysis"], &t["kind"]),
         (&"swd".into(), &"transfer".into())
     );
-    assert_eq!(t["label"], "read DP 0x0 OK 0x2BA01477");
+    assert_eq!(t["label"], "Read DP 0x00: OK, 0x2BA01477");
     assert_eq!(t["fields"]["data"]["value"], "0x2BA01477");
     assert_eq!(t["fields"]["ack"]["value"], "OK");
     assert!(
@@ -195,37 +195,76 @@ fn each_item_is_a_line_with_its_citation_label_fields_paint_and_measure() {
     );
     assert!(t["incomplete"].is_null() && t["parent"].is_null());
     assert!(t["start"].as_i64().unwrap() < FIRST);
-    let roles: Vec<&str> = (t["paint"].as_array().unwrap().iter())
-        .map(|p| p["role"].as_str().unwrap())
+    assert!(t["measure"].is_null(), "a transfer declares none");
+    // Who drives SWDIO: the probe to rise 7, nobody to rise 8, the target to its parity's rise
+    // 44, nobody until the probe sets the turnaround bit 10 ticks before rise 45, then the probe.
+    let r = |k: i64| FIRST + 20 * k;
+    let paint: Vec<(&str, i64, i64)> = (t["paint"].as_array().unwrap().iter())
+        .map(|p| {
+            let at = |k: &str| p[k].as_i64().unwrap();
+            (p["role"].as_str().unwrap(), at("start"), at("end"))
+        })
         .collect();
-    assert_eq!(roles[..3], ["probe", "neither", "target"]);
-    let request = &t["fields"]["request"];
+    let (start, end) = (t["start"].as_i64().unwrap(), t["end"].as_i64().unwrap());
     assert_eq!(
-        (&t["paint"][0]["start"], &t["paint"][0]["end"]),
-        (&request["start"], &request["end"]),
-        "the request's paint is its span"
+        paint,
+        [
+            ("probe", start, r(7)),
+            ("neither", r(7), r(8)),
+            ("target", r(8), r(44)),
+            ("neither", r(44), r(45) - 10),
+            ("probe", r(45) - 10, end),
+        ]
     );
+    assert_eq!(lines[2]["label"], "Write DP 0x08: OK, 0x000000F0");
 
-    // Rises 0 to 45 of a read, 20 ticks apart: 45 periods over 900 ticks, uncertain by 1 tick,
-    // so 50 MHz × 1 / 900 is 56 kHz and the last digit is 10 kHz's.
     let measure = |l: &Value| {
         l["measure"]["text"]
             .as_str()
             .unwrap()
             .replace('\u{a0}', " ")
     };
-    assert_eq!(measure(t), "SWCLK 50.00 MHz mean of 45 periods");
+    let parts = f.json(&[
+        "--kinds",
+        "request,ack-check,data",
+        "--to",
+        &r(46).to_string(),
+    ]);
+    let cited: Vec<&str> = parts
+        .iter()
+        .map(|l| l["citation"].as_str().unwrap())
+        .collect();
+    let (r12, r0) = (r(12).to_string(), FIRST.to_string());
     assert_eq!(
-        (&t["measure"]["channel"], &t["measure"]["what"]),
-        (&"SWCLK".into(), &"rate".into())
+        cited,
+        [
+            format!("swd/request/{r0}"),
+            format!("swd/ack-check/{r12}"),
+            format!("swd/data/{r12}"),
+        ],
+        "each part at its first rise"
     );
-    // The stop is fenced out, leaving 44 periods in two runs over 880 ticks: 50 MHz × 2 / 880 is
-    // 114 kHz, and the last digit 100 kHz's.
+    assert!(parts.iter().all(|l| l["parent"] == t["citation"]));
+    // Rises 0 to 7, 20 ticks apart: 7 periods over 140 ticks, uncertain by 1 tick, so 50 MHz × 1
+    // / 140 is 357 kHz and the last digit is 100 kHz's. Periods 11 and 12 tie, so the check is
+    // the later. The data's 32 periods over 640 ticks: 78 kHz, the last digit 10 kHz's.
+    let read: Vec<String> = parts.iter().map(measure).collect();
     assert_eq!(
-        measure(&lines[1]),
-        "SWCLK 50.0 MHz mean of 44 of 45 periods"
+        read,
+        [
+            "SWCLK 50.0 MHz mean of 7 periods",
+            "SWCLK 20 ns one period",
+            "SWCLK 50.00 MHz mean of 32 periods",
+        ]
     );
-    assert_eq!(lines[2]["label"], "write DP 0x8 OK 0x000000F0");
+    assert_eq!(parts[2]["label"], "Data and parity");
+    // The second read's stop is fenced out of its data, leaving 31 periods in two runs over 620
+    // ticks: 50 MHz × 2 / 620 is 161 kHz, and the last digit 100 kHz's.
+    let second = f.json(&["--kinds", "data", "--from", &(r(46) + PAUSE).to_string()]);
+    assert_eq!(
+        measure(&second[0]),
+        "SWCLK 50.0 MHz mean of 31 of 32 periods"
+    );
 
     let reads = f.json(&["--kinds", "adi/dp-read"]);
     assert_eq!(reads.len(), 4);

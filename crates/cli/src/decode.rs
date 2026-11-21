@@ -362,7 +362,9 @@ fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> 
                 None,
             ),
         };
-        if let (Some(s), Some(d)) = (f.span, f.driver) {
+        if let (Some(s), Some(d)) = (f.span, f.driver)
+            && s.start < s.end
+        {
             paint.push(Paint {
                 role: named(&schema.roles, d.0),
                 start: axis(s.start),
@@ -380,6 +382,15 @@ fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> 
             },
         ));
     }
+    // Who drives the line, a stretch a role, adjacent stretches of one role joined.
+    paint.sort_by_key(|p| (p.start, p.end));
+    paint.dedup_by(|next, prev| {
+        let joined = prev.role == next.role && prev.end == next.start;
+        if joined {
+            prev.end = next.end;
+        }
+        joined
+    });
     let links = (item.links.iter())
         .map(|(l, to)| {
             let role = kind.links.get(usize::from(l.0)).map_or("?", |d| &d.role);

@@ -178,7 +178,7 @@ enum Command {
         #[arg(long, value_name = "TIME")]
         to: Option<String>,
         /// Write one JSON object a line for each item, in the order the items close: its
-        /// citation, kind, span in axis ticks, label, fields, links, who drives each part, and
+        /// citation, kind, span in axis ticks, label, fields, links, who drives the line, and
         /// its kind's measure as an inset shows it.
         #[arg(long)]
         json: bool,
