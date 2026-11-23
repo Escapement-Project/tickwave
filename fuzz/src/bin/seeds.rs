@@ -13,6 +13,29 @@ use escapement_tickwave_fuzz::{self as fz, RAW};
 use escapement_tickwave_import::convert::{self, Pass, Progress, Settings, Step};
 use escapement_tickwave_import::{merge, recording, vcd};
 
+/// The SWD fixture with the SWD preset's decode record in it, as `tickwave decode --record`
+/// places one: a header that states `auxiliary`, for the targets that read a header.
+fn decoded(fixtures: &Path) -> Vec<u8> {
+    use escapement_tickwave_decode::record;
+    use escapement_tickwave_format::auxiliary::place_decode_record;
+    use escapement_tickwave_format::decode::from_memory;
+    use escapement_tickwave_view::{Cache, Recording};
+    let bytes = fs::read(fixtures.join("identify-swd.tickwave")).unwrap();
+    let rec = Recording::open(Arc::new(bytes.clone()), Cache::new(16 << 20)).unwrap();
+    let rec = Arc::new(rec);
+    let reg = escapement_tickwave_decoders::recipe::registry();
+    let channels: Vec<String> = rec.channels().iter().map(|c| c.name.clone()).collect();
+    let recipe = reg.presets[0].recipe.on_channels(&reg, &channels);
+    let w = record::write(&rec, &recipe, &reg).unwrap();
+    let f = Footer::parse(&bytes, bytes.len() as u64).unwrap();
+    let at = f.trailer.footer_offset as usize;
+    let footer = &bytes[at..at + f.trailer.footer_len as usize];
+    let placed = place_decode_record(footer, &f, Some(&w.record), from_memory(&bytes)).unwrap();
+    let mut out = bytes[..placed.keep as usize].to_vec();
+    out.extend(placed.tail);
+    out
+}
+
 struct Quiet;
 
 impl Progress for Quiet {
@@ -335,10 +358,13 @@ fn main() {
         }
     }
     let fixtures = repo.join("web/fixtures");
-    let mut recordings: Vec<(String, Vec<u8>, bool)> = files(&fixtures, "tickwave")
-        .iter()
-        .map(|p| (stem(p), fs::read(p).unwrap(), false))
-        .collect();
+    let mut recordings: Vec<(String, Vec<u8>, bool)> =
+        vec![("decoded".into(), decoded(&fixtures), false)];
+    recordings.extend(
+        files(&fixtures, "tickwave")
+            .iter()
+            .map(|p| (stem(p), fs::read(p).unwrap(), false)),
+    );
     recordings.extend(
         files(&fixtures.join("crafted"), "tickwave")
             .iter()
