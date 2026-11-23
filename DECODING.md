@@ -292,7 +292,9 @@ for the decoder step under way.
 ## From the command line
 
 `tickwave decode REC --recipe FILE` runs a recipe's analyses over a recording, from its start, and
-counts the items of each kind. `--kinds` names the kinds to count, each as `<kind>` or
+counts the items of each kind. `--sidecar FILE` takes the `[[decode]]` tables of a sidecar's
+hand-written file instead, checked first, and with neither it takes those of the sidecar bundled in
+the recording. `--kinds` names the kinds to count, each as `<kind>` or
 `<analysis>/<kind>`, and only the analyses they need run. `--from` and `--to` keep the items that
 meet that span of the recording's axis, and the pass stops once every item that starts before
 `--to` has closed. Its stores keep no items: each is handed over as it closes, so a pass over a long
@@ -318,6 +320,17 @@ kinds such labels read. The second writes each line with its label read through 
 
 The anchor in a citation is on the analysis's timeline, its source's ticks moved by the channel's
 offset. That is the axis tick where the recording has one source starting at the axis's tick 0.
+
+`--record` decodes the whole recording and writes its decode record into it, as FORMAT.md's
+"Decode record" says, in place or into a copy with `-o`. Where the record it holds gives the same
+result, the file is left as it is, byte for byte. `--check` writes nothing: it exits with status 0
+where the record is current for the tables and this version's decoders, and every checkpoint in it
+restores. It exits with 3 where the record is missing, ignored or stale, its stamps differing from
+what the tables bind, naming the analysis. It exits with 4 where the stamps match and a part of the
+record doesn't read: a summary or a density count its schema refuses, or a checkpoint that doesn't
+restore. The record's own check passed, so only a fault in tickwave writes one like that. With
+`--full` it also decodes the recording again and exits with 4 where the results differ. Any other
+problem exits with 1. These take no `--kinds`, `--from`, `--to` or `--json`.
 
 ## Writing a decoder
 

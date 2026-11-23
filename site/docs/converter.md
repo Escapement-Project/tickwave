@@ -313,7 +313,7 @@ Each of these is a problem:
 - a `ref` that names no item, or an item of another kind.
 - an alias that gives a value its item has.
 
-The check resolves aliases from the recording's decode record, which `tickwave decode --record` writes ([Writing the decode into the recording](#writing-the-decode-into-the-recording)). It takes a summary, such as a session, a group or a clock example, straight from the record, and decodes any other item from the record's nearest checkpoint, so it doesn't decode the whole recording. Where the recording has no record, or one that is stale for this tickwave's decoders or the sidecar's tables, `--decode` decodes the whole recording instead and reports the record as a problem. Where that is the only problem, it exits with status 3; any other problem exits with status 1. A page's build can accept status 3 and still stop on the rest.
+The check resolves aliases from the recording's decode record, which `tickwave decode --record` writes ([Writing the decode into the recording](#writing-the-decode-into-the-recording)). It takes a summary, such as a session, a group or a clock example, straight from the record, and decodes any other item from the record's nearest checkpoint, so it doesn't decode the whole recording. Where the recording has no record, one that is stale for this tickwave's decoders or the sidecar's tables, or one that is broken, `--decode` decodes the whole recording instead and reports the record as a problem. Where that is the only problem, it exits with status 3 for a missing or stale record and 4 for a broken one; any other problem exits with status 1. A page's build can accept status 3 and still stop on the rest.
 
 `--cite` checks citations a page makes directly, with or without an alias. Each must name an item of the kind it gives:
 
@@ -389,7 +389,7 @@ adi/ap-write: 20
 adi/ap-read: 84
 ```
 
-`decode` runs the decoders from the recording's start and counts the items of each kind. `--kinds` counts only the kinds it names, each as `dp-read` or `adi/dp-read`, and runs only the decoders they need. `--from` and `--to` keep the items that meet that stretch of the recording, in ticks or as times with a unit, and stop the decoders once every item that starts before `--to` has closed.
+`decode` runs the decoders from the recording's start and counts the items of each kind. Without `--recipe`, it takes the `[[decode]]` tables of a sidecar: the hand-written file `--sidecar` names, checked first, or the sidecar bundled in the recording. `--kinds` counts only the kinds it names, each as `dp-read` or `adi/dp-read`, and runs only the decoders they need. `--from` and `--to` keep the items that meet that stretch of the recording, in ticks or as times with a unit, and stop the decoders once every item that starts before `--to` has closed.
 
 `--json` writes each item as a line of JSON instead, in the order the items close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives the line, and the measure its kind takes:
 
@@ -430,9 +430,9 @@ tickwave decode identify-swd.bundle.tickwave --record
 tickwave decode identify-swd.bundle.tickwave --check
 ```
 
-`--check` writes nothing. It says whether the recording's record is current: written by this tickwave's decoders, at their versions, for the tables it reads as `--record` does. It exits with status 0 where the record is current, and 3 where it is missing or stale, naming the analysis that differs. A tickwave release that changes a decoder's output raises its version, so after an upgrade `--check` reports each recording to decode again.
+`--check` writes nothing. It says whether the recording's record is current: written by this tickwave's decoders, at their versions, for the tables it reads as `--record` does, and every checkpoint in it restores. It exits with status 0 where the record is current, and 3 where it is missing or stale, naming the analysis that differs. A tickwave release that changes a decoder's output raises its version, so after an upgrade `--check` reports each recording to decode again. Where the versions match and part of the record doesn't read, such as a checkpoint that doesn't restore, the record is broken and `--check` exits with status 4, as `--full` does below.
 
-`--full`, with `--check`, also decodes the whole recording again and compares the result with the record. Where the versions match but the results differ, it exits with status 4. That is a fault in tickwave: a decoder whose output changed without a new version, or a decode that came out differently twice. Any other problem exits with status 1.
+`--full`, with `--check`, also decodes the whole recording again and compares the result with the record. Where the versions match but the results differ, it exits with status 4. That is a fault in tickwave, as a broken record is: a decoder whose output or state changed without a new version, or a decode that came out differently twice. Any other problem exits with status 1.
 
 ## Repairing a recording
 
