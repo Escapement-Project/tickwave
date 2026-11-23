@@ -9,7 +9,7 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::recipe::{self, Entry, Recipe, Registry};
-use escapement_tickwave_decode::record::{self, At, Options, Reading};
+use escapement_tickwave_decode::record::{self, At, Fault, Options, Reading};
 use escapement_tickwave_decode::{
     AnalysisId, Decoder, Definition, Exchange, Host, HostOptions, Id, Item, Pause, Restorer, Span,
     Tick,
@@ -1077,6 +1077,11 @@ fn a_checkpoint_that_breaks_a_rule_leaves_its_chain_and_the_rest_of_the_record_s
     let broken = rec::record(&payload_of(&broken));
     let mut h = bound(&rec, &recipe, &reg, &[]);
     let r = Reading::new(rec::Opened::open_whole(&broken, &e).unwrap(), &h, &recipe);
+    assert_eq!(
+        r.stale(&recipe),
+        None,
+        "current until a checkpoint is fetched"
+    );
     let root = h.index("swd").unwrap();
     let at = r.checkpoints(root).unwrap()[0];
     let span = Span {
@@ -1089,6 +1094,11 @@ fn a_checkpoint_that_breaks_a_rule_leaves_its_chain_and_the_rest_of_the_record_s
     );
     let why = r.checkpoints(root).unwrap_err();
     assert!(why.contains("broke"), "{why}");
+    let stale = r.stale(&recipe).expect("broken");
+    assert_eq!(
+        (stale.analysis.as_str(), stale.fault),
+        ("swd", Fault::Broken)
+    );
     assert!(r.latest_at(root, Tick::MAX).is_none());
     let sessions = h.index("sessions").unwrap();
     assert!(

@@ -287,6 +287,21 @@ pub fn write_with(
     registry: &Registry,
     options: Options,
 ) -> Result<Written, WriteError> {
+    write_reporting(recording, recipe, registry, options, &mut |_| {})
+}
+
+/// Host steps between calls of a pass's `report`.
+const STEPS_A_REPORT: u64 = 4096;
+
+/// `write_with`, calling `report` now and then with the axis tick every wire analysis has taken
+/// its input to, for a progress bar.
+pub fn write_reporting(
+    recording: &Arc<Recording>,
+    recipe: &Recipe,
+    registry: &Registry,
+    options: Options,
+    report: &mut dyn FnMut(Tick),
+) -> Result<Written, WriteError> {
     let content_id = *recording.content_id().ok_or(WriteError::Live)?.as_bytes();
     let window = recipe::window(recording);
     let Binding {
@@ -360,6 +375,12 @@ pub fn write_with(
     loop {
         let more = h.step()?;
         stats.steps += 1;
+        if stats.steps.is_multiple_of(STEPS_A_REPORT) {
+            let reached = (chains.iter().zip(&root_maps))
+                .map(|(c, map)| map.axis_saturating(h.consumed(c.root)))
+                .min();
+            report(reached.unwrap_or(0));
+        }
         for (k, &a) in ids.iter().enumerate() {
             for c in h.closed(a) {
                 counters[k].count(&c, length);
@@ -479,6 +500,27 @@ pub fn write_with(
     })
 }
 
+/// Why a record is not current for a recipe: the analysis, why the reader doesn't take it, and
+/// which of the two that is.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("analysis {analysis:?}: {why}")]
+pub struct Stale {
+    pub analysis: String,
+    pub why: String,
+    pub fault: Fault,
+}
+
+/// Whether a record not current is stale or broken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// Its stamps differ from what the recipe binds: decoding again with these tables gives
+    /// another record.
+    Stale,
+    /// Its stamps match, and a part of it doesn't read: only a fault in tickwave writes such a
+    /// record.
+    Broken,
+}
+
 /// A record's checkpoint a chain can restore: where it lies, and what the head says of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct At {
@@ -501,8 +543,8 @@ pub struct Reading {
     matched: Vec<Result<usize, String>>,
     summaries: Vec<Result<Vec<Item>, String>>,
     density: Vec<Result<rec::Density, String>>,
-    /// Each chain by its wire analysis.
-    chains: Vec<(AnalysisId, Result<Taken, String>)>,
+    /// Each chain by its wire analysis, and that analysis's id.
+    chains: Vec<(AnalysisId, String, Result<Taken, String>)>,
     /// The chains a checkpoint broke as it was restored, and why: from then on the reader takes
     /// none of their checkpoints.
     broken: std::sync::Mutex<Vec<(AnalysisId, String)>>,
@@ -644,7 +686,7 @@ impl Reading {
                 let order = order.into_iter().map(|(_, a)| a).collect();
                 Ok(Taken { at, order })
             })();
-            chains.push((root, r));
+            chains.push((root, t.id.clone(), r));
         }
         let hosts = recipe.analyses.iter().map(|t| host_id(&t.id)).collect();
         Self {
@@ -682,6 +724,56 @@ impl Reading {
         self.at(a, &self.density)
     }
 
+    /// Why the record is not current for `recipe`, the recipe this reading was made for (FORMAT.md,
+    /// "Using a record"); None where a reader takes all of it. Stale before broken: first an
+    /// analysis whose stamps differ from what the recipe binds (one the reader doesn't take by its
+    /// head, one it reads not taken, one the record holds and the recipe lacks, or a chain's
+    /// analyses, state versions or host version), then one whose stamps match and whose part
+    /// doesn't read (its summaries, its density overview, or a checkpoint of its chain that broke).
+    pub fn stale(&self, recipe: &Recipe) -> Option<Stale> {
+        let of = |analysis: &str, why: String, fault| Stale {
+            analysis: analysis.to_owned(),
+            why,
+            fault,
+        };
+        let named = |k: usize| recipe.analyses[k].id.as_str();
+        for (k, matched) in self.matched.iter().enumerate() {
+            if let Err(why) = matched {
+                return Some(of(named(k), why.clone(), Fault::Stale));
+            }
+        }
+        if let Some(a) = (self.opened.head.analyses.iter())
+            .find(|a| !recipe.analyses.iter().any(|t| t.id == a.id))
+        {
+            let why = "the record holds it, and the recipe doesn't".into();
+            return Some(of(&a.id, why, Fault::Stale));
+        }
+        for (_, name, taken) in &self.chains {
+            if let Err(why) = taken {
+                let why = format!("its chain's checkpoints: {why}");
+                return Some(of(name, why, Fault::Stale));
+            }
+        }
+        for (k, (summaries, density)) in self.summaries.iter().zip(&self.density).enumerate() {
+            if let Err(why) = summaries {
+                let why = format!("its summaries: {why}");
+                return Some(of(named(k), why, Fault::Broken));
+            }
+            if let Err(why) = density {
+                let why = format!("its density overview: {why}");
+                return Some(of(named(k), why, Fault::Broken));
+            }
+        }
+        let broken = self.broken.lock().unwrap_or_else(|e| e.into_inner());
+        let (root, why) = broken.first()?;
+        // A chain breaks only through `checkpoint`, which takes one of the reading's.
+        let name = (self.chains.iter())
+            .find(|(r, _, _)| r == root)
+            .map_or_else(|| format!("{root:?}"), |(_, n, _)| n.clone());
+        let why = format!("a checkpoint of its chain broke: {why}");
+        Some(of(&name, why, Fault::Broken))
+    }
+
     /// The checkpoints of wire analysis `root`'s chain the reader takes: none once one of them
     /// has failed to restore.
     pub fn checkpoints(&self, root: AnalysisId) -> Result<&[At], String> {
@@ -689,9 +781,9 @@ impl Reading {
         if let Some((_, why)) = broken.iter().find(|(r, _)| *r == root) {
             return Err(format!("a checkpoint broke: {why}"));
         }
-        match self.chains.iter().find(|(r, _)| *r == root) {
-            Some((_, Ok(t))) => Ok(&t.at),
-            Some((_, Err(why))) => Err(why.clone()),
+        match self.chains.iter().find(|(r, _, _)| *r == root) {
+            Some((_, _, Ok(t))) => Ok(&t.at),
+            Some((_, _, Err(why))) => Err(why.clone()),
             None => Err("not a chain of the recipe".into()),
         }
     }
@@ -730,8 +822,8 @@ impl Reading {
         if let Err(why) = self.checkpoints(root) {
             return Err(CheckpointError::Broken(why));
         }
-        let order = match self.chains.iter().find(|(r, _)| *r == root) {
-            Some((_, Ok(t))) => &t.order,
+        let order = match self.chains.iter().find(|(r, _, _)| *r == root) {
+            Some((_, _, Ok(t))) => &t.order,
             _ => {
                 return Err(CheckpointError::Broken(
                     "not a chain the reader takes".into(),
