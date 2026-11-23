@@ -28,9 +28,10 @@ percent-encoding = "2.3.2"
 rust-embed = { version = "8.14.0", features = ["mime-guess", "debug-embed"], optional = true }
 blake3 = "1.8.7"
 http-body-util = "0.1.5"
-escapement-tickwave-decode = { version = "0.1.2", path = "../decode", features = ["recipe"] }
+escapement-tickwave-decode = { version = "0.1.2", path = "../decode", features = ["record"] }
 escapement-tickwave-decoders = { version = "0.1.2", path = "../decoders", features = ["recipe"] }
 escapement-tickwave-view = { version = "0.1.2", path = "../view" }
+tempfile = "3.27.0"
 
 [[bin]]
 name = "tickwave"
@@ -41,5 +42,4 @@ path = "src/main.rs"
 viewer = ["dep:rust-embed"]
 
 [dev-dependencies]
-tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }

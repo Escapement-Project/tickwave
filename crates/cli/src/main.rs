@@ -5,6 +5,7 @@
 mod check;
 mod decode;
 mod open;
+mod record;
 
 use std::cell::RefCell;
 use std::fs;
@@ -19,7 +20,9 @@ use clap::{Args, Parser, Subcommand};
 use escapement_tickwave_format::annotations::{self, Included};
 use escapement_tickwave_format::bundle::Tail;
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer, Index};
-use escapement_tickwave_format::header::{AnalogCoding, ChannelKind, Header, MAGIC, Op};
+use escapement_tickwave_format::header::{
+    AnalogCoding, ChannelKind, Header, MAGIC, Op, TRAILER_LEN,
+};
 use escapement_tickwave_format::model::{RateOrigin, Recording, SourceFormat};
 use escapement_tickwave_format::recut::{RecutError, Recutter};
 use escapement_tickwave_format::repair::{RepairError, Repairer};
@@ -145,27 +148,44 @@ enum Command {
         and_open: AndOpen,
     },
     /// Write a copy of a recording with its sidecar's files inside, for a single-file share. The
-    /// sidecar is checked first.
+    /// sidecar is checked first. The copy holds no decode record.
     Bundle {
         recording: PathBuf,
         /// The hand-written TOML file. Its includes are read from beside it.
         sidecar: PathBuf,
-        #[arg(short, long)]
-        output: PathBuf,
+        #[arg(
+            short,
+            long,
+            required_unless_present = "check",
+            conflicts_with = "check"
+        )]
+        output: Option<PathBuf>,
+        /// Write nothing: compare the recording with the copy bundling it with the sidecar would
+        /// write, leaving out both files' auxiliary records, such as a decode record. Exits with
+        /// status 0 where they are alike, and 3 where they differ, saying where. Any other
+        /// problem, such as a sidecar that fails its check, exits with status 1.
+        #[arg(long)]
+        check: bool,
     },
     /// Work with a recording's sidecar annotations.
     Annotations {
         #[command(subcommand)]
         command: AnnotationsCommand,
     },
-    /// Run a recipe's protocol decoders over a recording, from its start, and count the items of
-    /// each kind they decode, or with --json write each item out.
+    /// Run protocol decoders over a recording, from its start, and count the items of each kind
+    /// they decode, or with --json write each item out. With --record, write what they decode into
+    /// the recording as its decode record; with --check, say whether the one it holds is current.
     Decode {
         recording: PathBuf,
-        /// The recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels
-        /// or the analysis it reads.
+        /// A recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels or
+        /// the analysis it reads. Without it or --sidecar, the tables of the sidecar bundled in the
+        /// recording.
+        #[arg(long, conflicts_with = "sidecar")]
+        recipe: Option<PathBuf>,
+        /// A sidecar's hand-written TOML file, whose `[[decode]]` tables to run. Its includes are
+        /// read from beside it, and it is checked against the recording first.
         #[arg(long)]
-        recipe: PathBuf,
+        sidecar: Option<PathBuf>,
         /// Only these kinds of item, separated by commas, each `<kind>` of any analysis or
         /// `<analysis>/<kind>`. Analyses that none of them needs are not run.
         #[arg(long, value_delimiter = ',', value_name = "KINDS")]
@@ -183,6 +203,26 @@ enum Command {
         /// its kind's measure as an inset shows it.
         #[arg(long)]
         json: bool,
+        /// Decode the whole recording and write its decode record into it, in place: its
+        /// summaries, how many items start where, and checkpoints, from which a view decodes any
+        /// stretch at once. Where the record it holds gives the same result already, the file is
+        /// left as it is.
+        #[arg(long, conflicts_with_all = ["check", "kinds", "from", "to", "json"])]
+        record: bool,
+        /// With --record: write a copy with the record here instead, leaving the recording as it
+        /// is.
+        #[arg(short, long, requires = "record")]
+        output: Option<PathBuf>,
+        /// Write nothing: exit with status 0 where the recording's decode record is current for
+        /// these tables and this version's decoders; 3 where it is missing or stale, its stamps
+        /// differing from what the tables bind, naming the analysis; and 4 where its stamps match
+        /// and a part of it doesn't read, broken. Any other problem exits with status 1.
+        #[arg(long, conflicts_with_all = ["kinds", "from", "to", "json"])]
+        check: bool,
+        /// With --check: also decode the whole recording again and compare the result with the
+        /// record's, exiting with status 4 where the versions match and the results differ.
+        #[arg(long, requires = "check", conflicts_with_all = ["kinds", "from", "to", "json"])]
+        full: bool,
     },
     /// Finish a recording cut off before its footer, by a crash, a power cut or a full disk: a
     /// copy with every whole record and a footer for them. Each annotation generator's file goes
@@ -472,12 +512,27 @@ fn main() -> std::process::ExitCode {
         Err(e) if e.downcast_ref::<check::OnlyNoRecord>().is_some() => {
             std::process::ExitCode::from(check::NO_RECORD_EXIT)
         }
+        Err(e) if let Some(&Exit(status)) = e.downcast_ref::<Exit>() => {
+            std::process::ExitCode::from(status)
+        }
         Err(e) => {
             eprintln!("Error: {e:?}");
             std::process::ExitCode::FAILURE
         }
     }
 }
+
+/// A command that has said what it found, and ends with this exit status.
+#[derive(Debug)]
+pub struct Exit(pub u8);
+
+impl std::fmt::Display for Exit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exit status {}", self.0)
+    }
+}
+
+impl std::error::Error for Exit {}
 
 fn run() -> Result<()> {
     let indicatif = IndicatifLayer::new();
@@ -633,7 +688,11 @@ fn execute(command: Command, max: usize) -> Result<()> {
             recording,
             sidecar,
             output,
-        } => bundle_file(&recording, &sidecar, &output),
+            check,
+        } => match output {
+            Some(output) if !check => bundle_file(&recording, &sidecar, &output),
+            _ => bundle_check(&recording, &sidecar),
+        },
         Command::Annotations {
             command:
                 AnnotationsCommand::Check {
@@ -654,29 +713,47 @@ fn execute(command: Command, max: usize) -> Result<()> {
         Command::Decode {
             recording,
             recipe,
+            sidecar,
             kinds,
             from,
             to,
             json,
+            record,
+            output,
+            check,
+            full,
         } => {
-            let text = fs::read_to_string(&recipe)
-                .with_context(|| format!("reading {}", recipe.display()))?;
+            let tables = match (&recipe, &sidecar) {
+                (Some(r), _) => record::Tables::Recipe(r),
+                (None, Some(s)) => record::Tables::Sidecar(s),
+                (None, None) => record::Tables::Bundled,
+            };
+            let registry = escapement_tickwave_decoders::recipe::registry();
+            let options = escapement_tickwave_decode::record::Options::default();
+            if record {
+                return record::write(&registry, &recording, output.as_deref(), tables, options);
+            }
+            if check {
+                return record::check(&registry, &recording, tables, full, options);
+            }
+            let (mut file, _, footer) = read_footer(&recording)?;
+            let recipe = record::recipe_of(&recording, &mut file, &footer, tables)?;
+            drop(file);
             let asked = decode::Asked {
                 kinds,
                 from,
                 to,
                 json,
             };
-            let registry = escapement_tickwave_decoders::recipe::registry();
             // Through the bars' writer only on a terminal, where they share the screen.
             if std::io::stdout().is_terminal()
                 && let Some(w) = tracing_indicatif::writer::get_indicatif_stdout_writer()
             {
                 let mut out = std::io::BufWriter::with_capacity(1 << 16, w);
-                decode::decode(&registry, &recording, &text, &asked, &mut out)
+                decode::decode(&registry, &recording, recipe, &asked, &mut out)
             } else {
                 let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
-                decode::decode(&registry, &recording, &text, &asked, &mut out)
+                decode::decode(&registry, &recording, recipe, &asked, &mut out)
             }
         }
         Command::Repair {
@@ -1575,7 +1652,15 @@ fn resolve_sidecar(
     sidecar: &Path,
     files: &SidecarFiles,
 ) -> Result<annotations::Checked> {
-    match resolve_files(header, recording, files) {
+    reported(sidecar, resolve_files(header, recording, files))
+}
+
+/// `checked`, the check of the sidecar `sidecar`, or a failure with each problem printed.
+fn reported(
+    sidecar: &Path,
+    checked: Result<annotations::Checked, Vec<String>>,
+) -> Result<annotations::Checked> {
+    match checked {
         Ok(resolved) => Ok(resolved),
         Err(problems) => {
             for problem in &problems {
@@ -1587,6 +1672,19 @@ fn resolve_sidecar(
             }
         }
     }
+}
+
+/// A sidecar's `files` checked against a recording whose header is `header`, as a bundle of it
+/// is: its `recording` names the file it was bundled from, so it isn't held against a name.
+fn resolve_bundled(
+    header: &Header,
+    files: &SidecarFiles,
+) -> Result<annotations::Checked, Vec<String>> {
+    let included: Vec<Included<'_>> = files[1..]
+        .iter()
+        .map(|(name, text)| Included { name, text })
+        .collect();
+    annotations::resolve(&files[0].1, &included, header, None)
 }
 
 /// Checks a sidecar against its recording, the JSON written to `out`.
@@ -1705,57 +1803,112 @@ fn check_decoded(
     }
 }
 
+/// The copy bundling a sidecar's files into a recording writes, to compare: the recording's first
+/// `keep` bytes, then `tail`; or, where the recording is written again, a file of its own and its
+/// length.
+enum Bundled {
+    Append { keep: u64, tail: Vec<u8> },
+    Whole(fs::File, u64),
+}
+
+impl Bundled {
+    fn len(&self) -> u64 {
+        match self {
+            Bundled::Append { keep, tail } => keep + tail.len() as u64,
+            Bundled::Whole(_, len) => *len,
+        }
+    }
+
+    /// Reads `len` bytes of the copy from `at`, the recording's bytes from `file`.
+    fn fetch<'a>(
+        &'a mut self,
+        file: &'a mut fs::File,
+    ) -> impl FnMut(u64, u32) -> Result<Vec<u8>> + 'a {
+        let total = self.len();
+        move |at, len| {
+            let end = at
+                .checked_add(u64::from(len))
+                .filter(|&e| e <= total)
+                .with_context(|| format!("bytes {at} to {at} + {len} past the copy's end"))?;
+            match &mut *self {
+                Bundled::Whole(copy, _) => record::fetch(copy)(at, len),
+                Bundled::Append { keep, tail } => {
+                    let mut out = Vec::with_capacity(len as usize);
+                    if at < *keep {
+                        let upto = end.min(*keep);
+                        out.extend(record::fetch(file)(at, (upto - at) as u32)?);
+                    }
+                    if end > *keep {
+                        let from = (at.max(*keep) - *keep) as usize;
+                        out.extend_from_slice(&tail[from..(end - *keep) as usize]);
+                    }
+                    Ok(out)
+                }
+            }
+        }
+    }
+}
+
+/// What bundling `files` into the recording open as `file`, with footer `head`, changes, at the
+/// converter's level.
+fn bundled_tail(file: &mut fs::File, head: &Footer, files: SidecarFiles) -> Result<Tail> {
+    let footer_record = record::fetch(file)(head.trailer.footer_offset, head.trailer.footer_len)?;
+    escapement_tickwave_format::bundle::bundled_tail(
+        &footer_record,
+        head,
+        files.into_iter().collect(),
+        bundle_level(),
+        record::fetch(file),
+    )
+}
+
+/// A sidecar is small, and read once: bundled at the converter's level.
+fn bundle_level() -> i32 {
+    Settings::default().level
+}
+
+/// Writes the recording at `recording`, open as `file`, again into `out` through a `Recutter`
+/// with `files` as its sidecar, a megabyte at a time.
+fn recut_with_sidecar(
+    recording: &Path,
+    file: &mut fs::File,
+    files: std::collections::BTreeMap<String, String>,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let mut recutter = Recutter::new(WriteOptions {
+        level: bundle_level(),
+        ..WriteOptions::default()
+    });
+    recutter.sidecar(files);
+    file.seek(SeekFrom::Start(0))?;
+    let mut chunk = vec![0; 1 << 20];
+    loop {
+        let n = file.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        recutter
+            .feed(&chunk[..n])
+            .with_context(|| format!("reading {}", recording.display()))?;
+        out.write_all(recutter.output())?;
+        let written = recutter.output().len();
+        recutter.consume(written);
+    }
+    out.write_all(&recutter.finish()?.tail)?;
+    Ok(())
+}
+
 fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()> {
     let (mut file, _, head) = read_footer(recording)?;
     let (resolved, files) = load_sidecar(&head.header, recording, sidecar)?;
-    let mut record = vec![0; head.trailer.footer_len as usize];
-    file.seek(SeekFrom::Start(head.trailer.footer_offset))?;
-    file.read_exact(&mut record)?;
-    // At the converter's level: a sidecar is small, and read once.
-    let level = Settings::default().level;
-    let fetch = |offset: u64, len: u32| -> Result<Vec<u8>> {
-        let mut bytes = vec![0; len as usize];
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(&mut bytes)?;
-        Ok(bytes)
-    };
-    let tail = escapement_tickwave_format::bundle::bundled_tail(
-        &record,
-        &head,
-        files.into_iter().collect(),
-        level,
-        fetch,
-    )?;
-    match tail {
+    match bundled_tail(&mut file, &head, files)? {
         Tail::Append { keep, tail } => {
             write_atomically(output, |out| copy_then(&mut file, keep, &tail, out))?
         }
         // A recorder's file: its annotations are written again in parts with the copy.
-        Tail::Recut(files) => {
-            let mut recutter = Recutter::new(WriteOptions {
-                level,
-                ..WriteOptions::default()
-            });
-            recutter.sidecar(files);
-            file.seek(SeekFrom::Start(0))?;
-            write_atomically(output, |out| {
-                let mut chunk = vec![0; 1 << 20];
-                loop {
-                    let n = file.read(&mut chunk)?;
-                    if n == 0 {
-                        break;
-                    }
-                    recutter
-                        .feed(&chunk[..n])
-                        .with_context(|| format!("reading {}", recording.display()))?;
-                    out.write_all(recutter.output())?;
-                    let written = recutter.output().len();
-                    recutter.consume(written);
-                }
-                out.write_all(&recutter.finish()?.tail)?;
-                Ok(())
-            })?
-        }
+        Tail::Recut(files) => write_atomically(output, |out| {
+            recut_with_sidecar(recording, &mut file, files, out)
+        })?,
     }
     let (_, _, check) = read_footer(output)?;
     if check.header.content_id != head.header.content_id {
@@ -1768,6 +1921,181 @@ fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()> {
         resolved.annotations.len() + resolved.pending.len()
     );
     Ok(())
+}
+
+/// `bundle --check`: whether the recording is alike, but for both files' auxiliary records, to
+/// the copy bundling the sidecar into it would write (FORMAT.md, "Files alike but for their
+/// auxiliary records"). Fails with `record::STALE_EXIT` where they differ, saying where. The
+/// recording is a bundle of the one the sidecar names, so its name isn't held against it.
+fn bundle_check(recording: &Path, sidecar: &Path) -> Result<()> {
+    use escapement_tickwave_format::auxiliary::{Segment, auxiliary_free};
+    let (mut file, _, head) = read_footer(recording)?;
+    let files = read_sidecar(sidecar)?;
+    reported(sidecar, resolve_bundled(&head.header, &files))?;
+    // A copy written again goes to a file of its own, as a recorder's file runs to gigabytes.
+    let mut copy = match bundled_tail(&mut file, &head, files)? {
+        Tail::Append { keep, tail } => Bundled::Append { keep, tail },
+        Tail::Recut(files) => {
+            let mut out = tempfile::tempfile().context("a temporary file for the copy")?;
+            let mut writer = std::io::BufWriter::new(&mut out);
+            recut_with_sidecar(recording, &mut file, files, &mut writer)?;
+            writer.flush()?;
+            drop(writer);
+            let len = out.seek(SeekFrom::End(0))?;
+            Bundled::Whole(out, len)
+        }
+    };
+    let footer_record =
+        record::fetch(&mut file)(head.trailer.footer_offset, head.trailer.footer_len)?;
+    let ours = auxiliary_free(&footer_record, &head, record::fetch(&mut file))?;
+    let mut copy_file = file.try_clone()?;
+    let copy_head = {
+        let len = copy.len();
+        let from = len.saturating_sub(FIRST_READ as u64);
+        let mut fetch = copy.fetch(&mut copy_file);
+        let mut from = from;
+        loop {
+            let tail = fetch(from, (len - from) as u32)?;
+            match Footer::parse(&tail, len) {
+                Ok(footer) => break footer,
+                Err(DecodeError::NeedFrom(at)) if at < from => from = at,
+                Err(e) => return Err(e).context("parsing the copy's footer"),
+            }
+        }
+    };
+    let copy_record = copy.fetch(&mut copy_file)(
+        copy_head.trailer.footer_offset,
+        copy_head.trailer.footer_len,
+    )?;
+    let theirs = auxiliary_free(&copy_record, &copy_head, copy.fetch(&mut copy_file))?;
+    let differ = |why: String| -> Result<()> {
+        eprintln!(
+            "{}: differs from the copy bundling {} would write: {why}",
+            recording.display(),
+            sidecar.display()
+        );
+        Err(Exit(record::STALE_EXIT).into())
+    };
+    let (ours, theirs) = match (ours, theirs) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(why), _) => return differ(format!("the recording is alike to no file: {why}")),
+        (_, Err(why)) => return differ(format!("the copy is alike to no file: {why}")),
+    };
+    let total: u64 = (ours.iter())
+        .map(|s| match s {
+            Segment::File { len, .. } => *len,
+            Segment::Bytes(b) => b.len() as u64,
+        })
+        .sum();
+    let tail_len = match ours.last() {
+        Some(Segment::Bytes(b)) => b.len() as u64,
+        _ => 0,
+    };
+    let at = first_difference(
+        &ours,
+        &mut record::fetch(&mut file),
+        &theirs,
+        &mut copy.fetch(&mut copy_file),
+    )?;
+    if let Some(at) = at {
+        let part = if at >= total {
+            "past the recording's end".to_owned()
+        } else if at < total - tail_len {
+            "in its records".to_owned()
+        } else if at < total - TRAILER_LEN as u64 {
+            "in its footer".to_owned()
+        } else {
+            "in its trailer".to_owned()
+        };
+        return differ(format!(
+            "at byte {at} of their auxiliary-free forms, {part}"
+        ));
+    }
+    info!(
+        "{}: carries {} as it is, but for its auxiliary records",
+        recording.display(),
+        sidecar.display()
+    );
+    Ok(())
+}
+
+/// Where two auxiliary-free forms first differ, each read through its fetch; None where they are
+/// equal, byte for byte.
+fn first_difference(
+    a: &[escapement_tickwave_format::auxiliary::Segment],
+    fa: &mut dyn FnMut(u64, u32) -> Result<Vec<u8>>,
+    b: &[escapement_tickwave_format::auxiliary::Segment],
+    fb: &mut dyn FnMut(u64, u32) -> Result<Vec<u8>>,
+) -> Result<Option<u64>> {
+    let mut ra = Form::new(a);
+    let mut rb = Form::new(b);
+    let mut at = 0u64;
+    loop {
+        let x = ra.read(1 << 20, fa)?;
+        let y = rb.read(1 << 20, fb)?;
+        if let Some(k) = x.iter().zip(&y).position(|(p, q)| p != q) {
+            return Ok(Some(at + k as u64));
+        }
+        if x.len() != y.len() {
+            return Ok(Some(at + x.len().min(y.len()) as u64));
+        }
+        if x.is_empty() {
+            return Ok(None);
+        }
+        at += x.len() as u64;
+    }
+}
+
+/// A reader of an auxiliary-free form, from its start.
+struct Form<'a> {
+    segments: &'a [escapement_tickwave_format::auxiliary::Segment],
+    /// The segment under way, and how far into it.
+    k: usize,
+    into: u64,
+}
+
+impl<'a> Form<'a> {
+    fn new(segments: &'a [escapement_tickwave_format::auxiliary::Segment]) -> Self {
+        Self {
+            segments,
+            k: 0,
+            into: 0,
+        }
+    }
+
+    /// The form's next `n` bytes, fewer only at its end.
+    fn read(
+        &mut self,
+        n: usize,
+        fetch: &mut dyn FnMut(u64, u32) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        use escapement_tickwave_format::auxiliary::Segment;
+        let mut out = Vec::with_capacity(n);
+        while out.len() < n && self.k < self.segments.len() {
+            let want = (n - out.len()) as u64;
+            let (left, got) = match &self.segments[self.k] {
+                Segment::File { at, len } => {
+                    let take = want.min(len - self.into);
+                    (len - self.into, fetch(at + self.into, take as u32)?)
+                }
+                Segment::Bytes(bytes) => {
+                    let from = self.into as usize;
+                    let take = (want as usize).min(bytes.len() - from);
+                    (
+                        (bytes.len() - from) as u64,
+                        bytes[from..from + take].to_vec(),
+                    )
+                }
+            };
+            self.into += got.len() as u64;
+            out.extend_from_slice(&got);
+            if got.len() as u64 == left {
+                self.k += 1;
+                self.into = 0;
+            }
+        }
+        Ok(out)
+    }
 }
 
 fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {

@@ -98,14 +98,14 @@ struct Asking<'a> {
     wanted: &'a BTreeMap<String, Vec<String>>,
 }
 
-/// Runs `recipe_text`'s analyses over the recording at `path` through `registry`, writing the
-/// items `asked` names to `out`. Where a label written out reads a field of an item it links to,
+/// Runs `recipe`'s analyses over the recording at `path` through `registry`, writing the items
+/// `asked` names to `out`. Where a label written out reads a field of an item it links to,
 /// a first pass keeps the items labels read, so the second writes every line whole in the order
 /// the items close.
 pub fn decode(
     registry: &Registry,
     path: &Path,
-    recipe_text: &str,
+    mut recipe: Recipe,
     asked: &Asked,
     out: &mut dyn Write,
 ) -> Result<()> {
@@ -114,7 +114,6 @@ pub fn decode(
         Recording::open(Arc::new(file), Cache::new(CACHE))
             .with_context(|| format!("reading {}", path.display()))?,
     );
-    let mut recipe = Recipe::parse(recipe_text)?;
     let axis = |t: &Option<String>| -> Result<Option<i64>> {
         let Some(t) = t else {
             return Ok(None);
@@ -680,6 +679,10 @@ pub(crate) mod tests {
         std::fs::write(path, bytes).unwrap();
     }
 
+    fn recipe(text: &str) -> Recipe {
+        Recipe::parse(text).unwrap()
+    }
+
     const RECIPE: &str = r#"
 [[decode]]
 id = "late"
@@ -703,7 +706,7 @@ inputs = { line = "line" }
                     ..Asked::default()
                 };
                 let mut out = vec![];
-                decode(&registry(), &path, RECIPE, &a, &mut out).unwrap();
+                decode(&registry(), &path, recipe(RECIPE), &a, &mut out).unwrap();
                 String::from_utf8(out).unwrap()
             };
             let (start, end) = (origin + 1010, origin + 3000);
@@ -821,7 +824,7 @@ inputs = { line = "line" }
                 ..Asked::default()
             };
             let mut out = vec![];
-            decode(&groups_registry(), &path, GROUPS, &a, &mut out).unwrap();
+            decode(&groups_registry(), &path, recipe(GROUPS), &a, &mut out).unwrap();
             (String::from_utf8(out).unwrap().lines())
                 .map(|l| {
                     let v: serde_json::Value = serde_json::from_str(l).unwrap();
