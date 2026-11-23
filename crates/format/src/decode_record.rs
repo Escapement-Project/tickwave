@@ -27,6 +27,19 @@ pub const TICK_LIMIT: i64 = 1 << 62;
 pub const MAX_SHIFT: u8 = 62;
 /// The payload's fixed fields before the frames' lengths.
 pub const PREFIX: usize = 22;
+/// The most frames a head can list: each takes at least 5 of its decoded bytes (its wire
+/// analysis, its count of checkpoints and the first checkpoint's three numbers, a byte each), and
+/// a head decodes to at most `MAX_HEAD`.
+const FRAMES_AT_MOST: usize = MAX_HEAD / 5;
+/// The most bytes a record's head can take, as `Opened::open` takes it from the record's start to
+/// its density frame's end: the record's kind and length, the payload's prefix, a frame length
+/// for each frame a head can list, and the head and density frames, each at zstd's bound for its
+/// largest decoded length. A reader that fetches the head refuses a place whose head is longer.
+pub const HEAD_AT_MOST: usize = record::PAYLOAD_AT
+    + PREFIX
+    + 4 * FRAMES_AT_MOST
+    + compress_bound(MAX_HEAD)
+    + compress_bound(MAX_DENSITY);
 /// zstd's level and window log for every frame of the record.
 pub const LEVEL: i32 = 19;
 pub const WINDOW_LOG: u32 = 17;
@@ -1441,6 +1454,48 @@ mod tests {
             read(r#"{"decode":{"offset":1e20,"length":200,"head":60}}"#),
             None
         );
+    }
+
+    /// `HEAD_AT_MOST` counts a frame length for each frame a head can list: the least a listed
+    /// frame takes of the head is a byte for each of five numbers, as it holds at least one
+    /// checkpoint.
+    #[test]
+    fn the_least_frame_a_head_lists_takes_five_of_its_bytes() {
+        let least = WFrame {
+            wire: 0,
+            checkpoints: vec![WEntry {
+                consumed: 0,
+                observed: 0,
+                length: 0,
+            }],
+        };
+        assert_eq!(postcard::to_allocvec(&least).unwrap().len(), 5);
+        let head = |checkpoints| WHead {
+            content_id: [0; 32],
+            host_version: 1,
+            analyses: vec![WAnalysis {
+                id: "a".into(),
+                decoder: "d".into(),
+                major: 1,
+                output: 1,
+                state: 1,
+                inputs: vec![("p".into(), WInput::Channel("c".into()))],
+                settings: vec![],
+                summaries: vec![],
+            }],
+            frames: vec![WFrame {
+                wire: 0,
+                checkpoints,
+            }],
+        };
+        let e = read_head(head(vec![])).unwrap_err();
+        assert!(e.0.contains("no checkpoint"), "{e:?}");
+        let one = WEntry {
+            consumed: 1,
+            observed: 1,
+            length: 1,
+        };
+        read_head(head(vec![one])).unwrap();
     }
 
     fn item(w: WItem) -> Result<Item, RecordError> {

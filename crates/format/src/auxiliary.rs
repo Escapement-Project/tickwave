@@ -25,29 +25,39 @@ pub enum Segment {
 /// The decode record a header places and its bytes, framing included, or why a reader ignores it.
 pub type Found = Result<(Place, Vec<u8>), String>;
 
-/// The decode record the header's `auxiliary` places, through `fetch`: None where it places none,
-/// and why a reader ignores it where those bytes are not one whole decode record of that length,
-/// its check verified, ending before the footer starts.
-pub fn placed<E: From<DecodeError>>(
-    footer: &Footer,
-    mut fetch: impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
-) -> Result<Option<Found>, E> {
-    let Some(place) = footer.header.auxiliary.and_then(|a| a.decode) else {
-        return Ok(None);
-    };
+/// Where the header's `auxiliary` places the decode record, fetching nothing: None where it places
+/// none, and why a reader ignores it where the place lies outside the records between the
+/// preamble and the footer.
+pub fn decode_place(footer: &Footer) -> Option<Result<Place, String>> {
+    let place = footer.header.auxiliary.and_then(|a| a.decode)?;
     let fits = (place.offset.checked_add(place.length))
         .is_some_and(|end| end <= footer.trailer.footer_offset)
         && place.offset >= crate::header::PREAMBLE_LEN as u64;
-    if !fits {
-        return Ok(Some(Err(format!(
+    Some(match fits {
+        true => Ok(place),
+        false => Err(format!(
             "the header places it at bytes {} to {}, outside the records between the preamble's \
              end at {} and the footer's start at {}",
             place.offset,
             place.offset.saturating_add(place.length),
             crate::header::PREAMBLE_LEN,
             footer.trailer.footer_offset
-        ))));
-    }
+        )),
+    })
+}
+
+/// The decode record the header's `auxiliary` places, through `fetch`: None where it places none,
+/// and why a reader ignores it where its place lies outside the records (`decode_place`) or those
+/// bytes are not one whole decode record of that length, its check verified.
+pub fn placed<E: From<DecodeError>>(
+    footer: &Footer,
+    mut fetch: impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
+) -> Result<Option<Found>, E> {
+    let place = match decode_place(footer) {
+        None => return Ok(None),
+        Some(Err(why)) => return Ok(Some(Err(why))),
+        Some(Ok(place)) => place,
+    };
     let Ok(len) = u32::try_from(place.length) else {
         return Ok(Some(Err(
             "the header places one longer than a record".into()
