@@ -289,6 +289,19 @@ side panel read the window chain's items. A label that names a linked item's fie
 the same store, once it has closed there. The UI locks the host briefly each frame, waiting at most
 for the decoder step under way.
 
+Where the recording holds a decode record current for the recipe, the decode reads its head at
+open and draws from it at once: each analysis's density overview zoomed out, and its summaries
+wherever no window is derived. A chain the record gives whole runs no forward pass. Its windows
+are derived from the record's checkpoints, fetching the frame that holds the latest before each,
+and are never provisional. The overview says how many items start where but not how long any is,
+so a window with few enough items to draw apart is derived, for its items to say whether they
+are. Where a window holds a summary item open across its end, the view shows the record's closed
+one. A chain the record doesn't give whole decodes as without it, and so does a chain whose
+checkpoint breaks as a window fetches it. A change in the Decoders tab reads the record again for
+the analyses as changed: a chain changed runs its pass from the start, and changed back takes the
+record again. The tab says what each analysis takes from the record, and why not where it
+doesn't.
+
 ## From the command line
 
 `tickwave decode REC --recipe FILE` runs a recipe's analyses over a recording, from its start, and

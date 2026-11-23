@@ -56,7 +56,8 @@ A chain's checkpoint can also be kept as data, as a decode record keeps it (FORM
 `write_state`. `checkpoint_from_data` makes a checkpoint from such data again: it holds each item
 to its schema and makes each decoder through the restorer `set_restorer` gave its analysis.
 `derive_from` derives a window from that checkpoint wherever the forward pass stands, and
-`window_settled` says when the window chain takes no more turns.
+`window_settled` says when the window chain takes no more turns. `hold` keeps a chain's forward
+runs where they stand, taking no turns, for a view that a decode record gives what the pass would.
 
 ## Features
 
@@ -72,8 +73,10 @@ to its schema and makes each decoder through the restorer `set_restorer` gave it
 - `record`: the decode record (FORMAT.md, "Decode record"), with `recipe`. `record::write` runs
   the forward pass that writes a recipe's record over a recording. `record::Reading` takes what a
   reader uses of a record, as "Using a record" says: each analysis's summaries and density
-  overview, and the checkpoints a window is derived from. The format crate's `decode_record` holds
-  the record's encoding and its bounds.
+  overview, and the checkpoints a window is derived from. `summary_store` holds an analysis's
+  summaries in a store of their own, and `close_summaries` puts the record's closed summary items
+  in place of those a settled window chain holds open across its end. The format crate's
+  `decode_record` holds the record's encoding and its bounds.
 
 With no default features, the crate is the contract and the host alone, and builds for wasm32.
 

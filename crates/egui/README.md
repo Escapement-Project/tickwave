@@ -238,6 +238,13 @@ those items. A window the pass hasn't reached yet is decoded from its own start,
 with dashed outlines until the pass gets there. Checkpoints take at most 64 MiB, unless
 `DecodeOptions` says otherwise.
 
+A recording that holds a decode record current for the recipe (`tickwave decode --record`) draws
+from it at once: zoomed out its density overview, and its summaries, such as SWD's sessions and
+groups. A chain the record gives whole runs no forward pass, and `Decode::progress` says it has
+finished. Its windows are decoded from the record's checkpoints, each fetched from the file as a
+window needs it, and are never provisional. A chain the record doesn't give, stale or broken,
+decodes as without one.
+
 `Graph::decoded` draws a graph with a decode's tracks under it, from a `DecodeState` the host
 keeps as it keeps the `ViewState`. `DecodedGraph::panel` places the side panel beside the plot,
 or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen` let
@@ -260,10 +267,12 @@ The side panel has four tabs:
   condition. A click selects one.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines.
 - **Decoders**: each analysis under the one it reads, with its inputs, its settings as controls,
-  and how far its pass has come. A setting changed decodes that analysis's chain again, and the
-  window on screen at once, provisional until the pass reaches it. Below them, a decoder can be
-  added: one reading the recording's channels, bound to a channel per port, one reading an
-  analysis already there, or a preset stack. An analysis can be removed, with what reads it.
+  how far its pass has come, and what it takes from the decode record. A setting changed decodes
+  that analysis's chain again, and the window on screen at once, provisional until the pass
+  reaches it; changed back to what the record holds, the chain takes the record again. Below
+  them, a decoder can be added: one reading the recording's channels, bound to a channel per
+  port, one reading an analysis already there, or a preset stack. An analysis can be removed,
+  with what reads it.
 
 `Decode::recipe` gives the recipe as the reader has changed it, for a host that saves it.
 
