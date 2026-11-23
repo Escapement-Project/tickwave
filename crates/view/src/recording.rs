@@ -1887,6 +1887,23 @@ impl Recording {
         self.finished().map(|f| f.footer().header.content_id)
     }
 
+    /// Where a finished file's header places its decode record (FORMAT.md, "Decode record"), for
+    /// a reader to fetch with `stored`, its head first: None where it places none, or while the
+    /// file is being written, and why a reader ignores it where the place lies outside the records
+    /// between the preamble and the footer (`auxiliary::decode_place`).
+    pub fn decode_place(
+        &self,
+    ) -> Option<Result<escapement_tickwave_format::decode_record::Place, String>> {
+        let f = self.finished()?;
+        escapement_tickwave_format::auxiliary::decode_place(&f.footer())
+    }
+
+    /// `len` of the file's bytes from `offset`, as stored: for a record the view doesn't read
+    /// itself, such as the decode record.
+    pub fn stored(&self, offset: u64, len: usize) -> Result<Vec<u8>, Error> {
+        Ok(read(&*self.bytes, offset, len)?)
+    }
+
     /// Its number in this process, which no other recording shares, the same file opened again
     /// included.
     pub fn identity(&self) -> u64 {
@@ -2382,6 +2399,57 @@ mod tests {
                 "after edge {k}"
             );
         }
+    }
+
+    /// Where a finished file's header places its decode record between the preamble and the
+    /// footer, its bytes as stored; where it places none, none; and where the place runs past
+    /// the footer or into the preamble, why a reader ignores it.
+    #[test]
+    fn a_decode_record_is_placed_and_its_bytes_read_as_stored() {
+        use escapement_tickwave_format::auxiliary;
+        use escapement_tickwave_format::decode::{DecodeError, Footer};
+        use escapement_tickwave_format::decode_record::{self, Place};
+        use escapement_tickwave_format::header::Auxiliary;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../web/fixtures/identify-swd.tickwave");
+        let plain = std::fs::read(path).unwrap();
+        let mut payload = decode_record::VERSION.to_le_bytes().to_vec();
+        payload.extend([0; 20]);
+        payload.extend([7; 40]);
+        let record = decode_record::record(&payload);
+        let f = Footer::parse(&plain, plain.len() as u64).unwrap();
+        let at = f.trailer.footer_offset as usize;
+        let footer = &plain[at..at + f.trailer.footer_len as usize];
+        let fetch = |at: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
+            Ok(plain[at as usize..at as usize + len as usize].to_vec())
+        };
+        let p = auxiliary::place_decode_record(footer, &f, Some(&record), fetch).unwrap();
+        let file = [&plain[..p.keep as usize], &p.tail].concat();
+        let open = |b: &[u8]| Recording::open(Arc::new(b.to_vec()), Cache::new(1 << 20)).unwrap();
+        assert!(open(&plain).decode_place().is_none());
+        let rec = open(&file);
+        let place = rec.decode_place().unwrap().unwrap();
+        assert_eq!(place.offset, p.keep);
+        let stored = rec.stored(place.offset, place.length as usize).unwrap();
+        assert_eq!(stored, record);
+        let start = rec.finished().unwrap().footer().trailer.footer_offset;
+        for bad in [
+            Place {
+                offset: start - place.length + 1,
+                ..place
+            },
+            Place { offset: 3, ..place },
+            Place {
+                offset: u64::MAX - 1,
+                ..place
+            },
+        ] {
+            let f = rec.finished().unwrap();
+            f.footer.write().unwrap().header.auxiliary = Some(Auxiliary { decode: Some(bad) });
+            let why = rec.decode_place().unwrap().unwrap_err();
+            assert!(why.contains("outside the records"), "{bad:?}: {why}");
+        }
+        assert!(rec.stored(file.len() as u64 - 2, 4).is_err());
     }
 
     /// A block or overview block not yet written is decoded once, however many snapshots hold
