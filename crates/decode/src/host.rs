@@ -1209,6 +1209,8 @@ struct Run {
     finished: Option<Tick>,
     /// The host refused one of its turns, so it runs no more.
     refused: bool,
+    /// Held where it stands (`Host::hold`): it takes no turns.
+    held: bool,
     consumed: Tick,
     /// How many observations its decoder has taken from the wire.
     observed: u64,
@@ -2551,6 +2553,7 @@ impl Host {
         });
         r.finished.is_none()
             && !r.refused
+            && !r.held
             && !r.out
             && (!r.started || r.fresh || r.more)
             && !blocked
@@ -2770,6 +2773,24 @@ impl Host {
             bytes: 0,
         });
         Ok(())
+    }
+
+    /// Holds wire analysis `a`'s forward run and every run stacked on it where they stand, or with
+    /// `on` false lets them go on: held, they take no turns, so the forward pass doesn't run over
+    /// the chain, as where a decode record gives a view what the pass would. Window chains run as
+    /// they would. A run that replaces them, as `rebind`, `replace`, `restore` and `seek` start,
+    /// isn't held.
+    pub fn hold(&mut self, a: AnalysisId, on: bool) -> Result<(), CheckpointError> {
+        let root = self.root(a)?;
+        for x in self.below(root) {
+            self.analyses[x].run.held = on;
+        }
+        Ok(())
+    }
+
+    /// Whether analysis `a`'s forward run is held (`hold`).
+    pub fn held(&self, a: AnalysisId) -> bool {
+        self.analyses[a.index()].run.held
     }
 
     /// Makes analysis `a`'s forward run record each item as it closes, kept or not, for `closed`
@@ -3055,6 +3076,29 @@ impl Host {
         !self.chains.iter().any(|c| c.id == w) || self.window_done(id)
     }
 
+    /// The stores of window chain `w`'s runs, each with its analysis, once the chain takes no more
+    /// turns; None while it does, or once it is retired.
+    #[cfg(feature = "record")]
+    pub(crate) fn settled_window_stores(
+        &mut self,
+        w: WindowId,
+    ) -> Option<Vec<(AnalysisId, &mut Store)>> {
+        let live = self.chains.iter().any(|c| c.id == w);
+        if !live || !self.window_settled(w) {
+            return None;
+        }
+        let stores = (self.analyses.iter_mut().enumerate())
+            .filter_map(|(x, an)| {
+                let run = an
+                    .windows
+                    .iter_mut()
+                    .find(|r| r.id.generation == w.generation)?;
+                Some((AnalysisId(x as u16), &mut run.store))
+            })
+            .collect();
+        Some(stores)
+    }
+
     /// Retires window chain `w`: its runs never run again, and their decoders, stores, queues,
     /// reads and forked source are dropped. `window_run` finds none of them afterwards. A chain
     /// retired already is left as it is.
@@ -3189,6 +3233,7 @@ impl Run {
             fresh: false,
             finished: None,
             refused: false,
+            held: false,
             consumed: local.unwrap_or(Tick::MIN),
             observed: 0,
             frontier: Tick::MIN,

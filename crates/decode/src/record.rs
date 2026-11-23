@@ -5,7 +5,7 @@
 use crate::recipe::{self, Binding, Recipe, RecipeError, Registry};
 use crate::{
     AnalysisId, Checkpoint, CheckpointError, Closed, Derived, Host, HostOptions, Item, Refusal,
-    SettingId, SettingType, Span, Status, Tick,
+    SettingId, SettingType, Span, Status, Store, Tick, WindowId,
 };
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::decode_record as rec;
@@ -722,6 +722,38 @@ impl Reading {
     /// Analysis `a`'s density overview.
     pub fn density(&self, a: AnalysisId) -> Result<&rec::Density, &str> {
         self.at(a, &self.density)
+    }
+
+    /// Analysis `a`'s summaries in a store of their own, each closed: what a view reads of the
+    /// analysis where it has derived no window.
+    pub fn summary_store(&self, a: AnalysisId) -> Result<Store, &str> {
+        let items = self.summaries(a)?;
+        Ok(Store::restored(
+            items.iter().map(|i| (i.clone(), None)).collect(),
+            vec![],
+        ))
+    }
+
+    /// Puts each summary item the reading takes in place of the same item open in window chain
+    /// `w`'s stores, once the chain takes no more turns: an SWD session or group open across the
+    /// window's end, which the forward pass closes only past it. Returns how many it put: none
+    /// while the chain runs.
+    pub fn close_summaries(&self, host: &mut Host, w: WindowId) -> usize {
+        let Some(stores) = host.settled_window_stores(w) else {
+            return 0;
+        };
+        let mut put = 0;
+        for (a, store) in stores {
+            let Ok(summaries) = self.summaries(a) else {
+                continue;
+            };
+            for id in store.open_ids() {
+                if let Some(s) = summaries.iter().find(|s| s.id == id) {
+                    put += usize::from(store.close_from(s.clone()));
+                }
+            }
+        }
+        put
     }
 
     /// Why the record is not current for `recipe`, the recipe this reading was made for (FORMAT.md,

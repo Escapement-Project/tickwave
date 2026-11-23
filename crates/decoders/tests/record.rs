@@ -1584,3 +1584,129 @@ fn a_recipe_listing_an_analysis_before_what_it_reads_writes_the_same_record_and_
         assert!(held >= 4, "{held} windows hold items");
     }
 }
+
+/// A chain held takes no turns, so no forward pass runs over it, while a window derived beside it
+/// from the record's checkpoint settles and another chain runs. Let go, it runs from where it was
+/// held; a run that replaces it, as a change of its settings starts, isn't held.
+#[test]
+fn a_held_chain_runs_no_pass_while_a_window_derives_beside_it() {
+    let (rec, recipe) = swd();
+    let reg = registry();
+    let w = written(&rec, &recipe, &reg);
+    let mut h = bound(&rec, &recipe, &reg, &[]);
+    let r = Reading::new(
+        rec::Opened::open_whole(&w.record, &expect(&rec)).unwrap(),
+        &h,
+        &recipe,
+    );
+    let [swd, sessions, clock] = ["swd", "sessions", "clock"].map(|n| h.index(n).unwrap());
+    assert!(
+        h.hold(sessions, true).is_err(),
+        "a stacked analysis isn't a chain's root"
+    );
+    h.hold(swd, true).unwrap();
+    assert!(h.held(swd) && h.held(sessions) && !h.held(clock));
+    let at = r.checkpoints(swd).unwrap()[2];
+    let span = Span {
+        start: at.entry.consumed + 1_000,
+        end: at.entry.consumed + 20_000,
+    };
+    let d = (r.derive(&mut h, swd, span, at, frame_of(&r, &w.record, at))).unwrap();
+    h.run_until(|_| false).unwrap();
+    assert!(h.window_settled(d.window));
+    let run = h.window_run(d.window, swd).unwrap();
+    assert!(!run.store().items().is_empty(), "the window decoded");
+    assert!(h.finished(clock).is_some(), "the clock's chain ran");
+    assert_eq!(h.consumed(swd), Tick::MIN, "the held chain didn't");
+    assert_eq!((h.finished(swd), h.finished(sessions)), (None, None));
+    h.hold(swd, false).unwrap();
+    h.run_until(|_| false).unwrap();
+    assert!(h.finished(swd).is_some() && h.finished(sessions).is_some());
+    h.hold(swd, true).unwrap();
+    let before = h.run_id(swd);
+    let turnaround = escapement_tickwave_decode::Setting::Int(2);
+    h.rebind(swd, &[("turnaround", turnaround)]).unwrap();
+    assert!(h.run_id(swd) != before && !h.held(swd) && !h.held(sessions));
+    assert!(h.step().unwrap(), "the new run takes turns");
+}
+
+/// Where a window derived from the record holds a session and its group open across its end, the
+/// record's closed items take their places once the window takes no more turns, each a change its
+/// store's log names; while the window runs, nothing changes. The summaries' own store holds
+/// every one, closed.
+#[test]
+fn a_windows_open_summaries_take_the_records_closed_items_once_it_has_settled() {
+    let (rec, recipe) = swd();
+    let reg = registry();
+    let w = written(&rec, &recipe, &reg);
+    let mut h = bound(&rec, &recipe, &reg, &[]);
+    let r = Reading::new(
+        rec::Opened::open_whole(&w.record, &expect(&rec)).unwrap(),
+        &h,
+        &recipe,
+    );
+    let (swd, sessions) = (h.index("swd").unwrap(), h.index("sessions").unwrap());
+    h.hold(swd, true).unwrap();
+    let summaries = r.summaries(sessions).unwrap().to_vec();
+    // The second session's, a few transfers into its middle.
+    let second = (summaries.iter())
+        .filter(|i| i.id.kind == escapement_tickwave_decoders::sessions::SESSION)
+        .nth(1)
+        .unwrap();
+    let mid = (second.start + second.end.unwrap()) / 2;
+    let at = r.latest_at(swd, mid).unwrap();
+    assert!(
+        at.entry.consumed > second.start,
+        "a checkpoint inside the session"
+    );
+    let span = Span {
+        start: mid,
+        end: mid + 5_000,
+    };
+    let d = (r.derive(&mut h, swd, span, at, frame_of(&r, &w.record, at))).unwrap();
+    assert_eq!(
+        r.close_summaries(&mut h, d.window),
+        0,
+        "while the window runs"
+    );
+    h.run_until(|h| h.window_settled(d.window)).unwrap();
+    let summary = |i: &&Item| {
+        i.id.kind == escapement_tickwave_decoders::sessions::SESSION
+            || i.id.kind == escapement_tickwave_decoders::sessions::GROUP
+    };
+    let store = h.window_run(d.window, sessions).unwrap().store();
+    let open: Vec<Id> = (store.items().values())
+        .filter(summary)
+        .filter(|i| i.end.is_none())
+        .map(|i| i.id)
+        .collect();
+    assert!(open.contains(&second.id) && open.len() >= 2, "{open:?}");
+    let since = store.revision();
+    assert_eq!(r.close_summaries(&mut h, d.window), open.len());
+    let store = h.window_run(d.window, sessions).unwrap().store();
+    for id in &open {
+        let want = summaries.iter().find(|s| s.id == *id).unwrap();
+        assert_eq!(shown(&store.items()[id]), shown(want));
+    }
+    let changed = store.changed_since(since).unwrap();
+    assert!(open.iter().all(|id| changed.contains(id)), "{changed:?}");
+    assert_eq!(store.open_count() + open.len(), {
+        let mut h2 = bound(&rec, &recipe, &reg, &[]);
+        h2.hold(swd, true).unwrap();
+        let d2 = (r.derive(&mut h2, swd, span, at, frame_of(&r, &w.record, at))).unwrap();
+        h2.run_until(|h| h.window_settled(d2.window)).unwrap();
+        h2.window_run(d2.window, sessions)
+            .unwrap()
+            .store()
+            .open_count()
+    });
+    assert_eq!(r.close_summaries(&mut h, d.window), 0, "once");
+    let own = r.summary_store(sessions).unwrap();
+    let got: Vec<String> = own.items().values().map(shown).collect();
+    let mut want: Vec<String> = summaries.iter().map(shown).collect();
+    want.sort();
+    let mut got_sorted = got.clone();
+    got_sorted.sort();
+    assert_eq!(got_sorted, want);
+    assert!(own.items().values().all(|i| i.end.is_some()) && own.open_count() == 0);
+}

@@ -578,6 +578,27 @@ impl Store {
         s
     }
 
+    /// The ids of the items open.
+    #[cfg(feature = "record")]
+    pub(crate) fn open_ids(&self) -> Vec<Id> {
+        self.open.keys().copied().collect()
+    }
+
+    /// Puts closed `item` in place of the open item of its id, logging it, and returns whether one
+    /// was open: a decode record's closed summary item, where a window chain that takes no more
+    /// turns holds it open. For a store that applies no batch after it: an open parent's count of
+    /// its open children stays as it was.
+    #[cfg(feature = "record")]
+    pub(crate) fn close_from(&mut self, item: Item) -> bool {
+        if item.end.is_none() || self.open.remove(&item.id).is_none() {
+            return false;
+        }
+        self.log.start_batch();
+        self.log.touch(item.id);
+        self.items.insert(item.id, item);
+        true
+    }
+
     /// Where the earliest open item starts: nothing before it can still change.
     pub fn earliest_open(&self) -> Option<Tick> {
         self.open.values().map(|o| o.start).min()
