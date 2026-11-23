@@ -1,0 +1,1445 @@
+//! A recording that holds a decode record, decoded from it: the record read head first and a
+//! frame as a window needs it, the overview drawn zoomed out and the summaries at once, windows
+//! derived from its checkpoints, no forward pass over a chain it gives whole, and each chain it
+//! doesn't give, stale, broken or missing, decoded as without it.
+
+use super::palette;
+use crate::decode::{Decode, DecodeOptions, DecodeState, Phase, Place, Progress, Record, Running};
+use crate::{Graph, ViewState, Viewer, Window};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use escapement_tickwave_decode::recipe::{self, Recipe};
+use escapement_tickwave_decode::record::{self, Options};
+use escapement_tickwave_decode::{AnalysisId, Host, HostOptions, Id, Item, Span, Tick};
+use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_format::auxiliary;
+use escapement_tickwave_format::decode::{DecodeError, Footer};
+use escapement_tickwave_format::decode_record as rec;
+use escapement_tickwave_format::record::PAYLOAD_AT;
+use escapement_tickwave_view::{Bytes, Cache, Recording};
+use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+fn fixture(name: &str) -> Vec<u8> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../web/fixtures")
+        .join(name);
+    std::fs::read(path).unwrap()
+}
+
+/// SWD and ADIv5 on it, one chain.
+const SWD: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+label = "SWD"
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+"#;
+
+/// SWD and its sessions, whose sessions and groups are summary kinds.
+const SESSIONS: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+label = "SWD"
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+"#;
+
+/// Two chains on the same channels: SWD with ADIv5, and SWD alone, its turnaround `turnaround`.
+fn two(turnaround: u8) -> String {
+    format!(
+        r#"{SWD}
+[[decode]]
+id = "again"
+decoder = "swd"
+version = 1
+label = "SWD again"
+inputs = {{ SWCLK = "SWCLK", SWDIO = "SWDIO" }}
+settings = {{ turnaround = {turnaround} }}
+"#
+    )
+}
+
+/// JTAG on the fixture's TCK, TMS and TDI: it recorded no TDO.
+const JTAG: &str = r#"
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+label = "JTAG"
+inputs = { TCK = "TCK", TMS = "TMS", TDI = "TDI" }
+"#;
+
+/// The work between the fixtures' checkpoints: eight on the SWD fixture, at 204.7, 377.5, 380.0,
+/// 381.9, 385.6, 387.0, 388.8 and 500.6 ms, its transfers from 377.1 to 389.7 ms; 22 on the
+/// JTAG fixture, the first at 136.4 ms, its items from the start to 488.3 ms.
+const SPACING: u64 = 1 << 12;
+
+fn spaced(spacing: u64) -> Options {
+    let mut o = Options::default();
+    o.spacing = spacing;
+    o
+}
+
+/// `file` with the decode record of `recipe` written in, checkpoints every `spacing` units of
+/// work, as `tickwave decode --record` writes it.
+fn decoded(file: &[u8], recipe: &str, spacing: u64) -> Vec<u8> {
+    let rec = open(file.to_vec());
+    let recipe = Recipe::parse(recipe).unwrap();
+    let written = record::write_with(&rec, &recipe, &registry(), spaced(spacing)).unwrap();
+    let footer = Footer::parse(file, file.len() as u64).unwrap();
+    let (at, len) = (footer.trailer.footer_offset, footer.trailer.footer_len);
+    let footer_record = &file[at as usize..(at + u64::from(len)) as usize];
+    let fetch = |at: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
+        Ok(file[at as usize..at as usize + len as usize].to_vec())
+    };
+    let placed =
+        auxiliary::place_decode_record(footer_record, &footer, Some(&written.record), fetch)
+            .unwrap();
+    let mut out = file[..placed.keep as usize].to_vec();
+    out.extend_from_slice(&placed.tail);
+    out
+}
+
+fn open(file: Vec<u8>) -> Arc<Recording> {
+    Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap())
+}
+
+/// Where `file`'s decode record lies, and its head opened.
+fn placed(file: &[u8]) -> (rec::Place, rec::Opened) {
+    let rec = open(file.to_vec());
+    let place = rec.decode_place().unwrap().unwrap();
+    let head = rec.stored(place.offset, place.head as usize).unwrap();
+    let expect = rec::Expect {
+        content_id: *rec.content_id().unwrap().as_bytes(),
+        length: rec.length(),
+    };
+    (place, rec::Opened::open(&head, place, &expect).unwrap())
+}
+
+/// A file's bytes, each read logged: its offset and length.
+struct Logged {
+    bytes: Vec<u8>,
+    reads: Mutex<Vec<(u64, usize)>>,
+}
+
+impl Bytes for Logged {
+    fn size(&self) -> std::io::Result<u64> {
+        Ok(self.bytes.len() as u64)
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.reads.lock().unwrap().push((offset, buf.len()));
+        self.bytes.read_at(offset, buf)
+    }
+}
+
+type Opening = Box<dyn Fn() -> Result<Arc<Recording>, crate::BindFailure> + Send + Sync>;
+
+/// Opens `bytes`, as a host's open function does.
+fn opening(bytes: Arc<dyn Bytes>) -> Opening {
+    Box::new(move || {
+        Ok(Arc::new(Recording::open(
+            Arc::clone(&bytes),
+            Cache::new(64 << 20),
+        )?))
+    })
+}
+
+fn decode(ctx: &egui::Context, bytes: Arc<dyn Bytes>, recipe: &str) -> Decode {
+    let recipe = Recipe::parse(recipe).unwrap();
+    let open = opening(bytes);
+    Decode::start(ctx, DecodeOptions::default(), registry(), recipe, open)
+}
+
+fn until(what: &str, done: impl Fn() -> bool) {
+    let t = Instant::now();
+    while !done() {
+        assert!(t.elapsed() < Duration::from_secs(30), "{what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn finished(d: &Decode) -> bool {
+    matches!(d.progress(), Progress::Running(r) if r.iter().all(|x| x.finished.is_some()))
+}
+
+/// The same recipe's analyses over `file`, every item kept, run to the end.
+fn kept(file: &[u8], recipe: &str) -> Host {
+    let rec = open(file.to_vec());
+    let all = [Span {
+        start: Tick::MIN,
+        end: Tick::MAX,
+    }];
+    let window = recipe::window(&rec);
+    let recipe = Recipe::parse(recipe).unwrap();
+    let options = HostOptions::default();
+    let mut h = recipe
+        .bind(&registry(), &rec, window, &all, options)
+        .unwrap()
+        .host;
+    h.run_until(|_| false).unwrap();
+    h
+}
+
+/// A decoded graph with its panel beside it.
+struct View {
+    viewer: Viewer,
+    state: ViewState,
+    decode: Decode,
+    decoded: DecodeState,
+    lanes: Vec<usize>,
+}
+
+/// A view of `file` at `window`, `width` points wide, its tracks decoding `recipe`, under
+/// `channels`.
+fn view(
+    file: &[u8],
+    recipe: &str,
+    channels: &[&str],
+    window: Range<i64>,
+    width: f32,
+) -> Harness<'static, View> {
+    let bytes: Arc<dyn Bytes> = Arc::new(Arc::<[u8]>::from(file));
+    view_of(bytes, recipe, channels, window, width)
+}
+
+/// `view`, of a recording `bytes` holds.
+fn view_of(
+    bytes: Arc<dyn Bytes>,
+    recipe: &str,
+    channels: &[&str],
+    window: Range<i64>,
+    width: f32,
+) -> Harness<'static, View> {
+    let rec = Recording::open(Arc::clone(&bytes), Cache::new(64 << 20)).unwrap();
+    let lanes = channels.iter().map(|c| rec.channel(c).unwrap()).collect();
+    let ctx = egui::Context::default();
+    let opener = Arc::clone(&bytes);
+    let viewer =
+        Viewer::with_opener(&ctx, Box::new(move || Ok(Arc::clone(&opener))), 64 << 20).unwrap();
+    Harness::builder()
+        .with_size(egui::vec2(width, 700.0))
+        .build_ui_state(
+            |ui, v: &mut View| {
+                let palette = palette();
+                ui.add(
+                    Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                        .lanes(&v.lanes)
+                        .decoded(&v.decode, &mut v.decoded)
+                        .panel(Place::Beside(360.0)),
+                );
+            },
+            View {
+                viewer,
+                state: ViewState {
+                    window: Window::At(window),
+                    ..ViewState::default()
+                },
+                decode: decode(&ctx, bytes, recipe),
+                decoded: DecodeState::default(),
+                lanes,
+            },
+        )
+}
+
+/// Whether `v` has drawn its window settled: the waveform's answer held, every analysis
+/// finished, and each chain's window drawn exact where it derives one, or none asked for.
+fn settled(v: &View) -> bool {
+    let Window::At(window) = &v.state.window else {
+        return false;
+    };
+    let answered = (v.viewer.answer()).is_some_and(|a| a.window == *window) && !v.viewer.busy();
+    let g = v.decode.lock();
+    let Phase::Running(r) = &g.phase else {
+        return false;
+    };
+    let done = (0..r.lanes.len()).all(|k| r.reached(k).finished.is_some());
+    let chains = (0..r.lanes.len())
+        .filter(|&k| r.lanes[k].reads.is_none())
+        .all(|k| {
+            let c = &r.chains[k];
+            let exact = |c: &crate::decode::Chain| {
+                !c.provisional && c.axis.start <= window.start && window.end <= c.axis.end
+            };
+            c.pending.is_none() && c.drawn.as_ref().is_none_or(exact)
+        });
+    answered && done && chains
+}
+
+/// Steps `h` until `done` holds of it, then a few frames more.
+fn stepped(h: &mut Harness<'_, View>, what: &str, done: impl Fn(&View) -> bool) {
+    let t = Instant::now();
+    loop {
+        h.step();
+        if done(h.state()) {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(30), "{what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(3);
+}
+
+/// Whether each chain of `v` has a window drawn: one zoomed in derives.
+fn drawn(v: &View) -> bool {
+    let g = v.decode.lock();
+    matches!(&g.phase, Phase::Running(r) if (0..r.lanes.len())
+        .filter(|&k| r.lanes[k].reads.is_none())
+        .all(|k| r.chains[k].drawn.is_some()))
+}
+
+/// Every shape the last frame painted, a text by its words, place and look rather than its
+/// glyphs, whose places in the font atlas depend on what each context drew before.
+fn shapes(h: &Harness<'_, View>) -> Vec<String> {
+    (h.output().shapes.iter())
+        .map(|s| match &s.shape {
+            egui::Shape::Text(t) => format!(
+                "{:?} text {:?} at {:?} size {:?} in {:?} {:?}",
+                s.clip_rect,
+                t.galley.text(),
+                t.pos,
+                t.galley.size(),
+                t.fallback_color,
+                t.override_text_color
+            ),
+            _ => format!("{s:?}"),
+        })
+        .collect()
+}
+
+/// Where two frames' shapes first differ, and how many each painted.
+fn differ(a: &[String], b: &[String]) -> String {
+    let at = a.iter().zip(b).position(|(x, y)| x != y);
+    let show = |s: Option<&String>| s.map_or_else(String::new, |s| s.chars().take(600).collect());
+    match at {
+        Some(k) => format!(
+            "{} and {} shapes, shape {k}:\n{}\n{}",
+            a.len(),
+            b.len(),
+            show(a.get(k)),
+            show(b.get(k))
+        ),
+        None => format!(
+            "{} and {} shapes, alike as far as both go",
+            a.len(),
+            b.len()
+        ),
+    }
+}
+
+/// Wire analysis lane `k`'s analysis, whether its chain is held, and how far its forward run
+/// has taken its input.
+fn pass_of(d: &Decode, k: usize) -> (AnalysisId, bool, Tick) {
+    let g = d.lock();
+    let Phase::Running(r) = &g.phase else {
+        panic!("running");
+    };
+    let id = r.lanes[k].id;
+    (id, r.host.held(id), r.host.consumed(id))
+}
+
+/// The ms of the fixtures' timelines, a nanosecond a tick.
+const MS: i64 = 1_000_000;
+
+/// What a view of a recording shows from its decode record, every chain held and no forward pass
+/// run, equals what it shows from the pass once that has finished, every shape painted: the
+/// graph, its tracks and the panel at its Selected and List tabs. Zoomed out, the overview and
+/// the tally draw; zoomed in, windows are derived from before the first checkpoint, at one and
+/// between two.
+#[test]
+fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
+    let swd = fixture("identify-swd.tickwave");
+    let jtag = fixture("identify-jtag.tickwave");
+    // A window whose decoded span, a width either side of it, starts at checkpoint `c`.
+    let at = |c: i64, len: i64| c + len..c + 2 * len;
+    // A case: the recording, its recipe and channels, the window and the view's width, the
+    // spacing of the record's checkpoints, and whether the record's view derives the window.
+    type Case<'a> = (&'a [u8], &'a str, &'a [&'a str], Range<i64>, f32, u64, bool);
+    let on_swd = |window, width, spacing, derives| -> Case<'_> {
+        (
+            &swd,
+            SWD,
+            &["SWCLK", "SWDIO"],
+            window,
+            width,
+            spacing,
+            derives,
+        )
+    };
+    let on_jtag = |window, spacing, derives| -> Case<'_> {
+        (
+            &jtag,
+            JTAG,
+            &["TCK", "TMS", "TDI"],
+            window,
+            1400.0,
+            spacing,
+            derives,
+        )
+    };
+    let cases = [
+        // The whole recording over a plot too narrow to draw its 175 transfers apart: the
+        // counts, the overview's and the tally's. Over a wider one, the record derives it, the
+        // overview knowing no lengths, and its chain's counts draw.
+        on_swd(0..523_583_100, 900.0, SPACING, false),
+        on_swd(0..523_583_100, 1400.0, SPACING, true),
+        // Before the first checkpoint at 382.0 ms, four times as far apart; between those at
+        // 377.5 and 380.0 ms, and from the one at 380.0 ms.
+        on_swd(377_300_000..377_600_000, 1400.0, 4 * SPACING, true),
+        on_swd(378_200_000..378_500_000, 1400.0, SPACING, true),
+        on_swd(at(380 * MS, 200_000), 1400.0, SPACING, true),
+        // JTAG's whole recording; before its first checkpoint at 384.0 ms, four times as far
+        // apart; between those at 380.2 and 384.0 ms, and from the one at 384.0 ms.
+        on_jtag(0..626_263_880, SPACING, false),
+        on_jtag(378_600_000..378_900_000, 4 * SPACING, true),
+        on_jtag(382 * MS..382_300_000, SPACING, true),
+        on_jtag(at(384 * MS, 150_000), SPACING, true),
+    ];
+    for (k, case) in cases.into_iter().enumerate() {
+        let (file, recipe, channels, window, width, spacing, derives) = case;
+        let with = decoded(file, recipe, spacing);
+        let mut a = view(&with, recipe, channels, window.clone(), width);
+        let mut b = view(file, recipe, channels, window.clone(), width);
+        stepped(&mut a, "drawn from the record", settled);
+        stepped(&mut b, "drawn from the pass", settled);
+        assert_eq!(
+            pass_of(&a.state().decode, 0).2,
+            Tick::MIN,
+            "case {k}: no forward pass ran over the chain"
+        );
+        assert!(
+            pass_of(&a.state().decode, 0).1,
+            "case {k}: its chain is held"
+        );
+        // The overview knows no item's length, so where the tally finds the items too short to
+        // draw apart, the record's chain derives the window for its items to say so. The tracks
+        // draw the same, and the List tab lists that chain's items.
+        let derived = (drawn(a.state()), drawn(b.state()));
+        assert_eq!(
+            derived.0, derives,
+            "case {k}: the record's view derives the window"
+        );
+        assert!(
+            derived.0 || !derived.1,
+            "case {k}: a window the pass derives, the record does"
+        );
+        let tabs: &[_] = match derived.0 == derived.1 {
+            true => &[crate::panel::Tab::Selected, crate::panel::Tab::List],
+            false => &[crate::panel::Tab::Selected],
+        };
+        // Zoomed in, the first item starting in the window selected in both, its tab in full.
+        let first = |v: &View| {
+            let g = v.decode.lock();
+            let Phase::Running(r) = &g.phase else {
+                return None;
+            };
+            let items = r.source(0, &window).items;
+            (items.values())
+                .find(|i| window.contains(&i.start))
+                .map(|i| i.id)
+        };
+        if derived == (true, true) {
+            let id = first(a.state()).unwrap_or_else(|| panic!("case {k}: an item in the window"));
+            assert_eq!(first(b.state()), Some(id), "case {k}");
+            for h in [&mut a, &mut b] {
+                h.state_mut().decoded.panel.selected = Some((0, id));
+            }
+        }
+        for &tab in tabs {
+            for h in [&mut a, &mut b] {
+                h.state_mut().decoded.panel.tab = tab;
+                h.run_steps(3);
+            }
+            let (x, y) = (shapes(&a), shapes(&b));
+            assert!(
+                x == y,
+                "case {k} ({window:?}, {tab:?}): what the record draws is what the pass draws: {}",
+                differ(&x, &y)
+            );
+        }
+        // The Decoders tab: what each analysis decoded, but for what it takes from the record.
+        for h in [&mut a, &mut b] {
+            h.state_mut().decoded.panel.tab = crate::panel::Tab::Decoders;
+            h.run_steps(3);
+        }
+        let status = |h: &Harness<'_, View>| -> Vec<String> {
+            (super::texts_of(&h.output().shapes).into_iter())
+                .filter(|t| !t.starts_with("decode record: "))
+                .collect()
+        };
+        assert_eq!(status(&a), status(&b), "case {k}: the Decoders tab");
+    }
+}
+
+/// Where `file`'s decode record's head frame, density frame and each checkpoint frame lie.
+fn frames(file: &[u8]) -> (Range<usize>, Range<usize>, Vec<Range<usize>>) {
+    let (place, opened) = placed(file);
+    let p = place.offset as usize + PAYLOAD_AT;
+    let u32_at = |k: usize| u32::from_le_bytes(file[p + k..p + k + 4].try_into().unwrap()) as usize;
+    let f = u32_at(2);
+    let (h, d) = (u32_at(10), u32_at(18));
+    let head = p + 22 + 4 * f;
+    let checkpoints = (0..f)
+        .map(|k| {
+            let (offset, len) = opened.frame_at(k).unwrap();
+            let at = (place.offset + offset) as usize;
+            at..at + len as usize
+        })
+        .collect();
+    (head..head + h, head + h..head + h + d, checkpoints)
+}
+
+/// `file` with the byte in the middle of `at` changed.
+fn flipped(mut file: Vec<u8>, at: Range<usize>) -> Vec<u8> {
+    file[(at.start + at.end) / 2] ^= 0x55;
+    file
+}
+
+/// The analyses of `recipe` bound over `file` as a view binds them, on this thread.
+fn bound(file: &[u8], recipe: &str) -> Running {
+    let open = opening(Arc::new(file.to_vec()));
+    let recipe = Recipe::parse(recipe).unwrap();
+    Running::bind(&*open, &registry(), &recipe, &DecodeOptions::default()).unwrap()
+}
+
+/// Takes in `window` over 1,400 points as a view's worker does, and steps until each chain has
+/// drawn one, at most `steps` steps.
+fn asked(r: &mut Running, window: Range<i64>, steps: usize) {
+    let asked = crate::decode::Asked {
+        window,
+        width: 1400.0,
+        per_second: 1e9,
+    };
+    r.ask(&asked).unwrap();
+    for _ in 0..steps {
+        let ran = r.host.step().unwrap();
+        r.after_step_for_tests();
+        let drawn = (0..r.lanes.len())
+            .filter(|&k| r.lanes[k].reads.is_none())
+            .all(|k| r.chains[k].drawn.is_some());
+        if drawn || !ran {
+            return;
+        }
+    }
+}
+
+/// The view reads a record as a browser fetches one: its head at open, then the one frame that
+/// holds the checkpoint a window derives from, and no other byte of it. Opening the recording
+/// reads its tail for the footer, which in a file this small holds the record too.
+#[test]
+fn the_record_is_read_head_first_then_a_frame_as_a_window_needs_it() {
+    let file = decoded(&fixture("identify-swd.tickwave"), SWD, SPACING);
+    let size = file.len() as u64;
+    let (place, opened) = placed(&file);
+    let logged = Arc::new(Logged {
+        bytes: file,
+        reads: Mutex::default(),
+    });
+    let ctx = egui::Context::default();
+    let d = decode(&ctx, logged.clone(), SWD);
+    until("bound", || matches!(d.progress(), Progress::Running(_)));
+    let end = place.offset + place.length;
+    let of_record = || -> Vec<(u64, usize)> {
+        let reads = logged.reads.lock().unwrap();
+        (reads.iter())
+            .filter(|&&(at, len)| at < end && at + len as u64 > place.offset)
+            .filter(|&&(at, len)| at + len as u64 != size)
+            .copied()
+            .collect()
+    };
+    assert_eq!(
+        of_record(),
+        [(place.offset, place.head as usize)],
+        "the head alone"
+    );
+    assert!(finished(&d), "every chain from the record, at once");
+    // Between the checkpoints at 377.5 and 380.0 ms: the first one's frame.
+    let window = 378_200_000..378_500_000;
+    d.show(window.clone(), 1400.0, 1e9);
+    until("drawn", || {
+        let g = d.lock();
+        matches!(&g.phase, Phase::Running(r) if r.chains[0].drawn.is_some())
+    });
+    let f = (opened.head.frames.iter())
+        .position(|f| f.checkpoints.iter().any(|c| c.consumed == 377_500_000))
+        .expect("the checkpoint's frame");
+    let (offset, len) = opened.frame_at(f).unwrap();
+    assert_eq!(
+        of_record(),
+        [
+            (place.offset, place.head as usize),
+            (place.offset + offset, len as usize)
+        ],
+        "then that frame"
+    );
+}
+
+/// The record's summaries draw at once, before any window is derived, and the panel reads them.
+/// Where a window's chain holds a session or its groups open across its end, the view shows the
+/// record's closed items, and a transfer read in the panel gives its group's count at once;
+/// without the record, the group open there, it gives the shorter label.
+#[test]
+fn the_summaries_show_at_once_and_a_window_shows_the_records_closed_session() {
+    use crate::panel::Tab;
+    let swd = fixture("identify-swd.tickwave");
+    let with = decoded(&swd, SESSIONS, SPACING);
+    let all = kept(&swd, SESSIONS);
+    let a = all.index("sessions").unwrap();
+    let schema = all.definition(a).schema.clone();
+    let summary = |i: &&Item| schema.kind(i.id.kind).is_some_and(|k| k.summary);
+    let shown = |i: &Item| {
+        format!(
+            "{:?} {} {:?} {:?} {:?} {:?}",
+            i.id, i.start, i.end, i.status, i.fields, i.links
+        )
+    };
+    let want: Vec<String> = all
+        .store(a)
+        .items()
+        .values()
+        .filter(summary)
+        .map(shown)
+        .collect();
+    assert_eq!(want.len(), 3, "a session and its two groups");
+    let r = bound(&with, SESSIONS);
+    let nowhere = i64::MAX / 2..i64::MAX / 2 + 1;
+    let got: Vec<String> = r
+        .source(1, &nowhere)
+        .store
+        .items()
+        .values()
+        .map(shown)
+        .collect();
+    assert_eq!(
+        got, want,
+        "the record's summaries, where no window is derived"
+    );
+    assert_eq!(
+        r.lanes[1].overview.as_ref().map(|o| o.top()),
+        Some(
+            1 + all
+                .store(a)
+                .items()
+                .values()
+                .filter(|i| i.parent.is_none() && !summary(i))
+                .count() as u64
+        )
+    );
+    // Inside the session, between the checkpoints at 380.0 and 381.9 ms.
+    let window = 380_300_000..380_500_000;
+    let mut labels = vec![];
+    for file in [&with, &swd] {
+        let mut h = view(file, SESSIONS, &["SWCLK", "SWDIO"], window.clone(), 1400.0);
+        stepped(&mut h, "drawn", settled);
+        let (held, transfer) = {
+            let g = h.state().decode.lock();
+            let Phase::Running(r) = &g.phase else {
+                panic!("running");
+            };
+            let src = r.source(1, &window);
+            let open: Vec<String> = (src.items.values())
+                .filter(summary)
+                .filter(|i| i.end.is_none())
+                .map(shown)
+                .collect();
+            let closed: Vec<String> = src
+                .items
+                .values()
+                .filter(summary)
+                .filter(|i| i.end.is_some())
+                .map(shown)
+                .collect();
+            match r.held(0) {
+                true => {
+                    assert!(open.is_empty(), "the record's closed items: {open:?}");
+                    assert_eq!(closed, want);
+                }
+                false => assert_eq!(open.len(), 3, "the pass's window holds them open"),
+            }
+            let transfer = (src.items.values())
+                .find(|i| {
+                    i.id.kind == escapement_tickwave_decoders::sessions::TRANSFER
+                        && window.contains(&i.start)
+                })
+                .map(|i| i.id)
+                .expect("a transfer in the window");
+            (r.held(0), transfer)
+        };
+        h.state_mut().decoded.panel.tab = Tab::Selected;
+        h.state_mut().decoded.panel.selected = Some((1, transfer));
+        h.run_steps(3);
+        let texts = super::texts_of(&h.output().shapes);
+        labels.push((held, texts.iter().any(|t| t.contains("(one of "))));
+    }
+    assert_eq!(
+        labels,
+        [(true, true), (false, false)],
+        "the group's count, read through its link"
+    );
+}
+
+/// Each lane: whether its chain is held, whether it has the record's overview, and how far its
+/// chain's forward run has taken its input.
+fn lanes(d: &Decode) -> Vec<(bool, bool, Tick)> {
+    let g = d.lock();
+    let Phase::Running(r) = &g.phase else {
+        return vec![];
+    };
+    (0..r.lanes.len())
+        .map(|k| {
+            let root = r.lanes[r.lanes[k].root].id;
+            (
+                r.held(k),
+                r.lanes[k].overview.is_some(),
+                r.host.consumed(root),
+            )
+        })
+        .collect()
+}
+
+/// What each lane says it takes from the record.
+fn said(d: &Decode) -> Vec<String> {
+    let g = d.lock();
+    let Phase::Running(r) = &g.phase else {
+        return vec![];
+    };
+    (0..r.lanes.len()).map(|k| r.recorded(k)).collect()
+}
+
+/// A setting changed in the Decoders tab leaves its chain's part of the record stale: that chain
+/// decodes from its start with its forward pass, its window provisional until the pass is past
+/// it, while the other chain keeps the record, held. Changed back, the chain takes the record
+/// again and is held at its start.
+#[test]
+fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_record_again() {
+    use crate::panel::Tab;
+    let swd = fixture("identify-swd.tickwave");
+    let with = decoded(&swd, &two(1), SPACING);
+    let window = 378_200_000..378_500_000;
+    let mut h = view(&with, &two(1), &["SWCLK", "SWDIO"], window.clone(), 1600.0);
+    h.state_mut().decoded.panel.tab = Tab::Decoders;
+    stepped(&mut h, "drawn from the record", settled);
+    let all =
+        |l: &[(bool, bool, Tick)]| l.iter().all(|&(held, o, at)| held && o && at == Tick::MIN);
+    assert!(
+        all(&lanes(&h.state().decode)),
+        "{:?}",
+        lanes(&h.state().decode)
+    );
+    assert_eq!(h.query_all_by_label("decode record: in use").count(), 3);
+    // The second chain's turnaround, 1 to 2.
+    h.get_all_by_label("+").nth(1).unwrap().click();
+    h.step();
+    let l = lanes(&h.state().decode);
+    assert!(
+        l[0].0 && l[1].0 && l[0].2 == Tick::MIN,
+        "the first chain keeps the record: {l:?}"
+    );
+    assert!(
+        !l[2].0 && !l[2].1,
+        "the second decodes as without it: {l:?}"
+    );
+    let s = said(&h.state().decode);
+    assert!(s[2].starts_with("decode record: not used, stale"), "{s:?}");
+    {
+        let g = h.state().decode.lock();
+        let Phase::Running(r) = &g.phase else {
+            panic!("running");
+        };
+        assert!(
+            r.lanes[2].estimate.is_some(),
+            "the record's overview, as where items lie"
+        );
+    }
+    stepped(&mut h, "the second chain's pass past the window", |v| {
+        settled(v) && lanes(&v.decode)[2].2 > window.end
+    });
+    assert!(
+        h.query_by_label_contains("decode record: not used, stale")
+            .is_some()
+    );
+    // Back to 1: the record is current for the chain again.
+    h.get_all_by_label("−").nth(1).unwrap().click();
+    h.step();
+    let l = lanes(&h.state().decode);
+    assert!(all(&l), "the second chain held at its start again: {l:?}");
+    assert!(
+        said(&h.state().decode)
+            .iter()
+            .all(|s| s == "decode record: in use")
+    );
+    stepped(&mut h, "drawn from the record again", settled);
+    // As the tab changes it, on this thread: the window after the change is derived ahead of the
+    // chain's pass, which is at its start.
+    let mut r = bound(&with, &two(1));
+    let changed = Recipe::parse(&two(2)).unwrap();
+    r.rebind(
+        2,
+        &[(
+            "turnaround".into(),
+            escapement_tickwave_decode::Setting::Int(2),
+        )],
+    )
+    .unwrap();
+    r.reread(&changed, &[2]);
+    asked(&mut r, window.clone(), 0);
+    let c = r.chains[2].pending.as_ref().expect("a window asked for");
+    assert!(c.provisional, "ahead of the chain's pass");
+    assert!(r.held(0) && !r.held(2));
+}
+
+/// A record whose stamps differ from what the recipe binds decodes as without one, as a file
+/// with none does, and the Decoders tab says which.
+#[test]
+fn a_stale_or_missing_record_decodes_as_without_one() {
+    let swd = fixture("identify-swd.tickwave");
+    let stale = decoded(
+        &swd,
+        &SWD.replace("SWDIO\" }", "SWDIO\" }\nsettings = { turnaround = 2 }"),
+        SPACING,
+    );
+    let window = 378_200_000..378_500_000;
+    let mut a = view(&stale, SWD, &["SWCLK", "SWDIO"], window.clone(), 1400.0);
+    let mut b = view(&swd, SWD, &["SWCLK", "SWDIO"], window.clone(), 1400.0);
+    stepped(&mut a, "decoded with a stale record", settled);
+    stepped(&mut b, "decoded with none", settled);
+    for h in [&a, &b] {
+        let l = lanes(&h.state().decode);
+        assert!(
+            l.iter().all(|&(held, o, at)| !held && !o && at > Tick::MIN),
+            "{l:?}"
+        );
+    }
+    let s = said(&a.state().decode);
+    assert_eq!(
+        s[0],
+        "decode record: not used, stale, the record holds it with another decoder, inputs or settings"
+    );
+    assert_eq!(
+        s[1],
+        "decode record: not used, stale, the analysis it reads, swd, isn't taken"
+    );
+    assert!(
+        said(&b.state().decode)
+            .iter()
+            .all(|s| s == "decode record: none")
+    );
+    assert!(
+        shapes(&a) == shapes(&b),
+        "{}",
+        differ(&shapes(&a), &shapes(&b))
+    );
+}
+
+/// A record whose head frame doesn't read is ignored whole. One whose density frame doesn't read
+/// leaves every analysis without its overview: each chain runs its pass, and still derives a
+/// window from the record's checkpoints, exact ahead of the pass. One whose checkpoint frame
+/// doesn't read is found as a window needs it: the chain takes none of the record's checkpoints
+/// from then on and decodes from its start, the window provisional until its pass is past it,
+/// and the overview stands.
+#[test]
+fn a_broken_record_leaves_its_part_and_the_rest_stands() {
+    let swd = fixture("identify-swd.tickwave");
+    let good = decoded(&swd, SWD, SPACING);
+    let (head, density, checkpoints) = frames(&good);
+    let window = 378_200_000..378_500_000;
+    // The head.
+    let r = bound(&flipped(good.clone(), head), SWD);
+    assert!(matches!(r.record, Record::Ignored(_)));
+    assert!(!r.held(0) && r.lanes[0].overview.is_none());
+    assert!(
+        r.recorded(0).starts_with("decode record: ignored, "),
+        "{}",
+        r.recorded(0)
+    );
+    // The density frame: no overview, the checkpoints taken.
+    let mut r = bound(&flipped(good.clone(), density), SWD);
+    assert!(!r.held(0) && r.lanes.iter().all(|l| l.overview.is_none()));
+    assert!(
+        r.recorded(0)
+            .starts_with("decode record: not used, broken, its density overview: "),
+        "{}",
+        r.recorded(0)
+    );
+    asked(&mut r, window.clone(), 10_000);
+    let at = r.host.consumed(r.lanes[0].id);
+    let c = r.chains[0].drawn.as_ref().expect("a window derived");
+    assert!(
+        !c.provisional && at < window.start,
+        "from the record, ahead of the pass at {at}"
+    );
+    // A checkpoint frame: found as the window needs it.
+    assert_eq!(
+        checkpoints.len(),
+        1,
+        "the fixture's checkpoints fill one frame"
+    );
+    let mut r = bound(&flipped(good.clone(), checkpoints[0].clone()), SWD);
+    assert!(r.held(0), "its head reads");
+    asked(&mut r, window.clone(), 10_000);
+    assert!(!r.held(0) && r.lanes.iter().all(|l| l.overview.is_some()));
+    assert!(
+        (r.recorded(0))
+            .starts_with("decode record: overview only, broken, a checkpoint of its chain: "),
+        "{}",
+        r.recorded(0)
+    );
+    let c = r.chains[0].drawn.as_ref().expect("a window derived");
+    assert!(c.provisional, "ahead of the pass, from the window's start");
+    // Bound again with the settings it has, and the record read again, as a setting changed
+    // and changed back in the Decoders tab leave it: its chain takes none of them still.
+    r.rebind(0, &[]).unwrap();
+    r.reread(&Recipe::parse(SWD).unwrap(), &[0]);
+    assert!(!r.held(0));
+    assert!(
+        r.recorded(0)
+            .contains("broken, a checkpoint of its chain: ")
+    );
+    asked(&mut r, window.clone(), 0);
+    let c = r.chains[0].pending.as_ref().expect("a window asked for");
+    assert!(c.provisional, "ahead of the pass again");
+    for _ in 0..1_000_000 {
+        r.host.step().unwrap();
+        r.after_step_for_tests();
+        if r.chains[0].drawn.as_ref().is_some_and(|c| !c.provisional) {
+            break;
+        }
+    }
+    assert!(
+        r.chains[0].drawn.as_ref().is_some_and(|c| !c.provisional),
+        "exact once the pass is past it"
+    );
+}
+
+/// A clock on SWCLK: its kinds all summary kinds.
+const CLOCK: &str = r#"
+[[decode]]
+id = "clock"
+decoder = "clock"
+version = 1
+label = "SWCLK"
+inputs = { clock = "SWCLK" }
+"#;
+
+/// A chain whose kinds are all summary kinds, as a clock's are, takes no checkpoints, and the
+/// record's summaries are all its items: the view draws them at every zoom, and derives no window.
+#[test]
+fn a_chain_of_summaries_alone_draws_the_records_at_every_zoom() {
+    let swd = fixture("identify-swd.tickwave");
+    let all = kept(&swd, CLOCK);
+    let want: Vec<Id> = all
+        .store(all.index("clock").unwrap())
+        .items()
+        .keys()
+        .copied()
+        .collect();
+    assert!(want.len() >= 2, "a session and an example: {want:?}");
+    let mut r = bound(&decoded(&swd, CLOCK, SPACING), CLOCK);
+    assert!(r.held(0), "the record gives the chain whole");
+    for window in [0..523_583_100, 378_200_000..378_500_000] {
+        asked(&mut r, window.clone(), 100);
+        assert!(r.chains[0].pending.is_none() && r.chains[0].drawn.is_none());
+        let got: Vec<Id> = r.source(0, &window).items.keys().copied().collect();
+        assert_eq!(got, want, "{window:?}");
+    }
+    assert_eq!(r.host.consumed(r.lanes[0].id), Tick::MIN);
+}
+
+/// A decoder added in the Decoders tab to a chain the record gives whole, which the record
+/// lacks, has the chain decode from its start, the analyses there before keeping their overview;
+/// removed again, the recipe binds again and the chain takes the record whole. Zoomed out over a
+/// plot too narrow to draw the transfers apart, so no window is derived and nothing else has the
+/// host decode the chain again.
+#[test]
+fn a_decoder_added_falls_back_for_its_chain_and_removed_takes_the_record_again() {
+    use crate::panel::Tab;
+    let swd = fixture("identify-swd.tickwave");
+    let with = decoded(&swd, SWD, SPACING);
+    let mut h = view(&with, SWD, &["SWCLK", "SWDIO"], 0..523_583_100, 900.0);
+    h.state_mut().decoded.panel.tab = Tab::Decoders;
+    stepped(&mut h, "drawn from the record", settled);
+    assert!(lanes(&h.state().decode).iter().all(|l| l.0 && l.1));
+    assert!(!drawn(h.state()), "no window derived");
+    h.get_by_label("MEM-AP on ADIv5").click();
+    h.run_steps(2);
+    let l = lanes(&h.state().decode);
+    assert_eq!(l.len(), 3);
+    assert!(
+        l.iter().all(|&(held, _, _)| !held),
+        "the chain decodes from its start: {l:?}"
+    );
+    assert!(
+        l[0].1 && l[1].1 && !l[2].1,
+        "SWD and ADIv5 keep their overviews: {l:?}"
+    );
+    let s = said(&h.state().decode);
+    assert!(s[0].starts_with("decode record: overview only, "), "{s:?}");
+    stepped(&mut h, "decoded", |v| finished(&v.decode) && settled(v));
+    let counted = |d: &Decode| match &d.lock().phase {
+        Phase::Running(r) => r.lanes[2].tally.top(),
+        _ => 0,
+    };
+    assert!(counted(&h.state().decode) > 0, "MEM-AP decoded");
+    h.get_all_by_label("remove").nth(2).unwrap().click();
+    stepped(&mut h, "bound again", |v| lanes(&v.decode).len() == 2);
+    let l = lanes(&h.state().decode);
+    assert!(
+        l.iter().all(|&(held, o, at)| held && o && at == Tick::MIN),
+        "{l:?}"
+    );
+}
+
+/// What the timing tests run on: the recording `TICKWAVE_DECODE_REC` names without a record and
+/// its copy `TICKWAVE_RECORD_REC` names with one, decoded with the recipe file
+/// `TICKWAVE_DECODE_RECIPE` names; else the SWD fixture, its record written here. Each read
+/// from its file, the first analysis's channels under the graph.
+struct Timed {
+    without: Arc<dyn Bytes>,
+    with: Arc<dyn Bytes>,
+    recipe: String,
+    channels: Vec<String>,
+    length: i64,
+    per_us: f64,
+}
+
+impl Timed {
+    fn open() -> Self {
+        let var = |n: &str| std::env::var_os(n).map(PathBuf::from);
+        let file = |p: PathBuf| -> Arc<dyn Bytes> { Arc::new(std::fs::File::open(p).unwrap()) };
+        let (without, with, recipe): (Arc<dyn Bytes>, Arc<dyn Bytes>, String) =
+            match (var("TICKWAVE_DECODE_REC"), var("TICKWAVE_RECORD_REC")) {
+                (Some(a), Some(b)) => {
+                    let r = std::fs::read_to_string(var("TICKWAVE_DECODE_RECIPE").unwrap());
+                    (file(a), file(b), r.unwrap())
+                }
+                _ => {
+                    let swd = fixture("identify-swd.tickwave");
+                    let with = decoded(&swd, SWD, SPACING);
+                    (Arc::new(swd), Arc::new(with), SWD.to_owned())
+                }
+            };
+        let rec = Recording::open(Arc::clone(&without), Cache::new(64 << 20)).unwrap();
+        let r = Recipe::parse(&recipe).unwrap();
+        let channels = (r.analyses[0].inputs.iter())
+            .filter_map(|(_, i)| match i {
+                recipe::Input::Channel(c) => Some(c.clone()),
+                recipe::Input::Analysis(_) => None,
+            })
+            .filter(|c| rec.channel(c).is_some())
+            .collect();
+        Self {
+            without,
+            with,
+            recipe,
+            channels,
+            length: rec.length(),
+            per_us: rec.timebase().num() as f64 / rec.timebase().den() as f64 / 1e6,
+        }
+    }
+
+    fn us(&self, n: f64) -> i64 {
+        (n * self.per_us) as i64
+    }
+
+    /// A view of the recording, with its record or without, at `window`.
+    fn view(&self, record: bool, window: Range<i64>) -> Harness<'static, View> {
+        let bytes = match record {
+            true => Arc::clone(&self.with),
+            false => Arc::clone(&self.without),
+        };
+        let channels: Vec<&str> = self.channels.iter().map(String::as_str).collect();
+        view_of(bytes, &self.recipe, &channels, window, 1920.0)
+    }
+}
+
+fn cpu_cap() {
+    let cap = std::fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq");
+    println!(
+        "CPU clock cap: {} kHz",
+        cap.as_deref().unwrap_or("unknown").trim()
+    );
+}
+
+fn quantiles(v: &mut [Duration]) -> String {
+    if v.is_empty() {
+        return "none".into();
+    }
+    v.sort_unstable();
+    let at = |q: f64| v[((v.len() - 1) as f64 * q) as usize].as_secs_f64() * 1e3;
+    format!(
+        "n {}  p50 {:.2}  p90 {:.2}  max {:.2} ms",
+        v.len(),
+        at(0.5),
+        at(0.9),
+        at(1.0)
+    )
+}
+
+/// Sleeps to the next 60 Hz frame after `next`, or starts the count again where a frame overran.
+fn pace(next: &mut Instant) {
+    *next += Duration::from_nanos(16_666_667);
+    match next.checked_duration_since(Instant::now()) {
+        Some(w) => std::thread::sleep(w),
+        None => *next = Instant::now(),
+    }
+}
+
+/// Whether `v` last drew its window whole: the waveform's answer held and, zoomed out, every
+/// analysis's count in, or zoomed in, each chain's window drawn exact.
+fn whole(v: &View, zoomed: bool) -> bool {
+    let Window::At(window) = &v.state.window else {
+        return false;
+    };
+    let answered = (v.viewer.answer()).is_some_and(|a| a.window == *window) && !v.viewer.busy();
+    let g = v.decode.lock();
+    let Phase::Running(r) = &g.phase else {
+        return false;
+    };
+    let decoded = match zoomed {
+        false => (0..r.lanes.len()).all(|k| r.reached(k).finished.is_some()),
+        // Each chain's window drawn exact, or none asked for: the view draws it as counts.
+        true => (0..r.lanes.len()).filter(|&k| derives(r, k)).all(|k| {
+            let c = &r.chains[k];
+            let exact = (c.drawn.as_ref()).is_some_and(|c| {
+                !c.provisional && c.axis.start <= window.start && window.end <= c.axis.end
+            });
+            exact || (c.pending.is_none() && r.skipped[k].as_ref() == Some(window))
+        }),
+    };
+    answered && decoded
+}
+
+/// Whether lane `k` heads a chain the view derives windows of: not one of summaries alone that
+/// the record gives.
+fn derives(r: &Running, k: usize) -> bool {
+    let mine = || r.lanes.iter().filter(|l| l.root == k);
+    let given = mine().all(|l| l.summaries.is_some() && crate::decode::summaries_only(&l.schema));
+    r.lanes[k].reads.is_none() && !given
+}
+
+/// The process's peak resident set, `VmHWM` in /proc/self/status.
+fn peak_rss() -> String {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    (status.lines())
+        .find_map(|l| l.strip_prefix("VmHWM:"))
+        .map_or_else(|| "unknown".into(), |v| v.trim().to_owned())
+}
+
+/// From opening to the first frame that draws a window of 400 µs four fifths in whole: each
+/// chain's window exact, not provisional, and each summary item that meets it, as the record
+/// holds them, in what the panel reads; frames paced at 60 Hz. From the record where
+/// `TICKWAVE_FROM_RECORD` is 1, else from the pass; one run a process, its peak resident set
+/// read at the end.
+///
+///     TICKWAVE_DECODE_REC=REC TICKWAVE_RECORD_REC=DECODED TICKWAVE_DECODE_RECIPE=RECIPE \
+///         TICKWAVE_FROM_RECORD=1 taskset -c 0 cargo test --release -p escapement-tickwave-egui \
+///         --features decode --lib tests::record::final_four_fifths_in -- --ignored --nocapture
+#[test]
+#[ignore = "prints a wall-clock latency and the peak resident set"]
+fn final_four_fifths_in() {
+    let t = Timed::open();
+    cpu_cap();
+    let record = std::env::var("TICKWAVE_FROM_RECORD").is_ok_and(|v| v == "1");
+    let s = t.length / 5 * 4;
+    let window = s..s + t.us(400.0);
+    // The summary items meeting the window, by lane, as the record holds them.
+    let wanted: Vec<Vec<Id>> = {
+        let bytes = Arc::clone(&t.with);
+        let open = opening(bytes);
+        let recipe = Recipe::parse(&t.recipe).unwrap();
+        let r = Running::bind(&*open, &registry(), &recipe, &DecodeOptions::default()).unwrap();
+        (r.lanes.iter())
+            .map(|l| {
+                let map = l.map;
+                (l.summaries.iter().flat_map(|s| s.items().values()))
+                    .filter(|i| {
+                        let end = i.end.map_or(i64::MAX, |e| map.axis_saturating(e));
+                        map.axis_saturating(i.start) < window.end && end > window.start
+                    })
+                    .map(|i| i.id)
+                    .collect()
+            })
+            .collect()
+    };
+    let start = Instant::now();
+    let mut h = t.view(record, window.clone());
+    let mut next = Instant::now();
+    let held = |v: &View| {
+        let g = v.decode.lock();
+        let Phase::Running(r) = &g.phase else {
+            return false;
+        };
+        (wanted.iter().enumerate()).all(|(k, ids)| {
+            let store = r.source(k, &window).store.items();
+            ids.iter().all(|id| store.contains_key(id))
+        })
+    };
+    loop {
+        h.step();
+        if whole(h.state(), true) && held(h.state()) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(1800), "drawn");
+        pace(&mut next);
+    }
+    let took = start.elapsed();
+    let summaries: usize = wanted.iter().map(Vec::len).sum();
+    let from = if record { "record" } else { "pass" };
+    println!(
+        "four fifths in from the {from}: {:.2} ms to final, {summaries} summary items in the \
+         panel; peak RSS {}",
+        took.as_secs_f64() * 1e3,
+        peak_rss()
+    );
+}
+
+/// From opening to the first frame that draws the window whole, frames paced at 60 Hz, at the
+/// whole recording and at a window of 400 µs a quarter, a half and three quarters in, from the
+/// record and from the pass. With `TICKWAVE_REPS` runs each, 3 where unset.
+///
+///     TICKWAVE_DECODE_REC=REC TICKWAVE_RECORD_REC=DECODED TICKWAVE_DECODE_RECIPE=RECIPE \
+///         taskset -c 0 cargo test --release -p escapement-tickwave-egui --features decode \
+///         --lib tests::record::open_to_drawn -- --ignored --nocapture
+#[test]
+#[ignore = "prints wall-clock latencies"]
+fn open_to_drawn() {
+    let t = Timed::open();
+    cpu_cap();
+    let reps: usize = std::env::var("TICKWAVE_REPS").map_or(3, |r| r.parse().unwrap());
+    let at = |q: f64| {
+        let s = (t.length as f64 * q) as i64;
+        s..s + t.us(400.0)
+    };
+    let zooms = [
+        ("whole", 0..t.length, false),
+        ("1/4", at(0.25), true),
+        ("1/2", at(0.5), true),
+        ("3/4", at(0.75), true),
+    ];
+    for (name, window, zoomed) in zooms {
+        for record in [true, false] {
+            let mut took = vec![];
+            for _ in 0..reps {
+                let start = Instant::now();
+                let mut h = t.view(record, window.clone());
+                let mut next = Instant::now();
+                loop {
+                    h.step();
+                    if whole(h.state(), zoomed) {
+                        break;
+                    }
+                    assert!(start.elapsed() < Duration::from_secs(900), "drawn");
+                    pace(&mut next);
+                }
+                took.push(start.elapsed());
+            }
+            let from = if record { "record" } else { "pass  " };
+            println!("open {name:5} from the {from}: {}", quantiles(&mut took));
+        }
+    }
+}
+
+/// A pan's latency to drawn: from a window of 400 µs moved by twice its width, past what its
+/// chain derived, to the first frame that draws it whole, and each frame's time meanwhile and
+/// once drawn; frames paced at 60 Hz. From the record, its chain held, and from the pass once it
+/// has finished, from the checkpoints it kept. `TICKWAVE_PANS` pans in a row from a tenth in,
+/// then as many jumps spread from a tenth to nine tenths; 30 where unset.
+///
+///     TICKWAVE_DECODE_REC=REC TICKWAVE_RECORD_REC=DECODED TICKWAVE_DECODE_RECIPE=RECIPE \
+///         taskset -c 0 cargo test --release -p escapement-tickwave-egui --features decode \
+///         --lib tests::record::pan_to_drawn -- --ignored --nocapture
+#[test]
+#[ignore = "prints wall-clock latencies"]
+fn pan_to_drawn() {
+    let t = Timed::open();
+    cpu_cap();
+    let n: usize = std::env::var("TICKWAVE_PANS").map_or(30, |r| r.parse().unwrap());
+    let w = t.us(400.0);
+    for record in [true, false] {
+        let first = (t.length / 10)..(t.length / 10 + w);
+        let mut h = t.view(record, first.clone());
+        let mut next = Instant::now();
+        let start = Instant::now();
+        while !(whole(h.state(), true) && finished(&h.state().decode)) {
+            h.step();
+            assert!(start.elapsed() < Duration::from_secs(900), "decoded");
+            pace(&mut next);
+        }
+        let from = if record { "record" } else { "pass  " };
+        for (kind, windows) in [
+            (
+                "pans ",
+                (1..=n as i64)
+                    .map(|k| first.start + 2 * k * w)
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                "jumps",
+                (0..n as i64)
+                    .map(|k| t.length / 10 + k * (t.length * 8 / 10) / n as i64)
+                    .collect(),
+            ),
+        ] {
+            let (mut took, mut deriving, mut after) = (vec![], vec![], vec![]);
+            for s in windows {
+                h.state_mut().state.window = Window::At(s..s + w);
+                let t0 = Instant::now();
+                loop {
+                    let f = Instant::now();
+                    h.step();
+                    let drawn = whole(h.state(), true);
+                    match drawn {
+                        false => deriving.push(f.elapsed()),
+                        true => took.push(t0.elapsed()),
+                    }
+                    if drawn {
+                        break;
+                    }
+                    assert!(t0.elapsed() < Duration::from_secs(900), "panned");
+                    pace(&mut next);
+                }
+                for _ in 0..3 {
+                    pace(&mut next);
+                    let f = Instant::now();
+                    h.step();
+                    after.push(f.elapsed());
+                }
+            }
+            println!("{kind} from the {from}: to drawn {}", quantiles(&mut took));
+            println!("  frames while deriving: {}", quantiles(&mut deriving));
+            println!("  frames once drawn:     {}", quantiles(&mut after));
+        }
+    }
+}
+
+/// Pictures of a view of the SWD fixture holding the record of the SWD, ADIv5 and MEM-AP preset,
+/// as the demo's `--decode` opens it: nothing decoded; the preset added in the Decoders tab, the
+/// record in use; a transfer selected in a window from the record's checkpoint; SWD's turnaround
+/// changed, its chain decoding without the record, the window provisional; and the same with
+/// SWD's sessions, a transfer's label reading its group's count from the record.
+///
+///     TICKWAVE_SHOTS=DIR cargo test -p escapement-tickwave-egui --features decode --lib \
+///         tests::record::shots -- --ignored
+#[test]
+#[ignore = "writes pictures where TICKWAVE_SHOTS says"]
+fn shots() {
+    use crate::panel::Tab;
+    let Some(dir) = std::env::var_os("TICKWAVE_SHOTS").map(PathBuf::from) else {
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    let preset = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../decoders/recipes/swd.toml"),
+    )
+    .unwrap();
+    let swd = fixture("identify-swd.tickwave");
+    let window = 378_200_000..378_500_000;
+    let shoot = |h: &mut Harness<'_, View>, name: &str| {
+        h.run_steps(4);
+        h.render().unwrap().save(dir.join(name)).unwrap();
+    };
+    let shown = |file: &[u8], recipe: &str| {
+        let bytes: Arc<dyn Bytes> = Arc::new(Arc::<[u8]>::from(file));
+        let rec = Recording::open(Arc::clone(&bytes), Cache::new(64 << 20)).unwrap();
+        let lanes = ["SWCLK", "SWDIO"].map(|c| rec.channel(c).unwrap()).to_vec();
+        let ctx = egui::Context::default();
+        let opener = Arc::clone(&bytes);
+        let viewer =
+            Viewer::with_opener(&ctx, Box::new(move || Ok(Arc::clone(&opener))), 64 << 20).unwrap();
+        Harness::builder()
+            .with_size(egui::vec2(1400.0, 620.0))
+            .wgpu()
+            .build_ui_state(
+                |ui, v: &mut View| {
+                    let palette = palette();
+                    ui.add(
+                        Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                            .lanes(&v.lanes)
+                            .decoded(&v.decode, &mut v.decoded)
+                            .panel(Place::Beside(400.0)),
+                    );
+                },
+                View {
+                    viewer,
+                    state: ViewState {
+                        window: Window::At(0..523_583_100),
+                        ..ViewState::default()
+                    },
+                    decode: decode(&ctx, bytes, recipe),
+                    decoded: DecodeState::default(),
+                    lanes,
+                },
+            )
+    };
+    let with = decoded(&swd, &preset, SPACING);
+    let mut h = shown(&with, "");
+    stepped(&mut h, "bound", |v| {
+        matches!(v.decode.progress(), Progress::Running(_))
+    });
+    shoot(&mut h, "1-opened-nothing-decoded.png");
+    h.get_by_label("SWD, ADIv5, MEM-AP").click();
+    h.run_steps(2);
+    h.get_by_label("add").click();
+    stepped(&mut h, "the preset from the record", |v| {
+        lanes(&v.decode).len() == 3
+    });
+    shoot(&mut h, "2-preset-added-record-in-use.png");
+    h.state_mut().state.window = Window::At(window.clone());
+    stepped(&mut h, "a window from the record", settled);
+    let id = {
+        let g = h.state().decode.lock();
+        let Phase::Running(r) = &g.phase else {
+            panic!("running");
+        };
+        (r.source(0, &window).items.values())
+            .find(|i| window.contains(&i.start))
+            .map(|i| i.id)
+            .unwrap()
+    };
+    h.state_mut().decoded.panel.selected = Some((0, id));
+    h.state_mut().decoded.panel.tab = Tab::Selected;
+    shoot(&mut h, "3-window-from-the-record.png");
+    h.state_mut().decoded.panel.tab = Tab::Decoders;
+    h.run_steps(2);
+    h.get_all_by_label("+").next().unwrap().click();
+    h.step();
+    h.state_mut().decoded.panel.tab = Tab::Decoders;
+    shoot(&mut h, "4-setting-changed-chain-without-the-record.png");
+    let with = decoded(&swd, SESSIONS, SPACING);
+    let mut h = shown(&with, SESSIONS);
+    let inside = 380_300_000..380_500_000;
+    h.state_mut().state.window = Window::At(inside.clone());
+    stepped(&mut h, "a window inside the session", settled);
+    let id = {
+        let g = h.state().decode.lock();
+        let Phase::Running(r) = &g.phase else {
+            panic!("running");
+        };
+        (r.source(1, &inside).items.values())
+            .find(|i| {
+                i.id.kind == escapement_tickwave_decoders::sessions::TRANSFER
+                    && inside.contains(&i.start)
+            })
+            .map(|i| i.id)
+            .unwrap()
+    };
+    h.state_mut().decoded.panel.selected = Some((1, id));
+    shoot(&mut h, "5-sessions-closed-from-the-record.png");
+}

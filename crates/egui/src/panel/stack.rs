@@ -26,8 +26,11 @@ pub(crate) struct Configured<'a> {
     pub reads: Option<usize>,
     /// How far its pass has come: the share of the recording behind it, until it finishes.
     pub done: Option<f64>,
-    /// The items its pass has closed.
+    /// The items its pass has closed that are no part of another, or the decode record's count of
+    /// them where it gives the analysis whole.
     pub items: u64,
+    /// What it takes from the recording's decode record, a line.
+    pub record: String,
 }
 
 /// What the Decoders tab shows and changes.
@@ -171,6 +174,9 @@ impl Panel<'_> {
             ),
         };
         ui.label(self.figures(pass));
+        // One line whatever it says, so a change of it moves nothing under the reader; the whole
+        // of it on hover where it is cut.
+        ui.add(egui::Label::new(self.quiet(a.record.clone())).truncate());
         let applies: Vec<_> = (def.settings.iter().enumerate())
             .filter(|(_, d)| d.applies_to(a.bound.input()))
             .collect();

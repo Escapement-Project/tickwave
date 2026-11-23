@@ -8,6 +8,13 @@
 //! close, draws zoomed out; zoomed in, the window the graph shows and a width either side of it
 //! is derived again in a window chain from the nearest checkpoint before it, whose items the
 //! tracks and the panel read. The chain a new one replaces stays drawn until the new one is.
+//!
+//! A recording's decode record (FORMAT.md, "Decode record") stands in for the pass where it is
+//! current, as "Using a record" says: read head first, an analysis's density overview draws
+//! zoomed out and its summaries at once, a chain's windows derive from the record's checkpoints,
+//! fetched as a window needs one, and a chain the record gives whole is held at its start, so no
+//! forward pass runs over it. A chain it doesn't give whole runs the pass, and a change in the
+//! Decoders tab reads the record again for the analyses as changed.
 
 use crate::graph::{Graph, Shown};
 use crate::palette::Palette;
@@ -18,10 +25,12 @@ use crate::track::{
 };
 use egui::{Response, Ui, Widget};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
+use escapement_tickwave_decode::record::Reading;
 use escapement_tickwave_decode::{
-    AnalysisId, Host, HostOptions, Id, Item, Keeping, RunId, Schema, Setting, SettingType, Span,
-    Store, Tick, WindowId,
+    AnalysisId, Derived, Host, HostOptions, Id, Item, Keeping, RunId, Schema, Setting, SettingType,
+    Span, Store, Tick, WindowId,
 };
+use escapement_tickwave_view::format::decode_record::{self as rec, Expect};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::{ChannelKind, Recording};
@@ -147,6 +156,54 @@ pub(crate) struct Running {
     budget: usize,
     /// What the panel reads where no chain meets the window, as the tracks draw nothing there.
     empty: Store,
+    pub(crate) record: Record,
+    /// The chains a checkpoint of the record broke for, by their wire analysis's id, and why:
+    /// they take none of its checkpoints again.
+    broken: BTreeMap<String, String>,
+    /// The last window asked for, by lane, where it left the lane's chain underived: for timing
+    /// tests to tell a window drawn as counts from one still to come.
+    #[cfg(test)]
+    pub(crate) skipped: Vec<Option<Range<i64>>>,
+}
+
+/// The recording's decode record, as a view reads it.
+pub(crate) enum Record {
+    /// It places none.
+    None,
+    /// It places one a reader ignores, and why.
+    Ignored(String),
+    /// Where it lies, and what the analyses as bound take of it.
+    Read {
+        place: rec::Place,
+        reading: Box<Reading>,
+    },
+}
+
+impl Record {
+    /// The decode record `recording` places, its head fetched: none where it places none.
+    fn head(recording: &Recording) -> Result<Option<(rec::Place, rec::Opened)>, String> {
+        let place = match recording.decode_place() {
+            None => return Ok(None),
+            Some(p) => p?,
+        };
+        let Some(id) = recording.content_id() else {
+            return Err("the recording states no content id to hold it against".into());
+        };
+        if place.head > rec::HEAD_AT_MOST as u64 {
+            return Err(format!(
+                "a head of {} bytes, longer than a record's can be",
+                place.head
+            ));
+        }
+        let head =
+            (recording.stored(place.offset, place.head as usize)).map_err(|e| e.to_string())?;
+        let expect = Expect {
+            content_id: *id.as_bytes(),
+            length: recording.length(),
+        };
+        let opened = rec::Opened::open(&head, place, &expect).map_err(|e| e.0)?;
+        Ok(Some((place, opened)))
+    }
 }
 
 /// An analysis as the view draws it.
@@ -168,12 +225,21 @@ pub(crate) struct Lane {
     /// The lane of the analysis it is stacked on, and of the wire analysis under it all.
     pub(crate) reads: Option<usize>,
     pub(crate) root: usize,
+    /// The decode record's density overview, its summaries counted, where the record gives the
+    /// analysis: what draws zoomed out, in place of the tally.
+    pub(crate) overview: Option<Density>,
+    /// The record's summaries, where it gives them: what the lane draws and the panel reads where
+    /// no chain meets the window.
+    pub(crate) summaries: Option<Store>,
 }
 
 impl Lane {
-    /// What its pass counted, or, where the pass has not `counted` what is asked about, what the
-    /// pass before a setting changed counted, while that is kept.
+    /// The record's overview, else what its pass counted, or, where the pass has not `counted`
+    /// what is asked about, what the pass before a setting changed counted, while that is kept.
     fn counting(&self, counted: bool) -> &Density {
+        if let Some(o) = &self.overview {
+            return o;
+        }
         match (counted, &self.estimate) {
             (false, Some(e)) => e,
             _ => &self.tally,
@@ -311,21 +377,17 @@ impl Decode {
         }
     }
 
-    /// Where decoding stands.
+    /// Where decoding stands. An analysis whose chain the recording's decode record gives whole
+    /// runs no pass, and has finished at the recording's end.
     pub fn progress(&self) -> Progress {
         let g = self.lock();
         match &g.phase {
             Phase::Binding => Progress::Binding,
             Phase::Refused(why) => Progress::Refused(why.clone()),
             Phase::Released => Progress::Released,
-            Phase::Running(r) => Progress::Running(
-                (r.lanes.iter())
-                    .map(|l| Reached {
-                        settled: r.host.settled(l.id),
-                        finished: r.host.finished(l.id),
-                    })
-                    .collect(),
-            ),
+            Phase::Running(r) => {
+                Progress::Running((0..r.lanes.len()).map(|k| r.reached(k)).collect())
+            }
         }
     }
 
@@ -462,7 +524,7 @@ fn lock(shared: &Shared) -> MutexGuard<'_, Inner> {
 }
 
 impl Running {
-    /// Opens the recording and binds `recipe` over it.
+    /// Opens the recording, reads its decode record's head, and binds `recipe` over it.
     pub(crate) fn bind(
         open: &Open,
         registry: &Registry,
@@ -471,8 +533,17 @@ impl Running {
     ) -> Result<Self, String> {
         let recording = open().map_err(|e| e.to_string())?;
         let window = recipe::window(&recording);
-        let b = (recipe.bind(registry, &recording, window, &[], HostOptions::default()))
-            .map_err(|e| e.to_string())?;
+        let head = Record::head(&recording);
+        // A window from the record's checkpoints takes every turn until it settles, rather than
+        // sharing them with the forward pass of a chain the record doesn't give. Set wherever the
+        // head reads, the record current or not: it changes how soon a window draws, nothing
+        // that draws.
+        let mut host = HostOptions::default();
+        if let Ok(Some(_)) = &head {
+            host.window_turns = usize::MAX;
+        }
+        let b =
+            (recipe.bind(registry, &recording, window, &[], host)).map_err(|e| e.to_string())?;
         let channels = (recording.channels().iter())
             .filter(|c| matches!(c.kind, ChannelKind::Digital))
             .map(|c| c.name.clone())
@@ -486,11 +557,137 @@ impl Running {
             channels,
             budget: options.checkpoint_budget,
             empty: Store::default(),
+            record: Record::None,
+            broken: BTreeMap::new(),
+            #[cfg(test)]
+            skipped: vec![],
         };
         for a in b.analyses {
             r.lane(a)?;
         }
+        r.record = match head {
+            Ok(None) => Record::None,
+            Err(why) => Record::Ignored(why),
+            Ok(Some((place, opened))) => Record::Read {
+                place,
+                reading: Box::new(Reading::new(opened, &r.host, recipe)),
+            },
+        };
+        let roots: Vec<usize> = (0..r.lanes.len())
+            .filter(|&k| r.lanes[k].reads.is_none())
+            .collect();
+        r.take(&roots);
         Ok(r)
+    }
+
+    /// Reads the record again for the analyses `recipe` gives, as the host binds them, after a
+    /// change in the Decoders tab.
+    pub(crate) fn reread(&mut self, recipe: &Recipe, fresh: &[usize]) {
+        if let Record::Read { reading, .. } = &mut self.record {
+            **reading = Reading::new(reading.opened.clone(), &self.host, recipe);
+        }
+        self.take(fresh);
+    }
+
+    /// Takes what the record gives the chains of wire analysis lanes `fresh`, whose forward runs
+    /// are at their start: each analysis's overview and summaries, and a chain given whole is
+    /// held there. A chain it no longer gives whole goes on with its pass, and a lane that loses
+    /// its overview keeps it as its estimate.
+    fn take(&mut self, fresh: &[usize]) {
+        let Record::Read { reading, .. } = &self.record else {
+            return;
+        };
+        for l in self.lanes.iter_mut().filter(|l| fresh.contains(&l.root)) {
+            let summaries = reading.summary_store(l.id).ok();
+            let overview = match (reading.density(l.id), &summaries) {
+                (Ok(d), Some(s)) => Some(Density::overview(d, s.items(), &l.map)),
+                _ => None,
+            };
+            if overview.is_none()
+                && let Some(old) = l.overview.take()
+            {
+                l.estimate.get_or_insert(old);
+            }
+            (l.overview, l.summaries) = (overview, summaries);
+        }
+        for root in 0..self.lanes.len() {
+            if self.lanes[root].reads.is_some() {
+                continue;
+            }
+            let id = self.lanes[root].id;
+            let (whole, held) = (self.whole(root), self.host.held(id));
+            // A chain held is at its start; one whose pass has run can't be held there.
+            let on = whole && (held || fresh.contains(&root));
+            if on != held {
+                let _ = self.host.hold(id, on);
+            }
+        }
+    }
+
+    /// The record's reading, where the chain of wire analysis lane `root` takes its checkpoints.
+    fn checkpoints(&self, root: usize) -> Option<&Reading> {
+        let Record::Read { reading, .. } = &self.record else {
+            return None;
+        };
+        let id = self.lanes[root].id;
+        let broke = self.broken.contains_key(self.host.name(id));
+        (!broke && reading.checkpoints(id).is_ok()).then_some(&**reading)
+    }
+
+    /// Whether the record gives wire analysis lane `root`'s chain whole: each analysis's overview
+    /// and summaries, and the chain's checkpoints.
+    fn whole(&self, root: usize) -> bool {
+        self.checkpoints(root).is_some()
+            && (self.lanes.iter())
+                .filter(|l| l.root == root)
+                .all(|l| l.overview.is_some())
+    }
+
+    /// What lane `k` takes from the decode record, as the Decoders tab says it.
+    pub(crate) fn recorded(&self, k: usize) -> String {
+        let reading = match &self.record {
+            Record::None => return "decode record: none".into(),
+            Record::Ignored(why) => return format!("decode record: ignored, {why}"),
+            Record::Read { reading, .. } => reading,
+        };
+        if self.held(k) {
+            return "decode record: in use".into();
+        }
+        let (l, root) = (&self.lanes[k], self.lanes[self.lanes[k].root].id);
+        let stale = |why: &str| format!("stale, {why}");
+        let why = (reading.analysis(l.id).err().map(stale))
+            .or_else(|| {
+                (reading.density(l.id).err()).map(|w| format!("broken, its density overview: {w}"))
+            })
+            .or_else(|| {
+                (reading.summaries(l.id).err()).map(|w| format!("broken, its summaries: {w}"))
+            })
+            .or_else(|| {
+                (self.broken.get(self.host.name(root)))
+                    .map(|w| format!("broken, a checkpoint of its chain: {w}"))
+            })
+            .or_else(|| {
+                (reading.checkpoints(root).err())
+                    .map(|w| format!("stale, its chain's checkpoints: {w}"))
+            })
+            .or_else(|| {
+                let other =
+                    (self.lanes.iter()).find(|o| o.root == l.root && o.overview.is_none())?;
+                Some(format!(
+                    "another analysis of its chain isn't taken: {}",
+                    self.host.name(other.id)
+                ))
+            })
+            .unwrap_or_else(|| "its chain's pass had run".into());
+        match l.overview {
+            Some(_) => format!("decode record: overview only, {why}"),
+            None => format!("decode record: not used, {why}"),
+        }
+    }
+
+    /// Whether lane `k`'s chain is held, the record giving it whole.
+    pub(crate) fn held(&self, k: usize) -> bool {
+        self.host.held(self.lanes[self.lanes[k].root].id)
     }
 
     /// Draws analysis `a`, as the recipe bound it, in a lane of its own after the others: its
@@ -525,8 +722,12 @@ impl Running {
             timeline: a.timeline,
             reads,
             root,
+            overview: None,
+            summaries: None,
         });
         self.chains.push(Chains::default());
+        #[cfg(test)]
+        self.skipped.push(None);
         Ok(())
     }
 
@@ -599,7 +800,11 @@ impl Running {
     /// Takes in the window the view shows: each wire analysis whose items there are few enough
     /// derives it and a width either side in a chain, unless its chains cover it already. Ahead
     /// of the forward pass, where the tally has not counted them, only a short one, unless a pass
-    /// before a setting changed counted them.
+    /// before a setting changed counted them. A chain that takes the record's checkpoints derives
+    /// a window anywhere, from the latest before it, unless the record's overview draws it as it
+    /// is, crowded and in columns no narrower than its buckets. The overview knows no item's
+    /// length, so a window with few enough items to draw apart is derived, for its chain's items
+    /// to say whether they are. A chain of summaries alone, which the record gives, derives none.
     pub(crate) fn ask(&mut self, asked: &Asked) -> Result<(), String> {
         let (window, width) = (&asked.window, asked.width);
         let w = window.end.saturating_sub(window.start).max(1);
@@ -612,19 +817,34 @@ impl Running {
                 c.as_ref()
                     .is_some_and(|c| c.axis.start <= window.start && window.end <= c.axis.end)
             };
+            #[cfg(test)]
+            {
+                self.skipped[root] = None;
+            }
             if covers(&self.chains[root].drawn) || covers(&self.chains[root].pending) {
                 continue;
             }
             let lanes = || self.lanes.iter().filter(|l| l.root == root);
+            if lanes().all(|l| l.summaries.is_some() && summaries_only(&l.schema)) {
+                continue;
+            }
             let map = self.lanes[root].map;
             let span = Span {
                 start: map.first_at(wide.start),
                 end: map.first_at(wide.end),
             };
             let counted = self.host.finished(self.lanes[root].id).is_some()
-                || self.host.consumed(self.lanes[root].id) >= span.end;
+                || self.host.consumed(self.lanes[root].id) >= span.end
+                || self.lanes[root].overview.is_some();
             let estimated = self.lanes[root].estimate.is_some();
-            let skip = if counted || estimated {
+            let recorded = self.checkpoints(root).is_some();
+            let skip = if recorded {
+                let items: u64 = lanes()
+                    .map(|l| l.counting(true).count(wide.start, wide.end, 0.0).0)
+                    .sum();
+                let drawn = self.lanes[root].counting(true).draws(window, width);
+                items > WINDOW_ITEMS_AT_MOST || (drawn && items > 0)
+            } else if counted || estimated {
                 let items: u64 = lanes()
                     .map(|l| l.counting(counted).count(wide.start, wide.end, 0.0).0)
                     .sum();
@@ -634,11 +854,19 @@ impl Running {
                 let seconds = wide.end.saturating_sub(wide.start) as f64 / asked.per_second;
                 seconds > AHEAD_AT_MOST.as_secs_f64()
             };
+            #[cfg(test)]
+            {
+                self.skipped[root] = skip.then(|| window.clone());
+            }
             if skip {
                 continue;
             }
-            let root_id = self.lanes[root].id;
-            let derived = self.host.derive(root_id, span).map_err(|e| e.to_string())?;
+            let derived = match recorded {
+                true => self.derive_recorded(root, span)?,
+                false => {
+                    (self.host.derive(self.lanes[root].id, span)).map_err(|e| e.to_string())?
+                }
+            };
             let densities = (self.lanes.iter())
                 .map(|l| (l.root == root).then(Density::default))
                 .collect();
@@ -654,6 +882,47 @@ impl Running {
             }
         }
         Ok(())
+    }
+
+    /// Derives `span` of wire analysis lane `root`'s chain from the record's latest checkpoint
+    /// before it, or from the chain's start where it lies before the first, which a chain held
+    /// holds. A checkpoint that doesn't restore leaves the chain without the record's checkpoints
+    /// from then on: its pass goes on from its start, and this window derives as without them.
+    fn derive_recorded(&mut self, root: usize, span: Span) -> Result<Derived, String> {
+        let id = self.lanes[root].id;
+        let Record::Read { place, reading } = &self.record else {
+            unreachable!("only a chain that takes the record's checkpoints derives from them");
+        };
+        let derived = match reading.latest_at(id, span.start) {
+            Some(at) => {
+                let frame = (reading.opened.frame_at(at.frame))
+                    .ok_or_else(|| "its head lists a frame the record lacks".to_owned())
+                    .and_then(|(offset, len)| {
+                        let at = place.offset.saturating_add(offset);
+                        (self.recording.stored(at, len as usize)).map_err(|e| e.to_string())
+                    });
+                frame.and_then(|f| {
+                    (reading.derive(&mut self.host, id, span, at, &f)).map_err(|e| e.to_string())
+                })
+            }
+            None if self.host.held(id) => (self.host.checkpoint(id))
+                .and_then(|start| self.host.derive_from(id, span, &start))
+                .map_err(|e| e.to_string()),
+            None => return (self.host.derive(id, span)).map_err(|e| e.to_string()),
+        };
+        match derived {
+            Ok(d) => Ok(d),
+            Err(why) => {
+                self.broken.insert(self.host.name(id).to_owned(), why);
+                let _ = self.host.hold(id, false);
+                (self.host.derive(id, span)).map_err(|e| e.to_string())
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn after_step_for_tests(&mut self) -> bool {
+        self.after_step()
     }
 
     /// After a step: the tally of what each forward run closed, and each chain's density; a
@@ -708,6 +977,9 @@ impl Running {
             });
             if ready {
                 let new = self.chains[root].pending.take();
+                if let (Some(c), Record::Read { reading, .. }) = (&new, &self.record) {
+                    reading.close_summaries(&mut self.host, c.id);
+                }
                 if let Some(old) = std::mem::replace(&mut self.chains[root].drawn, new) {
                     self.host.retire(old.id);
                 }
@@ -731,6 +1003,11 @@ impl Running {
         }
         swapped
     }
+}
+
+/// Whether every kind of `schema` is a summary kind: the record's summaries are all its items.
+pub(crate) fn summaries_only(schema: &Schema) -> bool {
+    schema.kinds.iter().all(|k| k.summary)
 }
 
 /// A decode view's state, which its host owns, as it owns a graph's `ViewState`.
@@ -894,8 +1171,8 @@ impl Widget for DecodedGraph<'_> {
 
 static NOTHING: BTreeMap<Id, Item> = BTreeMap::new();
 
-/// What a lane draws this frame: the drawn chain's items where it meets the window, else none, over
-/// the tally's density.
+/// What a lane draws this frame: the drawn chain's items where it meets the window, else the
+/// record's summaries or none, over the record's overview or the tally's density.
 pub(crate) struct Source<'a> {
     pub(crate) items: &'a BTreeMap<Id, Item>,
     pub(crate) store: &'a Store,
@@ -933,17 +1210,33 @@ impl Running {
                 provisional: c.provisional,
             },
             None => Source {
-                items: &NOTHING,
-                store: &self.empty,
-                density: &lane.tally,
-                // Nothing is left to decode once the pass has finished, whatever its last
-                // frontier.
-                settled: match self.host.finished(lane.id) {
-                    Some(_) => Tick::MAX,
-                    None => self.host.settled(lane.id),
+                items: lane.summaries.as_ref().map_or(&NOTHING, |s| s.items()),
+                store: lane.summaries.as_ref().unwrap_or(&self.empty),
+                density: lane.overview.as_ref().unwrap_or(&lane.tally),
+                // Nothing is left to decode where the record's overview draws, or once the
+                // pass has finished, whatever its last frontier.
+                settled: match lane.overview.is_some() || self.host.finished(lane.id).is_some() {
+                    true => Tick::MAX,
+                    false => self.host.settled(lane.id),
                 },
                 lost: self.host.lost(lane.id),
                 provisional: false,
+            },
+        }
+    }
+
+    /// How far lane `k`'s pass has gone: where the record gives its chain whole, to the
+    /// recording's end.
+    pub(crate) fn reached(&self, k: usize) -> Reached {
+        let id = self.lanes[k].id;
+        match self.held(k) {
+            true => Reached {
+                settled: Tick::MAX,
+                finished: Some(self.lanes[k].map.first_at(self.recording.length())),
+            },
+            false => Reached {
+                settled: self.host.settled(id),
+                finished: self.host.finished(id),
             },
         }
     }
@@ -1071,15 +1364,20 @@ fn panel(
         })
         .collect();
     let length = r.recording.length().max(1);
-    let configured = (r.lanes.iter())
-        .map(|l| {
+    let configured = (r.lanes.iter().enumerate())
+        .map(|(k, l)| {
             let id = r.host.name(l.id);
             let inputs =
                 (recipe.analyses.iter().find(|a| a.id == id)).map_or(&[][..], |a| &a.inputs);
-            let done = r.host.finished(l.id).is_none().then(|| {
-                let at = l.map.axis_saturating(r.host.settled(l.id)).clamp(0, length);
+            let reached = r.reached(k);
+            let done = reached.finished.is_none().then(|| {
+                let at = l.map.axis_saturating(reached.settled).clamp(0, length);
                 at as f64 / length as f64
             });
+            let items = match (r.held(k), &l.overview) {
+                (true, Some(o)) => o.top(),
+                _ => l.tally.top(),
+            };
             Configured {
                 id,
                 inputs,
@@ -1088,7 +1386,8 @@ fn panel(
                 bound: r.host.settings(l.id),
                 reads: l.reads,
                 done,
-                items: l.tally.items(),
+                items,
+                record: r.recorded(k),
             }
         })
         .collect();
@@ -1134,6 +1433,7 @@ fn panel(
                 if let Some(a) = recipe.analyses.iter_mut().find(|a| a.id == id) {
                     a.settings = not_default(def, settings, tick);
                 }
+                r.reread(recipe, &[r.lanes[k].root]);
             }
             Err(why) => *refused = Some(why),
         },
@@ -1142,7 +1442,12 @@ fn panel(
             *refused = None;
             for a in added.analyses {
                 match r.add(&decode.registry, &a) {
-                    Ok(()) => recipe.analyses.push(a),
+                    Ok(()) => {
+                        recipe.analyses.push(a);
+                        // Added, its chain is at its start: decoded again, or not run yet.
+                        let root = r.lanes[r.lanes.len() - 1].root;
+                        r.reread(recipe, &[root]);
+                    }
                     Err(why) => {
                         *refused = Some(why);
                         break;

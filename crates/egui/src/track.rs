@@ -17,6 +17,7 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::Role;
+use escapement_tickwave_view::format::decode_record as rec;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
@@ -290,6 +291,12 @@ pub struct Density {
     /// The longest closed item, in axis ticks.
     longest: i64,
     items: u64,
+    /// The items counted that are no part of another.
+    top: u64,
+    /// Where it is a decode record's overview, the shift of its finest level's buckets, the
+    /// record's or coarser where that held more than `FINEST`: it can't say where within one an
+    /// item starts, so a window whose columns are narrower is crowded, for a view to derive.
+    finest: Option<u8>,
     /// Where a window finds its items: closed ones shorter than `2^(long - 1)` ticks start at
     /// most `reach` before it, and the rest are held in `held`, in id order, so a few long items
     /// do not make every window walk back as far as they reach. `long` only rises: lowering it
@@ -347,6 +354,8 @@ impl Default for Density {
             hi: 0,
             longest: 0,
             items: 0,
+            top: 0,
+            finest: None,
             long: 0,
             reach: 0,
             held: vec![],
@@ -363,6 +372,69 @@ impl Density {
     pub fn of(items: &BTreeMap<Id, Item>, map: &Mapping, marked: impl Fn(&Item) -> bool) -> Self {
         let mut d = Self::default();
         d.take(items, map, &marked, std::ops::Bound::Unbounded);
+        d
+    }
+
+    /// The ladder of a decode record's density overview of an analysis (FORMAT.md, "Density
+    /// overview"), with `summaries`, the analysis's summary items, which the overview leaves out,
+    /// counted as `of` counts items, placed on the axis by `map`. Its finest level is the
+    /// overview's, or coarser where that would hold more than `FINEST` buckets. Its items are the
+    /// overview's starts and the summaries: it has no count of parts.
+    pub fn overview(record: &rec::Density, summaries: &BTreeMap<Id, Item>, map: &Mapping) -> Self {
+        let mut d = Self::default();
+        let s = record.shift;
+        let at = |j: u64| {
+            i64::try_from(j)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1i64 << s)
+        };
+        let axis = |t: Tick| map.axis_saturating(t);
+        let buckets = (record.counts.iter()).flat_map(|c| [c.buckets.first(), c.buckets.last()]);
+        let starts = summaries.values().map(|i| axis(i.start));
+        let mut span = (buckets.flatten().map(|&(j, _)| at(j))).chain(starts);
+        let Some(first) = span.next() else {
+            d.counted = Counted::All;
+            return d;
+        };
+        let (lo, hi) = span.fold((first, first), |(lo, hi), t| (lo.min(t), hi.max(t)));
+        let (mut classes, mut open) = ([0u64; 65], 0);
+        for i in summaries.values() {
+            match i.end {
+                Some(e) => classes[class(axis(e).saturating_sub(axis(i.start))) as usize] += 1,
+                None => open += 1,
+            }
+        }
+        d.raise_long(pick_long(&classes, open, hi.saturating_sub(lo) as u128));
+        (d.lo, d.hi) = (lo, hi);
+        d.widen_from(s);
+        let l = &mut d.levels[0];
+        for c in &record.counts {
+            for &(j, n) in &c.buckets {
+                let k = ((at(j) >> l.shift) - l.first) as usize;
+                let n = u32::try_from(n).unwrap_or(u32::MAX);
+                let (Some(x), Some(m)) = (l.counts.get_mut(k), l.marked.get_mut(k)) else {
+                    continue;
+                };
+                match c.conditions {
+                    true => *m = m.saturating_add(n),
+                    false => {
+                        *x = x.saturating_add(n);
+                        d.items += u64::from(n);
+                        d.top += u64::from(n);
+                    }
+                }
+            }
+        }
+        for i in summaries.values() {
+            d.add(i, &axis, &condition);
+        }
+        let first = d.levels[0].first;
+        d.carry(first, first + d.levels[0].counts.len() as i64 - 1);
+        d.held.sort_unstable_by_key(|h| h.id);
+        d.counted = Counted::All;
+        // Its finest level, which `widen_from` makes coarser than the record's where that one
+        // would hold more than `FINEST` buckets.
+        d.finest = (!record.counts.is_empty()).then_some(d.levels[0].shift);
         d
     }
 
@@ -548,6 +620,7 @@ impl Density {
         drives: bool,
     ) -> i64 {
         self.items += 1;
+        self.top += u64::from(top);
         let l = &mut self.levels[0];
         let at = start >> l.shift;
         let k = (at - l.first) as usize;
@@ -631,12 +704,17 @@ impl Density {
     /// Widens the ladder to the starts counted, `lo..=hi`: coarser levels on top until one holds
     /// them in two buckets, and the finest dropped while it would hold more than `FINEST`.
     fn widen(&mut self) {
+        self.widen_from(0);
+    }
+
+    /// As `widen`, the finest level of a ladder not yet built `2^base` axis ticks a bucket.
+    fn widen_from(&mut self, base: u8) {
         let (lo, hi) = (self.lo, self.hi);
         let need = |l: &Level| (hi >> l.shift) - (lo >> l.shift) + 1;
         if self.levels.is_empty() {
             self.levels.push(Level {
-                shift: 0,
-                first: lo,
+                shift: base,
+                first: lo >> base,
                 counts: vec![0],
                 marked: vec![0],
             });
@@ -688,17 +766,46 @@ impl Density {
         }
     }
 
-    /// How many items it has counted, parts included.
+    /// How many items it has counted, parts included where it counted items: an overview counts
+    /// none.
     pub fn items(&self) -> u64 {
         self.items
     }
 
+    /// How many items it has counted that are no part of another.
+    pub fn top(&self) -> u64 {
+        self.top
+    }
+
     /// Whether `window` (axis ticks) over `width` points is too crowded to draw items apart: the
     /// longest a few points wide, or more of them than the width shows apart, parts not counted.
+    /// An overview knows no item's length, and holds a window crowded where its columns are at
+    /// least its finest buckets wide.
     pub(crate) fn crowded(&self, window: &std::ops::Range<i64>, width: f32) -> bool {
-        let per = (window.end - window.start) as f64 / f64::from(width);
         let (count, _) = self.count(window.start, window.end, 0.0);
-        (self.longest as f64 / per) < f64::from(CROWDED) || count as f32 * CROWDED > width
+        self.coarse(window, width) || count as f32 * CROWDED > width
+    }
+
+    /// Whether an overview draws `window` over `width` points as it is: more items than the width
+    /// shows apart, in columns at least its finest buckets wide. False of any other density.
+    pub(crate) fn draws(&self, window: &std::ops::Range<i64>, width: f32) -> bool {
+        let (count, _) = self.count(window.start, window.end, 0.0);
+        self.finest.is_some() && self.coarse(window, width) && count as f32 * CROWDED > width
+    }
+
+    /// Whether `window` over `width` points has columns too wide to draw items apart in by length:
+    /// the longest item a few points wide, or, of an overview, columns at least a finest bucket
+    /// wide, which it draws as they are.
+    pub(crate) fn coarse(&self, window: &std::ops::Range<i64>, width: f32) -> bool {
+        let per = (window.end - window.start) as f64 / f64::from(width);
+        match self.finest {
+            Some(s) => {
+                // A bucket's width, without overflowing whatever the shift.
+                let bucket = 1u128.checked_shl(u32::from(s));
+                per >= bucket.map_or(f64::INFINITY, |b| b as f64)
+            }
+            None => (self.longest as f64 / per) < f64::from(CROWDED),
+        }
     }
 
     /// The items of `items` (the store it grows with) that meet `window` (axis ticks), in id
@@ -1559,6 +1666,86 @@ mod tests {
             shown.grid = lanes(per);
             assert_eq!(bin_columns(&shown, &s, 1.0), points, "{per}");
         }
+    }
+
+    /// A decode record's overview counts its starts and conditions at its finest shift, and its
+    /// summaries as items: a window over columns at least a bucket wide, crowded by count, it
+    /// draws as it is; over narrower ones, or with few enough items to draw apart, it doesn't,
+    /// and holds a coarse window crowded whatever its count.
+    #[test]
+    fn an_overview_draws_a_crowded_window_down_to_its_finest_buckets() {
+        let count = |kind, conditions, buckets: Vec<(u64, u64)>| rec::Count {
+            kind,
+            conditions,
+            buckets,
+        };
+        // Buckets of 2^10 ticks: 300 starts in bucket 5, 2 conditions there, and a start at 40.
+        let record = rec::Density {
+            shift: 10,
+            counts: vec![
+                count(0, false, vec![(5, 200), (40, 1)]),
+                count(0, true, vec![(5, 2)]),
+                count(1, false, vec![(5, 100)]),
+            ],
+        };
+        let mut summary = Item::new(Id::new(KindId(2), 7_000), 7_000);
+        summary.end = Some(9_000);
+        summary.status = Some(Status::Complete);
+        let summaries = BTreeMap::from([(summary.id, summary)]);
+        let d = Density::overview(&record, &summaries, &Mapping::IDENTITY);
+        assert_eq!((d.items(), d.top()), (302, 302));
+        assert_eq!(d.count(5 << 10, 6 << 10, 0.0), (300, 2));
+        assert_eq!(d.count(0, 41 << 10, f64::from(1u32 << 12)), (302, 2));
+        assert_eq!(
+            d.count(7_000, 7_001, 0.0),
+            (1, 0),
+            "the summary, in its bucket"
+        );
+        let bucket = 5 << 10..6 << 10;
+        // 300 in a bucket: crowded over 100 points; over a bucket a point, drawn as it is.
+        let wide = 0..100 << 10;
+        assert!(d.draws(&wide, 100.0) && d.crowded(&wide, 100.0));
+        // Columns narrower than a bucket: crowded, and not drawn as it is, for a chain to derive.
+        assert!(!d.draws(&bucket, 100.0) && d.crowded(&bucket, 100.0));
+        // Few enough to draw apart, over columns two buckets wide: not drawn as it is, for a
+        // chain to derive, and crowded for its columns alone; over columns narrower, not crowded.
+        let far = 30 << 10..230 << 10;
+        assert!(!d.draws(&far, 100.0) && d.crowded(&far, 100.0));
+        assert!(!d.crowded(&(30 << 10..50 << 10), 100.0));
+        // A tally is never an overview.
+        let mut t = Density::default();
+        t.tally(&[], &Mapping::IDENTITY);
+        assert!(!t.draws(&wide, 100.0));
+    }
+
+    /// A record's finest level spanning more than `FINEST` buckets at its shift is held a level
+    /// coarser, two buckets a bucket: the overview draws only columns at least that coarser
+    /// bucket wide, and leaves narrower ones, though wider than the record's, to a chain.
+    #[test]
+    fn an_overview_coarser_than_its_records_finest_level_draws_only_its_own_buckets() {
+        // 300 starts in bucket 0 and one in bucket 2^20 + 1, a tick a bucket: 2^20 + 2 buckets.
+        let record = rec::Density {
+            shift: 0,
+            counts: vec![rec::Count {
+                kind: 0,
+                conditions: false,
+                buckets: vec![(0, 300), ((1 << 20) + 1, 1)],
+            }],
+        };
+        let d = Density::overview(&record, &BTreeMap::new(), &Mapping::IDENTITY);
+        assert_eq!(
+            d.levels[0].shift, 1,
+            "the record's level holds more than FINEST"
+        );
+        assert_eq!(d.count(0, 2, 0.0), (300, 0));
+        // Columns of 1.5 ticks: wider than the record's buckets, narrower than its own.
+        assert!(
+            !d.draws(&(0..150), 100.0),
+            "drawn though its buckets are wider than a column"
+        );
+        assert!(d.crowded(&(0..150), 100.0));
+        // Columns of 2 ticks, its buckets' width: drawn as it is.
+        assert!(d.draws(&(0..200), 100.0));
     }
 
     /// `count` summed bucket by bucket at the level it picks.

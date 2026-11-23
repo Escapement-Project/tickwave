@@ -9,6 +9,8 @@ mod graph;
 mod host;
 mod lanes;
 mod live;
+#[cfg(feature = "decode")]
+mod record;
 mod roles;
 mod strip;
 mod tail;
@@ -754,6 +756,17 @@ pub fn rects_of(h: &Harness<'_, Host>, clip: Rect, colour: Color32) -> Vec<Rect>
         .filter(|s| s.clip_rect == clip)
         .filter_map(|s| match &s.shape {
             Shape::Rect(r) if r.fill == colour => Some(r.rect),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The words of every text in `shapes`.
+#[cfg(feature = "decode")]
+pub fn texts_of(shapes: &[ClippedShape]) -> Vec<String> {
+    (shapes.iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) => Some(t.galley.text().to_owned()),
             _ => None,
         })
         .collect()
