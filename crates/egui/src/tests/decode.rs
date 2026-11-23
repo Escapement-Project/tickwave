@@ -232,6 +232,57 @@ fn a_released_decode_lets_go_and_a_reopened_one_starts_again() {
     until("the pass finishes again", || finished(&d));
 }
 
+/// Once the forward pass has finished, a lane drawn from its tally leaves nothing hatched as not
+/// decoded yet, wherever the pass's last start frontier lies; and a window chain that has finished
+/// counts every item its store holds, those anchored past its last frontier too, and leaves
+/// nothing hatched either. On the fixture both frontiers stop at 389.45 ms, before the last
+/// transfers, of a recording 523.58 ms long.
+#[test]
+fn a_finished_pass_or_window_is_decoded_to_its_end() {
+    let ctx = egui::Context::default();
+    let d = decoding(&ctx, SWD);
+    until("the pass finishes", || finished(&d));
+    let length = open().length();
+    {
+        let g = d.lock();
+        let Phase::Running(r) = &g.phase else {
+            panic!("running");
+        };
+        for (k, l) in r.lanes.iter().enumerate() {
+            assert!(
+                r.host.settled(l.id) < length,
+                "the pass's frontier stops short"
+            );
+            assert_eq!(r.source(k, &(0..length)).settled, Tick::MAX, "{}", l.name);
+        }
+    }
+    // To the recording's end, over a plot wide enough to draw its last transfers apart.
+    let window = 389_400_000..length;
+    d.show(window.clone(), 20_000.0, 1e9);
+    until("the window is drawn", || {
+        let g = d.lock();
+        matches!(&g.phase, Phase::Running(r) if r.chains[0].drawn.as_ref()
+            .is_some_and(|c| c.axis.start <= window.start && window.end <= c.axis.end))
+    });
+    let g = d.lock();
+    let Phase::Running(r) = &g.phase else {
+        panic!("running");
+    };
+    let c = r.chains[0].drawn.as_ref().unwrap();
+    for (k, l) in r.lanes.iter().enumerate() {
+        let run = r.host.window_run(c.id, l.id).unwrap();
+        assert!(run.finished().is_some() && run.start_frontier() < length);
+        let counted = c.densities[k].as_ref().unwrap().items();
+        assert_eq!(
+            counted,
+            run.store().items().len() as u64,
+            "{}: every item",
+            l.name
+        );
+        assert_eq!(r.source(k, &window).settled, Tick::MAX, "{}", l.name);
+    }
+}
+
 #[test]
 fn a_bind_that_fails_shows_in_progress() {
     let ctx = egui::Context::default();

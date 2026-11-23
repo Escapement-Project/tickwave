@@ -720,12 +720,12 @@ impl Running {
                     else {
                         continue;
                     };
-                    d.grow(
-                        run.store().items(),
-                        &self.lanes[k].map,
-                        condition,
-                        run.start_frontier(),
-                    );
+                    // Finished, a run has emitted every item, past its last frontier too.
+                    let frontier = match run.finished() {
+                        Some(_) => Tick::MAX,
+                        None => run.start_frontier(),
+                    };
+                    d.grow(run.store().items(), &self.lanes[k].map, condition, frontier);
                 }
             }
         }
@@ -900,7 +900,7 @@ pub(crate) struct Source<'a> {
     pub(crate) items: &'a BTreeMap<Id, Item>,
     pub(crate) store: &'a Store,
     density: &'a Density,
-    settled: Tick,
+    pub(crate) settled: Tick,
     lost: &'a [Span],
     provisional: bool,
 }
@@ -923,8 +923,12 @@ impl Running {
                 store: run.store(),
                 density,
                 // The chain has emitted every item starting before its frontier; one still open
-                // there draws as open, not as input not decoded yet.
-                settled: run.start_frontier(),
+                // there draws as open, not as input not decoded yet. Finished, it has decoded
+                // everything, whatever its last frontier.
+                settled: match run.finished() {
+                    Some(_) => Tick::MAX,
+                    None => run.start_frontier(),
+                },
                 lost: run.lost(),
                 provisional: c.provisional,
             },
@@ -932,7 +936,12 @@ impl Running {
                 items: &NOTHING,
                 store: &self.empty,
                 density: &lane.tally,
-                settled: self.host.settled(lane.id),
+                // Nothing is left to decode once the pass has finished, whatever its last
+                // frontier.
+                settled: match self.host.finished(lane.id) {
+                    Some(_) => Tick::MAX,
+                    None => self.host.settled(lane.id),
+                },
                 lost: self.host.lost(lane.id),
                 provisional: false,
             },
