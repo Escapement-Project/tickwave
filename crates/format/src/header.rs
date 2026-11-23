@@ -405,17 +405,19 @@ pub struct Header {
     /// The number of annotation parts, at least 1; None where there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotation_parts: Option<u64>,
-    /// Where it is stated: where a later version's auxiliary records are. Not content, and never
-    /// written, so a tool that writes a recording again drops it.
-    #[serde(default, skip_serializing)]
+    /// Where the file's auxiliary records are (FORMAT.md, "Records"). Not content. It stays the
+    /// header's last field, as FORMAT.md has a writer state it, and a tool that writes the
+    /// recording again leaves it out with the records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auxiliary: Option<Auxiliary>,
 }
 
 /// A header's `auxiliary` object: where its auxiliary records are. `decode` places the decode
 /// record, None where the key is missing or isn't an object of three whole numbers: a reader then
 /// decodes as without a record, and still reads the file. A reader leaves out every other key.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Auxiliary {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub decode: Option<crate::decode_record::Place>,
 }
 

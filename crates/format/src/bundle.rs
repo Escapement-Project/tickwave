@@ -3,8 +3,8 @@
 //! each generator file's other lines in annotation parts that stand alone, in the order the
 //! hand-written file includes them (ANNOTATIONS.md, "Bundling"). Where the file's parts all follow
 //! its data, as a bundle's do, the records before them stay where they are and the footer is
-//! written again; otherwise, or where those records hold an auxiliary one, which a copy drops,
-//! the copy is written again through a `Recutter`.
+//! written again, with any auxiliary records just before the tail dropped; otherwise, or where an
+//! auxiliary record lies anywhere else, the copy is written again through a `Recutter`.
 
 use std::collections::BTreeMap;
 
@@ -70,10 +70,10 @@ pub fn bundled_tail<E: From<DecodeError>>(
         };
         return Err(corrupt(why.to_string()).into());
     }
-    let later = footer.records_from_128(&mut fetch)?;
+    let later = footer.placed_from_128(&mut fetch)?;
     if let Some(why) = later
         .iter()
-        .find_map(|&(_, kind)| Rewrite::of_kind(kind, "bundling"))
+        .find_map(|&(_, kind, _)| Rewrite::of_kind(kind, "bundling"))
     {
         return Err(corrupt(why.to_string()).into());
     }
@@ -133,8 +133,15 @@ pub fn bundled_tail<E: From<DecodeError>>(
         }
         keep = keep.min(first);
     }
-    // Every record from 128 up left is an auxiliary one, which a copy holds none of.
-    if later.iter().any(|&(at, _)| at < keep) {
+    // Every record from 128 up left is an auxiliary one, which a copy holds none of. Those that
+    // lie together just before the tail, as a decode record does, go with it; one anywhere else
+    // means the file is written again.
+    for &(at, _, len) in later.iter().rev() {
+        if at.checked_add(len) == Some(keep) {
+            keep = at;
+        }
+    }
+    if later.iter().any(|&(at, _, _)| at < keep) {
         return Ok(Tail::Recut(annotations));
     }
     let timebase = footer.header.timebase;
@@ -165,6 +172,7 @@ pub fn bundled_tail<E: From<DecodeError>>(
     let place = (at, (keep + tail.len() as u64 - at) as u32);
     let mut header = footer.header.clone();
     header.annotation_parts = (table.count() > 0).then_some(table.count());
+    header.auxiliary = None;
     let json = serde_json::to_vec(&header).expect("a header always serialises");
     let mut index = Vec::with_capacity(index_len + 2 + 16 * crate::index::Entry::SIZE);
     index.extend_from_slice(&place.0.to_le_bytes());

@@ -2443,8 +2443,17 @@ impl Footer {
     /// recording again must know of them and a reader at random never meets them.
     pub fn records_from_128<E: From<DecodeError>>(
         &self,
-        mut fetch: impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
+        fetch: impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
     ) -> Result<Vec<(u64, u8)>, E> {
+        let placed = self.placed_from_128(fetch)?;
+        Ok(placed.into_iter().map(|(at, kind, _)| (at, kind)).collect())
+    }
+
+    /// `records_from_128`, each with its length, framing included.
+    pub fn placed_from_128<E: From<DecodeError>>(
+        &self,
+        mut fetch: impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
+    ) -> Result<Vec<(u64, u8, u64)>, E> {
         let end = self.trailer.footer_offset;
         let mut at = PREAMBLE_LEN as u64;
         let mut out = Vec::new();
@@ -2453,12 +2462,12 @@ impl Footer {
             let Ok(&[kind, a, b, c, d]) = <&[u8; 5]>::try_from(head.as_slice()) else {
                 return Err(corrupt("a record's framing is cut short").into());
             };
-            let n = u32::from_le_bytes([a, b, c, d]);
+            let len = u64::from(u32::from_le_bytes([a, b, c, d])) + record::FRAMING as u64;
             if record::skippable(kind) {
-                out.push((at, kind));
+                out.push((at, kind, len));
             }
             at = at
-                .checked_add(u64::from(n) + record::FRAMING as u64)
+                .checked_add(len)
                 .filter(|&next| next <= end)
                 .ok_or_else(|| corrupt(format!("the record at byte {at} runs past the footer")))?;
         }

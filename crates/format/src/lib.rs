@@ -4,6 +4,7 @@
 
 #[cfg(feature = "annotations")]
 pub mod annotations;
+pub mod auxiliary;
 #[cfg(feature = "encode")]
 pub mod bundle;
 pub mod codec;

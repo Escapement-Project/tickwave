@@ -1145,6 +1145,55 @@ pub fn head_length(payload: &[u8]) -> Option<u64> {
     Some(record::PAYLOAD_AT as u64 + p.frames_at as u64)
 }
 
+/// A record's result (FORMAT.md, "Payload"): its version, and its head, density overview and
+/// checkpoint frames decoded. Two records hold the same result where these are equal, whatever
+/// their frames' compressed bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unpacked {
+    pub version: u16,
+    pub head: Vec<u8>,
+    pub density: Vec<u8>,
+    pub frames: Vec<Vec<u8>>,
+}
+
+/// The result of the record whose payload is `payload`, every frame decoded whole and held to the
+/// lengths the prefix and the head give it.
+pub fn result(payload: &[u8]) -> Result<Unpacked, RecordError> {
+    let p = Prefix::of(payload)?;
+    let frames_total: u64 = p.frame_lens.iter().map(|&l| u64::from(l)).sum();
+    check(
+        p.frames_at as u64 + frames_total == payload.len() as u64,
+        "frames that don't fill the payload to its end",
+    )?;
+    let lens_end = PREFIX + 4 * p.frame_lens.len();
+    let head_frame = &payload[lens_end..lens_end + p.head_frame as usize];
+    let density_frame = &payload[lens_end + p.head_frame as usize..p.frames_at];
+    let head = inflate_frame(head_frame, p.head_len as usize, MAX_HEAD)?;
+    let read = read_head(from_bytes(&head, "the head")?)?;
+    check(
+        read.frames.len() == p.frame_lens.len(),
+        "a head that lists another number of frames than the payload",
+    )?;
+    let density = inflate_frame(density_frame, p.density_len as usize, MAX_DENSITY)?;
+    let mut frames = Vec::with_capacity(p.frame_lens.len());
+    let mut at = p.frames_at;
+    for (f, &len) in read.frames.iter().zip(&p.frame_lens) {
+        let decoded: usize = f.checkpoints.iter().map(|e| e.length as usize).sum();
+        frames.push(inflate_frame(
+            &payload[at..at + len as usize],
+            decoded,
+            MAX_FRAME,
+        )?);
+        at += len as usize;
+    }
+    Ok(Unpacked {
+        version: VERSION,
+        head,
+        density,
+        frames,
+    })
+}
+
 /// The payload's fixed fields and the frames' lengths.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Prefix {
