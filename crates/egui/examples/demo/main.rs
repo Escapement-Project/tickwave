@@ -12,7 +12,8 @@
 //! colours are the project's design tokens, from `site/tokens.css`. `--trace FILE` writes every
 //! span as a Chrome trace, for Perfetto or chrome://tracing, and `--quit-after S` closes the
 //! window after S seconds. For measuring, `--window FROM..TO` opens at a window, in seconds, and
-//! `--repaint` draws every frame though nothing changes.
+//! `--repaint` draws every frame though nothing changes. As it exits, the demo logs its peak
+//! resident set, as Linux gives it.
 //!
 //! `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, through the
 //! reference decoders, and draws the decoded tracks under the graph with the side panel beside it,
@@ -335,6 +336,13 @@ impl eframe::App for Demo {
     }
 }
 
+/// The process's peak resident set, `VmHWM` in /proc/self/status, where the system gives one.
+fn peak_rss() -> Option<String> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find_map(|l| l.strip_prefix("VmHWM:"))?;
+    Some(line.trim().to_owned())
+}
+
 fn main() -> std::process::ExitCode {
     let args = Args::parse();
     let (chrome, _flush) = match &args.trace {
@@ -372,6 +380,9 @@ fn main() -> std::process::ExitCode {
         options,
         Box::new(move |cc| Ok(Box::new(Demo::new(cc, &args, faces)?))),
     );
+    if let Some(peak) = peak_rss() {
+        info!(peak, "peak resident set");
+    }
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {

@@ -284,7 +284,8 @@ finished; with `--from S` it starts S seconds in, those written as fast as they 
 window shows them. `--trace FILE` writes every span as a Chrome trace, for Perfetto or
 chrome://tracing, and `--quit-after S` closes the window S seconds after its first frame. For
 measuring a frame, `--window FROM..TO` opens at a window, in seconds, and `--repaint` draws every
-frame though nothing changes.
+frame though nothing changes. As it exits, the demo logs its peak resident set where the system
+gives one.
 
 `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, with the side panel
 beside the plot. `--decode` opens it with nothing decoded yet, the Decoders tab open to add some.
