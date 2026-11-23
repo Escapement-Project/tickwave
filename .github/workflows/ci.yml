@@ -43,6 +43,7 @@ jobs:
       - run: |
           cargo clippy -p escapement-tickwave-view --no-default-features -- -D warnings
           cargo clippy -p escapement-tickwave-decode --no-default-features -- -D warnings
+          cargo clippy -p escapement-tickwave-decode-wasm --all-targets -- -D warnings
 
       - run: cargo test --workspace --no-fail-fast
 
@@ -75,10 +76,11 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: The browser's decoder and converter
+      - name: The browser's decoder, converter and protocol decoders
         run: |
           crates/wasm/build.sh
           crates/convert-wasm/build.sh
+          crates/decode-wasm/build.sh
 
       # The bundled fixtures are written with the converter; without it their tests skip.
       - run: cargo build --release -p escapement-tickwave-cli
