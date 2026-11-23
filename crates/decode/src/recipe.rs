@@ -188,11 +188,13 @@ pub enum Input {
 pub enum RecipeError {
     #[error("{0}")]
     Table(String),
-    #[error("{analysis}: no decoder {decoder} of major version {version}")]
+    #[error("{analysis}: no decoder {decoder} of major version {version}; {}", majors(.has))]
     UnknownDecoder {
         analysis: String,
         decoder: String,
         version: u32,
+        /// The majors of a decoder of that name the registry has.
+        has: Vec<u32>,
     },
     #[error("{analysis}: no analysis {upstream} to read")]
     UnknownAnalysis { analysis: String, upstream: String },
@@ -222,6 +224,18 @@ pub enum RecipeError {
         #[source]
         source: BindError,
     },
+}
+
+/// What a registry has of a decoder's name, as `UnknownDecoder` says it.
+fn majors(has: &[u32]) -> String {
+    match has {
+        [] => "this tickwave has no decoder of that name".into(),
+        [one] => format!("this tickwave has major {one}"),
+        [rest @ .., last] => {
+            let rest: Vec<String> = rest.iter().map(u32::to_string).collect();
+            format!("this tickwave has majors {} and {last}", rest.join(", "))
+        }
+    }
 }
 
 fn table(why: impl Into<String>) -> RecipeError {
@@ -493,10 +507,17 @@ impl Analysis {
     ) -> Result<Bound, RecipeError> {
         let analysis = || self.id.clone();
         let entry = (registry.find(&self.decoder, self.version)).ok_or_else(|| {
+            let mut has: Vec<u32> = (registry.decoders.iter())
+                .filter(|e| e.definition.name == self.decoder)
+                .map(|e| e.definition.version)
+                .collect();
+            has.sort_unstable();
+            has.dedup();
             RecipeError::UnknownDecoder {
                 analysis: analysis(),
                 decoder: self.decoder.clone(),
                 version: self.version,
+                has,
             }
         })?;
         let def = entry.definition.clone();

@@ -866,7 +866,8 @@ ref = "groups/group/100"
         assert_eq!(
             d.problems,
             [
-                "decode \"gone\" does not bind: gone: no decoder nope of major version 1",
+                "decode \"gone\" does not bind: gone: no decoder nope of major version 1; this \
+                 tickwave has no decoder of that name",
                 "decode \"after\": reads \"gone\", which is left out",
                 "decode \"fast\" does not bind: fast: the decoder declares no setting speed",
                 "annotation \"lost\": ref gone/group/100: its analysis \"gone\" is left out",
