@@ -1,5 +1,6 @@
-//! `tickwave decode --record`, `--check` and `--full`, and `bundle --check`, as a script runs them
-//! on the SWD fixture: their exit statuses and the files they leave.
+//! `tickwave decode --record`, `--check` and `--full`, `bundle --check`, and `annotations check
+//! --decode` with a decode record, as a script runs them on the SWD fixture: their exit statuses
+//! and the files they leave.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -323,6 +324,27 @@ fn every_tool_that_writes_the_recording_again_drops_the_record() {
     // Bundling keeps every byte before the record.
     let at = at as usize;
     assert_eq!(std::fs::read(&bundled).unwrap()[..at], bytes[..at]);
+}
+
+/// `annotations check --decode` takes the alias from a current record, and reports a missing
+/// or stale one as its only problem.
+#[test]
+fn annotations_check_resolves_from_a_current_record_and_reports_a_missing_or_stale_one() {
+    let alias = "\n[[annotation]]\nid = \"wait\"\nref = \"swd/wait/379057159\"\n";
+    let f = Fixture::new(&format!("{TABLES}{alias}"));
+    let check = || status(&[&"annotations", &"check", &f.rec, &f.sidecar, &"--decode"]);
+    let (code, err) = check();
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("no decode record"), "{err}");
+    let (code, err) = status(&[&"decode", &f.rec, &"--sidecar", &f.sidecar, &"--record"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, err) = check();
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("from the decode record"), "{err}");
+    f.sidecar(&format!("{}{alias}", TABLES.replace("20 ms", "30 ms")));
+    let (code, err) = check();
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("stale decode record"), "{err}");
 }
 
 /// A recorder's file, its parts among its data: bundling writes it again, and `bundle --check`

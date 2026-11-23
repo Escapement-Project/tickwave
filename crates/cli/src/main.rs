@@ -324,10 +324,12 @@ enum AnnotationsCommand {
         /// Print the resolved annotations as JSON.
         #[arg(long)]
         json: bool,
-        /// Bind the sidecar's [[decode]] tables, decode the whole recording, and resolve each alias
-        /// of a decoded item with its item: its span, label, measure and values. No recording
-        /// holds a decode record in this version, so it reports that one has none, and exits with
-        /// status 3 where that is the only problem.
+        /// Bind the sidecar's [[decode]] tables and resolve each alias of a decoded item with its
+        /// item: its span, label, measure and values. Summaries come from the recording's decode
+        /// record and other items from its nearest checkpoint. Where the record is missing, stale
+        /// for these tables and this version's decoders, or broken, it decodes the whole recording
+        /// instead and reports the record as a problem. Where that is the only one, it exits with
+        /// status 3 for a missing or stale record and 4 for a broken one.
         #[arg(long)]
         decode: bool,
         /// Check that each decoded item a page cites directly exists and is of the kind its
@@ -1701,15 +1703,7 @@ fn check_annotations(
     if decode || !cite.is_empty() {
         let registry = escapement_tickwave_decoders::recipe::registry();
         return check_decoded(
-            &registry,
-            recording,
-            sidecar,
-            &head.header,
-            &files,
-            &resolved,
-            json,
-            cite,
-            out,
+            &registry, recording, sidecar, &head, &files, &resolved, json, cite, out,
         );
     }
     if json {
@@ -1751,7 +1745,7 @@ fn check_decoded(
     registry: &escapement_tickwave_decode::recipe::Registry,
     recording: &Path,
     sidecar: &Path,
-    header: &Header,
+    footer: &Footer,
     files: &SidecarFiles,
     resolved: &annotations::Checked,
     json: bool,
@@ -1765,7 +1759,7 @@ fn check_decoded(
     let d = check::decode(
         registry,
         recording,
-        header,
+        footer,
         &files[0].1,
         &included,
         resolved,
@@ -1787,17 +1781,27 @@ fn check_decoded(
             1 => "1 citation".to_owned(),
             n => format!("{n} citations"),
         };
-        info!(
-            "{}: decoded the recording for {aliases} and {cited}",
-            sidecar.display()
-        );
+        if d.from_record {
+            info!(
+                "{}: resolved {aliases} and {cited} from the decode record",
+                sidecar.display()
+            );
+        } else {
+            info!(
+                "{}: decoded the recording for {aliases} and {cited}",
+                sidecar.display()
+            );
+        }
     }
     for problem in &d.problems {
         eprintln!("{}: {problem}", sidecar.display());
     }
     match &d.problems[..] {
         [] => Ok(()),
-        [only] if only == check::NO_RECORD => Err(check::OnlyNoRecord.into()),
+        [only] if check::record_exit(only) == Some(check::NO_RECORD_EXIT) => {
+            Err(check::OnlyNoRecord.into())
+        }
+        [only] if let Some(status) = check::record_exit(only) => Err(Exit(status).into()),
         [_] => bail!("1 problem"),
         all => bail!("{} problems", all.len()),
     }

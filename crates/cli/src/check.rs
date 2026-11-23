@@ -14,13 +14,15 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
+use escapement_tickwave_decode::record::{Fault, Reading};
 use escapement_tickwave_decode::{
-    AnalysisId, HostOptions, Id, Item, KindId, Ref, Schema, Value, citation,
+    AnalysisId, Host, HostOptions, Id, Item, KindId, Ref, Schema, Value, citation,
 };
 use escapement_tickwave_format::annotations::{
     self, Annotation, Checked, Citation, Included, Measure, MeasureKind,
 };
-use escapement_tickwave_format::header::Header;
+use escapement_tickwave_format::decode::Footer;
+use escapement_tickwave_format::decode_record as rec;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::{Cache, Recording};
 use serde::Serialize;
@@ -32,13 +34,13 @@ const CACHE: usize = 64 << 20;
 /// Host steps between moves of the progress bar.
 const STEPS_A_BAR: u64 = 4096;
 
-/// The problem a check reports until a recording carries a decode record (ANNOTATIONS.md,
-/// "Checks"): it is the only one where everything else checks.
+/// The problem a check reports where the recording carries no decode record (ANNOTATIONS.md,
+/// "Checks").
 pub const NO_RECORD: &str = "no decode record: the recording holds none, so the check decoded \
                              it to resolve the decoded items";
 
-/// A check whose one problem is `NO_RECORD`: everything else checks, and `main` exits with
-/// `NO_RECORD_EXIT` so a build can tell it from the rest.
+/// A check whose one problem is the decode record's, missing or stale: everything else checks,
+/// and `main` exits with `NO_RECORD_EXIT` so a build can tell it from the rest.
 #[derive(Debug)]
 pub struct OnlyNoRecord;
 
@@ -50,8 +52,10 @@ impl std::fmt::Display for OnlyNoRecord {
 
 impl std::error::Error for OnlyNoRecord {}
 
-/// The exit status of a check whose one problem is `NO_RECORD`.
+/// The exit status of a check whose one problem is the decode record, missing or stale.
 pub const NO_RECORD_EXIT: u8 = 3;
+/// The exit status of a check whose one problem is the decode record, broken.
+pub const BROKEN_RECORD_EXIT: u8 = 4;
 
 /// A citation a page makes directly, checked: its kind and span on the recording's axis.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -76,6 +80,15 @@ pub struct Decoded {
         expect(dead_code, reason = "the tests' measure of what a pass holds")
     )]
     pub held: usize,
+    /// The host steps the pass took.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the tests' measure of how far a pass decoded")
+    )]
+    pub steps: u64,
+    /// Whether the decode record was current, so the summaries came from it and the pass from
+    /// its checkpoints.
+    pub from_record: bool,
 }
 
 /// An analysis as the pass reads it.
@@ -225,18 +238,115 @@ fn bind(
     (recipe, None)
 }
 
-/// Decodes `recording` through the sidecar's analyses, `hand` its hand-written file and
-/// `included` the files it includes, to resolve `checked`'s aliases of decoded items and check
-/// each of `cite`.
+/// The problem a check reports where the recording's decode record is stale (ANNOTATIONS.md,
+/// "Checks"), with why.
+pub fn stale_record(why: &str) -> String {
+    format!(
+        "stale decode record: {why}; the check decoded the recording to resolve the decoded items"
+    )
+}
+
+/// The problem a check reports where the recording's decode record is broken: its stamps match
+/// the tables, and a part of it doesn't read.
+pub fn broken_record(why: &str) -> String {
+    format!(
+        "broken decode record: {why}; the check decoded the recording to resolve the decoded items"
+    )
+}
+
+/// The exit status of a check whose only problem is `problem`, where that is the decode record's:
+/// 3 for one missing or stale, 4 for one broken.
+pub fn record_exit(problem: &str) -> Option<u8> {
+    if problem == NO_RECORD || problem.starts_with("stale decode record: ") {
+        Some(NO_RECORD_EXIT)
+    } else if problem.starts_with("broken decode record: ") {
+        Some(BROKEN_RECORD_EXIT)
+    } else {
+        None
+    }
+}
+
+/// A decode record current for the sidecar's tables: its bytes, and those opened.
+struct Held {
+    bytes: Vec<u8>,
+    opened: rec::Opened,
+}
+
+/// The recording's decode record where it is current for `recipe`, which `host` bound, or the
+/// problem a check reports of it.
+fn held(
+    recording: &Path,
+    footer: &Footer,
+    host: &Host,
+    recipe: &Recipe,
+) -> Result<Result<Held, String>> {
+    let mut file = std::fs::File::open(recording)?;
+    Ok(match crate::record::placed(&mut file, footer)? {
+        None => Err(NO_RECORD.to_owned()),
+        Some(Err(why)) => Err(stale_record(&format!("it is ignored: {why}"))),
+        Some(Ok((_, bytes, opened))) => {
+            match Reading::new(opened.clone(), host, recipe).stale(recipe) {
+                Some(s) if s.fault == Fault::Stale => Err(stale_record(&s.to_string())),
+                Some(s) => Err(broken_record(&s.to_string())),
+                None => Ok(Held { bytes, opened }),
+            }
+        }
+    })
+}
+
+/// `recipe` with only the chains that hold one of the analyses `names`: each whole, as a
+/// record's checkpoints restore it.
+fn chains_of(recipe: &Recipe, names: &[&str]) -> Recipe {
+    let root = |id: &str| {
+        let mut at = id;
+        for _ in 0..recipe.analyses.len() {
+            match (recipe.analyses.iter().find(|a| a.id == at)).and_then(|a| a.upstream()) {
+                Some(up) => at = up,
+                None => break,
+            }
+        }
+        at.to_owned()
+    };
+    let roots: HashSet<String> = names.iter().map(|n| root(n)).collect();
+    Recipe {
+        analyses: (recipe.analyses.iter())
+            .filter(|a| roots.contains(&root(&a.id)))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// Whether analysis `a` will hand over no more items anchored before tick `t` of its timeline:
+/// it has finished, or promised to start nothing more before it and holds nothing open from
+/// before it.
+fn past(host: &Host, a: AnalysisId, t: i64) -> bool {
+    host.finished(a).is_some()
+        || (host.start_frontier(a) >= t && host.store(a).earliest_open().is_none_or(|s| s >= t))
+}
+
+/// The wire analysis of `a`'s chain.
+fn root_of(host: &Host, mut a: AnalysisId) -> AnalysisId {
+    while let Some(up) = host.bound(a) {
+        a = up.analysis;
+    }
+    a
+}
+
+/// Decodes `recording`, whose footer is `footer`, through the sidecar's analyses, `hand` its
+/// hand-written file and `included` the files it includes, to resolve `checked`'s aliases of
+/// decoded items and check each of `cite`. Where the recording's decode record is current for the
+/// tables, a summary comes from it, and the pass decodes each other named item from the record's
+/// latest checkpoint before it, stopping once every one is found or known to be missing.
 pub fn decode(
     registry: &Registry,
     recording: &Path,
-    header: &Header,
+    footer: &Footer,
     hand: &str,
     included: &[Included<'_>],
     checked: &Checked,
     cite: &[String],
 ) -> Result<Decoded> {
+    let header = &footer.header;
     let mut problems = Vec::new();
     let (tables, _) = annotations::analyses(hand, included, header);
     let declared: HashSet<&str> = tables.iter().map(|t| t.id.as_str()).collect();
@@ -273,12 +383,34 @@ pub fn decode(
     let file = std::fs::File::open(recording)?;
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(CACHE))?);
     let (recipe, binding) = bind(&recipe, registry, &rec, &mut problems);
-    // Every analysis bound is checked; the pass runs only those a named item needs.
+    // The record, current for every analysis bound, or the problem it is.
+    let mut record_problem = None;
+    let mut record = None;
+    if !tables.is_empty() {
+        match &binding {
+            Some(b) => match held(recording, footer, &b.host, &recipe)? {
+                Ok(h) => record = Some(h),
+                Err(p) => record_problem = Some(p),
+            },
+            None => {
+                let mut file = std::fs::File::open(recording)?;
+                record_problem = Some(match crate::record::placed(&mut file, footer)? {
+                    None => NO_RECORD.to_owned(),
+                    Some(_) => stale_record("none of the sidecar's [[decode]] tables binds"),
+                });
+            }
+        }
+    }
+    // Every analysis bound is checked; the pass runs only those a named item needs, and whole
+    // chains where a record's checkpoints restore them.
     let named_analyses: Vec<&str> = named.iter().map(|n| n.citation.analysis).collect();
+    let pruned = match &record {
+        Some(_) => chains_of(&recipe, &named_analyses),
+        None => needed_by(&recipe, &named_analyses),
+    };
     let binding = match binding {
         Some(_) if named.is_empty() => None,
         Some(b) => {
-            let pruned = needed_by(&recipe, &named_analyses);
             if pruned.analyses.is_empty() {
                 None
             } else if pruned.analyses.len() == recipe.analyses.len() {
@@ -295,8 +427,10 @@ pub fn decode(
     // The kind of the item at each named anchor, where one of another kind is there.
     let mut at_anchor: HashMap<(String, i64, u32), String> = HashMap::new();
     let mut runs: Vec<Run> = vec![];
+    let mut steps = 0u64;
     if let Some(mut bound) = binding {
         let host = &mut bound.host;
+        let reading = (record.as_ref()).map(|h| Reading::new(h.opened.clone(), host, &pruned));
         for b in &bound.analyses {
             let name = host.name(b.id).to_owned();
             let mine: Vec<&Named<'_>> = named
@@ -331,8 +465,50 @@ pub fn decode(
             .iter()
             .map(|n| (n.citation.analysis, n.citation.anchor, disc(n)))
             .collect();
-        // The targets named items link to, by run, and the targets kept.
+        // Each run's summaries, from the record: what a label reads through a link, and the
+        // named summary items, which no pass needs to find.
+        let summaries: Vec<HashMap<Id, Item>> = (runs.iter())
+            .map(|r| {
+                let held = reading.as_ref().and_then(|g| g.summaries(r.id).ok());
+                (held.into_iter().flatten())
+                    .map(|i| (i.id, i.clone()))
+                    .collect()
+            })
+            .collect();
+        for (k, run) in runs.iter().enumerate() {
+            for item in summaries[k].values() {
+                let place = (run.name.as_str(), item.id.anchor, item.id.disc);
+                if !places.contains(&place) {
+                    continue;
+                }
+                let kind = (run.schema.kind(item.id.kind)).map_or("?", |k| k.name.as_ref());
+                at_anchor.insert(
+                    (run.name.clone(), item.id.anchor, item.id.disc),
+                    kind.to_owned(),
+                );
+                let cit = citation(&run.name, &run.schema, &item.id);
+                if wanted.contains(cit.as_str()) {
+                    found.insert(cit, item.clone());
+                }
+            }
+        }
+        // With a record: each named item not found yet, and its run.
+        let mut unresolved: Vec<(usize, usize)> = vec![];
+        if reading.is_some() {
+            for (i, n) in named.iter().enumerate() {
+                if found.contains_key(n.text) {
+                    continue;
+                }
+                if let Some(k) = runs.iter().position(|r| r.name == n.citation.analysis) {
+                    unresolved.push((i, k));
+                }
+            }
+        }
+        // The targets named items link to, of the kinds their labels read, by run, and the
+        // targets kept.
         let mut needed: HashSet<(usize, Id)> = HashSet::new();
+        // The chains a checkpoint of didn't restore, which the pass decodes on from there.
+        let mut failed: HashSet<AnalysisId> = HashSet::new();
         let mut kept: Vec<HashMap<Id, Item>> = vec![HashMap::new(); runs.len()];
         let span = info_span!("decode");
         span.pb_set_style(
@@ -342,8 +518,64 @@ pub fn decode(
         let length = rec.length().max(1);
         span.pb_set_length(length as u64);
         let entered = span.enter();
-        let mut steps = 0u64;
         loop {
+            // Each chain to the record's latest checkpoint before the first item it still waits
+            // for, named or a target a label of a named item reads, where the pass is behind it.
+            if let (Some(reading), Some(held)) = (&reading, &record) {
+                let mut first: BTreeMap<AnalysisId, i64> = BTreeMap::new();
+                // A target its analysis is past without the pass keeping it can't come any more,
+                // so it holds no restore back.
+                let waits = (unresolved.iter())
+                    .map(|&(i, k)| (k, named[i].citation.anchor))
+                    .chain(
+                        (needed.iter())
+                            .filter(|&&(k, id)| {
+                                !kept[k].contains_key(&id)
+                                    && !past(host, runs[k].id, id.anchor.saturating_add(1))
+                            })
+                            .map(|&(k, id)| (k, id.anchor)),
+                    );
+                for (k, anchor) in waits {
+                    let root = root_of(host, runs[k].id);
+                    let at = first.entry(root).or_insert(anchor);
+                    *at = (*at).min(anchor);
+                }
+                for (root, anchor) in first {
+                    if failed.contains(&root) {
+                        continue;
+                    }
+                    let Some(at) = reading.latest_at(root, anchor.saturating_sub(1)) else {
+                        continue;
+                    };
+                    if at.entry.consumed <= host.consumed(root) {
+                        continue;
+                    }
+                    let frame = (reading.opened.frame_at(at.frame))
+                        .and_then(|(offset, len)| {
+                            held.bytes
+                                .get(offset as usize..(offset + u64::from(len)) as usize)
+                        })
+                        .ok_or_else(|| {
+                            format!("its head lists frame {}, which it lacks", at.frame)
+                        });
+                    let restored = frame.and_then(|frame| {
+                        (reading.checkpoint(host, root, at, frame))
+                            .and_then(|cut| host.restore(&cut))
+                            .map_err(|e| e.to_string())
+                    });
+                    // A chain whose checkpoint doesn't restore decodes on from where it is.
+                    if let Err(e) = restored {
+                        failed.insert(root);
+                        record_problem.get_or_insert_with(|| {
+                            broken_record(&format!(
+                                "its checkpoint at {} of {:?} doesn't restore: {e}",
+                                at.entry.consumed,
+                                host.name(root)
+                            ))
+                        });
+                    }
+                }
+            }
             let more = host.step()?;
             for (k, run) in runs.iter().enumerate() {
                 for item in host.handed(run.id) {
@@ -364,11 +596,14 @@ pub fn decode(
                         let cit = citation(&run.name, &run.schema, &item.id);
                         if wanted.contains(cit.as_str()) {
                             for (_, to) in &item.links {
-                                if let Ref::Own(id) = to {
+                                if let Ref::Own(id) = to
+                                    && run.targets.contains(&id.kind)
+                                    && !summaries[k].contains_key(id)
+                                {
                                     needed.insert((k, *id));
                                 }
                             }
-                            found.insert(cit, item);
+                            found.entry(cit).or_insert(item);
                             continue;
                         }
                     }
@@ -385,10 +620,23 @@ pub fn decode(
                     }
                 }
             }
+            steps += 1;
             if !more {
                 break;
             }
-            steps += 1;
+            if reading.is_some() {
+                unresolved.retain(|&(i, k)| {
+                    let n = &named[i];
+                    !found.contains_key(n.text)
+                        && !past(host, runs[k].id, n.citation.anchor.saturating_add(1))
+                });
+                let linked = (needed.iter()).all(|&(k, id)| {
+                    kept[k].contains_key(&id) || past(host, runs[k].id, id.anchor.saturating_add(1))
+                });
+                if unresolved.is_empty() && linked {
+                    break;
+                }
+            }
             if steps.is_multiple_of(STEPS_A_BAR) {
                 let reached = (runs.iter())
                     .filter(|r| host.bound(r.id).is_none())
@@ -435,6 +683,7 @@ pub fn decode(
                     let closed = |id: &Id| {
                         (kept[k].get(id))
                             .or_else(|| found.get(&citation(&run.name, &run.schema, id)))
+                            .or_else(|| summaries[k].get(id))
                             .filter(|i| i.status.is_some())
                     };
                     let kind = run.schema.kind(item.id.kind);
@@ -494,14 +743,14 @@ pub fn decode(
                 Err(why) => problems.push(format!("--cite {text}: {why}")),
             }
         }
-        if !tables.is_empty() {
-            problems.push(NO_RECORD.to_owned());
-        }
+        problems.extend(record_problem);
         return Ok(Decoded {
             annotations: resolved,
             cited,
             problems,
             held: found.len() + kept.iter().map(HashMap::len).sum::<usize>(),
+            steps,
+            from_record: record.is_some(),
         });
     }
     // Nothing bound: every alias and citation is left unresolved.
@@ -527,14 +776,14 @@ pub fn decode(
             n.text, n.citation.analysis
         ));
     }
-    if !tables.is_empty() {
-        problems.push(NO_RECORD.to_owned());
-    }
+    problems.extend(record_problem);
     Ok(Decoded {
         annotations: resolved,
         cited: vec![],
         problems,
         held: 0,
+        steps,
+        from_record: record.is_some(),
     })
 }
 
@@ -548,6 +797,7 @@ mod tests {
         LinkTo, Measure as Of, Notation, Out, Pause, Request, Status, Tick, field, name,
     };
     use serde_json::json;
+    use std::fs;
     use std::path::PathBuf;
 
     /// Reads the wire 100 ticks a turn. A group opens at each thousandth tick below 5,000 and
@@ -627,14 +877,146 @@ mod tests {
         let groups = Entry::new(Arc::new(def), "Groups", |_| {
             Box::new(|_, _| Box::new(Groups { at: 0 }))
         });
-        let def = Definition::new("rows", 1, schema).with_ports(["line"]);
+        let def = Definition::new("rows", 1, schema.clone()).with_ports(["line"]);
         let rows = Entry::new(Arc::new(def), "Rows", |_| {
             Box::new(|_, _| Box::new(Rows { at: 0 }))
         });
+        let mut kinds = schema.kinds;
+        kinds.push(KindDecl::new("mark"));
+        let schema = Schema::new(kinds).with_open_at_most(3);
+        let def = Definition::new("linked", 1, schema)
+            .with_versions(1, 1)
+            .with_ports(["line"]);
+        let linked = Entry::new(Arc::new(def), "Linked", |_| {
+            Box::new(|_, local| {
+                Box::new(Linked {
+                    at: local.unwrap_or(0),
+                })
+            })
+        })
+        .with_restorer(|_| {
+            Box::new(|_, bytes: &[u8]| match <[u8; 8]>::try_from(bytes) {
+                Ok(b) => Ok(Box::new(Linked {
+                    at: Tick::from_le_bytes(b),
+                }) as Box<dyn Decoder>),
+                Err(_) => Err(escapement_tickwave_decode::StateError::new(
+                    "not a linked state",
+                )),
+            })
+        });
         Registry {
-            decoders: vec![groups, rows],
+            decoders: vec![groups, rows, linked],
             presets: vec![],
         }
+    }
+
+    /// Reads the wire 100 ticks a turn and writes its state, so a record holds checkpoints of it.
+    /// A group opens at each thousandth tick and closes 850 later with its count, its thousand
+    /// plus three. A member 100 past it links to it and closes at once, 50 later, while the group
+    /// is still open. A mark is a point at each turn's end 500 past a thousand, closed in that turn.
+    struct Linked {
+        at: Tick,
+    }
+
+    impl Decoder for Linked {
+        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
+            if let Some(w) = ex.reply() {
+                // Nothing opens at or past the wire's end, which closes nothing.
+                let upto = w.end.map_or(w.upto, |e| e.min(w.upto));
+                for t in (w.from..upto).filter(|t| t % 100 == 0) {
+                    let g = Id::new(KindId(0), t - t % 1000);
+                    match t % 1000 {
+                        0 => ex.out.open(g, None, t),
+                        100 => {
+                            let m = Id::new(KindId(1), t);
+                            ex.out.open(m, None, t);
+                            ex.out.link(m, LinkId(0), Ref::Own(g));
+                            ex.out.close(m, t + 50, Status::Complete);
+                        }
+                        800 => {
+                            let count = Value::Word {
+                                value: (g.anchor / 1000 + 3) as u64,
+                                bits: 64,
+                            };
+                            ex.out.set(g, FieldId(0), count);
+                            ex.out.close(g, t + 50, Status::Complete);
+                        }
+                        _ => {}
+                    }
+                }
+                if w.upto % 1000 == 500 && w.end.is_none() {
+                    let m = Id::new(KindId(2), w.upto);
+                    ex.out.open(m, None, w.upto);
+                    ex.out.close(m, w.upto, Status::Complete);
+                }
+                self.at = w.upto;
+                ex.frontier(w.upto);
+                if let Some(end) = w.end {
+                    ex.finish(end);
+                    return Pause::Finished;
+                }
+            }
+            ex.request(Request::Window {
+                from: self.at,
+                upto: self.at + 100,
+            });
+            Pause::Input
+        }
+
+        fn save(&self) -> Option<Box<dyn Decoder>> {
+            Some(Box::new(Linked { at: self.at }))
+        }
+
+        fn write_state(&self, out: &mut Vec<u8>) -> bool {
+            out.extend(self.at.to_le_bytes());
+            true
+        }
+    }
+
+    /// A member named, whose label reads a group still open when the member closes, and a member
+    /// later, past a checkpoint after the group closes: the pass waits for the group before it
+    /// restores past it. A mark named at a checkpoint's tick, closed in the turn before it, comes
+    /// from the checkpoint before. What the record path gives is what a whole decode does.
+    #[test]
+    fn the_pass_restores_past_no_item_it_still_waits_for() {
+        let tables = "[[decode]]\nid = \"linked\"\ndecoder = \"linked\"\nversion = 1\ninputs = { line = \"line\" }\n";
+        let alias = "[[annotation]]\nid = \"a\"\nref = \"linked/member/1100\"\n";
+        let case = Case::new("tickwave-annotations/1.1", &format!("{tables}{alias}"));
+        let mut options = crate::record::tests::options();
+        options.spacing = 4;
+        let by = crate::record::Tables::Sidecar(&case.sidecar);
+        let decoded = case.rec.with_file_name("d.tickwave");
+        crate::record::write(&registry(), &case.rec, Some(&decoded), by, options).unwrap();
+        let (mut file, _, footer) = crate::read_footer(&decoded).unwrap();
+        let (_, _, opened) = crate::record::placed(&mut file, &footer)
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let consumed: Vec<i64> = (opened.head.frames.iter())
+            .flat_map(|f| f.checkpoints.iter().map(|e| e.consumed))
+            .collect();
+        assert!(
+            consumed.iter().any(|c| (1900..3100).contains(c)),
+            "{consumed:?}"
+        );
+        let mark = *consumed
+            .iter()
+            .find(|&&c| c > 2000 && c % 1000 == 500)
+            .unwrap();
+        let mark = format!("linked/mark/{mark}");
+        let cite = ["linked/member/3100", &mark];
+        let whole = case.decoded(&cite);
+        assert_eq!(resolved(&whole, "a")["label"], "a member of 4");
+        assert_eq!(whole.cited.len(), 2);
+        let held = Case {
+            rec: decoded,
+            ..case
+        }
+        .decoded(&cite);
+        assert!(held.from_record);
+        assert_eq!(held.problems, whole.problems[..whole.problems.len() - 1]);
+        assert_eq!(held.annotations, whole.annotations);
+        assert_eq!(held.cited, whole.cited);
     }
 
     /// Two analyses by `Groups`: `groups` on `line`, whose source starts 1000 ticks into the
@@ -685,7 +1067,7 @@ inputs = { line = "other" }
             decode(
                 &registry(),
                 &self.rec,
-                &head.header,
+                &head,
                 &files[0].1,
                 &[],
                 &checked,
@@ -705,7 +1087,7 @@ inputs = { line = "other" }
                 &registry(),
                 &self.rec,
                 &self.sidecar,
-                &head.header,
+                &head,
                 &files,
                 &checked,
                 true,
@@ -1002,6 +1384,318 @@ ref = "groups/group/100"
                 "{c}"
             );
         }
+    }
+
+    /// The citations of the items of `kinds` a whole decode of `rec` with `tables` gives.
+    fn citations(rec: &Path, tables: &str, kinds: &str) -> Vec<String> {
+        items(rec, tables, kinds)
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect()
+    }
+
+    /// `citations`, each with the item's end.
+    fn items(rec: &Path, tables: &str, kinds: &str) -> Vec<(String, i64)> {
+        let asked = crate::decode::Asked {
+            kinds: kinds.split(',').map(str::to_owned).collect(),
+            json: true,
+            ..Default::default()
+        };
+        let mut out = vec![];
+        let recipe = Recipe::parse(tables).unwrap();
+        crate::decode::decode(&swd_registry(), rec, recipe, &asked, &mut out).unwrap();
+        (String::from_utf8(out).unwrap().lines())
+            .map(|l| {
+                let v: serde_json::Value = serde_json::from_str(l).unwrap();
+                let citation = v["citation"].as_str().unwrap().to_owned();
+                (citation, v["end"].as_i64().unwrap())
+            })
+            .collect()
+    }
+
+    fn swd_registry() -> Registry {
+        escapement_tickwave_decoders::recipe::registry()
+    }
+
+    /// Three SWD sessions, a sidecar of their tables beside them, and the check of its
+    /// aliases and `cite` with `body` after the tables.
+    fn swd_case(body: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = dir.path().join("s.tickwave");
+        crate::record::tests::swd(&rec, &[60, 90, 40]);
+        let tables = crate::record::tests::TABLES;
+        let sidecar = crate::record::tests::sidecar(&rec, &format!("{tables}{body}"));
+        (dir, rec, sidecar)
+    }
+
+    fn swd_decoded(rec: &Path, sidecar: &Path, cite: &[String]) -> Decoded {
+        let (_, _, head) = crate::read_footer(rec).unwrap();
+        let (checked, files) = crate::load_sidecar(&head.header, rec, sidecar).unwrap();
+        decode(
+            &swd_registry(),
+            rec,
+            &head,
+            &files[0].1,
+            &[],
+            &checked,
+            cite,
+        )
+        .unwrap()
+    }
+
+    /// The anchor a citation names.
+    fn anchor(citation: &str) -> i64 {
+        citation.rsplit('/').next().unwrap().parse().unwrap()
+    }
+
+    /// With a current record, a session comes from it and the other items from its checkpoints,
+    /// as a whole decode gives them. Every item named is in the last session, so the pass jumps
+    /// past the first two, and stops once it has them.
+    #[test]
+    fn a_current_record_resolves_what_a_whole_decode_does_and_decodes_less() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = dir.path().join("s.tickwave");
+        crate::record::tests::swd(&rec, &[60, 90, 150]);
+        let tables = crate::record::tests::TABLES;
+        let sessions = citations(&rec, tables, "sessions/session");
+        assert_eq!(sessions.len(), 3);
+        let last = |kinds: &str| -> Vec<String> {
+            let all = citations(&rec, tables, kinds);
+            all.into_iter()
+                .filter(|c| anchor(c) >= anchor(&sessions[2]))
+                .collect()
+        };
+        let (reads, transfers, grouped) = (
+            last("adi/dp-read"),
+            last("swd/transfer"),
+            last("sessions/transfer"),
+        );
+        // The record, written into a copy, and the transfer just before one of its checkpoints.
+        let decoded = dir.path().join("d.tickwave");
+        let recipe = dir.path().join("r.toml");
+        fs::write(&recipe, tables).unwrap();
+        let options = crate::record::tests::options();
+        let by = crate::record::Tables::Recipe(&recipe);
+        crate::record::write(&swd_registry(), &rec, Some(&decoded), by, options).unwrap();
+        let (mut file, _, footer) = crate::read_footer(&decoded).unwrap();
+        let (_, _, opened) = crate::record::placed(&mut file, &footer)
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let consumed: Vec<i64> = (opened.head.frames.iter())
+            .flat_map(|f| f.checkpoints.iter().map(|e| e.consumed))
+            .collect();
+        // Inside the session: its last transfer closes only at the next clock.
+        let inside = anchor(&transfers[10])..anchor(&transfers[transfers.len() - 5]);
+        let at = *consumed.iter().find(|c| inside.contains(c)).unwrap();
+        let edge = (transfers.iter()).rfind(|t| anchor(t) < at).unwrap();
+        // A part that closes just before that checkpoint, so only one before it holds it.
+        let acks = items(&rec, tables, "swd/ack");
+        let (ack, _) = (acks.iter())
+            .filter(|(_, end)| *end <= at)
+            .max_by_key(|(c, _)| anchor(c))
+            .unwrap();
+        assert!(
+            at - anchor(ack) < 1000,
+            "within a transfer of the checkpoint"
+        );
+        let alias = |id: &str, to: &str| format!("[[annotation]]\nid = \"{id}\"\nref = \"{to}\"\n");
+        let body = [
+            alias("second", &sessions[1]),
+            alias("read", &reads[0]),
+            alias("late", &transfers[transfers.len() * 3 / 5]),
+            alias("grouped", &grouped[grouped.len() / 2]),
+            alias("edge", edge),
+            alias("ack", ack),
+        ]
+        .concat();
+        let sidecar = crate::record::tests::sidecar(&rec, &format!("{tables}{body}"));
+        let none = format!("swd/transfer/{}", anchor(&transfers[2]) + 1);
+        let wrong = transfers[3].replace("transfer", "data");
+        let cite = [transfers[1].clone(), none, wrong];
+        let whole = swd_decoded(&rec, &sidecar, &cite);
+        assert_eq!(whole.problems.last().map(String::as_str), Some(NO_RECORD));
+        assert!(!whole.from_record);
+        let held = swd_decoded(&decoded, &sidecar, &cite);
+        assert!(held.from_record);
+        assert_eq!(held.problems, whole.problems[..whole.problems.len() - 1]);
+        assert_eq!(held.annotations, whole.annotations);
+        assert_eq!(held.cited, whole.cited);
+        assert!(
+            held.steps * 2 < whole.steps,
+            "{} steps from the record, {} whole",
+            held.steps,
+            whole.steps
+        );
+        // Citing SWD's items alone, the pass still restores whole chains from the record. The
+        // first cited is the acknowledge, so the pass starts from the checkpoint before it.
+        let plain = crate::record::tests::sidecar(&rec, tables);
+        let cite = [ack.clone(), transfers[transfers.len() / 2].clone()];
+        let whole = swd_decoded(&rec, &plain, &cite);
+        let held = swd_decoded(&decoded, &plain, &cite);
+        assert_eq!(held.cited, whole.cited);
+        assert_eq!(held.cited.len(), 2);
+        assert!(
+            held.steps * 2 < whole.steps,
+            "{} and {}",
+            held.steps,
+            whole.steps
+        );
+    }
+
+    /// A record of analyses with no checkpoints, nor summaries: the pass runs from the start, and
+    /// stops only once each named item has closed or can't come, as a whole decode finds them.
+    #[test]
+    fn with_a_record_and_no_checkpoints_the_pass_finds_what_a_whole_decode_does() {
+        let body = format!(
+            "{TABLES}\n[[annotation]]\nid = \"two\"\nref = \"groups/group/100\"\n\
+             \n[[annotation]]\nid = \"first\"\nref = \"others/member/200\"\n"
+        );
+        let case = Case::new("tickwave-annotations/1.1", &body);
+        let cite = ["groups/group/100", "others/member/400", "groups/group/101"];
+        let whole = case.decoded(&cite);
+        let options = crate::record::tests::options();
+        let tables = crate::record::Tables::Sidecar(&case.sidecar);
+        crate::record::write(&registry(), &case.rec, None, tables, options).unwrap();
+        let held = case.decoded(&cite);
+        assert!(held.from_record);
+        assert_eq!(held.problems, whole.problems[..whole.problems.len() - 1]);
+        assert_eq!(held.annotations, whole.annotations);
+        assert_eq!(held.cited, whole.cited);
+        assert_eq!(held.cited.len(), 2);
+    }
+
+    /// A record whose stamps match and one of whose summaries its schema refuses: broken, its own
+    /// problem, exiting 4 where it is the only one, and the check decodes the whole recording.
+    #[test]
+    fn a_broken_record_is_its_own_problem_and_the_check_decodes_the_whole_recording() {
+        let (_d, rec, sidecar) = swd_case("");
+        let tables = crate::record::tests::TABLES;
+        let recipe = Recipe::parse(tables).unwrap();
+        let options = crate::record::tests::options();
+        let open = Recording::open(Arc::new(fs::File::open(&rec).unwrap()), Cache::new(CACHE));
+        let open = Arc::new(open.unwrap());
+        let w = escapement_tickwave_decode::record::write_with(
+            &open,
+            &recipe,
+            &swd_registry(),
+            options,
+        )
+        .unwrap();
+        let mut head = w.head.clone();
+        let sessions = head
+            .analyses
+            .iter()
+            .position(|a| a.id == "sessions")
+            .unwrap();
+        head.analyses[sessions].summaries[0]
+            .fields
+            .push(rec::Field {
+                field: 63,
+                value: rec::Value::Flag(true),
+                span: None,
+                driver: None,
+            });
+        let (payload, _) = rec::payload(&head, &w.density, &w.chains).unwrap();
+        crate::record::tests::with_record(&rec, Some(&rec::record(&payload)));
+        let cite = vec![citations(&rec, tables, "swd/transfer")[5].clone()];
+        let d = swd_decoded(&rec, &sidecar, &cite);
+        assert!(!d.from_record);
+        let [only] = &d.problems[..] else {
+            panic!("{:?}", d.problems)
+        };
+        assert!(
+            only.starts_with("broken decode record: analysis \"sessions\""),
+            "{only}"
+        );
+        assert_eq!(record_exit(only), Some(BROKEN_RECORD_EXIT));
+        assert_eq!(d.cited.len(), 1);
+        let (_, _, head) = crate::read_footer(&rec).unwrap();
+        let (checked, files) = crate::load_sidecar(&head.header, &rec, &sidecar).unwrap();
+        let ended = crate::check_decoded(
+            &swd_registry(),
+            &rec,
+            &sidecar,
+            &head,
+            &files,
+            &checked,
+            false,
+            &cite,
+            &mut vec![],
+        );
+        let ended = ended.unwrap_err();
+        assert_eq!(ended.downcast_ref::<crate::Exit>().map(|e| e.0), Some(4));
+    }
+
+    /// A record current by its stamps, a checkpoint of which doesn't restore: the pass decodes on
+    /// from where it is, the record broken its one problem, and finds what a whole decode does.
+    #[test]
+    fn a_checkpoint_that_does_not_restore_in_the_pass_leaves_it_decoding_on() {
+        let (_d, rec, sidecar) = swd_case("");
+        let tables = crate::record::tests::TABLES;
+        let recipe = Recipe::parse(tables).unwrap();
+        let options = crate::record::tests::options();
+        let open = Recording::open(Arc::new(fs::File::open(&rec).unwrap()), Cache::new(CACHE));
+        let open = Arc::new(open.unwrap());
+        let mut w = escapement_tickwave_decode::record::write_with(
+            &open,
+            &recipe,
+            &swd_registry(),
+            options,
+        )
+        .unwrap();
+        let consumed: Vec<i64> = (w.chains[0].checkpoints.iter()).map(|c| c.0).collect();
+        let k = consumed.len() / 2;
+        let (at, _, bytes) = &mut w.chains[0].checkpoints[k];
+        let mut cut = rec::decode_checkpoint(bytes, *at).unwrap();
+        cut.analyses[0].decoder.truncate(1);
+        *bytes = rec::encode_checkpoint(&cut, *at).unwrap();
+        let (payload, _) = rec::payload(&w.head, &w.density, &w.chains).unwrap();
+        let whole = {
+            let transfers = citations(&rec, tables, "swd/transfer");
+            let past = (transfers.iter())
+                .find(|t| {
+                    anchor(t) > consumed[k] && consumed.get(k + 1).is_none_or(|n| anchor(t) < *n)
+                })
+                .unwrap()
+                .clone();
+            let cite = vec![past];
+            (swd_decoded(&rec, &sidecar, &cite), cite)
+        };
+        crate::record::tests::with_record(&rec, Some(&rec::record(&payload)));
+        let (whole, cite) = whole;
+        let held = swd_decoded(&rec, &sidecar, &cite);
+        assert!(held.from_record);
+        let [only] = &held.problems[..] else {
+            panic!("{:?}", held.problems)
+        };
+        assert!(
+            only.starts_with("broken decode record: its checkpoint at"),
+            "{only}"
+        );
+        assert_eq!(held.cited, whole.cited);
+        assert_eq!(held.cited.len(), 1);
+    }
+
+    #[test]
+    fn a_stale_record_is_the_problem_and_the_check_decodes_the_whole_recording() {
+        let (_d, rec, sidecar) = swd_case("");
+        let tables = crate::record::Tables::Sidecar(&sidecar);
+        let options = crate::record::tests::options();
+        crate::record::write(&swd_registry(), &rec, None, tables, options).unwrap();
+        let text = fs::read_to_string(&sidecar).unwrap();
+        fs::write(&sidecar, text + "settings = { pause = \"30 ms\" }\n").unwrap();
+        let cite = vec![citations(&rec, crate::record::tests::TABLES, "swd/transfer")[5].clone()];
+        let d = swd_decoded(&rec, &sidecar, &cite);
+        assert!(!d.from_record);
+        let [only] = &d.problems[..] else {
+            panic!("{:?}", d.problems)
+        };
+        assert!(
+            record_exit(only) == Some(NO_RECORD_EXIT) && only.contains("\"sessions\""),
+            "{only}"
+        );
+        assert_eq!(d.cited.len(), 1);
     }
 
     #[test]
