@@ -598,9 +598,13 @@ impl Running {
     /// Reads the record again for the analyses `recipe` gives, as the host binds them, after a
     /// change in the Decoders tab.
     pub(crate) fn reread(&mut self, recipe: &Recipe, fresh: &[usize]) {
-        if let Record::Read { reading, .. } = &mut self.record {
-            **reading = Reading::new(reading.opened.clone(), &self.host, recipe);
-        }
+        self.record = match std::mem::replace(&mut self.record, Record::None) {
+            Record::Read { place, reading } => Record::Read {
+                place,
+                reading: Box::new(Reading::new(reading.opened, &self.host, recipe)),
+            },
+            other => other,
+        };
         self.recipe = recipe.clone();
         self.take(fresh);
         self.link_cites();

@@ -547,7 +547,8 @@ pub struct Reading {
     hosts: Vec<Option<AnalysisId>>,
     matched: Vec<Result<usize, String>>,
     summaries: Vec<Result<Vec<Item>, String>>,
-    density: Vec<Result<rec::Density, String>>,
+    /// Where `opened` holds each one's density overview as its schema counts it, or why not.
+    density: Vec<Result<usize, String>>,
     /// Each chain by its wire analysis, and that analysis's id.
     chains: Vec<(AnalysisId, String, Result<Taken, String>)>,
     /// The chains a checkpoint broke as it was restored, and why: from then on the reader takes
@@ -621,19 +622,22 @@ impl Reading {
                     let s = host
                         .summaries_from_data(a, &head.analyses[*at].summaries)
                         .map_err(|e| e.to_string());
-                    let d = opened.density[*at].clone().map_err(|e| e.0).and_then(|d| {
-                        let schema = &host.definition(a).schema;
-                        let fits = (d.counts.iter()).all(|c| {
-                            schema
-                                .kind(crate::KindId(c.kind))
-                                .is_some_and(|k| !k.summary)
-                        });
-                        if fits {
-                            Ok(d)
-                        } else {
-                            Err("a density count of a kind its schema doesn't count".into())
+                    let d = match &opened.density[*at] {
+                        Err(e) => Err(e.0.clone()),
+                        Ok(d) => {
+                            let schema = &host.definition(a).schema;
+                            let fits = (d.counts.iter()).all(|c| {
+                                schema
+                                    .kind(crate::KindId(c.kind))
+                                    .is_some_and(|k| !k.summary)
+                            });
+                            if fits {
+                                Ok(*at)
+                            } else {
+                                Err("a density count of a kind its schema doesn't count".into())
+                            }
                         }
-                    });
+                    };
                     (s, d)
                 }
                 (Err(why), _) => (Err(why.clone()), Err(why.clone())),
@@ -726,7 +730,8 @@ impl Reading {
 
     /// Analysis `a`'s density overview.
     pub fn density(&self, a: AnalysisId) -> Result<&rec::Density, &str> {
-        self.at(a, &self.density)
+        let at = *self.at(a, &self.density)?;
+        (self.opened.density[at].as_ref()).map_err(|e| e.0.as_str())
     }
 
     /// Analysis `a`'s summaries in a store of their own, each closed: what a view reads of the

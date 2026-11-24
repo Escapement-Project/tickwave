@@ -369,7 +369,8 @@ pub fn record_exit(problem: &str) -> Option<u8> {
 /// A decode record current for the sidecar's tables: its bytes, and those opened.
 struct Held {
     bytes: Vec<u8>,
-    opened: rec::Opened,
+    /// Until a reading takes it.
+    opened: Option<rec::Opened>,
 }
 
 /// The recording's decode record where it is current for `recipe`, which `host` bound, or the
@@ -385,10 +386,14 @@ fn held(
         None => Err(NO_RECORD.to_owned()),
         Some(Err(why)) => Err(stale_record(&format!("it is ignored: {why}"))),
         Some(Ok((_, bytes, opened))) => {
-            match Reading::new(opened.clone(), host, recipe).stale(recipe) {
+            let reading = Reading::new(opened, host, recipe);
+            match reading.stale(recipe) {
                 Some(s) if s.fault == Fault::Stale => Err(stale_record(&s.to_string())),
                 Some(s) => Err(broken_record(&s.to_string())),
-                None => Ok(Held { bytes, opened }),
+                None => Ok(Held {
+                    bytes,
+                    opened: Some(reading.opened),
+                }),
             }
         }
     })
@@ -534,7 +539,9 @@ pub fn decode(
     let mut steps = 0u64;
     if let Some(mut bound) = binding {
         let host = &mut bound.host;
-        let reading = (record.as_ref()).map(|h| Reading::new(h.opened.clone(), host, &pruned));
+        let reading = (record.as_mut())
+            .and_then(|h| h.opened.take())
+            .map(|o| Reading::new(o, host, &pruned));
         for b in &bound.analyses {
             let name = host.name(b.id).to_owned();
             let mine: Vec<&Named<'_>> = named
