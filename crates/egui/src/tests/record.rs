@@ -197,7 +197,7 @@ pub(super) fn until(what: &str, done: impl Fn() -> bool) {
     }
 }
 
-fn finished(d: &Decode) -> bool {
+pub(super) fn finished(d: &Decode) -> bool {
     matches!(d.progress(), Progress::Running(r) if r.iter().all(|x| x.finished.is_some()))
 }
 
@@ -1043,17 +1043,17 @@ fn a_decoder_added_falls_back_for_its_chain_and_removed_takes_the_record_again()
 /// its copy `TICKWAVE_RECORD_REC` names with one, decoded with the recipe file
 /// `TICKWAVE_DECODE_RECIPE` names; else the SWD fixture, its record written here. Each read
 /// from its file, the first analysis's channels under the graph.
-struct Timed {
-    without: Arc<dyn Bytes>,
-    with: Arc<dyn Bytes>,
-    recipe: String,
-    channels: Vec<String>,
-    length: i64,
-    per_us: f64,
+pub(super) struct Timed {
+    pub(super) without: Arc<dyn Bytes>,
+    pub(super) with: Arc<dyn Bytes>,
+    pub(super) recipe: String,
+    pub(super) channels: Vec<String>,
+    pub(super) length: i64,
+    pub(super) per_us: f64,
 }
 
 impl Timed {
-    fn open() -> Self {
+    pub(super) fn open() -> Self {
         let var = |n: &str| std::env::var_os(n).map(PathBuf::from);
         let file = |p: PathBuf| -> Arc<dyn Bytes> { Arc::new(std::fs::File::open(p).unwrap()) };
         let (without, with, recipe): (Arc<dyn Bytes>, Arc<dyn Bytes>, String) =
@@ -1087,12 +1087,12 @@ impl Timed {
         }
     }
 
-    fn us(&self, n: f64) -> i64 {
+    pub(super) fn us(&self, n: f64) -> i64 {
         (n * self.per_us) as i64
     }
 
     /// A view of the recording, with its record or without, at `window`.
-    fn view(&self, record: bool, window: Range<i64>) -> Harness<'static, View> {
+    pub(super) fn view(&self, record: bool, window: Range<i64>) -> Harness<'static, View> {
         let bytes = match record {
             true => Arc::clone(&self.with),
             false => Arc::clone(&self.without),
@@ -1110,7 +1110,7 @@ pub(super) fn cpu_cap() {
     );
 }
 
-fn quantiles(v: &mut [Duration]) -> String {
+pub(super) fn quantiles(v: &mut [Duration]) -> String {
     if v.is_empty() {
         return "none".into();
     }
@@ -1136,7 +1136,7 @@ pub(super) fn pace(next: &mut Instant) {
 
 /// Whether `v` last drew its window whole: the waveform's answer held and, zoomed out, every
 /// analysis's count in, or zoomed in, each chain's window drawn exact.
-fn whole(v: &View, zoomed: bool) -> bool {
+pub(super) fn whole(v: &View, zoomed: bool) -> bool {
     let Window::At(window) = &v.state.window else {
         return false;
     };
@@ -1161,7 +1161,7 @@ fn whole(v: &View, zoomed: bool) -> bool {
 
 /// Whether lane `k` heads a chain the view derives windows of: not one of summaries alone that
 /// the record gives.
-fn derives(r: &Running, k: usize) -> bool {
+pub(super) fn derives(r: &Running, k: usize) -> bool {
     let mine = || r.lanes.iter().filter(|l| l.root == k);
     let given = mine().all(|l| l.summaries.is_some() && crate::decode::summaries_only(&l.schema));
     r.lanes[k].reads.is_none() && !given

@@ -315,6 +315,37 @@ pub struct Density {
 /// The most buckets the finest level holds.
 const FINEST: usize = 1 << 20;
 
+#[cfg(test)]
+impl Density {
+    /// The bytes its vectors hold, and for each level its shift, its buckets and how many of them
+    /// hold an item: what a measurement of a view's memory reads.
+    pub(crate) fn heap(&self) -> (usize, Vec<(u8, usize, usize)>) {
+        use std::mem::size_of;
+        let levels = (self.levels.iter())
+            .map(|l| {
+                let filled = l.counts.iter().filter(|&&c| c > 0).count();
+                (l.shift, l.counts.len(), filled)
+            })
+            .collect();
+        let bytes = (self.levels.iter())
+            .map(|l| (l.counts.capacity() + l.marked.capacity()) * size_of::<u32>())
+            .sum::<usize>()
+            + self.levels.capacity() * size_of::<Level>()
+            + self.held.capacity() * size_of::<Held>()
+            + self.driving.capacity() * size_of::<Driving>();
+        (bytes, levels)
+    }
+
+    /// Its buckets over every level, and how many of them mark a condition.
+    pub(crate) fn marks(&self) -> (usize, usize) {
+        let buckets = self.levels.iter().map(|l| l.marked.len()).sum();
+        let marked = (self.levels.iter())
+            .map(|l| l.marked.iter().filter(|&&m| m > 0).count())
+            .sum();
+        (buckets, marked)
+    }
+}
+
 /// The most items a density holds apart as long.
 const LONG_AT_MOST: u64 = 1 << 16;
 

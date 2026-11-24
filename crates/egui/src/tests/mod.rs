@@ -12,6 +12,8 @@ mod host;
 mod lanes;
 mod live;
 #[cfg(feature = "decode")]
+mod measure;
+#[cfg(feature = "decode")]
 mod record;
 mod roles;
 mod strip;

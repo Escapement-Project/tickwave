@@ -26,6 +26,14 @@ pub(crate) struct Cite {
     deriving: Option<(WindowId, Span)>,
 }
 
+#[cfg(test)]
+impl Cite {
+    /// The window chain deriving its item, for a measurement.
+    pub(crate) fn deriving_window(&self) -> Option<WindowId> {
+        self.deriving.as_ref().map(|(w, _)| *w)
+    }
+}
+
 /// Where a cited item stands.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Cited {

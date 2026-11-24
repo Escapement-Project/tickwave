@@ -695,7 +695,7 @@ fn a_cited_marker_keeps_its_label_row_while_pending_and_draws_its_line_dashed() 
 }
 
 /// Each alias's state in `v`'s decode, once it runs.
-fn of_view(v: &View) -> Option<Vec<Cited>> {
+pub(super) fn of_view(v: &View) -> Option<Vec<Cited>> {
     let g = v.decode.lock();
     match &g.phase {
         Phase::Running(r) => Some(states(r)),
@@ -704,7 +704,7 @@ fn of_view(v: &View) -> Option<Vec<Cited>> {
 }
 
 /// How many of `states` are current from the record, current from the pass, pending and missing.
-fn counted(states: &[Cited]) -> String {
+pub(super) fn counted(states: &[Cited]) -> String {
     let n = |f: fn(&Cited) -> bool| states.iter().filter(|s| f(s)).count();
     format!(
         "{} current from the record, {} current from the pass, {} pending, {} missing",
