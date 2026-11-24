@@ -619,6 +619,7 @@ fn panel(
         .map(|k| {
             let lane = &r.lanes[k];
             PanelAnalysis {
+                id: r.host.name(lane.id),
                 name: &lane.name,
                 schema: &lane.schema,
                 labels: &lane.labels,

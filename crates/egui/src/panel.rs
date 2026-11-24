@@ -63,10 +63,12 @@ const CONTROL: f32 = 24.0;
 /// A list row's height.
 const ROW: f32 = 18.0;
 
-/// One analysis as the panel reads it: its name, its schema, the labels its track draws it with,
-/// its store, and the analysis it is stacked on, by its index among the panel's. An analysis keeps
-/// its place among them: the panel's reading of the store at a place is kept between frames.
+/// One analysis as the panel reads it: its id, which its items' citations name it by, its name,
+/// its schema, the labels its track draws it with, its store, and the analysis it is stacked on,
+/// by its index among the panel's. An analysis keeps its place among them: the panel's reading of
+/// the store at a place is kept between frames.
 pub struct Analysis<'a> {
+    pub id: &'a str,
     pub name: &'a str,
     pub schema: &'a Schema,
     pub labels: &'a Labels,
@@ -622,8 +624,7 @@ impl<'a> Panel<'a> {
     fn panelled(&self) -> Vec<Panelled<'_>> {
         (self.analyses.iter())
             .map(|an| Panelled {
-                // Its name, as the panel has cited it by.
-                id: an.name,
+                id: an.id,
                 name: an.name,
                 schema: an.schema,
                 labels: an.labels,

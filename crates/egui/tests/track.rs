@@ -290,6 +290,7 @@ struct Host2 {
 fn analyses(decoded: &[Decoded]) -> Vec<Analysis<'_>> {
     (decoded.iter().enumerate())
         .map(|(k, d)| Analysis {
+            id: d.name,
             name: d.name,
             schema: &d.schema,
             labels: &d.labels,
@@ -1007,6 +1008,7 @@ fn placed<'a>(
             move |ui, state: &mut PanelState| {
                 let analyses: Vec<Analysis> = (decoded.iter().enumerate())
                     .map(|(j, d)| Analysis {
+                        id: d.name,
                         name: d.name,
                         schema: &d.schema,
                         labels: &d.labels,

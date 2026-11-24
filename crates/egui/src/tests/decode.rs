@@ -714,6 +714,104 @@ fn the_decoded_graph_paints_each_analysis_s_channels_from_its_own_items() {
     );
 }
 
+/// SWD with the id `wire` and the label `SWD`.
+const LABELLED: &str = r#"
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+label = "SWD"
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+"#;
+
+struct Citing {
+    viewer: Viewer,
+    state: ViewState,
+    decode: Decode,
+    decoded: DecodeState,
+    lanes: Vec<usize>,
+}
+
+/// The panel cites an item by its analysis's id, as the recipe names it, not by the label its
+/// track shows: in the Selected tab, and in what its copies put on the clipboard.
+#[test]
+fn an_analysis_labelled_apart_from_its_id_is_cited_by_its_id() {
+    use egui_kittest::kittest::Queryable;
+    let rec = open();
+    let all = kept();
+    let swd = all.index("swd").unwrap();
+    let item = (all.store(swd).items().values())
+        .find(|i| i.id.kind == escapement_tickwave_decoders::swd::TRANSFER && i.end.is_some())
+        .unwrap();
+    let cite = escapement_tickwave_decode::citation("wire", &all.definition(swd).schema, &item.id);
+    let mut decoded = DecodeState::default();
+    decoded.panel.selected = Some((0, item.id));
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1400.0, 700.0))
+        .build_ui_state(
+            |ui, v: &mut Citing| {
+                let palette = palette();
+                ui.add(
+                    Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                        .lanes(&v.lanes)
+                        .motion(false)
+                        .decoded(&v.decode, &mut v.decoded)
+                        .panel(Place::Beside(360.0)),
+                );
+            },
+            {
+                let ctx = egui::Context::default();
+                Citing {
+                    viewer: Viewer::open(&ctx, &fixture()).unwrap(),
+                    state: ViewState {
+                        window: Window::At(item.start - 20_000..item.end.unwrap() + 20_000),
+                        ..ViewState::default()
+                    },
+                    decode: decoding(&ctx, LABELLED),
+                    decoded,
+                    lanes: vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()],
+                }
+            },
+        );
+    let t = Instant::now();
+    loop {
+        h.step();
+        let drawn = {
+            let g = h.state().decode.lock();
+            matches!(&g.phase, Phase::Running(r) if r.chains[0].drawn.is_some())
+        };
+        if drawn && finished(&h.state().decode) {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "drawn");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(3);
+    assert!(cite.starts_with("wire/transfer/"), "{cite}");
+    h.get_by_label(&cite);
+    assert!(
+        h.query_by_label_contains("SWD/").is_none(),
+        "cited by its label"
+    );
+    let copied = |h: &Harness<'_, Citing>| {
+        (h.output().platform_output.commands.iter()).find_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+    };
+    h.get_by_label("copy").click();
+    h.step();
+    assert_eq!(copied(&h).as_ref(), Some(&cite), "the citation copied");
+    h.get_by_label("copy item").click();
+    h.step();
+    let text = copied(&h).unwrap();
+    assert!(
+        text.lines().any(|l| l == cite),
+        "the tab copied as text: {text}"
+    );
+    assert!(!text.contains("SWD/"), "the tab copied as text: {text}");
+}
+
 /// Pictures of the decoded graph: SWD and ADIv5 under SWCLK and SWDIO, zoomed in to the first
 /// transfer, the panel beside them showing it selected, then its Decoders tab.
 ///
