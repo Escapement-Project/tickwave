@@ -581,10 +581,12 @@ pub fn definition() -> Arc<Definition> {
             .with_versions(1, 1)
             .with_ports([
                 PortDecl::new("TCKC").about("The clock. A bit is TMSC's level at its fall."),
-                PortDecl::new("TMSC").about(
-                    "The data line, carrying TMS, TDI and TDO in turn, and the escapes on its \
-                     edges while TCKC is high.",
-                ),
+                PortDecl::new("TMSC")
+                    .about(
+                        "The data line, carrying TMS, TDI and TDO in turn, and the escapes on its \
+                         edges while TCKC is high.",
+                    )
+                    .shared(),
             ])
             .with_settings(vec![
                 SettingDecl::flag("assume_qualified", false).about(

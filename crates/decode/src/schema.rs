@@ -150,6 +150,9 @@ pub struct PortDecl {
     pub optional: bool,
     /// A sentence saying what it is, for a form that binds it.
     pub about: Option<Name>,
+    /// Several drivers take turns on it, as a probe and a target on a data line: a view paints
+    /// its channel by who drives each part of the items.
+    pub shared: bool,
 }
 
 impl PortDecl {
@@ -159,11 +162,18 @@ impl PortDecl {
             name: name.into(),
             optional: false,
             about: None,
+            shared: false,
         }
     }
 
     pub fn about(mut self, about: impl Into<Name>) -> Self {
         self.about = Some(about.into());
+        self
+    }
+
+    /// A port several drivers take turns on.
+    pub fn shared(mut self) -> Self {
+        self.shared = true;
         self
     }
 }

@@ -271,7 +271,8 @@ pub fn definition() -> Arc<Definition> {
             .with_ports([
                 PortDecl::new("SWCLK").about("The clock. SWDIO is read at each of its rises."),
                 PortDecl::new("SWDIO")
-                    .about("The data line, which the probe and the target take turns to drive."),
+                    .about("The data line, which the probe and the target take turns to drive.")
+                    .shared(),
             ])
             .with_settings(vec![
                 SettingDecl::int("turnaround", 1..=4, 1).about(

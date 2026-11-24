@@ -13,6 +13,8 @@ recording's channels, or the output of another analysis it stacks on. It declare
 each with a default. And it holds the `Schema` of what the decoder emits: kinds of item, their
 fields, sequences, links and labels, and the rows and lanes a track draws them in. A port, a
 setting and an input may each carry a sentence saying what it is, for a form that binds the decoder.
+A port that several drivers take turns on, as SWD's SWDIO, says so: a view draws its channel in the
+look of whoever drives each part of the items.
 A kind may declare a measure: a rate, a period or a duration on one of the wire ports, or for a
 stacked decoder on a port of the wire analysis its chain starts at. The decoder computes no figure;
 whatever reads the recording takes it over each item's span, as an inset takes an annotation's.
