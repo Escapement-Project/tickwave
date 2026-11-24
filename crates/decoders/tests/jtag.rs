@@ -2,6 +2,8 @@
 
 mod common;
 
+use common::jtag_wire::bits;
+use common::jtag_wire::*;
 use common::*;
 use escapement_tickwave_decode::{
     AnalysisId, Counts, Element, Host, HostOptions, InputSpec, Item, KindId, Observation, Span,
@@ -17,106 +19,11 @@ fn all() -> Vec<Span> {
     }]
 }
 
-/// A JTAG session as clocks, each with the tick it starts at and its TMS, TDI and TDO. They change
-/// at a clock's start; TCK rises half a period later and falls at its end.
-#[derive(Clone, Debug)]
-struct Session {
-    t: Tick,
-    period: Tick,
-    clocks: Vec<(Tick, [bool; 3])>,
-    /// Applied to every line.
-    gaps: Vec<Span>,
-    end: Tick,
-}
-
-impl Session {
-    fn new(t: Tick, period: Tick) -> Self {
-        Self {
-            t,
-            period,
-            clocks: vec![],
-            gaps: vec![],
-            end: 0,
-        }
-    }
-
-    fn clock(&mut self, tms: bool, tdi: bool, tdo: bool) {
-        self.clocks.push((self.t, [tms, tdi, tdo]));
-        self.t += self.period;
-    }
-
-    fn tms(&mut self, seq: &[u8]) {
-        for &b in seq {
-            self.clock(b == 1, true, true);
-        }
-    }
-
-    /// Shifts `tdi` and `tdo`, leaving Shift on the last bit. `pause` leaves after that bit for
-    /// Pause, waits there and comes back. `stop` ends without leaving Shift.
-    fn shift(&mut self, tdi: &[bool], tdo: &[bool], pause: Option<usize>, stop: Option<usize>) {
-        let n = stop.unwrap_or(tdi.len());
-        for k in 0..n {
-            let last = stop.is_none() && k == tdi.len() - 1;
-            let p = pause == Some(k);
-            self.clock(last || p, tdi[k], tdo[k]);
-            if p {
-                for _ in 0..20 {
-                    self.clock(false, true, true);
-                }
-                self.clock(true, true, true);
-                self.clock(false, true, true);
-            }
-        }
-    }
-
-    fn rise(&self, k: usize) -> Tick {
-        self.clocks[k].0 + self.period / 2
-    }
-
-    /// TCK, TMS, TDI and TDO, all low before the first clock.
-    fn wires(&self) -> Wires {
-        let mut lines = vec![
-            Line::default(),
-            Line::default(),
-            Line::default(),
-            Line::default(),
-        ];
-        let mut level = [false; 4];
-        let mut put = |ch: usize, v: bool, at: Tick| {
-            if level[ch] != v {
-                lines[ch].edges.push(at);
-                level[ch] = v;
-            }
-        };
-        for &(t, v) in &self.clocks {
-            for (k, &b) in v.iter().enumerate() {
-                put(k + 1, b, t);
-            }
-            put(0, true, t + self.period / 2);
-            put(0, false, t + self.period);
-        }
-        for l in &mut lines {
-            l.gaps = self.gaps.clone();
-        }
-        Wires {
-            lines,
-            end: self.end,
-            reversed: false,
-        }
-    }
-}
-
-fn bits(v: u64, n: usize) -> Vec<bool> {
-    (0..n).map(|k| v >> k & 1 == 1).collect()
-}
-
 fn byte_bits(bytes: &[u8]) -> Vec<bool> {
     (bytes.iter())
         .flat_map(|b| (0..8).map(move |k| b >> k & 1 == 1))
         .collect()
 }
-
-const IDCODE: u32 = 0x4BA0_0477;
 
 /// What a synthetic session holds.
 struct Info {
@@ -912,67 +819,6 @@ fn without_a_chain_no_scan_is_cut() {
     );
 }
 
-/// One DPACC or APACC scan of the chain above: the DAP's 35 bits, RnW, A[3:2] and the data, with
-/// ICEPick's bypass bit after them; the DAP's capture, ACK then a result, and the bypass bit's.
-fn access(s: &mut Session, read: bool, a: u64, data: u64, ack: u64, result: u64) {
-    let tdi = u64::from(read) | (a >> 2) << 1 | data << 3;
-    let tdo = ack | result << 3;
-    s.tms(&[1, 0, 0]);
-    s.shift(&bits(tdi, 36), &bits(tdo, 36), None, None);
-    s.tms(&[1, 0]);
-}
-
-/// The DAP's instruction, ICEPick's BYPASS beside it.
-fn dap_ir(s: &mut Session, ir: u64) {
-    s.tms(&[1, 1, 0, 0]);
-    s.shift(
-        &bits(ir | 0x3F << 4, 10),
-        &bits(0b00_0001 << 4 | 0b0001, 10),
-        None,
-        None,
-    );
-    s.tms(&[1, 0]);
-}
-
-/// A DAP's IDCODE, then AP accesses through JTAG-DP: a write, reads whose results come back a
-/// scan later, a WAIT, and a read the recording ends before, on a chain of the DAP and a 6-bit TAP.
-fn dap_session() -> Session {
-    dap_session_then(|_| {})
-}
-
-/// `dap_session`, with `more` after its accesses.
-fn dap_session_then(more: impl FnOnce(&mut Session)) -> Session {
-    let mut s = Session::new(5_000, 100);
-    s.tms(&[1, 1, 1, 1, 1, 0]);
-    dap_ir(&mut s, 0xE);
-    dr_scan(&mut s, 33, u64::from(IDCODE));
-    dap_ir(&mut s, 0xA);
-    access(&mut s, false, 0x8, 0xF0, 0b010, 0);
-    dap_ir(&mut s, 0xB);
-    access(&mut s, true, 0xC, 0, 0b010, 0);
-    dap_ir(&mut s, 0xA);
-    access(&mut s, true, 0xC, 0, 0b010, 0x2477_0011);
-    access(&mut s, true, 0x4, 0, 0b001, 0xDEAD);
-    access(&mut s, true, 0x4, 0, 0b010, 0);
-    access(&mut s, true, 0xC, 0, 0b010, 0xF000_0040);
-    more(&mut s);
-    s.end = s.t + 20;
-    s
-}
-
-/// After `dap_session`'s IDR read, a memory read through the AP: CSW and TAR written, DRW read
-/// and its data from RDBUFF. ADIv5 names each by the class the IDR gave, and MEM-AP takes the
-/// address from what CSW and TAR hold.
-fn memory_read(s: &mut Session) {
-    access(s, false, 0x8, 0, 0b010, 0);
-    dap_ir(s, 0xB);
-    access(s, false, 0x0, 0x2300_0052, 0b010, 0);
-    access(s, false, 0x4, 0x2000_0000, 0b010, 0);
-    access(s, true, 0xC, 0, 0b010, 0);
-    dap_ir(s, 0xA);
-    access(s, true, 0xC, 0, 0b010, 0x1234_5678);
-}
-
 /// JTAG-DP over the DAP's parts of a chain's scans, and ADIv5 over JTAG-DP taking each read's
 /// data from its own transfer: an AP read's result comes back in the next scan, a WAIT scan's
 /// request is ignored and returns nothing, and a read the recording ends before has no result.
@@ -1119,12 +965,6 @@ fn adiv5_is_refused_on_jtag_without_jtag_dp() {
             definition: name("jtag"),
         })
     );
-}
-
-fn dr_scan(s: &mut Session, n: usize, tdo: u64) {
-    s.tms(&[1, 0, 0]);
-    s.shift(&bits(0, n), &bits(tdo, n), None, None);
-    s.tms(&[1, 0]);
 }
 
 /// An IR scan of another chain forgets what each TAP held, and a TAP's part longer than the bits

@@ -6,6 +6,9 @@
 #[path = "../../examples/check/rows.rs"]
 mod rows;
 
+pub mod cjtag_wire;
+pub mod jtag_wire;
+
 use escapement_tickwave_decode::{
     Bound, Decoder, Exchange, Factory, Host, Observed, Pause, Restorer, Source, SourceError, Span,
     Tick, Window,
@@ -462,4 +465,67 @@ pub fn cjtag_stack(
         .unwrap();
     h.run_until(|_| false).unwrap();
     (h, [c, j], written)
+}
+
+/// `w`'s lines as a recording's digital channels `names`, in order, at 1 GHz: the bytes of a
+/// tickwave file.
+pub fn tickwave_file(w: &Wires, names: &[&str]) -> Vec<u8> {
+    use escapement_tickwave_format::{
+        header::{Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader},
+        model::{Gap, Ratio},
+        writer::{Finish, WriteOptions, Writer},
+    };
+    use std::collections::BTreeMap;
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let digital = |n: &str| DeclaredChannel {
+        name: n.into(),
+        source_name: n.to_lowercase(),
+        source: 0,
+        data: DeclaredKind::Digital { initial: false },
+        shaping: Shaping::default(),
+        overview_shift: None,
+        codec: None,
+        requires: Vec::new(),
+    };
+    let d = Declaration {
+        timebase,
+        channels: names.iter().map(|n| digital(n)).collect(),
+        derived: vec![],
+        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        title: None,
+        meta: BTreeMap::new(),
+        overview_shift: 6,
+        requires: Vec::new(),
+    };
+    let options = WriteOptions {
+        block_bytes: 4096,
+        ..WriteOptions::default()
+    };
+    let mut wr = Writer::new(d, options).unwrap();
+    let mut file = wr.take_output();
+    let mut at: Vec<(Tick, usize, Option<Tick>)> = vec![];
+    for (c, l) in w.lines.iter().enumerate() {
+        let inside = |t: Tick| l.gaps.iter().any(|g| g.start <= t && t < g.end);
+        at.extend(
+            l.edges
+                .iter()
+                .filter(|&&t| !inside(t))
+                .map(|&t| (t, c, None)),
+        );
+        at.extend(l.gaps.iter().map(|g| (g.start, c, Some(g.end))));
+    }
+    at.sort();
+    for (t, c, gap) in at {
+        match gap {
+            None => wr.edge(c, t).unwrap(),
+            Some(to) => {
+                let level = w.lines[c].level_at(to).unwrap();
+                wr.gap(c, Gap { from: t, to, level }).unwrap();
+            }
+        }
+    }
+    file.extend(wr.take_output());
+    let known = vec![w.end; names.len()];
+    file.extend(&wr.finish(w.end, &known, Finish::default()).unwrap().tail);
+    file
 }

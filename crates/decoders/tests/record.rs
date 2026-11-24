@@ -16,11 +16,6 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::decode_record as rec;
-use escapement_tickwave_format::{
-    header::{Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader},
-    model::{Gap, Ratio},
-    writer::{Finish, WriteOptions, Writer},
-};
 use escapement_tickwave_view::{Cache, Recording};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -90,60 +85,7 @@ fn swd_wires() -> Wires {
 
 /// `w`'s two lines as a recording's digital channels `names`, at 1 GHz.
 fn recording(w: &Wires, names: [&str; 2]) -> Arc<Recording> {
-    let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let digital = |n: &str| DeclaredChannel {
-        name: n.into(),
-        source_name: n.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Shaping::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    };
-    let d = Declaration {
-        timebase,
-        channels: names.iter().map(|n| digital(n)).collect(),
-        derived: vec![],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
-    let options = WriteOptions {
-        block_bytes: 4096,
-        ..WriteOptions::default()
-    };
-    let mut wr = Writer::new(d, options).unwrap();
-    let mut file = wr.take_output();
-    let mut at: Vec<(Tick, usize, Option<Tick>)> = vec![];
-    for (c, l) in w.lines.iter().enumerate() {
-        let inside = |t: Tick| l.gaps.iter().any(|g| g.start <= t && t < g.end);
-        at.extend(
-            l.edges
-                .iter()
-                .filter(|&&t| !inside(t))
-                .map(|&t| (t, c, None)),
-        );
-        at.extend(l.gaps.iter().map(|g| (g.start, c, Some(g.end))));
-    }
-    at.sort();
-    for (t, c, gap) in at {
-        match gap {
-            None => wr.edge(c, t).unwrap(),
-            Some(to) => {
-                let level = w.lines[c].level_at(to).unwrap();
-                wr.gap(c, Gap { from: t, to, level }).unwrap();
-            }
-        }
-    }
-    file.extend(wr.take_output());
-    file.extend(
-        &wr.finish(w.end, &[w.end; 2], Finish::default())
-            .unwrap()
-            .tail,
-    );
+    let file = tickwave_file(w, &names);
     Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap())
 }
 
