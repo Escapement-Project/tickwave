@@ -289,6 +289,11 @@ side panel read the window chain's items. A label that names a linked item's fie
 the same store, once it has closed there. The UI locks the host briefly each frame, waiting at most
 for the decoder step under way.
 
+A chain whose analyses decode summary kinds alone, as a clock does, derives no window and keeps no
+checkpoints: a summary can span the whole recording, so a window would wait for it to close. Its
+lane draws the record's summaries, or without them the items its pass hands over as they close,
+and is hatched as not decoded yet past where the pass has reached.
+
 Where the recording holds a decode record current for the recipe, the decode reads its head at
 open and draws from it at once: each analysis's density overview zoomed out, and its summaries
 wherever no window is derived. A chain the record gives whole runs no forward pass. Its windows
