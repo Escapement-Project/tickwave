@@ -19,7 +19,7 @@ computer.
 | `crates/cli` | `tickwave`, the command-line converter: convert, describe, verify, check, bundle and decode |
 | `crates/wasm` | the same decoder compiled to WASM, for the browser |
 | `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
-| `crates/decode-wasm` | the protocol decoders and their host compiled to WASM, for the browser; for now one call that runs a recipe's whole pass, to measure their size and speed there |
+| `crates/decode-wasm` | protocol decoding compiled to WASM, for the browser's decode worker: a recording's analyses as `crates/present` runs them, read by byte range, answering a view's windows and its side panel |
 | `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, and the web's readouts, times, value scale, time axis and point probes |
 | `crates/egui` | the native renderer: a recording drawn with egui through `crates/view`, as a graph of a trace and digital lanes with a strip of the whole recording under it, for verge's desktop app; with its `decode` feature, protocol decoders' items as tracks under the graph, and a side panel for the one selected |
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |

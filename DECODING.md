@@ -319,6 +319,40 @@ dashed in the attention ink. The Decoders tab says which, and why. Settings chan
 record's make the chain's markers current from the record again, with no pass. A marker keeps its
 label, and the label its row, in every state.
 
+## In the browser
+
+`crates/decode-wasm` is the same decoding compiled to WASM, `tickwave-decode.wasm`, run by a
+worker of its own, `tickwave-decode-worker.js`. Its sessions hold a recording's analyses as the
+native renderer's `Decode` does, through `crates/present`: the decode record, the window chains,
+the cited items and the Decoders tab's changes. A session takes the sidecar's `[[decode]]` tables
+and aliases as the viewer reads them. Each answer is what a page draws as it is. For a window,
+that is how many items start in each column where they would crowd, else each item on its lane,
+with its labels fullest first, its parts, and who drives the wire. For the side panel, it is the
+selected item in full, the List's rows and the Text's lines. The page fits text to its widths and
+paints; it decodes nothing itself.
+
+The worker reads a recording by byte range. Opening takes two rounds of requests: the magic and
+the file's last 32 KiB together, then the decode record's head where those 32 KiB don't hold it.
+Binding reads nothing of the channels where the record gives a chain whole. Before a window
+derives, the session lists the bytes the derive will read: the record's frame holding the
+checkpoint it starts from, and its chain's blocks from there to two host windows past the span it
+derives. Before the record's first checkpoint, the blocks start at the chain's start. The worker
+fetches those it doesn't hold, in parallel, ranges that touch as one request, and the derive
+reads from them. A read nothing fetched goes out as a synchronous range request, or a local file's
+synchronous read: a forward pass's, or an alias's derive. Each request has a timeout, 20 s unless
+the page sets another. A read that fails or times out comes back to the page as an error, and is
+made again at the page's next request. A server that answers a range with the whole file has it
+kept, and every read is served from it.
+
+The worker keeps what it fetched up to a bound, 64 MiB unless the page sets another, letting the
+least recently read go first. It keeps the decode record's bytes, the head and the frames read
+from it, whatever the bound.
+
+The host runs in slices of a few milliseconds, and between them the worker takes its messages. A
+newer window stops one still fetching or deriving, and an abort stops a request. While a pass
+runs, the worker sends how far it has reached, the aliases' states as they change, and the window
+last answered again where what it draws has changed.
+
 ## From the command line
 
 `tickwave decode REC --recipe FILE` runs a recipe's analyses over a recording, from its start, and
