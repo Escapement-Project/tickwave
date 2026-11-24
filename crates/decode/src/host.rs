@@ -2268,7 +2268,7 @@ impl Host {
             }
             Err(e) => {
                 self.io.push_front((a, id, req));
-                let why = e.to_string();
+                let why = format!("{e}: {}", e.inner());
                 Err(self.refuse(Refusal::Read { run: id.run, why }))
             }
         }
