@@ -22,7 +22,7 @@ npm run dev                               # http://127.0.0.1:8123/dev/
 
 | Command | Does |
 |---|---|
-| `npm run build` | `dist/`: `tickwave.js`, `tickwave-chart.js`, `tickwave-worker.js`, `tickwave.wasm`, the converter's `tickwave-convert-worker.js` and `tickwave-convert.wasm`, the dev page's `dev-loader.js`, and the site |
+| `npm run build` | `dist/`: `tickwave.js`, `tickwave-chart.js`, `tickwave-load.js`, `tickwave-worker.js`, `tickwave.wasm`, the converter's `tickwave-convert-worker.js` and `tickwave-convert.wasm`, the dev page's `dev-loader.js`, and the site |
 | `npm run generate` | the files the tests generate rather than commit (below) |
 | `npm run typecheck` | `tsc` over the sources, tests and scripts |
 | `npm test` | the unit tests, with Node's test runner. The converter's compare its output with the CLI's, which they run through `cargo`. Those of the readouts, times, value scale, time axis, columns and probes read their fixed cases from `testdata/view/`, which `crates/view`'s tests read too |
@@ -203,10 +203,10 @@ same captures converted to `.tickwave`, linked into `fixtures-local/` by `script
 
 tickwave puts a capture into a web page with three custom elements. `<tickwave-view>` shows a whole
 recording. `<tickwave-inset>` shows one annotated stretch of it, magnified. `<tickwave-ref>` turns a
-phrase in the text into a reference: pointing at it opens an inset beside the text. A fourth,
-`<tickwave-chart>`, in a module of its own, draws measurements against a setting. None of them
-answers a key held with Alt, Ctrl or Cmd: those are the browser's, such as Alt with an arrow to go
-back or forward.
+phrase in the text into a reference: pointing at it opens an inset beside the text, or rings a
+chart's points. A fourth, `<tickwave-chart>`, in a module of its own, draws measurements against a
+setting. None of them answers a key held with Alt, Ctrl or Cmd: those are the browser's, such as Alt
+with an arrow to go back or forward.
 
 ### Loading
 
@@ -223,6 +223,23 @@ That site has to send them with `Access-Control-Allow-Origin`, as GitHub Pages d
 then starts from a small script the page makes, which imports `tickwave-worker.js` from that site.
 A page opened from disk can load them from a site this way, and its recordings too, by their full
 URLs.
+
+Or a page loads `tickwave-load.js`, from the same directory, and the elements load as they are
+needed:
+
+```html
+<script type="module" src="tickwave-load.js"></script>
+```
+
+The loader defines nothing itself. It imports `tickwave.js` from beside itself once the first view,
+inset or reference comes within 600 px of the window, and `tickwave-chart.js` once the first chart
+does. Elements a page adds later load the same way. So a page names its version once, in the
+loader's address, and loads nothing until the reader nears an element. Until then a reference reads
+as its text. The loader also puts `tickwave.css`'s rules (below) first in the page's head, so a
+closed view and a chart hold their room before they are defined. The rules have no specificity and
+come before the page's own, so any rule of the page's wins, one with no specificity too. They arrive
+when the loader runs, once the page is parsed. A page that links `tickwave.css` in its head has them
+from its first frame.
 
 A page with a Content-Security-Policy has to allow `'unsafe-inline'` in `style-src`, for the
 styles in the elements' shadow roots. The decoder needs `'wasm-unsafe-eval'` in `script-src` of
@@ -514,11 +531,27 @@ reference itself.
 | Attribute | Means |
 |---|---|
 | `annotation` | the annotation it cites |
-| `for` | the id of a `<tickwave-view>` to share a recording with. The reference takes its `src`, `annotations`, `channels` and `series` |
+| `for` | the id of a `<tickwave-view>` to share a recording with. The reference takes its `src`, `annotations`, `channels` and `series`. Or the id of a `<tickwave-chart>` whose points it cites |
 | `src`, `annotations`, `series` | the recording, sidecar and series, for a reference without a view |
+| `points` | the chart's points it cites, as `series@x`, apart by spaces: `"clang@50 stock@20"` |
 
 A reference fetches nothing until it scrolls into view. Then it fetches the recording's footer and
 the sidecar, and the inset fetches the data when it opens.
+
+A reference whose `for` names a chart cites the chart's points instead:
+
+```html
+Verge writes at <tickwave-ref for="figure-1" points="clang@50 stock@20">2.9×</tickwave-ref> the rate of NXP's firmware.
+```
+
+While the pointer or the focus is on it, or a finger has tapped it, the chart rings the points, and
+its table rings their figures. Its popover lists the points as the chart's tooltip readout does. The
+arrow keys light a point, and Enter or a click opens the lit point's recording, as a click on the
+point does. With none lit, they bring the chart into view with the points ringed. The rings go
+when the mouse leaves, on Escape, on a tap anywhere but the chart and its table, or when the focus
+moves anywhere but the chart, not as a finger lifts. Once in view, it loads `tickwave-chart.js` from
+beside `tickwave.js` if the page hasn't, and the points' figures describe it to a screen reader.
+CHARTS.md, "References to points", says the rest.
 
 ### `<tickwave-chart>`
 
@@ -541,7 +574,8 @@ tapping it or stepping to it with the arrow keys, and picks a series from the le
 end label. A point can name a recording and one of its annotations. Pointing at it opens an inset
 of that annotation, and a click opens the page's view of the recording there. On a touch screen, a
 tap shows the inset, and its popover's Open opens the view. Only once an inset opens does the chart
-load `tickwave.js`, from beside itself.
+load `tickwave.js`, from beside itself. The chart keeps the page's table that `table` names in step
+with the plot, both ways, and a `<tickwave-ref>` can ring its points.
 
 `CHARTS.md`, at the repository's root, specifies the data format, `tickwave-chart/1`, and every
 attribute, property and event. `tickwave.css` reserves a chart's room before the module defines it,

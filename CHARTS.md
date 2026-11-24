@@ -27,6 +27,14 @@ that names a recording. Then it imports `tickwave.js` from beside itself, and th
 worker and the WASM module as it does on any page. A page that has already loaded the elements
 keeps its own.
 
+A page can load `tickwave-load.js` instead, from the same directory. It defines nothing itself: it
+imports `tickwave-chart.js` from beside itself once the first chart comes within 600 px of the
+window, and `tickwave.js` once the first view, inset or reference does.
+
+```html
+<script type="module" src="tickwave-load.js"></script>
+```
+
 A chart in the page's markup takes no room until the module defines it, and its data comes after
 that. To keep the page still through both, link `tickwave.css`, published beside the modules, and
 state the chart's room in CSS:
@@ -42,6 +50,9 @@ state the chart's room in CSS:
 `tickwave.css` reserves the plot's height and, for a readout below, its lines, until the chart is
 defined. The chart then holds the same room until its data arrives. A legend above the plot comes
 with the data, since its rows depend on the series and the width.
+
+`tickwave-load.js` puts the same rules first in the page's head when it runs, once the page is
+parsed. A page that links `tickwave.css` in its head has them from its first frame.
 
 ## Drawing
 
@@ -164,7 +175,7 @@ that series' point during the entry sweep.
 | `readout` | `tooltip`, beside the selected x, or `below`, a row under the plot |
 | `legend` | `above` draws a legend over the plot. Without it, the page has its own key |
 | `end-labels` | names each line at its last point, with its `short`. Labels that would overlap move apart, and the plot leaves room for the widest |
-| `table` | the id of the page's table that gives the chart as text |
+| `table` | the id of the page's table that gives the chart as text. The chart keeps it in step with the plot (The table) |
 | `height` | the plot's height in CSS pixels. `--tickwave-chart-height` wins over it |
 | `sweep` | `off` draws at once |
 
@@ -188,12 +199,14 @@ that series' point during the entry sweep.
 ### Reading a chart
 
 A reader picks an x by pointing at the plot or tapping it. The nearest x is picked: each x owns the
-band between the midpoints to its neighbours. The chart takes focus, and the arrow keys step through
-the x values. Escape clears, and so does a tap outside the chart. A mouse leaving the plot clears,
+band between the midpoints to its neighbours. The chart takes focus. Focus with no x picked picks
+the last, and the arrow keys step through the x values from there. Unlike End, the focus opens no
+point's recording, so a reader tabbing past a chart loads nothing. Escape clears, and so does a tap
+outside the chart and its table, or the focus leaving the chart. A mouse leaving the plot clears,
 and a finger lifting does not. With `selected`, nothing clears.
 
-A reader picks a series from the legend or from its end label. The other series fade to 20 %. A
-page picks one with `pick`, for a table column or a key.
+A reader picks a series from the legend, from its end label, or from the chart's table. The other
+series fade to 20 %. A page picks one with `pick`, for a key of its own.
 
 The readout gives the picked x and each shown series' figure there, with the series' swatch: its
 line and marker as drawn. A figure takes its range in brackets, its partial runs, its note and its
@@ -211,6 +224,44 @@ The full name stays in the line's text for a screen reader, and shows when the p
 On a chart too narrow for some setting's readout to fit beside it, as on a phone, the tooltip
 floats off the chart for every setting. It sits below the chart at the picked x, or above it where
 the window has no room below. There it covers the page around the chart, and none of the chart.
+
+### The table
+
+`table` names the page's table that gives the chart as text. The chart keeps the two in step, both
+ways, through the elements of the table that name what they show in `data-ref`:
+
+| `data-ref` | On | Names |
+|---|---|---|
+| `series@x` | a figure | a point, such as `clang@50` |
+| `series` | a series' header | the series |
+| `@x` | a setting's cell | the setting |
+
+An x is written as `x.values` writes it: `@50` names the setting `"50"`, and `@50.0` none.
+
+The chart marks those elements with three attributes, and adds nothing else to the page's table:
+
+| Attribute | On |
+|---|---|
+| `data-picked` | the picked setting's cell and each figure at that setting |
+| `data-dimmed` | each other series' header and figures, while a series is picked |
+| `data-ringed` | a figure whose point is ringed, by `highlight` or by a reference |
+
+The page styles them as it likes:
+
+```html
+<style>
+#figures td[data-picked] { background: var(--wash); }
+#figures [data-dimmed] { color: var(--ink-2); }
+#figures td[data-ringed] { background: var(--ink); color: var(--page); }
+</style>
+```
+
+Pointing at a figure, or tapping it, picks its setting and its series in the chart, as a reader's
+pick in the chart does. A header picks its series, and a setting's cell its setting. The focus on
+an element inside one, such as a link, picks the same. A mouse leaving the table clears the pick,
+and so does the focus leaving it. A finger lifting does not, and a tap outside the table and the
+chart does. With `selected`, a header leaves the selected x picked. The table's cells get no tab
+stops: the keys read the chart.
 
 ### Evidence
 
@@ -237,13 +288,45 @@ open, and the event is all that happens.
 The page decides what a point leads to, through the data it writes. A chart never guesses a
 recording from a setting.
 
+### References to points
+
+A `<tickwave-ref>` cites a chart's points as well as an annotation. `for` names the chart by id,
+and `points` names its points as `highlight` does:
+
+```html
+Verge writes at <tickwave-ref for="figure-1" points="clang@50 stock@20">2.9×</tickwave-ref> the rate of NXP's firmware.
+```
+
+While the pointer is on the reference, the focus is on it, or a finger has tapped it, the chart
+rings its points over its own `highlight`, and its table rings their figures (`data-ringed`). A
+popover beside the text lists the points as the tooltip readout does: each setting in bold, then
+each point at it, with its series' swatch, short name and figure. The pointer can move into the
+popover, and has 300 ms to cross to it. The rings go when the mouse leaves the reference and its
+popover, on Escape, on a tap elsewhere, and when the focus moves anywhere else. A finger lifting
+leaves them, and so does a tap on the chart or its table, which closes the popover, or the focus
+moving to the chart: the reader reads the chart with the points ringed, until the focus leaves it
+for anything else. A finger has no hover: a tap on the reference opens the popover, and the next
+tap on it closes it.
+
+The arrow keys light a point in the list, and a screen reader says it. The pointer lights the
+point it is on. Enter or a click opens the lit point's recording, as a click on the point in the
+chart does (Evidence): a point of a series the chart doesn't show, or a failure without its mark,
+has none to open. With no point lit, or a point that opens nothing, Enter or a click brings the
+chart into view with the points ringed. They stay ringed until Escape, a press outside the chart
+and its table, or the focus moving anywhere but the chart.
+
+A reference loads nothing until it scrolls into view. Then it loads `tickwave-chart.js` from
+beside `tickwave.js`, if the page hasn't, and the points' figures describe it to a screen reader.
+Without scripts, it reads as its text.
+
 ### Motion
 
 A chart sweeps in once, when 60 % of it first shows, or 60 % of the window for a chart taller than
 the window. The lines draw from the first x to the last over 750 ms, easing out. A limit grows from
 its series' point as the sweep crosses it. The end labels then appear a whole character at a time
 over 200 ms. A reader who prefers reduced motion, a printed page, and a chart that already has a
-highlight get the end state at once, and a highlight set while the sweep plays ends it. A face change
+highlight get the end state at once. A highlight set, or a reference's points ringed, before or
+while the sweep plays ends it. A face change
 does not redraw the chart, and a redraw for a resize or new data never plays the sweep again.
 
 ### Accessibility
