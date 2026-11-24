@@ -9,7 +9,7 @@ use crate::output::{
 };
 use foldhash::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Why an operation breaks its item's lifecycle.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -429,6 +429,9 @@ struct Log {
     /// Where the batch under way logged its first id, so an item that several of its ops touch
     /// one after another is logged once. No reader looks in during a batch.
     batch: usize,
+    /// Whether a reader has asked how far the changes have gone. Until one has, none can ask
+    /// what changed since, so nothing is logged: a forward pass that keeps nothing has no reader.
+    read: AtomicBool,
 }
 
 impl Default for Log {
@@ -438,6 +441,7 @@ impl Default for Log {
             ids: Vec::new(),
             from: 0,
             batch: 0,
+            read: AtomicBool::new(false),
         }
     }
 }
@@ -450,6 +454,7 @@ impl Clone for Log {
 
 impl Log {
     fn revision(&self) -> Revision {
+        self.read.store(true, Ordering::Relaxed);
         Revision {
             store: self.store,
             at: self.from + self.ids.len() as u64,
@@ -461,6 +466,9 @@ impl Log {
     }
 
     fn touch(&mut self, id: Id) {
+        if !*self.read.get_mut() {
+            return;
+        }
         if self.ids.len() > self.batch && self.ids.last() == Some(&id) {
             return;
         }
@@ -1163,6 +1171,24 @@ mod tests {
     fn changed(store: &Store, since: Revision) -> Vec<Tick> {
         let ids = store.changed_since(since).expect("the log reaches back");
         ids.iter().map(|i| i.anchor).collect()
+    }
+
+    /// Until a reader asks how far its changes have gone, a store logs nothing: no reader can
+    /// ask about them.
+    #[test]
+    fn a_store_no_reader_has_asked_logs_nothing() {
+        let id = |anchor| Id::new(KindId(0), anchor);
+        let mut store = Store::default();
+        store
+            .apply_batch(&[open(id(1)), close(id(1), 2)], 8)
+            .unwrap();
+        store.retain(|_| false);
+        assert_eq!(store.log.ids.capacity(), 0, "no reader yet");
+        let r = store.revision();
+        store
+            .apply_batch(&[open(id(3)), close(id(3), 4)], 8)
+            .unwrap();
+        assert_eq!(changed(&store, r), [3]);
     }
 
     #[test]
