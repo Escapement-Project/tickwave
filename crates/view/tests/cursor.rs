@@ -473,6 +473,40 @@ fn a_channels_end_and_timeline_carry_its_offset() {
 }
 
 #[test]
+fn bounds_say_what_a_cursor_does_of_its_source_and_end_reading_no_block() {
+    let mut moved = channel(0, vec![2, 3], 8);
+    moved.shaping.offset = Some(escapement_tickwave_format::header::Offset {
+        ticks: 7,
+        kind: escapement_tickwave_format::header::Offset::DELAY.into(),
+    });
+    let offset = encoded(
+        vec![moved, named("Z", 0, vec![], 16, vec![])],
+        vec![source()],
+        16,
+    );
+    let mut checked = 0;
+    for file in [
+        common::fixture("identify-swd.tickwave"),
+        common::fixture("middle-gap.tickwave"),
+        common::fixture("leading-gap.tickwave"),
+        offset,
+    ] {
+        let r = view(&file);
+        let counted = Counted::new(&file);
+        let fresh = Recording::open(counted.clone(), Cache::new(1 << 20)).unwrap();
+        counted.take();
+        for c in (0..r.channels().len()).filter(|&c| digital(&r, c)) {
+            let cur = DigitalCursor::seek(&r, c, 0, &Budget::LARGE, &NEVER).unwrap();
+            let bounds = DigitalCursor::bounds(&fresh, c).unwrap();
+            assert_eq!(bounds, (cur.source(), cur.end()), "channel {c}");
+            checked += 1;
+        }
+        assert_eq!(counted.take(), [], "read from the header alone");
+    }
+    assert!(checked >= 6, "{checked}");
+}
+
+#[test]
 fn exact_times_order_sources_whose_denominators_pass_u64() {
     // Two sources: one on the axis's ticks, one stretched by (2^52 + 1) / 2^52, whose analog
     // samples sit 1/4099 of a tick past whole ticks: a denominator of 4099 × 2^52, past 2^64.

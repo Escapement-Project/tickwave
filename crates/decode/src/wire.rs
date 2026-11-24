@@ -66,19 +66,20 @@ impl WireSource {
         if channels.is_empty() {
             return Err(BindWire::NoChannel);
         }
-        let never = AtomicBool::new(false);
+        // From the header alone: a pass the decode record holds, or one that never runs, reads
+        // nothing of the channels.
         let mut end: Option<Tick> = None;
         let mut first: Option<(usize, u32)> = None;
         for &c in &channels {
-            let cur = DigitalCursor::seek(&recording, c, 0, &Budget::LARGE, &never)?;
+            let (source, ends) = DigitalCursor::bounds(&recording, c)?;
             match first {
-                Some((f, source)) if source != cur.source() => {
+                Some((f, s)) if s != source => {
                     return Err(BindWire::Sources(f, c));
                 }
-                None => first = Some((c, cur.source())),
+                None => first = Some((c, source)),
                 _ => {}
             }
-            if let Some(e) = cur.end() {
+            if let Some(e) = ends {
                 end = Some(end.map_or(e, |x| x.min(e)));
             }
         }
