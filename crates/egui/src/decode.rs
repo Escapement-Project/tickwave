@@ -996,6 +996,10 @@ impl Running {
             {
                 self.lanes[k].estimate = None;
             }
+            // A finished run tallies nothing more.
+            if self.host.finished(self.lanes[k].id).is_some() {
+                self.lanes[k].tally.shrink();
+            }
         }
         let mut swapped = false;
         for root in 0..self.chains.len() {

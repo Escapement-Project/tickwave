@@ -197,7 +197,8 @@ pub fn decoder_roles(schema: &Schema) -> Vec<Role> {
 }
 
 /// One level of a density ladder: counts of items starting in each bucket of `2^shift` axis
-/// ticks, from bucket `first`, and how many of them are conditions.
+/// ticks, from bucket `first`, and how many of them are conditions. `marked` is empty until a
+/// bucket marks one, as few do, and then as long as `counts`.
 #[derive(Clone, Debug)]
 struct Level {
     shift: u8,
@@ -212,14 +213,47 @@ impl Level {
         if lo < self.first {
             let n = (self.first - lo) as usize;
             self.counts.splice(0..0, std::iter::repeat_n(0, n));
-            self.marked.splice(0..0, std::iter::repeat_n(0, n));
+            if !self.marked.is_empty() {
+                self.marked.splice(0..0, std::iter::repeat_n(0, n));
+            }
             self.first = lo;
         }
         let len = (hi - self.first + 1) as usize;
         if len > self.counts.len() {
             self.counts.resize(len, 0);
-            self.marked.resize(len, 0);
+            if !self.marked.is_empty() {
+                self.marked.resize(len, 0);
+            }
         }
+    }
+
+    /// The conditions bucket `k` marks.
+    fn marked_at(&self, k: usize) -> u32 {
+        self.marked.get(k).copied().unwrap_or(0)
+    }
+
+    /// The conditions buckets `a..b` mark.
+    fn marked_in(&self, a: usize, b: usize) -> u64 {
+        (self.marked.get(a..b)).map_or(0, |m| m.iter().map(|&x| u64::from(x)).sum())
+    }
+
+    /// Sets bucket `k`'s marks to `n`, holding marks first where `n` is the first.
+    fn set_marked(&mut self, k: usize, n: u32) {
+        if self.marked.is_empty() {
+            if n == 0 || k >= self.counts.len() {
+                return;
+            }
+            self.marked = vec![0; self.counts.len()];
+        }
+        if let Some(m) = self.marked.get_mut(k) {
+            *m = n;
+        }
+    }
+
+    /// Adds `n` marks to bucket `k`.
+    fn add_marked(&mut self, k: usize, n: u32) {
+        let m = self.marked_at(k).saturating_add(n);
+        self.set_marked(k, m);
     }
 
     /// The level above it: each bucket the sum of two of its own.
@@ -230,14 +264,25 @@ impl Level {
             shift: self.shift + 1,
             first,
             counts: vec![0; len as usize],
-            marked: vec![0; len as usize],
+            marked: match self.marked.is_empty() {
+                true => vec![],
+                false => vec![0; len as usize],
+            },
         };
-        for (k, (&c, &m)) in self.counts.iter().zip(&self.marked).enumerate() {
+        for (k, &c) in self.counts.iter().enumerate() {
             let j = (((self.first + k as i64) >> 1) - first) as usize;
             next.counts[j] = next.counts[j].saturating_add(c);
+        }
+        for (k, &m) in self.marked.iter().enumerate() {
+            let j = (((self.first + k as i64) >> 1) - first) as usize;
             next.marked[j] = next.marked[j].saturating_add(m);
         }
         next
+    }
+
+    fn shrink(&mut self) {
+        self.counts.shrink_to_fit();
+        self.marked.shrink_to_fit();
     }
 }
 
@@ -443,13 +488,13 @@ impl Density {
             for &(j, n) in &c.buckets {
                 let k = ((at(j) >> l.shift) - l.first) as usize;
                 let n = u32::try_from(n).unwrap_or(u32::MAX);
-                let (Some(x), Some(m)) = (l.counts.get_mut(k), l.marked.get_mut(k)) else {
+                if k >= l.counts.len() {
                     continue;
-                };
+                }
                 match c.conditions {
-                    true => *m = m.saturating_add(n),
+                    true => l.add_marked(k, n),
                     false => {
-                        *x = x.saturating_add(n);
+                        l.counts[k] = l.counts[k].saturating_add(n);
                         d.items += u64::from(n);
                         d.top += u64::from(n);
                     }
@@ -655,9 +700,11 @@ impl Density {
         let l = &mut self.levels[0];
         let at = start >> l.shift;
         let k = (at - l.first) as usize;
-        if let (Some(c), Some(n)) = (l.counts.get_mut(k), l.marked.get_mut(k)) {
+        if let Some(c) = l.counts.get_mut(k) {
             *c = c.saturating_add(u32::from(top));
-            *n = n.saturating_add(u32::from(m));
+            if m {
+                l.add_marked(k, 1);
+            }
         }
         let held = Held {
             id,
@@ -747,7 +794,7 @@ impl Density {
                 shift: base,
                 first: lo >> base,
                 counts: vec![0],
-                marked: vec![0],
+                marked: vec![],
             });
         }
         while let Some(top) = self.levels.last().filter(|l| need(l) > 2) {
@@ -770,7 +817,7 @@ impl Density {
             let (from, to) = (&below[k - 1], &mut above[0]);
             let at = |j: i64| {
                 let i = usize::try_from(j - from.first).ok()?;
-                Some((*from.counts.get(i)?, *from.marked.get(i)?))
+                Some((*from.counts.get(i)?, from.marked_at(i)))
             };
             for j in a..=b {
                 let (c, m) = [at(2 * j), at(2 * j + 1)]
@@ -780,8 +827,9 @@ impl Density {
                         (c.saturating_add(x), m.saturating_add(y))
                     });
                 let i = (j - to.first) as usize;
-                if let (Some(x), Some(y)) = (to.counts.get_mut(i), to.marked.get_mut(i)) {
-                    (*x, *y) = (c, m);
+                if let Some(x) = to.counts.get_mut(i) {
+                    *x = c;
+                    to.set_marked(i, m);
                 }
             }
         }
@@ -791,10 +839,19 @@ impl Density {
     fn mark(&mut self, at: i64, marked: u32) {
         for l in &mut self.levels {
             let k = ((at >> l.shift) - l.first) as usize;
-            if let Some(m) = l.marked.get_mut(k) {
-                *m = m.saturating_add(marked);
-            }
+            l.add_marked(k, marked);
         }
+    }
+
+    /// Gives back what its vectors hold past their lengths: once it grows no more, as a forward
+    /// pass's tally once the pass has finished.
+    pub fn shrink(&mut self) {
+        for l in &mut self.levels {
+            l.shrink();
+        }
+        self.levels.shrink_to_fit();
+        self.held.shrink_to_fit();
+        self.driving.shrink_to_fit();
     }
 
     /// How many items it has counted, parts included where it counted items: an overview counts
@@ -962,21 +1019,18 @@ impl Density {
                     .iter()
                     .map(|&x| u64::from(x))
                     .sum::<u64>();
-                m += l.marked[i(a)..i(b)]
-                    .iter()
-                    .map(|&x| u64::from(x))
-                    .sum::<u64>();
+                m += l.marked_in(i(a), i(b));
                 break;
             }
             if a & 1 == 1 {
                 c += u64::from(l.counts[i(a)]);
-                m += u64::from(l.marked[i(a)]);
+                m += u64::from(l.marked_at(i(a)));
                 a += 1;
             }
             if b & 1 == 1 {
                 b -= 1;
                 c += u64::from(l.counts[i(b)]);
-                m += u64::from(l.marked[i(b)]);
+                m += u64::from(l.marked_at(i(b)));
             }
             (a, b) = (a >> 1, b >> 1);
         }
@@ -1794,7 +1848,7 @@ mod tests {
             return (0, 0);
         }
         let c = l.counts[a..b].iter().map(|&x| u64::from(x)).sum();
-        let m = l.marked[a..b].iter().map(|&x| u64::from(x)).sum();
+        let m = l.marked_in(a, b);
         (c, m)
     }
 
