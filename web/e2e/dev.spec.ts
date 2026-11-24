@@ -150,8 +150,11 @@ async function served(tag: string): Promise<{ port: number; url: string; range: 
   return log.filter((e) => new URL(e.url, "http://x").pathname.endsWith(".tickwave"));
 }
 
-// Repeats of a test run side by side: each needs a tag of its own, or they share the server's read count.
-const tagged = (info: { project: { name: string }; repeatEachIndex: number }, what: string) => `${what}-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
+// Tests and their repeats run side by side: each needs a tag of its own, or they share the server's
+// read count. Two that start in one millisecond on two workers differ by the worker's process.
+let tags = 0;
+const tagged = (info: { project: { name: string }; repeatEachIndex: number }, what: string) =>
+  `${what}-${info.project.name}-${info.repeatEachIndex}-${process.pid}-${tags++}-${Date.now()}`;
 
 /** Each read the server logged as [from, to): `bytes=a-b` is [a, b + 1). */
 function ranges(log: { range: string | null }[]): [number, number][] {
