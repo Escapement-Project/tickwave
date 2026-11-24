@@ -22,6 +22,8 @@ export interface Colours {
   /** A line pattern's dash array; empty for solid. */
   dash(pattern: Pattern | "misread"): string;
   readonly fault: Paint;
+  /** A point's own ring. */
+  readonly ink: Paint;
   readonly captureWidth: number;
   readonly captureOpacity: number;
   readonly fontText: string;
@@ -86,6 +88,18 @@ export function render(l: Layout, state: State, c: Colours): string {
     out.push(`<g${dim}><path d="M${f1(f.x - 4)} ${f1(f.y - 4)}l8 8m0 -8l-8 8" ${paint("stroke", c.fault)} stroke-width="2" fill="none"/>`);
     out.push(`<text x="${f1(f.x - 9)}" y="${f1(f.y + 4)}" text-anchor="end" ${paint("fill", c.fault)} font-weight="600">${esc(f.text)}</text></g>`);
   }
+
+  // A point's own ring says how it was measured, so it stays whatever is picked, and fades with its
+  // series. Its own group, apart from the picked and cited rings below.
+  const marked: string[] = [];
+  for (const s of l.series) {
+    const dim = state.series !== null && state.series !== s.series.id ? ' opacity=".2"' : "";
+    for (const p of s.placed) {
+      if (!p.point.ring || (state.sweep !== null && state.sweep < p.x)) continue;
+      marked.push(`<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="8" fill="none" ${paint("stroke", c.ink)} stroke-width="1"${dim}/>`);
+    }
+  }
+  if (marked.length) out.push(`<g class="tw-marked">${marked.join("")}</g>`);
 
   for (const [id, i] of state.rings) {
     const p = l.series.find((s) => s.series.id === id)?.placed.find((q) => q.index === i);

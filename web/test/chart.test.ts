@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseChart, type ChartData } from "../src/chart/data.ts";
 import { grouped } from "../src/chart/decimal.ts";
-import { layout } from "../src/chart/layout.ts";
+import { f1, layout } from "../src/chart/layout.ts";
 import { figure } from "../src/chart/readout.ts";
 import { render, type Colours, type State } from "../src/chart/render.ts";
 
@@ -22,6 +22,7 @@ const COLOURS: Colours = {
   series: (name) => ({ value: ({ verge: "#0f8a6c", nxp: "#2a78d6" })[name] ?? "#000000", css: `var(--series-${name})` }),
   dash: (p) => ({ solid: "", "second-build": "6 3", reference: "8 3 2 3", "capture-second": "12 4", misread: "2 4" })[p],
   fault: { value: "#b81c20", css: "var(--fault-ink)" },
+  ink: { value: "#1d1d1d", css: "var(--ink)" },
   captureWidth: 1.5,
   captureOpacity: 0.6,
   fontText: "sans-serif",
@@ -242,6 +243,22 @@ test("the sweep cuts the lines where it is, and shows whole markers only", () =>
   const labels = render(l, { ...AT_REST, labels: 0.5 }, COLOURS);
   assert.ok(labels.includes(">Ver</text>"), "half of Verge's five characters, rounded up");
   assert.ok(render(l, AT_REST, COLOURS).includes(">Verge</text>"));
+});
+
+test("a point's own ring: a thin circle in ink around it alone, apart from a highlight's, faded with its series", () => {
+  // Nothing in Figure 1 is ringed.
+  assert.ok(!render(layout(FIG1, SHOWN, 620, 330, 40), AT_REST, COLOURS).includes("tw-marked"));
+  const l = layout(withPoint("clang", 5, { ring: true }), SHOWN, 620, 330, 40);
+  const at = l.series.find((s) => s.series.id === "clang")!.placed.find((p) => p.index === 5)!;
+  const ring = `<circle cx="${f1(at.x)}" cy="${f1(at.y)}" r="8" fill="none" stroke="#1d1d1d" style="stroke:var(--ink)" stroke-width="1"/>`;
+  assert.ok(render(l, AT_REST, COLOURS).includes(`<g class="tw-marked">${ring}</g>`));
+  // A highlight on the same point draws its own ring, wider and heavier, besides.
+  const both = render(l, { ...AT_REST, rings: [["clang", 5]] }, COLOURS);
+  assert.ok(both.includes(`<g class="tw-marked">${ring}</g>`));
+  assert.ok(both.includes(`<circle cx="${f1(at.x)}" cy="${f1(at.y)}" r="9" fill="none" stroke="currentColor" stroke-width="2"/>`));
+  assert.ok(render(l, { ...AT_REST, series: "stock" }, COLOURS).includes(`<g class="tw-marked">${ring.replace("/>", ' opacity=".2"/>')}</g>`));
+  // Not before the sweep reaches its point.
+  assert.ok(!render(l, { ...AT_REST, sweep: at.x - 1, labels: 0 }, COLOURS).includes("tw-marked"));
 });
 
 test("a readout figure keeps its digits and says what is known", () => {

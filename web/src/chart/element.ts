@@ -595,6 +595,7 @@ export class TickwaveChart extends HTMLElement {
       },
       dash: (p) => dashes[p],
       fault: paints("var(--fault-ink, var(--attention-ink, CanvasText))"),
+      ink: paints("var(--ink, CanvasText)"),
       captureWidth: parseFloat(token("--capture-width", "1.5")) || 1.5,
       captureOpacity: opacity(token("--capture-opacity", "60%")),
       fontText: token("--font-text", "system-ui, sans-serif"),

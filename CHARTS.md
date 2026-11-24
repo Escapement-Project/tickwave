@@ -141,7 +141,7 @@ would read as a figure there, whether the run failed, partly failed or never hap
 | `failed` | the run failed here: the line breaks, the readout says "failed", and a fail mark shows if the series marks its failures |
 | `partial` | `{ "failed": 1, "of": 2, "value": "1180.5" }`: some runs failed, and the others gave this figure. The point has no `value`. The line breaks, a fail mark shows if the series marks its failures, and the readout gives this figure |
 | `range` | `["1230.1", "1247.0"]`: the spread across runs, in the readout |
-| `ring` | a ring around the point |
+| `ring` | a ring around the point, such as for a figure measured another way: a circle 8 px out from the point's middle, unfilled, a pixel wide in `--ink`. It stays whatever the reader picks, and fades with its series. A highlight's ring, which marks what the text points at, is larger and 2 px wide, so the two read apart |
 | `note` | a few words the readout adds after the figure: "18.4 MHz, the read failed partway" |
 | `evidence` | `{ "recording": "...", "annotations": "...", "annotation": "..." }`: the recording, its sidecar, and the annotation that shows this point. URLs are relative to the chart's file, or to the page for data set through `data`. A failed or partial point's recording opens from its fail mark, so only in a series that marks its failures |
 
