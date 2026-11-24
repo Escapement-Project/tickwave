@@ -1,0 +1,238 @@
+// A decode's tracks in <tickwave-view>, on e2e/pages/view.html: the SWD capture with its sidecar's
+// `[[decode]]` table bundled, with a decode record (decoding.record.tickwave, which
+// scripts/generate.ts writes with the CLI) and without (decoding.bundle.tickwave). Their rows from
+// the first frame, density zoomed out, boxes zoomed in, the pointer's wash and hover text, and a
+// selection; SWDIO painted by who drives it, on swd-long, whose sidecar paints nothing itself;
+// and a view without tables, which loads nothing of decoding.
+
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+
+const VIEW = "/e2e/pages/view.html";
+const RECORD = "fixtures/decoding.record.tickwave";
+const BUNDLE = "fixtures/decoding.bundle.tickwave";
+const PLAIN = "fixtures/identify-swd.bundle.tickwave";
+const LONG = "fixtures/swd-long.record.tickwave";
+const LONG_PLAIN = "fixtures/swd-long.tickwave";
+const CLI = "../target/release/tickwave";
+
+test.skip(![RECORD, BUNDLE, PLAIN, LONG, LONG_PLAIN, CLI].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
+
+/** SWD's track: its four rows and its parts row, 24 px each, under the rows with a 4 px gap. */
+const TRACK = 4 + 5 * 24;
+/** The axis under the tracks, and the 2 px above it. */
+const AXIS = 24 + 2;
+/** The capture's first read, the transfer that reads DPIDR. */
+const READ = { start: 377_000_000, end: 377_150_000 };
+const READ_LABEL = "Read DP 0x00: OK, 0x6BA02477";
+
+/** Opens `src` in the view and records the canvas's height at every frame from the first drawn. */
+async function open(page: Page, query: string): Promise<Locator> {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { heights: string[] }).heights = seen;
+    const watch = () => {
+      const h = document.querySelector("#v")?.shadowRoot?.querySelector("canvas")?.style.height ?? "";
+      if (h !== "" && seen[seen.length - 1] !== h) seen.push(h);
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  });
+  await page.goto(`${VIEW}?open&${query}`);
+  const view = page.locator("#v");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await settled(view);
+  return view;
+}
+
+const settled = (view: Locator) => view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+const heights = (page: Page) => page.evaluate(() => (window as unknown as { heights: string[] }).heights);
+
+/** Where the canvas is on the page, and its height. */
+async function canvasBox(view: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  return view.evaluate((v) => {
+    const r = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  });
+}
+
+/** The canvas x of tick `t`, from the view's own mapping (`tickAt`). */
+async function xOf(view: Locator, t: number): Promise<number> {
+  const box = await canvasBox(view);
+  return view.evaluate(
+    (v, [t, box]) => {
+      const at = (x: number) => (v as unknown as { tickAt(x: number): number | null }).tickAt(box.x + x)!;
+      const [a, b] = [box.width * 0.4, box.width * 0.6];
+      const [ta, tb] = [at(a), at(b)];
+      return a + ((t - ta) / (tb - ta)) * (b - a);
+    },
+    [t, box] as const,
+  );
+}
+
+/** Lane `lane`'s top in the canvas: the track sits last before the axis. */
+async function laneTop(view: Locator, lane: number): Promise<number> {
+  const { height } = await canvasBox(view);
+  return height - AXIS - TRACK + 4 + lane * 24;
+}
+
+/** The canvas's pixels in CSS-pixel rect (x, y, w, h), as [r, g, b, a] each. */
+function pixels(view: Locator, x: number, y: number, w: number, h: number): Promise<number[][]> {
+  return view.evaluate(
+    (v, [x, y, w, h]) => {
+      const c = v.shadowRoot!.querySelector("canvas")!;
+      const s = c.width / c.getBoundingClientRect().width;
+      const d = c.getContext("2d")!.getImageData(Math.round(x * s), Math.round(y * s), Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))).data;
+      const out: number[][] = [];
+      for (let i = 0; i < d.length; i += 4) out.push([d[i], d[i + 1], d[i + 2], d[i + 3]]);
+      return out;
+    },
+    [x, y, w, h] as const,
+  );
+}
+
+const inked = (px: number[][]) => px.filter((p) => p[3] > 40).length;
+
+test("a decoded view lays its tracks out from its first frame, and its height holds to settled", async ({ page }) => {
+  for (const query of [`src=${RECORD}`, `src=${BUNDLE}`, `src=${RECORD}&window=${READ.start}%20${READ.end}`]) {
+    await page.goto("about:blank");
+    await open(page, query);
+    const seen = await heights(page);
+    expect(seen, query).toHaveLength(1);
+  }
+  // The same capture and sidecar lane without tables: the track's rows are what the decode adds.
+  await page.goto("about:blank");
+  await open(page, `src=${PLAIN}`);
+  const plain = parseFloat((await heights(page))[0]);
+  await page.goto("about:blank");
+  await open(page, `src=${RECORD}`);
+  expect(parseFloat((await heights(page))[0])).toBe(plain + TRACK);
+});
+
+test("zoomed out, a track draws how many items start where; zoomed in, each item's box", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}`);
+  const top = await laneTop(view, 0);
+  // The capture's SWD traffic is all between 376 and 390 ms.
+  const [x376, x390, x100, x500] = await Promise.all([376_000_000, 390_000_000, 100_000_000, 500_000_000].map((t) => xOf(view, t)));
+  expect(inked(await pixels(view, x376, top, x390 - x376, 24))).toBeGreaterThan(20);
+  expect(inked(await pixels(view, x100 - 20, top, 40, 24))).toBe(0);
+  expect(inked(await pixels(view, x500 - 20, top, 40, 24))).toBe(0);
+
+  await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), READ);
+  await settled(view);
+  // The pointer on the read's box: its label and time.
+  const box = await canvasBox(view);
+  const x = await xOf(view, 377_120_000);
+  const y = (await laneTop(view, 0)) + 12;
+  await page.mouse.move(box.x + x, box.y + y);
+  const reading = view.locator(".reading");
+  await expect(reading).toBeVisible();
+  const lines = await reading.locator("div").allTextContents();
+  expect(lines[0]).toBe(READ_LABEL);
+  expect(lines[1]).toMatch(/^377\.09/);
+});
+
+/** Channel row `row`'s pixels, the 28 CSS pixels above its handle, across the canvas. */
+function rowPixels(view: Locator, row: number): Promise<number[][]> {
+  return view.evaluate((v, row) => {
+    const root = v.shadowRoot!;
+    const c = root.querySelector("canvas")!;
+    const s = c.width / c.getBoundingClientRect().width;
+    const handle = root.querySelectorAll<HTMLElement>('[part="row-handle"]')[row];
+    const top = Math.round((handle.offsetTop - 28) * s);
+    const d = c.getContext("2d")!.getImageData(0, top, c.width, Math.round(28 * s)).data;
+    const out: number[][] = [];
+    for (let i = 0; i < d.length; i += 4) out.push([d[i], d[i + 1], d[i + 2], d[i + 3]]);
+    return out;
+  }, row);
+}
+
+test("the decode paints SWDIO in the look of who drives each part of its transfers, and SWCLK in none", async ({ page }) => {
+  // The writes' requests and data, then a read's request, are the probe's; their acks and the
+  // read's data the target's. Nothing in either sidecar paints. The bundled one decodes SWD alone;
+  // the other a clock on SWCLK first, which paints nothing, so SWD's paint is the second
+  // analysis's.
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", LONG_PLAIN], { encoding: "utf8" }))![0];
+  const sidecar = [
+    'format = "tickwave-annotations/1.1"',
+    `recording_id = "${id}"`,
+    "",
+    "[[decode]]",
+    'id = "clock"',
+    'decoder = "clock"',
+    "version = 1",
+    'inputs = { clock = "SWCLK" }',
+    "",
+    "[[decode]]",
+    'id = "wire"',
+    'decoder = "swd"',
+    "version = 1",
+    'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }',
+  ].join("\n");
+  await page.route("**/fixtures/clock-first.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  const style = encodeURIComponent("--tickwave-role-probe: rgb(0, 0, 230); --tickwave-role-target: rgb(230, 0, 0)");
+  const count = (px: number[][], [r, g, b]: number[]) => px.filter((p) => p[3] > 200 && Math.abs(p[0] - r) < 30 && Math.abs(p[1] - g) < 30 && Math.abs(p[2] - b) < 30).length;
+  for (const query of [`src=${LONG}`, `src=${LONG_PLAIN}&annotations=fixtures/clock-first.annotations.toml`]) {
+    await page.goto("about:blank");
+    const view = await open(page, `${query}&window=0%2060000&style=${style}`);
+    expect(await view.evaluate((v) => v.shadowRoot!.querySelectorAll('[part="row-handle"]').length), query).toBe(2);
+    const [swclk, swdio] = [await rowPixels(view, 0), await rowPixels(view, 1)];
+    expect([count(swdio, [0, 0, 230]) > 50, count(swdio, [230, 0, 0]) > 50], query).toEqual([true, true]);
+    expect([count(swclk, [0, 0, 230]), count(swclk, [230, 0, 0])], query).toEqual([0, 0]);
+  }
+});
+
+test("the pointer washes the box it is on, and a click selects the item, outlined in ink, with tickwave-item", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const box = await canvasBox(view);
+  const x = await xOf(view, 377_120_000);
+  const top = await laneTop(view, 0);
+  // A patch inside the box, under no text: its right part, near its bottom.
+  const xEnd = await xOf(view, 377_138_000);
+  const inside = () => pixels(view, xEnd - 6, top + 17, 3, 2);
+  const before = await inside();
+  await page.mouse.move(box.x + x, box.y + top + 12);
+  await expect.poll(async () => JSON.stringify(await inside())).not.toBe(JSON.stringify(before));
+  const edge = () => pixels(view, x, top + 4, 1, 1);
+  const unselected = (await edge())[0];
+  await view.evaluate((v) => {
+    const items: unknown[] = [];
+    (window as unknown as { items: unknown[] }).items = items;
+    v.addEventListener("tickwave-item", (e) => items.push((e as CustomEvent).detail));
+  });
+  await page.mouse.click(box.x + x, box.y + top + 12);
+  const items = () => page.evaluate(() => (window as unknown as { items: unknown[] }).items);
+  await expect.poll(async () => (await items()).length).toBe(1);
+  const detail = (await items())[0] as { citation: string; analysis: string; kind: string; start: number; end: number; label: string };
+  expect(detail).toMatchObject({ analysis: "wire", kind: "transfer", label: READ_LABEL });
+  expect(detail.citation).toMatch(/^wire\/transfer\/377\d{6}$/);
+  expect(detail.start).toBeLessThan(detail.end);
+  expect(await view.evaluate((v) => (v as unknown as { selectedItem: unknown }).selectedItem)).toEqual(detail);
+  // The outline, two pixels of ink, darker than the box's own.
+  await expect.poll(async () => (await edge())[0][3]).toBeGreaterThan(unselected[3]);
+});
+
+test("a view without [[decode]] tables loads neither the decode worker nor its module", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(r.url()));
+  await open(page, `src=${PLAIN}`);
+  expect(asked.filter((u) => u.includes("tickwave-decode"))).toEqual([]);
+  // The same page with a decoded view loads both, so the check sees a worker's requests.
+  await page.goto("about:blank");
+  await open(page, `src=${RECORD}`);
+  expect(asked.filter((u) => /tickwave-decode(-worker\.js|\.wasm)$/.test(u)).length).toBe(2);
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("a tap on a box selects its item", async ({ page }) => {
+    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+    const box = await canvasBox(view);
+    const x = await xOf(view, 377_120_000);
+    const top = await laneTop(view, 0);
+    await page.touchscreen.tap(box.x + x, box.y + top + 12);
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { label: string } | null }).selectedItem?.label ?? null)).toBe(READ_LABEL);
+  });
+});

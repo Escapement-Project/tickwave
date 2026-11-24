@@ -1,11 +1,11 @@
-// The canvas renderer: an annotation lane, one row a channel, and a time axis, drawn at the device
-// pixel ratio. It draws whatever data has arrived and asks for more; a fetch that completes
-// schedules another frame.
+// The canvas renderer: an annotation lane, one row a channel, a decode's tracks under them, and a
+// time axis, drawn at the device pixel ratio. It draws whatever data has arrived and asks for more;
+// a fetch that completes schedules another frame.
 
 import { covers, laneAnnotations, type Annotation, type Resolved } from "../annotations.ts";
 import { rgba, type Palette } from "../palette.ts";
 import { formatMarks, niceStep } from "../readouts.ts";
-import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan } from "../roles.ts";
+import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
 import { rangeMarks, type ValueRange } from "./scale.ts";
 import {
   axisPeriod,
@@ -34,6 +34,8 @@ import {
   type DigitalColumns,
   type Grid,
 } from "./columns.ts";
+import { boxAt, drawTracks, trackGutter, trackHeight, type Box, type DecodedPaint, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
+import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
 import { looks } from "./shade.ts";
 import { digitalTrace, type Fills, type Pen } from "./trace.ts";
@@ -194,6 +196,8 @@ export interface Layout {
   readonly laneHeight: number;
   readonly rows: readonly Row[];
   readonly heads: readonly Head[];
+  /** A decode's tracks, one an analysis, under the rows. */
+  readonly decoded: readonly TrackRow[];
   readonly axisTop: number;
 }
 
@@ -205,6 +209,8 @@ const HEAD_PX = 22;
 /** The selection's bar along the top of the axis band, clear of the labels below it. */
 const SELECTION_BAR = 4;
 const RIGHT_PAD = 10;
+/** Between the last channel row and a decode's first track. */
+const TRACKS_GAP = 4;
 /** The opacity of an analog band a coarse layer cannot place: the trace's colour, faded. */
 const UNRESOLVED_ALPHA = 0.35;
 /** The segments in each path of a line through samples: Firefox strokes a long path of steep
@@ -281,6 +287,7 @@ const FIGURES_ROOM = 30;
 export type Hit =
   | { readonly area: "lane"; readonly note: NoteOut | null }
   | { readonly area: "row"; readonly row: number }
+  | { readonly area: "track"; readonly analysis: number; readonly box: Box | null }
   | { readonly area: "axis" }
   | { readonly area: "none" };
 
@@ -321,6 +328,28 @@ export class Plot {
   hoverRow: number | null = null;
   hoverNote: string | null = null;
   pulseMark: PulseMark | null = null;
+  /** A decode's tracks, one an analysis, as it bound them: their rows are laid out under the
+   * channel rows. */
+  tracksShown: readonly TrackSpec[] = [];
+  /** What each track draws, as the decode last answered for it. */
+  trackAnswers: readonly (TrackAnswer | null)[] = [];
+  /** A decode is binding: the layout holds, as for an analog row's base, so the first frame has
+   * every track's rows. */
+  decodeHeld = false;
+  /** The item under the pointer, washed, and the item selected, outlined. */
+  hoverItem: Picked | null = null;
+  selectedItem: Picked | null = null;
+  /** The roles a decode's parts are painted by, beside the sidecar's: each analysis's, by name. */
+  decodedRoles: readonly string[] = [];
+  /** The channels a decode paints by who drives them, each with its paint. */
+  decodedPaint: ReadonlyMap<string, DecodedPaint> = new Map();
+  /** Called as the view is going to `window`, `width` CSS pixels of plot counted in `columns`: the
+   * tracks' answer for it is asked for. */
+  onTracksNeed: ((window: { start: number; end: number }, width: number, columns: Columns) => void) | null = null;
+  /** Whether the tracks have their answer for where the view is: `settled` waits for it. */
+  tracksSettled: () => boolean = () => true;
+  /** The boxes the tracks drew last. */
+  #boxes: Box[] = [];
   /** Row heights the reader set, by channel index; the others take the config's. */
   heights = new Map<number, number>();
   /** Value ranges the reader set for analog rows, by channel index; the others show the whole. */
@@ -402,6 +431,11 @@ export class Plot {
   /** Whether every analog row's base is in: landed, null or failed. */
   #based(): boolean {
     return this.tracks.every((t) => t.channel.kind !== "analog" || t.baseSettled);
+  }
+
+  /** Whether the layout can be drawn: every analog row's base is in, and no decode is binding. */
+  #ready(): boolean {
+    return this.#based() && !this.decodeHeld;
   }
 
   /** Once no track's last read failed, the failures reported are over. */
@@ -530,8 +564,14 @@ export class Plot {
     const top = 2 + laneHeight + (laneHeight > 0 ? 2 : 4);
     const natural = this.tracks.map((t) => this.heights.get(t.index) ?? this.defaultHeight(t));
     const gaps = this.tracks.reduce((sum, _, i) => sum + this.#above(i), 0);
-    const fixed = top + gaps + natural.reduce((a, b) => a + b, 0) + (this.config.axis ? AXIS_HEIGHT + 2 : 4);
+    const fixed = top + gaps + natural.reduce((a, b) => a + b, 0) + this.#tracksHeight() + (this.config.axis ? AXIS_HEIGHT + 2 : 4);
     return { laneHeight, top, natural, fixed };
+  }
+
+  /** The height a decode's tracks take under the rows, with the gap above them. */
+  #tracksHeight(): number {
+    if (this.tracksShown.length === 0) return 0;
+    return TRACKS_GAP + this.tracksShown.reduce((sum, t) => sum + trackHeight(t), 0);
   }
 
   /** Lays the plot out at `width` CSS pixels; `height` above the natural one goes to the rows. */
@@ -549,6 +589,7 @@ export class Plot {
         gutter = Math.max(gutter, this.measure(top, axisFont), this.measure(bottom, axisFont));
       }
     });
+    for (const t of this.tracksShown) gutter = Math.max(gutter, trackGutter(t, (text) => this.measure(text, font)));
     const plotLeft = Math.ceil(Math.min(Math.max(gutter + 14, 40), Math.max(40, width * 0.3))) + this.grip;
     const laneTop = 2;
     const { laneHeight, top: rowsTop, natural, fixed } = this.#stack();
@@ -573,7 +614,13 @@ export class Plot {
     this.#rangeless = rows.some((r) => r.track.channel.kind === "analog" && !r.range);
     // A layout made outside a frame, as an annotation file landing makes, holds on: the frame
     // sizes the canvas and draws it, once, rather than a task before it.
-    this.#held = !this.#based() || (this.#held && !this.#inFrame);
+    this.#held = !this.#ready() || (this.#held && !this.#inFrame);
+    if (this.tracksShown.length > 0) top += TRACKS_GAP;
+    const decoded = this.tracksShown.map((spec) => {
+      const row: TrackRow = { spec, top, height: trackHeight(spec) };
+      top += row.height;
+      return row;
+    });
     const axisTop = top + 2;
     this.layout = {
       width,
@@ -584,6 +631,7 @@ export class Plot {
       laneHeight,
       rows,
       heads,
+      decoded,
       axisTop,
     };
     this.#dpr = Math.max(1, globalThis.devicePixelRatio || 1);
@@ -641,6 +689,8 @@ export class Plot {
     }
     const row = l.rows.findIndex((r) => y >= r.top && y < r.top + r.height);
     if (row >= 0) return { area: "row", row };
+    const track = l.decoded.findIndex((r) => y >= r.top && y < r.top + r.height);
+    if (track >= 0) return { area: "track", analysis: track, box: x >= l.plotLeft && x <= l.plotRight ? boxAt(this.#boxes, x, y) : null };
     if (this.config.axis && y >= l.axisTop - 2) return { area: "axis" };
     return { area: "none" };
   }
@@ -703,7 +753,7 @@ export class Plot {
     this.#need();
     this.#frame = requestAnimationFrame(() => {
       // Before `#frame` clears, so the layout's own `invalidate` asks for no second frame.
-      if (this.#held ? this.#based() : this.#rangeless && this.layout?.rows.some((r) => r.track.channel.kind === "analog" && !r.range && this.wholeRange(r.track))) {
+      if (this.#held ? this.#ready() : this.#rangeless && this.layout?.rows.some((r) => r.track.channel.kind === "analog" && !r.range && this.wholeRange(r.track))) {
         this.#inFrame = true;
         try {
           this.onRange?.();
@@ -724,13 +774,20 @@ export class Plot {
     const ncols = Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
     const to = this.target;
     for (const t of this.tracks) t.need(to.start, to.end, (to.end - to.start) / ncols);
+    if (this.onTracksNeed && this.tracksShown.length > 0) {
+      // A track counts in CSS-pixel columns on a grid of their width, so a pan keeps its bins.
+      const width = l.plotRight - l.plotLeft;
+      const per = (to.end - to.start) / Math.max(1, width);
+      const x0 = Math.floor(to.start / per) * per;
+      this.onTracksNeed(to, width, { x0, per, count: Math.ceil((to.end - x0) / per) });
+    }
   }
 
   /** Whether the view is where it is going, and every row has the data it wants there. */
   get settled(): boolean {
     if (this.#ease) return false;
     const per = this.#perColumn();
-    return this.tracks.every((t) => t.settled(this.view.start, this.view.end, per));
+    return this.tracks.every((t) => t.settled(this.view.start, this.view.end, per)) && this.tracksSettled();
   }
 
   /** Resolves after the first frame drawn with every row's data. */
@@ -799,6 +856,25 @@ export class Plot {
     // Rows, each group's under its head.
     this.#drawHeads();
     for (const r of l.rows) this.#drawRow(r, grid, revealX);
+    this.#boxes =
+      l.decoded.length > 0
+        ? drawTracks({
+            ctx,
+            palette: p,
+            rows: l.decoded,
+            answers: this.trackAnswers,
+            plotLeft: l.plotLeft,
+            plotRight: l.plotRight,
+            view: this.view,
+            xAt: (t) => this.xAt(t),
+            measure: (text, font) => this.measure(text, font),
+            font: (px, weight, family) => this.#font(px, weight, family),
+            labelPx: this.config.labelPx,
+            roleColour: (name) => this.#decodedLook(name)?.colour ?? null,
+            hover: this.hoverItem,
+            selected: this.selectedItem,
+          })
+        : [];
 
     this.#drawPulseMark();
     this.#drawLane(revealX);
@@ -957,33 +1033,53 @@ export class Plot {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.lineJoin = "miter";
-    // Every pixel is painted once, so a faded fill never lands on another colour's.
+    // Every pixel is painted once, so a faded fill never lands on another colour's. On a wire a
+    // decode paints, the solid stretches of one look draw together, clipped to all of them at once:
+    // it paints in hundreds of stretches, a role a part, and the row's paths are drawn once a look.
+    // Anywhere else, and a dashed one anywhere, a stretch draws alone, clipped to its own rect, its
+    // dash's phase from its own start.
+    const decodedRow = this.decodedPaint.has(c.name);
+    const groups = new Map<string, Stretch[]>();
     for (const s of stretches) {
-      const lw = width(s.weight);
+      const key = s.dash || !decodedRow ? `${groups.size}` : `${s.colour}\n${s.weight}`;
+      const g = groups.get(key);
+      if (g) g.push(s);
+      else groups.set(key, [s]);
+    }
+    for (const group of groups.values()) {
+      const { colour, weight, dash } = group[0];
+      const lw = width(weight);
       ctx.lineWidth = lw;
       // A dash is in line widths, the role's weight included.
-      ctx.setLineDash(s.dash ? s.dash.map((d) => d * lw) : []);
+      ctx.setLineDash(dash ? dash.map((d) => d * lw) : []);
       for (const { px0, px1, shapes, coarse } of piecesAt(lw)) {
-        const a = Math.max(px0, s.px0);
-        const b = Math.min(px1, s.px1);
-        if (b <= a) continue;
+        const spans: [number, number][] = [];
+        for (const s of group) {
+          const a = Math.max(px0, s.px0);
+          const b = Math.min(px1, s.px1);
+          if (b > a) spans.push([a, b]);
+        }
+        if (spans.length === 0) continue;
         ctx.save();
         ctx.beginPath();
-        ctx.rect(a, r.top * dpr, b - a, r.height * dpr);
+        for (const [a, b] of spans) ctx.rect(a, r.top * dpr, b - a, r.height * dpr);
         ctx.clip();
-        ctx.strokeStyle = s.colour;
-        if (s.dash) {
+        ctx.strokeStyle = colour;
+        if (dash) {
           // One phase along the stretch, from its start or the data's after a gap, in whatever
           // paths its line is in.
+          const [a, b] = spans[0];
           const origin = lengthAt(shapes.lines, a);
           for (const line of shapes.lines) {
             if (line.x1 <= a || line.x0 >= b) continue;
             ctx.lineDashOffset = line.at! - origin;
             ctx.stroke(line.path);
           }
-        } else for (const line of shapes.lines) if (line.x1 > a && line.x0 < b) ctx.stroke(line.path);
-        ctx.fillStyle = s.colour;
-        if (shapes.fills) this.#drawFills(shapes.fills, s.colour);
+        } else {
+          for (const line of shapes.lines) if (spans.some(([a, b]) => line.x1 > a && line.x0 < b)) ctx.stroke(line.path);
+        }
+        ctx.fillStyle = colour;
+        if (shapes.fills) this.#drawFills(shapes.fills, colour);
         ctx.globalAlpha = coarse ? UNRESOLVED_ALPHA : 1;
         ctx.fill(shapes.fill);
         ctx.restore();
@@ -1035,15 +1131,24 @@ export class Plot {
    */
   #stretches(channel: string, px0: number, px1: number): Stretch[] {
     const p = this.palette!;
-    const roles = this.annotations?.declared.roles ?? [];
     const dpr = this.#dpr;
     const spans: PaintSpan[] = [];
-    if (roles.length > 0) {
+    // A decode's paint first, so a sidecar's annotation painting the same stretch wins.
+    const decoded = this.decodedPaint.get(channel);
+    if (decoded) {
+      for (const [role, start, end] of decoded.spans) {
+        const name = decoded.roles[role];
+        if (name !== undefined) spans.push({ from: Math.round(this.xAt(start) * dpr), to: Math.round(this.xAt(end) * dpr), role: name });
+      }
+    }
+    const declared = this.annotations?.declared.roles ?? [];
+    if (declared.length > 0) {
       for (const a of this.annotations?.list ?? []) {
         if (a.paint === null || a.end === null || !covers(a, channel)) continue;
         spans.push({ from: Math.round(this.xAt(a.start) * dpr), to: Math.round(this.xAt(a.end) * dpr), role: a.paint });
       }
     }
+    const roles = this.#rolesWithDecoded();
     const lookOf = new Map<string, Look>();
     return paintStretches(spans, roles, px0, px1).map(({ px0, px1, role }) => {
       if (role === null) return { px0, px1, colour: p.trace, weight: p.lineWeight, dash: null };
@@ -1051,6 +1156,27 @@ export class Plot {
       if (!look) lookOf.set(role, (look = roleLook(p, roles, role)!));
       return { px0, px1, colour: look.colour, weight: p.lineWeight + look.weight, dash: look.dash };
     });
+  }
+
+  /** The sidecar's roles, then each a decode's analyses declare that the sidecar doesn't, with no
+   * look of its own: a page's tokens or its place give it one. */
+  #rolesWithDecoded(): readonly Role[] {
+    const declared = this.annotations?.declared.roles ?? [];
+    if (this.decodedRoles.length === 0) return declared;
+    const key = `${declared.map((r) => r.name).join("\n")}\n\n${this.decodedRoles.join("\n")}`;
+    if (this.#roles?.key === key && this.#roles.declared === declared) return this.#roles.roles;
+    const named = new Set(declared.map((r) => r.name));
+    const extra = this.decodedRoles.filter((n, i, all) => !named.has(n) && all.indexOf(n) === i);
+    const roles = [...declared, ...extra.map((name) => ({ name, label: name, colour: null, weight: 0, dash: null }))];
+    this.#roles = { key, declared, roles };
+    return roles;
+  }
+
+  #roles: { key: string; declared: readonly Role[]; roles: readonly Role[] } | null = null;
+
+  /** A decoded role's look, by its name. */
+  #decodedLook(name: string): Look | null {
+    return roleLook(this.palette!, this.#rolesWithDecoded(), name);
   }
 
   #digitalShapes(r: Row, grid: Grid, tile: Tile, from: number, to: number, lw: number, columns: number, dashed: boolean): Shapes {

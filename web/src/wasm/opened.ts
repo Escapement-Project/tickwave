@@ -629,6 +629,7 @@ export class Opened {
       sources: h.sources,
       ...(h.meta && { meta: h.meta }),
       ...(rec.bundleRange().length > 0 && { bundled: true }),
+      ...(rec.decodeRecorded() && { decodeRecorded: true }),
     };
   }
 

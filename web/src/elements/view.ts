@@ -1,5 +1,6 @@
 // <tickwave-view>: the full capture. Collapsed to its title and facts until `open`; open, a time axis, one row
-// a channel and an annotation lane, with zoom, pan, cursors, a selection and its readouts.
+// a channel and an annotation lane, with zoom, pan, cursors, a selection and its readouts; and where
+// its sidecar has `[[decode]]` tables, a track an analysis under the rows.
 
 import { indexAnnotations, ofKind, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
@@ -17,7 +18,9 @@ import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, z
 import { browserKey } from "../keys.ts";
 import { ShapedSource } from "../shaped-source.ts";
 import { isMergePreview } from "../merge-preview.ts";
-import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.ts";
+import { isRegistered, registeredFile, registeredName, registeredSidecar } from "../wasm/client.ts";
+import { ViewDecode, type DecodeTarget } from "../decode/tracks.ts";
+import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
 import type { Palette } from "../palette.ts";
@@ -149,12 +152,39 @@ interface Drag {
   readonly id: number;
   readonly x: number;
   readonly y: number;
-  readonly area: "row" | "axis" | "lane" | "none";
+  readonly area: "row" | "axis" | "lane" | "track" | "none";
   readonly row: number;
   readonly view: { start: number; end: number };
   /** The values of a zoomed-in analog row under a mouse or pen, which the drag moves too. */
   readonly values: ValueRange | null;
   moved: boolean;
+}
+
+/** An item selected on a decode's track. */
+export interface SelectedItem {
+  /** Its citation, which an alias's `ref` names it by. */
+  readonly citation: string;
+  /** Its analysis's id, as the `[[decode]]` table gives it. */
+  readonly analysis: string;
+  readonly kind: string;
+  /** On the recording's axis, in ticks; an open item's end is where the decode has reached. */
+  readonly start: number;
+  readonly end: number;
+  /** Its fullest label. */
+  readonly label: string;
+}
+
+/** The recording at `src` as the decode worker reads it: a local file the page registered, or a
+ * `.tickwave` URL; null for any other source, which decodes nothing. */
+function decodeTarget(src: URL): DecodeTarget | null {
+  const file = isRegistered(src) ? registeredFile(src) : null;
+  if (file) return { file };
+  return src.pathname.toLowerCase().endsWith(".tickwave") ? { url: src.href } : null;
+}
+
+/** Whether `a` and `b` are the same item, or both none. */
+function sameItem(a: Picked | null, b: Picked | null): boolean {
+  return a === null || b === null ? a === b : a.analysis === b.analysis && sameKey(a.key, b.key);
 }
 
 /** A channel's shape in the convert flow: the ticks it is moved by, and the part of its own data kept. */
@@ -227,6 +257,14 @@ export class TickwaveView extends TickwaveElement {
    * collapsed view read of it, or a load's sidecar declared. Settled once that read is done,
    * failed or not; the facts wait for it. */
   #storedRead: { key: string; view: StoredView | null; settled: boolean } | null = null;
+  /** The recording's decode where its sidecar has `[[decode]]` tables, and the recording and tables
+   * it binds. */
+  #decode: ViewDecode | null = null;
+  #decodeKey = "";
+  /** The item selected on a track, and the box the pointer is on. */
+  #selectedItem: SelectedItem | null = null;
+  #hoverBox: Box | null = null;
+  #selectSeq = 0;
   #key!: HTMLElement;
   /** What the key shows: the roles it was built from, and the palette. */
   #keyShown: { roles: string; palette: Palette } | null = null;
@@ -300,6 +338,8 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.onRange = () => this.#layout(true);
     this.#plot.onRecovered = (m) => this.forgetProblem(m);
     this.#plot.onStall = (ms) => this.waiting(ms);
+    this.#plot.onTracksNeed = (w, width, columns) => this.#decode?.ask(w, width, columns);
+    this.#plot.tracksSettled = () => this.#decode?.settled(this.#plot.view) ?? true;
     this.#prober = new Prober(
       this.#plot,
       () => this.#loaded,
@@ -578,11 +618,13 @@ export class TickwaveView extends TickwaveElement {
             if (this.#shaping) this.#applyPending();
           };
           // A downloaded file opened with nothing said of it shows the view it stores from its
-          // first frame: what its bundle declares is read first, the bundle alone. A page that
-          // gives a sidecar, channels or a window draws from the footer at once, as ever, and a
-          // stored view in its sidecar applies when the sidecar lands.
+          // first frame: what its bundle declares is read first, the bundle alone. So does one
+          // that holds a decode record, whose bundle's `[[decode]]` tables lay out its tracks from
+          // the first frame. A page that gives a sidecar, channels or a window draws from the footer
+          // at once, as ever, and a stored view in its sidecar applies when the sidecar lands.
+          const bundleFirst = head.info.bundled === true && text === null && annotations === null;
           const holds =
-            !at && head.info.bundled === true && text === null && annotations === null && !this.hasAttribute("channels") && !this.hasAttribute("window");
+            !at && bundleFirst && (head.info.decodeRecorded === true || (!this.hasAttribute("channels") && !this.hasAttribute("window")));
           let early: Resolved | null = null;
           if (holds) {
             early = await loadAnnotations(head.src, annotations, text, BUNDLE_ONLY);
@@ -814,6 +856,7 @@ export class TickwaveView extends TickwaveElement {
       this.#stepIndex = -1;
     }
     this.#renderKinds();
+    this.#decodeFor(l);
     this.#layout(fresh || annotated);
     this.#describeLane();
     const w = this.getAttribute("window");
@@ -832,6 +875,97 @@ export class TickwaveView extends TickwaveElement {
     }
     const pending = this.#pendingWindow;
     if (pending) this.#showTicks(pending[0], pending[1]);
+  }
+
+  /**
+   * The recording's decode, bound once its sidecar's `[[decode]]` tables are known, and again for
+   * another recording or other tables. Until it binds, the plot holds its layout, so its first
+   * frame lays every track out with its rows.
+   */
+  #decodeFor(l: Loaded): void {
+    const d = l.annotations.decode;
+    const key = d.analyses.length === 0 ? "" : `${l.src.href}\n${JSON.stringify(d.analyses)}\n${JSON.stringify(d.pending)}`;
+    if (key === this.#decodeKey) return;
+    this.#decodeKey = key;
+    this.#decode?.close();
+    this.#decode = null;
+    const plot = this.#plot;
+    plot.tracksShown = [];
+    plot.trackAnswers = [];
+    plot.decodedPaint = new Map();
+    plot.decodedRoles = [];
+    plot.hoverItem = null;
+    this.#selectItem(null);
+    const target = key ? decodeTarget(l.src) : null;
+    plot.decodeHeld = target !== null;
+    if (!target) return;
+    const decode = new ViewDecode(target, d.analyses, d.pending, {
+      changed: () => {
+        if (this.#decode !== decode) return;
+        plot.trackAnswers = decode.answers;
+        plot.decodedPaint = decode.paint;
+        plot.invalidate();
+      },
+      failed: (e) => {
+        if (this.#decode === decode) this.fail(e);
+      },
+    });
+    this.#decode = decode;
+    void decode.ready.then((bound) => {
+      if (this.#decode !== decode) return;
+      if (bound) {
+        plot.tracksShown = decode.specs;
+        plot.trackAnswers = decode.answers;
+        plot.decodedRoles = bound.analyses.analyses.flatMap((a) => a.roles);
+      }
+      plot.decodeHeld = false;
+      this.#layout(true);
+    });
+  }
+
+  /** The item selected on a track, `{citation, analysis, kind, start, end, label}`, or null. */
+  get selectedItem(): SelectedItem | null {
+    return this.#selectedItem;
+  }
+
+  /** Selects the item in `box`, or with null clears the selection; `tickwave-item` says which,
+   * once the decode has told its citation. Where it tells none, nothing is selected. */
+  #selectItem(box: Box | null): void {
+    const seq = ++this.#selectSeq;
+    const plot = this.#plot;
+    const none = () => {
+      if (plot.selectedItem) {
+        plot.selectedItem = null;
+        plot.invalidate();
+      }
+      if (!this.#selectedItem) return;
+      this.#selectedItem = null;
+      this.emit("tickwave-item", null);
+    };
+    const decode = this.#decode;
+    const info = box && decode?.bound?.analyses.analyses[box.analysis];
+    if (!box || !decode || !info) {
+      none();
+      return;
+    }
+    plot.selectedItem = { analysis: box.analysis, key: box.key, start: box.start };
+    plot.invalidate();
+    decode.select(box.analysis, box.key).then(
+      (s) => {
+        if (seq !== this.#selectSeq) return;
+        if (!s) {
+          none();
+          return;
+        }
+        this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: box.start, end: box.end, label: box.label };
+        this.emit("tickwave-item", this.#selectedItem);
+      },
+      (e) => {
+        if (seq !== this.#selectSeq) return;
+        none();
+        if (!isAbort(e)) this.fail(e);
+      },
+    );
   }
 
   /**
@@ -861,6 +995,7 @@ export class TickwaveView extends TickwaveElement {
   /** A new recording starts clean: the last one's cursors, selection and place among its
    * annotations mean nothing in it. */
   #forget(): void {
+    this.#selectItem(null);
     this.#setCursors(null, null);
     this.#plot.selection = null;
     this.#plot.focus = null;
@@ -1995,15 +2130,18 @@ export class TickwaveView extends TickwaveElement {
         this.emit("tickwave-annotation", { id: hit.note.id });
       }
       else if (hit.area === "row" && p.x >= l.plotLeft && p.x <= l.plotRight) this.#placeCursor(p.x, hit.row);
+      else if (hit.area === "track" && hit.box) this.#selectItem(hit.box);
     };
     box.addEventListener("pointerup", end);
     box.addEventListener("pointercancel", end);
     box.addEventListener("pointerleave", () => {
       this.#prober.pointer = null;
       this.#prober.hide();
-      if (this.#plot.hoverRow !== null || this.#plot.hoverNote !== null) {
+      this.#hoverBox = null;
+      if (this.#plot.hoverRow !== null || this.#plot.hoverNote !== null || this.#plot.hoverItem !== null) {
         this.#plot.hoverRow = null;
         this.#plot.hoverNote = null;
+        this.#plot.hoverItem = null;
         this.#plot.invalidate();
       }
     });
@@ -2082,10 +2220,15 @@ export class TickwaveView extends TickwaveElement {
     const hit = this.#plot.hit(x, y);
     const row = hit.area === "row" ? hit.row : null;
     const note = hit.area === "lane" ? (hit.note?.id ?? null) : null;
-    this.#plotBox.style.cursor = note ? "pointer" : hit.area === "axis" ? "col-resize" : "";
-    if (row !== this.#plot.hoverRow || note !== this.#plot.hoverNote) {
+    const box = hit.area === "track" ? hit.box : null;
+    this.#hoverBox = box;
+    this.#plotBox.style.cursor = note || box ? "pointer" : hit.area === "axis" ? "col-resize" : "";
+    const was = this.#plot.hoverItem;
+    const item = box && { analysis: box.analysis, key: box.key, start: box.start };
+    if (row !== this.#plot.hoverRow || note !== this.#plot.hoverNote || !sameItem(was, item)) {
       this.#plot.hoverRow = row;
       this.#plot.hoverNote = note;
+      this.#plot.hoverItem = item;
       this.#plot.invalidate();
     }
   }
@@ -2171,6 +2314,12 @@ export class TickwaveView extends TickwaveElement {
     const box = this.#probeBox();
     const p = this.#prober.pointer;
     const l = this.#plot.layout;
+    const item = this.#hoverBox;
+    if (!r && item && p && l) {
+      // An item's label and its time, above its box, at the pointer.
+      this.#showProbe(item.hover.split("\n"), p, { top: item.y0, height: item.y1 - item.y0 }, null, true);
+      return;
+    }
     if (!r || !p || !l) {
       box.hidden = true;
       return;
@@ -2192,7 +2341,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** The label, away from the row it reads, under the pulse it measures (`span`) or the pointer. */
-  #showProbe(lines: readonly string[], p: { x: number; y: number }, row: { top: number; height: number }, span: { x0: number; x1: number } | null = null): void {
+  #showProbe(lines: readonly string[], p: { x: number; y: number }, row: { top: number; height: number }, span: { x0: number; x1: number } | null = null, above = false): void {
     const box = this.#probeBox();
     box.replaceChildren(
       ...lines.map((text, i) => Object.assign(document.createElement("div"), { textContent: text, className: i > 0 ? "more" : "" })),
@@ -2208,9 +2357,9 @@ export class TickwaveView extends TickwaveElement {
     // that edge, or just past the row where the label is taller than the room, running past the
     // plot's edge in a short plot.
     const last = l.rows[l.rows.length - 1];
-    const [top, bottom] = [l.rows[0].top, last.top + last.height];
-    const below = row.top + row.height / 2 <= (top + bottom) / 2;
-    const y = below ? Math.max(row.top + row.height + LABEL_GAP, bottom - h) : Math.min(row.top - LABEL_GAP - h, top);
+    const [top, bottom] = l.rows.length > 0 ? [l.rows[0].top, last.top + last.height] : [row.top, row.top + row.height];
+    const below = !above && row.top + row.height / 2 <= (top + bottom) / 2;
+    const y = above ? row.top - LABEL_GAP - h : below ? Math.max(row.top + row.height + LABEL_GAP, bottom - h) : Math.min(row.top - LABEL_GAP - h, top);
     box.style.left = `${x}px`;
     box.style.top = `${y}px`;
   }

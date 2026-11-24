@@ -355,7 +355,7 @@ test("on another site, the worker starts from a script of the page's own, and it
 
 test("a page that decodes nothing loads neither the decode worker nor its module", async ({ page }) => {
   const { tag } = tagged("");
-  await page.goto(`/e2e/pages/view.html?open&src=fixtures/decoding.bundle.tickwave&tag=${tag}`);
+  await page.goto(`/e2e/pages/view.html?open&src=fixtures/identify-swd.bundle.tickwave&tag=${tag}`);
   await expect(page.locator("tickwave-view canvas").first()).toBeVisible();
   await page.waitForTimeout(500);
   const loaded = await page.evaluate(() => performance.getEntriesByType("resource").map((e) => e.name));

@@ -138,7 +138,18 @@ export interface Resolved {
   /** The roles the sidecar declares, in order, and the stored view: a bundle's whole before any
    * of its parts is read. */
   readonly declared: Declared;
+  /** Its `[[decode]]` tables and its aliases of decoded items: a bundle's whole before any of its
+   * parts is read. */
+  readonly decode: Decode;
 }
+
+/** A sidecar's `[[decode]]` tables, and its aliases of decoded items that wait for a decode. */
+export interface Decode {
+  readonly analyses: readonly Analysis[];
+  readonly pending: readonly Waiting[];
+}
+
+export const NO_DECODE: Decode = { analyses: [], pending: [] };
 
 /** `list` without the annotations that name one of `channels` this version can't read, in
  * `channels` or a measure, each named in `errors` (FORMAT.md, "Unavailable channels"). */
@@ -154,13 +165,20 @@ export function readable(list: Annotation[], channels: readonly Channel[], error
 }
 
 /** Indexes a resolved list. An alias's `ref` names the generated annotation it stands in for. */
-export function indexAnnotations(list: readonly Annotation[], errors: readonly string[] = [], partial = false, declared: Declared = NONE_DECLARED, notes: readonly string[] = []): Resolved {
+export function indexAnnotations(
+  list: readonly Annotation[],
+  errors: readonly string[] = [],
+  partial = false,
+  declared: Declared = NONE_DECLARED,
+  notes: readonly string[] = [],
+  decode: Decode = NO_DECODE,
+): Resolved {
   const byId = new Map<string, Annotation>();
   for (const a of list) if (!byId.has(a.id)) byId.set(a.id, a);
   const named = new Set<string>();
   for (const a of list) if (a.ref !== null) named.add(a.ref);
   const byTime = [...list].sort((a, b) => a.start - b.start || (b.end ?? b.start) - (a.end ?? a.start));
-  return { list, byTime, byId, named, errors, notes, partial, declared };
+  return { list, byTime, byId, named, errors, notes, partial, declared, decode };
 }
 
 /** What the Rust resolver says a sidecar declares, as the page holds it. */

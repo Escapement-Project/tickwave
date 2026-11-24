@@ -1071,6 +1071,16 @@ impl Recording {
         Ok(serde_json::to_string(&out).expect("annotations serialise"))
     }
 
+    /// Whether the file holds a decode record (FORMAT.md, "Decode record"): written from its
+    /// sidecar's `[[decode]]` tables.
+    #[wasm_bindgen(js_name = decodeRecorded)]
+    pub fn decode_recorded(&self) -> bool {
+        self.footer()
+            .header
+            .auxiliary
+            .is_some_and(|a| a.decode.is_some())
+    }
+
     /// The annotation bundle record's byte range, `[offset, end)`; empty without one.
     #[wasm_bindgen(js_name = bundleRange)]
     pub fn bundle_range(&self) -> Vec<f64> {

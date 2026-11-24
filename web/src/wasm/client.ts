@@ -259,6 +259,11 @@ export function registeredSidecar(url: URL): readonly File[] {
   return files.get(url.href)?.sidecar ?? [];
 }
 
+/** A registered local file itself; null for any other URL. */
+export function registeredFile(url: URL): File | null {
+  return files.get(url.href)?.file ?? null;
+}
+
 /** The names a sidecar's hand-written file includes, in its order: the file served at `url`, or
  * `text`, which `where` names in a syntax error. Read by the worker, which holds the TOML parser. */
 export function includesOf(from: { url: URL } | { text: string; where: string }): Promise<string[]> {

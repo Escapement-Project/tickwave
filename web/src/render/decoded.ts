@@ -1,0 +1,350 @@
+// A decode's tracks on the plot: one per analysis, under the channel rows, on the plot's time axis.
+// Each takes the rows its analysis's layout gives, with a parts row under a wire analysis's, from
+// the first frame on. Zoomed out, a track draws how many items start in each column, with the
+// conditions marked along its top; zoomed in, each item as a box with the fullest label that fits,
+// and its parts and bits in the parts row. Input not decoded yet is hatched, lost input shaded.
+// What a track draws comes from the decode worker as it is (decode/protocol.ts): this module fits
+// text and paints.
+
+import type { Palette } from "../palette.ts";
+import type { Columns, ItemKey, LaneAnswer } from "../decode/protocol.ts";
+
+/** A lane's height, as egui's track's. */
+export const LANE_PX = 24;
+/** Room in a box around its label, and above and below it in its lane. */
+const PAD = 3;
+/** The hatch's spacing, where the input isn't decoded yet. */
+const HATCH = 6;
+/** The names column's room between a track's name and its rows' names. */
+const NAME_GAP = 12;
+/** Opacity of a provisional window's shapes, and of a part's fill in its role's colour. */
+const PALE = 0.35;
+const PART = 0.18;
+/** A provisional window's dashed outline, in CSS pixels. */
+const DASH = [4, 3];
+
+/** An analysis as its track lays it out: its name, its lanes, whether it has a parts row, each
+ * named row by its first lane, and its roles by place, as the decode worker binds it. */
+export interface TrackSpec {
+  readonly label: string;
+  readonly lanes: number;
+  readonly parts: boolean;
+  readonly rows: readonly (readonly [number, string])[];
+  readonly roles: readonly string[];
+}
+
+/** A track laid out on the plot. */
+export interface TrackRow {
+  readonly spec: TrackSpec;
+  readonly top: number;
+  readonly height: number;
+}
+
+/** What a track draws: the worker's answer for an analysis, with the columns it counted in. */
+export interface TrackAnswer {
+  readonly lane: LaneAnswer;
+  readonly columns: Columns;
+}
+
+/** A channel's paint by who drives it, from its analysis's items over the window answered: each
+ * stretch its role, by its place among `roles`, and its span in ticks. */
+export interface DecodedPaint {
+  readonly roles: readonly string[];
+  readonly spans: readonly (readonly [number, number, number])[];
+}
+
+/** A box drawn this frame, for the pointer to find. */
+export interface Box {
+  readonly analysis: number;
+  readonly key: ItemKey;
+  readonly start: number;
+  readonly end: number;
+  readonly x0: number;
+  readonly x1: number;
+  readonly y0: number;
+  readonly y1: number;
+  readonly hover: string;
+  readonly label: string;
+}
+
+/** An item, by its analysis and key. */
+export interface Picked {
+  readonly analysis: number;
+  readonly key: ItemKey;
+  /** Where it starts, for its mark while its track draws density. */
+  readonly start: number;
+}
+
+export function trackHeight(spec: TrackSpec): number {
+  return (spec.lanes + (spec.parts ? 1 : 0)) * LANE_PX;
+}
+
+/** The names column a track needs: its name, then its rows' names. */
+export function trackGutter(spec: TrackSpec, measure: (text: string) => number): number {
+  const rows = spec.rows.reduce((w, [, name]) => Math.max(w, measure(name) + NAME_GAP), 0);
+  return measure(spec.label) + rows;
+}
+
+export const sameKey = (a: ItemKey, b: ItemKey) => a.anchor === b.anchor && a.kind === b.kind && a.disc === b.disc;
+
+export interface DrawTracks {
+  readonly ctx: CanvasRenderingContext2D;
+  readonly palette: Palette;
+  readonly rows: readonly TrackRow[];
+  readonly answers: readonly (TrackAnswer | null)[];
+  readonly plotLeft: number;
+  readonly plotRight: number;
+  readonly view: { readonly start: number; readonly end: number };
+  readonly xAt: (tick: number) => number;
+  readonly measure: (text: string, font: string) => number;
+  readonly font: (px: number, weight?: number, family?: string) => string;
+  readonly labelPx: number;
+  /** A role's colour, by its name; null for none. */
+  readonly roleColour: (name: string) => string | null;
+  readonly hover: Picked | null;
+  readonly selected: Picked | null;
+}
+
+/** Draws every track; the boxes drawn, for the pointer. */
+export function drawTracks(d: DrawTracks): Box[] {
+  const boxes: Box[] = [];
+  d.rows.forEach((row, k) => drawTrack(d, k, row, d.answers[k] ?? null, boxes));
+  return boxes;
+}
+
+function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer | null, boxes: Box[]): void {
+  const { ctx, palette: p, plotLeft, plotRight } = d;
+  const spec = row.spec;
+  const laneTop = (l: number) => row.top + l * LANE_PX;
+  // The analysis's name at the names column's left, and each named row's beside the plot.
+  const labelFont = d.font(d.labelPx, 500);
+  ctx.font = labelFont;
+  ctx.textAlign = "left";
+  ctx.fillStyle = p.ink;
+  ctx.fillText(spec.label, 6, laneTop(0) + LANE_PX / 2 + 4, plotLeft - 10);
+  ctx.textAlign = "right";
+  ctx.fillStyle = p.ink2;
+  for (const [lane, name] of spec.rows) ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4);
+  ctx.textAlign = "left";
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plotLeft, row.top, plotRight - plotLeft, row.height);
+  ctx.clip();
+  const settledX = answer === null ? plotLeft : answer.lane.settled === null ? Infinity : Math.max(plotLeft, d.xAt(answer.lane.settled));
+  if (settledX < plotRight) hatch(d, row, settledX);
+  if (answer) {
+    const a = answer.lane;
+    ctx.save();
+    if (a.provisional) ctx.globalAlpha = PALE;
+    if (a.density) density(d, row, answer);
+    else if (a.items) items(d, k, row, a, boxes);
+    ctx.restore();
+    if (a.density && d.selected?.analysis === k) {
+      const x = d.xAt(d.selected.start);
+      if (x >= plotLeft && x <= plotRight) {
+        ctx.fillStyle = p.ink;
+        ctx.fillRect(Math.round(x) - 1, laneTop(0), 2, LANE_PX);
+      }
+    }
+    // Lost input, across every row, as a channel's lost time is shaded.
+    ctx.fillStyle = p.wash;
+    for (const [from, to] of a.lost) {
+      const x0 = Math.max(plotLeft, d.xAt(from));
+      const x1 = Math.min(plotRight, d.xAt(to));
+      if (x1 > x0) ctx.fillRect(x0, row.top, Math.max(1, x1 - x0), row.height);
+    }
+  }
+  ctx.restore();
+}
+
+/** Not decoded yet, from `x0`: a pale wash with hairlines across it, quiet and without hue. */
+function hatch(d: DrawTracks, row: TrackRow, x0: number): void {
+  const { ctx, palette: p, plotRight } = d;
+  ctx.save();
+  ctx.globalAlpha = PALE * 0.25;
+  ctx.fillStyle = p.ink2;
+  ctx.fillRect(x0, row.top, plotRight - x0, row.height);
+  ctx.restore();
+  ctx.strokeStyle = p.hair;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = x0 - row.height; x < plotRight; x += HATCH) {
+    ctx.moveTo(x, row.top + row.height);
+    ctx.lineTo(x + row.height, row.top);
+  }
+  ctx.stroke();
+}
+
+/** How many items start in each column, as bars in the first lane whose height grows with the
+ * count's logarithm, and a mark along the top where any is a condition. */
+function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
+  const { ctx, palette: p } = d;
+  const { counts, marked } = answer.lane.density!;
+  const c = answer.columns;
+  const most = counts.reduce((m, n) => Math.max(m, n), 1);
+  const scale = Math.log2(most + 1);
+  const bottom = row.top + LANE_PX - PAD;
+  const room = LANE_PX - 2 * PAD;
+  for (let i = 0; i < counts.length; i++) {
+    const n = counts[i];
+    const m = marked[i] ?? 0;
+    if (n === 0 && m === 0) continue;
+    const x0 = d.xAt(c.x0 + i * c.per);
+    const x1 = Math.max(x0 + 1, d.xAt(c.x0 + (i + 1) * c.per));
+    if (x1 < d.plotLeft || x0 > d.plotRight) continue;
+    if (n > 0) {
+      const h = Math.max(1, (Math.log2(n + 1) / scale) * room);
+      ctx.fillStyle = p.ink2;
+      ctx.fillRect(x0, bottom - h, x1 - x0, h);
+    }
+    if (m > 0) {
+      ctx.fillStyle = p.attention;
+      ctx.fillRect(x0, row.top, x1 - x0, PAD);
+    }
+  }
+  if (answer.lane.provisional) {
+    ctx.strokeStyle = p.ink2;
+    ctx.setLineDash(DASH);
+    ctx.beginPath();
+    ctx.moveTo(d.plotLeft, bottom + PAD / 2);
+    ctx.lineTo(d.plotRight, bottom + PAD / 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+/** Shapes of one look, drawn together: a frame's hundreds of boxes and parts take a few strokes
+ * and one state change a fill colour, not one each. */
+class Batch {
+  readonly #looks = new Map<string, { rects: number[]; style: string; width: number; dash: boolean; fill: boolean; alpha: number }>();
+
+  #rects(fill: boolean, style: string, width: number, dash: boolean, alpha: number): number[] {
+    const key = `${fill}\n${style}\n${width}\n${dash}\n${alpha}`;
+    let look = this.#looks.get(key);
+    if (!look) this.#looks.set(key, (look = { rects: [], style, width, dash, fill, alpha }));
+    return look.rects;
+  }
+
+  fill(style: string, x: number, y: number, w: number, h: number, alpha = 1): void {
+    this.#rects(true, style, 0, false, alpha).push(x, y, w, h);
+  }
+
+  /** A rect's outline `width` wide, inside it. */
+  stroke(style: string, width: number, x: number, y: number, w: number, h: number, dash = false): void {
+    const inset = width / 2;
+    this.#rects(false, style, width, dash, 1).push(x + inset, y + inset, Math.max(0, w - 2 * inset), Math.max(0, h - 2 * inset));
+  }
+
+  /** Fills first, then outlines, each look once. A fill is a rect at a time: a path of hundreds of
+   * them fills several times slower in Chromium. */
+  draw(ctx: CanvasRenderingContext2D): void {
+    const alpha = ctx.globalAlpha;
+    for (const fill of [true, false]) {
+      for (const look of this.#looks.values()) {
+        if (look.fill !== fill) continue;
+        const r = look.rects;
+        ctx.globalAlpha = alpha * look.alpha;
+        if (fill) {
+          ctx.fillStyle = look.style;
+          for (let i = 0; i < r.length; i += 4) ctx.fillRect(r[i], r[i + 1], r[i + 2], r[i + 3]);
+        } else {
+          ctx.strokeStyle = look.style;
+          ctx.lineWidth = look.width;
+          ctx.setLineDash(look.dash ? DASH : []);
+          ctx.beginPath();
+          for (let i = 0; i < r.length; i += 4) ctx.rect(r[i], r[i + 1], r[i + 2], r[i + 3]);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.globalAlpha = alpha;
+    ctx.setLineDash([]);
+  }
+}
+
+/** Text to draw once the shapes under it are. */
+type Text = readonly [font: string, colour: string, align: CanvasTextAlign, text: string, x: number, y: number];
+
+/** The items the window meets, as the worker laid them on lanes: boxes with the fullest label
+ * that fits, a condition outlined in the attention ink, the selected one in ink; and in the parts
+ * row their spanned fields, filled in their drivers' colours, with their values or bits. */
+function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Box[]): void {
+  const { ctx, palette: p, plotLeft, plotRight } = d;
+  const labelFont = d.font(d.labelPx);
+  const figuresFont = d.font(d.labelPx - 1, 400, p.fontFigures);
+  const partsTop = row.spec.parts ? row.top + row.spec.lanes * LANE_PX : null;
+  const dashed = a.provisional;
+  const batch = new Batch();
+  const texts: Text[] = [];
+  for (const item of a.items ?? []) {
+    const x0 = Math.max(plotLeft, d.xAt(item.start));
+    const x1 = Math.max(x0 + 1, Math.min(plotRight, d.xAt(item.end)));
+    if (item.lane === null) {
+      // Every lane of its row holds an item it overlaps: an overflow mark over its first lane.
+      batch.fill(p.attention, Math.round(x0), row.top + item.row * LANE_PX, 1, PAD);
+      continue;
+    }
+    const y0 = row.top + item.lane * LANE_PX + PAD;
+    const y1 = row.top + (item.lane + 1) * LANE_PX - PAD;
+    const picked = (s: Picked | null) => s !== null && s.analysis === k && sameKey(s.key, item.key);
+    if (picked(d.hover)) batch.fill(p.wash, x0, y0, x1 - x0, y1 - y0);
+    if (picked(d.selected)) batch.stroke(p.ink, 2, x0, y0, x1 - x0, y1 - y0);
+    else batch.stroke(item.condition ? p.attention : p.ink2, 1, x0, y0, x1 - x0, y1 - y0, dashed);
+    const room = x1 - x0 - 2 * PAD;
+    if (room > 0) {
+      const shown = item.labels.find((text) => d.measure(text, labelFont) <= room);
+      if (shown) texts.push([labelFont, p.ink, "left", shown, x0 + PAD, (y0 + y1) / 2 + 4]);
+    }
+    boxes.push({ analysis: k, key: item.key, start: item.start, end: item.end, x0, x1, y0, y1, hover: item.hover, label: item.labels[0] ?? "" });
+    if (partsTop !== null) parts(d, row, partsTop, item.parts, figuresFont, batch, texts);
+  }
+  batch.draw(ctx);
+  for (const [font, colour, align, text, x, y] of texts) {
+    ctx.font = font;
+    ctx.fillStyle = colour;
+    ctx.textAlign = align;
+    ctx.fillText(text, x, y);
+  }
+  ctx.textAlign = "left";
+}
+
+function parts(d: DrawTracks, row: TrackRow, top: number, list: NonNullable<LaneAnswer["items"]>[number]["parts"], font: string, batch: Batch, texts: Text[]): void {
+  const { palette: p, plotLeft, plotRight } = d;
+  const y0 = top + PAD;
+  const y1 = top + LANE_PX - PAD;
+  for (const part of list) {
+    const a = d.xAt(part.start);
+    const b = d.xAt(part.end);
+    if (b < plotLeft || a > plotRight) continue;
+    const x0 = Math.max(plotLeft, a);
+    const x1 = Math.min(plotRight, b);
+    const colour = part.role === null ? null : d.roleColour(row.spec.roles[part.role] ?? "");
+    if (colour) batch.fill(colour, x0, y0, x1 - x0, y1 - y0, PART);
+    batch.stroke(p.hair, 1, x0, y0, x1 - x0, y1 - y0);
+    if (part.elements) {
+      // Its bits: each cell's start ticked, its value in the cell's middle.
+      for (const [s, e, value] of part.elements) {
+        const ea = d.xAt(s);
+        const eb = d.xAt(e);
+        if (eb < plotLeft || ea > plotRight) continue;
+        batch.fill(p.ink, Math.round(ea), y1 - 4, 1, 4);
+        texts.push([font, p.ink, "center", value, (ea + eb) / 2, (y0 + y1) / 2 + 4]);
+      }
+      continue;
+    }
+    const room = x1 - x0 - 2 * PAD;
+    if (room <= 0) continue;
+    const text = part.texts.find((t) => t !== "" && d.measure(t, font) <= room);
+    if (text) texts.push([font, p.ink2, "left", text, x0 + PAD, (y0 + y1) / 2 + 4]);
+  }
+}
+
+/** The box under (x, y), if any: the last drawn, which is on top. */
+export function boxAt(boxes: readonly Box[], x: number, y: number): Box | null {
+  for (let i = boxes.length - 1; i >= 0; i--) {
+    const b = boxes[i];
+    if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return b;
+  }
+  return null;
+}

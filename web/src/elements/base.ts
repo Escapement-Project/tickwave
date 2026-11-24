@@ -1,4 +1,4 @@
-import { indexAnnotations, NONE_DECLARED, readable, type Annotation, type Declared, type Resolved } from "../annotations.ts";
+import { indexAnnotations, NO_DECODE, NONE_DECLARED, readable, type Annotation, type Decode, type Declared, type Resolved } from "../annotations.ts";
 import { parseSeries } from "../attributes.ts";
 import { onFaceChange, onFontsLoaded } from "../face.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
@@ -78,6 +78,7 @@ export async function loadAnnotations(recording: URL, annotations: string | null
 export async function readAnnotations(recording: URL, annotations: string | null, text: string | null, span: readonly [number, number] | null): Promise<Resolved> {
   let list: Annotation[];
   let declared: Declared = NONE_DECLARED;
+  let decode: Decode = NO_DECODE;
   const errors: string[] = [];
   let notes: readonly string[] = [];
   let partial = false;
@@ -86,17 +87,19 @@ export async function readAnnotations(recording: URL, annotations: string | null
     const sidecar = text !== null ? await annotationsFromText(text, at, recording) : await annotationsFor(at!, recording);
     list = sidecar.annotations;
     declared = sidecar;
+    decode = { analyses: sidecar.analyses ?? [], pending: sidecar.pending ?? [] };
     notes = sidecar.notes ?? [];
   } else {
     const read = await bundledIn(recording, span);
     list = read?.annotations ?? [];
     declared = read?.declared ?? NONE_DECLARED;
+    decode = { analyses: read?.analyses ?? [], pending: read?.pending ?? [] };
     errors.push(...(read?.problems ?? []));
     notes = read?.notes ?? [];
     partial = read !== null && !read.complete;
   }
   list = readable(list, (await infoFor(recording)).channels, errors);
-  return indexAnnotations(list, errors, partial, { roles: declared.roles, view: declared.view }, notes);
+  return indexAnnotations(list, errors, partial, { roles: declared.roles, view: declared.view }, notes, decode);
 }
 
 export abstract class TickwaveElement extends HTMLElement {

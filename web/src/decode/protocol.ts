@@ -142,6 +142,9 @@ export interface DecoderInfo {
 
 export interface Analyses {
   readonly analyses: readonly AnalysisInfo[];
+  /** The channels the decode paints by who drives them, each with the analysis, by its place,
+   * whose items paint it. */
+  readonly painted: readonly (readonly [string, number])[];
   /** The decode record: read, ignored and why, or none. */
   readonly record: "read" | { readonly ignored: string } | null;
   /** Why the last change was refused. */
@@ -224,6 +227,8 @@ export interface LaneAnswer {
 export interface Selected {
   readonly analysis: number;
   readonly key: ItemKey;
+  /** Its kind's name, which previous and next step through. */
+  readonly kind: string;
   readonly heading: string;
   readonly when: string;
   readonly status: string;
@@ -245,6 +250,8 @@ export interface Selected {
   readonly next: ItemKey | null;
   /** Its readers, previous and next are still being read. */
   readonly reading: boolean;
+  /** What the tab shows, as lines of text. */
+  readonly text: string;
 }
 
 export interface ListPage {
