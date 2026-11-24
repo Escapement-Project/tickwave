@@ -4,7 +4,7 @@
 //! Decoders tab changes them: a setting changed decodes the analysis's chain again, a decoder
 //! added joins the host, and one removed binds the recipe again without it.
 
-use crate::graph::{CitedLook, CitedMarker, Graph, Shown};
+use crate::graph::{CitedLook, CitedMarker, DecodedPaint, Graph, Shown};
 use crate::palette::Palette;
 use crate::panel::{Analysis as PanelAnalysis, Configured, Panel, PanelState, Stack, Tab};
 use crate::state::Window;
@@ -407,8 +407,10 @@ impl<'a> DecodedGraph<'a> {
         self
     }
 
-    /// Paints `channels` by who drives each part of the first analysis's items, as
-    /// `Graph::decoded_paint` does.
+    /// Paints `channels` by who drives each part of the first analysis's items, in place of the
+    /// channels the decode paints itself: each bound to a port that several drivers take turns
+    /// on, of an analysis that reads the wire, as SWD's SWDIO, by its own analysis's items. None
+    /// where `channels` is empty.
     pub fn painted(mut self, channels: &'a [String]) -> Self {
         self.painted = Some(channels);
         self
@@ -490,35 +492,55 @@ fn tracked(
     painted: Option<&[String]>,
 ) -> Response {
     let (viewer, palette) = graph.borrows();
-    let (mut paints, mut roles, mut gutter) = (vec![], vec![], 0.0f32);
-    let mut cited = vec![];
+    let (mut gutter, mut cited, mut sets) = (0.0f32, vec![], vec![]);
     let g = decode.lock();
     if let Phase::Running(r) = &g.phase {
         for lane in &r.lanes {
             gutter = gutter.max(track::gutter(ui, palette, &lane.name, &lane.schema));
         }
         cited = (r.cited_markers().into_iter()).map(cited_marker).collect();
-        // The decoded paint from the first analysis, on the window drawn last frame.
-        if let (Some(_), Some(s), Some(lane)) = (painted, &state.shown, r.lanes.first()) {
-            let src = r.source(0, &s.window);
-            paints = driver_paints(
-                &lane.schema,
-                src.items,
-                src.density,
-                &lane.map,
-                &s.window,
-                s.plot.end - s.plot.start,
-            );
-            roles = decoder_roles(&lane.schema);
+        // Who paints which channels: the host's from the first analysis, else each analysis the
+        // decode paints with, on the channels it paints.
+        let mut by: Vec<(usize, Vec<String>)> = vec![];
+        match painted {
+            Some(on) if !r.lanes.is_empty() => by.push((0, on.to_vec())),
+            Some(_) => {}
+            None => {
+                for (c, k) in r.painted() {
+                    match by.iter_mut().find(|(a, _)| *a == k) {
+                        Some((_, on)) => on.push(c),
+                        None => by.push((k, vec![c])),
+                    }
+                }
+            }
+        }
+        // Each one's paint on the window drawn last frame. A set naming no channel would paint
+        // every one.
+        if let Some(s) = &state.shown {
+            for (k, on) in by.into_iter().filter(|(_, on)| !on.is_empty()) {
+                let lane = &r.lanes[k];
+                let src = r.source(k, &s.window);
+                let paints = driver_paints(
+                    &lane.schema,
+                    src.items,
+                    src.density,
+                    &lane.map,
+                    &s.window,
+                    s.plot.end - s.plot.start,
+                );
+                sets.push((paints, on, decoder_roles(&lane.schema)));
+            }
         }
     }
     drop(g);
-    let graph = match painted {
-        Some(channels) => graph.decoded_paint(&paints, channels, &roles),
-        None => graph,
-    }
-    .cited(&cited)
-    .gutter(gutter);
+    let paints: Vec<DecodedPaint<'_>> = (sets.iter())
+        .map(|(paints, channels, roles)| DecodedPaint {
+            paints,
+            channels,
+            roles,
+        })
+        .collect();
+    let graph = graph.decoded_paint(&paints).cited(&cited).gutter(gutter);
     let response = ui.add(graph);
     let Some(shown) = Graph::shown(&response) else {
         return response;

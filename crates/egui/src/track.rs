@@ -19,10 +19,12 @@ use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 
-use crate::graph::{Driven, Shown};
+use crate::graph::Shown;
 use crate::palette::Palette;
 
-pub use escapement_tickwave_present::{Density, Labels, closed_condition, condition};
+pub use escapement_tickwave_present::{
+    Density, Labels, closed_condition, condition, driver_paint as driver_paints,
+};
 
 /// A row's height, as a lane's.
 pub const ROW: f32 = 24.0;
@@ -67,41 +69,6 @@ pub fn gutter(ui: &Ui, palette: &Palette, name: &str, schema: &Schema) -> f32 {
         .map(|(_, n)| measure(n.to_owned()) + NAME_GAP)
         .fold(0.0, f32::max);
     (2.0 * GUTTER_PAD + measure(name.to_owned()) + widest).ceil()
-}
-
-/// The parts of the items in `window` (axis ticks), each by the role that drives it, its index
-/// in the schema's roles as `decoder_roles` gives them: what a graph's `decoded_paint` takes to
-/// draw a wire by who drives it. Empty where a track `width` points wide draws the window as
-/// density, since its parts are then under a pixel.
-pub fn driver_paints(
-    schema: &Schema,
-    items: &std::collections::BTreeMap<Id, Item>,
-    density: &Density,
-    map: &Mapping,
-    window: &std::ops::Range<i64>,
-    width: f32,
-) -> Vec<Driven> {
-    let mut out = Vec::new();
-    if density.crowded(window, width) {
-        return out;
-    }
-    let axis = |t: Tick| map.axis_saturating(t);
-    for item in density.driving(items, map, window) {
-        for f in &item.fields {
-            let (Some(span), Some(d)) = (f.span, f.driver) else {
-                continue;
-            };
-            if usize::from(d.0) >= schema.roles.len() {
-                continue;
-            }
-            let span = axis(span.start)..axis(span.end);
-            if span.end <= window.start || span.start >= window.end {
-                continue;
-            }
-            out.push(Driven { role: d.0, span });
-        }
-    }
-    out
 }
 
 /// The roles a decoder declares, as a graph takes them: named, labelled with their names, with
@@ -525,28 +492,23 @@ impl Track<'_> {
         let axis = |t: Tick| self.map.axis_saturating(t) as f64;
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let least = Least::new(ui);
-        // Where each lane's last item ends, in axis ticks, an instant taking its tick. A box is
-        // at least a point wide and may reach over the next item's start: only items that
-        // overlap in time take another lane.
-        let mut ends = vec![f64::NEG_INFINITY; lanes.len()];
+        let mut laid = present::Lanes::new(lanes.len(), &self.rows);
         let meeting = self.density.meeting(self.items, &self.map, w, self.settled);
         for item in meeting {
             let start = axis(item.start);
             let end = axis(item.end.unwrap_or(self.settled));
             let (x0, x1) = (s.x(start).max(s.left), s.x(end).min(s.right));
             let x1 = x1.max(x0 + 1.0);
-            let row = (self.rows.get(usize::from(item.id.kind.0))).map_or(0..1, Clone::clone);
-            let Some(lane) = row.clone().find(|&l| ends[l] <= start) else {
+            let Some(lane) = laid.place(item.id.kind, start, end) else {
                 // Every lane of its row holds an item it overlaps: an overflow mark over the
                 // first lane instead of a box.
-                let top = lanes[row.start].top();
+                let top = lanes[laid.row(item.id.kind).start].top();
                 shapes.push(Shape::line_segment(
                     [pos2(x0, top), pos2(x0, top + PAD)],
                     Stroke::new(1.0, p.attention_ink),
                 ));
                 continue;
             };
-            ends[lane] = end.max(start + 1.0);
             let row = lanes[lane];
             let r = Rect::from_min_max(pos2(x0, row.top() + PAD), pos2(x1, row.bottom() - PAD));
             if pointer.is_some_and(|q| r.contains(q)) {

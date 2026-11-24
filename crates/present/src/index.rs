@@ -504,6 +504,17 @@ pub struct Found {
 }
 
 impl Found {
+    /// Nothing, while the analyses' indexes are not there yet to look in: `reading`.
+    pub fn reading() -> Self {
+        Found {
+            previous: None,
+            next: None,
+            readers: vec![],
+            read_by: 0,
+            reading: true,
+        }
+    }
+
     /// The neighbours of item `id` of analysis `a`, and the items that read it. `indexes` holds
     /// each analysis's index, and `reads` gives, analysis by analysis, the one it is stacked on.
     pub fn of(

@@ -579,14 +579,14 @@ fn provisional_decoded_paint_draws_pale_and_dashed_under_the_sidecars_paint() {
         weight: 0.0,
         dash: None,
     };
-    h.state_mut().decoded = (
+    h.state_mut().decoded = vec![(
         vec![crate::Driven {
             role: 1,
             span: SECOND..3 * SECOND,
         }],
         vec!["DIO3".into()],
         vec![role("target"), role("probe")],
-    );
+    )];
     h.state_mut().provisional = true;
     for _ in 0..4 {
         h.step();
@@ -623,14 +623,14 @@ fn decoded_paint_draws_its_channel_by_the_role_it_names_under_the_sidecars_paint
         weight: 0.0,
         dash: None,
     };
-    h.state_mut().decoded = (
+    h.state_mut().decoded = vec![(
         vec![crate::Driven {
             role: 1,
             span: 2 * SECOND..4 * SECOND,
         }],
         vec!["DIO3".into()],
         vec![role("target"), role("probe")],
-    );
+    )];
     for _ in 0..4 {
         h.step();
         std::thread::sleep(Duration::from_millis(2));
@@ -647,5 +647,58 @@ fn decoded_paint_draws_its_channel_by_the_role_it_names_under_the_sidecars_paint
     assert!(
         shows(&h, GREEN, lanes[2]).is_empty(),
         "only the channel it paints"
+    );
+}
+
+/// Two analyses' decoded paint each draws its own channels, by the roles its own decoder
+/// declares: the first's role 0 is probe, which the sidecar declares, and the second's a role it
+/// doesn't, in the host's magenta.
+#[test]
+fn each_analysis_s_decoded_paint_draws_its_channels_by_its_own_roles() {
+    let mut h = shown(ROLES, |p| {
+        let other = RoleHost {
+            colour: Some(MAGENTA),
+            ..RoleHost::default()
+        };
+        p.roles.insert("other".into(), other);
+    });
+    let role = |name: &str| escapement_tickwave_view::format::annotations::Role {
+        name: name.into(),
+        label: name.into(),
+        colour: None,
+        weight: 0.0,
+        dash: None,
+    };
+    let set = |channel: &str, name: &str| {
+        let paint = crate::Driven {
+            role: 0,
+            span: 2 * SECOND..4 * SECOND,
+        };
+        (vec![paint], vec![channel.to_owned()], vec![role(name)])
+    };
+    h.state_mut().decoded = vec![set("DIO2", "probe"), set("DIO3", "other")];
+    for _ in 0..4 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let lanes = drawn(&h).layout.lanes;
+    let span = (x_of(&h, 2 * SECOND), x_of(&h, 4 * SECOND));
+    let green = runs(&shows(&h, GREEN, lanes[2]), 0.0);
+    let magenta = runs(&shows(&h, MAGENTA, lanes[3]), 0.0);
+    assert!(
+        green.len() == 1 && near(green[0], span),
+        "DIO2 by the probe: {green:?}"
+    );
+    assert!(
+        magenta.len() == 1 && near(magenta[0], span),
+        "DIO3 by the other: {magenta:?}"
+    );
+    assert!(
+        shows(&h, GREEN, lanes[3]).is_empty(),
+        "DIO3 not by the probe"
+    );
+    assert!(
+        shows(&h, MAGENTA, lanes[2]).is_empty(),
+        "DIO2 not by the other"
     );
 }

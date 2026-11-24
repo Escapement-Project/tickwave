@@ -1580,6 +1580,7 @@ name = "escapement-tickwave-present"
 version = "0.1.2"
 dependencies = [
  "escapement-tickwave-decode",
+ "escapement-tickwave-decoders",
  "escapement-tickwave-view",
  "indexset",
 ]

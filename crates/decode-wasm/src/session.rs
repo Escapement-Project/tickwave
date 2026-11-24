@@ -7,22 +7,17 @@
 
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
-use escapement_tickwave_decode::{
-    ElementType, Id, Item, Observation, Ref, Schema, SeqId, Setting, SettingType, Tick, Time,
-    citation,
-};
+use escapement_tickwave_decode::{Id, Item, Schema, SeqId, Setting, SettingType, Tick, Time};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, Record, Running, cite, held,
 };
+use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
-    Found, Index, READ_AT_MOST, Row, candidates, flat_fields, heading, label, link_role,
-    part_texts, part_title, status, unknowns, when,
+    Found, Index, Lanes, READ_AT_MOST, Row, candidates, driver_paint, label, part_texts, when,
 };
 use escapement_tickwave_view::format::annotations::{Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
-use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::{Bytes, Cache, Recording};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -36,9 +31,6 @@ const CACHE: usize = 64 << 20;
 /// A sequence's elements are given once a cell is this many points wide, as egui's track draws
 /// them.
 const BIT: f64 = 9.0;
-
-/// The most elements a part's section in the Selected answer lists; the rest are counted.
-const ELEMENTS_AT_MOST: usize = 64;
 
 pub struct Session {
     held: Arc<Held>,
@@ -166,6 +158,7 @@ impl Session {
         };
         json!({
             "analyses": analyses,
+            "painted": r.painted(),
             "record": record,
             "refused": self.refused,
             "channels": r.channels,
@@ -479,18 +472,13 @@ impl Session {
                     return out;
                 }
                 let (n_lanes, rows) = lane.schema.layout();
-                let mut ends = vec![f64::NEG_INFINITY; n_lanes];
+                let mut laid = Lanes::new(n_lanes, &rows);
                 let mut items = vec![];
                 for item in src.density.meeting(src.items, &map, w, src.settled) {
                     let start = axis(item.start) as f64;
                     let end = axis(item.end.unwrap_or(src.settled)) as f64;
-                    let row = (rows.get(usize::from(item.id.kind.0))).map_or(0..1, Clone::clone);
-                    let at = row
-                        .clone()
-                        .find(|&l| ends.get(l).is_some_and(|&e| e <= start));
-                    if let Some(l) = at {
-                        ends[l] = end.max(start + 1.0);
-                    }
+                    let row = laid.row(item.id.kind);
+                    let at = laid.place(item.id.kind, start, end);
                     let labels: Vec<String> =
                         candidates(&lane.schema, &lane.labels, src.items, item).collect();
                     let first = label(&lane.schema, &lane.labels, src.items, item);
@@ -513,10 +501,12 @@ impl Session {
                     }));
                 }
                 o.insert("items".into(), json!(items));
-                o.insert(
-                    "paint".into(),
-                    json!(paint(&lane.schema, src.items, src.density, &map, w)),
-                );
+                let paint: Vec<[f64; 3]> =
+                    driver_paint(&lane.schema, src.items, src.density, &map, w, asked.width)
+                        .into_iter()
+                        .map(|d| [f64::from(d.role), d.span.start as f64, d.span.end as f64])
+                        .collect();
+                o.insert("paint".into(), json!(paint));
                 out
             })
             .collect();
@@ -546,82 +536,73 @@ impl Session {
         let Some(lane) = r.lanes.get(a) else {
             return Json::Null;
         };
-        let src = r.source(a, &window);
         let id = key.id();
-        let Some(item) = src.items.get(&id) else {
+        let Some(item) = r.source(a, &window).items.get(&id) else {
             return Json::Null;
         };
-        let (schema, map, tb) = (&lane.schema, lane.map, r.recording.timebase());
-        let name = r.host.name(lane.id);
-        let parts: Vec<Json> = (item.fields.iter())
-            .filter(|f| f.span.is_some())
-            .map(|f| part_section(schema, &map, tb, item, f))
-            .collect();
-        let links: Vec<Json> = (item.links.iter())
-            .map(|&(l, ref to)| {
-                let (cited, target) = self.link_to(a, to);
-                json!({"role": link_role(schema, item, l), "citation": cited, "target": target})
+        let analyses: Vec<Panelled<'_>> = (0..r.lanes.len())
+            .map(|k| {
+                let l = &r.lanes[k];
+                Panelled {
+                    id: r.host.name(l.id),
+                    name: &l.name,
+                    schema: &l.schema,
+                    labels: &l.labels,
+                    items: r.source(k, &window).items,
+                    reads: l.reads,
+                    map: l.map,
+                }
             })
             .collect();
-        let found = (self.indexes.len() == r.lanes.len())
-            .then(|| Found::of(&self.indexes, r.lanes.iter().map(|l| l.reads), (a, id)));
-        let readers: Vec<Json> = found.as_ref().map_or_else(Vec::new, |f| {
-            (f.readers.iter())
-                .filter_map(|&(b, rid, link)| {
-                    let rb = &r.lanes[b];
-                    let store = r.source(b, &window).items;
-                    let reader = store.get(&rid)?;
-                    let title = format!(
-                        "read as {}  ({}, its {})",
-                        heading(&rb.schema, &rb.labels, store, reader),
-                        rb.name,
-                        link_role(&rb.schema, reader, link)
-                    );
-                    let fields = flat_fields(&rb.schema, reader);
-                    Some(json!({"analysis": b, "key": Key::from(rid), "title": title, "fields": fields}))
+        let found = match self.indexes.len() == r.lanes.len() {
+            true => Found::of(&self.indexes, r.lanes.iter().map(|l| l.reads), (a, id)),
+            false => Found::reading(),
+        };
+        let tb = r.recording.timebase();
+        let sel = selected::selected(&analyses, &found, a, item, tb);
+        let spanned = item.fields.iter().filter(|f| f.span.is_some());
+        let parts: Vec<Json> = (spanned.zip(&sel.parts))
+            .map(|(f, p)| {
+                let (elements, more) = part_elements(&lane.schema, &lane.map, tb, item, f);
+                let elements: Vec<Json> = (elements.into_iter())
+                    .map(|(n, v, at)| json!([n, v, at]))
+                    .collect();
+                json!({
+                    "title": p.title,
+                    "when": p.when,
+                    "driver": p.driver,
+                    "elements": elements,
+                    "more": more,
                 })
-                .collect()
-        });
+            })
+            .collect();
+        let target =
+            |t: Option<(usize, Id)>| t.map(|(b, id)| json!({"analysis": b, "key": Key::from(id)}));
+        let links: Vec<Json> = (sel.links.iter())
+            .map(|l| json!({"role": l.role, "citation": l.citation, "target": target(l.target)}))
+            .collect();
+        let readers: Vec<Json> = (sel.readers.iter())
+            .map(|rd| json!({"analysis": rd.analysis, "key": Key::from(rd.id), "title": rd.title, "fields": rd.fields}))
+            .collect();
         json!({
             "analysis": a,
             "key": key,
-            "heading": heading(schema, &lane.labels, src.items, item),
-            "when": when(&map, tb, item.start, item.end),
-            "status": status(schema, item),
-            "citation": citation(name, schema, &id),
-            "fields": flat_fields(schema, item),
+            "kind": sel.kind,
+            "heading": sel.heading,
+            "when": sel.when,
+            "status": sel.status,
+            "citation": sel.citation,
+            "fields": sel.fields,
             "parts": parts,
-            "unknowns": unknowns(schema, item),
+            "unknowns": sel.unknowns,
             "links": links,
             "readers": readers,
-            "moreReaders": found.as_ref().and_then(Found::more_readers),
-            "previous": found.as_ref().and_then(|f| f.previous).map(Key::from),
-            "next": found.as_ref().and_then(|f| f.next).map(Key::from),
-            "reading": found.as_ref().is_none_or(|f| f.reading),
+            "moreReaders": sel.more_readers,
+            "previous": sel.previous.map(Key::from),
+            "next": sel.next.map(Key::from),
+            "reading": sel.reading,
+            "text": sel.as_text(),
         })
-    }
-
-    /// Where a link of an item of analysis `a` goes: its citation, and the item it names, by its
-    /// analysis, where the session has that analysis.
-    fn link_to(&self, a: usize, to: &Ref) -> (String, Option<Json>) {
-        let r = &self.running;
-        let lane = &r.lanes[a];
-        let cite = |k: usize, id: &Id| {
-            let l = &r.lanes[k];
-            citation(r.host.name(l.id), &l.schema, id)
-        };
-        match (to, lane.reads) {
-            (Ref::Own(id), _) => (
-                cite(a, id),
-                Some(json!({"analysis": a, "key": Key::from(*id)})),
-            ),
-            (Ref::Upstream(id), Some(u)) => (
-                cite(u, id),
-                Some(json!({"analysis": u, "key": Key::from(*id)})),
-            ),
-            (Ref::Upstream(id), None) => (format!("upstream {}", id.anchor), None),
-            _ => ("?".to_owned(), None),
-        }
     }
 
     fn window_asked(&self) -> Range<i64> {
@@ -865,86 +846,4 @@ fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64) -> Vec<Json> 
             }))
         })
         .collect()
-}
-
-/// A spanned field's section in the Selected answer: its title, its span, who drives it, and
-/// its sequence's elements where it has one of its name, each's offset from the part's start.
-fn part_section(
-    schema: &Schema,
-    map: &Mapping,
-    tb: Ratio,
-    item: &Item,
-    f: &escapement_tickwave_decode::Field,
-) -> Json {
-    let field = escapement_tickwave_present::field_name(schema, item, f);
-    let driver = (f.driver).and_then(|d| schema.roles.get(usize::from(d.0)).map(|r| r.as_ref()));
-    let span = f.span.map(|s| when(map, tb, s.start, Some(s.end)));
-    let offset = |from: Tick, to: Tick| {
-        let ticks = map.axis_saturating(to) - map.axis_saturating(from);
-        let sign = if ticks < 0 { "" } else { "+" };
-        format!("{sign}{}", format_interval(ticks, tb, map.m()))
-    };
-    let kind = schema.kind(item.id.kind);
-    let seq = kind.and_then(|k| (k.sequences.iter().enumerate()).find(|(_, s)| s.name == field));
-    let (elements, more) = match seq {
-        None => (vec![], 0),
-        Some((k, decl)) => {
-            let all = item.seq(SeqId(k as u16));
-            let shown: Vec<Json> = (all.iter().enumerate().take(ELEMENTS_AT_MOST))
-                .map(|(n, e)| {
-                    let value = match &decl.element {
-                        ElementType::Name(names) => names
-                            .get(usize::from(e.value))
-                            .map_or_else(|| "?".to_owned(), |v| v.to_string()),
-                        _ => e.value.to_string(),
-                    };
-                    let at = match (e.at, f.span) {
-                        (Observation::Wire(t), Some(s)) => offset(s.start, t),
-                        (Observation::Wire(t), None) => {
-                            escapement_tickwave_present::time(map, tb, t)
-                        }
-                        _ => "from upstream".to_owned(),
-                    };
-                    json!([n, value, at])
-                })
-                .collect();
-            (shown, all.len().saturating_sub(ELEMENTS_AT_MOST))
-        }
-    };
-    json!({
-        "title": part_title(schema, item, f),
-        "when": span,
-        "driver": driver,
-        "elements": elements,
-        "more": more,
-    })
-}
-
-/// Who drives the wire over `window`, from the items `density` gives as driving: each driven
-/// field's role, by its place among the schema's, and its span on the axis.
-fn paint(
-    schema: &Schema,
-    items: &BTreeMap<Id, Item>,
-    density: &escapement_tickwave_present::Density,
-    map: &Mapping,
-    window: &Range<i64>,
-) -> Vec<[f64; 3]> {
-    let axis = |t: Tick| map.axis_saturating(t);
-    let mut out = vec![];
-    for item in density.driving(items, map, window) {
-        for f in &item.fields {
-            let (Some(span), Some(d)) = (f.span, f.driver) else {
-                continue;
-            };
-            if usize::from(d.0) >= schema.roles.len() {
-                continue;
-            }
-            let (a, b) = (axis(span.start), axis(span.end));
-            if b <= window.start || a >= window.end {
-                continue;
-            }
-            out.push([f64::from(d.0), a as f64, b as f64]);
-        }
-    }
-    out
 }

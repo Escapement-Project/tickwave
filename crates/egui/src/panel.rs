@@ -44,16 +44,11 @@ use egui::{
     Align, Align2, Button, CollapsingHeader, Grid, Layout, Rect, Response, RichText, Role,
     ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
-use escapement_tickwave_decode::{
-    ElementType, Id, Item, KindId, LinkId, Observation, Ref, Schema, Span, Store, Tick, citation,
-};
-use escapement_tickwave_present::{
-    self as present, Found, Index, Labels, Line, Row, field_name, flat_fields, heading, link_role,
-    part_title, status, unknowns,
-};
+use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
+use escapement_tickwave_present::selected::{self, Panelled, Selected, span_of};
+use escapement_tickwave_present::{self as present, Found, Index, Labels, Line, Row};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::readouts::format_interval;
 
 use crate::palette::Palette;
 
@@ -63,8 +58,6 @@ pub use escapement_tickwave_present::{LINE_AT_MOST, READ_AT_MOST};
 use stack::StackState;
 pub(crate) use stack::{Configured, Stack};
 
-/// The most elements a part's section lists; the rest are counted.
-const ELEMENTS_AT_MOST: usize = 64;
 /// The collapse control's size, and the height of the row it heads.
 const CONTROL: f32 = 24.0;
 /// A list row's height.
@@ -236,21 +229,6 @@ impl<'a> Panel<'a> {
     /// A tick of the item's timeline as a time on the recording's axis, to the axis's resolution.
     fn time(&self, t: Tick) -> String {
         present::time(&self.map, self.timebase, t)
-    }
-
-    /// A span's start and length, or its start alone while it is open.
-    fn when(&self, start: Tick, end: Option<Tick>) -> String {
-        present::when(&self.map, self.timebase, start, end)
-    }
-
-    /// `to` against `from`, signed: "+40 ns".
-    fn offset(&self, from: Tick, to: Tick) -> String {
-        let ticks = self.map.axis_saturating(to) - self.map.axis_saturating(from);
-        let sign = if ticks < 0 { "" } else { "+" };
-        format!(
-            "{sign}{}",
-            format_interval(ticks, self.timebase, self.map.m())
-        )
     }
 
     fn text(&self, t: impl Into<String>) -> RichText {
@@ -618,18 +596,18 @@ impl<'a> Panel<'a> {
             return;
         };
         let f = self.found((a, item.id));
-        let an = &self.analyses[a];
-        let kind = an.schema.kind(item.id.kind).map_or("item", |k| &k.name);
+        let sel = selected::selected(&self.panelled(), &f, a, item, self.timebase);
+        let kind = &sel.kind;
         // Fixed above the item, so stepping through a run keeps the pointer on the control.
         ui.horizontal(|ui| {
             let previous = Button::new(self.text(format!("◂ previous {kind}"))).frame(false);
-            if ui.add_enabled(f.previous.is_some(), previous).clicked() {
-                *go = f.previous.map(|id| (a, id));
+            if ui.add_enabled(sel.previous.is_some(), previous).clicked() {
+                *go = sel.previous.map(|id| (a, id));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let next = Button::new(self.text(format!("next {kind} ▸"))).frame(false);
-                if ui.add_enabled(f.next.is_some(), next).clicked() {
-                    *go = f.next.map(|id| (a, id));
+                if ui.add_enabled(sel.next.is_some(), next).clicked() {
+                    *go = sel.next.map(|id| (a, id));
                 }
             });
         });
@@ -637,7 +615,23 @@ impl<'a> Panel<'a> {
         ScrollArea::vertical()
             .auto_shrink(false)
             .id_salt("panel selected")
-            .show(ui, |ui| self.show(ui, a, item, &f, lit, go));
+            .show(ui, |ui| self.show(ui, a, item, &sel, lit, go));
+    }
+
+    /// The analyses as the Selected tab's composition reads them.
+    fn panelled(&self) -> Vec<Panelled<'_>> {
+        (self.analyses.iter())
+            .map(|an| Panelled {
+                // Its name, as the panel has cited it by.
+                id: an.name,
+                name: an.name,
+                schema: an.schema,
+                labels: an.labels,
+                items: an.store.items(),
+                reads: an.reads,
+                map: self.map,
+            })
+            .collect()
     }
 
     fn show(
@@ -645,30 +639,20 @@ impl<'a> Panel<'a> {
         ui: &mut Ui,
         a: usize,
         item: &Item,
-        found: &Found,
+        sel: &Selected,
         lit: &mut Option<Span>,
         go: &mut Option<(usize, Id)>,
     ) {
-        let an = &self.analyses[a];
-        let schema = an.schema;
-        let span = |i: &Item| Span {
-            start: i.start,
-            end: i.end.unwrap_or(i.start),
-        };
-        let head = ui.add(
-            egui::Label::new(
-                self.text(heading(schema, an.labels, an.store.items(), item))
-                    .strong(),
-            )
-            .sense(Sense::hover()),
-        );
+        let schema = self.analyses[a].schema;
+        let head =
+            ui.add(egui::Label::new(self.text(sel.heading.clone()).strong()).sense(Sense::hover()));
         if head.hovered() {
-            *lit = Some(span(item));
+            *lit = Some(span_of(item));
         }
         // The status on a line of its own, so an open item closing moves nothing after it.
-        ui.label(self.figures(self.when(item.start, item.end)));
-        ui.label(self.text(status(schema, item)));
-        let cite = citation(an.name, schema, &item.id);
+        ui.label(self.figures(sel.when.clone()));
+        ui.label(self.text(sel.status.clone()));
+        let cite = sel.citation.clone();
         ui.horizontal_wrapped(|ui| {
             ui.label(self.quiet(cite.clone()));
             let copy = ui.add(Button::new(self.quiet("copy")).frame(false));
@@ -677,46 +661,46 @@ impl<'a> Panel<'a> {
             }
             let all = ui.add(Button::new(self.quiet("copy item")).frame(false));
             if all.on_hover_text("Copy this tab as text").clicked() {
-                ui.ctx().copy_text(self.as_text(a, item, found));
+                ui.ctx().copy_text(sel.as_text());
             }
         });
         ui.add_space(6.0);
 
-        self.flat(ui, schema, item, ("panel fields", item.id));
-        for f in item.fields.iter().filter(|f| f.span.is_some()) {
-            let field = field_name(schema, item, f);
-            let section = CollapsingHeader::new(self.figures(part_title(schema, item, f)))
+        self.flat(ui, &sel.fields, ("panel fields", item.id));
+        let spanned = item.fields.iter().filter(|f| f.span.is_some());
+        for (f, part) in spanned.zip(&sel.parts) {
+            let section = CollapsingHeader::new(self.figures(part.title.clone()))
                 .id_salt(("panel part", item.id, f.field.0))
-                .show(ui, |ui| self.part(ui, schema, item, f, &field));
+                .show(ui, |ui| self.part(ui, schema, item, f, part));
             if section.header_response.hovered() {
-                *lit = f.span;
+                *lit = part.span;
             }
         }
-        for sentence in unknowns(schema, item) {
-            ui.label(self.quiet(sentence));
+        for sentence in &sel.unknowns {
+            ui.label(self.quiet(sentence.clone()));
         }
-        if !item.links.is_empty() {
+        if !sel.links.is_empty() {
             ui.add_space(6.0);
             Grid::new(("panel links", item.id))
                 .num_columns(2)
                 .show(ui, |ui| {
-                    for (l, r) in &item.links {
-                        let role = link_role(schema, item, *l);
-                        let (to, target) = self.link_to(a, r);
-                        ui.label(self.quiet(role.to_string()));
+                    for l in &sel.links {
+                        ui.label(self.quiet(l.role.clone()));
                         // A link to an item the panel holds selects it.
-                        let held = target.and_then(|(b, id)| {
+                        let held = l.target.and_then(|(b, id)| {
                             Some((b, self.analyses.get(b)?.store.items().get(&id)?))
                         });
                         let link =
-                            ui.add(egui::Label::new(self.figures(to)).sense(if held.is_some() {
-                                Sense::click()
-                            } else {
-                                Sense::hover()
-                            }));
+                            ui.add(egui::Label::new(self.figures(l.citation.clone())).sense(
+                                if held.is_some() {
+                                    Sense::click()
+                                } else {
+                                    Sense::hover()
+                                },
+                            ));
                         if let Some((b, linked)) = held {
                             if link.hovered() {
-                                *lit = Some(span(linked));
+                                *lit = Some(span_of(linked));
                             }
                             if link.clicked() {
                                 *go = Some((b, linked.id));
@@ -726,32 +710,28 @@ impl<'a> Panel<'a> {
                     }
                 });
         }
-        if !found.readers.is_empty() {
+        if !sel.readers.is_empty() {
             ui.add_space(6.0);
-            for &(b, id, link) in &found.readers {
-                let Some(reader) = self.analyses[b].store.items().get(&id) else {
-                    continue;
-                };
-                let rb = &self.analyses[b];
-                let title = self.text(self.reader_title(b, reader, link));
-                let section = CollapsingHeader::new(title)
+            for r in &sel.readers {
+                let (b, id) = (r.analysis, r.id);
+                let section = CollapsingHeader::new(self.text(r.title.clone()))
                     .id_salt(("panel reader", item.id, b, id))
                     .show(ui, |ui| {
-                        self.flat(ui, rb.schema, reader, ("panel reader fields", id));
+                        self.flat(ui, &r.fields, ("panel reader fields", id));
                         if ui.button(self.text("select it")).clicked() {
                             *go = Some((b, id));
                         }
                     });
                 if section.header_response.hovered() {
-                    *lit = Some(span(reader));
+                    *lit = Some(r.span);
                 }
             }
-            if let Some(more) = found.more_readers() {
-                ui.label(self.quiet(more));
-            }
+        }
+        if let Some(more) = &sel.more_readers {
+            ui.label(self.quiet(more.clone()));
         }
         // Last, so it moves nothing when it goes.
-        if found.reading {
+        if sel.reading {
             ui.add_space(6.0);
             ui.label(
                 self.quiet("Still reading the decode: its neighbours and readers may be missing."),
@@ -759,73 +739,15 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// An item's fields without a span and with a value, as name and value.
-    fn flat(&self, ui: &mut Ui, schema: &Schema, item: &Item, salt: (&str, Id)) {
+    /// Fields without a span and with a value, as name and value.
+    fn flat(&self, ui: &mut Ui, fields: &[(String, String)], salt: (&str, Id)) {
         Grid::new(salt).num_columns(2).show(ui, |ui| {
-            for (name, value) in flat_fields(schema, item) {
-                ui.label(self.quiet(name));
-                ui.label(self.figures(value));
+            for (name, value) in fields {
+                ui.label(self.quiet(name.clone()));
+                ui.label(self.figures(value.clone()));
                 ui.end_row();
             }
         });
-    }
-
-    /// Where a link of an item of analysis `a` goes: its citation, and the item it names by its
-    /// analysis where the panel has that analysis.
-    fn link_to(&self, a: usize, r: &Ref) -> (String, Option<(usize, Id)>) {
-        let an = &self.analyses[a];
-        match (r, an.reads) {
-            (Ref::Own(id), _) => (citation(an.name, an.schema, id), Some((a, *id))),
-            (Ref::Upstream(id), Some(u)) => {
-                let up = &self.analyses[u];
-                (citation(up.name, up.schema, id), Some((u, *id)))
-            }
-            (Ref::Upstream(id), None) => (format!("upstream {}", id.anchor), None),
-            _ => ("?".to_owned(), None),
-        }
-    }
-
-    /// An item of analysis `b` that reads the selected one by its link `link`: "read as AP read
-    /// DRW 0x...  (ADIv5, its request)".
-    fn reader_title(&self, b: usize, reader: &Item, link: LinkId) -> String {
-        let rb = &self.analyses[b];
-        format!(
-            "read as {}  ({}, its {})",
-            heading(rb.schema, rb.labels, rb.store.items(), reader),
-            rb.name,
-            link_role(rb.schema, reader, link)
-        )
-    }
-
-    /// What the Selected tab shows of `item`, an item of analysis `a`, as lines of text: what its
-    /// sections hold when closed, and none of their bits.
-    fn as_text(&self, a: usize, item: &Item, found: &Found) -> String {
-        let an = &self.analyses[a];
-        let schema = an.schema;
-        let mut lines = vec![
-            heading(schema, an.labels, an.store.items(), item),
-            self.when(item.start, item.end),
-            status(schema, item),
-            citation(an.name, schema, &item.id),
-        ];
-        lines.extend((flat_fields(schema, item).into_iter()).map(|(n, v)| format!("{n}  {v}")));
-        let parts = item.fields.iter().filter(|f| f.span.is_some());
-        lines.extend(parts.map(|f| part_title(schema, item, f)));
-        lines.extend(unknowns(schema, item));
-        for (l, r) in &item.links {
-            lines.push(format!(
-                "{}  {}",
-                link_role(schema, item, *l),
-                self.link_to(a, r).0
-            ));
-        }
-        for &(b, id, link) in &found.readers {
-            if let Some(reader) = self.analyses[b].store.items().get(&id) {
-                lines.push(self.reader_title(b, reader, link));
-            }
-        }
-        lines.extend(found.more_readers());
-        lines.join("\n")
     }
 
     /// A spanned field's section: its span, who drives it, and its sequence's elements where it
@@ -836,45 +758,30 @@ impl<'a> Panel<'a> {
         schema: &Schema,
         item: &Item,
         f: &escapement_tickwave_decode::Field,
-        field: &str,
+        part: &selected::Part,
     ) {
-        if let Some(span) = f.span {
-            ui.label(self.figures(self.when(span.start, Some(span.end))));
+        if let Some(when) = &part.when {
+            ui.label(self.figures(when.clone()));
         }
-        if let Some(role) = f.driver.and_then(|d| schema.roles.get(usize::from(d.0))) {
+        if let Some(role) = &part.driver {
             ui.label(self.quiet(format!("driven by {role}")));
         }
-        let kind = schema.kind(item.id.kind);
-        let Some((k, decl)) =
-            kind.and_then(|k| (k.sequences.iter().enumerate()).find(|(_, s)| s.name == field))
-        else {
+        let (elements, more) = selected::part_elements(schema, &self.map, self.timebase, item, f);
+        if elements.is_empty() && more == 0 {
             return;
-        };
-        let elements = item.seq(escapement_tickwave_decode::SeqId(k as u16));
+        }
         Grid::new(("panel elements", item.id, f.field.0))
             .num_columns(3)
             .show(ui, |ui| {
-                for (n, e) in elements.iter().enumerate().take(ELEMENTS_AT_MOST) {
-                    let value = match &decl.element {
-                        ElementType::Name(names) => names
-                            .get(usize::from(e.value))
-                            .map_or_else(|| "?".to_owned(), |v| v.to_string()),
-                        _ => e.value.to_string(),
-                    };
-                    // From the part's start, which the line above gives in full.
-                    let at = match (e.at, f.span) {
-                        (Observation::Wire(t), Some(span)) => self.offset(span.start, t),
-                        (Observation::Wire(t), None) => self.time(t),
-                        _ => "from upstream".to_owned(),
-                    };
+                for (n, value, at) in elements {
                     ui.label(self.quiet(n.to_string()));
                     ui.label(self.figures(value));
                     ui.label(self.quiet(at));
                     ui.end_row();
                 }
             });
-        if elements.len() > ELEMENTS_AT_MOST {
-            ui.label(self.quiet(format!("and {} more", elements.len() - ELEMENTS_AT_MOST)));
+        if more > 0 {
+            ui.label(self.quiet(format!("and {more} more")));
         }
     }
 }

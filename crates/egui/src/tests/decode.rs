@@ -393,6 +393,327 @@ fn the_decoded_graph_draws_its_tracks_under_the_graph() {
     );
 }
 
+struct Painting {
+    viewer: Viewer,
+    state: ViewState,
+    decode: Decode,
+    decoded: DecodeState,
+    lanes: Vec<usize>,
+    painted: Option<Vec<String>>,
+    /// The lanes' rects the graph drew last frame.
+    drawn: Vec<egui::Rect>,
+}
+
+/// `SWD` after a clock on SWCLK, which paints nothing.
+const CLOCK_FIRST: &str = r#"
+[[decode]]
+id = "clock"
+decoder = "clock"
+version = 1
+inputs = { clock = "SWCLK" }
+
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+"#;
+
+/// A decoded graph paints the channels its decode paints by who drives each part of their
+/// analysis's items: SWD's SWDIO, not ADIv5's, stacked on it, nor a clock's before it. A host's
+/// channels take their place.
+#[test]
+fn the_decoded_graph_paints_swdio_by_who_drives_it_unless_the_host_names_other_channels() {
+    const PROBE: egui::Color32 = egui::Color32::from_rgb(0, 0, 230);
+    const TARGET: egui::Color32 = egui::Color32::from_rgb(230, 0, 0);
+    let rec = open();
+    let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
+    let all = kept();
+    let first = (all.store(all.index("swd").unwrap()).items().values().next())
+        .unwrap()
+        .start;
+    let mut seen = vec![];
+    let cases = [
+        (SWD, None),
+        (CLOCK_FIRST, None),
+        (SWD, Some(vec!["SWCLK".to_owned()])),
+        (SWD, Some(vec![])),
+    ];
+    for (recipe, painted) in cases {
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1000.0, 600.0))
+            .build_ui_state(
+                |ui, v: &mut Painting| {
+                    let mut palette = palette();
+                    for (name, colour) in [("probe", PROBE), ("target", TARGET)] {
+                        let look = escapement_tickwave_view::roles::Host {
+                            colour: Some(colour),
+                            ..Default::default()
+                        };
+                        palette.roles.insert(name.into(), look);
+                    }
+                    let graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                        .lanes(&v.lanes)
+                        .decoded(&v.decode, &mut v.decoded);
+                    let r = match &v.painted {
+                        Some(on) => ui.add(graph.painted(on)),
+                        None => ui.add(graph),
+                    };
+                    v.drawn = Graph::shown(&r).map_or(vec![], |s| s.layout.lanes);
+                },
+                {
+                    let ctx = egui::Context::default();
+                    Painting {
+                        viewer: Viewer::open(&ctx, &fixture()).unwrap(),
+                        state: ViewState {
+                            window: Window::At(first - 20_000..first + 80_000),
+                            ..ViewState::default()
+                        },
+                        decode: decoding(&ctx, recipe),
+                        decoded: DecodeState::default(),
+                        lanes: lanes.clone(),
+                        painted: painted.clone(),
+                        drawn: vec![],
+                    }
+                },
+            );
+        let t = Instant::now();
+        loop {
+            h.step();
+            let drawn = {
+                let g = h.state().decode.lock();
+                let swd = |r: &Running| r.lanes.iter().position(|l| r.host.name(l.id) == "swd");
+                matches!(&g.phase, Phase::Running(r) if swd(r).is_some_and(|k| r.chains[k].drawn.is_some()))
+            };
+            if drawn && finished(&h.state().decode) {
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "drawn");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        h.run_steps(3);
+        // How many of each role's vertices lie in each lane.
+        let count = |colour, lane: egui::Rect| {
+            (h.output().shapes.iter())
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Mesh(m) => Some(&m.vertices),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|v| v.color == colour && lane.contains(v.pos))
+                .count()
+        };
+        let lanes = &h.state().drawn;
+        assert_eq!(lanes.len(), 2);
+        let painted = |lane| [PROBE, TARGET].map(|c| count(c, lane) > 0);
+        seen.push((painted(lanes[0]), painted(lanes[1])));
+    }
+    let (both, none) = ([true, true], [false, false]);
+    assert_eq!(
+        seen,
+        [(none, both), (none, both), (both, none), (none, none)],
+        "SWCLK's and SWDIO's paint, by the probe and the target: by default, after a clock, on \
+         SWCLK, on none"
+    );
+}
+
+/// The bits of SWD writing SELECT, CSW and TAR, then reading DRW `reads` times, idle before and
+/// after each, as `web/scripts/generate.ts`'s swd-long has them.
+fn swd_bits(reads: u32) -> Vec<bool> {
+    let mut bits = vec![false; 8];
+    let mut put = |ap: bool, read: bool, addr: u32, data: u32| {
+        let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);
+        let parity = ap ^ read ^ a2 ^ a3;
+        bits.extend([
+            true, ap, read, a2, a3, parity, false, true, true, true, false, false,
+        ]);
+        if !read {
+            bits.push(true);
+        }
+        bits.extend((0..32).map(|k| data >> k & 1 == 1));
+        bits.push(data.count_ones() % 2 == 1);
+        if read {
+            bits.push(true);
+        }
+        bits.extend([false, false]);
+    };
+    put(false, false, 0x8, 0);
+    put(true, false, 0x0, 0x2300_0012);
+    put(true, false, 0x4, 0x2000_0000);
+    for k in 0..reads {
+        put(true, true, 0xC, k.wrapping_mul(2_654_435_761));
+    }
+    bits.extend([false; 8]);
+    bits
+}
+
+/// Ticks a nanosecond; SWD's clock at 4 MHz.
+const PERIOD: i64 = 250;
+/// How much later the second wire carries the same bits.
+const LATER: i64 = 4_000;
+
+/// SWCLK and SWDIO carrying `swd_bits(4)` from tick 10, and CLK2 and DIO2 the same `LATER`.
+fn two_wires() -> Vec<u8> {
+    use escapement_tickwave_format::header::{
+        Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+    };
+    use escapement_tickwave_format::model::Ratio;
+    use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let digital = |n: &str| DeclaredChannel {
+        name: n.into(),
+        source_name: n.to_lowercase(),
+        source: 0,
+        data: DeclaredKind::Digital { initial: false },
+        shaping: Default::default(),
+        overview_shift: None,
+        codec: None,
+        requires: Vec::new(),
+    };
+    let declaration = Declaration {
+        timebase,
+        channels: ["SWCLK", "SWDIO", "CLK2", "DIO2"].map(digital).to_vec(),
+        derived: vec![],
+        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        title: None,
+        meta: Default::default(),
+        overview_shift: 6,
+        requires: Vec::new(),
+    };
+    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+    let mut file = w.take_output();
+    let (mut edges, mut level, mut at) = (vec![], false, 10);
+    for b in swd_bits(4) {
+        if b != level {
+            edges.extend([(at, 1), (at + LATER, 3)]);
+            level = b;
+        }
+        for t in [at + PERIOD / 2, at + PERIOD] {
+            edges.extend([(t, 0), (t + LATER, 2)]);
+        }
+        at += PERIOD;
+    }
+    edges.sort();
+    for (t, c) in edges {
+        w.edge(c, t).unwrap();
+    }
+    let end = at + LATER + PERIOD;
+    file.extend(w.take_output());
+    file.extend(&w.finish(end, &[end; 4], Finish::default()).unwrap().tail);
+    file
+}
+
+/// SWD on each of `two_wires`' wires.
+const TWO: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "second"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "CLK2", SWDIO = "DIO2" }
+"#;
+
+struct Two {
+    viewer: Viewer,
+    state: ViewState,
+    decode: Decode,
+    decoded: DecodeState,
+    lanes: Vec<usize>,
+    /// What the graph drew last frame.
+    shown: Option<crate::Shown>,
+}
+
+/// Where two analyses paint, each paints its own channel from its own items: the second wire's
+/// data line by the second SWD, its target's stretches `LATER` than the first's.
+#[test]
+fn the_decoded_graph_paints_each_analysis_s_channels_from_its_own_items() {
+    const TARGET: egui::Color32 = egui::Color32::from_rgb(230, 0, 0);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("two.tickwave");
+    std::fs::write(&path, two_wires()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1000.0, 600.0))
+        .build_ui_state(
+            |ui, v: &mut Two| {
+                let mut palette = palette();
+                let look = escapement_tickwave_view::roles::Host {
+                    colour: Some(TARGET),
+                    ..Default::default()
+                };
+                palette.roles.insert("target".into(), look);
+                let graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                    .lanes(&v.lanes)
+                    .decoded(&v.decode, &mut v.decoded);
+                v.shown = Graph::shown(&ui.add(graph));
+            },
+            {
+                let ctx = egui::Context::default();
+                let recipe = Recipe::parse(TWO).unwrap();
+                Two {
+                    viewer: Viewer::open(&ctx, &path).unwrap(),
+                    state: ViewState {
+                        window: Window::At(0..40_000),
+                        ..ViewState::default()
+                    },
+                    decode: Decode::start(
+                        &ctx,
+                        DecodeOptions::default(),
+                        registry(),
+                        recipe,
+                        opening(path.clone()),
+                    ),
+                    decoded: DecodeState::default(),
+                    lanes: vec![0, 1, 2, 3],
+                    shown: None,
+                }
+            },
+        );
+    let t = Instant::now();
+    loop {
+        h.step();
+        let drawn = {
+            let g = h.state().decode.lock();
+            matches!(&g.phase, Phase::Running(r) if r.chains.iter().all(|c| c.drawn.is_some()))
+        };
+        if drawn && finished(&h.state().decode) {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "drawn");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(3);
+    let shown = h.state().shown.clone().expect("a frame drawn");
+    // The leftmost of the target's vertices in each lane.
+    let first = |lane: egui::Rect| {
+        (h.output().shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Mesh(m) => Some(&m.vertices),
+                _ => None,
+            })
+            .flatten()
+            .filter(|v| v.color == TARGET && lane.contains(v.pos))
+            .map(|v| v.pos.x)
+            .reduce(f32::min)
+    };
+    let lanes = &shown.layout.lanes;
+    let firsts = lanes.iter().map(|&l| first(l)).collect::<Vec<_>>();
+    let per = (shown.plot.end - shown.plot.start) / (shown.window.end - shown.window.start) as f32;
+    let (Some(a), Some(b)) = (firsts[1], firsts[3]) else {
+        panic!("SWDIO and DIO2 both painted by the target: {firsts:?}");
+    };
+    assert_eq!((firsts[0], firsts[2]), (None, None), "{firsts:?}");
+    assert!(
+        (b - a - LATER as f32 * per).abs() < 2.0,
+        "DIO2's target starts {LATER} ticks after SWDIO's, {} points: {a} and {b}",
+        LATER as f32 * per
+    );
+}
+
 /// Pictures of the decoded graph: SWD and ADIv5 under SWCLK and SWDIO, zoomed in to the first
 /// transfer, the panel beside them showing it selected, then its Decoders tab.
 ///
@@ -582,7 +903,8 @@ fn pace(next: &mut Instant) {
 /// on a box, its hover text shown, and a few transfers with the panel at its Decoders tab. Run it
 /// under `taskset -c 0` for one core, the worker and the query thread then sharing it with the
 /// frames. With `TICKWAVE_DECODE_REC` and `TICKWAVE_DECODE_RECIPE` set, on that recording and
-/// recipe file; else on the SWD fixture.
+/// recipe file; else on the SWD fixture. With `TICKWAVE_DECODE_UNPAINTED` set, the graph paints
+/// no channel by who drives it (`.painted(&[])`): the default paint's share of a frame.
 ///
 ///     TICKWAVE_DECODE_REC=REC TICKWAVE_DECODE_RECIPE=crates/decoders/recipes/swd.toml \
 ///         taskset -c 0 cargo test --release -p escapement-tickwave-egui --features decode --lib \
@@ -599,6 +921,11 @@ fn frame_times() {
         ("bits", mid..mid + real.us(20.0)),
     ];
     let palette = Palette::from_visuals(&egui::Visuals::dark());
+    let unpainted = std::env::var_os("TICKWAVE_DECODE_UNPAINTED").is_some();
+    println!(
+        "decoded paint: {}",
+        ["by default", "none"][usize::from(unpainted)]
+    );
     cpu_cap();
     let mut k = 0;
     while k < zooms.len() {
@@ -625,12 +952,14 @@ fn frame_times() {
         let frame = |events: Vec<egui::Event>, state: &mut ViewState, decoded: &mut DecodeState| {
             let t = Instant::now();
             let out = ctx.run_ui(input(events), |ui| {
-                let r = ui.add(
-                    Graph::lanes_only(&viewer, state, &palette)
-                        .lanes(&real.lanes)
-                        .decoded(&decode, decoded)
-                        .panel(Place::Beside(360.0)),
-                );
+                let graph = Graph::lanes_only(&viewer, state, &palette)
+                    .lanes(&real.lanes)
+                    .decoded(&decode, decoded)
+                    .panel(Place::Beside(360.0));
+                let r = match unpainted {
+                    true => ui.add(graph.painted(&[])),
+                    false => ui.add(graph),
+                };
                 if let Some(s) = Graph::shown(&r) {
                     let top = r.rect.bottom() + ui.spacing().item_spacing.y;
                     drawn.set((s.plot.start, s.plot.end, top));

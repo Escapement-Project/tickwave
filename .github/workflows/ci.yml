@@ -45,6 +45,7 @@ jobs:
           cargo clippy -p escapement-tickwave-decode --no-default-features -- -D warnings
           cargo clippy -p escapement-tickwave-decode-wasm --all-targets -- -D warnings
           cargo clippy -p escapement-tickwave-present --all-targets -- -D warnings
+          cargo clippy -p escapement-tickwave-egui --all-targets -- -D warnings
 
       - run: cargo test --workspace --no-fail-fast
 

@@ -1,0 +1,355 @@
+//! The side panel's Selected tab, as text: what it shows of an item, whichever view draws it.
+
+use std::collections::BTreeMap;
+
+use escapement_tickwave_decode::{
+    ElementType, Field, FieldId, Id, Item, Observation, Ref, Schema, SeqId, Span, Tick, citation,
+};
+use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::readouts::format_interval;
+
+use crate::{
+    Found, Labels, field_name, flat_fields, heading, link_role, part_title, status, time, unknowns,
+    when,
+};
+
+/// The most elements a part's section lists; the rest are counted.
+pub const ELEMENTS_AT_MOST: usize = 64;
+
+/// One analysis as a panel reads it: its id, which citations name it by; its name, as its track
+/// shows it; its schema, the labels its track draws it with, its items, the analysis it is stacked
+/// on by its place among the panel's, and where its items' ticks lie on the recording's axis.
+pub struct Panelled<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub schema: &'a Schema,
+    pub labels: &'a Labels,
+    pub items: &'a BTreeMap<Id, Item>,
+    pub reads: Option<usize>,
+    pub map: Mapping,
+}
+
+/// What the Selected tab shows of an item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selected {
+    /// Its kind's name, which previous and next step through.
+    pub kind: String,
+    pub heading: String,
+    pub when: String,
+    pub status: String,
+    pub citation: String,
+    /// Its unspanned fields with a value, as name and value.
+    pub fields: Vec<(String, String)>,
+    /// Its spanned fields, each a section.
+    pub parts: Vec<Part>,
+    /// The values it could not know, a sentence for each reason.
+    pub unknowns: Vec<String>,
+    pub links: Vec<Link>,
+    /// The items stacked on it that read it, as many as the index found.
+    pub readers: Vec<Reader>,
+    /// How many more read it than are listed.
+    pub more_readers: Option<String>,
+    pub previous: Option<Id>,
+    pub next: Option<Id>,
+    /// An index is still reading its store: its neighbours and readers may be missing.
+    pub reading: bool,
+}
+
+/// A spanned field's section: its title, its span, and the role that drives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub field: FieldId,
+    pub title: String,
+    pub span: Option<Span>,
+    pub when: Option<String>,
+    pub driver: Option<String>,
+}
+
+/// A link: its role, the citation of the item it names, and that item, by its analysis's place,
+/// where the panel holds that analysis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub role: String,
+    pub citation: String,
+    pub target: Option<(usize, Id)>,
+}
+
+/// An item that reads the selected one: "read as AP read DRW 0x...  (ADIv5, its request)", and its
+/// fields.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reader {
+    pub analysis: usize,
+    pub id: Id,
+    pub title: String,
+    pub fields: Vec<(String, String)>,
+    pub span: Span,
+}
+
+/// Item `item` of analysis `a` among `analyses`, its neighbours and readers as `found` gives them,
+/// on an axis of `timebase`'s ticks.
+pub fn selected(
+    analyses: &[Panelled<'_>],
+    found: &Found,
+    a: usize,
+    item: &Item,
+    timebase: Ratio,
+) -> Selected {
+    let an = &analyses[a];
+    let schema = an.schema;
+    let parts = (item.fields.iter())
+        .filter(|f| f.span.is_some())
+        .map(|f| Part {
+            field: f.field,
+            title: part_title(schema, item, f),
+            span: f.span,
+            when: f
+                .span
+                .map(|s| when(&an.map, timebase, s.start, Some(s.end))),
+            driver: (f.driver)
+                .and_then(|d| schema.roles.get(usize::from(d.0)).map(|r| r.to_string())),
+        })
+        .collect();
+    let links = (item.links.iter())
+        .map(|&(l, ref r)| {
+            let (citation, target) = link_to(analyses, a, r);
+            Link {
+                role: link_role(schema, item, l).to_owned(),
+                citation,
+                target,
+            }
+        })
+        .collect();
+    let readers = (found.readers.iter())
+        .filter_map(|&(b, id, link)| {
+            let rb = analyses.get(b)?;
+            let reader = rb.items.get(&id)?;
+            let title = format!(
+                "read as {}  ({}, its {})",
+                heading(rb.schema, rb.labels, rb.items, reader),
+                rb.name,
+                link_role(rb.schema, reader, link)
+            );
+            Some(Reader {
+                analysis: b,
+                id,
+                title,
+                fields: flat_fields(rb.schema, reader),
+                span: span_of(reader),
+            })
+        })
+        .collect();
+    Selected {
+        kind: (schema.kind(item.id.kind)).map_or_else(|| "item".to_owned(), |k| k.name.to_string()),
+        heading: heading(schema, an.labels, an.items, item),
+        when: when(&an.map, timebase, item.start, item.end),
+        status: status(schema, item),
+        citation: citation(an.id, schema, &item.id),
+        fields: flat_fields(schema, item),
+        parts,
+        unknowns: unknowns(schema, item),
+        links,
+        readers,
+        more_readers: found.more_readers(),
+        previous: found.previous,
+        next: found.next,
+        reading: found.reading,
+    }
+}
+
+/// An item's span, an open one's at its start.
+pub fn span_of(item: &Item) -> Span {
+    Span {
+        start: item.start,
+        end: item.end.unwrap_or(item.start),
+    }
+}
+
+/// Where a link of an item of analysis `a` goes: its citation, and the item it names by its
+/// analysis, where the panel holds that analysis.
+pub fn link_to(analyses: &[Panelled<'_>], a: usize, r: &Ref) -> (String, Option<(usize, Id)>) {
+    let an = &analyses[a];
+    match (r, an.reads) {
+        (Ref::Own(id), _) => (citation(an.id, an.schema, id), Some((a, *id))),
+        (Ref::Upstream(id), Some(u)) => match analyses.get(u) {
+            Some(up) => (citation(up.id, up.schema, id), Some((u, *id))),
+            None => (format!("upstream {}", id.anchor), None),
+        },
+        (Ref::Upstream(id), None) => (format!("upstream {}", id.anchor), None),
+        _ => ("?".to_owned(), None),
+    }
+}
+
+/// A part's elements, where its field has a sequence of its name: each one's place, value, and
+/// time from the part's start, at most `ELEMENTS_AT_MOST`; and how many more it holds.
+pub fn part_elements(
+    schema: &Schema,
+    map: &Mapping,
+    timebase: Ratio,
+    item: &Item,
+    f: &Field,
+) -> (Vec<(usize, String, String)>, usize) {
+    let field = field_name(schema, item, f);
+    let kind = schema.kind(item.id.kind);
+    let Some((k, decl)) =
+        kind.and_then(|k| (k.sequences.iter().enumerate()).find(|(_, s)| s.name == field))
+    else {
+        return (vec![], 0);
+    };
+    let offset = |from: Tick, to: Tick| {
+        let ticks = map.axis_saturating(to) - map.axis_saturating(from);
+        let sign = if ticks < 0 { "" } else { "+" };
+        format!("{sign}{}", format_interval(ticks, timebase, map.m()))
+    };
+    let all = item.seq(SeqId(k as u16));
+    let shown = (all.iter().enumerate().take(ELEMENTS_AT_MOST))
+        .map(|(n, e)| {
+            let value = match &decl.element {
+                ElementType::Name(names) => names
+                    .get(usize::from(e.value))
+                    .map_or_else(|| "?".to_owned(), |v| v.to_string()),
+                _ => e.value.to_string(),
+            };
+            // From the part's start, which the section's line gives in full.
+            let at = match (e.at, f.span) {
+                (Observation::Wire(t), Some(span)) => offset(span.start, t),
+                (Observation::Wire(t), None) => time(map, timebase, t),
+                _ => "from upstream".to_owned(),
+            };
+            (n, value, at)
+        })
+        .collect();
+    (shown, all.len().saturating_sub(ELEMENTS_AT_MOST))
+}
+
+impl Selected {
+    /// What the tab shows as lines of text: what its sections hold when closed, and none of their
+    /// elements.
+    pub fn as_text(&self) -> String {
+        let mut lines = vec![
+            self.heading.clone(),
+            self.when.clone(),
+            self.status.clone(),
+            self.citation.clone(),
+        ];
+        lines.extend((self.fields.iter()).map(|(n, v)| format!("{n}  {v}")));
+        lines.extend(self.parts.iter().map(|p| p.title.clone()));
+        lines.extend(self.unknowns.iter().cloned());
+        lines.extend((self.links.iter()).map(|l| format!("{}  {}", l.role, l.citation)));
+        lines.extend(self.readers.iter().map(|r| r.title.clone()));
+        lines.extend(self.more_readers.iter().cloned());
+        lines.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use escapement_tickwave_decode::{
+        FieldDecl, FieldType, KindDecl, KindId, LinkDecl, LinkId, LinkTo, Value,
+    };
+
+    fn item(kind: u16, anchor: Tick, values: Vec<Value>) -> Item {
+        let mut item = Item::new(Id::new(KindId(kind), anchor), anchor);
+        item.end = Some(anchor + 100);
+        item.fields = (values.into_iter().enumerate())
+            .map(|(k, v)| Field::new(FieldId(k as u16), v))
+            .collect();
+        item
+    }
+
+    /// An item is cited by its analysis's id and read as by its name; a link to the analysis it is
+    /// stacked on names that analysis's item; and the text holds what the tab shows, in order.
+    #[test]
+    fn an_item_is_cited_by_its_analysis_id_and_read_as_by_its_name() {
+        let lower = Schema::new(vec![
+            KindDecl::new("transfer").with_fields(vec![FieldDecl::new("ack", FieldType::Bool)]),
+        ]);
+        let upper = Schema::new(vec![KindDecl::new("access").with_links(vec![
+            LinkDecl::new(
+                "request",
+                vec![LinkTo::Upstream(escapement_tickwave_decode::name(
+                    "transfer",
+                ))],
+            ),
+        ])]);
+        let low = item(0, 1_000, vec![Value::Bool(true)]);
+        let mut high = item(0, 1_000, vec![]);
+        high.links = vec![(LinkId(0), Ref::Upstream(low.id))];
+        let (lows, highs) = (
+            BTreeMap::from([(low.id, low.clone())]),
+            BTreeMap::from([(high.id, high.clone())]),
+        );
+        let labels = Labels::default();
+        let map = Mapping::IDENTITY;
+        let analyses = [
+            Panelled {
+                id: "wire",
+                name: "SWD",
+                schema: &lower,
+                labels: &labels,
+                items: &lows,
+                reads: None,
+                map,
+            },
+            Panelled {
+                id: "adi",
+                name: "ADIv5",
+                schema: &upper,
+                labels: &labels,
+                items: &highs,
+                reads: Some(0),
+                map,
+            },
+        ];
+        let found = Found {
+            previous: None,
+            next: None,
+            readers: vec![(1, high.id, LinkId(0))],
+            read_by: 3,
+            reading: false,
+        };
+        let tb = Ratio::integer(1_000_000_000).unwrap();
+        let sel = selected(&analyses, &found, 0, &low, tb);
+        assert_eq!(sel.citation, "wire/transfer/1000");
+        assert_eq!(sel.kind, "transfer");
+        assert_eq!(sel.readers.len(), 1);
+        assert!(
+            sel.readers[0].title.contains("(ADIv5, its request)"),
+            "{}",
+            sel.readers[0].title
+        );
+        assert_eq!(sel.more_readers.as_deref(), Some("and 2 more that read it"));
+        let up = selected(
+            &analyses,
+            &Found {
+                readers: vec![],
+                read_by: 0,
+                ..found
+            },
+            1,
+            &high,
+            tb,
+        );
+        assert_eq!(
+            up.links,
+            [Link {
+                role: "request".into(),
+                citation: "wire/transfer/1000".into(),
+                target: Some((0, low.id))
+            }]
+        );
+        let text = sel.as_text();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[..4],
+            [
+                sel.heading.as_str(),
+                sel.when.as_str(),
+                sel.status.as_str(),
+                "wire/transfer/1000"
+            ]
+        );
+        assert_eq!(lines.last(), Some(&"and 2 more that read it"));
+    }
+}

@@ -31,7 +31,7 @@ pub use decode::{
     Reached, UNDER, WINDOW_ITEMS_AT_MOST,
 };
 pub use escapement_tickwave_view as view;
-pub use graph::{Driven, Extras, Graph, Shown};
+pub use graph::{DecodedPaint, Driven, Extras, Graph, Shown};
 pub use palette::Palette;
 pub use state::{ViewState, Window, Y};
 pub use strip::Strip;

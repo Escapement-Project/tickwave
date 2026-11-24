@@ -87,22 +87,22 @@ pub struct Graph<'a> {
     gutter: f32,
 }
 
-/// A stretch of a wire painted by the role that drives it, from decoded output: the role by its
-/// index in the roles handed with it, and the span in axis ticks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Driven {
-    pub role: u16,
-    pub span: Range<i64>,
-}
+pub use escapement_tickwave_view::roles::Driven;
 
-/// Paint from decoded output: its stretches, the channels they paint (empty: every one), the
-/// roles their indices name, and whether they come from a provisional window; and the markers a
-/// decode resolves from a sidecar's aliases of decoded items.
+/// One analysis's paint from decoded output: its stretches, the channels they paint (empty: every
+/// one), and the roles their indices name, the analysis's own.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Decoded<'a> {
+pub struct DecodedPaint<'a> {
     pub paints: &'a [Driven],
     pub channels: &'a [String],
     pub roles: &'a [Role],
+}
+
+/// Paint from decoded output, an analysis's at a time, and whether it comes from a provisional
+/// window; and the markers a decode resolves from a sidecar's aliases of decoded items.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Decoded<'a> {
+    pub paints: &'a [DecodedPaint<'a>],
     pub provisional: bool,
     pub cited: &'a [CitedMarker],
 }
@@ -183,20 +183,13 @@ impl<'a> Graph<'a> {
         self
     }
 
-    /// Paint from decoded output over the window, on `channels` (empty: every one), with the
-    /// roles its decoders declare, which a paint's role indexes: a part of a wire painted by who
-    /// drives it. A role the sidecar declares keeps the sidecar's look, and a decoder's role it
-    /// does not declare is added after the sidecar's. Paint the sidecar gives draws over decoded
-    /// paint.
-    pub fn decoded_paint(
-        mut self,
-        paints: &'a [Driven],
-        channels: &'a [String],
-        roles: &'a [Role],
-    ) -> Self {
+    /// Paint from decoded output over the window, each analysis's on its channels with the roles
+    /// its decoder declares, which a paint's role indexes: a part of a wire painted by who drives
+    /// it. A role the sidecar declares keeps the sidecar's look, and a decoder's role it does not
+    /// declare is added after the sidecar's. Where two analyses paint a channel at a tick, the
+    /// later draws it. Paint the sidecar gives draws over decoded paint.
+    pub fn decoded_paint(mut self, paints: &'a [DecodedPaint<'a>]) -> Self {
         self.decoded.paints = paints;
-        self.decoded.channels = channels;
-        self.decoded.roles = roles;
         self
     }
 
@@ -900,14 +893,17 @@ impl Widget for Graph<'_> {
             self.ask(wanted, &view.window, held.as_ref(), asking);
         }
         let paints = held.as_ref().map_or(&[][..], |h| &h.answer.markers.paints);
-        let declared = self.decoded.roles;
-        let roles: Cow<[Role]> = if declared.is_empty() {
+        let declared = (self.decoded.paints.iter()).flat_map(|p| p.roles);
+        let roles: Cow<[Role]> = if declared.clone().next().is_none() {
             Cow::Borrowed(&facts.roles[..])
         } else {
-            let extra = declared
-                .iter()
-                .filter(|r| !facts.roles.iter().any(|d| d.name == r.name));
-            Cow::Owned(facts.roles.iter().chain(extra).cloned().collect())
+            let mut roles = facts.roles.to_vec();
+            for r in declared {
+                if !roles.iter().any(|d| d.name == r.name) {
+                    roles.push(r.clone());
+                }
+            }
+            Cow::Owned(roles)
         };
         draw::graph(
             ui,

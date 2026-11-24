@@ -12,6 +12,9 @@
 //! - `decoding`: a recipe's analyses bound over a recording as a view decodes them: the record,
 //!   the forward pass, the window chains a view derives, the sidecar's aliases of decoded items,
 //!   and the Decoders tab's changes. The host runs it on a thread or in a worker of its own.
+//! - Layout: the lanes a track lays its items on (`Lanes`), and the stretches of a wire a decode
+//!   paints by who drives them (`driver_paint`).
+//! - `selected`: the side panel's Selected tab, as text.
 //!
 //! A view fits the text to its widths and draws it. Where a choice turns on a width, as whether a
 //! window is too crowded to draw items apart, the width is in points.
@@ -24,10 +27,13 @@ use escapement_tickwave_decode::{Closed, Item, Status, Value};
 pub mod decoding;
 mod density;
 mod index;
+mod layout;
+pub mod selected;
 mod text;
 
 pub use density::Density;
 pub use index::{Found, Index, LINE_AT_MOST, Line, READ_AT_MOST, Shown};
+pub use layout::{Driven, Lanes, driver_paint, painted};
 pub use text::{
     Labels, Row, candidates, field_name, flat_fields, heading, label, link_role, part_texts,
     part_title, status, time, unknowns, when,

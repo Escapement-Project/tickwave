@@ -434,6 +434,18 @@ impl Running {
         }
     }
 
+    /// The channels the decode paints by who drives them, each with the lane whose items paint it,
+    /// as `crate::painted` finds them.
+    pub fn painted(&self) -> Vec<(String, usize)> {
+        let tables = |id: AnalysisId| {
+            let name = self.host.name(id);
+            (self.recipe.analyses.iter())
+                .find(|t| t.id == name)
+                .map_or(&[][..], |t| &t.inputs[..])
+        };
+        crate::painted((self.lanes.iter()).map(|l| (self.host.definition(l.id), tables(l.id))))
+    }
+
     /// Whether lane `k`'s chain is held, the record giving it whole.
     pub fn held(&self, k: usize) -> bool {
         self.host.held(self.lanes[self.lanes[k].root].id)

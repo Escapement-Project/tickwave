@@ -672,11 +672,13 @@ fn stretches(f: &Frame, c: usize, rect: Rect) -> Vec<(Rect, Pen)> {
     let ppp = f.pixels_per_point;
     let column = |t: i64| ((f.view.x(t as f64) - rect.left()) * ppp).round() as i64;
     let d = f.decoded;
-    let painted = d.channels.is_empty() || d.channels.iter().any(|n| n == name);
-    let decoded: Vec<(i64, i64, &str)> = (d.paints.iter().filter(|_| painted))
-        .filter_map(|q| {
-            let role = d.roles.get(usize::from(q.role))?;
-            Some((column(q.span.start), column(q.span.end), role.name.as_str()))
+    let decoded: Vec<(i64, i64, &str)> = (d.paints.iter())
+        .filter(|set| set.channels.is_empty() || set.channels.iter().any(|n| n == name))
+        .flat_map(|set| {
+            (set.paints.iter()).filter_map(|q| {
+                let role = set.roles.get(usize::from(q.role))?;
+                Some((column(q.span.start), column(q.span.end), role.name.as_str()))
+            })
         })
         .collect();
     let sidecar: Vec<(i64, i64, &str)> = (f.paints.iter())

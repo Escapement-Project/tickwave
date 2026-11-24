@@ -26,7 +26,7 @@ use escapement_tickwave_egui::panel::{Analysis, Panel, PanelState};
 use escapement_tickwave_egui::track::{
     self, Density, Labels, Track, condition, decoder_roles, driver_paints,
 };
-use escapement_tickwave_egui::{Graph, ViewState, Viewer, Window};
+use escapement_tickwave_egui::{DecodedPaint, Graph, ViewState, Viewer, Window};
 use escapement_tickwave_view::cursor::timeline_map;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -395,6 +395,11 @@ fn draw(ui: &mut egui::Ui, host: &mut Host2) {
         )
     });
     let roles = decoder_roles(&first.schema);
+    let paint = [DecodedPaint {
+        paints: &paints,
+        channels: &host.painted,
+        roles: &roles,
+    }];
     let lit = (host.panel.lit)
         .map(|l| host.map.axis_saturating(l.start)..host.map.axis_saturating(l.end));
     let gutter = (host.decoded.iter())
@@ -406,7 +411,7 @@ fn draw(ui: &mut egui::Ui, host: &mut Host2) {
             .lit(lit)
             .motion(false)
             .lanes(&host.lanes)
-            .decoded_paint(&paints, &host.painted, &roles)
+            .decoded_paint(&paint)
             .decoded_provisional(host.provisional),
     );
     host.heights.clear();
@@ -782,11 +787,16 @@ fn graph_frame_times() {
                         s.plot.end - s.plot.start,
                     )
                 });
+                let paint = [DecodedPaint {
+                    paints: &paints,
+                    channels: &painted,
+                    roles: &roles,
+                }];
                 let response = ui.add(
                     Graph::lanes_only(&viewer, state, &face.palette)
                         .motion(false)
                         .lanes(&lanes)
-                        .decoded_paint(&paints, &painted, &roles),
+                        .decoded_paint(&paint),
                 );
                 let Some(s) = Graph::shown(&response) else {
                     return;

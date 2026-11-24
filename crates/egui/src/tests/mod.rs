@@ -482,12 +482,13 @@ pub struct Host {
     pub provisional: bool,
     /// A span lit from elsewhere, in axis ticks.
     pub lit: Option<std::ops::Range<i64>>,
-    /// Paint from decoded output, the channels it paints and the decoder's roles.
-    pub decoded: (
+    /// Paint from decoded output, an analysis's at a time: its stretches, the channels it paints
+    /// and the decoder's roles.
+    pub decoded: Vec<(
         Vec<crate::Driven>,
         Vec<String>,
         Vec<escapement_tickwave_view::format::annotations::Role>,
-    ),
+    )>,
 }
 
 pub fn harness(state: ViewState) -> Harness<'static, Host> {
@@ -526,6 +527,13 @@ pub fn harness_at(state: ViewState, pixels_per_point: f32) -> Harness<'static, H
             |ui, host: &mut Host| {
                 let Some(viewer) = &host.viewer else { return };
                 host.id = Some(ui.make_persistent_id(IdSalt::new(SALT)));
+                let decoded: Vec<crate::DecodedPaint<'_>> = (host.decoded.iter())
+                    .map(|(paints, channels, roles)| crate::DecodedPaint {
+                        paints,
+                        channels,
+                        roles,
+                    })
+                    .collect();
                 let graph = match host.trace {
                     Some(t) => Graph::new(viewer, &mut host.state, &host.palette, t),
                     None => Graph::lanes_only(viewer, &mut host.state, &host.palette),
@@ -537,7 +545,7 @@ pub fn harness_at(state: ViewState, pixels_per_point: f32) -> Harness<'static, H
                     .extras(host.extras)
                     .now(host.now)
                     .motion(host.motion)
-                    .decoded_paint(&host.decoded.0, &host.decoded.1, &host.decoded.2)
+                    .decoded_paint(&decoded)
                     .decoded_provisional(host.provisional)
                     .lit(host.lit.clone())
                     .id_salt(SALT);

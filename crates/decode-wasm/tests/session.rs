@@ -344,6 +344,7 @@ fn a_session_binds_a_sidecars_tables_and_says_what_each_analysis_is() {
     );
     assert_eq!(a["tables"][0]["id"], "wire");
     assert!(a["presets"].as_array().unwrap().len() >= 3);
+    assert_eq!(a["painted"], serde_json::json!([["SWDIO", 0]]));
 }
 
 #[test]

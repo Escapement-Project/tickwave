@@ -4,6 +4,8 @@
 //! `web/src/roles.ts`, and both are held to `testdata/view/roles.json`, so a native renderer and
 //! the browser draw a role alike.
 
+use std::ops::Range;
+
 use escapement_tickwave_format::annotations::Role;
 use escapement_tickwave_format::annotations::roles::{dash_fits, weight_fits};
 
@@ -35,6 +37,14 @@ impl<C> Default for Host<C> {
             dash: None,
         }
     }
+}
+
+/// A stretch of a wire painted by the role that drives it, from decoded output: the role by its
+/// index in the roles handed with it, and the span in axis ticks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Driven {
+    pub role: u16,
+    pub span: Range<i64>,
 }
 
 /// Where a look's colour comes from.
