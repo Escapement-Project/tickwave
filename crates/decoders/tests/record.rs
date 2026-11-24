@@ -1134,6 +1134,41 @@ fn a_checkpoint_that_breaks_a_rule_leaves_its_chain_and_the_rest_of_the_record_s
     );
 }
 
+/// A checkpoint its frame decodes but that breaks a rule as it is restored leaves its chain without
+/// checkpoints, as a frame that doesn't decode does: here one the frame lacks. Restoring several
+/// of a frame stops at it.
+#[test]
+fn a_checkpoint_that_breaks_a_rule_as_it_restores_leaves_its_chain() {
+    let (rec, recipe) = swd();
+    let reg = registry();
+    let w = written(&rec, &recipe, &reg);
+    let h = bound(&rec, &recipe, &reg, &[]);
+    let r = Reading::new(
+        rec::Opened::open_whole(&w.record, &expect(&rec)).unwrap(),
+        &h,
+        &recipe,
+    );
+    let root = h.index("swd").unwrap();
+    let at = r.checkpoints(root).unwrap()[0];
+    let frame = frame_of(&r, &w.record, at);
+    let lacking = At {
+        index: usize::MAX,
+        ..at
+    };
+    let restored = r.restore_frame(&h, root, &[lacking, at], frame);
+    assert!(
+        restored.len() == 1 && restored[0].is_err(),
+        "stops at the first"
+    );
+    let why = r.checkpoints(root).unwrap_err();
+    assert!(why.contains("broke"), "{why}");
+    assert!(r.latest_at(root, Tick::MAX).is_none());
+    assert!(
+        r.checkpoint(&h, root, at, frame).is_err(),
+        "nor another of its checkpoints"
+    );
+}
+
 #[test]
 fn a_checkpoint_is_taken_only_where_the_chain_is_quiet_and_restores_from_a_host_keeping_items() {
     let (rec, recipe) = swd();

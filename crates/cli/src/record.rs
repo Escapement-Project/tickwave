@@ -257,17 +257,20 @@ fn unrestored(reading: &Reading, host: &Host, recipe: &Recipe, bytes: &[u8]) -> 
             Ok(at) => at,
             Err(why) => return Some(format!("analysis {:?}: its checkpoints: {why}", t.id)),
         };
-        for &at in at {
-            let frame = (reading.opened.frame_at(at.frame)).and_then(|(offset, len)| {
+        // A frame's checkpoints are restored from one decode of it.
+        for ats in at.chunk_by(|a, b| a.frame == b.frame) {
+            let k = ats[0].frame;
+            let frame = (reading.opened.frame_at(k)).and_then(|(offset, len)| {
                 bytes.get(offset as usize..(offset + u64::from(len)) as usize)
             });
             let Some(frame) = frame else {
                 return Some(format!(
-                    "analysis {:?}: its head lists checkpoint frame {}, which the record lacks",
-                    t.id, at.frame
+                    "analysis {:?}: its head lists checkpoint frame {k}, which the record lacks",
+                    t.id
                 ));
             };
-            if let Err(e) = reading.checkpoint(host, root, at, frame) {
+            let restored = reading.restore_frame(host, root, ats, frame);
+            if let Some((at, Err(e))) = ats.iter().zip(&restored).find(|(_, r)| r.is_err()) {
                 return Some(format!(
                     "analysis {:?}: its checkpoint at {} doesn't restore: {e}",
                     t.id, at.entry.consumed
@@ -845,5 +848,44 @@ inputs = { transfers = { analysis = "swd" } }
         assert_eq!(check(true), None, "as written");
         with_record(&case.rec, None);
         assert_eq!(check(false), Some(STALE_EXIT), "taken out again");
+    }
+
+    /// `--check` restores each checkpoint from its own frame: in a record of several, one broken
+    /// in the last frame is found.
+    #[test]
+    fn check_restores_each_checkpoint_from_its_own_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.tickwave");
+        swd(&path, &[600, 900, 400]);
+        let sidecar = sidecar(&path, TABLES);
+        let tables = Tables::Sidecar(&sidecar);
+        let mut often = options();
+        often.spacing = 1 << 8;
+        let rec = open(&path).unwrap();
+        let (mut file, _, footer) = crate::read_footer(&path).unwrap();
+        let recipe = recipe_of(&path, &mut file, &footer, tables).unwrap();
+        let w = record::write_with(&rec, &recipe, &registry(), often).unwrap();
+        let (payload, head) = rec::payload(&w.head, &w.density, &w.chains).unwrap();
+        assert!(head.frames.len() > 1, "{} frames", head.frames.len());
+        let check = || exit(check(&registry(), &path, tables, false, options()));
+        with_record(&path, Some(&rec::record(&payload)));
+        assert_eq!(check(), None, "every checkpoint restores");
+        let last = head.frames.last().unwrap();
+        let consumed = last.checkpoints[0].consumed;
+        let mut chains = w.chains.clone();
+        let c = (chains.iter_mut()).find(|c| c.wire == last.wire).unwrap();
+        let (_, _, bytes) = (c.checkpoints.iter_mut())
+            .find(|(at, _, _)| *at == consumed)
+            .unwrap();
+        let mut cut = rec::decode_checkpoint(bytes, consumed).unwrap();
+        cut.analyses[0].decoder.truncate(1);
+        *bytes = rec::encode_checkpoint(&cut, consumed).unwrap();
+        let (payload, _) = rec::payload(&w.head, &w.density, &chains).unwrap();
+        with_record(&path, Some(&rec::record(&payload)));
+        assert_eq!(
+            check(),
+            Some(DIFFERS_EXIT),
+            "the last frame's first doesn't restore"
+        );
     }
 }

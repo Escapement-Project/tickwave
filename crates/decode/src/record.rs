@@ -876,41 +876,74 @@ impl Reading {
         at: At,
         frame: &[u8],
     ) -> Result<Checkpoint, CheckpointError> {
+        self.restore_frame(host, root, &[at], frame)
+            .pop()
+            .expect("one checkpoint asked for")
+    }
+
+    /// Checkpoints `ats` of `root`'s chain, all of one frame, restored on `host` from `frame`,
+    /// its bytes, as `checkpoint` restores each: the frame decoded once. Each one's result, in
+    /// order, to the first that breaks a rule, after which the chain has no checkpoints.
+    pub fn restore_frame(
+        &self,
+        host: &Host,
+        root: AnalysisId,
+        ats: &[At],
+        frame: &[u8],
+    ) -> Vec<Result<Checkpoint, CheckpointError>> {
+        let broke = |why: String| vec![Err(CheckpointError::Broken(why))];
         if let Err(why) = self.checkpoints(root) {
-            return Err(CheckpointError::Broken(why));
+            return broke(why);
         }
         let order = match self.chains.iter().find(|(r, _, _)| *r == root) {
             Some((_, _, Ok(t))) => &t.order,
-            _ => {
-                return Err(CheckpointError::Broken(
-                    "not a chain the reader takes".into(),
-                ));
-            }
+            _ => return broke("not a chain the reader takes".into()),
         };
-        let restored = (self.opened.checkpoints(at.frame, frame))
-            .map_err(|e| CheckpointError::Broken(e.0))
-            .and_then(|mut cps| {
-                if at.index >= cps.len() {
-                    return Err(CheckpointError::Broken("no such checkpoint".into()));
-                }
-                let mut data = cps.swap_remove(at.index);
-                if data.analyses.len() != order.len() {
-                    return Err(CheckpointError::Broken(
-                        "a checkpoint of another number of analyses than the chain".into(),
-                    ));
-                }
-                // In the host's order of the analyses, which its tables' order can change.
-                let mut by: Vec<(AnalysisId, rec::State)> =
-                    order.iter().copied().zip(data.analyses).collect();
-                by.sort_by_key(|(a, _)| *a);
-                data.analyses = by.into_iter().map(|(_, s)| s).collect();
-                host.checkpoint_from_data(root, at.entry.consumed, at.entry.observed, &data)
-            });
-        if let Err(CheckpointError::Broken(why)) = &restored {
+        let mut cps: Vec<Option<rec::Checkpoint>> = match ats.first() {
+            None => return vec![],
+            Some(first) => match self.opened.checkpoints(first.frame, frame) {
+                Ok(cps) => cps.into_iter().map(Some).collect(),
+                Err(e) => return self.broke(root, broke(e.0)),
+            },
+        };
+        debug_assert!(ats.iter().all(|a| a.frame == ats[0].frame), "one frame's");
+        let mut out = Vec::with_capacity(ats.len());
+        for at in ats {
+            let restored = (cps.get_mut(at.index).and_then(Option::take))
+                .ok_or_else(|| CheckpointError::Broken("no such checkpoint".into()))
+                .and_then(|mut data| {
+                    if data.analyses.len() != order.len() {
+                        return Err(CheckpointError::Broken(
+                            "a checkpoint of another number of analyses than the chain".into(),
+                        ));
+                    }
+                    // In the host's order of the analyses, which its tables' order can change.
+                    let mut by: Vec<(AnalysisId, rec::State)> =
+                        order.iter().copied().zip(data.analyses).collect();
+                    by.sort_by_key(|(a, _)| *a);
+                    data.analyses = by.into_iter().map(|(_, s)| s).collect();
+                    host.checkpoint_from_data(root, at.entry.consumed, at.entry.observed, &data)
+                });
+            let broken = matches!(restored, Err(CheckpointError::Broken(_)));
+            out.push(restored);
+            if broken {
+                return self.broke(root, out);
+            }
+        }
+        out
+    }
+
+    /// `results`, a chain's restores, its last one's rule broken recorded against `root`.
+    fn broke(
+        &self,
+        root: AnalysisId,
+        results: Vec<Result<Checkpoint, CheckpointError>>,
+    ) -> Vec<Result<Checkpoint, CheckpointError>> {
+        if let Some(Err(CheckpointError::Broken(why))) = results.last() {
             let mut broken = self.broken.lock().unwrap_or_else(|e| e.into_inner());
             broken.push((root, why.clone()));
         }
-        restored
+        results
     }
 }
 
