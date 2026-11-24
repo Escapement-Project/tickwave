@@ -10,7 +10,7 @@ use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Reg
 use escapement_tickwave_decode::{
     Bound, Definition, InputDecl, Notation, Setting, SettingDecl, SettingId, SettingType, Time,
 };
-use escapement_tickwave_present::decoding::Change;
+use escapement_tickwave_present::decoding::{Change, held, setting_time as time};
 
 use super::Panel;
 
@@ -362,35 +362,6 @@ impl Panel<'_> {
             }
         }
     }
-}
-
-/// Time setting `id` as `bound` holds it: its ticks, as a time.
-fn time(bound: &Bound, id: SettingId) -> Option<Time> {
-    match bound.time(id)? {
-        0 => Some(Time::ZERO),
-        t => Time::from_ticks(t, bound.tick()?),
-    }
-}
-
-/// Every setting an analysis takes, at the value it is bound with.
-fn held(def: &Definition, bound: &Bound) -> Vec<(String, Setting)> {
-    (def.settings.iter().enumerate())
-        .filter(|(_, d)| d.applies_to(bound.input()))
-        .filter_map(|(s, d)| {
-            let id = SettingId(u16::try_from(s).ok()?);
-            let value = match &d.ty {
-                SettingType::Flag { .. } => Setting::Flag(bound.flag(id)?),
-                SettingType::Int { .. } => Setting::Int(bound.int(id)?),
-                SettingType::Choice { names, .. } => {
-                    Setting::Name(names.get(bound.choice(id)?)?.clone())
-                }
-                SettingType::List { .. } => Setting::List(bound.list(id)?.to_vec()),
-                SettingType::Time { .. } => Setting::Time(time(bound, id)?),
-                _ => return None,
-            };
-            Some((d.name.to_string(), value))
-        })
-        .collect()
 }
 
 /// A setting's whole number as its notation reads, decimal where it gives none: in hex, as

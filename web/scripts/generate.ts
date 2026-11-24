@@ -11,6 +11,14 @@
 //   it, a key this version doesn't know in every line, and fixtures/decoding.bundle.tickwave with
 //   a 1.1 sidecar of a `[[decode]]` table and an alias of a decoded item, where the converter
 //   (target/release/tickwave) has been built.
+// - fixtures/swd-long.tickwave: 48 ms of synthetic SWD at 4 MHz, 2,000 pairs of MEM-AP reads
+//   through DRW, in blocks of 4 KiB decoded: a recording whose blocks lie past the 32 KiB a
+//   reader reads first, written by the converter from a VCD.
+// - fixtures/decoding.record.tickwave, fixtures/swd-long.record.tickwave,
+//   fixtures/jtag-dap.record.tickwave and fixtures/cjtag.record.tickwave: decode records written
+//   in by `tickwave decode --record`, of the bundle's own table, of SWD on swd-long, and of the
+//   decoders' synthetic JTAG and cJTAG fixtures with the recipes beside them
+//   (fixtures/<name>.recipe.toml), where the converter has been built.
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,6 +34,8 @@ console.log("fixtures/identify-swd.swd.jsonl");
 
 const cli = resolve(web, "../target/release/tickwave");
 for (const f of ["identify-swd", "roles", "later", "later-lines", "decoding"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
+for (const f of ["decoding", "swd-long", "jtag-dap", "cjtag"]) rmSync(resolve(web, `fixtures/${f}.record.tickwave`), { force: true });
+rmSync(resolve(web, "fixtures/swd-long.tickwave"), { force: true });
 if (!existsSync(cli)) console.log(`no ${cli}: the bundle test will skip`);
 else {
   // A converter older than the sidecar's fields refuses it; that skips the bundle test, loudly,
@@ -64,4 +74,70 @@ else {
   } catch {
     console.log(`${cli} refused the sidecar (see above): the bundle test will skip`);
   }
+  try {
+    const vcd = mkdtempSync(resolve(tmpdir(), "tickwave-swd-"));
+    writeFileSync(resolve(vcd, "swd.vcd"), swdVcd(2000));
+    run(cli, ["convert", "vcd", resolve(vcd, "swd.vcd"), "-o", "fixtures/swd-long.tickwave", "--channel", "top.SWCLK=SWCLK", "--channel", "top.SWDIO=SWDIO", "--block-kib", "4", "--level", "3"]);
+    rmSync(vcd, { recursive: true });
+    console.log("fixtures/swd-long.tickwave");
+    writeFileSync(resolve(vcd + ".toml"), '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n');
+    run(cli, ["decode", "fixtures/swd-long.tickwave", "--recipe", vcd + ".toml", "--record", "-o", "fixtures/swd-long.record.tickwave"]);
+    rmSync(vcd + ".toml");
+    console.log("fixtures/swd-long.record.tickwave");
+    run(cli, ["decode", "fixtures/decoding.bundle.tickwave", "--record", "-o", "fixtures/decoding.record.tickwave"]);
+    console.log("fixtures/decoding.record.tickwave");
+    for (const name of ["jtag-dap", "cjtag"]) {
+      run(cli, ["decode", `../testdata/decoders/${name}.tickwave`, "--recipe", `fixtures/${name}.recipe.toml`, "--record", "-o", `fixtures/${name}.record.tickwave`]);
+      console.log(`fixtures/${name}.record.tickwave`);
+    }
+  } catch {
+    console.log(`${cli} wrote no decode record (see above): the decode tests will skip`);
+  }
+}
+
+/** SWD at about 4 MHz on 1 ns ticks as a VCD: SELECT, CSW and TAR written, then `reads` pairs
+ * of DRW and RDBUFF reads, each bit's SWDIO set at its start and SWCLK high through its second
+ * half. */
+function swdVcd(reads: number): string {
+  const bits: boolean[] = Array(8).fill(false);
+  const put = (ap: boolean, read: boolean, addr: number, data: number) => {
+    const [a2, a3] = [(addr & 4) !== 0, (addr & 8) !== 0];
+    bits.push(true, ap, read, a2, a3, (ap !== read) !== (a2 !== a3), false, true, true, true, false, false);
+    if (!read) bits.push(true);
+    let ones = 0;
+    for (let k = 0; k < 32; k++) {
+      const b = ((data >>> k) & 1) === 1;
+      ones += Number(b);
+      bits.push(b);
+    }
+    bits.push(ones % 2 === 1);
+    if (read) bits.push(true);
+    bits.push(false, false);
+  };
+  put(false, false, 0x8, 0);
+  put(true, false, 0x0, 0x2300_0012);
+  put(true, false, 0x4, 0x2000_0000);
+  for (let k = 0; k < reads; k++) {
+    put(true, true, 0xc, 0);
+    put(false, true, 0xc, Math.imul(k, 2_654_435_761) >>> 0);
+  }
+  bits.push(...Array(8).fill(false));
+  const out = ["$timescale 1ns $end", "$scope module top $end", "$var wire 1 ! SWCLK $end", '$var wire 1 " SWDIO $end', "$upscope $end", "$enddefinitions $end", "#0", "0!", '0"'];
+  // Each half period 115 to 135 ns, as a probe's clock wanders: enough that its blocks don't
+  // compress to nothing.
+  let [level, at, seed] = [false, 10, 1];
+  const half = () => {
+    seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+    return 115 + (seed >>> 16) % 21;
+  };
+  for (const b of bits) {
+    out.push(`#${at}`, "0!");
+    if (b !== level) out.push(`${b ? 1 : 0}"`);
+    level = b;
+    at += half();
+    out.push(`#${at}`, "1!");
+    at += half();
+  }
+  out.push(`#${at}`, "0!");
+  return out.join("\n") + "\n";
 }

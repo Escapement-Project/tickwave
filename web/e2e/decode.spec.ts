@@ -1,0 +1,363 @@
+// The decode worker (tickwave-decode-worker.js and tickwave-decode.wasm) through its page side, on
+// e2e/pages/decode.html: recordings whose decode records the CLI wrote (scripts/generate.ts), the
+// SWD capture's and the decoders' synthetic JTAG and cJTAG fixtures', and the SWD capture without
+// one. No element draws them yet: each test asks the protocol directly.
+
+import { test, expect, type Page } from "@playwright/test";
+import { existsSync, readFileSync } from "node:fs";
+import { parse } from "smol-toml";
+import type { Analysis, Waiting } from "../src/annotations.ts";
+import type { Hold } from "./decode-harness.ts";
+import type { Aliases, Analyses, Bound, DecodePush, DecodeWindow, Fetched, ItemKey, LaneAnswer, ListPage, Selected, TextPage } from "../src/decode/protocol.ts";
+import type { BindOptions } from "../src/decode/client.ts";
+
+const PAGE = "/e2e/pages/decode.html";
+const SWD = "/fixtures/decoding.record.tickwave";
+/** 381 KB: its blocks lie past the 32 KiB an open reads first. */
+const LONG = "/fixtures/swd-long.record.tickwave";
+const JTAG = "/fixtures/jtag-dap.record.tickwave";
+const CJTAG = "/fixtures/cjtag.record.tickwave";
+const RECORDS = [SWD, LONG, JTAG, CJTAG].every((f) => existsSync(f.slice(1)));
+
+/** The bundle's own table. */
+const WIRE: Analysis[] = [{ id: "wire", decoder: "swd", version: 1, label: null, inputs: { SWCLK: "SWCLK", SWDIO: "SWDIO" }, settings: {} }];
+
+/** A recipe beside the fixtures, as the viewer's sidecar read gives its tables. */
+function recipe(name: string): Analysis[] {
+  const toml = parse(readFileSync(`fixtures/${name}.recipe.toml`, "utf8")) as { decode: (Omit<Analysis, "label" | "settings"> & Partial<Analysis>)[] };
+  return toml.decode.map((d) => ({ ...d, label: d.label ?? null, settings: d.settings ?? {} }));
+}
+
+/** The SWD capture's first read, at 377 ms, in a window of 300 µs. */
+const READ: DecodeWindow = { start: 377_000_000, end: 377_300_000, width: 1200 };
+/** 100 µs in the middle of swd-long. */
+const MIDDLE: DecodeWindow = { start: 24_000_000, end: 24_100_000, width: 1200 };
+
+const alias = (place: number, ref: string): Waiting => ({ place, alias: { id: `cited-${place}`, ref, label: "cited", kind: null, text: null, paint: null, values: null } });
+
+test.skip(!RECORDS, "needs target/release/tickwave: scripts/generate.ts writes the records with it");
+
+const tags = { n: 0 };
+const tagged = (src: string) => {
+  const tag = `decode-${process.pid}-${Date.now()}-${tags.n++}`;
+  return { tag, src: `${src}?tag=${tag}` };
+};
+
+async function open(page: Page, url = PAGE): Promise<void> {
+  await page.goto(url);
+  await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready === true);
+}
+
+function bind(page: Page, name: string, src: string, tables: Analysis[], aliases: Waiting[] = [], options: BindOptions = {}, asFile = false): Promise<Bound> {
+  return page.evaluate(
+    ([name, src, tables, aliases, options, asFile]) => (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.bind(name, src, tables, aliases, options, asFile),
+    [name, src, tables, aliases, options, asFile] as const,
+  );
+}
+
+/** Calls `method` of recording `name`'s `Decoding` in the page. */
+function ask<T>(page: Page, name: string, method: string, ...args: unknown[]): Promise<T> {
+  return page.evaluate(
+    ([name, method, args]) => {
+      const d = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.get(name) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+      return d[method](...args);
+    },
+    [name, method, args] as const,
+  ) as Promise<T>;
+}
+
+/** Calls `method` and gives the error's name and message, or "answered". */
+function failing(page: Page, name: string, method: string, ...args: unknown[]): Promise<string> {
+  return page.evaluate(
+    ([name, method, args]) => {
+      const d = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.get(name) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+      return d[method](...args).then(
+        () => "answered",
+        (e: Error) => `${e.name}: ${e.message}`,
+      );
+    },
+    [name, method, args] as const,
+  );
+}
+
+/** Binds and gives the error's name and message, or "bound". */
+function failingBind(page: Page, src: string, tables: Analysis[], options: BindOptions = {}): Promise<string> {
+  return page.evaluate(
+    ([src, tables, options]) =>
+      (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.bind("failing", src, tables, [], options).then(
+        () => "bound",
+        (e: Error) => `${e.name}: ${e.message}`,
+      ),
+    [src, tables, options] as const,
+  );
+}
+
+const pushes = (page: Page) => page.evaluate(() => (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.pushes as DecodePush[]);
+
+async function log(tag: string): Promise<{ port: number; url: string; range: string | null; status: number }[]> {
+  return (await fetch(`http://127.0.0.1:8124/__log?tag=${tag}`)).json();
+}
+
+test("a recording with a decode record binds from its tail and the record's head, and a window derives from what its plan fetched", async ({ page }) => {
+  await open(page);
+  const { tag, src } = tagged(LONG);
+  const bound = await bind(page, "a", src, WIRE);
+  expect(bound.analyses.record).toBe("read");
+  expect(bound.analyses.analyses.map((a) => [a.id, a.held, a.record])).toEqual([["wire", true, "decode record: in use"]]);
+  // The tail and the magic; the record's head is in the tail. Nothing of the channels.
+  const opening = await log(tag);
+  expect(opening.map((r) => r.range).sort()).toEqual(["bytes=-32768", "bytes=0-7"]);
+  const lanes = await ask<LaneAnswer[]>(page, "a", "window", MIDDLE);
+  expect(lanes[0].provisional).toBe(false);
+  expect(lanes[0].deriving).toBe(false);
+  expect(lanes[0].items!.length).toBeGreaterThan(0);
+  const fetched = await ask<Fetched>(page, "a", "fetched");
+  expect(fetched.sync).toEqual({ requests: 0, bytes: 0 });
+  expect(fetched.whole).toBe(false);
+  const requests = await log(tag);
+  expect(requests.length).toBe(fetched.ahead.requests);
+  expect(requests.length).toBeGreaterThan(opening.length);
+  for (const r of requests) expect([r.status, r.range]).toEqual([206, expect.stringMatching(/^bytes=/)]);
+  expect(fetched.ahead.bytes).toBeLessThan(381_708 / 2 + 32_768);
+});
+
+test("a crowded window answers how many items start in each column, a narrow one its items with their labels, parts and paint", async ({ page }) => {
+  await open(page);
+  await bind(page, "a", SWD, WIRE);
+  const whole = await ask<LaneAnswer[]>(page, "a", "window", { start: 0, end: 523_583_100, width: 400, columns: { x0: 0, per: 523_583_100 / 400, count: 400 } });
+  expect(whole[0].items).toBeUndefined();
+  expect(whole[0].density!.counts).toHaveLength(400);
+  expect(whole[0].density!.counts.reduce((a, b) => a + b, 0)).toBeGreaterThan(100);
+  const lanes = await ask<LaneAnswer[]>(page, "a", "window", READ);
+  const items = lanes[0].items!;
+  for (const i of items) expect(i.start < READ.end && i.end >= READ.start).toBe(true);
+  const transfer = items.find((i) => i.parts.length > 0)!;
+  expect(transfer.labels.length).toBeGreaterThan(1);
+  expect(transfer.labels[0].length).toBeGreaterThanOrEqual(transfer.labels.at(-1)!.length);
+  expect(transfer.parts[0].texts).toHaveLength(3);
+  expect(lanes[0].paint!.length).toBeGreaterThan(0);
+});
+
+test("the panel's queries: an item selected, its analysis's List, and its Text", async ({ page }) => {
+  await open(page);
+  await bind(page, "a", SWD, WIRE);
+  const lanes = await ask<LaneAnswer[]>(page, "a", "window", READ);
+  const key = lanes[0].items!.find((i) => i.parts.length > 0)!.key;
+  const selected = await ask<Selected>(page, "a", "select", 0, key);
+  expect(selected.citation).toMatch(/^wire\/transfer\/\d+$/);
+  expect(selected.parts.length).toBeGreaterThan(0);
+  expect(selected.fields.length).toBeGreaterThan(0);
+  expect(selected.reading).toBe(false);
+  expect(await ask<Selected | null>(page, "a", "select", 0, { anchor: 1, kind: 0, disc: 0 } satisfies ItemKey)).toBeNull();
+  const list = await ask<ListPage>(page, "a", "list", 0, [], false, [0, 10]);
+  expect(list.reading).toBe(false);
+  expect(list.rows.length).toBe(Math.min(10, list.total));
+  for (const r of list.rows) expect(r.line).toContain(r.label);
+  // No reference decoder declares a text.
+  expect(await ask<TextPage>(page, "a", "text", 0, [0, 10])).toEqual({ reading: false, total: 0, lines: [] });
+});
+
+test("the Decoders tab's changes: a setting changed and set back, a decoder and a preset added, one removed, and one refused", async ({ page }) => {
+  await open(page);
+  const bound = await bind(page, "a", SWD, WIRE);
+  await ask(page, "a", "window", READ);
+  let a = await ask<Analyses>(page, "a", "change", { settings: { analysis: 0, values: { turnaround: 2 } } });
+  expect([a.analyses[0].held, a.tables[0].settings]).toEqual([false, { turnaround: 2 }]);
+  expect(a.analyses[0].record).toContain("not used");
+  expect((await ask<LaneAnswer[]>(page, "a", "window", READ))[0].items!.length).toBeGreaterThan(0);
+  a = await ask<Analyses>(page, "a", "change", { settings: { analysis: 0, values: { turnaround: 1 } } });
+  expect(a.analyses[0].held).toBe(true);
+  a = await ask<Analyses>(page, "a", "change", { add: [{ id: "adi", decoder: "adiv5", version: 1, label: null, inputs: { transfers: { analysis: "wire" } }, settings: {} }] });
+  expect(a.analyses.map((x) => [x.id, x.reads])).toEqual([
+    ["wire", null],
+    ["adi", 0],
+  ]);
+  a = await ask<Analyses>(page, "a", "change", { remove: 0 });
+  expect(a.analyses).toEqual([]);
+  expect(bound.analyses.presets).toContain("SWD, ADIv5, MEM-AP");
+  a = await ask<Analyses>(page, "a", "change", { preset: "SWD, ADIv5, MEM-AP" });
+  expect(a.analyses.map((x) => [x.id, x.reads])).toEqual([
+    ["swd", null],
+    ["adi", 0],
+    ["mem", 1],
+  ]);
+  a = await ask<Analyses>(page, "a", "change", { add: [{ id: "bad", decoder: "swd", version: 1, label: null, inputs: { SWCLK: "NOPE", SWDIO: "SWDIO" }, settings: {} }] });
+  expect(a.refused).toMatch(/NOPE/);
+  expect(await failing(page, "a", "change", { remove: 99 })).toBe("Error: no such analysis");
+});
+
+test("aliases of decoded items wait, then resolve current or missing, and say so as they change", async ({ page }) => {
+  await open(page);
+  await bind(page, "probe", SWD, WIRE);
+  const lanes = await ask<LaneAnswer[]>(page, "probe", "window", READ);
+  const cited = (await ask<Selected>(page, "probe", "select", 0, lanes[0].items![0].key)).citation;
+  const bound = await bind(page, "a", SWD, WIRE, [alias(0, cited), alias(1, "wire/transfer/1")]);
+  expect(bound.aliases.markers.map((m) => m.look)).toEqual(["pending", "pending"]);
+  await expect
+    .poll(async () => (await pushes(page)).filter((p): p is Extract<DecodePush, { push: "aliases" }> => p.push === "aliases").at(-1)?.aliases.markers.map((m) => m.look))
+    .toEqual(["current", "missing"]);
+  const last = (await pushes(page)).filter((p) => p.push === "aliases").at(-1) as { aliases: Aliases };
+  expect(last.aliases.lines.map(([c]) => c)).toEqual([cited, "wire/transfer/1"]);
+});
+
+test("a newer window supersedes one still fetching, and an abort stops one", async ({ page }) => {
+  await open(page);
+  // How many range reads binding makes, then sessions whose next read waits 5 s.
+  const probe = tagged(LONG);
+  await bind(page, "probe", probe.src, WIRE);
+  const n = (await log(probe.tag)).length;
+  const late = tagged(LONG);
+  await bind(page, "a", `${late.src}&after=${n}&until=${n + 1}&stall=5000`, WIRE);
+  // The second window goes once the first one's stalled read has reached the server: an aborted
+  // request that never did would leave the stall to the second one's.
+  const raced = await page.evaluate(
+    async ([first, second, tag, n]) => {
+      const d = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.get("a");
+      const t0 = performance.now();
+      const a = d.window(first).then(
+        () => "answered",
+        (e: Error) => e.name,
+      );
+      while ((await (await fetch(`/__log?tag=${tag}`)).json()).length <= n) await new Promise((r) => setTimeout(r, 10));
+      const b = d.window(second).then(
+        (l) => l[0].items!.length,
+        (e: Error) => e.message,
+      );
+      return { first: await a, second: await b, ms: performance.now() - t0 };
+    },
+    [MIDDLE, { ...MIDDLE, start: MIDDLE.start + 50_000, end: MIDDLE.end + 50_000 }, late.tag, n] as const,
+  );
+  expect(raced.first).toBe("AbortError");
+  expect(raced.second).toBeGreaterThan(0);
+  expect(raced.ms).toBeLessThan(4000);
+
+  const stalled = tagged(LONG);
+  await bind(page, "b", `${stalled.src}&after=${n}&until=${n + 1}&stall=5000`, WIRE);
+  const aborted = await page.evaluate(
+    async ([w, tag, n]) => {
+      const d = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.get("b");
+      const stop = new AbortController();
+      const t0 = performance.now();
+      const asked = d.window(w, stop.signal).then(
+        () => "answered",
+        (e: Error) => e.name,
+      );
+      while ((await (await fetch(`/__log?tag=${tag}`)).json()).length <= n) await new Promise((r) => setTimeout(r, 10));
+      stop.abort();
+      return { asked: await asked, ms: performance.now() - t0 };
+    },
+    [MIDDLE, stalled.tag, n] as const,
+  );
+  expect(aborted.asked).toBe("AbortError");
+  expect(aborted.ms).toBeLessThan(4000);
+  const after = await ask<LaneAnswer[]>(page, "b", "window", MIDDLE);
+  expect([after[0].deriving, after[0].provisional, after[0].items!.length > 0]).toEqual([false, false, true]);
+});
+
+test("a server that ignores ranges sends the whole file once, and every read is served from it", async ({ page }) => {
+  await open(page, `http://127.0.0.1:8125${PAGE}`);
+  const { tag, src } = tagged(SWD);
+  await bind(page, "a", src, WIRE);
+  const lanes = await ask<LaneAnswer[]>(page, "a", "window", READ);
+  expect(lanes[0].items!.length).toBeGreaterThan(0);
+  expect((await ask<Fetched>(page, "a", "fetched")).whole).toBe(true);
+  const whole = (await log(tag)).filter((r) => r.status === 200);
+  expect(whole.length).toBeGreaterThanOrEqual(1);
+  expect(whole.length).toBeLessThanOrEqual(2);
+});
+
+test("a read that fails or times out comes back as an error, and the worker goes on", async ({ page }) => {
+  await open(page);
+  const failed = tagged(LONG);
+  expect(await failingBind(page, `${failed.src}&after=0&fail=503`, WIRE)).toBe("TickwaveHttpError: swd-long.record.tickwave: HTTP 503");
+  const probe = tagged(LONG);
+  await bind(page, "probe", probe.src, WIRE);
+  const n = (await log(probe.tag)).length;
+  const later = tagged(LONG);
+  await bind(page, "a", `${later.src}&after=${n}&fail=503`, WIRE);
+  expect(await failing(page, "a", "window", MIDDLE)).toBe("TickwaveHttpError: swd-long.record.tickwave: HTTP 503");
+  const slow = tagged(LONG);
+  await bind(page, "b", `${slow.src}&after=${n}&until=${n + 1}&stall=3000`, WIRE, [], { timeout: 500 });
+  expect(await failing(page, "b", "window", MIDDLE)).toMatch(/^TickwaveNetworkError: swd-long.record.tickwave: no answer/);
+  // The read that timed out is made again, and answered.
+  const lanes = await ask<LaneAnswer[]>(page, "b", "window", MIDDLE);
+  expect([lanes[0].deriving, lanes[0].items!.length > 0]).toEqual([false, true]);
+  expect((await ask<LaneAnswer[]>(page, "probe", "window", MIDDLE))[0].items!.length).toBeGreaterThan(0);
+});
+
+/** How many items each analysis of recording `name` starts over [0, length), in `pieces` windows. */
+async function counted(page: Page, name: string, length: number, pieces: number): Promise<number[]> {
+  const counts: number[] = [];
+  for (let p = 0; p < pieces; p++) {
+    const [from, to] = [Math.floor((length * p) / pieces), Math.floor((length * (p + 1)) / pieces)];
+    for (const lane of await ask<LaneAnswer[]>(page, name, "window", { start: from, end: to, width: 2000 })) {
+      expect([lane.skipped, lane.provisional]).toEqual([false, false]);
+      const n = lane.items ? lane.items.filter((i) => from <= i.start && i.start < to).length : 0;
+      if (!lane.items) expect(lane.density!.counts.every((c) => c === 0)).toBe(true);
+      counts[lane.analysis] = (counts[lane.analysis] ?? 0) + n;
+    }
+  }
+  return counts;
+}
+
+/** The decoders' committed expected output's count of analysis `id`'s items in case `name`. */
+function expected(name: string, id: string): number {
+  const dir = "../crates/decoders/tests/expected";
+  for (const f of ["jtag", "jtag-dp", "adiv5", "mem-ap", "cjtag"]) {
+    const text = readFileSync(`${dir}/${f}.1.o1.s1.txt`, "utf8");
+    const at = text.indexOf(`case ${name} analysis ${id}\n`);
+    if (at >= 0) return Number(/\nitems (\d+)/.exec(text.slice(at))![1]);
+  }
+  throw new Error(`no expected output for ${name} ${id}`);
+}
+
+test("the decoders' synthetic JTAG and cJTAG recordings derive from their records what a pass decodes", async ({ page }) => {
+  await open(page);
+  // Their lengths, as `tickwave info` gives them.
+  for (const [name, src, length] of [
+    ["jtag-dap", JTAG, 641_200],
+    ["cjtag", CJTAG, 359_400],
+  ] as const) {
+    const bound = await bind(page, name, src, recipe(name));
+    expect(bound.analyses.analyses.every((a) => a.held)).toBe(true);
+    const counts = await counted(page, name, length, 64);
+    expect(counts).toEqual(bound.analyses.analyses.map((a) => expected(name, a.id)));
+  }
+});
+
+test("a local file is read synchronously where nothing was fetched ahead: its pass, without a record, whose window is sent again once the pass passes it", async ({ page }) => {
+  await open(page);
+  const bound = await bind(page, "a", "/fixtures/swd-long.tickwave", WIRE, [], {}, true);
+  expect(bound.analyses.record).toBeNull();
+  const lanes = await ask<LaneAnswer[]>(page, "a", "window", MIDDLE);
+  expect(lanes[0].items!.length).toBeGreaterThan(0);
+  await expect.poll(async () => (await pushes(page)).filter((p): p is Extract<DecodePush, { push: "progress" }> => p.push === "progress").at(-1)?.progress[0].finished).toBeGreaterThan(0);
+  const fetched = await ask<Fetched>(page, "a", "fetched");
+  expect(fetched.sync.requests).toBeGreaterThan(0);
+  // Answered provisional while the pass was behind it, the window comes again once it isn't.
+  const sent = (await pushes(page)).filter((p): p is Extract<DecodePush, { push: "window" }> => p.push === "window");
+  const last = sent.at(-1)?.lanes ?? lanes;
+  expect(last[0].provisional).toBe(false);
+  expect(last[0].items!.length).toBe(lanes[0].items!.length);
+});
+
+test("on another site, the worker starts from a script of the page's own, and its module and the recording come from there", async ({ page }) => {
+  await open(page, `${PAGE}?from=http://127.0.0.1:8126`);
+  const { tag, src } = tagged(`http://127.0.0.1:8126${LONG}`);
+  await bind(page, "a", src, WIRE);
+  const lanes = await ask<LaneAnswer[]>(page, "a", "window", MIDDLE);
+  expect([lanes[0].deriving, lanes[0].provisional, lanes[0].items!.length > 0]).toEqual([false, false, true]);
+  expect((await ask<Fetched>(page, "a", "fetched")).ahead.requests).toBeGreaterThan(2);
+  expect((await log(tag)).every((r) => r.port === 8126)).toBe(true);
+  const files = (await log("tickwave-decode")).filter((r) => r.port === 8126).map((r) => r.url);
+  expect(files).toEqual(expect.arrayContaining(["/dist/tickwave-decode-worker.js", "/dist/tickwave-decode.wasm"]));
+});
+
+test("a page that decodes nothing loads neither the decode worker nor its module", async ({ page }) => {
+  const { tag } = tagged("");
+  await page.goto(`/e2e/pages/view.html?open&src=fixtures/decoding.bundle.tickwave&tag=${tag}`);
+  await expect(page.locator("tickwave-view canvas").first()).toBeVisible();
+  await page.waitForTimeout(500);
+  const loaded = await page.evaluate(() => performance.getEntriesByType("resource").map((e) => e.name));
+  expect(loaded.filter((u) => u.includes("tickwave-decode"))).toEqual([]);
+});

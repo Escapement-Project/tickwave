@@ -1,0 +1,14 @@
+# The recipe crates/decoders/tests/expected.rs runs over testdata/decoders/cjtag.tickwave.
+
+[[decode]]
+id = "cjtag"
+decoder = "cjtag"
+version = 1
+inputs = { TCKC = "TCKC", TMSC = "TMSC" }
+
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { clocks = { analysis = "cjtag" } }
+settings = { chain = [4] }

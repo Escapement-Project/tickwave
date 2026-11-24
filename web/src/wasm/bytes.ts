@@ -61,6 +61,11 @@ export class HttpBytes implements Bytes {
     this.#otherOrigin = origin !== undefined && new URL(url).origin !== origin;
   }
 
+  /** The whole file, once a server has sent it whole. */
+  get whole(): Uint8Array | null {
+    return this.#whole;
+  }
+
   async #get(range: string, signal?: AbortSignal, allow416 = false): Promise<Response> {
     if (signal?.aborted) throw aborted();
     let res: Response;

@@ -1,0 +1,282 @@
+// The messages between the page and the decode worker (tickwave-decode-worker.js). Each answer is
+// what crates/decode-wasm's `Session` writes, as data the page draws as it is: the page fits text
+// to its widths and paints, and decodes nothing itself.
+
+import type { Analysis, Waiting } from "../annotations.ts";
+
+/** Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`. */
+export interface Columns {
+  readonly x0: number;
+  readonly per: number;
+  readonly count: number;
+}
+
+/** A window a view shows: axis ticks [start, end) over a plot `width` points wide, counted in
+ * `columns` where it draws density (a point each from `start` where none are given). */
+export interface DecodeWindow {
+  readonly start: number;
+  readonly end: number;
+  readonly width: number;
+  readonly columns?: Columns | null;
+}
+
+/** An item, by its id. */
+export interface ItemKey {
+  readonly anchor: number;
+  readonly kind: number;
+  readonly disc: number;
+}
+
+/** What the Decoders tab changes: an analysis's settings, analyses added as `[[decode]]` tables
+ * or as a preset's stack on the recording's channels, or an analysis removed with whatever reads
+ * it. */
+export type Change =
+  | { readonly settings: { readonly analysis: number; readonly values: Readonly<Record<string, unknown>> } }
+  | { readonly add: readonly Analysis[] }
+  | { readonly preset: string }
+  | { readonly remove: number };
+
+export type DecodeRequest =
+  /** Binds a sidecar's `[[decode]]` tables and its aliases of decoded items, as the viewer's
+   * sidecar read gives them, over the recording at `url` or in `file`, replacing what `key` had
+   * bound. Each read gives up after `timeout` ms; the worker keeps at most `keepBytes` of the
+   * file besides its decode record, 1 MiB at least. Answers `Bound`. */
+  | {
+      id: number;
+      op: "bind";
+      key: string;
+      url?: string;
+      file?: File;
+      tables: readonly Analysis[];
+      aliases: readonly Waiting[];
+      timeout?: number;
+      keepBytes?: number;
+    }
+  /** The window a view shows, numbered `gen`: a higher one replaces it. Answers `LaneAnswer[]`
+   * once its chains have derived it, or an AbortError where a higher one came first. */
+  | { id: number; op: "window"; key: string; gen: number; window: DecodeWindow }
+  /** Item `item` of analysis `analysis`, as the Selected tab shows it: `Selected`, or null where
+   * the window last asked for holds no such item. */
+  | { id: number; op: "select"; key: string; analysis: number; item: ItemKey }
+  /** Rows [a, b) of an analysis's List, its kinds `hidden` left out, or only the items holding a
+   * condition: `ListPage`. */
+  | { id: number; op: "list"; key: string; analysis: number; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number] }
+  /** Lines [a, b) of an analysis's text: `TextPage`. */
+  | { id: number; op: "text"; key: string; analysis: number; lines: readonly [number, number] }
+  /** Answers `Analyses`, the analyses as bound again; a change refused says why in `refused`. */
+  | { id: number; op: "change"; key: string; change: Change }
+  /** The reads the worker has made for the recording: `Fetched`. */
+  | { id: number; op: "fetched"; key: string }
+  /** Lets the recording go. */
+  | { id: number; op: "close"; key: string };
+
+export type ToDecodeWorker = DecodeRequest | { op: "abort"; id: number };
+
+export type DecodeReply = { id: number; ok: true; value: unknown } | { id: number; ok: false; name: string; message: string };
+
+/** What the worker sends unasked, as a bound recording's passes run. */
+export type DecodePush =
+  /** How far each analysis's pass has gone, at most every 100 ms while one runs. */
+  | { push: "progress"; key: string; progress: Progress[] }
+  /** The aliases, when one's state changes. */
+  | { push: "aliases"; key: string; aliases: Aliases }
+  /** The analyses, when what they take from the record changes. */
+  | { push: "decoders"; key: string; analyses: Analyses }
+  /** Window `gen` again, when what it draws changed after its answer. */
+  | { push: "window"; key: string; gen: number; lanes: LaneAnswer[] }
+  /** A pass stopped: a read failed. The next request tries the read again. */
+  | { push: "failed"; key: string; name: string; message: string };
+
+export type FromDecodeWorker = DecodeReply | DecodePush;
+
+/** The default for each read's timeout, ms: a read blocks the worker until it ends. */
+export const READ_TIMEOUT = 20_000;
+
+/** A setting a decoder takes, its type's bounds, and the value bound. */
+export interface SettingInfo {
+  readonly name: string;
+  readonly about: string | null;
+  readonly notation: string | null;
+  readonly entries: string | null;
+  readonly value: unknown;
+  readonly type: "flag" | "int" | "choice" | "list" | "time" | "other";
+  readonly default?: unknown;
+  readonly min?: number;
+  readonly max?: number;
+  readonly names?: readonly string[];
+  readonly atMost?: number;
+}
+
+/** An analysis as bound. */
+export interface AnalysisInfo {
+  readonly id: string;
+  readonly label: string;
+  readonly decoder: string;
+  readonly version: number;
+  /** The analysis it reads, by its place; null for one that reads the wire. */
+  readonly reads: number | null;
+  /** The lanes its track lays its items on, and the first lane of each named row. */
+  readonly lanes: number;
+  readonly rows: readonly (readonly [number, string])[];
+  /** Whether its items' parts are drawn on the wire, under them. */
+  readonly parts: boolean;
+  readonly kinds: readonly string[];
+  readonly roles: readonly string[];
+  /** Whether it has a Text tab. */
+  readonly text: boolean;
+  readonly inputs: readonly (readonly [string, string | { readonly analysis: string }])[];
+  readonly settings: readonly SettingInfo[];
+  /** Its line about the decode record. */
+  readonly record: string;
+  /** Whether the record gives its chain whole. */
+  readonly held: boolean;
+}
+
+export interface DecoderInfo {
+  readonly name: string;
+  readonly version: number;
+  readonly label: string;
+  readonly wire: boolean;
+  readonly ports: readonly { readonly name: string; readonly optional: boolean; readonly about: string | null }[];
+}
+
+export interface Analyses {
+  readonly analyses: readonly AnalysisInfo[];
+  /** The decode record: read, ignored and why, or none. */
+  readonly record: "read" | { readonly ignored: string } | null;
+  /** Why the last change was refused. */
+  readonly refused: string | null;
+  readonly channels: readonly string[];
+  readonly decoders: readonly DecoderInfo[];
+  readonly presets: readonly string[];
+  /** The analyses as `[[decode]]` tables, changes and all. */
+  readonly tables: readonly Analysis[];
+}
+
+export interface Progress {
+  /** Where nothing before it will change, on the axis; null for everywhere. */
+  readonly settled: number | null;
+  readonly finished: number | null;
+}
+
+export interface Aliases {
+  readonly markers: readonly {
+    readonly tick: number;
+    readonly place: number;
+    readonly text: string;
+    readonly look: "current" | "pending" | "missing";
+    readonly hover: string;
+  }[];
+  /** Each alias's citation and its state, as a line. */
+  readonly lines: readonly (readonly [string, string])[];
+}
+
+export interface Bound {
+  readonly analyses: Analyses;
+  readonly aliases: Aliases;
+  readonly progress: readonly Progress[];
+}
+
+/** A spanned field of an item on the wire: what it tries to show, fullest first, the role that
+ * drives it by its place among the analysis's, and its sequence's elements once they are wide
+ * enough to read. */
+export interface PartAnswer {
+  readonly start: number;
+  readonly end: number;
+  readonly role: number | null;
+  readonly texts: readonly [string, string, string];
+  readonly elements: readonly (readonly [number, number, string])[] | null;
+}
+
+export interface ItemAnswer {
+  readonly key: ItemKey;
+  readonly start: number;
+  readonly end: number;
+  /** Not closed yet: `end` is where the decode has settled. */
+  readonly open: boolean;
+  /** Its lane, null where every lane of its row is taken. */
+  readonly lane: number | null;
+  readonly row: number;
+  readonly condition: boolean;
+  /** Its labels, fullest first: the page draws the first that fits. */
+  readonly labels: readonly string[];
+  readonly hover: string;
+  readonly parts: readonly PartAnswer[];
+}
+
+/** What one analysis draws over the window: how many items start in each column, where they
+ * would crowd, else its items and who drives the wire. */
+export interface LaneAnswer {
+  readonly analysis: number;
+  readonly settled: number | null;
+  readonly lost: readonly (readonly [number, number])[];
+  /** Decoded on the window alone, ahead of the pass. */
+  readonly provisional: boolean;
+  readonly deriving: boolean;
+  /** The window was too far from a checkpoint to derive. */
+  readonly skipped: boolean;
+  readonly density?: { readonly counts: readonly number[]; readonly marked: readonly number[] };
+  readonly items?: readonly ItemAnswer[];
+  /** [role, start, end] */
+  readonly paint?: readonly (readonly [number, number, number])[];
+}
+
+export interface Selected {
+  readonly analysis: number;
+  readonly key: ItemKey;
+  readonly heading: string;
+  readonly when: string;
+  readonly status: string;
+  readonly citation: string;
+  readonly fields: readonly (readonly [string, string])[];
+  readonly parts: readonly {
+    readonly title: string;
+    readonly when: string | null;
+    readonly driver: string | null;
+    /** [index, value, offset from the part's start] */
+    readonly elements: readonly (readonly [number, string, string])[];
+    readonly more: number;
+  }[];
+  readonly unknowns: readonly string[];
+  readonly links: readonly { readonly role: string; readonly citation: string; readonly target: { readonly analysis: number; readonly key: ItemKey } | null }[];
+  readonly readers: readonly { readonly analysis: number; readonly key: ItemKey; readonly title: string; readonly fields: readonly (readonly [string, string])[] }[];
+  readonly moreReaders: string | null;
+  readonly previous: ItemKey | null;
+  readonly next: ItemKey | null;
+  /** Its readers, previous and next are still being read. */
+  readonly reading: boolean;
+}
+
+export interface ListPage {
+  readonly reading: boolean;
+  readonly total: number;
+  readonly rows: readonly {
+    readonly key: ItemKey;
+    readonly time: string;
+    /** Its kind's name, where the list names each row's kind. */
+    readonly kind: string | null;
+    readonly label: string;
+    readonly condition: boolean;
+    readonly line: string;
+    readonly start: number;
+    readonly end: number;
+  }[];
+}
+
+export interface TextPage {
+  readonly reading: boolean;
+  readonly total: number;
+  readonly lines: readonly { readonly start: number; readonly time: string; readonly text: string; readonly from: readonly ItemKey[] }[];
+}
+
+/** The reads made for a recording: fetched ahead in parallel, and read synchronously where
+ * nothing fetched ahead held them. */
+export interface Fetched {
+  readonly ahead: { readonly requests: number; readonly bytes: number };
+  readonly sync: { readonly requests: number; readonly bytes: number };
+  /** The server sent the whole file. */
+  readonly whole: boolean;
+  /** The last window answered: the time its plan took to fetch, then to derive and answer, and
+   * what it fetched ahead. */
+  readonly lastWindow: { readonly fetchMs: number; readonly deriveMs: number; readonly ahead: { readonly requests: number; readonly bytes: number } } | null;
+}

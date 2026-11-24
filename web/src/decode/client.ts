@@ -1,0 +1,156 @@
+// The page's side of decoding: one decode worker a page, started from beside this module the first
+// time a recording is bound for decoding, and a `Decoding` for each recording bound in it.
+
+import type { Analysis, Waiting } from "../annotations.ts";
+import { aborted } from "../source.ts";
+import { startWorker } from "../wasm/start.ts";
+import type {
+  Analyses,
+  Bound,
+  Change,
+  DecodePush,
+  DecodeRequest,
+  DecodeWindow,
+  Fetched,
+  FromDecodeWorker,
+  ItemKey,
+  LaneAnswer,
+  ListPage,
+  Selected,
+  TextPage,
+} from "./protocol.ts";
+
+let worker: Worker | null = null;
+let nextId = 1;
+let nextKey = 1;
+const pending = new Map<number, { resolve(v: unknown): void; reject(e: unknown): void }>();
+const listeners = new Map<string, (p: DecodePush) => void>();
+
+function start(): Worker {
+  if (worker) return worker;
+  const w = startWorker("tickwave-decode-worker.js", "tickwave decode");
+  w.onmessage = (e: MessageEvent<FromDecodeWorker>) => {
+    const m = e.data;
+    if ("push" in m) {
+      listeners.get(m.key)?.(m);
+      return;
+    }
+    const p = pending.get(m.id);
+    if (!p) return;
+    pending.delete(m.id);
+    if (m.ok) p.resolve(m.value);
+    else p.reject(m.name === "AbortError" ? aborted() : Object.assign(new Error(m.message), { name: m.name }));
+  };
+  w.onerror = (e) => {
+    const error = new Error(`tickwave's decoding failed to start: ${e.message || "see the console"}`);
+    for (const p of pending.values()) p.reject(error);
+    pending.clear();
+    worker = null;
+  };
+  return (worker = w);
+}
+
+type Body = DecodeRequest extends infer R ? (R extends { id: number } ? Omit<R, "id"> : never) : never;
+
+function call<T>(body: Body, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) return Promise.reject(aborted());
+  const w = start();
+  const id = nextId++;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      if (!pending.delete(id)) return;
+      w.postMessage({ op: "abort", id });
+      reject(aborted());
+    };
+    pending.set(id, {
+      resolve: (v) => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(v as T);
+      },
+      reject: (e) => {
+        signal?.removeEventListener("abort", onAbort);
+        reject(e);
+      },
+    });
+    signal?.addEventListener("abort", onAbort, { once: true });
+    w.postMessage({ ...body, id });
+  });
+}
+
+export interface BindOptions {
+  /** Each read's timeout, ms. */
+  readonly timeout?: number;
+  /** The most the worker keeps of the file besides its decode record, bytes. */
+  readonly keepBytes?: number;
+  readonly signal?: AbortSignal;
+}
+
+/** A recording's analyses, bound in the decode worker. */
+export class Decoding {
+  readonly key: string;
+  /** The analyses, aliases and progress as bound. */
+  readonly bound: Bound;
+  #gen = 0;
+
+  private constructor(key: string, bound: Bound) {
+    this.key = key;
+    this.bound = bound;
+  }
+
+  /** Binds a sidecar's `[[decode]]` tables and its aliases of decoded items, as the viewer's
+   * sidecar read gives them, over a recording. `onPush` hears what the worker sends unasked; a
+   * window it sends is the latest asked for. */
+  static async bind(
+    target: { readonly url: string } | { readonly file: File },
+    tables: readonly Analysis[],
+    aliases: readonly Waiting[],
+    onPush: (p: DecodePush) => void,
+    options: BindOptions = {},
+  ): Promise<Decoding> {
+    const key = `decoding-${nextKey++}`;
+    let d: Decoding | null = null;
+    listeners.set(key, (p) => {
+      if (p.push === "window" && (!d || p.gen !== d.#gen)) return;
+      onPush(p);
+    });
+    const { signal, ...rest } = options;
+    try {
+      const bound = await call<Bound>({ op: "bind", key, ...target, tables, aliases, ...rest }, signal);
+      return (d = new Decoding(key, bound));
+    } catch (e) {
+      listeners.delete(key);
+      throw e;
+    }
+  }
+
+  /** What each analysis draws over `window`, once its chains have derived it. A later window
+   * makes this one reject with an AbortError. */
+  window(window: DecodeWindow, signal?: AbortSignal): Promise<LaneAnswer[]> {
+    return call({ op: "window", key: this.key, gen: ++this.#gen, window }, signal);
+  }
+
+  select(analysis: number, item: ItemKey, signal?: AbortSignal): Promise<Selected | null> {
+    return call({ op: "select", key: this.key, analysis, item }, signal);
+  }
+
+  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], signal?: AbortSignal): Promise<ListPage> {
+    return call({ op: "list", key: this.key, analysis, hidden, conditions, rows }, signal);
+  }
+
+  text(analysis: number, lines: readonly [number, number], signal?: AbortSignal): Promise<TextPage> {
+    return call({ op: "text", key: this.key, analysis, lines }, signal);
+  }
+
+  change(change: Change, signal?: AbortSignal): Promise<Analyses> {
+    return call({ op: "change", key: this.key, change }, signal);
+  }
+
+  fetched(): Promise<Fetched> {
+    return call({ op: "fetched", key: this.key });
+  }
+
+  async close(): Promise<void> {
+    listeners.delete(this.key);
+    await call({ op: "close", key: this.key });
+  }
+}

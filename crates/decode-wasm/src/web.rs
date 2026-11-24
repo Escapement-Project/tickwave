@@ -1,0 +1,202 @@
+//! The module's bindings for the decode worker. Shapes go both ways as JSON text, which the
+//! worker's `web/src/decode/protocol.ts` names. A read the worker hasn't fetched ahead goes to
+//! its `tickwaveDecodeRead`, a synchronous range request or a local file's synchronous read,
+//! and a failure there comes back as the call's error.
+
+use crate::bytes::{Fetch, Held, KEEP_AT_LEAST, KEEP_AT_MOST};
+use crate::session::{Key, Session, Window};
+use escapement_tickwave_view::format::annotations::Pending;
+use js_sys::Uint8Array;
+use serde::Deserialize;
+use std::io;
+use std::sync::Arc;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    /// Bytes `from..to` of file `file`, read synchronously.
+    #[wasm_bindgen(catch, js_namespace = globalThis, js_name = tickwaveDecodeRead)]
+    fn read(file: u32, from: f64, to: f64) -> Result<Uint8Array, JsValue>;
+    /// A panic's message, before the module traps.
+    #[wasm_bindgen(js_namespace = globalThis, js_name = tickwaveDecodePanicked)]
+    fn panicked(message: &str);
+    #[wasm_bindgen(js_namespace = performance)]
+    fn now() -> f64;
+}
+
+/// A panic is a bug: the worker hears of it before the module traps, and answers every later
+/// request with it.
+#[wasm_bindgen(start)]
+fn start() {
+    std::panic::set_hook(Box::new(|info| panicked(&info.to_string())));
+}
+
+/// A file the worker reads, by its number there.
+struct Worker(u32);
+
+impl Fetch for Worker {
+    fn fetch(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        let end = offset as f64 + len as f64;
+        let got = read(self.0, offset as f64, end).map_err(|e| {
+            let why = (e.as_string())
+                .or_else(|| js_sys::Error::from(e).message().as_string())
+                .unwrap_or_else(|| "a read failed".into());
+            io::Error::other(why)
+        })?;
+        Ok(got.to_vec())
+    }
+}
+
+fn err(e: impl std::fmt::Display) -> JsError {
+    JsError::new(&e.to_string())
+}
+
+/// A recording's bytes in the worker: those it fetched ahead, and its synchronous read for the
+/// rest.
+#[wasm_bindgen]
+pub struct DecodeFile {
+    held: Arc<Held>,
+}
+
+#[wasm_bindgen]
+impl DecodeFile {
+    /// File `file` of the worker's, `size` bytes long, keeping at most `keep` bytes besides its
+    /// decode record's (64 MiB where 0, and `KEEP_AT_LEAST` at least).
+    #[wasm_bindgen(constructor)]
+    pub fn new(file: u32, size: f64, keep: f64) -> DecodeFile {
+        let keep = match keep as usize {
+            0 => KEEP_AT_MOST,
+            k => k.max(KEEP_AT_LEAST),
+        };
+        DecodeFile {
+            held: Arc::new(Held::new(size as u64, Box::new(Worker(file)), keep)),
+        }
+    }
+
+    /// Holds `bytes` from `offset`.
+    pub fn add(&self, offset: f64, bytes: Vec<u8>) {
+        self.held.add(offset as u64, bytes);
+    }
+
+    /// Holds the whole file, as a server that ignores ranges sends it.
+    pub fn whole(&self, bytes: Vec<u8>) {
+        self.held.whole(bytes);
+    }
+
+    /// The ranges to fetch before a session binds over the file, as [offset, length, ...]: the
+    /// rest of its footer where the tail held isn't all of it, else its decode record's head.
+    /// Empty once it holds both, or where the file places no record.
+    #[wasm_bindgen(js_name = openRanges)]
+    pub fn open_ranges(&self) -> Result<Vec<f64>, JsError> {
+        let ranges = crate::session::open_ranges(&self.held).map_err(err)?;
+        Ok(ranges
+            .iter()
+            .flat_map(|&(o, l)| [o as f64, f64::from(l)])
+            .collect())
+    }
+
+    /// The reads its synchronous read served: [count, bytes].
+    pub fn fetched(&self) -> Vec<f64> {
+        let (n, b) = self.held.fetched();
+        vec![n as f64, b as f64]
+    }
+}
+
+/// An alias of a decoded item and its place in sidecar order, as the viewer's sidecar read gives
+/// them.
+#[derive(Deserialize)]
+struct Waiting {
+    place: usize,
+    alias: Pending,
+}
+
+/// A recording's analyses bound in the worker (`Session`).
+#[wasm_bindgen]
+pub struct DecodeSession {
+    s: Session,
+}
+
+#[wasm_bindgen]
+impl DecodeSession {
+    /// Binds `tables`, the sidecar's `[[decode]]` tables as JSON, with `aliases`, its aliases of
+    /// decoded items and their places, over `file`.
+    pub fn bind(file: &DecodeFile, tables: &str, aliases: &str) -> Result<DecodeSession, JsError> {
+        let tables: Vec<escapement_tickwave_view::format::annotations::Analysis> =
+            serde_json::from_str(tables).map_err(|e| err(format!("the tables: {e}")))?;
+        let waiting: Vec<Waiting> =
+            serde_json::from_str(aliases).map_err(|e| err(format!("the aliases: {e}")))?;
+        let aliases = waiting.into_iter().map(|w| (w.place, w.alias)).collect();
+        let s = Session::bind(Arc::clone(&file.held), &tables, aliases).map_err(err)?;
+        Ok(DecodeSession { s })
+    }
+
+    pub fn analyses(&self) -> String {
+        self.s.analyses().to_string()
+    }
+
+    pub fn progress(&self) -> String {
+        self.s.progress().to_string()
+    }
+
+    pub fn aliases(&self) -> String {
+        self.s.aliases().to_string()
+    }
+
+    pub fn tables(&self) -> String {
+        serde_json::Value::from(self.s.tables()).to_string()
+    }
+
+    /// The bytes window `window` derives from that the file doesn't hold yet (`Session::plan`).
+    pub fn plan(&self, window: &str) -> Result<String, JsError> {
+        let w: Window = serde_json::from_str(window).map_err(err)?;
+        Ok(self.s.plan(&w).map_err(err)?.to_string())
+    }
+
+    pub fn window(&mut self, window: &str) -> Result<(), JsError> {
+        let w: Window = serde_json::from_str(window).map_err(err)?;
+        self.s.window(&w).map_err(err)
+    }
+
+    /// Whether a chain is still deriving the window last asked for (`Session::deriving`).
+    pub fn deriving(&self) -> bool {
+        self.s.deriving()
+    }
+
+    pub fn answer(&self) -> String {
+        self.s.answer().to_string()
+    }
+
+    /// Steps the host for at most `ms` milliseconds (`Session::step`).
+    pub fn step(&mut self, ms: f64) -> Result<String, JsError> {
+        let until = now() + ms;
+        let mut more = || now() < until;
+        Ok(self.s.step(&mut more).map_err(err)?.to_string())
+    }
+
+    pub fn select(&self, analysis: usize, key: &str) -> Result<String, JsError> {
+        let key: Key = serde_json::from_str(key).map_err(err)?;
+        Ok(self.s.select(analysis, key).to_string())
+    }
+
+    pub fn list(
+        &self,
+        analysis: usize,
+        hidden: Vec<u16>,
+        conditions: bool,
+        from: usize,
+        to: usize,
+    ) -> String {
+        self.s
+            .list(analysis, &hidden, conditions, from..to)
+            .to_string()
+    }
+
+    pub fn text(&self, analysis: usize, from: usize, to: usize) -> String {
+        self.s.text(analysis, from..to).to_string()
+    }
+
+    pub fn change(&mut self, change: &str) -> Result<(), JsError> {
+        let change = serde_json::from_str(change).map_err(err)?;
+        self.s.change(&change).map_err(err)
+    }
+}

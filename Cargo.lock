@@ -1498,8 +1498,12 @@ version = "0.1.2"
 dependencies = [
  "escapement-tickwave-decode",
  "escapement-tickwave-decoders",
+ "escapement-tickwave-format",
+ "escapement-tickwave-present",
  "escapement-tickwave-view",
  "js-sys",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
 ]
 

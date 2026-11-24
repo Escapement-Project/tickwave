@@ -1,0 +1,26 @@
+# The recipe crates/decoders/tests/expected.rs runs over testdata/decoders/jtag-dap.tickwave.
+
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { TCK = "TCK", TMS = "TMS", TDI = "TDI", TDO = "TDO" }
+settings = { chain = [4, 6] }
+
+[[decode]]
+id = "dp"
+decoder = "jtag-dp"
+version = 1
+inputs = { scans = { analysis = "jtag" } }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "dp" } }
+
+[[decode]]
+id = "mem"
+decoder = "mem-ap"
+version = 1
+inputs = { accesses = { analysis = "adi" } }

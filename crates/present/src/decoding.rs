@@ -22,9 +22,10 @@ use crate::{Density, Labels, condition};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
 use escapement_tickwave_decode::record::Reading;
 use escapement_tickwave_decode::{
-    AnalysisId, Derived, Host, HostOptions, Id, Item, Keeping, RunId, Schema, Setting, SettingType,
-    Span, Store, Tick, WindowId,
+    AnalysisId, Bound, Definition, Derived, Host, HostOptions, Id, Item, Keeping, RunId, Schema,
+    Setting, SettingId, SettingType, Span, Store, Tick, Time, WindowId,
 };
+use escapement_tickwave_view::format::annotations::Pending;
 use escapement_tickwave_view::format::decode_record::{self as rec, Expect};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::{ChannelKind, Recording};
@@ -226,6 +227,18 @@ impl Running {
         recipe: &Recipe,
         options: &DecodeOptions,
     ) -> Result<Self, String> {
+        Self::bind_aliased(open, registry, recipe, options, None)
+    }
+
+    /// `bind`, with the sidecar's aliases of decoded items, each with its place in sidecar order,
+    /// given where the host has resolved the sidecar already, rather than read from the recording.
+    pub fn bind_aliased(
+        open: &Open,
+        registry: &Registry,
+        recipe: &Recipe,
+        options: &DecodeOptions,
+        aliases: Option<Vec<(usize, Pending)>>,
+    ) -> Result<Self, String> {
         let recording = open().map_err(|e| e.to_string())?;
         let window = recipe::window(&recording);
         let head = Record::head(&recording);
@@ -276,7 +289,10 @@ impl Running {
             .collect();
         r.take(&roots);
         // A sidecar whose annotations don't read gives no aliases; the viewer says why.
-        let aliases = r.recording.decoded_aliases().unwrap_or_default();
+        let aliases = match aliases {
+            Some(given) => given,
+            None => r.recording.decoded_aliases().unwrap_or_default(),
+        };
         r.take_aliases(aliases);
         r.cite();
         Ok(r)
@@ -546,9 +562,43 @@ impl Running {
     /// to say whether they are. A chain of summaries alone derives none: the record gives its
     /// summaries, or its pass hands them over as they close.
     pub fn ask(&mut self, asked: &Asked) -> Result<(), String> {
+        let wide = widened(&asked.window);
+        for want in self.wanted(asked) {
+            let root = want.root;
+            self.skipped[root] = want.skipped;
+            let Some((span, recorded)) = want.derive else {
+                continue;
+            };
+            let derived = match recorded {
+                true => self.derive_recorded(root, span)?,
+                false => {
+                    (self.host.derive(self.lanes[root].id, span)).map_err(|e| e.to_string())?
+                }
+            };
+            let densities = (self.lanes.iter())
+                .map(|l| (l.root == root).then(|| Density::within(&wide)))
+                .collect();
+            let chain = Chain {
+                id: derived.window,
+                span,
+                axis: wide.clone(),
+                provisional: derived.provisional,
+                densities,
+            };
+            if let Some(old) = self.chains[root].pending.replace(chain) {
+                self.host.retire(old.id);
+            }
+        }
+        Ok(())
+    }
+
+    /// What `ask` does with `asked` for each wire analysis lane, decided before it derives any:
+    /// the window it leaves underived, and the span it derives, from the record's checkpoints or
+    /// not.
+    fn wanted(&self, asked: &Asked) -> Vec<Want> {
         let (window, width) = (&asked.window, asked.width);
-        let w = window.end.saturating_sub(window.start).max(1);
-        let wide = window.start.saturating_sub(w)..window.end.saturating_add(w);
+        let wide = widened(window);
+        let mut out = vec![];
         for root in 0..self.lanes.len() {
             if self.lanes[root].reads.is_some() {
                 continue;
@@ -557,14 +607,17 @@ impl Running {
                 c.as_ref()
                     .is_some_and(|c| c.axis.start <= window.start && window.end <= c.axis.end)
             };
-            self.skipped[root] = None;
-            if covers(&self.chains[root].drawn) || covers(&self.chains[root].pending) {
+            let mut want = Want {
+                root,
+                skipped: None,
+                derive: None,
+            };
+            let covered = covers(&self.chains[root].drawn) || covers(&self.chains[root].pending);
+            if covered || self.summary_chain(root) {
+                out.push(want);
                 continue;
             }
             let lanes = || self.lanes.iter().filter(|l| l.root == root);
-            if self.summary_chain(root) {
-                continue;
-            }
             let map = self.lanes[root].map;
             let span = Span {
                 start: map.first_at(wide.start),
@@ -591,31 +644,71 @@ impl Running {
                 let seconds = wide.end.saturating_sub(wide.start) as f64 / asked.per_second;
                 seconds > AHEAD_AT_MOST.as_secs_f64()
             };
-            self.skipped[root] = skip.then(|| window.clone());
-            if skip {
-                continue;
+            want.skipped = skip.then(|| window.clone());
+            if !skip {
+                want.derive = Some((span, recorded));
             }
-            let derived = match recorded {
-                true => self.derive_recorded(root, span)?,
-                false => {
-                    (self.host.derive(self.lanes[root].id, span)).map_err(|e| e.to_string())?
+            out.push(want);
+        }
+        out
+    }
+
+    /// The bytes `ask` would read to derive `asked`, for a host that fetches them ahead: each
+    /// chain's checkpoint frame from the record, and the blocks of its wire channels from where
+    /// the derive starts to two host windows past the span it derives. Without the record's
+    /// checkpoints the plan starts at the span, and a derive from a checkpoint of the pass's own
+    /// reads what lies before it as it comes. Reads the index pages that list the blocks.
+    pub fn plan(&self, asked: &Asked) -> Result<Vec<(u64, u32)>, String> {
+        let mut out = vec![];
+        // A channel whose pages fail to read leaves the rest still planned, so a host that
+        // fetches what each read missed learns of every channel's in one round.
+        let mut failed = None;
+        for want in self.wanted(asked) {
+            let Some((span, recorded)) = want.derive else {
+                continue;
+            };
+            let lane = &self.lanes[want.root];
+            let mut from = span.start;
+            if recorded && let Record::Read { place, reading, .. } = &self.record {
+                match reading.latest_at(lane.id, span.start) {
+                    Some(at) => {
+                        if let Some((offset, len)) = reading.opened.frame_at(at.frame) {
+                            out.push((place.offset.saturating_add(offset), len));
+                        }
+                        from = at.entry.consumed;
+                    }
+                    // From the chain's start, where a chain held is held.
+                    None => from = Tick::MIN,
                 }
-            };
-            let densities = (self.lanes.iter())
-                .map(|l| (l.root == root).then(|| Density::within(&wide)))
-                .collect();
-            let chain = Chain {
-                id: derived.window,
-                span,
-                axis: wide.clone(),
-                provisional: derived.provisional,
-                densities,
-            };
-            if let Some(old) = self.chains[root].pending.replace(chain) {
-                self.host.retire(old.id);
+            }
+            // Two host windows past the span: the run's frontier passes the span's end in the
+            // first, and in the same turn it asks for the next, which the host reads too.
+            let map = lane.map;
+            let past =
+                map.first_at(map.origin().saturating_add(self.window)) - map.first_at(map.origin());
+            let until = span.end.saturating_add(past.max(1).saturating_mul(2));
+            let (a, b) = (map.axis_saturating(from), map.axis_saturating(until));
+            let name = self.host.name(lane.id);
+            let table = self.recipe.analyses.iter().find(|t| t.id == name);
+            for (_, input) in table.map_or(&[][..], |t| &t.inputs) {
+                let recipe::Input::Channel(c) = input else {
+                    continue;
+                };
+                let Some(c) = self.recording.channel(c) else {
+                    continue;
+                };
+                match self.recording.block_ranges(c, a, b) {
+                    Ok(ranges) => out.extend(ranges),
+                    Err(e) => failed = failed.or(Some(e.to_string())),
+                }
             }
         }
-        Ok(())
+        if let Some(why) = failed {
+            return Err(why);
+        }
+        out.sort_unstable();
+        out.dedup();
+        Ok(out)
     }
 
     /// Derives `span` of wire analysis lane `root`'s chain from the record's latest checkpoint
@@ -742,6 +835,20 @@ impl Running {
         let cited = self.cite();
         swapped || cited
     }
+}
+
+/// What `ask` does for one wire analysis lane: the window it leaves underived, and the span it
+/// derives, from the record's checkpoints or not.
+struct Want {
+    root: usize,
+    skipped: Option<Range<i64>>,
+    derive: Option<(Span, bool)>,
+}
+
+/// `window` and its width either side: what a chain derives for it.
+fn widened(window: &Range<i64>) -> Range<i64> {
+    let w = window.end.saturating_sub(window.start).max(1);
+    window.start.saturating_sub(w)..window.end.saturating_add(w)
 }
 
 /// Whether every kind of `schema` is a summary kind: the record's summaries are all its items.
@@ -880,6 +987,35 @@ fn not_default(
                 _ => return true,
             };
             *v != default
+        })
+        .collect()
+}
+
+/// Time setting `id` as `bound` holds it: its ticks, as a time.
+pub fn setting_time(bound: &Bound, id: SettingId) -> Option<Time> {
+    match bound.time(id)? {
+        0 => Some(Time::ZERO),
+        t => Time::from_ticks(t, bound.tick()?),
+    }
+}
+
+/// Every setting an analysis takes, at the value it is bound with.
+pub fn held(def: &Definition, bound: &Bound) -> Vec<(String, Setting)> {
+    (def.settings.iter().enumerate())
+        .filter(|(_, d)| d.applies_to(bound.input()))
+        .filter_map(|(s, d)| {
+            let id = SettingId(u16::try_from(s).ok()?);
+            let value = match &d.ty {
+                SettingType::Flag { .. } => Setting::Flag(bound.flag(id)?),
+                SettingType::Int { .. } => Setting::Int(bound.int(id)?),
+                SettingType::Choice { names, .. } => {
+                    Setting::Name(names.get(bound.choice(id)?)?.clone())
+                }
+                SettingType::List { .. } => Setting::List(bound.list(id)?.to_vec()),
+                SettingType::Time { .. } => Setting::Time(setting_time(bound, id)?),
+                _ => return None,
+            };
+            Some((d.name.to_string(), value))
         })
         .collect()
 }

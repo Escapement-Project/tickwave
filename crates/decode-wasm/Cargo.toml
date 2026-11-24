@@ -10,8 +10,16 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-escapement-tickwave-decode = { version = "0.1.2", path = "../decode", default-features = false, features = ["recipe"] }
+escapement-tickwave-decode = { version = "0.1.2", path = "../decode", default-features = false, features = ["recipe", "record", "serde"] }
 escapement-tickwave-decoders = { version = "0.1.2", path = "../decoders", features = ["recipe"] }
+escapement-tickwave-present = { version = "0.1.2", path = "../present" }
 escapement-tickwave-view = { version = "0.1.2", path = "../view", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3.107"
 wasm-bindgen = "0.2.130"
+
+[dev-dependencies]
+escapement-tickwave-format = { path = "../format", features = ["encode"] }

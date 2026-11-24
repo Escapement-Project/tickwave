@@ -1,0 +1,950 @@
+//! A decode session: a recording's analyses, as its sidecar's `[[decode]]` tables give them, bound
+//! over the recording's bytes as the worker holds them (`present`'s `decoding::Running`), and what
+//! a view and its side panel ask of them. Every answer is data a page draws as it is: which items
+//! meet a window and on which lane, their labels fullest first, their parts and paint, or how many
+//! start in each column; the panel's item in full, its rows and its lines of text. The page fits
+//! text to its widths and paints; nothing of decoding is left to it.
+
+use crate::bytes::Held;
+use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
+use escapement_tickwave_decode::{
+    ElementType, Id, Item, Observation, Ref, Schema, SeqId, Setting, SettingType, Tick, Time,
+    citation,
+};
+use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_present::decoding::{
+    Asked, BindFailure, Change, DecodeOptions, Record, Running, cite, held,
+};
+use escapement_tickwave_present::{
+    Found, Index, READ_AT_MOST, Row, candidates, flat_fields, heading, label, link_role,
+    part_texts, part_title, status, unknowns, when,
+};
+use escapement_tickwave_view::format::annotations::{Analysis as Table, Pending};
+use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::readouts::format_interval;
+use escapement_tickwave_view::{Bytes, Cache, Recording};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value as Json, json};
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::sync::Arc;
+
+/// What the view crate's cache of decoded blocks and index pages holds for a session.
+const CACHE: usize = 64 << 20;
+
+/// A sequence's elements are given once a cell is this many points wide, as egui's track draws
+/// them.
+const BIT: f64 = 9.0;
+
+/// The most elements a part's section in the Selected answer lists; the rest are counted.
+const ELEMENTS_AT_MOST: usize = 64;
+
+pub struct Session {
+    held: Arc<Held>,
+    registry: Registry,
+    /// The analyses as the reader has them: the tables bound, as the Decoders tab changed them.
+    recipe: Recipe,
+    aliases: Vec<(usize, Pending)>,
+    /// Why the last change asked for was refused.
+    refused: Option<String>,
+    running: Running,
+    /// Each analysis's store as the panel reads it, by the analysis's place.
+    indexes: Vec<Index>,
+    /// The window last asked for, and the columns to count it in.
+    asked: Option<(Asked, Columns)>,
+}
+
+/// Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct Columns {
+    pub x0: f64,
+    pub per: f64,
+    pub count: usize,
+}
+
+/// A window a view shows: axis ticks `start..end` over a plot `width` points wide, counted, where
+/// it draws density, in `columns` (a point each from `start` where none are given).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Window {
+    pub start: i64,
+    pub end: i64,
+    pub width: f32,
+    #[serde(default)]
+    pub columns: Option<Columns>,
+}
+
+/// An item, by its id, as the page names it back.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct Key {
+    pub anchor: i64,
+    pub kind: u16,
+    pub disc: u32,
+}
+
+impl From<Id> for Key {
+    fn from(id: Id) -> Self {
+        Self {
+            anchor: id.anchor,
+            kind: id.kind.0,
+            disc: id.disc,
+        }
+    }
+}
+
+impl Key {
+    fn id(self) -> Id {
+        let mut id = Id::new(escapement_tickwave_decode::KindId(self.kind), self.anchor);
+        id.disc = self.disc;
+        id
+    }
+}
+
+/// A tick on the axis as a page's number: none for one past every tick.
+fn tick(t: i64) -> Option<f64> {
+    (t != i64::MAX && t != i64::MIN).then_some(t as f64)
+}
+
+impl Session {
+    /// Binds `tables`, a sidecar's `[[decode]]` tables, over the recording `held` holds, with the
+    /// sidecar's aliases of decoded items, each with its place in sidecar order.
+    pub fn bind(
+        held: Arc<Held>,
+        tables: &[Table],
+        aliases: Vec<(usize, Pending)>,
+    ) -> Result<Self, String> {
+        let recipe = Recipe::from_tables(tables).map_err(|e| e.to_string())?;
+        let registry = registry();
+        let running = bound(&held, &registry, &recipe, &aliases)?;
+        let s = Self {
+            held,
+            registry,
+            recipe,
+            aliases,
+            refused: None,
+            running,
+            indexes: vec![],
+            asked: None,
+        };
+        s.keep_record();
+        Ok(s)
+    }
+
+    /// Keeps the decode record's bytes, its head and the frames read from it, whatever else the
+    /// held bytes let go.
+    fn keep_record(&self) {
+        if let Record::Read { place, .. } = &self.running.record {
+            let end = place.offset.saturating_add(place.length);
+            self.held.keep(place.offset..end);
+        }
+    }
+
+    pub fn running(&self) -> &Running {
+        &self.running
+    }
+
+    /// The analyses as bound, for the page to lay out its tracks and its Decoders tab.
+    pub fn analyses(&self) -> Json {
+        let r = &self.running;
+        let analyses: Vec<Json> = (0..r.lanes.len()).map(|k| self.analysis(k)).collect();
+        let decoders: Vec<Json> = (self.registry.decoders.iter())
+            .map(|e| {
+                let d = &e.definition;
+                let ports: Vec<Json> = (d.ports.iter())
+                    .map(|p| json!({"name": p.name.as_ref(), "optional": p.optional, "about": p.about.as_deref()}))
+                    .collect();
+                json!({"name": d.name.as_ref(), "version": d.version, "label": e.label, "wire": d.wire_input().is_some(), "ports": ports})
+            })
+            .collect();
+        let presets: Vec<&str> = (self.registry.presets.iter())
+            .map(|p| p.name.as_str())
+            .collect();
+        let record = match &r.record {
+            Record::None => Json::Null,
+            Record::Ignored(why) => json!({"ignored": why}),
+            Record::Read { .. } => json!("read"),
+        };
+        json!({
+            "analyses": analyses,
+            "record": record,
+            "refused": self.refused,
+            "channels": r.channels,
+            "decoders": decoders,
+            "presets": presets,
+            "tables": self.tables(),
+        })
+    }
+
+    /// The analyses as the reader has them, as `[[decode]]` tables: what a page writes into the
+    /// sidecar's text.
+    pub fn tables(&self) -> Vec<Json> {
+        (self.recipe.analyses.iter())
+            .map(|a| {
+                let inputs: serde_json::Map<String, Json> = (a.inputs.iter())
+                    .map(|(n, i)| {
+                        let v = match i {
+                            recipe::Input::Channel(c) => json!(c),
+                            recipe::Input::Analysis(x) => json!({"analysis": x}),
+                        };
+                        (n.clone(), v)
+                    })
+                    .collect();
+                let settings: serde_json::Map<String, Json> = (a.settings.iter())
+                    .map(|(n, v)| (n.clone(), setting_json(v)))
+                    .collect();
+                json!({"id": a.id, "decoder": a.decoder, "version": a.version, "label": a.label, "inputs": inputs, "settings": settings})
+            })
+            .collect()
+    }
+
+    fn analysis(&self, k: usize) -> Json {
+        let r = &self.running;
+        let lane = &r.lanes[k];
+        let def = r.host.definition(lane.id);
+        let bound = r.host.settings(lane.id);
+        let (lanes, rows) = lane.schema.layout();
+        let mut named: Vec<(usize, &str)> = (lane.schema.kinds.iter().zip(&rows))
+            .filter_map(|(kind, l)| Some((l.start, lane.schema.rows.get(kind.row)?.as_ref())))
+            .collect();
+        named.sort_unstable();
+        named.dedup();
+        let values: BTreeMap<String, Setting> = held(def, bound).into_iter().collect();
+        let settings: Vec<Json> = (def.settings.iter())
+            .filter(|d| d.applies_to(bound.input()))
+            .map(|d| {
+                let value = values.get(d.name.as_ref()).map(setting_json);
+                let mut s = json!({
+                    "name": d.name.as_ref(),
+                    "about": d.about.as_deref(),
+                    "notation": d.notation.map(|n| format!("{n:?}").to_lowercase()),
+                    "entries": d.entries.as_deref(),
+                    "value": value,
+                });
+                let o = s.as_object_mut().expect("an object");
+                match &d.ty {
+                    SettingType::Flag { default } => {
+                        o.insert("type".into(), json!("flag"));
+                        o.insert("default".into(), json!(default));
+                    }
+                    SettingType::Int { min, max, default } => {
+                        o.insert("type".into(), json!("int"));
+                        o.insert("default".into(), json!(default));
+                        o.insert("min".into(), json!(min));
+                        o.insert("max".into(), json!(max));
+                    }
+                    SettingType::Choice { names, default } => {
+                        let names: Vec<&str> = names.iter().map(|n| n.as_ref()).collect();
+                        o.insert("type".into(), json!("choice"));
+                        o.insert("default".into(), json!(names.get(*default)));
+                        o.insert("names".into(), json!(names));
+                    }
+                    SettingType::List {
+                        min,
+                        max,
+                        at_most,
+                        default,
+                    } => {
+                        o.insert("type".into(), json!("list"));
+                        o.insert("default".into(), json!(default));
+                        o.insert("min".into(), json!(min));
+                        o.insert("max".into(), json!(max));
+                        o.insert("atMost".into(), json!(at_most));
+                    }
+                    SettingType::Time { default } => {
+                        o.insert("type".into(), json!("time"));
+                        o.insert("default".into(), json!(default.to_string()));
+                    }
+                    _ => {
+                        o.insert("type".into(), json!("other"));
+                    }
+                }
+                s
+            })
+            .collect();
+        let name = r.host.name(lane.id);
+        let inputs = (self.recipe.analyses.iter())
+            .find(|a| a.id == name)
+            .map_or_else(Vec::new, |a| {
+                (a.inputs.iter())
+                    .map(|(p, i)| match i {
+                        recipe::Input::Channel(c) => json!([p, c]),
+                        recipe::Input::Analysis(x) => json!([p, {"analysis": x}]),
+                    })
+                    .collect()
+            });
+        let kinds: Vec<&str> = lane.schema.kinds.iter().map(|k| k.name.as_ref()).collect();
+        let roles: Vec<&str> = lane.schema.roles.iter().map(|r| r.as_ref()).collect();
+        json!({
+            "id": name,
+            "label": lane.name,
+            "decoder": def.name.as_ref(),
+            "version": def.version,
+            "reads": lane.reads,
+            "lanes": lanes,
+            "parts": lane.reads.is_none(),
+            "rows": named,
+            "kinds": kinds,
+            "roles": roles,
+            "text": lane.schema.kinds.iter().any(|k| k.text.is_some()),
+            "inputs": inputs,
+            "settings": settings,
+            "record": r.recorded(k),
+            "held": r.held(k),
+        })
+    }
+
+    /// How far each analysis's pass has gone, on the axis: `settled` where nothing before it will
+    /// change (none for everywhere), and where it `finished`, once it has.
+    pub fn progress(&self) -> Json {
+        let r = &self.running;
+        let reached: Vec<Json> = (0..r.lanes.len())
+            .map(|k| {
+                let (map, at) = (r.lanes[k].map, r.reached(k));
+                json!({
+                    "settled": tick(at.settled).map(|_| map.axis_saturating(at.settled) as f64),
+                    "finished": at.finished.map(|f| map.axis_saturating(f) as f64),
+                })
+            })
+            .collect();
+        json!(reached)
+    }
+
+    /// The sidecar's aliases of decoded items as markers, and each one's state as a line.
+    pub fn aliases(&self) -> Json {
+        let markers: Vec<Json> = (self.running.cited_markers().into_iter())
+            .map(|m| {
+                let look = match m.look {
+                    cite::Look::Current => "current",
+                    cite::Look::Pending => "pending",
+                    cite::Look::Missing => "missing",
+                };
+                json!({"tick": m.tick, "place": m.arrival, "text": m.text, "look": look, "hover": m.hover})
+            })
+            .collect();
+        json!({"markers": markers, "lines": self.running.cited_lines()})
+    }
+
+    /// Takes in the window a view shows: each chain derives it where it should, as egui's
+    /// worker has a chain derive the window its graph shows.
+    pub fn window(&mut self, w: &Window) -> Result<(), String> {
+        let tb = self.running.recording.timebase();
+        let asked = Asked {
+            window: w.start..w.end.max(w.start.saturating_add(1)),
+            width: w.width.max(1.0),
+            per_second: tb.num() as f64 / tb.den() as f64,
+        };
+        let columns = w.columns.unwrap_or_else(|| {
+            let span = (asked.window.end - asked.window.start) as f64;
+            Columns {
+                x0: asked.window.start as f64,
+                per: span / f64::from(asked.width),
+                count: asked.width.ceil() as usize,
+            }
+        });
+        self.running.ask(&asked)?;
+        self.asked = Some((asked, columns));
+        Ok(())
+    }
+
+    /// The bytes the window `w` derives from that are not held yet, for the worker to fetch
+    /// ahead: [offset, length] pairs. Where a plan needs an index page it doesn't hold, the
+    /// pages it needs instead, `ready` false, for the worker to fetch before it plans again.
+    pub fn plan(&self, w: &Window) -> Result<Json, String> {
+        let tb = self.running.recording.timebase();
+        let asked = Asked {
+            window: w.start..w.end.max(w.start.saturating_add(1)),
+            width: w.width.max(1.0),
+            per_second: tb.num() as f64 / tb.den() as f64,
+        };
+        self.held.planning();
+        let planned = self.running.plan(&asked);
+        let missed = self.held.planned();
+        match planned {
+            Ok(ranges) => Ok(json!({"ready": true, "ranges": self.joined(ranges)})),
+            Err(_) if !missed.is_empty() => {
+                Ok(json!({"ready": false, "ranges": self.joined(missed)}))
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    /// `ranges` not held yet, in file order, those that touch or overlap as one.
+    fn joined(&self, mut ranges: Vec<(u64, u32)>) -> Vec<[u64; 2]> {
+        ranges.sort_unstable();
+        let mut out: Vec<[u64; 2]> = vec![];
+        for (o, l) in ranges {
+            let l = u64::from(l);
+            if self.held.holds(o, l) {
+                continue;
+            }
+            match out.last_mut() {
+                Some([a, n]) if *a + *n >= o => *n = (*n).max(o + l - *a),
+                _ => out.push([o, l]),
+            }
+        }
+        out
+    }
+
+    /// Steps the host while `more` says to and it has work, taking in what each step closed; then
+    /// the panel's indexes read on. `ran` while the host had work; `changed` where a window chain
+    /// was drawn in place of another or a cited marker changed.
+    pub fn step(&mut self, more: &mut dyn FnMut() -> bool) -> Result<Json, String> {
+        let (mut ran, mut changed) = (false, false);
+        loop {
+            let did = self.running.host.step().map_err(|e| e.to_string())?;
+            changed |= self.running.after_step();
+            ran |= did;
+            if !did || !more() {
+                break;
+            }
+        }
+        self.read_indexes();
+        let reading = self.indexes.iter().any(|i| !i.current());
+        Ok(json!({"ran": ran, "changed": changed, "reading": reading}))
+    }
+
+    /// The panel's reading of each analysis's store where the window last asked for lies, at
+    /// most `READ_AT_MOST` ids between them, as egui's panel reads in a frame.
+    fn read_indexes(&mut self) {
+        let window = self.asked.as_ref().map_or(0..1, |(a, _)| a.window.clone());
+        let r = &self.running;
+        let n = r.lanes.len();
+        self.indexes.resize_with(n, Index::default);
+        let mut left = READ_AT_MOST;
+        let share = (left / n.max(1)).max(1);
+        for (k, index) in self.indexes.iter_mut().enumerate() {
+            let (lane, src) = (&r.lanes[k], r.source(k, &window));
+            left -= index.step(
+                src.store,
+                &lane.schema,
+                lane.reads.is_some(),
+                share.min(left),
+            );
+        }
+        for (k, index) in self.indexes.iter_mut().enumerate() {
+            if left == 0 {
+                break;
+            }
+            if !index.current() {
+                let (lane, src) = (&r.lanes[k], r.source(k, &window));
+                left -= index.step(src.store, &lane.schema, lane.reads.is_some(), left);
+            }
+        }
+    }
+
+    /// What each analysis draws over the window last asked for: how many items start in each
+    /// column where they would crowd, else each item that meets it, on its lane, with the
+    /// labels it tries, its parts, and the paint of who drives the wire.
+    pub fn answer(&self) -> Json {
+        let Some((asked, columns)) = &self.asked else {
+            return json!([]);
+        };
+        let r = &self.running;
+        let tb = r.recording.timebase();
+        let w = &asked.window;
+        let per = (w.end - w.start) as f64 / f64::from(asked.width);
+        let lanes: Vec<Json> = (0..r.lanes.len())
+            .map(|k| {
+                let lane = &r.lanes[k];
+                let src = r.source(k, w);
+                let map = lane.map;
+                let axis = |t: Tick| map.axis_saturating(t);
+                let lost: Vec<[f64; 2]> = (src.lost.iter())
+                    .map(|l| [axis(l.start) as f64, axis(l.end) as f64])
+                    .collect();
+                let mut out = json!({
+                    "analysis": k,
+                    "settled": tick(src.settled).map(|_| axis(src.settled) as f64),
+                    "lost": lost,
+                    "provisional": src.provisional,
+                    "deriving": self.deriving_lane(k, w),
+                    "skipped": r.skipped.get(lane.root).is_some_and(Option::is_some),
+                });
+                let o = out.as_object_mut().expect("an object");
+                if src.density.crowded(w, asked.width) {
+                    let level = src.density.level(columns.per);
+                    let (mut counts, mut marked) = (vec![], vec![]);
+                    for c in 0..columns.count {
+                        let x0 = columns.x0 + c as f64 * columns.per;
+                        let a = x0.floor() as i64;
+                        let b = ((x0 + columns.per).floor() as i64).max(a + 1);
+                        let (n, m) = level.map_or((0, 0), |l| src.density.count_at(l, a, b));
+                        counts.push(n);
+                        marked.push(m);
+                    }
+                    o.insert(
+                        "density".into(),
+                        json!({"counts": counts, "marked": marked}),
+                    );
+                    return out;
+                }
+                let (n_lanes, rows) = lane.schema.layout();
+                let mut ends = vec![f64::NEG_INFINITY; n_lanes];
+                let mut items = vec![];
+                for item in src.density.meeting(src.items, &map, w, src.settled) {
+                    let start = axis(item.start) as f64;
+                    let end = axis(item.end.unwrap_or(src.settled)) as f64;
+                    let row = (rows.get(usize::from(item.id.kind.0))).map_or(0..1, Clone::clone);
+                    let at = row
+                        .clone()
+                        .find(|&l| ends.get(l).is_some_and(|&e| e <= start));
+                    if let Some(l) = at {
+                        ends[l] = end.max(start + 1.0);
+                    }
+                    let labels: Vec<String> =
+                        candidates(&lane.schema, &lane.labels, src.items, item).collect();
+                    let first = label(&lane.schema, &lane.labels, src.items, item);
+                    let hover = format!("{first}\n{}", when(&map, tb, item.start, item.end));
+                    let parts = match lane.reads {
+                        None => parts_of(&lane.schema, &map, item, per),
+                        Some(_) => vec![],
+                    };
+                    items.push(json!({
+                        "key": Key::from(item.id),
+                        "start": start,
+                        "end": end,
+                        "open": item.end.is_none(),
+                        "lane": at,
+                        "row": row.start,
+                        "condition": escapement_tickwave_present::condition(item),
+                        "labels": labels,
+                        "hover": hover,
+                        "parts": parts,
+                    }));
+                }
+                o.insert("items".into(), json!(items));
+                o.insert(
+                    "paint".into(),
+                    json!(paint(&lane.schema, src.items, src.density, &map, w)),
+                );
+                out
+            })
+            .collect();
+        json!(lanes)
+    }
+
+    /// Whether a chain is still deriving the window last asked for, for any analysis.
+    pub fn deriving(&self) -> bool {
+        let Some((asked, _)) = &self.asked else {
+            return false;
+        };
+        (0..self.running.lanes.len()).any(|k| self.deriving_lane(k, &asked.window))
+    }
+
+    /// Whether analysis `k`'s chain is deriving a span that holds `w`.
+    fn deriving_lane(&self, k: usize, w: &Range<i64>) -> bool {
+        let r = &self.running;
+        (r.chains[r.lanes[k].root].pending.as_ref())
+            .is_some_and(|c| c.axis.start <= w.start && w.end <= c.axis.end)
+    }
+
+    /// Item `key` of analysis `a` in full, as the Selected tab shows it; null where the store
+    /// the window last asked for meets holds no such item.
+    pub fn select(&self, a: usize, key: Key) -> Json {
+        let r = &self.running;
+        let window = self.window_asked();
+        let Some(lane) = r.lanes.get(a) else {
+            return Json::Null;
+        };
+        let src = r.source(a, &window);
+        let id = key.id();
+        let Some(item) = src.items.get(&id) else {
+            return Json::Null;
+        };
+        let (schema, map, tb) = (&lane.schema, lane.map, r.recording.timebase());
+        let name = r.host.name(lane.id);
+        let parts: Vec<Json> = (item.fields.iter())
+            .filter(|f| f.span.is_some())
+            .map(|f| part_section(schema, &map, tb, item, f))
+            .collect();
+        let links: Vec<Json> = (item.links.iter())
+            .map(|&(l, ref to)| {
+                let (cited, target) = self.link_to(a, to);
+                json!({"role": link_role(schema, item, l), "citation": cited, "target": target})
+            })
+            .collect();
+        let found = (self.indexes.len() == r.lanes.len())
+            .then(|| Found::of(&self.indexes, r.lanes.iter().map(|l| l.reads), (a, id)));
+        let readers: Vec<Json> = found.as_ref().map_or_else(Vec::new, |f| {
+            (f.readers.iter())
+                .filter_map(|&(b, rid, link)| {
+                    let rb = &r.lanes[b];
+                    let store = r.source(b, &window).items;
+                    let reader = store.get(&rid)?;
+                    let title = format!(
+                        "read as {}  ({}, its {})",
+                        heading(&rb.schema, &rb.labels, store, reader),
+                        rb.name,
+                        link_role(&rb.schema, reader, link)
+                    );
+                    let fields = flat_fields(&rb.schema, reader);
+                    Some(json!({"analysis": b, "key": Key::from(rid), "title": title, "fields": fields}))
+                })
+                .collect()
+        });
+        json!({
+            "analysis": a,
+            "key": key,
+            "heading": heading(schema, &lane.labels, src.items, item),
+            "when": when(&map, tb, item.start, item.end),
+            "status": status(schema, item),
+            "citation": citation(name, schema, &id),
+            "fields": flat_fields(schema, item),
+            "parts": parts,
+            "unknowns": unknowns(schema, item),
+            "links": links,
+            "readers": readers,
+            "moreReaders": found.as_ref().and_then(Found::more_readers),
+            "previous": found.as_ref().and_then(|f| f.previous).map(Key::from),
+            "next": found.as_ref().and_then(|f| f.next).map(Key::from),
+            "reading": found.as_ref().is_none_or(|f| f.reading),
+        })
+    }
+
+    /// Where a link of an item of analysis `a` goes: its citation, and the item it names, by its
+    /// analysis, where the session has that analysis.
+    fn link_to(&self, a: usize, to: &Ref) -> (String, Option<Json>) {
+        let r = &self.running;
+        let lane = &r.lanes[a];
+        let cite = |k: usize, id: &Id| {
+            let l = &r.lanes[k];
+            citation(r.host.name(l.id), &l.schema, id)
+        };
+        match (to, lane.reads) {
+            (Ref::Own(id), _) => (
+                cite(a, id),
+                Some(json!({"analysis": a, "key": Key::from(*id)})),
+            ),
+            (Ref::Upstream(id), Some(u)) => (
+                cite(u, id),
+                Some(json!({"analysis": u, "key": Key::from(*id)})),
+            ),
+            (Ref::Upstream(id), None) => (format!("upstream {}", id.anchor), None),
+            _ => ("?".to_owned(), None),
+        }
+    }
+
+    fn window_asked(&self) -> Range<i64> {
+        self.asked.as_ref().map_or(0..1, |(a, _)| a.window.clone())
+    }
+
+    /// Rows `from..to` of analysis `a`'s List, its kinds `hidden` left out, or only the items
+    /// holding a condition: none while its store is still being read.
+    pub fn list(&self, a: usize, hidden: &[u16], conditions: bool, rows: Range<usize>) -> Json {
+        let r = &self.running;
+        let (Some(index), Some(lane)) = (self.indexes.get(a), r.lanes.get(a)) else {
+            return json!({"reading": true, "total": 0, "rows": []});
+        };
+        if !index.read() {
+            return json!({"reading": true, "total": 0, "rows": []});
+        }
+        let hidden: Vec<escapement_tickwave_decode::KindId> = hidden
+            .iter()
+            .map(|&k| escapement_tickwave_decode::KindId(k))
+            .collect();
+        let shown = index.shown(&hidden, conditions);
+        let kinds = lane.schema.kinds.len().saturating_sub(hidden.len()) > 1;
+        let src = r.source(a, &self.window_asked());
+        let tb = r.recording.timebase();
+        let out: Vec<Json> = (shown.rows(rows).into_iter())
+            .filter_map(|id| {
+                let item = src.items.get(&id)?;
+                let row = Row::of(
+                    &lane.schema,
+                    &lane.labels,
+                    src.items,
+                    item,
+                    &lane.map,
+                    tb,
+                    kinds,
+                );
+                Some(json!({
+                    "key": Key::from(id),
+                    "time": row.time,
+                    "kind": row.kind,
+                    "label": row.label,
+                    "condition": row.marked,
+                    "line": row.line(),
+                    "start": lane.map.axis_saturating(item.start) as f64,
+                    "end": lane.map.axis_saturating(item.end.unwrap_or(item.start)) as f64,
+                }))
+            })
+            .collect();
+        json!({"reading": false, "total": shown.len(), "rows": out})
+    }
+
+    /// Lines `from..to` of analysis `a`'s text, each with its start on the axis and as a time,
+    /// and the item each character came from: none while its store is still being read.
+    pub fn text(&self, a: usize, lines: Range<usize>) -> Json {
+        let r = &self.running;
+        let (Some(index), Some(lane)) = (self.indexes.get(a), r.lanes.get(a)) else {
+            return json!({"reading": true, "total": 0, "lines": []});
+        };
+        if !index.read() {
+            return json!({"reading": true, "total": 0, "lines": []});
+        }
+        let all = index.lines();
+        let tb = r.recording.timebase();
+        let range = lines.start.min(all.len())..lines.end.min(all.len());
+        let out: Vec<Json> = (all[range].iter())
+            .map(|l| {
+                let from: Vec<Key> = l.from.iter().map(|&id| Key::from(id)).collect();
+                json!({
+                    "start": lane.map.axis_saturating(l.start) as f64,
+                    "time": escapement_tickwave_present::time(&lane.map, tb, l.start),
+                    "text": l.text,
+                    "from": from,
+                })
+            })
+            .collect();
+        json!({"reading": false, "total": all.len(), "lines": out})
+    }
+
+    /// Makes a change the Decoders tab asked for: `{"settings": {"analysis", "values"}}`,
+    /// `{"add": tables}`, `{"remove": analysis}` or `{"preset": name}`. A removal binds the
+    /// analyses left afresh. Why a change was refused shows in `analyses`.
+    pub fn change(&mut self, change: &Json) -> Result<(), String> {
+        let r = &self.running;
+        let change = if let Some(s) = change.get("settings") {
+            let k = (s.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            let lane = r.lanes.get(k).ok_or("no such analysis")?;
+            let def = r.host.definition(lane.id);
+            let mut settings = held(def, r.host.settings(lane.id));
+            let values = (s.get("values").and_then(Json::as_object)).ok_or("no values")?;
+            for (name, v) in values {
+                let decl = (def.settings.iter())
+                    .find(|d| d.name.as_ref() == name.as_str())
+                    .ok_or_else(|| format!("{} takes no setting {name:?}", def.name))?;
+                let value = setting_from(&decl.ty, v)
+                    .ok_or_else(|| format!("{name}: not a value of its type: {v}"))?;
+                match settings.iter_mut().find(|(n, _)| n == name) {
+                    Some(slot) => slot.1 = value,
+                    None => settings.push((name.clone(), value)),
+                }
+            }
+            Change::Settings(k, settings)
+        } else if let Some(t) = change.get("add") {
+            let tables: Vec<Table> =
+                serde_json::from_value(t.clone()).map_err(|e| format!("the tables: {e}"))?;
+            Change::Add(Recipe::from_tables(&tables).map_err(|e| e.to_string())?)
+        } else if let Some(k) = change.get("remove").and_then(Json::as_u64) {
+            Change::Remove(k as usize)
+        } else if let Some(p) = change.get("preset").and_then(Json::as_str) {
+            let preset = (self.registry.presets.iter())
+                .find(|x| x.name == p)
+                .ok_or_else(|| format!("no preset {p:?}"))?;
+            Change::Add(preset.recipe.on_channels(&self.registry, &r.channels))
+        } else {
+            return Err(format!("not a change: {change}"));
+        };
+        if let Change::Remove(k) = &change
+            && *k >= self.running.lanes.len()
+        {
+            return Err("no such analysis".into());
+        }
+        let removed =
+            (self.running).apply(change, &mut self.recipe, &mut self.refused, &self.registry);
+        if let Some(without) = removed {
+            self.running = bound(&self.held, &self.registry, &without, &self.aliases)?;
+            self.recipe = without;
+            self.indexes.clear();
+            if let Some((asked, _)) = &self.asked {
+                let asked = asked.clone();
+                self.running.ask(&asked)?;
+            }
+        }
+        self.keep_record();
+        Ok(())
+    }
+}
+
+/// The ranges to fetch before a session binds over the file `held` holds: the rest of its footer
+/// where the tail held isn't all of it, else its decode record's head. Empty once it holds both,
+/// or where the file places no record.
+pub fn open_ranges(held: &Arc<Held>) -> Result<Vec<(u64, u32)>, String> {
+    held.planning();
+    let bytes: Arc<dyn Bytes> = Arc::clone(held) as Arc<dyn Bytes>;
+    let opened = Recording::open(bytes, Cache::new(1 << 20));
+    let missed = held.planned();
+    let rec = match opened {
+        Ok(rec) => rec,
+        Err(_) if !missed.is_empty() => return Ok(missed),
+        Err(e) => return Err(e.to_string()),
+    };
+    match rec.decode_place() {
+        Some(Ok(p)) if !held.holds(p.offset, p.head) => {
+            Ok(vec![(p.offset, u32::try_from(p.head).unwrap_or(u32::MAX))])
+        }
+        _ => Ok(vec![]),
+    }
+}
+
+/// `recipe` bound over the recording `held` holds, opened afresh, with `aliases`.
+fn bound(
+    held: &Arc<Held>,
+    registry: &Registry,
+    recipe: &Recipe,
+    aliases: &[(usize, Pending)],
+) -> Result<Running, String> {
+    let bytes = Arc::clone(held);
+    let open = move || -> Result<Arc<Recording>, BindFailure> {
+        let b: Arc<dyn Bytes> = bytes.clone();
+        Ok(Arc::new(Recording::open(b, Cache::new(CACHE))?))
+    };
+    Running::bind_aliased(
+        &open,
+        registry,
+        recipe,
+        &DecodeOptions::default(),
+        Some(aliases.to_vec()),
+    )
+}
+
+/// A setting as a recipe's table writes it.
+fn setting_json(v: &Setting) -> Json {
+    match v {
+        Setting::Flag(b) => json!(b),
+        Setting::Int(i) => json!(i),
+        Setting::Name(n) => json!(n),
+        Setting::List(l) => json!(l),
+        Setting::Time(t) => json!(t.to_string()),
+        _ => Json::Null,
+    }
+}
+
+/// A page's value for a setting of type `ty`.
+fn setting_from(ty: &SettingType, v: &Json) -> Option<Setting> {
+    Some(match ty {
+        SettingType::Flag { .. } => Setting::Flag(v.as_bool()?),
+        SettingType::Int { .. } => Setting::Int(v.as_i64()?),
+        SettingType::Choice { .. } => Setting::Name(v.as_str()?.to_owned().into()),
+        SettingType::List { .. } => Setting::List(
+            v.as_array()?
+                .iter()
+                .map(Json::as_i64)
+                .collect::<Option<_>>()?,
+        ),
+        SettingType::Time { .. } => Setting::Time(Time::parse(v.as_str()?)?),
+        _ => return None,
+    })
+}
+
+/// An item's spanned fields in a track's parts row: each one's stretch on the axis, the role
+/// that drives it by its place among the schema's, what its stretch tries to show, fullest
+/// first, and, where its sequence's cells are at least `BIT` points wide at `per` axis ticks a
+/// point, its elements.
+fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64) -> Vec<Json> {
+    let axis = |t: Tick| map.axis_saturating(t) as f64;
+    let kind = schema.kind(item.id.kind);
+    (item.fields.iter())
+        .filter_map(|f| {
+            let span = f.span?;
+            let role = (f.driver)
+                .map(|d| d.0)
+                .filter(|&d| usize::from(d) < schema.roles.len());
+            let name = kind.and_then(|k| k.fields.get(usize::from(f.field.0)).map(|d| &d.name));
+            let seq = kind.and_then(|k| {
+                (k.sequences.iter())
+                    .position(|q| Some(&q.name) == name)
+                    .map(|i| SeqId(i as u16))
+            });
+            let elements = seq.map_or(&[][..], |q| item.seq(q));
+            let cell =
+                (elements.first()).map_or(0.0, |e| (axis(e.cell.end) - axis(e.cell.start)) / per);
+            let shown: Option<Vec<Json>> = (cell >= BIT).then(|| {
+                (elements.iter())
+                    .map(|e| json!([axis(e.cell.start), axis(e.cell.end), e.value.to_string()]))
+                    .collect()
+            });
+            Some(json!({
+                "start": axis(span.start),
+                "end": axis(span.end),
+                "role": role,
+                "texts": part_texts(schema, item, f),
+                "elements": shown,
+            }))
+        })
+        .collect()
+}
+
+/// A spanned field's section in the Selected answer: its title, its span, who drives it, and
+/// its sequence's elements where it has one of its name, each's offset from the part's start.
+fn part_section(
+    schema: &Schema,
+    map: &Mapping,
+    tb: Ratio,
+    item: &Item,
+    f: &escapement_tickwave_decode::Field,
+) -> Json {
+    let field = escapement_tickwave_present::field_name(schema, item, f);
+    let driver = (f.driver).and_then(|d| schema.roles.get(usize::from(d.0)).map(|r| r.as_ref()));
+    let span = f.span.map(|s| when(map, tb, s.start, Some(s.end)));
+    let offset = |from: Tick, to: Tick| {
+        let ticks = map.axis_saturating(to) - map.axis_saturating(from);
+        let sign = if ticks < 0 { "" } else { "+" };
+        format!("{sign}{}", format_interval(ticks, tb, map.m()))
+    };
+    let kind = schema.kind(item.id.kind);
+    let seq = kind.and_then(|k| (k.sequences.iter().enumerate()).find(|(_, s)| s.name == field));
+    let (elements, more) = match seq {
+        None => (vec![], 0),
+        Some((k, decl)) => {
+            let all = item.seq(SeqId(k as u16));
+            let shown: Vec<Json> = (all.iter().enumerate().take(ELEMENTS_AT_MOST))
+                .map(|(n, e)| {
+                    let value = match &decl.element {
+                        ElementType::Name(names) => names
+                            .get(usize::from(e.value))
+                            .map_or_else(|| "?".to_owned(), |v| v.to_string()),
+                        _ => e.value.to_string(),
+                    };
+                    let at = match (e.at, f.span) {
+                        (Observation::Wire(t), Some(s)) => offset(s.start, t),
+                        (Observation::Wire(t), None) => {
+                            escapement_tickwave_present::time(map, tb, t)
+                        }
+                        _ => "from upstream".to_owned(),
+                    };
+                    json!([n, value, at])
+                })
+                .collect();
+            (shown, all.len().saturating_sub(ELEMENTS_AT_MOST))
+        }
+    };
+    json!({
+        "title": part_title(schema, item, f),
+        "when": span,
+        "driver": driver,
+        "elements": elements,
+        "more": more,
+    })
+}
+
+/// Who drives the wire over `window`, from the items `density` gives as driving: each driven
+/// field's role, by its place among the schema's, and its span on the axis.
+fn paint(
+    schema: &Schema,
+    items: &BTreeMap<Id, Item>,
+    density: &escapement_tickwave_present::Density,
+    map: &Mapping,
+    window: &Range<i64>,
+) -> Vec<[f64; 3]> {
+    let axis = |t: Tick| map.axis_saturating(t);
+    let mut out = vec![];
+    for item in density.driving(items, map, window) {
+        for f in &item.fields {
+            let (Some(span), Some(d)) = (f.span, f.driver) else {
+                continue;
+            };
+            if usize::from(d.0) >= schema.roles.len() {
+                continue;
+            }
+            let (a, b) = (axis(span.start), axis(span.end));
+            if b <= window.start || a >= window.end {
+                continue;
+            }
+            out.push([f64::from(d.0), a as f64, b as f64]);
+        }
+    }
+    out
+}
