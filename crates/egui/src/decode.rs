@@ -243,6 +243,9 @@ pub(crate) struct Lane {
     /// The record's summaries, where it gives them: what the lane draws and the panel reads where
     /// no chain meets the window.
     pub(crate) summaries: Option<Store>,
+    /// Where its chain's analyses are all of summary kinds, which derives no window: the forward
+    /// run's items as it hands them over closed, which the lane draws where the record gives none.
+    pub(crate) passed: Store,
 }
 
 impl Lane {
@@ -757,15 +760,24 @@ impl Running {
         }
         self.host.set_keep(a.id, vec![]);
         self.host.tally(a.id);
-        if reads.is_none() {
-            let keeping = Keeping::new(Tick::MAX, self.budget).with_events(100_000);
-            (self.host.keep_checkpoints(a.id, keeping)).map_err(|e| e.to_string())?;
+        let schema = self.host.definition(a.id).schema.clone();
+        // A chain of summaries alone derives no window, so it keeps no checkpoints; one stacked
+        // on it that isn't makes it a chain that does.
+        let summaries = summaries_only(&schema);
+        if reads.is_none() || self.summary_chain(root) {
+            if summaries {
+                self.host.hand_over_summaries(a.id);
+            } else {
+                let keeping = Keeping::new(Tick::MAX, self.budget).with_events(100_000);
+                let id = self.lanes.get(root).map_or(a.id, |l| l.id);
+                (self.host.keep_checkpoints(id, keeping)).map_err(|e| e.to_string())?;
+            }
         }
         self.lanes.push(Lane {
             id: a.id,
             name: a.label,
             map: a.map,
-            schema: self.host.definition(a.id).schema.clone(),
+            schema,
             labels: Labels::default(),
             tally: Density::default(),
             run: self.host.run_id(a.id),
@@ -775,6 +787,7 @@ impl Running {
             root,
             overview: None,
             summaries: None,
+            passed: Store::default(),
         });
         self.chains.push(Chains::default());
         #[cfg(test)]
@@ -843,6 +856,7 @@ impl Running {
             if whole {
                 l.estimate = Some(counted);
             }
+            l.passed = Store::default();
             l.run = self.host.run_id(l.id);
         }
         self.chains[root] = Chains::default();
@@ -855,7 +869,8 @@ impl Running {
     /// a window anywhere, from the latest before it, unless the record's overview draws it as it
     /// is, crowded and in columns no narrower than its buckets. The overview knows no item's
     /// length, so a window with few enough items to draw apart is derived, for its chain's items
-    /// to say whether they are. A chain of summaries alone, which the record gives, derives none.
+    /// to say whether they are. A chain of summaries alone derives none: the record gives its
+    /// summaries, or its pass hands them over as they close.
     pub(crate) fn ask(&mut self, asked: &Asked) -> Result<(), String> {
         let (window, width) = (&asked.window, asked.width);
         let w = window.end.saturating_sub(window.start).max(1);
@@ -876,7 +891,7 @@ impl Running {
                 continue;
             }
             let lanes = || self.lanes.iter().filter(|l| l.root == root);
-            if lanes().all(|l| l.summaries.is_some() && summaries_only(&l.schema)) {
+            if self.summary_chain(root) {
                 continue;
             }
             let map = self.lanes[root].map;
@@ -984,9 +999,13 @@ impl Running {
             let run = self.host.run_id(l.id);
             if run != l.run {
                 (l.tally, l.run) = (Density::default(), run);
+                l.passed = Store::default();
             }
             let closed = self.host.closed(l.id);
             l.tally.tally(&closed, &l.map);
+            for item in self.host.handed(l.id) {
+                l.passed.put_closed(item);
+            }
         }
         for k in 0..self.lanes.len() {
             if self
@@ -1240,6 +1259,20 @@ pub(crate) struct Source<'a> {
 }
 
 impl Running {
+    /// Whether the chain of wire analysis lane `root` is of summaries alone: it derives no window.
+    pub(crate) fn summary_chain(&self, root: usize) -> bool {
+        (self.lanes.iter())
+            .filter(|l| l.root == root)
+            .all(|l| summaries_only(&l.schema))
+    }
+
+    /// Lane `k`'s summary items where no chain meets the window: the record's, else, of a chain of
+    /// summaries alone, its pass's.
+    fn summaries_of(&self, k: usize) -> Option<&Store> {
+        let lane = &self.lanes[k];
+        (lane.summaries.as_ref()).or_else(|| self.summary_chain(lane.root).then_some(&lane.passed))
+    }
+
     pub(crate) fn source(&self, k: usize, window: &Range<i64>) -> Source<'_> {
         let lane = &self.lanes[k];
         let chain = (self.chains[lane.root].drawn.as_ref())
@@ -1267,8 +1300,8 @@ impl Running {
                 provisional: c.provisional,
             },
             None => Source {
-                items: lane.summaries.as_ref().map_or(&NOTHING, |s| s.items()),
-                store: lane.summaries.as_ref().unwrap_or(&self.empty),
+                items: self.summaries_of(k).map_or(&NOTHING, |s| s.items()),
+                store: self.summaries_of(k).unwrap_or(&self.empty),
                 density: lane.overview.as_ref().unwrap_or(&lane.tally),
                 // Nothing is left to decode where the record's overview draws, or once the
                 // pass has finished, whatever its last frontier.

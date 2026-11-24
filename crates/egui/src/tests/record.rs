@@ -1005,6 +1005,55 @@ fn a_chain_of_summaries_alone_draws_the_records_at_every_zoom() {
     assert_eq!(r.host.consumed(r.lanes[0].id), Tick::MIN);
 }
 
+/// Without a record, a chain of summaries alone derives no window either, and keeps no
+/// checkpoints: zoomed out or in, the lane draws the items its pass hands over as they close,
+/// each one closed and nothing past where the pass has settled hatched as not decoded yet, and
+/// once the pass has finished every item a whole decode gives.
+#[test]
+fn a_chain_of_summaries_alone_draws_its_pass_without_a_record() {
+    let swd = fixture("identify-swd.tickwave");
+    let all = kept(&swd, CLOCK);
+    let want: Vec<Id> = all
+        .store(all.index("clock").unwrap())
+        .items()
+        .keys()
+        .copied()
+        .collect();
+    let mut r = bound(&swd, CLOCK);
+    assert!(!r.held(0), "no record to give the chain");
+    assert!(r.host.kept(r.lanes[0].id).is_none(), "no checkpoints kept");
+    let windows = [0..523_583_100, 378_200_000..378_500_000];
+    let mut under_way = 0;
+    while r.host.step().unwrap() {
+        r.after_step_for_tests();
+        for window in &windows {
+            asked(&mut r, window.clone(), 0);
+            assert!(
+                r.chains[0].pending.is_none() && r.chains[0].drawn.is_none(),
+                "no window derived over {window:?}"
+            );
+            let source = r.source(0, window);
+            assert!(
+                source.items.values().all(|i| i.end.is_some()),
+                "each one closed"
+            );
+            assert!(source.items.keys().all(|id| want.contains(id)));
+            if r.host.finished(r.lanes[0].id).is_none() {
+                assert!(source.settled < Tick::MAX, "hatched past the pass");
+                under_way += 1;
+            }
+        }
+    }
+    r.after_step_for_tests();
+    assert!(under_way > 0, "drawn while the pass ran");
+    for window in windows {
+        asked(&mut r, window.clone(), 100);
+        assert!(r.chains[0].pending.is_none() && r.chains[0].drawn.is_none());
+        let got: Vec<Id> = r.source(0, &window).items.keys().copied().collect();
+        assert_eq!(got, want, "{window:?}");
+    }
+}
+
 /// A decoder added in the Decoders tab to a chain the record gives whole, which the record
 /// lacks, has the chain decode from its start, the analyses there before keeping their overview;
 /// removed again, the recipe binds again and the chain takes the record whole. Zoomed out over a
@@ -1169,12 +1218,9 @@ pub(super) fn whole(v: &View, zoomed: bool) -> bool {
     answered && decoded
 }
 
-/// Whether lane `k` heads a chain the view derives windows of: not one of summaries alone that
-/// the record gives.
+/// Whether lane `k` heads a chain the view derives windows of: not one of summaries alone.
 pub(super) fn derives(r: &Running, k: usize) -> bool {
-    let mine = || r.lanes.iter().filter(|l| l.root == k);
-    let given = mine().all(|l| l.summaries.is_some() && crate::decode::summaries_only(&l.schema));
-    r.lanes[k].reads.is_none() && !given
+    r.lanes[k].reads.is_none() && !r.summary_chain(k)
 }
 
 /// The process's peak resident set, `VmHWM` in /proc/self/status.

@@ -631,6 +631,16 @@ impl Store {
         true
     }
 
+    /// Puts closed `item` in, logging it: for a store of closed items alone, as a view keeps the
+    /// summary items a forward pass hands over (`Host::hand_over_summaries`). Such a store applies
+    /// no batch.
+    pub fn put_closed(&mut self, item: Item) {
+        debug_assert!(item.end.is_some(), "a closed item");
+        self.log.start_batch();
+        self.log.touch(item.id);
+        self.items.insert(item.id, item);
+    }
+
     /// Where the earliest open item starts: nothing before it can still change.
     pub fn earliest_open(&self) -> Option<Tick> {
         self.open.values().map(|o| o.start).min()

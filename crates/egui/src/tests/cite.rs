@@ -284,6 +284,55 @@ fn a_cited_item_a_changed_setting_takes_away_is_missing_once_the_pass_passes_it(
     );
 }
 
+/// A clock on SWCLK: its kinds all summary kinds.
+const CLOCK: &str = r#"
+[[decode]]
+id = "clock"
+decoder = "clock"
+version = 1
+inputs = { clock = "SWCLK" }
+"#;
+
+/// A cited clock session, of a chain of summaries alone, without a record: pending until the
+/// pass has handed it over closed, then current from the pass, the marker the record gives; an
+/// anchor no session has is missing once the pass has started past it.
+#[test]
+fn a_cited_summary_of_a_chain_of_summaries_alone_resolves_from_the_pass() {
+    let swd = fixture("identify-swd.tickwave");
+    let session = first_of(&swd, CLOCK)("clock", "session", 0);
+    let cited = [
+        ("session", session.as_str(), "the session"),
+        ("none", "clock/session/123", "none"),
+    ];
+    let hand = sidecar(&swd, CLOCK, &cited);
+    let mut r = bound(&swd, CLOCK, &hand);
+    r.after_step_for_tests();
+    assert!(
+        states(&r).iter().all(|s| matches!(s, Cited::Pending(_))),
+        "{:?}",
+        states(&r)
+    );
+    settle(&mut r, false, 10_000_000);
+    let from_pass = states(&r);
+    let (a, record) = current(&from_pass[0]).unwrap_or_else(|| panic!("{:?}", from_pass[0]));
+    assert!(!record, "from the pass");
+    assert!(
+        matches!(&from_pass[1], Cited::Missing(_)),
+        "{:?}",
+        from_pass[1]
+    );
+    assert!(
+        r.host.kept(r.lanes[0].id).is_none() && r.chains[0].drawn.is_none(),
+        "no checkpoints, no window"
+    );
+    let mut w = bound(&decoded(&swd, CLOCK, SPACING), CLOCK, &hand);
+    settle(&mut w, false, 100_000);
+    let from_record = states(&w);
+    let (b, record) = current(&from_record[0]).unwrap_or_else(|| panic!("{from_record:?}"));
+    assert!(record, "from the record");
+    assert_eq!(a, b, "the pass's and the record's");
+}
+
 /// A sidecar citing an analysis the view doesn't decode: its marker is missing, and says why.
 /// Once the Decoders tab adds the analysis under the id the sidecar names, the marker resolves
 /// from the pass.
