@@ -132,6 +132,14 @@ fn coarser(buckets: &[(u64, u64)]) -> Vec<(u64, u64)> {
     out
 }
 
+/// `d` a shift coarser: each count's buckets merged in twos, as a counter coarsens.
+fn coarsen(d: &mut rec::Density) {
+    d.shift += 1;
+    for c in &mut d.counts {
+        c.buckets = coarser(&c.buckets);
+    }
+}
+
 /// The most any `IN_A_ROW` buckets in a row hold, `buckets` in order of index.
 fn most_in_a_row(buckets: &[(u64, u64)]) -> u64 {
     let (mut most, mut sum, mut from) = (0u64, 0u64, 0usize);
@@ -166,6 +174,7 @@ fn work_shift(work: &[(u64, u64)], base: u8, spacing: u64) -> u8 {
 
 /// An analysis's counts as its items close: at the finest shift at which they take at most 2^21
 /// buckets that aren't 0, so far.
+#[cfg_attr(test, derive(Clone))]
 struct Counter {
     summary: Vec<bool>,
     map: Mapping,
@@ -219,13 +228,12 @@ impl Counter {
         }
     }
 
-    fn density(&self) -> rec::Density {
-        if self.series.is_empty() {
-            return rec::Density::default();
-        }
-        let counts = (self.series.iter())
-            .map(|(&(kind, conditions), s)| {
-                let mut buckets: Vec<(u64, u64)> = s.iter().map(|(&b, &n)| (b, n)).collect();
+    /// Its counts at its shift, each series sorted by bucket, the counter given up for them, so
+    /// that it and they are never held together.
+    fn into_density(self) -> rec::Density {
+        let counts = (self.series.into_iter())
+            .map(|((kind, conditions), s)| {
+                let mut buckets: Vec<(u64, u64)> = s.into_iter().collect();
                 buckets.sort_unstable();
                 rec::Count {
                     kind,
@@ -238,6 +246,11 @@ impl Counter {
             shift: self.shift,
             counts,
         }
+    }
+
+    #[cfg(test)]
+    fn density(&self) -> rec::Density {
+        self.clone().into_density()
     }
 }
 
@@ -445,17 +458,18 @@ pub fn write_reporting(
         .map(|c| work_shift(&c.work, base, options.spacing))
         .collect();
     let mut density: Vec<rec::Density> = vec![];
-    for (k, counter) in counters.iter_mut().enumerate() {
+    for (k, counter) in counters.into_iter().enumerate() {
         let chain = (chains.iter()).position(|c| c.members.contains(&ids[k]));
         let want = chain.map_or(base, |c| shifts[c]);
         if counter.series.is_empty() {
             density.push(rec::Density::default());
             continue;
         }
-        while counter.shift < want {
-            counter.coarsen();
+        let mut d = counter.into_density();
+        while d.shift < want {
+            coarsen(&mut d);
         }
-        density.push(counter.density());
+        density.push(d);
     }
     // Past its limit, the finest levels coarsen first, until the overview fits.
     while rec::encode_density(&density)?.len() > rec::MAX_DENSITY {
@@ -465,8 +479,7 @@ pub fn write_reporting(
         else {
             break;
         };
-        counters[k].coarsen();
-        density[k] = counters[k].density();
+        coarsen(&mut density[k]);
     }
     let mut analyses = vec![];
     for (k, &a) in ids.iter().enumerate() {

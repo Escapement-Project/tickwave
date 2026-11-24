@@ -981,30 +981,61 @@ fn read_density(w: WDensity, length: i64) -> Result<Density, RecordError> {
     })
 }
 
-fn write_density(d: &Density) -> Result<WDensity, RecordError> {
+/// `d` as the record writes it, each bucket's index as its distance from the one before: what
+/// `WDensity` reads back. Checked first, so that it writes from `d` itself.
+fn write_density(d: &Density) -> Result<WDensityOut<'_>, RecordError> {
+    for c in &d.counts {
+        let mut next = 0u64;
+        for &(at, n) in &c.buckets {
+            check(
+                at >= next && n >= 1,
+                "density buckets out of order, or of 0",
+            )?;
+            next = at + 1;
+        }
+    }
     let counts = (d.counts.iter())
-        .map(|c| {
-            let mut next = 0u64;
-            let mut buckets = Vec::with_capacity(c.buckets.len());
-            for &(at, n) in &c.buckets {
-                check(
-                    at >= next && n >= 1,
-                    "density buckets out of order, or of 0",
-                )?;
-                buckets.push((at - next, n));
-                next = at + 1;
-            }
-            Ok(WCount {
-                kind: c.kind,
-                conditions: c.conditions,
-                buckets,
-            })
+        .map(|c| WCountOut {
+            kind: c.kind,
+            conditions: c.conditions,
+            buckets: Deltas(&c.buckets),
         })
-        .collect::<Result<_, RecordError>>()?;
-    Ok(WDensity {
+        .collect();
+    Ok(WDensityOut {
         shift: d.shift,
         counts,
     })
+}
+
+/// `WDensity` as written, from the density's own buckets.
+#[derive(Serialize)]
+struct WDensityOut<'a> {
+    shift: u8,
+    counts: Vec<WCountOut<'a>>,
+}
+
+#[derive(Serialize)]
+struct WCountOut<'a> {
+    kind: u16,
+    conditions: bool,
+    buckets: Deltas<'a>,
+}
+
+/// Buckets in order, each written as `WCount` holds it: its index less the one after the bucket
+/// before, and its count.
+struct Deltas<'a>(&'a [(u64, u64)]);
+
+impl Serialize for Deltas<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = s.serialize_seq(Some(self.0.len()))?;
+        let mut next = 0u64;
+        for &(at, n) in self.0 {
+            seq.serialize_element(&(at - next, n))?;
+            next = at + 1;
+        }
+        seq.end()
+    }
 }
 
 /// The density overview's decoded bytes.
@@ -1454,6 +1485,35 @@ mod tests {
             read(r#"{"decode":{"offset":1e20,"length":200,"head":60}}"#),
             None
         );
+    }
+
+    /// A density overview reads back as it was written: each bucket's index from its distance
+    /// to the one before, its counts, its kind and whether they are conditions, at its shift. The
+    /// buckets lie far enough apart that an index written in place of its distance reads back
+    /// as another.
+    #[test]
+    fn a_density_overview_reads_back_as_written() {
+        let d = Density {
+            shift: 3,
+            counts: vec![
+                Count {
+                    kind: 0,
+                    conditions: false,
+                    buckets: vec![(0, 2), (5, 1), (6, 7), (900, 1)],
+                },
+                Count {
+                    kind: 2,
+                    conditions: true,
+                    buckets: vec![(4, 1), (40, 3)],
+                },
+            ],
+        };
+        let raw = encode_density(std::slice::from_ref(&d)).unwrap();
+        let ws: Vec<WDensity> = from_bytes(&raw, "the density overview").unwrap();
+        let back: Vec<Density> = (ws.into_iter())
+            .map(|w| read_density(w, 1 << 16).unwrap())
+            .collect();
+        assert_eq!(back, [d]);
     }
 
     /// `HEAD_AT_MOST` counts a frame length for each frame a head can list: the least a listed
