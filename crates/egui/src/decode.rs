@@ -919,7 +919,7 @@ impl Running {
                 }
             };
             let densities = (self.lanes.iter())
-                .map(|l| (l.root == root).then(Density::default))
+                .map(|l| (l.root == root).then(|| Density::within(&wide)))
                 .collect();
             let chain = Chain {
                 id: derived.window,
@@ -1013,7 +1013,7 @@ impl Running {
                 && let Ok(d) = self.host.derive(self.lanes[root].id, span)
             {
                 let densities = (self.lanes.iter())
-                    .map(|l| (l.root == root).then(Density::default))
+                    .map(|l| (l.root == root).then(|| Density::within(&axis)))
                     .collect();
                 self.chains[root].pending = Some(Chain {
                     id: d.window,

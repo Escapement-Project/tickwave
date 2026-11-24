@@ -355,10 +355,21 @@ pub struct Density {
     /// Closed items counted, by length class: what `long` is chosen from.
     classes: [u64; 65],
     counted: Counted,
+    /// Where it counts starts in buckets, on the axis, where it counts them only there: a window
+    /// chain's axis. Every item counted is found by `meeting` wherever it starts.
+    within: Option<(i64, i64)>,
+    /// The most buckets the finest level holds: `FINEST`, or `WINDOW_FINEST` over a window
+    /// chain's axis.
+    finest_at_most: usize,
 }
 
 /// The most buckets the finest level holds.
 const FINEST: usize = 1 << 20;
+
+/// The most buckets the finest level of a window chain's density holds over its axis: 2^17, a few
+/// dozen to a column of a wide view of the window the chain was derived for, its axis three
+/// windows wide.
+const WINDOW_FINEST: usize = 1 << 17;
 
 #[cfg(test)]
 impl Density {
@@ -438,11 +449,29 @@ impl Default for Density {
             driving: vec![],
             classes: [0; 65],
             counted: Counted::None,
+            within: None,
+            finest_at_most: FINEST,
         }
     }
 }
 
 impl Density {
+    /// The density of a window chain's store, its buckets over the chain's `axis` alone: the
+    /// view draws the chain only where its axis meets the window, and the chain's items can start
+    /// long before it, as far back as its checkpoint.
+    pub fn within(axis: &std::ops::Range<i64>) -> Self {
+        Self {
+            within: Some((axis.start, axis.end)),
+            finest_at_most: WINDOW_FINEST,
+            ..Self::default()
+        }
+    }
+
+    /// Whether it counts an item starting at `start` in its buckets.
+    fn holds(&self, start: i64) -> bool {
+        self.within.is_none_or(|(a, b)| a <= start && start < b)
+    }
+
     /// The ladder of `items`, placed on the axis by `map`, with `marked` saying which are
     /// conditions. It counts every item there, so `grow` only settles those still open.
     pub fn of(items: &BTreeMap<Id, Item>, map: &Mapping, marked: impl Fn(&Item) -> bool) -> Self {
@@ -558,14 +587,17 @@ impl Density {
         // The cut between short and long, over what is counted and what comes now.
         let (mut classes, mut open) = (self.classes, self.open());
         let (mut lo, mut hi) = (self.lo, self.hi);
-        let mut any = self.items > 0;
+        let (mut any, mut ranged) = (self.items > 0, !self.levels.is_empty());
         for i in new() {
             let start = axis(i.start);
-            (lo, hi) = if any {
-                (lo.min(start), hi.max(start))
-            } else {
-                (start, start)
-            };
+            if self.holds(start) {
+                (lo, hi) = if ranged {
+                    (lo.min(start), hi.max(start))
+                } else {
+                    (start, start)
+                };
+                ranged = true;
+            }
             any = true;
             match i.end {
                 Some(e) => classes[class(axis(e).saturating_sub(start)) as usize] += 1,
@@ -575,13 +607,16 @@ impl Density {
         if any {
             let span = hi.saturating_sub(lo) as u128;
             self.raise_long(pick_long(&classes, open, span));
-            (self.lo, self.hi) = (lo, hi);
-            self.widen();
+            if ranged {
+                (self.lo, self.hi) = (lo, hi);
+                self.widen();
+            }
             // Counted at the finest level, then carried up over the buckets they touched.
             let (mut a, mut b) = (i64::MAX, i64::MIN);
             for i in new() {
-                let at = self.add(i, &axis, marked);
-                (a, b) = (a.min(at), b.max(at));
+                if let Some(at) = self.add(i, &axis, marked) {
+                    (a, b) = (a.min(at), b.max(at));
+                }
             }
             if a <= b {
                 self.carry(a, b);
@@ -603,21 +638,25 @@ impl Density {
         let axis = |t: Tick| map.axis_saturating(t);
         let mut classes = self.classes;
         let (mut lo, mut hi) = (self.lo, self.hi);
-        let mut any = self.items > 0;
+        let mut ranged = !self.levels.is_empty();
         for c in closed {
             let start = axis(c.start);
-            (lo, hi) = if any {
-                (lo.min(start), hi.max(start))
-            } else {
-                (start, start)
-            };
-            any = true;
+            if self.holds(start) {
+                (lo, hi) = if ranged {
+                    (lo.min(start), hi.max(start))
+                } else {
+                    (start, start)
+                };
+                ranged = true;
+            }
             classes[class(axis(c.end).saturating_sub(start)) as usize] += 1;
         }
         let span = hi.saturating_sub(lo) as u128;
         self.raise_long(pick_long(&classes, self.open(), span));
-        (self.lo, self.hi) = (lo, hi);
-        self.widen();
+        if ranged {
+            (self.lo, self.hi) = (lo, hi);
+            self.widen();
+        }
         let (mut a, mut b) = (i64::MAX, i64::MIN);
         for c in closed {
             let (start, end) = (axis(c.start), axis(c.end));
@@ -629,9 +668,13 @@ impl Density {
                 c.parent.is_none(),
                 false,
             );
-            (a, b) = (a.min(at), b.max(at));
+            if let Some(at) = at {
+                (a, b) = (a.min(at), b.max(at));
+            }
         }
-        self.carry(a, b);
+        if a <= b {
+            self.carry(a, b);
+        }
         self.held.sort_unstable_by_key(|h| h.id);
         self.counted = Counted::All;
     }
@@ -677,15 +720,16 @@ impl Density {
         i: &Item,
         axis: &impl Fn(Tick) -> i64,
         marked: &dyn Fn(&Item) -> bool,
-    ) -> i64 {
+    ) -> Option<i64> {
         let top = i.parent.is_none();
         let d = i.end.is_some() && drives(i);
         self.add_at(i.id, axis(i.start), i.end.map(axis), marked(i), top, d)
     }
 
     /// Counts an item starting at `start` (on the axis), closed at `end` or open, as `add` does;
-    /// in the buckets' counts only where it is `top`, no part of another. `drives` says whether a
-    /// closed one holds a driven field.
+    /// in the buckets' counts only where it is `top`, no part of another, and where it `holds`
+    /// the start. `drives` says whether a closed one holds a driven field. Its bucket at the
+    /// finest level, where it counted it there.
     fn add_at(
         &mut self,
         id: Id,
@@ -694,18 +738,23 @@ impl Density {
         m: bool,
         top: bool,
         drives: bool,
-    ) -> i64 {
+    ) -> Option<i64> {
         self.items += 1;
         self.top += u64::from(top);
-        let l = &mut self.levels[0];
-        let at = start >> l.shift;
-        let k = (at - l.first) as usize;
-        if let Some(c) = l.counts.get_mut(k) {
-            *c = c.saturating_add(u32::from(top));
-            if m {
-                l.add_marked(k, 1);
+        let at = match (self.holds(start), self.levels.first_mut()) {
+            (true, Some(l)) => {
+                let at = start >> l.shift;
+                let k = (at - l.first) as usize;
+                if let Some(c) = l.counts.get_mut(k) {
+                    *c = c.saturating_add(u32::from(top));
+                    if m {
+                        l.add_marked(k, 1);
+                    }
+                }
+                Some(at)
             }
-        }
+            _ => None,
+        };
         let held = Held {
             id,
             start,
@@ -801,7 +850,7 @@ impl Density {
             let next = top.above();
             self.levels.push(next);
         }
-        while self.levels.len() > 1 && need(&self.levels[0]) > FINEST as i64 {
+        while self.levels.len() > 1 && need(&self.levels[0]) > self.finest_at_most as i64 {
             self.levels.remove(0);
         }
         for l in &mut self.levels {
@@ -2104,6 +2153,60 @@ mod tests {
             d.held.iter().any(|h| h.drives),
             "a long driven item is held"
         );
+    }
+
+    /// A window chain's density counts starts over its axis alone, however far before it the
+    /// chain's items start, its finest level as fine as `WINDOW_FINEST` buckets over the axis
+    /// allow. Over the axis it counts what lies there exactly, at that level's buckets, and finds
+    /// every item that meets a window inside it, those starting before the axis too.
+    #[test]
+    fn a_window_density_counts_over_its_axis_alone() {
+        let map = Mapping::new(
+            0,
+            0,
+            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
+        );
+        let (store, _, _) = grown(0x5ea1, all());
+        let items = store.items();
+        // 600,000 ticks of the store's 2,000,000 of starts.
+        let axis = -1_000_000..-400_000;
+        let mut d = Density::within(&axis);
+        d.grow(items, &map, condition, Tick::MAX);
+        assert_eq!(
+            d.levels[0].shift, 3,
+            "75,000 buckets of 8 ticks, where 2^17 buckets of 4 can't span the axis"
+        );
+        let top_starting = |from: i64, to: i64| {
+            (items.values())
+                .filter(|i| i.parent.is_none() && from <= i.start && i.start < to)
+                .count() as u64
+        };
+        let mut rng = 0x51ed_u64;
+        let mut next = |n: u64| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng % n
+        };
+        for _ in 0..300 {
+            let from = axis.start + 8 * next(70_000) as i64;
+            let to = (from + 8 * (1 + next(5_000) as i64)).min(axis.end);
+            assert_eq!(
+                d.count(from, to, 0.0).0,
+                top_starting(from, to),
+                "{from}..{to}"
+            );
+            let window = from..to;
+            let found: Vec<Id> = d
+                .meeting(items, &map, &window, Tick::MAX)
+                .map(|i| i.id)
+                .collect();
+            let meets: Vec<Id> = (items.values())
+                .filter(|i| i.start < to && i.end.unwrap_or(Tick::MAX) >= from)
+                .map(|i| i.id)
+                .collect();
+            assert_eq!(found, meets, "{from}..{to}");
+        }
     }
 
     /// A density tallied from a pass that keeps nothing, batch by batch in the order items close,
