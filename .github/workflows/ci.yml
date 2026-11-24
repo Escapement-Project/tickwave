@@ -44,6 +44,7 @@ jobs:
           cargo clippy -p escapement-tickwave-view --no-default-features -- -D warnings
           cargo clippy -p escapement-tickwave-decode --no-default-features -- -D warnings
           cargo clippy -p escapement-tickwave-decode-wasm --all-targets -- -D warnings
+          cargo clippy -p escapement-tickwave-present --all-targets -- -D warnings
 
       - run: cargo test --workspace --no-fail-fast
 
@@ -55,6 +56,7 @@ jobs:
         run: |
           cargo build -p escapement-tickwave-view --target wasm32-unknown-unknown --no-default-features
           cargo build -p escapement-tickwave-decode --target wasm32-unknown-unknown --no-default-features
+          cargo build -p escapement-tickwave-present --target wasm32-unknown-unknown
 
   web:
     runs-on: ubuntu-24.04
