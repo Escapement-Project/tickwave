@@ -16,11 +16,9 @@ use anyhow::Result;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::record::{Fault, Reading};
 use escapement_tickwave_decode::{
-    AnalysisId, Host, HostOptions, Id, Item, KindId, Ref, Schema, Value, citation,
+    AnalysisId, Host, HostOptions, Id, Item, KindId, Ref, Schema, citation,
 };
-use escapement_tickwave_format::annotations::{
-    self, Annotation, Checked, Citation, Included, Measure, MeasureKind,
-};
+use escapement_tickwave_format::annotations::{self, Annotation, Checked, Citation, Included};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::decode_record as rec;
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -127,43 +125,6 @@ fn targets(schema: &Schema, of: &BTreeSet<&str>) -> Vec<KindId> {
                 }
             }
         }
-    }
-    out
-}
-
-/// The channels analysis `id`'s chain reads, in its wire decoder's port order.
-fn chain_channels(recipe: &Recipe, registry: &Registry, id: &str) -> Vec<String> {
-    let mut at = recipe.analyses.iter().find(|a| a.id == id);
-    for _ in 0..recipe.analyses.len() {
-        match at.and_then(|a| a.upstream()) {
-            Some(up) => at = recipe.analyses.iter().find(|a| a.id == up),
-            None => break,
-        }
-    }
-    let Some(root) = at else { return vec![] };
-    let Some(entry) = registry.find(&root.decoder, root.version) else {
-        return vec![];
-    };
-    (entry.definition.ports.iter())
-        .filter_map(|p| root.channel(&p.name).map(str::to_owned))
-        .collect()
-}
-
-/// The item's fields as values, by field name, each as `tickwave decode --json` writes it: a flag
-/// as `true` or `false`, and none for a field with no value or one not known.
-fn values(schema: &Schema, item: &Item) -> BTreeMap<String, String> {
-    let kind = schema.kind(item.id.kind);
-    let mut out = BTreeMap::new();
-    for f in &item.fields {
-        let Some(name) = kind.and_then(|k| k.fields.get(usize::from(f.field.0))) else {
-            continue;
-        };
-        let text = match &f.value {
-            Value::Phase | Value::Unknown { .. } => continue,
-            Value::Bool(b) => b.to_string(),
-            v => schema.value_text(item.id.kind, f.field, v),
-        };
-        out.insert(name.name.to_string(), text);
     }
     out
 }
@@ -686,27 +647,14 @@ pub fn decode(
                             .or_else(|| summaries[k].get(id))
                             .filter(|i| i.status.is_some())
                     };
-                    let kind = run.schema.kind(item.id.kind);
-                    let measure = kind.and_then(|kd| kd.measure.as_ref()).and_then(|m| {
-                        let channel = recipe.chain_channel(&run.name, &m.port)?;
-                        // By its name, as an annotation's `what` gives it: one the format doesn't
-                        // know is none.
-                        let name = serde_json::Value::String(m.what.name().to_owned());
-                        let what: MeasureKind = serde_json::from_value(name).ok()?;
-                        Some(Measure {
-                            channel: channel.to_owned(),
-                            what,
-                        })
-                    });
-                    let values = values(&run.schema, item);
-                    let decoded = annotations::Item {
-                        start: run.map.axis_saturating(item.start),
-                        end: Some(run.map.axis_saturating(item.end.unwrap_or(item.start))),
-                        channels: chain_channels(&recipe, registry, &run.name),
-                        label: Some(run.schema.heading_with(item, &closed)),
-                        measure,
-                        values: (!values.is_empty()).then_some(values),
-                    };
+                    let decoded = recipe.alias_item(
+                        registry,
+                        &run.name,
+                        &run.schema,
+                        &run.map,
+                        item,
+                        &closed,
+                    );
                     alias.resolve(decoded).map_err(|p| p.join("; "))
                 }
                 Some(Err(why)) => Err(format!("ref {}: {why}", alias.citation)),
@@ -794,7 +742,7 @@ mod tests {
     use escapement_tickwave_decode::recipe::Entry;
     use escapement_tickwave_decode::{
         Decoder, Definition, Exchange, FieldId, FieldType, KindDecl, Label, LinkDecl, LinkId,
-        LinkTo, Measure as Of, Notation, Out, Pause, Request, Status, Tick, field, name,
+        LinkTo, Measure as Of, Notation, Out, Pause, Request, Status, Tick, Value, field, name,
     };
     use serde_json::json;
     use std::fs;

@@ -28,15 +28,35 @@
 
 use crate::wire::{BindWire, WireSource};
 use crate::{
-    AnalysisId, BindError, Definition, Factory, Host, HostOptions, InputDecl, InputSpec, Measure,
-    Name, Restorer, Setting, Span, Tick,
+    AnalysisId, BindError, Definition, Factory, Find, Host, HostOptions, InputDecl, InputSpec,
+    Item, Measure, Name, Restorer, Schema, Setting, Span, Tick, Value,
 };
 use escapement_tickwave_view::cursor::timeline_map;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::{self, Reading};
 use escapement_tickwave_view::{Error, Recording};
+use std::collections::BTreeMap;
 use std::sync::{Arc, atomic::AtomicBool};
+
+/// The item's fields as values, by field name, each as `tickwave decode --json` writes it: a flag
+/// as `true` or `false`, and none for a field with no value or one not known.
+pub fn values(schema: &Schema, item: &Item) -> BTreeMap<String, String> {
+    let kind = schema.kind(item.id.kind);
+    let mut out = BTreeMap::new();
+    for f in &item.fields {
+        let Some(name) = kind.and_then(|k| k.fields.get(usize::from(f.field.0))) else {
+            continue;
+        };
+        let text = match &f.value {
+            Value::Phase | Value::Unknown { .. } => continue,
+            Value::Bool(b) => b.to_string(),
+            v => schema.value_text(item.id.kind, f.field, v),
+        };
+        out.insert(name.name.to_string(), text);
+    }
+    out
+}
 
 /// The most analyses a recipe holds.
 pub const ANALYSES_AT_MOST: usize = annotations::analyses::ANALYSES_AT_MOST;
@@ -272,6 +292,62 @@ impl Recipe {
             }
         }
         None
+    }
+
+    /// The channels analysis `id`'s chain reads, in its wire decoder's port order, as `registry`
+    /// declares its ports.
+    pub fn chain_channels(&self, registry: &Registry, id: &str) -> Vec<String> {
+        let mut at = self.analyses.iter().find(|a| a.id == id);
+        for _ in 0..self.analyses.len() {
+            match at.and_then(|a| a.upstream()) {
+                Some(up) => at = self.analyses.iter().find(|a| a.id == up),
+                None => break,
+            }
+        }
+        let Some(root) = at else { return vec![] };
+        let Some(entry) = registry.find(&root.decoder, root.version) else {
+            return vec![];
+        };
+        (entry.definition.ports.iter())
+            .filter_map(|p| root.channel(&p.name).map(str::to_owned))
+            .collect()
+    }
+
+    /// Decoded `item` of analysis `id`, whose schema is `schema` and timeline `map`, as an alias of
+    /// it takes it (ANNOTATIONS.md, "Decoded items"): its span on the axis, the channels its chain
+    /// reads, the label its kind heads it with, a linked item's field read through `closed`, the
+    /// measure its kind declares on the channel its port is bound to, and its fields as values.
+    pub fn alias_item(
+        &self,
+        registry: &Registry,
+        id: &str,
+        schema: &Schema,
+        map: &Mapping,
+        item: &Item,
+        closed: &Find<'_>,
+    ) -> annotations::Item {
+        let kind = schema.kind(item.id.kind);
+        let measure = kind.and_then(|k| k.measure.as_ref()).and_then(|m| {
+            let channel = self.chain_channel(id, &m.port)?;
+            let what = match m.what {
+                Measure::Rate => annotations::MeasureKind::Rate,
+                Measure::Period => annotations::MeasureKind::Period,
+                Measure::Duration => annotations::MeasureKind::Duration,
+            };
+            Some(annotations::Measure {
+                channel: channel.to_owned(),
+                what,
+            })
+        });
+        let values = values(schema, item);
+        annotations::Item {
+            start: map.axis_saturating(item.start),
+            end: Some(map.axis_saturating(item.end.unwrap_or(item.start))),
+            channels: self.chain_channels(registry, id),
+            label: Some(schema.heading_with(item, closed)),
+            measure,
+            values: (!values.is_empty()).then_some(values),
+        }
     }
 
     /// Reads a recipe: a file of `[[decode]]` tables and nothing else, each read as a sidecar's are

@@ -167,6 +167,30 @@ impl Item {
             .find(|x| x.0 == s)
             .map_or(&[], |x| x.1.as_slice())
     }
+
+    /// Whether the item holds its anchor, the tick its citation names: it starts at or before
+    /// the anchor and ends after it, or, of no length, lies at it, as a store's keep span of one
+    /// tick there meets it. Open, it holds an anchor it starts at or before. The host lets a
+    /// decoder anchor an item past its end, and an alias of such an item resolves to nothing
+    /// (ANNOTATIONS.md, "Decoded items").
+    pub fn holds_anchor(&self) -> bool {
+        let a = self.id.anchor;
+        let at = Span {
+            start: a,
+            end: a.saturating_add(1),
+        };
+        self.start <= a && self.end.is_none_or(|end| meets(self.start, end, &at))
+    }
+
+    /// Why an alias of the item resolves to nothing where it doesn't hold its anchor
+    /// (`holds_anchor`), as `annotations check` and a view say it.
+    pub fn off_anchor(&self) -> String {
+        let end = (self.end).map_or_else(|| "open".to_owned(), |e| e.to_string());
+        format!(
+            "the item there doesn't hold its anchor: it lies over {}..{end} of its timeline",
+            self.start
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -956,6 +980,36 @@ fn meets(start: Tick, end: Tick, s: &Span) -> bool {
 mod tests {
     use super::*;
     use crate::output::KindId;
+
+    /// An item holds its anchor from its start to before its end, and of no length, at its
+    /// start; not one it ends at or before, nor one before its start. Open, from its start on.
+    #[test]
+    fn an_item_holds_its_anchor_where_a_tick_there_meets_it() {
+        let item = |start: Tick, end: Option<Tick>, anchor: Tick| {
+            let mut i = Item::new(Id::new(KindId(0), anchor), start);
+            i.end = end;
+            i.holds_anchor()
+        };
+        let rows = [
+            (10, Some(20), 10, true),
+            (10, Some(20), 19, true),
+            (10, Some(20), 20, false),
+            (10, Some(20), 30, false),
+            (10, Some(10), 10, true),
+            (10, Some(10), 11, false),
+            (10, None, 10, true),
+            (10, None, 1_000, true),
+            (10, None, 9, false),
+            (10, Some(20), 9, false),
+        ];
+        for (start, end, anchor, holds) in rows {
+            assert_eq!(
+                item(start, end, anchor),
+                holds,
+                "{start}..{end:?} anchored at {anchor}"
+            );
+        }
+    }
 
     #[test]
     fn an_item_is_kept_where_it_meets_a_kept_span_wherever_it_starts() {
