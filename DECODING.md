@@ -378,5 +378,28 @@ is the shortest. A decoder should:
   recording's decode record can carry its checkpoints;
 - mark as summary kinds those whose items the whole pass gives, few, that a view wants at once.
 
+The reference decoders' expected output holds them to their versions.
+`crates/decoders/tests/expected/` holds a file for each decoder, named by its major, output version
+and state version. Each file holds what the decoder gives on the committed fixtures: every item in a
+canonical rendering (by name, with its raw values, spans, drivers, elements and links), kept as
+counts by kind, a SHA-256 of the whole and a short hash of each item, and the state it writes at the
+decode record's checkpoints. The test `tests/expected.rs` fails where the output or the state
+differs at the same versions, naming the first differing item or checkpoint. It fails where a
+decoder's versions differ from its file's, and where a fixture's content id differs from the one the
+file names.
+
+After raising a version, write the file again:
+
+```sh
+TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
+```
+
+That writes each decoder's file and removes its files of other versions. It refuses to write over a
+file of the same versions whose content differs, so a change of output can't be written in without
+a version raise. `TICKWAVE_EXPECTED=overwrite` writes over it, for a change that isn't one of output
+or state: a fixture written again, or a case added. A new decoder needs a case in the test, which
+fails for a decoder no case runs. The clock's state isn't held: its kinds are all summary kinds, and
+the record takes no checkpoints of a chain whose kinds all are.
+
 The contract is versioned apart from the host. `crates/decode/README.md` describes the versions and
 the recipe files that name which decoders to run over a recording.

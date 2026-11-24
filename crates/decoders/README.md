@@ -158,6 +158,21 @@ than 2^60 from 0, and a count past 2^53, alone or added up with the others the d
 with. `swd-sessions`' `session` and `group` are summary kinds, and so are the clock's `session`
 and `clock`.
 
+## Expected output
+
+`tests/expected/` holds each decoder's output on the committed fixtures, at its versions, and
+`tests/expected.rs` checks the decoders against it (DECODING.md, "Writing a decoder", says what it
+holds and how to write it again). The fixtures and what they exercise:
+
+| Fixture | Decoders |
+| --- | --- |
+| `web/fixtures/identify-swd.tickwave` | `swd`, `adiv5`, `mem-ap`, `swd-sessions`, and `clock` on SWCLK |
+| `web/fixtures/identify-jtag.tickwave`, without TDO | `jtag`, and `clock` on TCK |
+| `testdata/decoders/jtag-dap.tickwave` | `jtag` with TDO on a chain of two TAPs, `jtag-dp`, `adiv5` and `mem-ap` |
+| `testdata/decoders/cjtag.tickwave` | `cjtag`, and `jtag` on it |
+
+The clock's state isn't held, since the decode record takes no checkpoints of its chain.
+
 ## Recipes
 
 With the `recipe` feature, `recipe::registry()` holds these decoders for a host binding a recipe
