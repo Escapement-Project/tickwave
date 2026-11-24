@@ -330,6 +330,8 @@ Error: 2 problems
 
 `--cite` decodes as `--decode` does. With `--json`, it prints an object: `annotations`, the list `--decode` prints, and `cited`, each citation with its kind and its start and end in ticks.
 
+`--full` checks what the record gives against the decoders themselves. It resolves each alias and citation as `--decode` does, then again by decoding from the start of the recording, and compares the two items: their span, parent, status, fields, links and parts. It doesn't compare their elements, the sequences of bits and states an item lists: the decode record holds none, and the check keeps none. It compares each field's value as its decoder wrote it, so two values that print alike still differ. An item's parts are the items whose parent it is, not their parts in turn. Where the two differ, the check names the citation and the first difference, and exits with status 4. That is a fault in tickwave, as a broken record is. Without a current record there's nothing to compare, and it exits as `--decode` does.
+
 The decode holds only the items an alias or a citation names, and the items their labels read through links, so it holds little however long the recording.
 
 ## Bundling a sidecar into its recording

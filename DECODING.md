@@ -302,6 +302,18 @@ the analyses as changed: a chain changed runs its pass from the start, and chang
 record again. The tab says what each analysis takes from the record, and why not where it
 doesn't.
 
+The sidecar's aliases of decoded items (ANNOTATIONS.md, "Decoded items") are markers, read from the
+sidecar bundled in the recording or one the host opens it with. Each resolves as `annotations check
+--decode` resolves it. A summary comes from the record. Any other item is derived in a window from
+the record's latest checkpoint before its anchor, and again in one twice as long while the item is
+open at the window's end. A chain the record doesn't give takes the item from its pass, which keeps
+each item at a cited anchor whole. A marker is current where its item comes from the record, or
+from a pass under the view's settings that has passed it. It is pending until then, drawn pale and
+dashed as a provisional window is, and missing where that result holds no item at the citation,
+dashed in the attention ink. The Decoders tab says which, and why. Settings changed back to the
+record's make the chain's markers current from the record again, with no pass. A marker keeps its
+label, and the label its row, in every state.
+
 ## From the command line
 
 `tickwave decode REC --recipe FILE` runs a recipe's analyses over a recording, from its start, and
@@ -343,7 +355,9 @@ what the tables bind, naming the analysis. It exits with 4 where the stamps matc
 record doesn't read: a summary or a density count its schema refuses, or a checkpoint that doesn't
 restore. The record's own check passed, so only a fault in tickwave writes one like that. With
 `--full` it also decodes the recording again and exits with 4 where the results differ. Any other
-problem exits with 1. These take no `--kinds`, `--from`, `--to` or `--json`.
+problem exits with 1. These take no `--kinds`, `--from`, `--to` or `--json`. `annotations check
+--full` compares each cited item from the record with a pass's in the same way (ANNOTATIONS.md,
+"Checks").
 
 ## Writing a decoder
 

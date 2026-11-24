@@ -239,6 +239,11 @@ zero. The kind is not empty and holds no whitespace.
 
 A page may cite a decoded item directly, as it cites an annotation by its id, without an alias.
 
+A citation, or an alias's `ref`, resolves to the item at it that holds its anchor: one that starts
+at or before the anchor and ends after it, or, of no length, lies at it. A decoder may anchor an
+item at or past its end. Such an item resolves to nothing, and a check reports the citation as
+naming an item that doesn't hold its anchor.
+
 In a 1.1 file, a `ref` whose first segment is a `[[decode]]` table's id cites a decoded item. No
 analysis takes a generator's name, so that segment says which a `ref` names. An alias of a decoded
 item takes the item's span and channels, the measure its kind declares, and its values: its fields
@@ -336,8 +341,9 @@ Resolving an alias of a decoded item needs the item. `tickwave annotations check
 it from the recording's decode record. Where the record is missing or stale, it decodes to resolve
 the aliases, and still exits non-zero. Without `--decode`, check prints the alias with its `ref` and
 no span, and that is not a problem. The browser resolves it when a view or inset shows it, which
-loads the decoders. A reader that leaves out an analysis leaves out each alias of its items too,
-and says so.
+loads the decoders. The native viewer resolves it as `--decode` does and shows it as a marker,
+current, pending or missing (DECODING.md, "In the native renderer"). A reader that leaves out an
+analysis leaves out each alias of its items too, and says so.
 
 ## Checks
 
@@ -375,6 +381,15 @@ the prose cites breaks the build instead of the page. It checks that:
 `--cite <citation>...` checks citations a page makes directly, as `--decode` checks a `ref`: each
 decoded item exists and is of the kind its citation names. With `--json`, it prints each one's kind
 and span.
+
+`--full` decodes as `--decode` does, then resolves each alias and citation again by a pass from the
+recording's start, and compares the two items whole: span, parent, status, fields, links and parts.
+It doesn't compare their elements, the sequences of bits and states an item lists: the decode record
+holds none, and the check keeps none. A field is compared by the value its decoder wrote, not by its
+text, which two values can share. An item's parts are the items whose parent it is, not their parts
+in turn. Where the two differ, it names the citation and the first difference. Where differences and
+a broken record are the only problems, it exits with status 4, as for a broken record alone. Without
+a current record there is nothing to compare, and it exits as `--decode` does.
 
 ## Versions
 

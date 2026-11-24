@@ -245,6 +245,14 @@ finished. Its windows are decoded from the record's checkpoints, each fetched fr
 window needs it, and are never provisional. A chain the record doesn't give, stale or broken,
 decodes as without one.
 
+The sidecar's aliases of decoded items are markers, drawn with the recording's own and their labels
+in the same rows. The decode reads them from the recording its open function returns: a sidecar
+bundled in it, or one given with `Recording::with_sidecar`. Each resolves as `tickwave annotations
+check --decode` resolves it, from the record where it is current, else from the pass. A marker is
+current, pending until a result under the view's settings reaches its anchor, drawn pale and
+dashed, or missing, dashed in the attention ink. It keeps its label in its row in each, and the
+pointer resting near its line says where it stands.
+
 `Graph::decoded` draws a graph with a decode's tracks under it, from a `DecodeState` the host
 keeps as it keeps the `ViewState`. `DecodedGraph::panel` places the side panel beside the plot,
 or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen` let
@@ -269,7 +277,8 @@ The side panel has four tabs:
 - **Decoders**: each analysis under the one it reads, with its inputs, its settings as controls,
   how far its pass has come, and what it takes from the decode record. A setting changed decodes
   that analysis's chain again, and the window on screen at once, provisional until the pass
-  reaches it; changed back to what the record holds, the chain takes the record again. Below
+  reaches it; changed back to what the record holds, the chain takes the record again. Then each
+  decoded item the sidecar cites, and whether it is current, pending or missing, and why. Below
   them, a decoder can be added: one reading the recording's channels, bound to a channel per
   port, one reading an analysis already there, or a preset stack. An analysis can be removed,
   with what reads it.
