@@ -13,13 +13,18 @@ use escapement_tickwave_decode::{
 };
 use indexset::BTreeSet as Ranked;
 
-use super::LINE_AT_MOST;
-use crate::track::condition;
+use crate::condition;
 
 /// The most ids the panel reads from its stores in a frame, taking in changes or reading a store
 /// in full, shared between its analyses: a millisecond's work or less where an id costs 100 to
 /// 200 ns, as one does here.
 pub const READ_AT_MOST: usize = 1 << 12;
+
+/// The most characters a line of text holds before it wraps.
+pub const LINE_AT_MOST: usize = 120;
+
+/// The most items that read an item `Found` lists; the rest are counted.
+const READERS_AT_MOST: usize = 32;
 
 /// Before every id.
 const FIRST: Id = Id::new(KindId(0), Tick::MIN);
@@ -27,7 +32,7 @@ const FIRST: Id = Id::new(KindId(0), Tick::MIN);
 /// A line of text: where it starts, the item and the byte in it its first character came from,
 /// and each character with its item.
 #[derive(Clone, Debug)]
-pub(super) struct Line {
+pub struct Line {
     pub start: Tick,
     pub at: (Id, usize),
     pub text: String,
@@ -36,7 +41,7 @@ pub(super) struct Line {
 
 /// One analysis's store as the panel reads it.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Index {
+pub struct Index {
     /// The store's revision taken in; None before the first frame.
     seen: Option<Revision>,
     /// The last id read in full; None before the first.
@@ -54,10 +59,15 @@ pub(super) struct Index {
     /// The same by reader, to drop a reader's links when it changes: (reader, link, read).
     readers: Ranked<(Id, LinkId, Id)>,
     /// The text, where its schema declares a kind's.
-    pub lines: Vec<Line>,
+    lines: Vec<Line>,
 }
 
 impl Index {
+    /// Its text joined into lines, where its schema declares a kind's.
+    pub fn lines(&self) -> &[Line] {
+        &self.lines
+    }
+
     /// Whether it holds what its store does, as of this frame's step.
     pub fn current(&self) -> bool {
         self.read && self.pending.is_empty()
@@ -373,7 +383,7 @@ impl Joiner<'_> {
 /// The rows of a list over an index: its ids in order, but for kinds left out, all of them or
 /// only those holding a condition. Rows are found by rank, so a list of any length shows any row
 /// in a few lookups.
-pub(super) struct Shown<'a> {
+pub struct Shown<'a> {
     index: &'a Index,
     hidden: &'a [KindId],
     marked: bool,
@@ -411,6 +421,10 @@ impl Shown<'_> {
             .map(|s| s.len())
             .sum();
         self.base().len() - hidden
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// The row `id` is shown in, if it is.
@@ -471,6 +485,59 @@ impl Shown<'_> {
             out.push(id);
         }
         out
+    }
+}
+
+/// What the Selected tab shows around an item, found in the indexes of the analyses.
+#[derive(Clone, Debug)]
+pub struct Found {
+    /// The items of its kind just before and after it, as `Index::neighbours` gives them.
+    pub previous: Option<Id>,
+    pub next: Option<Id>,
+    /// The first `READERS_AT_MOST` items that read it: each one's analysis, id, and the link by
+    /// which it reads it.
+    pub readers: Vec<(usize, Id, LinkId)>,
+    /// How many read it in all.
+    pub read_by: usize,
+    /// An index these come from is still reading its store: some may be missing.
+    pub reading: bool,
+}
+
+impl Found {
+    /// The neighbours of item `id` of analysis `a`, and the items that read it. `indexes` holds
+    /// each analysis's index, and `reads` gives, analysis by analysis, the one it is stacked on.
+    pub fn of(
+        indexes: &[Index],
+        reads: impl IntoIterator<Item = Option<usize>>,
+        (a, id): (usize, Id),
+    ) -> Self {
+        let (previous, next) = indexes[a].neighbours(id);
+        let mut found = Found {
+            previous,
+            next,
+            readers: Vec::new(),
+            read_by: 0,
+            reading: !indexes[a].current(),
+        };
+        for (b, read) in reads.into_iter().enumerate() {
+            if read != Some(a) {
+                continue;
+            }
+            found.reading |= !indexes[b].current();
+            for (r, link) in indexes[b].readers_of(id) {
+                found.read_by += 1;
+                if found.readers.len() < READERS_AT_MOST {
+                    found.readers.push((b, r, link));
+                }
+            }
+        }
+        found
+    }
+
+    /// How many more items read it than `readers` lists, where it lists fewer.
+    pub fn more_readers(&self) -> Option<String> {
+        let more = self.read_by.checked_sub(self.readers.len())?;
+        (more > 0).then(|| format!("and {more} more that read it"))
     }
 }
 
@@ -682,6 +749,7 @@ mod tests {
             want.len(),
             "hidden {hidden:?}, conditions only {only}"
         );
+        assert_eq!(shown.is_empty(), want.is_empty());
         for _ in 0..4 {
             let a = rng.below(want.len() as u64 + 2) as usize;
             let b = a + rng.below(12) as usize;
@@ -780,6 +848,62 @@ mod tests {
             index.step(&c, &schema, true, 5);
         }
         check(&index, &c, &schema, &mut rng);
+    }
+
+    /// Of 33 items that read one, `Found` lists the first 32 and counts the one more; and while an
+    /// index of an analysis stacked on it is still reading, says some may be missing.
+    #[test]
+    fn found_lists_the_first_readers_and_counts_the_rest() {
+        let schema = Schema::new(vec![KindDecl::new("x")]);
+        let all = || {
+            Store::with_keep(vec![Span {
+                start: 0,
+                end: Tick::MAX,
+            }])
+        };
+        let open_closed = |id: Id, link: Option<Id>| {
+            let mut ops = vec![Op::Open {
+                id,
+                parent: None,
+                start: id.anchor,
+            }];
+            ops.extend(link.map(|read| Op::Link {
+                id,
+                link: LinkId(0),
+                other: Ref::Upstream(read),
+            }));
+            ops.push(Op::Close {
+                id,
+                end: id.anchor + 1,
+                status: Status::Complete,
+            });
+            ops
+        };
+        let read = Id::new(KindId(0), 5);
+        let mut up = all();
+        up.apply_batch(&open_closed(read, None), 8).unwrap();
+        let mut stacked = all();
+        for k in 0..33 {
+            let ops = open_closed(Id::new(KindId(0), 10 + k), Some(read));
+            stacked.apply_batch(&ops, 8).unwrap();
+        }
+        let mut indexes = [Index::default(), Index::default()];
+        indexes[0].step(&up, &schema, false, READ_AT_MOST);
+        indexes[1].step(&stacked, &schema, true, READ_AT_MOST);
+        let found = Found::of(&indexes, [None, Some(0)], (0, read));
+        assert_eq!((found.readers.len(), found.read_by), (32, 33));
+        assert_eq!(found.readers[0], (1, Id::new(KindId(0), 10), LinkId(0)));
+        assert_eq!(
+            found.more_readers().as_deref(),
+            Some("and 1 more that read it")
+        );
+        assert!(!found.reading);
+        // Read five ids of the stacked store: its readers past them may be missing.
+        indexes[1] = Index::default();
+        indexes[1].step(&stacked, &schema, true, 5);
+        let found = Found::of(&indexes, [None, Some(0)], (0, read));
+        assert!(found.reading && found.read_by == 5, "{found:?}");
+        assert_eq!(found.more_readers(), None);
     }
 }
 

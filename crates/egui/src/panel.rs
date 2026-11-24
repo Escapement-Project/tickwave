@@ -38,41 +38,37 @@
 //! Text tabs say so in place of their rows, an item's previous waits until the reading has
 //! passed it, and the Selected tab says what it shows may be missing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use egui::{
     Align, Align2, Button, CollapsingHeader, Grid, Layout, Rect, Response, RichText, Role,
     ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{
-    ElementType, Id, Item, KindId, LinkId, Observation, Ref, Schema, Span, Status, Store, Tick,
-    Value, citation,
+    ElementType, Id, Item, KindId, LinkId, Observation, Ref, Schema, Span, Store, Tick, citation,
+};
+use escapement_tickwave_present::{
+    self as present, Found, Index, Labels, Line, Row, field_name, flat_fields, heading, link_role,
+    part_title, status, unknowns,
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 
 use crate::palette::Palette;
-use crate::track::{self, Labels, condition, heading};
 
-mod index;
 mod stack;
 
-pub use index::READ_AT_MOST;
-use index::{Index, Line};
+pub use escapement_tickwave_present::{LINE_AT_MOST, READ_AT_MOST};
 use stack::StackState;
 pub(crate) use stack::{Change, Configured, Stack};
 
 /// The most elements a part's section lists; the rest are counted.
 const ELEMENTS_AT_MOST: usize = 64;
-/// The most items a "read as" list shows; the rest are counted.
-const READERS_AT_MOST: usize = 32;
 /// The collapse control's size, and the height of the row it heads.
 const CONTROL: f32 = 24.0;
 /// A list row's height.
 const ROW: f32 = 18.0;
-/// The most characters a line of text holds before it wraps.
-pub const LINE_AT_MOST: usize = 120;
 
 /// One analysis as the panel reads it: its name, its schema, the labels its track draws it with,
 /// its store, and the analysis it is stacked on, by its index among the panel's. An analysis keeps
@@ -149,19 +145,6 @@ impl PanelState {
             ..PanelState::default()
         };
     }
-}
-
-/// What the Selected tab shows around the selected item, found in the indexes each frame.
-struct Found {
-    previous: Option<Id>,
-    next: Option<Id>,
-    /// The first `READERS_AT_MOST` items that read it: each one's analysis, id, and the link by
-    /// which it reads it.
-    readers: Vec<(usize, Id, LinkId)>,
-    /// How many read it in all.
-    read_by: usize,
-    /// An index these come from is still reading its store: some may be missing.
-    reading: bool,
 }
 
 /// The side panel, `width` points wide when open.
@@ -252,12 +235,12 @@ impl<'a> Panel<'a> {
 
     /// A tick of the item's timeline as a time on the recording's axis, to the axis's resolution.
     fn time(&self, t: Tick) -> String {
-        track::time(&self.map, self.timebase, t)
+        present::time(&self.map, self.timebase, t)
     }
 
     /// A span's start and length, or its start alone while it is open.
     fn when(&self, start: Tick, end: Option<Tick>) -> String {
-        track::when(&self.map, self.timebase, start, end)
+        present::when(&self.map, self.timebase, start, end)
     }
 
     /// `to` against `from`, signed: "+40 ns".
@@ -336,29 +319,9 @@ impl<'a> Panel<'a> {
     }
 
     /// The neighbours of `selected` and the items that read it.
-    fn found(&self, (a, id): (usize, Id)) -> Found {
-        let indexes = &self.state.indexes;
-        let (previous, next) = indexes[a].neighbours(id);
-        let mut found = Found {
-            previous,
-            next,
-            readers: Vec::new(),
-            read_by: 0,
-            reading: !indexes[a].current(),
-        };
-        for (b, reader) in self.analyses.iter().enumerate() {
-            if reader.reads != Some(a) {
-                continue;
-            }
-            found.reading |= !indexes[b].current();
-            for (r, link) in indexes[b].readers_of(id) {
-                found.read_by += 1;
-                if found.readers.len() < READERS_AT_MOST {
-                    found.readers.push((b, r, link));
-                }
-            }
-        }
-        found
+    fn found(&self, selected: (usize, Id)) -> Found {
+        let reads = self.analyses.iter().map(|a| a.reads);
+        Found::of(&self.state.indexes, reads, selected)
     }
 
     fn list_tab(&mut self, ui: &mut Ui, lit: &mut Option<Span>, go: &mut Option<(usize, Id)>) {
@@ -475,16 +438,16 @@ impl<'a> Panel<'a> {
         let an = &self.analyses[a];
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-        let time = self.time(item.start);
-        let label = heading(an.schema, an.labels, an.store.items(), item);
-        let kind = (at.kind)
-            .and_then(|_| an.schema.kind(item.id.kind))
-            .map(|k| k.name.to_string());
-        let marked = condition(item);
-        let named = match &kind {
-            Some(k) => format!("{time}  {k}  {label}"),
-            None => format!("{time}  {label}"),
-        };
+        let (items, kinds) = (an.store.items(), at.kind.is_some());
+        let (map, timebase) = (&self.map, self.timebase);
+        let row = Row::of(an.schema, an.labels, items, item, map, timebase, kinds);
+        let named = row.line();
+        let Row {
+            time,
+            kind,
+            label,
+            marked,
+        } = row;
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &named));
         let painter = ui.painter_at(rect);
         if response.hovered() {
@@ -568,7 +531,7 @@ impl<'a> Panel<'a> {
             ui.label(self.quiet("Still reading the decode."));
             return;
         }
-        if index.lines.is_empty() {
+        if index.lines().is_empty() {
             ui.label(self.quiet("No text decoded here yet."));
             return;
         }
@@ -576,8 +539,8 @@ impl<'a> Panel<'a> {
         (ScrollArea::vertical())
             .auto_shrink(false)
             .id_salt(("panel text", chosen))
-            .show_rows(ui, ROW, index.lines.len(), |ui, range| {
-                for line in &index.lines[range] {
+            .show_rows(ui, ROW, index.lines().len(), |ui, range| {
+                for line in &index.lines()[range] {
                     self.text_row(ui, chosen, line, label_at, lit, go);
                 }
             });
@@ -783,7 +746,7 @@ impl<'a> Panel<'a> {
                     *lit = Some(span(reader));
                 }
             }
-            if let Some(more) = more_readers(found) {
+            if let Some(more) = found.more_readers() {
                 ui.label(self.quiet(more));
             }
         }
@@ -861,7 +824,7 @@ impl<'a> Panel<'a> {
                 lines.push(self.reader_title(b, reader, link));
             }
         }
-        lines.extend(more_readers(found));
+        lines.extend(found.more_readers());
         lines.join("\n")
     }
 
@@ -914,81 +877,6 @@ impl<'a> Panel<'a> {
             ui.label(self.quiet(format!("and {} more", elements.len() - ELEMENTS_AT_MOST)));
         }
     }
-}
-
-/// An item's status: complete, incomplete and why, or open.
-fn status(schema: &Schema, item: &Item) -> String {
-    match item.status {
-        Some(Status::Complete) => "complete".to_owned(),
-        Some(Status::Incomplete(c)) => {
-            let why = schema.causes.get(usize::from(c.0)).map_or("?", |w| w);
-            format!("incomplete: {why}")
-        }
-        _ => "open".to_owned(),
-    }
-}
-
-fn field_name(schema: &Schema, item: &Item, f: &escapement_tickwave_decode::Field) -> String {
-    (schema.kind(item.id.kind))
-        .and_then(|k| k.fields.get(usize::from(f.field.0)))
-        .map_or_else(|| "?".to_owned(), |d| d.name.to_string())
-}
-
-/// An item's fields without a span and with a value known, as name and value.
-fn flat_fields(schema: &Schema, item: &Item) -> Vec<(String, String)> {
-    (item.fields.iter())
-        .filter(|f| f.span.is_none() && !matches!(f.value, Value::Unknown { .. }))
-        .map(|f| {
-            let value = schema.value_text(item.id.kind, f.field, &f.value);
-            (field_name(schema, item, f), value)
-        })
-        .collect()
-}
-
-/// A spanned field's section heading: its name and its value, "?" where it is not known.
-fn part_title(schema: &Schema, item: &Item, f: &escapement_tickwave_decode::Field) -> String {
-    let field = field_name(schema, item, f);
-    let value = match f.value {
-        Value::Unknown { .. } => "?".to_owned(),
-        _ => schema.value_text(item.id.kind, f.field, &f.value),
-    };
-    match value.as_str() {
-        "" => field,
-        v => format!("{field}  {v}"),
-    }
-}
-
-/// The values an item could not know, one sentence for each reason and need, naming the fields
-/// it holds for.
-fn unknowns(schema: &Schema, item: &Item) -> Vec<String> {
-    let mut by: BTreeMap<(u16, Option<u16>), Vec<String>> = BTreeMap::new();
-    for f in &item.fields {
-        if let Value::Unknown { reason, needs } = f.value {
-            let key = (reason.0, needs.map(|n| n.0));
-            by.entry(key).or_default().push(field_name(schema, item, f));
-        }
-    }
-    (by.into_iter())
-        .map(|((reason, needs), fields)| {
-            let why = schema.reasons.get(usize::from(reason)).map_or("?", |w| w);
-            let need = needs
-                .and_then(|n| schema.needs.get(usize::from(n)))
-                .map_or(String::new(), |n| format!("; needs {n}"));
-            format!("{} unknown: {why}{need}", fields.join(", "))
-        })
-        .collect()
-}
-
-fn link_role<'s>(schema: &'s Schema, item: &Item, link: LinkId) -> &'s str {
-    (schema.kind(item.id.kind))
-        .and_then(|k| k.links.get(usize::from(link.0)))
-        .map_or("?", |d| &d.role)
-}
-
-/// How many more items read the selected one than the tab lists, where it lists fewer.
-fn more_readers(found: &Found) -> Option<String> {
-    let more = found.read_by.checked_sub(found.readers.len())?;
-    (more > 0).then(|| format!("and {more} more that read it"))
 }
 
 impl Widget for Panel<'_> {

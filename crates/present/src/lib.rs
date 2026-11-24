@@ -1,0 +1,43 @@
+//! What tickwave's views show of decoded items, apart from how they draw it. The native renderer
+//! (`escapement-tickwave-egui`) reads it. It has no drawing in it and builds for wasm32, so the
+//! browser's decode module can read the same, and an item reads the same in either.
+//!
+//! - `Density`: how many items start where on the axis, at a ladder of bucket sizes. A zoomed-out
+//!   track draws it in place of the items, and a window finds the items it meets through it.
+//! - Text: the labels a track's box tries and the one the pointer shows, an item's heading, a List
+//!   row, times on the recording's axis, and what the side panel writes of an item's fields,
+//!   status, links and the values it could not know.
+//! - `Index`: one analysis's store as the side panel reads it, a few thousand ids a frame: the
+//!   List tab's rows, its text joined into lines, and the items that read an item.
+//!
+//! A view fits the text to its widths and draws it. Where a choice turns on a width, as whether a
+//! window is too crowded to draw items apart, the width is in points.
+
+use escapement_tickwave_decode::{Closed, Item, Status, Value};
+
+// What a view calls for each item or column of a frame is `#[inline]`, with what it calls in turn:
+// a frame drawn in egui would otherwise call each out of line, across the crate boundary.
+
+mod density;
+mod index;
+mod text;
+
+pub use density::Density;
+pub use index::{Found, Index, LINE_AT_MOST, Line, READ_AT_MOST, Shown};
+pub use text::{
+    Labels, Row, candidates, field_name, flat_fields, heading, label, link_role, part_texts,
+    part_title, status, time, unknowns, when,
+};
+
+/// Whether an item is a condition: closed incomplete, or holding a value it could not know.
+#[inline]
+pub fn condition(item: &Item) -> bool {
+    matches!(item.status, Some(Status::Incomplete(_)))
+        || (item.fields.iter()).any(|f| matches!(f.value, Value::Unknown { .. }))
+}
+
+/// `condition`, of an item as it closed.
+#[inline]
+pub fn closed_condition(c: &Closed) -> bool {
+    matches!(c.status, Status::Incomplete(_)) || c.unknown
+}
