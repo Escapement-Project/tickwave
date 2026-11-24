@@ -337,6 +337,14 @@ enum AnnotationsCommand {
         /// --json, prints an object of the annotations and each citation's kind and span.
         #[arg(long, num_args = 1.., value_name = "CITATION")]
         cite: Vec<String>,
+        /// Decode as --decode does, then resolve each alias and citation again by a pass from the
+        /// start of the recording, and compare the two items whole: span, parent, status, fields,
+        /// links and parts, though not elements, which the decode record and the check keep none
+        /// of. Exits with status 4 where they differ, naming the citation and the first
+        /// difference. Without a current decode record there is nothing to compare, and it exits
+        /// as --decode does.
+        #[arg(long)]
+        full: bool,
     },
 }
 
@@ -703,12 +711,14 @@ fn execute(command: Command, max: usize) -> Result<()> {
                     json,
                     decode,
                     cite,
+                    full,
                 },
         } => check_annotations(
             &recording,
             &sidecar,
             json,
-            decode,
+            decode || full,
+            full,
             &cite,
             &mut std::io::stdout(),
         ),
@@ -1695,6 +1705,7 @@ fn check_annotations(
     sidecar: &Path,
     json: bool,
     decode: bool,
+    full: bool,
     cite: &[String],
     out: &mut dyn Write,
 ) -> Result<()> {
@@ -1703,7 +1714,7 @@ fn check_annotations(
     if decode || !cite.is_empty() {
         let registry = escapement_tickwave_decoders::recipe::registry();
         return check_decoded(
-            &registry, recording, sidecar, &head, &files, &resolved, json, cite, out,
+            &registry, recording, sidecar, &head, &files, &resolved, json, full, cite, out,
         );
     }
     if json {
@@ -1739,7 +1750,8 @@ fn check_annotations(
 }
 
 /// `check --decode` and `--cite`: the sidecar's decoded items resolved and its citations checked
-/// through `registry`, the JSON written to `out`, with each problem.
+/// through `registry`, the JSON written to `out`, with each problem; with `full`, each item from
+/// the record compared with an unbroken pass's.
 #[expect(clippy::too_many_arguments, reason = "each is the check's own")]
 fn check_decoded(
     registry: &escapement_tickwave_decode::recipe::Registry,
@@ -1749,6 +1761,7 @@ fn check_decoded(
     files: &SidecarFiles,
     resolved: &annotations::Checked,
     json: bool,
+    full: bool,
     cite: &[String],
     out: &mut dyn Write,
 ) -> Result<()> {
@@ -1756,15 +1769,32 @@ fn check_decoded(
         .iter()
         .map(|(name, text)| Included { name, text })
         .collect();
-    let d = check::decode(
-        registry,
-        recording,
-        footer,
-        &files[0].1,
-        &included,
-        resolved,
-        cite,
-    )?;
+    let decoded = |how| {
+        check::decode(
+            registry,
+            recording,
+            footer,
+            &files[0].1,
+            &included,
+            resolved,
+            cite,
+            how,
+        )
+    };
+    let mut d = decoded(check::How {
+        record: true,
+        parts: full,
+    })?;
+    // Without a current record the first decode was the pass from the start: nothing to compare.
+    let compared = full && d.from_record;
+    if compared {
+        let pass = decoded(check::How {
+            record: false,
+            parts: true,
+        })?;
+        let differs = check::compared(&d, &pass);
+        d.problems.extend(differs);
+    }
     if json {
         let printed = if cite.is_empty() {
             serde_json::Value::Array(d.annotations)
@@ -1781,7 +1811,13 @@ fn check_decoded(
             1 => "1 citation".to_owned(),
             n => format!("{n} citations"),
         };
-        if d.from_record {
+        if compared {
+            info!(
+                "{}: resolved {aliases} and {cited} from the decode record and by a pass from the \
+                 start, and compared them",
+                sidecar.display()
+            );
+        } else if d.from_record {
             info!(
                 "{}: resolved {aliases} and {cited} from the decode record",
                 sidecar.display()
@@ -1802,6 +1838,15 @@ fn check_decoded(
             Err(check::OnlyNoRecord.into())
         }
         [only] if let Some(status) = check::record_exit(only) => Err(Exit(status).into()),
+        // A difference is tickwave's fault, as a broken record is (DECODING.md, "From the command
+        // line").
+        all if all.iter().all(|p| {
+            p.starts_with(check::DIFFERS)
+                || check::record_exit(p) == Some(check::BROKEN_RECORD_EXIT)
+        }) =>
+        {
+            Err(Exit(check::BROKEN_RECORD_EXIT).into())
+        }
         [_] => bail!("1 problem"),
         all => bail!("{} problems", all.len()),
     }

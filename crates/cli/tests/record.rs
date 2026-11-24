@@ -347,6 +347,27 @@ fn annotations_check_resolves_from_a_current_record_and_reports_a_missing_or_sta
     assert!(err.contains("stale decode record"), "{err}");
 }
 
+/// `annotations check --full`, which decodes as `--decode` does, compares the alias from a
+/// current record with a pass from the start; without a record it exits as `--decode` does.
+#[test]
+fn annotations_check_full_compares_a_current_records_item_with_a_pass_from_the_start() {
+    let alias = "\n[[annotation]]\nid = \"wait\"\nref = \"swd/wait/379057159\"\n";
+    let f = Fixture::new(&format!("{TABLES}{alias}"));
+    let full = || status(&[&"annotations", &"check", &f.rec, &f.sidecar, &"--full"]);
+    let (code, err) = full();
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("no decode record"), "{err}");
+    assert!(!err.contains("compared"), "nothing to compare: {err}");
+    let (code, err) = status(&[&"decode", &f.rec, &"--sidecar", &f.sidecar, &"--record"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, err) = full();
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        err.contains("by a pass from the start, and compared them"),
+        "{err}"
+    );
+}
+
 /// A recorder's file, its parts among its data: bundling writes it again, and `bundle --check`
 /// compares that copy, written to a file of its own, with the recording. A copy bundled twice
 /// carries the sidecar as it is. (Bundled once, it doesn't: bundling the re-cut copy again gives
