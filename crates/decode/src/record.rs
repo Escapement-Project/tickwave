@@ -49,9 +49,9 @@ pub enum WriteError {
 pub struct PassStats {
     pub steps: u64,
     pub checkpoints: usize,
-    /// Quiet points due a checkpoint where a decoder wrote no state, and checkpoints past 4 MiB
-    /// left out.
+    /// Quiet points due a checkpoint where a decoder wrote no state.
     pub declined: u64,
+    /// Checkpoints left out: past 4 MiB, or holding a tick outside the record's range.
     pub left_out: usize,
 }
 
@@ -249,7 +249,9 @@ struct Followed {
     eligible: bool,
     units: u64,
     next: u64,
-    last: Option<Tick>,
+    /// Where the wire analysis had taken its input to at the last checkpoint. Before the first,
+    /// `Tick::MIN`, which it has taken its input to until it takes some.
+    last: Tick,
     work: Vec<(u64, u64)>,
     checkpoints: Vec<(i64, u64, Vec<u8>)>,
 }
@@ -363,7 +365,7 @@ pub fn write_reporting(
             eligible,
             units: 0,
             next: options.spacing,
-            last: None,
+            last: Tick::MIN,
             work: vec![],
             checkpoints: vec![],
         });
@@ -404,11 +406,13 @@ pub fn write_reporting(
                 }
                 c.units = units;
             }
+            // A checkpoint's ticks are written against the input taken, so none comes before the
+            // wire analysis has taken any, however many operations its chain admitted first.
             let consumed = h.consumed(c.root);
             let due = c.eligible
                 && units >= c.next
                 && h.finished(c.root).is_none()
-                && c.last.is_none_or(|l| consumed > l)
+                && consumed > c.last
                 && h.quiet_below(c.root);
             if !due {
                 continue;
@@ -416,13 +420,14 @@ pub fn write_reporting(
             match h.checkpoint_data(c.root) {
                 Ok((consumed, observed, data)) => {
                     c.next = units.saturating_add(options.spacing);
-                    let bytes = rec::encode_checkpoint(&data, consumed)?;
-                    if bytes.len() <= rec::MAX_CHECKPOINT {
-                        c.checkpoints.push((consumed, observed, bytes));
-                        c.last = Some(consumed);
-                        stats.checkpoints += 1;
-                    } else {
-                        stats.left_out += 1;
+                    // One the record can't hold is left out, the rest of the record kept.
+                    match rec::encode_checkpoint(&data, consumed) {
+                        Ok(bytes) if bytes.len() <= rec::MAX_CHECKPOINT => {
+                            c.checkpoints.push((consumed, observed, bytes));
+                            c.last = consumed;
+                            stats.checkpoints += 1;
+                        }
+                        _ => stats.left_out += 1,
                     }
                 }
                 Err(CheckpointError::Unsupported(_) | CheckpointError::NotQuiet(_)) => {
