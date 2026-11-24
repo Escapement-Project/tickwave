@@ -302,18 +302,19 @@ rings its points over its own `highlight`, and its table rings their figures (`d
 popover beside the text lists the points as the tooltip readout does: each setting in bold, then
 each point at it, with its series' swatch, short name and figure. The pointer can move into the
 popover, and has 300 ms to cross to it. The rings go when the mouse leaves the reference and its
-popover, on Escape, on a tap elsewhere, and when the focus moves anywhere else. A finger lifting
-leaves them, and so does a tap on the chart or its table, which closes the popover, or the focus
-moving to the chart: the reader reads the chart with the points ringed, until the focus leaves it
-for anything else. A finger has no hover: a tap on the reference opens the popover, and the next
-tap on it closes it.
+popover, on Escape, on a tap elsewhere, and when the keys move the focus anywhere else. A finger
+lifting leaves them, and so does a tap on the chart or its table, which closes the popover, or the
+focus moving to the chart: the reader reads the chart with the points ringed, until the keys move
+the focus on to anything else. A script moving the focus, as a view does once it has drawn, leaves
+them. A finger has no hover: a tap on the reference opens the popover, and the next tap on it
+closes it.
 
 The arrow keys light a point in the list, and a screen reader says it. The pointer lights the
 point it is on. Enter or a click opens the lit point's recording, as a click on the point in the
 chart does (Evidence): a point of a series the chart doesn't show, or a failure without its mark,
 has none to open. With no point lit, or a point that opens nothing, Enter or a click brings the
 chart into view with the points ringed. They stay ringed until Escape, a press outside the chart
-and its table, or the focus moving anywhere but the chart.
+and its table, or the keys moving the focus anywhere but the chart.
 
 A reference loads nothing until it scrolls into view. Then it loads `tickwave-chart.js` from
 beside `tickwave.js`, if the page hasn't, and the points' figures describe it to a screen reader.

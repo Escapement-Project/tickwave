@@ -548,10 +548,10 @@ While the pointer or the focus is on it, or a finger has tapped it, the chart ri
 its table rings their figures. Its popover lists the points as the chart's tooltip readout does. The
 arrow keys light a point, and Enter or a click opens the lit point's recording, as a click on the
 point does. With none lit, they bring the chart into view with the points ringed. The rings go
-when the mouse leaves, on Escape, on a tap anywhere but the chart and its table, or when the focus
-moves anywhere but the chart, not as a finger lifts. Once in view, it loads `tickwave-chart.js` from
-beside `tickwave.js` if the page hasn't, and the points' figures describe it to a screen reader.
-CHARTS.md, "References to points", says the rest.
+when the mouse leaves, on Escape, on a tap anywhere but the chart and its table, or when the keys
+move the focus anywhere but the chart, not as a finger lifts. Once in view, it loads
+`tickwave-chart.js` from beside `tickwave.js` if the page hasn't, and the points' figures describe
+it to a screen reader. CHARTS.md, "References to points", says the rest.
 
 ### `<tickwave-chart>`
 

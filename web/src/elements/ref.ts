@@ -56,6 +56,19 @@ function loadChart(): Promise<unknown> {
   }));
 }
 
+/** A key is down: a focus that moves now moves by the reader's keys, not by a script, as a view moves
+ * it once it has drawn. */
+let keyed = false;
+let watchingKeys = false;
+function watchKeys(): void {
+  if (watchingKeys) return;
+  watchingKeys = true;
+  document.addEventListener("keydown", () => (keyed = true), { capture: true });
+  document.addEventListener("keyup", () => (keyed = false), { capture: true });
+  // A key let go while another window has the focus sends no keyup here.
+  addEventListener("blur", () => (keyed = false));
+}
+
 export class TickwaveRef extends TickwaveElement {
   static observedAttributes = REF_ATTRIBUTES;
   readonly #pop: HTMLElement;
@@ -161,6 +174,7 @@ export class TickwaveRef extends TickwaveElement {
     document.addEventListener("keydown", this.#escape);
     document.addEventListener("pointerdown", this.#pressed);
     document.addEventListener("focusin", this.#focused);
+    watchKeys();
   }
 
   override disconnectedCallback(): void {
@@ -189,10 +203,11 @@ export class TickwaveRef extends TickwaveElement {
     this.#close();
   };
 
-  /** The focus arriving anywhere but this reference, its chart or the chart's table takes the rings
-   * away, held or not: a reader moving on by the keys leaves none behind. */
+  /** The keys moving the focus anywhere but this reference, its chart or the chart's table take the
+   * rings away, held or not: a reader moving on leaves none behind. A press moves it too, and is
+   * #pressed's. A script moving it is not the reader moving on. */
   #focused = (e: FocusEvent) => {
-    if (!this.#release) return;
+    if (!this.#release || !keyed) return;
     const path = e.composedPath();
     if (path.includes(this) || this.#chartParts().some((p) => path.includes(p))) return;
     this.#held = false;
