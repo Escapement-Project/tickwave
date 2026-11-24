@@ -728,10 +728,25 @@ impl Reading {
         self.at(a, &self.summaries).map(|v| &v[..])
     }
 
-    /// Analysis `a`'s density overview.
+    /// Analysis `a`'s density overview, until `forget_densities`.
     pub fn density(&self, a: AnalysisId) -> Result<&rec::Density, &str> {
         let at = *self.at(a, &self.density)?;
-        (self.opened.density[at].as_ref()).map_err(|e| e.0.as_str())
+        match self.opened.density.get(at) {
+            Some(d) => d.as_ref().map_err(|e| e.0.as_str()),
+            None => Err("the reading has let its density overviews go"),
+        }
+    }
+
+    /// Whether analysis `a`'s density overview read and fits its schema, as `density` gave it
+    /// and after `forget_densities` too.
+    pub fn density_read(&self, a: AnalysisId) -> Result<(), &str> {
+        self.at(a, &self.density).map(|_| ())
+    }
+
+    /// Lets go of the density overviews the record held, once a view has drawn its own from
+    /// them: what they say of the record stays, in `density_read` and `stale`.
+    pub fn forget_densities(&mut self) {
+        self.opened.density = Vec::new();
     }
 
     /// Analysis `a`'s summaries in a store of their own, each closed: what a view reads of the

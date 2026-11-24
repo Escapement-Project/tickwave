@@ -180,16 +180,20 @@ pub(crate) enum Record {
     None,
     /// It places one a reader ignores, and why.
     Ignored(String),
-    /// Where it lies, and what the analyses as bound take of it.
+    /// Where it lies, its head's bytes, and what the analyses as bound take of it. The reading
+    /// lets the density overviews go once the lanes have drawn theirs, so a reading again opens
+    /// the head again.
     Read {
         place: rec::Place,
+        head: Vec<u8>,
         reading: Box<Reading>,
     },
 }
 
 impl Record {
-    /// The decode record `recording` places, its head fetched: none where it places none.
-    fn head(recording: &Recording) -> Result<Option<(rec::Place, rec::Opened)>, String> {
+    /// The decode record `recording` places, its head fetched, and opened: none where it places
+    /// none.
+    fn head(recording: &Recording) -> Result<Option<(rec::Place, Vec<u8>, rec::Opened)>, String> {
         let place = match recording.decode_place() {
             None => return Ok(None),
             Some(p) => p?,
@@ -210,7 +214,7 @@ impl Record {
             length: recording.length(),
         };
         let opened = rec::Opened::open(&head, place, &expect).map_err(|e| e.0)?;
-        Ok(Some((place, opened)))
+        Ok(Some((place, head, opened)))
     }
 }
 
@@ -579,8 +583,9 @@ impl Running {
         r.record = match head {
             Ok(None) => Record::None,
             Err(why) => Record::Ignored(why),
-            Ok(Some((place, opened))) => Record::Read {
+            Ok(Some((place, head, opened))) => Record::Read {
                 place,
+                head,
                 reading: Box::new(Reading::new(opened, &r.host, recipe)),
             },
         };
@@ -599,10 +604,27 @@ impl Running {
     /// change in the Decoders tab.
     pub(crate) fn reread(&mut self, recipe: &Recipe, fresh: &[usize]) {
         self.record = match std::mem::replace(&mut self.record, Record::None) {
-            Record::Read { place, reading } => Record::Read {
+            Record::Read {
                 place,
-                reading: Box::new(Reading::new(reading.opened, &self.host, recipe)),
-            },
+                head,
+                reading,
+            } => {
+                drop(reading);
+                let expect = (self.recording.content_id()).map(|id| Expect {
+                    content_id: *id.as_bytes(),
+                    length: self.recording.length(),
+                });
+                // The same bytes opened before, so this opens again.
+                match expect.map(|e| rec::Opened::open(&head, place, &e)) {
+                    Some(Ok(opened)) => Record::Read {
+                        place,
+                        head,
+                        reading: Box::new(Reading::new(opened, &self.host, recipe)),
+                    },
+                    Some(Err(e)) => Record::Ignored(e.0),
+                    None => Record::Ignored("the recording states no content id".into()),
+                }
+            }
             other => other,
         };
         self.recipe = recipe.clone();
@@ -617,7 +639,7 @@ impl Running {
     /// held there. A chain it no longer gives whole goes on with its pass, and a lane that loses
     /// its overview keeps it as its estimate.
     fn take(&mut self, fresh: &[usize]) {
-        let Record::Read { reading, .. } = &self.record else {
+        let Record::Read { reading, .. } = &mut self.record else {
             return;
         };
         for l in self.lanes.iter_mut().filter(|l| fresh.contains(&l.root)) {
@@ -633,6 +655,8 @@ impl Running {
             }
             (l.overview, l.summaries) = (overview, summaries);
         }
+        // The ladders hold what the lanes draw of them; a reading again opens the head again.
+        reading.forget_densities();
         for root in 0..self.lanes.len() {
             if self.lanes[root].reads.is_some() {
                 continue;
@@ -680,7 +704,8 @@ impl Running {
         let stale = |why: &str| format!("stale, {why}");
         let why = (reading.analysis(l.id).err().map(stale))
             .or_else(|| {
-                (reading.density(l.id).err()).map(|w| format!("broken, its density overview: {w}"))
+                (reading.density_read(l.id).err())
+                    .map(|w| format!("broken, its density overview: {w}"))
             })
             .or_else(|| {
                 (reading.summaries(l.id).err()).map(|w| format!("broken, its summaries: {w}"))
@@ -913,7 +938,7 @@ impl Running {
     /// from then on: its pass goes on from its start, and this window derives as without them.
     fn derive_recorded(&mut self, root: usize, span: Span) -> Result<Derived, String> {
         let id = self.lanes[root].id;
-        let Record::Read { place, reading } = &self.record else {
+        let Record::Read { place, reading, .. } = &self.record else {
             unreachable!("only a chain that takes the record's checkpoints derives from them");
         };
         let derived = match reading.latest_at(id, span.start) {

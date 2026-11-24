@@ -329,6 +329,8 @@ pub fn check(
     if let Some(why) = unrestored(&reading, &bound.host, &recipe, &bytes) {
         return broken(why);
     }
+    // Its density overviews, decoded, are no part of the pass's result.
+    drop(reading);
     if full {
         let written = pass(registry, path, &rec, &recipe, options)?;
         let now = rec::result(payload(&written.record))?;

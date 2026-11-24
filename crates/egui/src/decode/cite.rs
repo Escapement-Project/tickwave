@@ -237,7 +237,7 @@ impl Running {
     fn derive_cited(&mut self, k: usize, span: Span) -> Result<Option<WindowId>, String> {
         let root = self.lanes[k].root;
         let id = self.lanes[root].id;
-        let Record::Read { place, reading } = &self.record else {
+        let Record::Read { place, reading, .. } = &self.record else {
             return Ok(None);
         };
         let derived = match reading.latest_at(id, span.start) {

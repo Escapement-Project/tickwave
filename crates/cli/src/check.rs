@@ -539,9 +539,12 @@ pub fn decode(
     let mut steps = 0u64;
     if let Some(mut bound) = binding {
         let host = &mut bound.host;
-        let reading = (record.as_mut())
-            .and_then(|h| h.opened.take())
-            .map(|o| Reading::new(o, host, &pruned));
+        let reading = (record.as_mut()).and_then(|h| h.opened.take()).map(|o| {
+            // Its checkpoints are all the pass takes of it.
+            let mut r = Reading::new(o, host, &pruned);
+            r.forget_densities();
+            r
+        });
         for b in &bound.analyses {
             let name = host.name(b.id).to_owned();
             let mine: Vec<&Named<'_>> = named
