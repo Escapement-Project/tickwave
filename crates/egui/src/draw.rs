@@ -14,7 +14,7 @@ use escapement_tickwave_view::scale::{ValueRange, range_marks};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, Cut, Drawn, Marker, Paint, Point, StripAnswer};
 
-use crate::graph::{Decoded, LABEL_TOP, Layout, View, fitted};
+use crate::graph::{CitedLook, Decoded, LABEL_TOP, Layout, View, fitted};
 use crate::palette::Palette;
 use crate::viewer::{Facts, Held};
 
@@ -1374,28 +1374,59 @@ fn lane_ink(f: &Frame, runs: &[Run], rect: Rect, px: f32, weight: f32) -> Ink {
     ink
 }
 
-/// The window's markers: a line each with a halo, and labels in up to three rows across the
-/// plot's top, each in the first row with room for it, drawn once every line is.
+/// The window's markers, the recording's and those a decode resolves, in order of tick and then
+/// of sidecar order: a line each with a halo, and labels in up to three rows across the plot's
+/// top, each in the first row with room for it, drawn once every line is. A cited marker pending
+/// draws pale and dashed, and one missing dashed in the attention ink, each keeping its label.
 fn markers(f: &Frame, plot: &egui::Painter) {
-    let Some(held) = f.held else { return };
     let p = f.palette;
     let rect = f.layout.plot;
-    let page = &held.answer.markers.window;
+    let page = f.held.map(|h| &h.answer.markers.window);
+    let own = page.into_iter().flat_map(|page| &page.entries);
+    let mut all: Vec<(i64, u64, String, CitedLook)> = own
+        .map(|m| {
+            (
+                m.cursor.tick,
+                m.cursor.arrival,
+                marker_text(m),
+                CitedLook::Current,
+            )
+        })
+        .chain(
+            f.decoded
+                .cited
+                .iter()
+                .map(|m| (m.tick, m.arrival, m.text.clone(), m.look)),
+        )
+        .collect();
+    all.sort_by_key(|&(tick, arrival, _, _)| (tick, arrival));
     let mut occupied = [rect.left() - 1.0; 3];
     let mut labels = Vec::new();
-    for m in &page.entries {
-        let x = f.view.x(m.cursor.tick as f64);
+    for (tick, _, text, look) in all {
+        let x = f.view.x(tick as f64);
         if x < rect.left() || x > rect.right() {
             continue;
         }
+        let ink = match look {
+            CitedLook::Current => p.ink,
+            CitedLook::Pending => p.ink_2.gamma_multiply(p.pale),
+            CitedLook::Missing => p.attention_ink,
+        };
         let line = [pos2(x, rect.top()), pos2(x, rect.bottom())];
         plot.line_segment(line, Stroke::new(3.0, p.surface));
-        plot.line_segment(line, Stroke::new(1.0, p.ink));
-        let text = marker_text(m);
+        match look {
+            CitedLook::Current => {
+                plot.line_segment(line, Stroke::new(1.0, ink));
+            }
+            _ => {
+                let [dash, gap] = PROVISIONAL_DASH;
+                plot.extend(Shape::dashed_line(&line, Stroke::new(1.0, ink), dash, gap));
+            }
+        }
         if text.is_empty() {
             continue;
         }
-        let galley = plot.layout_no_wrap(text, p.labels.clone(), p.ink);
+        let galley = plot.layout_no_wrap(text, p.labels.clone(), ink);
         let left = (x + 3.0)
             .min(rect.right() - galley.size().x)
             .max(rect.left());
@@ -1406,14 +1437,14 @@ fn markers(f: &Frame, plot: &egui::Painter) {
         {
             *right = left + galley.size().x + 8.0;
             let top = rect.top() + LABEL_TOP + row as f32 * f.layout.label_row;
-            labels.push((pos2(left, top), galley));
+            labels.push((pos2(left, top), galley, ink));
         }
     }
-    for (pos, galley) in labels {
+    for (pos, galley, ink) in labels {
         plot.rect_filled(Rect::from_min_size(pos, galley.size()), 0.0, p.surface);
-        plot.galley(pos, galley, p.ink);
+        plot.galley(pos, galley, ink);
     }
-    if page.next.is_some() {
+    if page.is_some_and(|page| page.next.is_some()) {
         let galley = plot.layout_no_wrap(NOTE.into(), p.labels.clone(), p.ink_2);
         let pos = pos2(rect.left() + 6.0, rect.bottom() - 6.0 - galley.size().y);
         plot.rect_filled(Rect::from_min_size(pos, galley.size()), 0.0, p.surface);

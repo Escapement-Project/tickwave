@@ -1,0 +1,390 @@
+//! A sidecar's aliases of decoded items, each resolved into a marker as `annotations check
+//! --decode` resolves it (ANNOTATIONS.md, "Decoded items"): a summary from the decode record, any
+//! other item derived from the record's latest checkpoint before its anchor, and where the record
+//! doesn't give its chain, from the forward pass once that has passed it.
+//!
+//! A marker is current where its item comes from the record, or from a pass under the view's
+//! settings that has passed it; pending where no such result has reached its anchor yet; and
+//! missing where one has, with no item at the citation.
+
+use super::{Record, Running};
+use crate::graph::{CitedLook, CitedMarker};
+use escapement_tickwave_decode::{AnalysisId, Host, Id, Item, Span, Tick, WindowId};
+use escapement_tickwave_view::format::annotations::{Annotation, Citation, Pending};
+
+/// A sidecar's alias of a decoded item, as the decode resolves it.
+pub(crate) struct Cite {
+    /// Its place in sidecar order.
+    pub(crate) place: usize,
+    pub(crate) alias: Pending,
+    /// The lane of the analysis it cites and the item's id, or why the citation names none of
+    /// the analyses bound.
+    at: Result<(usize, Id), String>,
+    pub(crate) state: Cited,
+    /// The window chain deriving its item from a checkpoint of the record, and the span it asks
+    /// for.
+    deriving: Option<(WindowId, Span)>,
+}
+
+/// Where a cited item stands.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Cited {
+    /// Its item, resolved: from the record, or from a pass under the view's settings.
+    Current {
+        marker: Box<Annotation>,
+        record: bool,
+    },
+    /// No final result has reached its anchor yet, and why.
+    Pending(String),
+    /// A final result holds no item at the citation, and why.
+    Missing(String),
+}
+
+/// Whether analysis `a`'s forward run will start no item before tick `t` of its timeline: it has
+/// finished, or its start frontier is at or past `t`. An item starts at or before its anchor.
+fn started_past(host: &Host, a: AnalysisId, t: Tick) -> bool {
+    host.finished(a).is_some() || host.start_frontier(a) >= t
+}
+
+impl Running {
+    /// Takes the recording's aliases of decoded items, each linked to its analysis's lane.
+    pub(super) fn take_aliases(&mut self, aliases: Vec<(usize, Pending)>) {
+        self.cites = (aliases.into_iter())
+            .map(|(place, alias)| Cite {
+                place,
+                alias,
+                at: Err(String::new()),
+                state: Cited::Pending("not resolved yet".into()),
+                deriving: None,
+            })
+            .collect();
+        self.link_cites();
+    }
+
+    /// Links each alias to the lane of the analysis it cites, and has each such analysis's forward
+    /// runs keep whole every item at an anchor cited, which a pass that keeps none otherwise
+    /// drops.
+    pub(super) fn link_cites(&mut self) {
+        for c in &mut self.cites {
+            c.at = (|| {
+                let cited = Citation::parse(&c.alias.citation)?;
+                let a = (self.host.index(cited.analysis))
+                    .ok_or_else(|| format!("its analysis {:?} isn't decoded", cited.analysis))?;
+                let k = (self.lanes.iter().position(|l| l.id == a))
+                    .ok_or_else(|| format!("its analysis {:?} isn't drawn", cited.analysis))?;
+                let schema = &self.lanes[k].schema;
+                let kind = (schema.kind_id(cited.kind))
+                    .ok_or_else(|| format!("{} has no kind {:?}", cited.analysis, cited.kind))?;
+                let disc = cited
+                    .discriminator
+                    .map_or(Ok(0), str::parse)
+                    .map_err(|_| format!("its discriminator isn't one {} gives", cited.analysis))?;
+                let mut id = Id::new(kind, cited.anchor);
+                id.disc = disc;
+                Ok((k, id))
+            })();
+        }
+        for k in 0..self.lanes.len() {
+            let keep: Vec<Span> = (self.cites.iter())
+                .filter_map(|c| c.at.as_ref().ok().filter(|(l, _)| *l == k))
+                .map(|(_, id)| Span {
+                    start: id.anchor,
+                    end: id.anchor.saturating_add(1),
+                })
+                .collect();
+            if !keep.is_empty() {
+                self.host.set_keep(self.lanes[k].id, keep);
+            }
+        }
+    }
+
+    /// Starts again each alias of an analysis of the chains of wire analysis lanes `fresh`, which
+    /// a change decodes again or has the record give again.
+    pub(super) fn reset_cites(&mut self, fresh: &[usize]) {
+        for c in &mut self.cites {
+            let Ok((k, _)) = c.at else { continue };
+            if !fresh.contains(&self.lanes[k].root) {
+                continue;
+            }
+            if let Some((w, _)) = c.deriving.take() {
+                self.host.retire(w);
+            }
+            c.state = Cited::Pending("not resolved yet".into());
+        }
+    }
+
+    /// Resolves each alias as far as the record and the forward pass let it. Whether a marker's
+    /// state changed.
+    pub(super) fn cite(&mut self) -> bool {
+        let mut changed = false;
+        for c in 0..self.cites.len() {
+            let state = self.resolve(c);
+            if state != self.cites[c].state {
+                self.cites[c].state = state;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Where alias `c` stands now, a derive started or carried on where it needs one.
+    fn resolve(&mut self, c: usize) -> Cited {
+        let (k, id) = match &self.cites[c].at {
+            Ok(at) => *at,
+            Err(why) => return Cited::Missing(why.clone()),
+        };
+        // From the record, resolved once until a change starts it again.
+        if matches!(self.cites[c].state, Cited::Current { record: true, .. })
+            || (matches!(self.cites[c].state, Cited::Missing(_)) && self.checkpoints_of(k))
+        {
+            return self.cites[c].state.clone();
+        }
+        let lane = &self.lanes[k];
+        let summary = lane.schema.kind(id.kind).is_some_and(|d| d.summary);
+        if summary && let Some(store) = &lane.summaries {
+            return match store.items().get(&id) {
+                Some(item) => self.current(c, k, item, &[], true),
+                None => Cited::Missing("the decode record holds no such summary".into()),
+            };
+        }
+        // None before the record's first checkpoint, with the chain's pass under way.
+        if self.checkpoints_of(k)
+            && let Some(state) = self.derived(c, k, id)
+        {
+            return state;
+        }
+        self.passed(c, k, id)
+    }
+
+    /// Whether lane `k`'s chain takes the record's checkpoints.
+    fn checkpoints_of(&self, k: usize) -> bool {
+        self.checkpoints(self.lanes[k].root).is_some()
+    }
+
+    /// Alias `c`'s item `id` of lane `k`, derived in a window chain from the record's latest
+    /// checkpoint before its anchor: pending until the chain settles, then current, or missing
+    /// where the chain holds no such item. An item still open across the window's end is derived
+    /// again over a window twice as long. None where the anchor lies before the record's first
+    /// checkpoint and the chain isn't held at its start, so only its pass gives the item.
+    fn derived(&mut self, c: usize, k: usize, id: Id) -> Option<Cited> {
+        let a = self.lanes[k].id;
+        let pending = || Cited::Pending("deriving it from the decode record's checkpoint".into());
+        let Some((w, span)) = self.cites[c].deriving else {
+            let span = Span {
+                start: id.anchor,
+                end: id.anchor.saturating_add(self.window.max(1)),
+            };
+            return match self.derive_cited(k, span) {
+                Ok(Some(w)) => {
+                    self.cites[c].deriving = Some((w, span));
+                    Some(pending())
+                }
+                Ok(None) => None,
+                // A checkpoint that broke leaves the chain to its pass.
+                Err(_) => None,
+            };
+        };
+        if self.host.window_run(w, a).is_none() {
+            // Retired, as a change decoding the chain again retires it.
+            self.cites[c].deriving = None;
+            return Some(pending());
+        }
+        if !self.host.window_settled(w) {
+            return Some(pending());
+        }
+        if let Record::Read { reading, .. } = &self.record {
+            reading.close_summaries(&mut self.host, w);
+        }
+        let items = self.host.window_run(w, a)?.store().items();
+        let state = match items.get(&id) {
+            Some(item) if item.end.is_some() => Some(self.current(c, k, item, &[items], true)),
+            Some(_) => None,
+            None => Some(Cited::Missing(
+                "deriving it from the decode record found no item at it".into(),
+            )),
+        };
+        self.host.retire(w);
+        self.cites[c].deriving = None;
+        if state.is_some() {
+            return state;
+        }
+        // Open across the window's end: twice as long a window from the same checkpoint.
+        let longer = Span {
+            start: span.start,
+            end: (span.end).saturating_add(span.end.saturating_sub(span.start)),
+        };
+        match self.derive_cited(k, longer) {
+            Ok(Some(again)) => {
+                self.cites[c].deriving = Some((again, longer));
+                Some(pending())
+            }
+            _ => None,
+        }
+    }
+
+    /// Derives `span` of lane `k`'s chain from the record's latest checkpoint before its start, or
+    /// from the chain's start where it is held there: the window chain, or None where neither
+    /// gives it. A checkpoint that doesn't restore leaves the chain without the record's
+    /// checkpoints, its pass going on from its start.
+    fn derive_cited(&mut self, k: usize, span: Span) -> Result<Option<WindowId>, String> {
+        let root = self.lanes[k].root;
+        let id = self.lanes[root].id;
+        let Record::Read { place, reading } = &self.record else {
+            return Ok(None);
+        };
+        let derived = match reading.latest_at(id, span.start) {
+            Some(at) => {
+                let frame = (reading.opened.frame_at(at.frame))
+                    .ok_or_else(|| "its head lists a frame the record lacks".to_owned())
+                    .and_then(|(offset, len)| {
+                        let at = place.offset.saturating_add(offset);
+                        (self.recording.stored(at, len as usize)).map_err(|e| e.to_string())
+                    });
+                frame.and_then(|f| {
+                    (reading.derive(&mut self.host, id, span, at, &f)).map_err(|e| e.to_string())
+                })
+            }
+            None if self.host.held(id) => (self.host.checkpoint(id))
+                .and_then(|start| self.host.derive_from(id, span, &start))
+                .map_err(|e| e.to_string()),
+            None => return Ok(None),
+        };
+        match derived {
+            Ok(d) => Ok(Some(d.window)),
+            Err(why) => {
+                self.broken
+                    .insert(self.host.name(id).to_owned(), why.clone());
+                let _ = self.host.hold(id, false);
+                Err(why)
+            }
+        }
+    }
+
+    /// Alias `c`'s item `id` of lane `k` from the forward pass under the view's settings, which
+    /// holds each item open and keeps whole each closed one at a cited anchor: current once the
+    /// item has closed, missing once the pass starts nothing before the anchor and holds no such
+    /// item, and pending until then.
+    fn passed(&mut self, c: usize, k: usize, id: Id) -> Cited {
+        let a = self.lanes[k].id;
+        let kept = self.host.store(a).items();
+        match kept.get(&id) {
+            Some(item) if item.end.is_some() => return self.current(c, k, item, &[kept], false),
+            Some(_) => {
+                return Cited::Pending(
+                    "the pass with these settings holds its item open; it hasn't closed yet".into(),
+                );
+            }
+            None => {}
+        }
+        if started_past(&self.host, a, id.anchor.saturating_add(1)) {
+            return Cited::Missing("the pass with these settings decoded no item at it".into());
+        }
+        let why = self.recorded(k);
+        let why = why.strip_prefix("decode record: ").unwrap_or(&why);
+        Cited::Pending(format!(
+            "the pass with these settings hasn't reached it; decode record {why}"
+        ))
+    }
+
+    /// Alias `c` resolved with `item`, of lane `k`, a linked item its label reads found among
+    /// `stores` and the lane's summaries: current, or missing where the item doesn't hold its
+    /// anchor (`Item::holds_anchor`, as `annotations check` has it) or the alias names a value
+    /// the item has.
+    fn current(
+        &self,
+        c: usize,
+        k: usize,
+        item: &Item,
+        stores: &[&std::collections::BTreeMap<Id, Item>],
+        record: bool,
+    ) -> Cited {
+        if !item.holds_anchor() {
+            return Cited::Missing(item.off_anchor());
+        }
+        let lane = &self.lanes[k];
+        let summaries = lane.summaries.as_ref().map(|s| s.items());
+        let closed = |id: &Id| {
+            (stores.iter().find_map(|s| s.get(id)))
+                .or_else(|| summaries.and_then(|s| s.get(id)))
+                .filter(|i| i.end.is_some())
+        };
+        let name = self.host.name(lane.id);
+        let decoded =
+            (self.recipe).alias_item(&self.registry, name, &lane.schema, &lane.map, item, &closed);
+        match self.cites[c].alias.resolve(decoded) {
+            Ok(marker) => Cited::Current {
+                marker: Box::new(marker),
+                record,
+            },
+            Err(problems) => Cited::Missing(problems.join("; ")),
+        }
+    }
+
+    /// Each alias as a marker the graph draws: where its item starts, or its anchor until it is
+    /// current, and its label in either case, so it keeps its row.
+    pub(crate) fn cited_markers(&self) -> Vec<CitedMarker> {
+        (self.cites.iter())
+            .map(|c| {
+                let anchor = match c.at {
+                    Ok((k, id)) => self.lanes[k].map.axis_saturating(id.anchor),
+                    Err(_) => (Citation::parse(&c.alias.citation)).map_or(0, |cited| cited.anchor),
+                };
+                let own = (c.alias.label.as_deref())
+                    .filter(|l| !l.is_empty())
+                    .unwrap_or(&c.alias.citation);
+                let (tick, text, look, hover) = match &c.state {
+                    Cited::Current { marker, record } => {
+                        let number = marker.values.as_ref().and_then(|v| v.get("number"));
+                        let text = [number.map(String::as_str), marker.label.as_deref()]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        let from = match record {
+                            true => "from the decode record",
+                            false => "from the pass with these settings",
+                        };
+                        let hover = format!("{text}\n{}: current, {from}", c.alias.citation);
+                        (marker.start, text, CitedLook::Current, hover)
+                    }
+                    Cited::Pending(why) => (
+                        anchor,
+                        own.to_owned(),
+                        CitedLook::Pending,
+                        format!("{own}\n{}: pending, {why}", c.alias.citation),
+                    ),
+                    Cited::Missing(why) => (
+                        anchor,
+                        own.to_owned(),
+                        CitedLook::Missing,
+                        format!("{own}\n{}: missing, {why}", c.alias.citation),
+                    ),
+                };
+                CitedMarker {
+                    tick,
+                    arrival: c.place as u64,
+                    text,
+                    look,
+                    hover,
+                }
+            })
+            .collect()
+    }
+
+    /// Each alias's id and where it stands, as the Decoders tab says it.
+    pub(crate) fn cited_lines(&self) -> Vec<(String, String)> {
+        (self.cites.iter())
+            .map(|c| {
+                let state = match &c.state {
+                    Cited::Current { record: true, .. } => "current, from the decode record".into(),
+                    Cited::Current { record: false, .. } => {
+                        "current, from the pass with these settings".into()
+                    }
+                    Cited::Pending(why) => format!("pending, {why}"),
+                    Cited::Missing(why) => format!("missing, {why}"),
+                };
+                (c.alias.citation.clone(), state)
+            })
+            .collect()
+    }
+}

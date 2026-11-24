@@ -16,6 +16,8 @@
 //! forward pass runs over it. A chain it doesn't give whole runs the pass, and a change in the
 //! Decoders tab reads the record again for the analyses as changed.
 
+pub(crate) mod cite;
+
 use crate::graph::{Graph, Shown};
 use crate::palette::Palette;
 use crate::panel::{Analysis as PanelAnalysis, Change, Configured, Panel, PanelState, Stack, Tab};
@@ -164,6 +166,12 @@ pub(crate) struct Running {
     /// tests to tell a window drawn as counts from one still to come.
     #[cfg(test)]
     pub(crate) skipped: Vec<Option<Range<i64>>>,
+    /// The sidecar's aliases of decoded items, each as the decode resolves it into a marker.
+    pub(crate) cites: Vec<cite::Cite>,
+    /// The analyses as bound, and the registry they bind through: what an alias's channels and
+    /// measure come from.
+    recipe: Recipe,
+    registry: Registry,
 }
 
 /// The recording's decode record, as a view reads it.
@@ -561,6 +569,9 @@ impl Running {
             broken: BTreeMap::new(),
             #[cfg(test)]
             skipped: vec![],
+            cites: vec![],
+            recipe: recipe.clone(),
+            registry: registry.clone(),
         };
         for a in b.analyses {
             r.lane(a)?;
@@ -577,6 +588,10 @@ impl Running {
             .filter(|&k| r.lanes[k].reads.is_none())
             .collect();
         r.take(&roots);
+        // A sidecar whose annotations don't read gives no aliases; the viewer says why.
+        let aliases = r.recording.decoded_aliases().unwrap_or_default();
+        r.take_aliases(aliases);
+        r.cite();
         Ok(r)
     }
 
@@ -586,7 +601,11 @@ impl Running {
         if let Record::Read { reading, .. } = &mut self.record {
             **reading = Reading::new(reading.opened.clone(), &self.host, recipe);
         }
+        self.recipe = recipe.clone();
         self.take(fresh);
+        self.link_cites();
+        self.reset_cites(fresh);
+        self.cite();
     }
 
     /// Takes what the record gives the chains of wire analysis lanes `fresh`, whose forward runs
@@ -926,7 +945,8 @@ impl Running {
     }
 
     /// After a step: the tally of what each forward run closed, and each chain's density; a
-    /// pending chain whose window is drawn replaces the drawn one. Whether one did.
+    /// pending chain whose window is drawn replaces the drawn one; and each cited item as far as
+    /// it resolves. Whether a chain or a cited marker changed.
     fn after_step(&mut self) -> bool {
         for l in &mut self.lanes {
             let run = self.host.run_id(l.id);
@@ -1001,7 +1021,8 @@ impl Running {
                 }
             }
         }
-        swapped
+        let cited = self.cite();
+        swapped || cited
     }
 }
 
@@ -1252,11 +1273,13 @@ fn tracked(
 ) -> Response {
     let (viewer, palette) = graph.borrows();
     let (mut paints, mut roles, mut gutter) = (vec![], vec![], 0.0f32);
+    let mut cited = vec![];
     let g = decode.lock();
     if let Phase::Running(r) = &g.phase {
         for lane in &r.lanes {
             gutter = gutter.max(track::gutter(ui, palette, &lane.name, &lane.schema));
         }
+        cited = r.cited_markers();
         // The decoded paint from the first analysis, on the window drawn last frame.
         if let (Some(_), Some(s), Some(lane)) = (painted, &state.shown, r.lanes.first()) {
             let src = r.source(0, &s.window);
@@ -1276,6 +1299,7 @@ fn tracked(
         Some(channels) => graph.decoded_paint(&paints, channels, &roles),
         None => graph,
     }
+    .cited(&cited)
     .gutter(gutter);
     let response = ui.add(graph);
     let Some(shown) = Graph::shown(&response) else {
@@ -1398,6 +1422,7 @@ fn panel(
         channels: &r.channels,
         refused: refused.as_deref(),
         change: &mut change,
+        cited: r.cited_lines(),
     };
     let map = r.lanes.first().map_or(Mapping::IDENTITY, |l| l.map);
     let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase, map).stack(stack);

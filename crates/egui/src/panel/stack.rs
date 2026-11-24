@@ -42,6 +42,9 @@ pub(crate) struct Stack<'a> {
     /// Why the last change asked for was refused.
     pub refused: Option<&'a str>,
     pub change: &'a mut Option<Change>,
+    /// Each decoded item the sidecar cites, and where it stands: current, pending or missing,
+    /// and why.
+    pub cited: Vec<(String, String)>,
 }
 
 /// A change the reader asked for in the Decoders tab.
@@ -98,6 +101,15 @@ impl Panel<'_> {
                         ui.add_space(depth as f32 * INDENT);
                         ui.vertical(|ui| self.configured(ui, &stack, k, &mut change));
                     });
+                    ui.add_space(6.0);
+                }
+                // A line each, whatever it says, so a change of state moves nothing.
+                if !stack.cited.is_empty() {
+                    ui.label(self.text("Cited").strong());
+                    for (citation, state) in &stack.cited {
+                        ui.add(egui::Label::new(self.figures(citation.clone())).truncate());
+                        ui.add(egui::Label::new(self.quiet(state.clone())).truncate());
+                    }
                     ui.add_space(6.0);
                 }
                 ui.separator();

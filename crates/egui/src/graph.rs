@@ -96,13 +96,40 @@ pub struct Driven {
 }
 
 /// Paint from decoded output: its stretches, the channels they paint (empty: every one), the
-/// roles their indices name, and whether they come from a provisional window.
+/// roles their indices name, and whether they come from a provisional window; and the markers a
+/// decode resolves from a sidecar's aliases of decoded items.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Decoded<'a> {
     pub paints: &'a [Driven],
     pub channels: &'a [String],
     pub roles: &'a [Role],
     pub provisional: bool,
+    pub cited: &'a [CitedMarker],
+}
+
+/// A marker a decode resolves from a sidecar's alias of a decoded item (ANNOTATIONS.md, "Decoded
+/// items"): where it draws, on the axis, its place in sidecar order, its label, how it looks, and
+/// what the pointer resting on it shows.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CitedMarker {
+    pub tick: i64,
+    pub arrival: u64,
+    pub text: String,
+    pub look: CitedLook,
+    pub hover: String,
+}
+
+/// How a cited marker draws: current, as any marker; pending, pale and dashed, as a provisional
+/// window's items; missing, dashed in the attention ink. Each keeps its label in its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "decode"),
+    expect(dead_code, reason = "a decode resolves markers pending or missing")
+)]
+pub(crate) enum CitedLook {
+    Current,
+    Pending,
+    Missing,
 }
 
 impl<'a> Graph<'a> {
@@ -170,6 +197,14 @@ impl<'a> Graph<'a> {
         self.decoded.paints = paints;
         self.decoded.channels = channels;
         self.decoded.roles = roles;
+        self
+    }
+
+    /// Markers a decode resolves from the sidecar's aliases of decoded items, drawn with the
+    /// recording's own, their labels in the same rows, which the graph keeps room for.
+    #[cfg(feature = "decode")]
+    pub(crate) fn cited(mut self, markers: &'a [CitedMarker]) -> Self {
+        self.decoded.cited = markers;
         self
     }
 
@@ -435,7 +470,7 @@ impl Graph<'_> {
                 .max(MIN_TRACE + lanes + AXIS_HEIGHT + key),
             // The markers' labels in their rows above the lanes, where there are markers.
             None => {
-                let band = match facts.markers {
+                let band = match facts.markers || !self.decoded.cited.is_empty() {
                     true => LABEL_TOP + LABEL_ROWS as f32 * label_row,
                     false => 0.0,
                 };
@@ -483,7 +518,10 @@ impl Graph<'_> {
         facts: &Facts,
         before: Option<&Shown>,
     ) -> ((f64, f64), Option<(f64, f64)>) {
-        let rows = if facts.markers { LABEL_ROWS } else { 0 };
+        let rows = match facts.markers || !self.decoded.cited.is_empty() {
+            true => LABEL_ROWS,
+            false => 0,
+        };
         let fit = trace.and_then(|t| t.fit(view)).map(|raw| {
             fitted(
                 raw,
@@ -899,6 +937,7 @@ impl Widget for Graph<'_> {
         if let Some(h) = &held {
             hover_markers(ui, id, h, &view, &layout, facts.timebase);
         }
+        hover_cited(ui, id, self.decoded.cited, &view, &layout);
         memory.shown = Some(Shown {
             y,
             grid: held.as_ref().map(|h| h.answer.grid),
@@ -973,6 +1012,25 @@ impl Graph<'_> {
                 StrokeKind::Outside,
             );
         }
+    }
+}
+
+/// Each cited marker in the window answers the pointer near its line, as a marker does, with what
+/// its decode says of it.
+fn hover_cited(ui: &Ui, id: egui::Id, cited: &[CitedMarker], view: &View, layout: &Layout) {
+    let plot = layout.plot;
+    let bottom = layout.lanes.last().map_or(plot.bottom(), |r| r.bottom());
+    for (i, m) in cited.iter().enumerate() {
+        let x = view.x(m.tick as f64);
+        if x < plot.left() || x > plot.right() {
+            continue;
+        }
+        let near = Rect::from_min_max(
+            pos2(x - MARKER_REACH, plot.top()),
+            pos2(x + MARKER_REACH, bottom),
+        );
+        ui.interact(near, id.with(("cited", i)), Sense::hover())
+            .on_hover_text(&m.hover);
     }
 }
 

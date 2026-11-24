@@ -2,6 +2,8 @@
 //! captures are, a host that keeps a `ViewState`, and readers of what a frame painted.
 
 #[cfg(feature = "decode")]
+mod cite;
+#[cfg(feature = "decode")]
 mod decode;
 mod ease;
 mod fallback;

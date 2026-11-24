@@ -8,7 +8,7 @@ use crate::decode::{Decode, DecodeOptions, DecodeState, Phase, Place, Progress, 
 use crate::{Graph, ViewState, Viewer, Window};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use escapement_tickwave_decode::recipe::{self, Recipe};
+use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Options};
 use escapement_tickwave_decode::{AnalysisId, Host, HostOptions, Id, Item, Span, Tick};
 use escapement_tickwave_decoders::recipe::registry;
@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-fn fixture(name: &str) -> Vec<u8> {
+pub(super) fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../web/fixtures")
         .join(name);
@@ -89,9 +89,9 @@ inputs = { TCK = "TCK", TMS = "TMS", TDI = "TDI" }
 /// The work between the fixtures' checkpoints: eight on the SWD fixture, at 204.7, 377.5, 380.0,
 /// 381.9, 385.6, 387.0, 388.8 and 500.6 ms, its transfers from 377.1 to 389.7 ms; 22 on the
 /// JTAG fixture, the first at 136.4 ms, its items from the start to 488.3 ms.
-const SPACING: u64 = 1 << 12;
+pub(super) const SPACING: u64 = 1 << 12;
 
-fn spaced(spacing: u64) -> Options {
+pub(super) fn spaced(spacing: u64) -> Options {
     let mut o = Options::default();
     o.spacing = spacing;
     o
@@ -99,10 +99,15 @@ fn spaced(spacing: u64) -> Options {
 
 /// `file` with the decode record of `recipe` written in, checkpoints every `spacing` units of
 /// work, as `tickwave decode --record` writes it.
-fn decoded(file: &[u8], recipe: &str, spacing: u64) -> Vec<u8> {
+pub(super) fn decoded(file: &[u8], recipe: &str, spacing: u64) -> Vec<u8> {
+    decoded_by(file, recipe, spacing, &registry())
+}
+
+/// `decoded`, through `registry`.
+pub(super) fn decoded_by(file: &[u8], recipe: &str, spacing: u64, registry: &Registry) -> Vec<u8> {
     let rec = open(file.to_vec());
     let recipe = Recipe::parse(recipe).unwrap();
-    let written = record::write_with(&rec, &recipe, &registry(), spaced(spacing)).unwrap();
+    let written = record::write_with(&rec, &recipe, registry, spaced(spacing)).unwrap();
     let footer = Footer::parse(file, file.len() as u64).unwrap();
     let (at, len) = (footer.trailer.footer_offset, footer.trailer.footer_len);
     let footer_record = &file[at as usize..(at + u64::from(len)) as usize];
@@ -117,7 +122,7 @@ fn decoded(file: &[u8], recipe: &str, spacing: u64) -> Vec<u8> {
     out
 }
 
-fn open(file: Vec<u8>) -> Arc<Recording> {
+pub(super) fn open(file: Vec<u8>) -> Arc<Recording> {
     Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap())
 }
 
@@ -150,25 +155,41 @@ impl Bytes for Logged {
     }
 }
 
-type Opening = Box<dyn Fn() -> Result<Arc<Recording>, crate::BindFailure> + Send + Sync>;
+pub(super) type Opening = Box<dyn Fn() -> Result<Arc<Recording>, crate::BindFailure> + Send + Sync>;
 
 /// Opens `bytes`, as a host's open function does.
 fn opening(bytes: Arc<dyn Bytes>) -> Opening {
+    opening_with(bytes, None)
+}
+
+/// Opens `bytes` with the hand-written file `sidecar` where given, its annotations in place of
+/// the file's own.
+pub(super) fn opening_with(bytes: Arc<dyn Bytes>, sidecar: Option<String>) -> Opening {
     Box::new(move || {
-        Ok(Arc::new(Recording::open(
-            Arc::clone(&bytes),
-            Cache::new(64 << 20),
-        )?))
+        let rec = Recording::open(Arc::clone(&bytes), Cache::new(64 << 20))?;
+        Ok(Arc::new(match &sidecar {
+            Some(hand) => rec.with_sidecar(hand, &[])?,
+            None => rec,
+        }))
     })
 }
 
 fn decode(ctx: &egui::Context, bytes: Arc<dyn Bytes>, recipe: &str) -> Decode {
+    decode_with(ctx, bytes, None, recipe)
+}
+
+fn decode_with(
+    ctx: &egui::Context,
+    bytes: Arc<dyn Bytes>,
+    sidecar: Option<String>,
+    recipe: &str,
+) -> Decode {
     let recipe = Recipe::parse(recipe).unwrap();
-    let open = opening(bytes);
+    let open = opening_with(bytes, sidecar);
     Decode::start(ctx, DecodeOptions::default(), registry(), recipe, open)
 }
 
-fn until(what: &str, done: impl Fn() -> bool) {
+pub(super) fn until(what: &str, done: impl Fn() -> bool) {
     let t = Instant::now();
     while !done() {
         assert!(t.elapsed() < Duration::from_secs(30), "{what}");
@@ -181,7 +202,7 @@ fn finished(d: &Decode) -> bool {
 }
 
 /// The same recipe's analyses over `file`, every item kept, run to the end.
-fn kept(file: &[u8], recipe: &str) -> Host {
+pub(super) fn kept(file: &[u8], recipe: &str) -> Host {
     let rec = open(file.to_vec());
     let all = [Span {
         start: Tick::MIN,
@@ -199,12 +220,12 @@ fn kept(file: &[u8], recipe: &str) -> Host {
 }
 
 /// A decoded graph with its panel beside it.
-struct View {
-    viewer: Viewer,
-    state: ViewState,
-    decode: Decode,
-    decoded: DecodeState,
-    lanes: Vec<usize>,
+pub(super) struct View {
+    pub(super) viewer: Viewer,
+    pub(super) state: ViewState,
+    pub(super) decode: Decode,
+    pub(super) decoded: DecodeState,
+    pub(super) lanes: Vec<usize>,
 }
 
 /// A view of `file` at `window`, `width` points wide, its tracks decoding `recipe`, under
@@ -221,8 +242,20 @@ fn view(
 }
 
 /// `view`, of a recording `bytes` holds.
-fn view_of(
+pub(super) fn view_of(
     bytes: Arc<dyn Bytes>,
+    recipe: &str,
+    channels: &[&str],
+    window: Range<i64>,
+    width: f32,
+) -> Harness<'static, View> {
+    view_with(bytes, None, recipe, channels, window, width)
+}
+
+/// `view_of`, the decode's recording read with the hand-written file `sidecar` where given.
+pub(super) fn view_with(
+    bytes: Arc<dyn Bytes>,
+    sidecar: Option<String>,
     recipe: &str,
     channels: &[&str],
     window: Range<i64>,
@@ -252,7 +285,7 @@ fn view_of(
                     window: Window::At(window),
                     ..ViewState::default()
                 },
-                decode: decode(&ctx, bytes, recipe),
+                decode: decode_with(&ctx, bytes, sidecar, recipe),
                 decoded: DecodeState::default(),
                 lanes,
             },
@@ -284,7 +317,7 @@ fn settled(v: &View) -> bool {
 }
 
 /// Steps `h` until `done` holds of it, then a few frames more.
-fn stepped(h: &mut Harness<'_, View>, what: &str, done: impl Fn(&View) -> bool) {
+pub(super) fn stepped(h: &mut Harness<'_, View>, what: &str, done: impl Fn(&View) -> bool) {
     let t = Instant::now();
     loop {
         h.step();
@@ -307,7 +340,7 @@ fn drawn(v: &View) -> bool {
 
 /// Every shape the last frame painted, a text by its words, place and look rather than its
 /// glyphs, whose places in the font atlas depend on what each context drew before.
-fn shapes(h: &Harness<'_, View>) -> Vec<String> {
+pub(super) fn shapes(h: &Harness<'_, View>) -> Vec<String> {
     (h.output().shapes.iter())
         .map(|s| match &s.shape {
             egui::Shape::Text(t) => format!(
@@ -356,7 +389,7 @@ fn pass_of(d: &Decode, k: usize) -> (AnalysisId, bool, Tick) {
 }
 
 /// The ms of the fixtures' timelines, a nanosecond a tick.
-const MS: i64 = 1_000_000;
+pub(super) const MS: i64 = 1_000_000;
 
 /// What a view of a recording shows from its decode record, every chain held and no forward pass
 /// run, equals what it shows from the pass once that has finished, every shape painted: the
@@ -1069,7 +1102,7 @@ impl Timed {
     }
 }
 
-fn cpu_cap() {
+pub(super) fn cpu_cap() {
     let cap = std::fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq");
     println!(
         "CPU clock cap: {} kHz",
@@ -1093,7 +1126,7 @@ fn quantiles(v: &mut [Duration]) -> String {
 }
 
 /// Sleeps to the next 60 Hz frame after `next`, or starts the count again where a frame overran.
-fn pace(next: &mut Instant) {
+pub(super) fn pace(next: &mut Instant) {
     *next += Duration::from_nanos(16_666_667);
     match next.checked_duration_since(Instant::now()) {
         Some(w) => std::thread::sleep(w),
@@ -1135,7 +1168,7 @@ fn derives(r: &Running, k: usize) -> bool {
 }
 
 /// The process's peak resident set, `VmHWM` in /proc/self/status.
-fn peak_rss() -> String {
+pub(super) fn peak_rss() -> String {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     (status.lines())
         .find_map(|l| l.strip_prefix("VmHWM:"))
