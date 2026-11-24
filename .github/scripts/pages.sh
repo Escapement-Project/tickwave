@@ -23,7 +23,7 @@ pages=$3
 dir=v$version
 
 # The files a page embeds from v<version>/.
-files=(tickwave.js tickwave-worker.js tickwave.wasm tickwave-chart.js tickwave.css
+files=(tickwave.js tickwave-worker.js tickwave.wasm tickwave-chart.js tickwave-load.js tickwave.css
   tickwave-convert-worker.js tickwave-convert.wasm)
 for f in "${files[@]}"; do
   [ -f "$dist/$f" ] || die "$dist/$f is missing: run npm run build"

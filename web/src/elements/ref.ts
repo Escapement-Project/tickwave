@@ -1,11 +1,20 @@
-// <tickwave-ref>: text that cites an annotation. Hover or focus opens a <tickwave-inset> in a popover
-// beside the text, so nothing on the page moves. The arrow keys zoom and move it, and step through its
-// notes; a click or Enter opens the `for` view there, or at the note the pointer or the keys have lit,
-// over the span the reader has zoomed to. A finger has no hover: a tap on the text opens the popover
-// and the next one closes it, and the inset's Open opens the view.
+// <tickwave-ref>: text that cites an annotation, or a chart's points. Citing an annotation, hover
+// or focus opens a <tickwave-inset> in a popover beside the text, so nothing on the page moves. The
+// arrow keys zoom and move it, and step through its notes; a click or Enter opens the `for` view
+// there, or at the note the pointer or the keys have lit, over the span the reader has zoomed to. A
+// finger has no hover: a tap on the text opens the popover and the next one closes it, and the
+// inset's Open opens the view.
+//
+// Citing a chart's points (`for` a chart, `points`), it rings them in the chart and its table while
+// its popover lists them as the chart's tooltip does. The arrow keys light a point; a click or Enter
+// opens the lit point's recording, else brings the chart into view with the points still ringed.
 
 import { autoUpdate, computePosition, flip, inline, offset, shift } from "@floating-ui/dom";
 import { REF_ATTRIBUTES } from "../attributes.ts";
+import { CITE, pointTokens, type Cited, type CitedPoint, type CitedSetting, type Citing } from "../chart/cite.ts";
+import { escapeHtml } from "../escape.ts";
+import { reducedMotion } from "../face.ts";
+import { browserKey } from "../keys.ts";
 import { absolute, annotationsFor, BUNDLE_ONLY, bundledIn, prefetch } from "../registry.ts";
 import { TickwaveElement } from "./base.ts";
 import type { TickwaveInset } from "./inset.ts";
@@ -22,14 +31,35 @@ const CSS = `
   border: 1px solid var(--hair, GrayText); border-radius: 10px; box-shadow: 0 2px 10px rgba(0, 0, 0, .14);
   text-decoration: none; cursor: default; overflow: visible; }
 :host([for]) .pop { cursor: pointer; }
+/* A chart's points, as its tooltip readout gives them: a setting's head, then a line a point. */
+.pop.points { width: max-content; max-width: min(24em, calc(100vw - 16px)); padding: 5px 4px; font-size: 13px; line-height: 1.45; }
+.points b { display: block; padding: 0 5px; font-weight: 600; }
+.point { padding: 0 5px 0 33px; text-indent: -28px; border-radius: 4px; }
+.point[data-lit] { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.tw-swatch { vertical-align: -1px; margin-right: 6px; }
+.tw-pt { stroke: var(--surface, Canvas); }
+.tw-hollow { fill: var(--surface, Canvas); }
+.said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 `;
 
 /** A mouse that leaves the text or the popover has this long to reach the other. */
 const GRACE_MS = 300;
 
+/** The chart element, from the tickwave-chart.js beside this module, the first time a reference
+ * citing a chart needs it. A page that already loaded it, from wherever, keeps its own. */
+let chartModule: Promise<unknown> | null = null;
+function loadChart(): Promise<unknown> {
+  if (customElements.get("tickwave-chart")) return Promise.resolve();
+  return (chartModule ??= import(new URL("tickwave-chart.js", import.meta.url).href).catch((e: unknown) => {
+    chartModule = null;
+    throw e;
+  }));
+}
+
 export class TickwaveRef extends TickwaveElement {
   static observedAttributes = REF_ATTRIBUTES;
   readonly #pop: HTMLElement;
+  readonly #said: HTMLElement;
   #inset: TickwaveInset | null = null;
   #stopPosition: (() => void) | null = null;
   #intersect: IntersectionObserver;
@@ -45,9 +75,30 @@ export class TickwaveRef extends TickwaveElement {
   /** That finger opened the popover, which was closed before it touched. */
   #touchOpened = false;
 
+  // Citing a chart's points.
+  /** The popover's list of points, made the first time it shows them. */
+  #pointsBox: HTMLElement | null = null;
+  /** The points listed, in the list's order, each with its setting's head, and the one lit by the
+   * pointer or the keys. */
+  #shown: (CitedPoint & { readonly setting: string })[] = [];
+  #lit = -1;
+  /** The reader is on the reference: the pointer, the focus or a tap. */
+  #engaged = false;
+  /** Counts each opening and closing, so a step that waited on the chart knows it is stale. */
+  #openings = 0;
+  /** Takes the rings away; null while the reference rings nothing. */
+  #release: (() => void) | null = null;
+  /** The rings stay once the popover closes: the reader asked for the chart, pressed on it or its
+   * table, or moved the focus there. Escape, a press anywhere else, or the focus going anywhere else
+   * takes them away. */
+  #held = false;
+  /** The points as text, which describe the reference. */
+  #pointsText = "";
+
   constructor() {
-    super(CSS, `<slot></slot><div class="pop" part="popover" popover="manual"></div>`);
+    super(CSS, `<slot></slot><div class="pop" part="popover" popover="manual"></div><span class="said" aria-live="polite"></span>`);
     this.#pop = this.root.querySelector(".pop")!;
+    this.#said = this.root.querySelector(".said")!;
     this.#intersect = new IntersectionObserver((seen) => {
       if (seen.some((s) => s.isIntersecting)) this.#prefetch();
     });
@@ -56,7 +107,7 @@ export class TickwaveRef extends TickwaveElement {
     this.addEventListener("pointerenter", (e) => {
       clearTimeout(this.#closing);
       this.#touch = e.pointerType === "touch";
-      this.#touchOpened = this.#touch && !this.#pop.matches(":popover-open");
+      this.#touchOpened = this.#touch && !this.#showing;
       this.#open();
     });
     this.addEventListener("pointerdown", (e) => {
@@ -78,17 +129,25 @@ export class TickwaveRef extends TickwaveElement {
       if (e.pointerType === "touch" && !this.#inPopover(e)) this.#close();
     });
     this.addEventListener("focus", () => this.#open());
-    this.addEventListener("blur", () => this.#close());
+    // The focus going on to the chart, or into its table, keeps the rings: the reader reads them
+    // there. Going anywhere else takes them away, held or not (#focused).
+    this.addEventListener("blur", (e) => {
+      const to = e.relatedTarget as Node | null;
+      if (to && this.#chartParts().some((p) => p.contains(to))) this.#held = true;
+      this.#close();
+    });
     // A tap in the popover that only lit a note has been answered there.
     this.addEventListener("click", (e) => {
       if (e.defaultPrevented || (this.#touch && !this.#inPopover(e))) return;
-      void this.#go();
+      void this.#go(e);
     });
     this.addEventListener("keydown", (e) => {
       // As a button answers: Enter, and Space, which would otherwise scroll the page.
       if (e.key === "Enter" || (e.key === " " && this.hasAttribute("for"))) {
         e.preventDefault();
         void this.#go();
+      } else if (this.#chart) {
+        if (this.#engaged && this.#stepKey(e)) e.preventDefault();
       } else if (this.#inset && this.#pop.matches(":popover-open") && this.#inset.arrowKey(e)) {
         e.preventDefault();
       }
@@ -100,21 +159,61 @@ export class TickwaveRef extends TickwaveElement {
     if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
     this.#intersect.observe(this);
     document.addEventListener("keydown", this.#escape);
+    document.addEventListener("pointerdown", this.#pressed);
+    document.addEventListener("focusin", this.#focused);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#intersect.disconnect();
     document.removeEventListener("keydown", this.#escape);
+    document.removeEventListener("pointerdown", this.#pressed);
+    document.removeEventListener("focusin", this.#focused);
+    this.#held = false;
     this.#close();
   }
 
   #escape = (e: KeyboardEvent) => {
-    if (e.key === "Escape") this.#close();
+    if (e.key !== "Escape") return;
+    this.#held = false;
+    this.#close();
   };
+
+  /** A press elsewhere takes a chart's rings away, unless it is on that chart or its table, where
+   * the reader reads them. */
+  #pressed = (e: PointerEvent) => {
+    if (!this.#release) return;
+    const path = e.composedPath();
+    if (path.includes(this)) return;
+    this.#held = this.#chartParts().some((p) => path.includes(p));
+    this.#close();
+  };
+
+  /** The focus arriving anywhere but this reference, its chart or the chart's table takes the rings
+   * away, held or not: a reader moving on by the keys leaves none behind. */
+  #focused = (e: FocusEvent) => {
+    if (!this.#release) return;
+    const path = e.composedPath();
+    if (path.includes(this) || this.#chartParts().some((p) => path.includes(p))) return;
+    this.#held = false;
+    this.#close();
+  };
+
+  /** The chart this reference cites, and the chart's table. */
+  #chartParts(): Element[] {
+    const chart = this.#chart;
+    const id = chart?.getAttribute("table");
+    const table = id ? document.getElementById(id) : null;
+    return [chart, table].filter((p): p is HTMLElement => p !== null);
+  }
 
   #inPopover(e: Event): boolean {
     return e.composedPath().includes(this.#pop);
+  }
+
+  /** Whether the popover is open, or opening on a chart's points. */
+  get #showing(): boolean {
+    return this.#engaged || this.#pop.matches(":popover-open");
   }
 
   /** The view named by `for`, if any. */
@@ -122,6 +221,13 @@ export class TickwaveRef extends TickwaveElement {
     const id = this.getAttribute("for");
     const el = id ? document.getElementById(id) : null;
     return el?.localName === "tickwave-view" ? (el as TickwaveView) : null;
+  }
+
+  /** The chart named by `for`, if any, defined or not. */
+  get #chart(): (HTMLElement & Cited) | null {
+    const id = this.getAttribute("for");
+    const el = id ? document.getElementById(id) : null;
+    return el?.localName === "tickwave-chart" ? el : null;
   }
 
   /** src, annotations, channels and series: the ref's own, else its view's. */
@@ -136,16 +242,18 @@ export class TickwaveRef extends TickwaveElement {
   protected update(): void {
     if (this.hasAttribute("for")) this.setAttribute("role", "button");
     else if (this.getAttribute("role") === "button") this.removeAttribute("role");
-    if (this.#inset) this.#configure(this.#inset);
-    // Another recording or sidecar: its annotations describe the reference once fetched.
-    const key = `${this.#borrowed("src")}\n${this.#borrowed("annotations") ?? ""}`;
-    if (this.#prefetched && key !== this.#prefetched) {
+    const chart = this.#chart;
+    if (this.#inset && !chart) this.#configure(this.#inset);
+    // Another recording, sidecar, chart or points: they describe the reference once fetched.
+    if (this.#prefetched && this.#prefetchKey() !== this.#prefetched) {
       this.#list = [];
       this.#partial = false;
+      this.#pointsText = "";
       this.#prefetched = "";
       this.#prefetch();
     }
     this.#describe();
+    if (chart && this.#engaged) void this.#fill(chart);
   }
 
   protected paletteChanged(): void {}
@@ -154,11 +262,22 @@ export class TickwaveRef extends TickwaveElement {
     return false;
   }
 
+  #prefetchKey(): string {
+    return this.#chart
+      ? `chart\n${this.getAttribute("for")}\n${this.getAttribute("points") ?? ""}`
+      : `${this.#borrowed("src")}\n${this.#borrowed("annotations") ?? ""}`;
+  }
+
   #prefetch(): void {
+    const chart = this.#chart;
+    if (chart) {
+      this.#prefetchPoints(chart);
+      return;
+    }
     const src = this.#borrowed("src");
     if (!src) return;
     const annotations = this.#borrowed("annotations");
-    const key = `${src}\n${annotations ?? ""}`;
+    const key = this.#prefetchKey();
     if (key === this.#prefetched) return;
     this.#prefetched = key;
     const recording = absolute(src);
@@ -174,6 +293,24 @@ export class TickwaveRef extends TickwaveElement {
       .catch((e) => {
         if (this.#prefetched === key) this.fail(e);
       });
+  }
+
+  /** Loads the chart's module where the page hasn't, and describes the reference by its points
+   * once the chart has its data. */
+  #prefetchPoints(chart: HTMLElement & Cited): void {
+    const key = this.#prefetchKey();
+    if (key === this.#prefetched) return;
+    this.#prefetched = key;
+    void this.#citingOf(chart).then(async (citing) => {
+      if (!citing) return;
+      await citing.ready();
+      if (this.#prefetched !== key) return;
+      this.#pointsText = citing
+        .lines(pointTokens(this.getAttribute("points")))
+        .map((s) => `${s.setting}: ${s.points.map((p) => `${p.short} ${p.figure}`).join(", ")}`)
+        .join("; ");
+      this.#describe();
+    });
   }
 
   async #bundled(recording: URL, span: readonly [number, number] | null) {
@@ -200,11 +337,14 @@ export class TickwaveRef extends TickwaveElement {
     );
   }
 
-  /** The inset is drawn, and a screen reader cannot reach into it: the annotation's label and text
-   * describe the reference itself. */
+  /** The inset is drawn, and a screen reader cannot reach into it, nor into a chart's points: the
+   * annotation's label and text, or the points' figures, describe the reference itself. */
   #describe(): void {
-    const a = this.#list.find((x) => x.id === this.getAttribute("annotation"));
-    const description = a ? [a.label, a.text].filter(Boolean).join(". ") : "";
+    let description = this.#pointsText;
+    if (!this.#chart) {
+      const a = this.#list.find((x) => x.id === this.getAttribute("annotation"));
+      description = a ? [a.label, a.text].filter(Boolean).join(". ") : "";
+    }
     if (description) this.setAttribute("aria-description", description);
     else this.removeAttribute("aria-description");
   }
@@ -220,6 +360,14 @@ export class TickwaveRef extends TickwaveElement {
   }
 
   #open(): void {
+    const chart = this.#chart;
+    if (chart) {
+      if (this.#engaged) return;
+      this.#engaged = true;
+      this.#held = false;
+      void this.#fill(chart);
+      return;
+    }
     if (!this.#borrowed("src") || this.#pop.matches(":popover-open")) return;
     this.#readRest();
     if (!this.#inset) {
@@ -227,6 +375,15 @@ export class TickwaveRef extends TickwaveElement {
       this.#configure(this.#inset);
       this.#pop.append(this.#inset);
     }
+    this.#showPop(false);
+  }
+
+  /** Shows the popover, holding the inset or the chart's points, and keeps it beside the text. */
+  #showPop(points: boolean): void {
+    this.#pop.classList.toggle("points", points);
+    if (this.#inset) this.#inset.hidden = points;
+    if (this.#pointsBox) this.#pointsBox.hidden = !points;
+    if (this.#pop.matches(":popover-open")) return;
     this.#pop.showPopover();
     const place = () =>
       computePosition(this, this.#pop, {
@@ -246,11 +403,103 @@ export class TickwaveRef extends TickwaveElement {
     this.#stopPosition?.();
     this.#stopPosition = null;
     if (this.#pop.matches(":popover-open")) this.#pop.hidePopover();
+    if (this.#engaged) {
+      this.#engaged = false;
+      this.#openings++;
+      this.#light(-1);
+    }
+    if (!this.#held) {
+      this.#release?.();
+      this.#release = null;
+    }
+  }
+
+  /** The chart's side of citing it, once its module is defined; null where it doesn't load, or is
+   * from a release without it. */
+  async #citingOf(chart: HTMLElement & Cited): Promise<Citing | null> {
+    try {
+      await loadChart();
+    } catch (e) {
+      this.fail(e);
+      return null;
+    }
+    await customElements.whenDefined("tickwave-chart");
+    return chart[CITE] ?? null;
+  }
+
+  /** Rings the points in the chart, then, once the chart has its data, lists them in the popover. */
+  async #fill(chart: HTMLElement & Cited): Promise<void> {
+    const opening = ++this.#openings;
+    const citing = await this.#citingOf(chart);
+    if (opening !== this.#openings || !citing) return;
+    const points = pointTokens(this.getAttribute("points"));
+    this.#ring(citing, points);
+    await citing.ready();
+    if (opening !== this.#openings) return;
+    const lines = citing.lines(points);
+    this.#listPoints(lines);
+    if (lines.length > 0) this.#showPop(true);
+  }
+
+  /** Rings `points` in place of what this reference rang before. */
+  #ring(citing: Citing, points: readonly string[]): void {
+    const before = this.#release;
+    this.#release = citing.ring(points);
+    before?.();
+  }
+
+  /** Lists the points in the popover, a setting at a time. */
+  #listPoints(lines: readonly CitedSetting[]): void {
+    let box = this.#pointsBox;
+    if (!box) {
+      box = this.#pointsBox = this.#pop.appendChild(document.createElement("div"));
+      box.className = "points";
+      box.addEventListener("pointerover", (e) => {
+        const k = this.#lineAt(e);
+        if (k !== null) this.#light(k);
+      });
+      box.addEventListener("pointerleave", (e) => {
+        if (e.pointerType === "mouse") this.#light(-1);
+      });
+    }
+    this.#shown = lines.flatMap((s) => s.points.map((p) => ({ ...p, setting: s.setting })));
+    this.#lit = -1;
+    let k = 0;
+    box.innerHTML = lines
+      .map((s) => `<b>${escapeHtml(s.setting)}</b>${s.points.map((p) => `<div class="point" data-k="${k++}">${p.swatch}${escapeHtml(p.short)} ${escapeHtml(p.figure)}</div>`).join("")}`)
+      .join("");
+  }
+
+  /** The listed point an event is on, by its place in the list. */
+  #lineAt(e: Event): number | null {
+    const line = e.composedPath().find((n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains("point"));
+    return line ? Number(line.dataset.k) : null;
+  }
+
+  /** Lights the listed point `k`, or none for -1. */
+  #light(k: number): void {
+    this.#lit = k;
+    for (const line of this.#pointsBox?.querySelectorAll<HTMLElement>(".point") ?? []) line.toggleAttribute("data-lit", Number(line.dataset.k) === k);
+  }
+
+  /** The arrow keys light the next point down, or the one before; true if they did. */
+  #stepKey(e: KeyboardEvent): boolean {
+    if (browserKey(e) || this.#shown.length === 0) return false;
+    const dir = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
+    if (dir === 0) return false;
+    const n = this.#shown.length;
+    this.#light(this.#lit < 0 ? (dir > 0 ? 0 : n - 1) : Math.max(0, Math.min(n - 1, this.#lit + dir)));
+    const p = this.#shown[this.#lit];
+    this.#said.textContent = `${p.setting}: ${p.short} ${p.figure}`;
+    return true;
   }
 
   /** Opens the `for` view at the inset's lit note, else at the annotation, over the span the inset
-   * is zoomed to. A closed popover's inset says neither. */
-  async #go(): Promise<void> {
+   * is zoomed to. A closed popover's inset says neither. Citing a chart, opens the lit point's
+   * recording, else brings the chart into view. */
+  async #go(e?: Event): Promise<void> {
+    const chart = this.#chart;
+    if (chart) return this.#goToChart(chart, e);
     const view = this.#view;
     const inset = this.#pop.matches(":popover-open") ? this.#inset : null;
     const a = inset?.lit ?? this.getAttribute("annotation");
@@ -258,5 +507,24 @@ export class TickwaveRef extends TickwaveElement {
     const span = inset?.zoomed ?? null;
     this.#close();
     await view.reveal(a, span);
+  }
+
+  /** Opens the recording of the point clicked or lit, as a click on it in the chart does. Without
+   * one, brings the chart into view with the points ringed, and holds them there. */
+  async #goToChart(chart: HTMLElement & Cited, e?: Event): Promise<void> {
+    const k = e && this.#inPopover(e) ? this.#lineAt(e) : null;
+    if (k !== null) this.#light(k);
+    const lit = this.#lit >= 0 ? this.#shown[this.#lit] : undefined;
+    const citing = await this.#citingOf(chart);
+    if (!citing) return;
+    if (lit?.evidence && citing.open(lit.point)) {
+      this.#held = false;
+      this.#close();
+      return;
+    }
+    this.#ring(citing, pointTokens(this.getAttribute("points")));
+    this.#held = true;
+    this.#close();
+    chart.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
   }
 }

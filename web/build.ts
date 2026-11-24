@@ -1,5 +1,6 @@
 // Builds dist/: tickwave.js (the elements, one ES module), tickwave-chart.js (the chart element,
-// its own module), tickwave-worker.js (the decoder's worker), tickwave.wasm (the decoder, copied
+// its own module), tickwave-load.js (loads either as a page's first element nears the view),
+// tickwave-worker.js (the decoder's worker), tickwave.wasm (the decoder, copied
 // from crates/wasm/pkg), tickwave-convert-worker.js and tickwave-convert.wasm (the converter, from
 // crates/convert-wasm/pkg, for the site's converter page), dev-loader.js (the dev page's fixture loader, which imports
 // "tickwave" through the page's import map), and tickwave.css (an undefined view's or chart's room).
@@ -29,7 +30,7 @@ for (const [crate, from, to] of [
 writeFileSync("dist/tickwave.css", tickwaveCss());
 
 const options: esbuild.BuildOptions = {
-  entryPoints: { tickwave: "src/index.ts", "tickwave-chart": "src/chart/index.ts", "tickwave-worker": "src/wasm/worker.ts", "tickwave-convert-worker": "src/convert/worker.ts", "dev-loader": "dev/loader.ts" },
+  entryPoints: { tickwave: "src/index.ts", "tickwave-chart": "src/chart/index.ts", "tickwave-load": "src/load.ts", "tickwave-worker": "src/wasm/worker.ts", "tickwave-convert-worker": "src/convert/worker.ts", "dev-loader": "dev/loader.ts" },
   outdir: "dist",
   bundle: true,
   format: "esm",

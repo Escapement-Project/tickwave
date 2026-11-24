@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>References to a chart's points, and its table</title>
+<link rel="stylesheet" href="/dist/site/tokens.css">
+<style>
+body { margin: 0; padding: 20px; background: var(--page); color: var(--ink); font: 400 15px/1.5 var(--font-text); }
+figure { margin: 0 0 40px; width: 620px; }
+/* Pushes Figure 1 below the fold, so a reference has a chart to bring into view. */
+.spacer { height: 1400px; }
+table { border-collapse: collapse; }
+td, th { padding: 2px 8px; }
+td[data-picked] { background: var(--wash); }
+td[data-ringed] { outline: 2px solid var(--ink); }
+[data-dimmed] { color: var(--ink-2); }
+</style>
+<!-- Only the elements: a reference citing a chart loads tickwave-chart.js itself. -->
+<script type="module" src="/dist/tickwave.js"></script>
+</head>
+<body>
+<p class="claim">Verge writes at <tickwave-ref id="both" for="c" points="clang@50 stock@20">2.9×</tickwave-ref> the rate of NXP's firmware:
+<tickwave-ref id="ours" for="c" points="clang@50">2,257.8 KiB/s at 50 MHz</tickwave-ref>, against
+<tickwave-ref id="theirs" for="c" points="stock@20">666.7 KiB/s at 20 MHz</tickwave-ref>.</p>
+<p>Steps <tickwave-ref id="steps" for="e" points="a@1 a@2 a@3">one, two and three</tickwave-ref> of a made-up chart whose first and last points name annotations.</p>
+<p><a id="before" href="#c">Before the figures</a></p>
+<div class="spacer"></div>
+<figure>
+<tickwave-chart id="c" src="/fixtures/figure1.chart.json" table="t" highlight="clang@1"></tickwave-chart>
+<figcaption>Figure 1. 4 KiB writes against the SWD clock asked for.</figcaption>
+</figure>
+<table id="t">
+<caption>Table 1. The same writes in KiB/s.</caption>
+<tr><th rowspan="2">MHz</th><th colspan="2">Verge</th><th>NXP's firmware</th></tr>
+<tr><th data-ref="clang">Clang</th><th data-ref="gcc">GCC</th><th data-ref="stock">V3.174</th></tr>
+<tr><td data-ref="@1">1</td><td data-ref="clang@1">81.0</td><td data-ref="gcc@1">81.3</td><td data-ref="stock@1">76.7</td></tr>
+<tr><td data-ref="@2">2</td><td data-ref="clang@2">162.8</td><td data-ref="gcc@2">162.0</td><td data-ref="stock@2">148.1</td></tr>
+<tr><td data-ref="@5">5</td><td data-ref="clang@5">395.3</td><td data-ref="gcc@5">394.9</td><td data-ref="stock@5">297.8</td></tr>
+<tr><td data-ref="@10">10</td><td data-ref="clang@10">744.8</td><td data-ref="gcc@10">746.0</td><td data-ref="stock@10">524.9</td></tr>
+<tr><td data-ref="@20">20</td><td data-ref="clang@20">1,238.6</td><td data-ref="gcc@20">1,184.2</td><td data-ref="stock@20">666.7</td></tr>
+<tr><td data-ref="@30">30</td><td data-ref="clang@30">1,779.8</td><td data-ref="gcc@30">1,641.9</td><td data-ref="stock@30">failed</td></tr>
+<tr><td data-ref="@50">50</td><td data-ref="clang@50">2,257.8</td><td data-ref="gcc@50">2,176.0</td><td data-ref="stock@50">744.6 *</td></tr>
+</table>
+<p><a id="after" href="#t">After the table</a></p>
+<figure>
+<tickwave-chart id="e" src="/fixtures/evidence.chart.json"></tickwave-chart>
+<figcaption>A made-up chart whose first and last points name annotations.</figcaption>
+</figure>
+<tickwave-view id="v" src="/fixtures/identify-swd.tickwave" annotations="/fixtures/identify-swd.annotations.toml"></tickwave-view>
+</body>
+</html>

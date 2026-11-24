@@ -6,7 +6,7 @@ import { SERIES_TOKEN } from "./tokens.ts";
 
 export const VIEW_ATTRIBUTES = ["src", "annotations", "channels", "window", "open", "series", "shaping", "download"];
 export const INSET_ATTRIBUTES = ["src", "annotations", "annotation", "channels", "pad", "scale", "sweep", "series", "for", "href"];
-export const REF_ATTRIBUTES = ["annotation", "for", "src", "annotations", "series"];
+export const REF_ATTRIBUTES = ["annotation", "for", "src", "annotations", "series", "points"];
 
 /** Channel names in display order; null for every channel. */
 export function parseChannels(v: string | null): string[] | null {

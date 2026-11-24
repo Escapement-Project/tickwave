@@ -77,30 +77,30 @@ test.describe("at rest", () => {
     expect(await hollow.evaluate((e) => getComputedStyle(e).fill)).toBe(surface);
   });
 
-  test("the keys step through the settings, the readout keeps every digit, and the group follows", async ({ page }) => {
+  test("the focus picks the last setting, the keys step through the settings from there, the readout keeps every digit, and the group follows", async ({ page }) => {
     const picks = await recordPicks(page);
     const c1 = page.locator("#c1");
     const rows = c1.locator(".tw-readout > div");
     const c2rows = page.locator("#c2 .tw-readout > div");
     await page.keyboard.press("Tab");
     await expect(c1).toBeFocused();
-    await page.keyboard.press("ArrowRight");
-    await expect(c1.locator(".tw-readout b")).toHaveText("1 MHz");
-    await expect(rows).toHaveText(["Verge 81.0 KiB/s", "NXP 76.7 KiB/s"]);
-    await page.keyboard.press("End");
+    await expect(c1.locator(".tw-readout b")).toHaveText("50 MHz");
     await expect(rows).toHaveText(["Verge 2,257.8 KiB/s", "NXP failed in 1 of 2 runs (744.6 KiB/s in the other), reads wrong"]);
     await page.keyboard.press("ArrowLeft");
     await expect(rows).toHaveText(["Verge 1,779.8 KiB/s", "NXP failed"]);
     // The second chart reads below its plot, by full names, and shows GCC.
     await expect(page.locator("#c2 .tw-readout b")).toHaveText("30 MHz");
     await expect(c2rows).toHaveText(["Verge, Clang build 1,779.8 KiB/s", "Verge, GCC build 1,641.9 KiB/s"]);
+    await page.keyboard.press("Home");
+    await expect(c1.locator(".tw-readout b")).toHaveText("1 MHz");
+    await expect(rows).toHaveText(["Verge 81.0 KiB/s", "NXP 76.7 KiB/s"]);
     await page.keyboard.press("Escape");
     await expect(rows).toHaveCount(0);
     await expect(c2rows).toHaveCount(0);
     expect(await picks()).toEqual([
-      { chart: "c1", x: "1", series: null },
       { chart: "c1", x: "50", series: null },
       { chart: "c1", x: "30", series: null },
+      { chart: "c1", x: "1", series: null },
       { chart: "c1", x: null, series: null },
     ]);
   });
@@ -881,8 +881,17 @@ test.describe("evidence", () => {
   test("the keys reach a point's evidence: Escape closes it, Enter opens the view there", async ({ page }) => {
     const pop = page.locator("#c .tw-pop");
     const inset = pop.locator("tickwave-inset");
+    // The focus picks the last setting, and opens nothing: a reader tabbing past loads nothing. End
+    // reaches its point's evidence.
     await page.locator("#c").focus();
-    await page.keyboard.press("ArrowRight");
+    await expect(page.locator("#c .tw-readout b")).toHaveText("3");
+    await page.waitForTimeout(300);
+    await expect(pop).toBeHidden();
+    expect(await page.evaluate(() => customElements.get("tickwave-inset") === undefined)).toBe(true);
+    await page.keyboard.press("End");
+    await expect(inset).toHaveAttribute("annotation", "dpidr-read");
+    await expect(pop).toBeVisible();
+    await page.keyboard.press("Home");
     await expect(inset).toHaveAttribute("annotation", "attach");
     await expect(pop).toBeVisible();
     await page.keyboard.press("ArrowRight");

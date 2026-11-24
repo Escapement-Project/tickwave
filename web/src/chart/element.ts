@@ -6,12 +6,14 @@ import { escapeHtml } from "../escape.ts";
 import { browserKey } from "../keys.ts";
 import { onFaceChange, onFontsLoaded, reducedMotion } from "../face.ts";
 import { normalise } from "../palette.ts";
+import { CITE, pointTokens, type CitedPoint, type CitedSetting, type Citing } from "./cite.ts";
 import { parseChart, type ChartData, type Evidence, type Pattern, type Series } from "./data.ts";
 import { grouped } from "./decimal.ts";
 import { layout, type Layout, type Placed, type SeriesLayout } from "./layout.ts";
 import { figure, swatch } from "./readout.ts";
 import { render, type Colours, type Paint } from "./render.ts";
 import { DEFAULT_HEIGHT, HEIGHT_PROPERTY, LINES_PROPERTY, READOUT_LINE, READOUT_TEXT } from "./reserve.ts";
+import { MARKS, marks, parseKey, type TableKey } from "./table.ts";
 import { SERIES_TOKEN } from "../tokens.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -181,12 +183,29 @@ export class TickwaveChart extends HTMLElement {
   #touchOpened = false;
   /** Says, once, that Enter opens a point's recording; in the description while any point names one. */
   #hint: HTMLSpanElement | null = null;
+  /** Points a reference rings over the highlight, and a token for the call that rang them, so only
+   * that call takes them away. */
+  #cited: { readonly points: readonly string[]; readonly by: object } | null = null;
+  #citing: Citing | null = null;
+  #dataCame: () => void = () => {};
+  readonly #dataReady = new Promise<void>((resolve) => (this.#dataCame = resolve));
+  /** The page's table that `table` names, once found, and what was last marked in it. */
+  #table: HTMLElement | null = null;
+  #unlistenTable: (() => void) | null = null;
+  #marked = "";
 
   constructor() {
     super();
     this.addEventListener("keydown", (e) => this.#key(e));
+    // Focus with no setting picked picks the last, and the arrows step from there. Unlike End, it
+    // opens no point's recording: a reader tabbing past a chart loads nothing.
+    this.addEventListener("focus", () => {
+      if (this.#x === null && this.#data) this.#pick(this.#data.x.values.length - 1, this.#series);
+    });
     this.addEventListener("focusout", (e) => {
-      if (!this.contains(e.relatedTarget as Node | null)) this.#closeEvidence();
+      if (this.contains(e.relatedTarget as Node | null)) return;
+      this.#closeEvidence();
+      this.#clear();
     });
   }
 
@@ -219,12 +238,12 @@ export class TickwaveChart extends HTMLElement {
       { threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6] },
     );
     seen.observe(this);
-    // A press in any chart of the group is a pick there, which moves this one. The path, not the
-    // target: a pick redraws the plot and detaches the target before this runs.
+    // A press in any chart of the group, or in its table, is a pick there, which moves this one. The
+    // path, not the target: a pick redraws the plot and detaches the target before this runs.
     const outside = (e: PointerEvent) => {
       const path = e.composedPath();
       const group = groups.get(this.getAttribute("group") ?? "") ?? [this];
-      if (![...group].some((chart) => path.includes(chart))) this.#clear();
+      if (![...group].some((chart) => path.includes(chart) || (chart.#table !== null && path.includes(chart.#table)))) this.#clear();
     };
     const print = () => this.#finishSweep();
     const escape = (e: KeyboardEvent) => {
@@ -259,6 +278,7 @@ export class TickwaveChart extends HTMLElement {
       }),
     );
     this.#join(this.getAttribute("group"));
+    this.#bindTable();
     void this.#load();
   }
 
@@ -266,6 +286,7 @@ export class TickwaveChart extends HTMLElement {
     this.#connected = false;
     for (const f of this.#cleanups.splice(0)) f();
     this.#join(null);
+    this.#unbindTable();
   }
 
   attributeChangedCallback(name: string, old: string | null, value: string | null): void {
@@ -279,6 +300,7 @@ export class TickwaveChart extends HTMLElement {
     } else if (name === "table" || name === "legend") {
       this.#name();
       this.#build();
+      if (name === "table") this.#bindTable();
       this.#draw();
     } else if (name === "highlight" && value !== null && (this.#sweep !== null || this.#labels !== null)) {
       // A claim pointed at while the sweep plays: its rings would land on points not drawn yet.
@@ -499,6 +521,7 @@ export class TickwaveChart extends HTMLElement {
       return;
     }
     if (this.#notice) this.#notice.hidden = true;
+    this.#dataCame();
     this.#x = this.#indexOf(picked) ?? this.#indexOf(this.getAttribute("selected"));
     // A chart that will sweep hides its data until the sweep starts, by CSS only: a reader without
     // the page's CSS, or without scripts past this point, still sees the whole figure.
@@ -518,7 +541,7 @@ export class TickwaveChart extends HTMLElement {
   }
 
   #sweepWanted(): boolean {
-    return this.getAttribute("sweep") !== "off" && !reducedMotion() && !this.hasAttribute("highlight") && !matchMedia("print").matches;
+    return this.getAttribute("sweep") !== "off" && !reducedMotion() && !this.hasAttribute("highlight") && !this.#cited && !matchMedia("print").matches;
   }
 
   #startSweep(): void {
@@ -648,6 +671,7 @@ export class TickwaveChart extends HTMLElement {
     this.#name();
     this.#drawLegend(data, c);
     this.#drawReadout(data, c);
+    this.#markTable(data);
     if (!this.#ready) {
       this.#ready = true;
       this.#compareReserved(height);
@@ -656,16 +680,27 @@ export class TickwaveChart extends HTMLElement {
     }
   }
 
-  /** `highlight`'s points to ring: its `series@x` tokens. */
+  /** The points to ring: `highlight`'s `series@x` tokens, then a reference's, each once. */
   #rings(): [string, number][] {
-    const spec = this.getAttribute("highlight");
-    if (!spec || !this.#data) return [];
-    return spec.split(/\s+/).flatMap((ref) => {
-      if (!ref.includes("@")) return [];
-      const [id, x] = ref.split("@");
-      const i = this.#indexOf(x ?? null);
-      return id && i !== null ? [[id, i] as [string, number]] : [];
+    if (!this.#data) return [];
+    const seen = new Set<string>();
+    return [...pointTokens(this.getAttribute("highlight")), ...(this.#cited?.points ?? [])].flatMap((ref) => {
+      const at = this.#point(ref);
+      if (!at) return [];
+      const key = `${at.series.id}@${at.index}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [[at.series.id, at.index] as [string, number]];
     });
+  }
+
+  /** A `series@x` token's series and setting, where the data has both, shown or not: a ring on a
+   * series the plot doesn't draw rings nothing there, and still rings its figure in the table. */
+  #point(token: string): { series: Series; index: number } | null {
+    const at = token.indexOf("@");
+    const index = at > 0 ? this.#indexOf(token.slice(at + 1)) : null;
+    const series = index === null ? undefined : this.#data?.series.find((s) => s.id === token.slice(0, at));
+    return series && index !== null ? { series, index } : null;
   }
 
   /** Whether `highlight` names the limits, a bare `limits`: their lines strengthen, as their legend
@@ -964,9 +999,13 @@ export class TickwaveChart extends HTMLElement {
     }
     if (next === undefined) return;
     e.preventDefault();
+    this.#reach(next);
+  }
+
+  /** Picks a setting as the keys do. Reaching a setting opens its evidence: the picked series' point
+   * there, or else the first shown point there that names a recording. */
+  #reach(next: number | null): void {
     this.#pick(next, next === null ? null : this.#series);
-    // Reaching a setting with the keys opens its evidence: the picked series' point there, or else
-    // the first shown point there that names a recording.
     const pointed = next === null ? null : this.#evidenceAt(next);
     if (pointed) void this.#openEvidence(pointed);
     else this.#closeEvidence();
@@ -1130,6 +1169,140 @@ export class TickwaveChart extends HTMLElement {
     let set = groups.get(group);
     if (!set) groups.set(group, (set = new Set()));
     set.add(this);
+  }
+
+  // The table -------------------------------------------------------------------------------------
+
+  /** Finds the table `table` names, and lets a reader pick from it: pointing at an element with a
+   * `data-ref`, or the focus on one, picks what it names. A mouse leaving the table, or the focus,
+   * lets the pick go; a finger lifting doesn't. The table's cells stay out of the tab order. */
+  #bindTable(): void {
+    const id = this.getAttribute("table");
+    const table = this.#connected && id ? document.getElementById(id) : null;
+    if (table === this.#table) return;
+    this.#unbindTable();
+    if (!table) return;
+    this.#table = table;
+    const named = (e: Event): TableKey | null => {
+      const el = (e.target as Element | null)?.closest?.("[data-ref]");
+      return el instanceof HTMLElement && table.contains(el) ? parseKey(el.dataset.ref) : null;
+    };
+    const over = (e: Event) => {
+      const key = named(e);
+      if (key) this.#pickKey(key);
+    };
+    const leave = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") this.#clear();
+    };
+    const out = (e: FocusEvent) => {
+      if (!table.contains(e.relatedTarget as Node | null)) this.#clear();
+    };
+    table.addEventListener("pointerover", over);
+    table.addEventListener("focusin", over);
+    table.addEventListener("pointerleave", leave);
+    table.addEventListener("focusout", out);
+    this.#unlistenTable = () => {
+      table.removeEventListener("pointerover", over);
+      table.removeEventListener("focusin", over);
+      table.removeEventListener("pointerleave", leave);
+      table.removeEventListener("focusout", out);
+    };
+  }
+
+  /** Lets the table go, and takes the chart's marks off it. */
+  #unbindTable(): void {
+    this.#unlistenTable?.();
+    this.#unlistenTable = null;
+    for (const el of this.#table?.querySelectorAll("[data-ref]") ?? []) for (const m of MARKS) el.removeAttribute(m);
+    this.#table = null;
+    this.#marked = "";
+  }
+
+  /** A reader's pick from the table: what an element names, as far as the data has it. Without a
+   * setting, as a series' header, a `selected` pick stays. */
+  #pickKey(key: TableKey): void {
+    const data = this.#data;
+    if (!data) return;
+    const i = key.x === null ? null : this.#indexOf(key.x);
+    const series = key.series !== null && data.series.some((s) => s.id === key.series) ? key.series : null;
+    if (i === null && series === null) return;
+    this.#pick(i ?? (key.x === null && this.#sticky ? this.#x : null), series);
+  }
+
+  /** Marks the table's elements with what the chart shows: `data-picked` on the picked setting's,
+   * `data-dimmed` on another series' while one is picked, `data-ringed` on a ringed point's figure.
+   * It adds nothing else to the page's table. */
+  #markTable(data: ChartData): void {
+    if (!this.#table) this.#bindTable();
+    const table = this.#table;
+    if (!table) return;
+    const x = this.#x === null ? null : data.x.values[this.#x];
+    const rings = this.#rings().map(([id, i]) => `${id}@${data.x.values[i]}`);
+    const state = JSON.stringify([x, this.#series, rings]);
+    if (state === this.#marked) return;
+    this.#marked = state;
+    const shown = { x, series: this.#series, rings: new Set(rings) };
+    for (const el of table.querySelectorAll<HTMLElement>("[data-ref]")) {
+      const key = parseKey(el.dataset.ref);
+      const m = key ? marks(key, shown) : null;
+      el.toggleAttribute("data-picked", !!m?.picked);
+      el.toggleAttribute("data-dimmed", !!m?.dimmed);
+      el.toggleAttribute("data-ringed", !!m?.ringed);
+    }
+  }
+
+  // References ------------------------------------------------------------------------------------
+
+  /** What a `<tickwave-ref>` citing this chart's points asks of it (cite.ts). */
+  get [CITE](): Citing {
+    return (this.#citing ??= {
+      ready: () => this.#dataReady,
+      lines: (points) => this.#citedLines(points),
+      ring: (points) => {
+        const by = {};
+        this.#cited = { points: [...points], by };
+        // Rings on points not drawn yet would show before them: the sweep ends, as for a highlight.
+        if (this.#sweep !== null || this.#labels !== null || (!this.#swept && this.#data)) this.#finishSweep();
+        else this.#draw();
+        return () => {
+          if (this.#cited?.by !== by) return;
+          this.#cited = null;
+          this.#draw();
+        };
+      },
+      open: (point) => {
+        const at = this.#point(point);
+        const pointed = at && this.#targets().find((p) => p.series.series.id === at.series.id && p.at.index === at.index);
+        if (!pointed) return false;
+        void this.#goToEvidence(pointed);
+        return true;
+      },
+    });
+  }
+
+  /** The cited points the data has, a setting at a time, each as the tooltip readout gives it. */
+  #citedLines(points: readonly string[]): CitedSetting[] {
+    const data = this.#data;
+    if (!data) return [];
+    const c = this.#colour();
+    const unit = data.y.unit ?? "";
+    const opens = new Set(this.#targets().map((p) => `${p.series.series.id}@${p.at.index}`));
+    const settings = new Map<number, CitedPoint[]>();
+    const out: CitedSetting[] = [];
+    for (const token of points) {
+      const at = this.#point(token);
+      if (!at) continue;
+      const { series: s, index: i } = at;
+      let list = settings.get(i);
+      if (!list) {
+        settings.set(i, (list = []));
+        out.push({ setting: [grouped(data.x.values[i]), data.x.unit].filter(Boolean).join(" "), points: list });
+      }
+      const point = `${s.id}@${data.x.values[i]}`;
+      if (list.some((p) => p.point === point)) continue;
+      list.push({ point, swatch: swatch(s, c), short: s.short, figure: figure(s.points[i], unit), evidence: opens.has(`${s.id}@${i}`) });
+    }
+    return out;
   }
 }
 
