@@ -226,7 +226,9 @@ it can't.
 
 With the `decode` feature, a graph draws protocol decoders' items as tracks under it, one track an
 analysis, on the graph's time axis. `escapement-tickwave-decode` runs the decoders, and
-`escapement-tickwave-decoders` holds the reference ones and their registry.
+`escapement-tickwave-decoders` holds the reference ones and their registry. What the tracks and
+the side panel write of an item, and the density a zoomed-out track draws, come from
+`escapement-tickwave-present`, which has no drawing in it and builds for wasm32.
 
 `Decode::start` takes a recipe, the registry to bind it through, and a function that opens the
 recording. It returns at once: a worker opens the recording, binds the recipe and runs the forward

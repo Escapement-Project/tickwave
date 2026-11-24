@@ -24,6 +24,7 @@ computer.
 | `crates/egui` | the native renderer: a recording drawn with egui through `crates/view`, as a graph of a trace and digital lanes with a strip of the whole recording under it, for verge's desktop app; with its `decode` feature, protocol decoders' items as tracks under the graph, and a side panel for the one selected |
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
 | `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them |
+| `crates/present` | what a view shows of decoded items, apart from the drawing: an item's labels and heading, its fields' values, conditions, the density a zoomed-out track draws, and the side panel's List rows, text lines and the items that read an item. `crates/egui` draws from it, and it builds for wasm32 |
 | `web` | the custom elements, the chart, the converter's worker, and the build of the site |
 | `site` | the site's pages: an overview, a viewer that also converts, and the docs |
 | `bench` | the decode benchmark: the WASM decoder against JavaScript ones, on real recordings |
@@ -81,6 +82,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo build -p escapement-tickwave-view --target wasm32-unknown-unknown --no-default-features
 cargo build -p escapement-tickwave-decode --target wasm32-unknown-unknown --no-default-features
+cargo build -p escapement-tickwave-present --target wasm32-unknown-unknown
 cargo build --release -p escapement-tickwave-cli     # the converter, at target/release/tickwave
 ```
 
