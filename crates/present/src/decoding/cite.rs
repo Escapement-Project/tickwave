@@ -8,35 +8,54 @@
 //! missing where one has, with no item at the citation.
 
 use super::{Record, Running};
-use crate::graph::{CitedLook, CitedMarker};
 use escapement_tickwave_decode::{AnalysisId, Host, Id, Item, Span, Tick, WindowId};
 use escapement_tickwave_view::format::annotations::{Annotation, Citation, Pending};
 
 /// A sidecar's alias of a decoded item, as the decode resolves it.
-pub(crate) struct Cite {
+pub struct Cite {
     /// Its place in sidecar order.
-    pub(crate) place: usize,
-    pub(crate) alias: Pending,
+    pub place: usize,
+    pub alias: Pending,
     /// The lane of the analysis it cites and the item's id, or why the citation names none of
     /// the analyses bound.
     at: Result<(usize, Id), String>,
-    pub(crate) state: Cited,
+    pub state: Cited,
     /// The window chain deriving its item from a checkpoint of the record, and the span it asks
     /// for.
     deriving: Option<(WindowId, Span)>,
 }
 
-#[cfg(test)]
 impl Cite {
     /// The window chain deriving its item, for a measurement.
-    pub(crate) fn deriving_window(&self) -> Option<WindowId> {
+    pub fn deriving_window(&self) -> Option<WindowId> {
         self.deriving.as_ref().map(|(w, _)| *w)
     }
 }
 
+/// A marker a decode resolves from a sidecar's alias of a decoded item (ANNOTATIONS.md, "Decoded
+/// items"): where it draws, on the axis, its place in sidecar order, its label, how it looks, and
+/// what the pointer resting on it shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Marker {
+    pub tick: i64,
+    pub arrival: u64,
+    pub text: String,
+    pub look: Look,
+    pub hover: String,
+}
+
+/// How a cited marker draws: current, as any marker; pending, pale and dashed, as a provisional
+/// window's items; missing, dashed in the attention ink. Each keeps its label in its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Current,
+    Pending,
+    Missing,
+}
+
 /// Where a cited item stands.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Cited {
+pub enum Cited {
     /// Its item, resolved: from the record, or from a pass under the view's settings.
     Current {
         marker: Box<Annotation>,
@@ -328,9 +347,9 @@ impl Running {
         }
     }
 
-    /// Each alias as a marker the graph draws: where its item starts, or its anchor until it is
+    /// Each alias as a marker a view draws: where its item starts, or its anchor until it is
     /// current, and its label in either case, so it keeps its row.
-    pub(crate) fn cited_markers(&self) -> Vec<CitedMarker> {
+    pub fn cited_markers(&self) -> Vec<Marker> {
         (self.cites.iter())
             .map(|c| {
                 let anchor = match c.at {
@@ -353,22 +372,22 @@ impl Running {
                             false => "from the pass with these settings",
                         };
                         let hover = format!("{text}\n{}: current, {from}", c.alias.citation);
-                        (marker.start, text, CitedLook::Current, hover)
+                        (marker.start, text, Look::Current, hover)
                     }
                     Cited::Pending(why) => (
                         anchor,
                         own.to_owned(),
-                        CitedLook::Pending,
+                        Look::Pending,
                         format!("{own}\n{}: pending, {why}", c.alias.citation),
                     ),
                     Cited::Missing(why) => (
                         anchor,
                         own.to_owned(),
-                        CitedLook::Missing,
+                        Look::Missing,
                         format!("{own}\n{}: missing, {why}", c.alias.citation),
                     ),
                 };
-                CitedMarker {
+                Marker {
                     tick,
                     arrival: c.place as u64,
                     text,
@@ -380,7 +399,7 @@ impl Running {
     }
 
     /// Each alias's id and where it stands, as the Decoders tab says it.
-    pub(crate) fn cited_lines(&self) -> Vec<(String, String)> {
+    pub fn cited_lines(&self) -> Vec<(String, String)> {
         (self.cites.iter())
             .map(|c| {
                 let state = match &c.state {

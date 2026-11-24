@@ -9,6 +9,9 @@
 //!   status, links and the values it could not know.
 //! - `Index`: one analysis's store as the side panel reads it, a few thousand ids a frame: the
 //!   List tab's rows, its text joined into lines, and the items that read an item.
+//! - `decoding`: a recipe's analyses bound over a recording as a view decodes them: the record,
+//!   the forward pass, the window chains a view derives, the sidecar's aliases of decoded items,
+//!   and the Decoders tab's changes. The host runs it on a thread or in a worker of its own.
 //!
 //! A view fits the text to its widths and draws it. Where a choice turns on a width, as whether a
 //! window is too crowded to draw items apart, the width is in points.
@@ -18,6 +21,7 @@ use escapement_tickwave_decode::{Closed, Item, Status, Value};
 // What a view calls for each item or column of a frame is `#[inline]`, with what it calls in turn:
 // a frame drawn in egui would otherwise call each out of line, across the crate boundary.
 
+pub mod decoding;
 mod density;
 mod index;
 mod text;

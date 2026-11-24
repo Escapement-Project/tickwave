@@ -48,7 +48,7 @@ fn settle(r: &mut Running, window: &Range<i64>) -> u64 {
     let mut steps = 0;
     loop {
         let ran = r.host.step().unwrap();
-        r.after_step_for_tests();
+        r.after_step();
         steps += 1;
         if settled(r, window) || !ran {
             return steps;
@@ -60,10 +60,10 @@ fn settle(r: &mut Running, window: &Range<i64>) -> u64 {
 fn pass_to_end(r: &mut Running) -> u64 {
     let mut steps = 0;
     while r.host.step().unwrap() {
-        r.after_step_for_tests();
+        r.after_step();
         steps += 1;
     }
-    r.after_step_for_tests();
+    r.after_step();
     steps
 }
 
@@ -1106,7 +1106,7 @@ fn derive_split() {
                 let a = Instant::now();
                 let ran = r.host.step().unwrap();
                 let b = Instant::now();
-                r.after_step_for_tests();
+                r.after_step();
                 (st, af) = (st + (b - a), af + b.elapsed());
                 steps += 1;
                 if settled(&r, &window) || !ran {

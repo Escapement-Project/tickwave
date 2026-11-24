@@ -10,6 +10,7 @@ use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Reg
 use escapement_tickwave_decode::{
     Bound, Definition, InputDecl, Notation, Setting, SettingDecl, SettingId, SettingType, Time,
 };
+use escapement_tickwave_present::decoding::Change;
 
 use super::Panel;
 
@@ -45,17 +46,6 @@ pub(crate) struct Stack<'a> {
     /// Each decoded item the sidecar cites, and where it stands: current, pending or missing,
     /// and why.
     pub cited: Vec<(String, String)>,
-}
-
-/// A change the reader asked for in the Decoders tab.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Change {
-    /// The analysis at this place bound with these settings, every one it takes.
-    Settings(usize, Vec<(String, Setting)>),
-    /// These analyses added; their ids may need renaming beside those there.
-    Add(Recipe),
-    /// The analysis at this place, and every one that reads it, removed.
-    Remove(usize),
 }
 
 /// What the tab keeps between frames.

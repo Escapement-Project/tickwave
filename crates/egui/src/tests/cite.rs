@@ -71,7 +71,7 @@ fn bound(file: &[u8], tables: &str, sidecar: &str) -> Running {
 fn settle(r: &mut Running, whole: bool, steps: usize) {
     for _ in 0..steps {
         let ran = r.host.step().unwrap();
-        r.after_step_for_tests();
+        r.after_step();
         let pending = r.cites.iter().any(|c| matches!(c.state, Cited::Pending(_)));
         if !ran || (!whole && !pending) {
             return;
@@ -306,7 +306,7 @@ fn a_cited_summary_of_a_chain_of_summaries_alone_resolves_from_the_pass() {
     ];
     let hand = sidecar(&swd, CLOCK, &cited);
     let mut r = bound(&swd, CLOCK, &hand);
-    r.after_step_for_tests();
+    r.after_step();
     assert!(
         states(&r).iter().all(|s| matches!(s, Cited::Pending(_))),
         "{:?}",

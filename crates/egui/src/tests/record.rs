@@ -563,7 +563,7 @@ fn asked(r: &mut Running, window: Range<i64>, steps: usize) {
     r.ask(&asked).unwrap();
     for _ in 0..steps {
         let ran = r.host.step().unwrap();
-        r.after_step_for_tests();
+        r.after_step();
         let drawn = (0..r.lanes.len())
             .filter(|&k| r.lanes[k].reads.is_none())
             .all(|k| r.chains[k].drawn.is_some());
@@ -960,7 +960,7 @@ fn a_broken_record_leaves_its_part_and_the_rest_stands() {
     assert!(c.provisional, "ahead of the pass again");
     for _ in 0..1_000_000 {
         r.host.step().unwrap();
-        r.after_step_for_tests();
+        r.after_step();
         if r.chains[0].drawn.as_ref().is_some_and(|c| !c.provisional) {
             break;
         }
@@ -1025,7 +1025,7 @@ fn a_chain_of_summaries_alone_draws_its_pass_without_a_record() {
     let windows = [0..523_583_100, 378_200_000..378_500_000];
     let mut under_way = 0;
     while r.host.step().unwrap() {
-        r.after_step_for_tests();
+        r.after_step();
         for window in &windows {
             asked(&mut r, window.clone(), 0);
             assert!(
@@ -1044,7 +1044,7 @@ fn a_chain_of_summaries_alone_draws_its_pass_without_a_record() {
             }
         }
     }
-    r.after_step_for_tests();
+    r.after_step();
     assert!(under_way > 0, "drawn while the pass ran");
     for window in windows {
         asked(&mut r, window.clone(), 100);

@@ -1062,46 +1062,6 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     assert_eq!(h.state().state.window, Window::At(back));
 }
 
-/// A panel's choice moves the window only where it does not show the item whole: keeping its
-/// span with the item in the middle, or fitting a longer item with a quarter of it either side.
-#[test]
-fn an_item_out_of_view_is_brought_into_it() {
-    use crate::decode::bring;
-    let window = 1000..2000;
-    assert_eq!(bring(&window, 1200..1300), None, "in view: nothing moves");
-    assert_eq!(bring(&window, 1000..2000), None, "exactly in view");
-    assert_eq!(
-        bring(&window, 2500..2600),
-        Some(2050..3050),
-        "past it: centred"
-    );
-    assert_eq!(
-        bring(&window, 100..200),
-        Some(-350..650),
-        "before it: centred"
-    );
-    assert_eq!(
-        bring(&window, 1900..2100),
-        Some(1500..2500),
-        "half out: centred"
-    );
-    assert_eq!(
-        bring(&window, 5000..5000),
-        Some(4500..5500),
-        "an open item, at its start"
-    );
-    assert_eq!(
-        bring(&window, 3000..7000),
-        Some(2000..8000),
-        "longer than the window: a quarter either side"
-    );
-    assert_eq!(
-        bring(&window, 500..2500),
-        Some(0..3000),
-        "longer, across it"
-    );
-}
-
 /// A decode under a graph with the panel beside it, its Decoders tab open: a setting changed
 /// there decodes its chain again, and the recipe keeps what changed.
 struct Configuring {
@@ -1358,6 +1318,56 @@ fn decoders_are_added_stacked_and_removed_in_the_decoders_tab() {
         matches!(d.progress(), Progress::Running(_))
     });
     assert_eq!(ids(&h.state().decode), ["swd", "swd-2", "adi", "mem"]);
+}
+
+/// Analyses added together stop at the first refused: it says why, and none after it joins,
+/// though it would bind alone. One added later that binds clears the refusal.
+#[test]
+fn analyses_added_stop_at_the_first_refused() {
+    use escapement_tickwave_present::decoding::Change;
+    let open = opening(fixture());
+    let mut recipe = Recipe::parse(SWD).unwrap();
+    let mut r = Running::bind(&open, &registry(), &recipe, &DecodeOptions::default()).unwrap();
+    let added = Recipe::parse(
+        r#"
+[[decode]]
+id = "bad"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "NOPE", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "good"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+"#,
+    )
+    .unwrap();
+    let mut refused = None;
+    let removed = r.apply(Change::Add(added), &mut recipe, &mut refused, &registry());
+    assert!(removed.is_none());
+    assert!(refused.is_some(), "the first is refused");
+    assert_eq!(r.lanes.len(), 2, "SWD and ADIv5, and nothing added");
+    let ids: Vec<&str> = recipe.analyses.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["swd", "adi"]);
+    // One that binds, added after, clears the refusal.
+    let good = Recipe::parse(
+        r#"
+[[decode]]
+id = "good"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+"#,
+    )
+    .unwrap();
+    assert!(
+        r.apply(Change::Add(good), &mut recipe, &mut refused, &registry())
+            .is_none()
+    );
+    assert_eq!(refused, None, "the refusal goes once an add binds");
+    assert_eq!(r.lanes.len(), 3);
 }
 
 /// After a setting changes, a window the new pass has not reached derives ahead of it, however

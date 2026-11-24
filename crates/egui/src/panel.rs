@@ -61,7 +61,7 @@ mod stack;
 
 pub use escapement_tickwave_present::{LINE_AT_MOST, READ_AT_MOST};
 use stack::StackState;
-pub(crate) use stack::{Change, Configured, Stack};
+pub(crate) use stack::{Configured, Stack};
 
 /// The most elements a part's section lists; the rest are counted.
 const ELEMENTS_AT_MOST: usize = 64;
