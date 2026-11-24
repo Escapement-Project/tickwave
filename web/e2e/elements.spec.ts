@@ -291,6 +291,38 @@ test("with the page giving the view its height, a readout appearing keeps the pl
   expect(await drawn(view)).toBeGreaterThan(tall - 120);
 });
 
+test("reveal() opens the view at an annotation and puts the focus on its plot once it has drawn", async ({ page }) => {
+  await page.goto(`${VIEW}?annotations=fixtures/identify-swd.annotations.toml`);
+  const view = page.locator("#v");
+  await view.evaluate((v) => (v as HTMLElement & { reveal(id: string): Promise<void> }).reveal("dpidr-read"));
+  await expect(view).toHaveAttribute("open", "");
+  expect(await view.evaluate((v) => [document.activeElement === v, v.shadowRoot!.activeElement?.getAttribute("part")])).toEqual([true, "plot"]);
+});
+
+test("reveal() leaves the focus where the reader moved it before the view had drawn", async ({ page }, info) => {
+  // Every read of the recording waits 600 ms, so the view draws well after the click below.
+  await page.goto(`${VIEW}?annotations=fixtures/identify-swd.annotations.toml&tag=reveal-${info.project.name}-${info.repeatEachIndex}-${Date.now()}&after=0&stall=600`);
+  await page.evaluate(() => {
+    const button = Object.assign(document.createElement("button"), { id: "elsewhere", textContent: "Elsewhere" });
+    document.body.prepend(button);
+    const w = window as unknown as { revealed: Promise<void>; done: boolean };
+    w.done = false;
+    w.revealed = (document.getElementById("v") as HTMLElement & { reveal(id: string): Promise<void> }).reveal("dpidr-read").then(() => {
+      w.done = true;
+    });
+  });
+  await page.locator("#elsewhere").click();
+  expect(await page.evaluate(() => (window as unknown as { done: boolean }).done)).toBe(false);
+  await page.evaluate(() => (window as unknown as { revealed: Promise<void> }).revealed);
+  // It has drawn there, and the focus is where the reader put it.
+  const view = page.locator("#v");
+  await expect(view).toHaveAttribute("open", "");
+  // dpidr-read runs from 377,094,557 to 377,140,560 ticks; the view shows it with room either side.
+  const w = await view.evaluate((v) => (v as HTMLElement & { window: { start: number; end: number } }).window);
+  expect(w.start < 377094557 && w.end > 377140560 && w.end - w.start < 100_000).toBe(true);
+  await expect(page.locator("#elsewhere")).toBeFocused();
+});
+
 test("a reference answers Space as a button does, and its annotation describes it", async ({ page }) => {
   await page.goto(`${VIEW}?annotations=fixtures/identify-swd.annotations.toml`);
   const ref = page.locator("tickwave-ref");

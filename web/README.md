@@ -403,7 +403,7 @@ It keeps to one line, cut where the toolbar runs out of room.
 | Method or property | Does |
 |---|---|
 | `show(id, span?)` | opens the view at an annotation, over `span` (`{start, end}` in ticks) if one is given. Resolves once it has drawn |
-| `reveal(id, span?)` | `show(id, span)`, then brings the view into sight and puts the focus on its plot, as a reference, an inset or a chart's point does |
+| `reveal(id, span?)` | `show(id, span)`, then brings the view into sight and, once it has drawn, puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
 | `settled()` | resolves once the view has drawn everything it shows |
@@ -548,10 +548,10 @@ While the pointer or the focus is on it, or a finger has tapped it, the chart ri
 its table rings their figures. Its popover lists the points as the chart's tooltip readout does. The
 arrow keys light a point, and Enter or a click opens the lit point's recording, as a click on the
 point does. With none lit, they bring the chart into view with the points ringed. The rings go
-when the mouse leaves, on Escape, on a tap anywhere but the chart and its table, or when the keys
-move the focus anywhere but the chart, not as a finger lifts. Once in view, it loads
-`tickwave-chart.js` from beside `tickwave.js` if the page hasn't, and the points' figures describe
-it to a screen reader. CHARTS.md, "References to points", says the rest.
+when the mouse leaves, on Escape, on a tap anywhere but the chart and its table, or when the focus
+moves anywhere but the chart, not as a finger lifts. Once in view, it loads `tickwave-chart.js` from
+beside `tickwave.js` if the page hasn't, and the points' figures describe it to a screen reader.
+CHARTS.md, "References to points", says the rest.
 
 ### `<tickwave-chart>`
 

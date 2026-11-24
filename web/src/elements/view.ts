@@ -170,6 +170,13 @@ export interface ChannelGroup {
   readonly channels: readonly string[];
 }
 
+/** The element with the focus, inside whatever shadow roots hold it. */
+function deepActiveElement(): Element | null {
+  let a = document.activeElement;
+  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+  return a;
+}
+
 export class TickwaveView extends TickwaveElement {
   static observedAttributes = VIEW_ATTRIBUTES;
   readonly #plot: Plot;
@@ -1721,14 +1728,16 @@ export class TickwaveView extends TickwaveElement {
     (this.open ? this.#plotBox : this.#toggle).focus(options);
   }
 
-  /** Opens the view at an annotation, over `span` if one is given, brings it into sight and puts the
-   * focus on its plot: what a reference, an inset or a chart's point does when the reader asks for
-   * the recording. */
+  /** Opens the view at an annotation, over `span` if one is given, brings it into sight and, once it
+   * has drawn, puts the focus on its plot: what a reference, an inset or a chart's point does when the
+   * reader asks for the recording. Where the focus has moved meanwhile, by the reader or a page's
+   * script, it stays there. */
   async reveal(id: string, span?: { start: number; end: number } | null): Promise<void> {
+    const from = deepActiveElement();
     const shown = this.show(id, span);
     this.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
     await shown;
-    this.#plotBox.focus({ preventScroll: true });
+    if (deepActiveElement() === from) this.#plotBox.focus({ preventScroll: true });
   }
 
   /** The whole capture, and each analog row's whole range. */

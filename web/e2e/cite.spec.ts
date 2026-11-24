@@ -152,7 +152,7 @@ test("the arrow keys light a reference's points; Enter on one that names a recor
   expect(await popOpen(steps)).toBe(false);
 });
 
-test("with no point lit, or one that names no recording, Enter brings the chart into view with the points ringed; the keys moving the focus anywhere but the chart, or Escape, take them away", async ({ page }) => {
+test("with no point lit, or one that names no recording, Enter brings the chart into view with the points ringed; the focus going anywhere but the chart, or Escape, takes them away", async ({ page }) => {
   await open(page);
   const c = page.locator("#c");
   await expect(c).not.toBeInViewport();
@@ -164,18 +164,13 @@ test("with no point lit, or one that names no recording, Enter brings the chart 
   expect(await popOpen(ours)).toBe(false);
   await expect(rings(page)).toHaveCount(2);
   expect(await marked(page, "data-ringed")).toEqual(["clang@1", "clang@50"]);
-  // A script moving the focus is not the reader moving on: they stay.
+  // The focus moving on to anything but the chart takes them away, held as they are, whether a script
+  // moves it, as here, or the keys do, below.
   await page.locator("#after").evaluate((a) => (a as HTMLElement).focus());
-  await expect(page.locator("#after")).toBeFocused();
-  await expect(rings(page)).toHaveCount(2);
-  // The keys moving it on to anything but the chart take them away, held as they are: from the link
-  // after the table to the next chart.
-  await page.keyboard.press("Tab");
-  await expect(page.locator("#e")).toBeFocused();
   await expect(rings(page)).toHaveCount(1);
   expect(await marked(page, "data-ringed")).toEqual(["clang@1"]);
-  // The focus going to the chart keeps them while the reader reads it, and the keys moving it on from
-  // there to anything else take them away.
+  // The focus going to the chart keeps them while the reader reads it, and leaving it for anything
+  // else takes them away.
   await ours.focus();
   await expect(rings(page)).toHaveCount(2);
   await c.focus();
@@ -184,13 +179,9 @@ test("with no point lit, or one that names no recording, Enter brings the chart 
   await page.keyboard.press("Tab");
   await expect(page.locator("#after")).toBeFocused();
   await expect(rings(page)).toHaveCount(1);
-  // The keys moving it into the chart keep them too: from the link before it, where a script put the
-  // focus. Escape takes them away.
+  // Escape takes away rings Enter held.
   await ours.focus();
   await page.keyboard.press("Enter");
-  await page.locator("#before").evaluate((a) => (a as HTMLElement).focus());
-  await page.keyboard.press("Tab");
-  await expect(c).toBeFocused();
   await expect(rings(page)).toHaveCount(2);
   await page.keyboard.press("Escape");
   await expect(rings(page)).toHaveCount(1);
@@ -219,20 +210,10 @@ test("a click on a listed point opens its recording, and a click on the phrase b
   await expect(first).toHaveAttribute("data-lit", "");
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
   await expect(page.locator("#v")).toHaveAttribute("open", "");
-  // The view takes the focus once it has drawn.
-  await expect(page.locator("#v")).toBeFocused();
   await page.evaluate(() => scrollTo(0, 0));
   const theirs = page.locator("#theirs");
   await theirs.click();
   await expect(page.locator("#c")).toBeInViewport();
-  await expect(rings(page)).toHaveCount(2);
-  // A view opened a moment before can take the focus after a click like this, as reveal() does once it
-  // has drawn. A script moving the focus is not the reader moving on, even just after a key: the rings
-  // stay.
-  await page.keyboard.press("Shift");
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.locator("#v").evaluate((v) => (v as HTMLElement).focus({ preventScroll: true }));
-  await expect(page.locator("#v")).toBeFocused();
   await expect(rings(page)).toHaveCount(2);
   // The mouse has left the phrase as the page scrolled.
   await page.mouse.move(5, 5);
