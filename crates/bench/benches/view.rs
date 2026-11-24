@@ -1,14 +1,15 @@
 //! The view's queries on small recordings, as instructions and estimated cycles under Callgrind.
 //! Each set-up opens the recording and, for a warm query, asks it once first, so the bench counts
-//! the query alone.
+//! the query alone. `merge_clocked` counts the cursors a decoder's wire input reads instead.
 use std::hint::black_box;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_bench::{CLOCK_HZ, Capture, RATE, Synth};
+use escapement_tickwave_bench::{CLOCK_HZ, Capture, DIO0, RATE, Synth};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::snapshot::Snapshot;
+use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Until};
 use escapement_tickwave_view::roles::length_at;
 use escapement_tickwave_view::{Answer, Bytes, Cache, MarkerQuery, Query, Recording};
 use gungraun::prelude::*;
@@ -319,9 +320,50 @@ fn dash_phase(paths: Vec<Vec<f64>>) -> Vec<Vec<f64>> {
     paths
 }
 
+/// The clock's channels from its start, as a wire source reads them: a merge over DIO0 alone, or
+/// over DIO0 to DIO3, three of them idle as a JTAG chain's are while its clock runs.
+fn merged(ports: usize) -> (Recording, Merge) {
+    let rec = open(Capture::Clock);
+    let cancel = AtomicBool::new(false);
+    let cursors = (0..ports)
+        .map(|p| DigitalCursor::seek(&rec, DIO0 + p, 0, &Budget::LARGE, &cancel).unwrap())
+        .collect();
+    (rec, Merge::new(cursors))
+}
+
+// What a merge costs an edge of a running clock: 100,000 of DIO0's, in windows of 2^17 ticks and
+// at most 512 groups a call, as a wire source reads its input for a host's turn.
+#[library_benchmark]
+#[bench::one_port(args = (1,), setup = merged)]
+#[bench::four_ports(args = (4,), setup = merged)]
+fn merge_clocked((rec, mut merge): (Recording, Merge)) -> usize {
+    let cancel = AtomicBool::new(false);
+    let budget = Budget {
+        items: 512,
+        block_bytes: u32::MAX,
+    };
+    let (mut groups, mut seen, mut from) = (Groups::new(), 0, 0i64);
+    while seen < 100_000 {
+        groups.clear();
+        let b = merge
+            .next_in(
+                &rec,
+                Until::Axis(from + (1 << 17)),
+                &budget,
+                &cancel,
+                &mut groups,
+            )
+            .unwrap();
+        seen += groups.len();
+        from = b.reached;
+    }
+    black_box(seen)
+}
+
 library_benchmark_group!(
     name = view,
     benchmarks = [
+        merge_clocked,
         query_warm,
         query_cold,
         open_recording,
