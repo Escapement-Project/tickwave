@@ -392,6 +392,7 @@ impl Recording {
         list.sort_unstable_by_key(|m| m.cursor);
         let mut markers = Markers::of(list);
         markers.left_out = left_out;
+        markers.decoded = apart.pending;
         Ok(markers)
     }
 

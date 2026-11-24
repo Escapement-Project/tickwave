@@ -551,6 +551,36 @@ fn a_bundled_line_that_breaks_a_rule_is_left_out_and_named_and_the_rest_are_mark
     assert!(left[2].contains("no channel \"X\""), "{left:?}");
 }
 
+/// A 1.1 sidecar's aliases of decoded items are no markers until a decode resolves them:
+/// `decoded_aliases` gives each with its place in sidecar order, bundled or given apart.
+#[test]
+fn a_sidecars_aliases_of_decoded_items_wait_for_a_decode_in_sidecar_order() {
+    use escapement_tickwave_format::writer::Bundle;
+    let plain = marked(Bundle::Files(BTreeMap::new()));
+    let footer = Footer::parse_file(&plain).unwrap();
+    let id = footer.header.content_id;
+    let mark = |id: &str, start: i64| format!("\n[[annotation]]\nid = \"{id}\"\nstart = {start}\n");
+    let hand = format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n\n[[decode]]\nid = \
+         \"edges\"\ndecoder = \"clock\"\nversion = 1\ninputs = {{ clock = \"V\" }}\n{}\n\
+         [[annotation]]\nid = \"cited\"\nref = \"edges/period/120\"\nlabel = \"a period\"\n{}",
+        mark("first", 10),
+        mark("last", 20)
+    );
+    let files = BTreeMap::from([("rec.annotations.toml".to_owned(), hand.clone())]);
+    let file = escapement_tickwave_format::bundle::bundle(&plain, &footer, files, 3).unwrap();
+    let rec = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();
+    let aliases = rec.decoded_aliases().unwrap();
+    let cited: Vec<(usize, &str, Option<&str>)> = (aliases.iter())
+        .map(|(at, a)| (*at, a.citation.as_str(), a.label.as_deref()))
+        .collect();
+    assert_eq!(cited, [(1, "edges/period/120", Some("a period"))]);
+    assert_eq!(rec.marker_count(), 2, "the two hand-written marks");
+    let apart = Recording::open(Arc::new(plain), Cache::new(1 << 20)).unwrap();
+    let apart = apart.with_sidecar(&hand, &[]).unwrap();
+    assert_eq!(apart.decoded_aliases().unwrap(), aliases);
+}
+
 /// The bundle is read once markers are asked for, not by `open` or a sketch; whether there are
 /// any is known from the footer.
 #[test]

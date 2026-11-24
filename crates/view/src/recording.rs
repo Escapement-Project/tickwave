@@ -562,6 +562,9 @@ pub(crate) struct Markers {
     pub span: Option<Range<i64>>,
     /// What reading them left out, and why.
     pub left_out: Vec<String>,
+    /// The sidecar's aliases of decoded items, each with its place in sidecar order: no marker
+    /// until a decode resolves it.
+    pub decoded: Vec<(usize, annotations::Pending)>,
 }
 
 impl Markers {
@@ -570,6 +573,7 @@ impl Markers {
             span: span_of(&list),
             list,
             left_out: Vec::new(),
+            decoded: Vec::new(),
         }
     }
 }
@@ -1143,6 +1147,7 @@ impl Recording {
         self.keep_available(&mut list, &mut left_out);
         let mut markers = Markers::of(list);
         markers.left_out = left_out;
+        markers.decoded = resolved.pending;
         self.markers = OnceLock::from(Ok(markers));
         self.bundled = None;
         Ok(self)
@@ -1860,6 +1865,13 @@ impl Recording {
     /// once.
     pub fn load_markers(&self) -> Result<(), Error> {
         self.read_markers().map(|_| ())
+    }
+
+    /// The sidecar's aliases of decoded items (ANNOTATIONS.md, "Decoded items"), each with its
+    /// place in sidecar order: a decode resolves each into a marker, and none is one until then.
+    /// Reads the markers as `load_markers` does.
+    pub fn decoded_aliases(&self) -> Result<Vec<(usize, annotations::Pending)>, Error> {
+        Ok(self.read_markers()?.decoded.clone())
     }
 
     /// Whether the recording has markers, reading nothing: a finished file whose footer places an
