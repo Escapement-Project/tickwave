@@ -19,6 +19,7 @@ escapement-tickwave-decode = { version = "0.1.2", path = "../decode", features =
 escapement-tickwave-format = { version = "0.1.2", path = "../format" }
 escapement-tickwave-view = { version = "0.1.2", path = "../view" }
 fastrand = "2.5.0"
+sha2 = "0.11.1"
 
 [features]
 # These decoders as a registry that binds recipes, with their presets. A host's concern, not a

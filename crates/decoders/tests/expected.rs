@@ -1,0 +1,591 @@
+//! Each reference decoder's output on the committed fixtures, held against its expected output in
+//! `tests/expected/`, one file a decoder named by its major, output version and state version: a
+//! change of output, or of the state it writes at a checkpoint, without a raise of that version
+//! fails (DECODING.md, "Writing a decoder").
+//!
+//! `TICKWAVE_EXPECTED=write` writes the files again, and removes a decoder's files of other
+//! versions. It refuses to write over a file of the same versions whose content differs, which
+//! `TICKWAVE_EXPECTED=overwrite` allows. `TICKWAVE_FIXTURES=write` writes the synthetic fixtures in
+//! `testdata/decoders/` again.
+
+#![cfg(feature = "recipe")]
+
+#[path = "../examples/canon/mod.rs"]
+mod canon;
+mod common;
+
+use common::{cjtag_wire, jtag_wire, tickwave_file};
+use escapement_tickwave_decode::recipe::{self, Recipe};
+use escapement_tickwave_decode::record::{self, Options};
+use escapement_tickwave_decode::{HostOptions, Span, Tick};
+use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_format::decode_record as rec;
+use escapement_tickwave_view::{Cache, Recording};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// A fixture and the analyses run over it.
+struct Case {
+    name: &'static str,
+    /// From the workspace's root.
+    fixture: &'static str,
+    recipe: &'static str,
+    /// The units of work between the record's checkpoints, so each chain that takes checkpoints
+    /// takes several.
+    spacing: u64,
+}
+
+const CASES: &[Case] = &[
+    Case {
+        name: "identify-swd",
+        fixture: "web/fixtures/identify-swd.tickwave",
+        recipe: r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+
+[[decode]]
+id = "mem"
+decoder = "mem-ap"
+version = 1
+inputs = { accesses = { analysis = "adi" } }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+
+[[decode]]
+id = "clock"
+decoder = "clock"
+version = 1
+inputs = { clock = "SWCLK" }
+"#,
+        spacing: 1 << 12,
+    },
+    Case {
+        name: "identify-jtag",
+        fixture: "web/fixtures/identify-jtag.tickwave",
+        recipe: r#"
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { TCK = "TCK", TMS = "TMS", TDI = "TDI" }
+
+[[decode]]
+id = "clock"
+decoder = "clock"
+version = 1
+inputs = { clock = "TCK" }
+"#,
+        spacing: 1 << 12,
+    },
+    Case {
+        name: "jtag-dap",
+        fixture: "testdata/decoders/jtag-dap.tickwave",
+        recipe: r#"
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { TCK = "TCK", TMS = "TMS", TDI = "TDI", TDO = "TDO" }
+settings = { chain = [4, 6] }
+
+[[decode]]
+id = "dp"
+decoder = "jtag-dp"
+version = 1
+inputs = { scans = { analysis = "jtag" } }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "dp" } }
+
+[[decode]]
+id = "mem"
+decoder = "mem-ap"
+version = 1
+inputs = { accesses = { analysis = "adi" } }
+"#,
+        spacing: 1 << 6,
+    },
+    Case {
+        name: "cjtag",
+        fixture: "testdata/decoders/cjtag.tickwave",
+        recipe: r#"
+[[decode]]
+id = "cjtag"
+decoder = "cjtag"
+version = 1
+inputs = { TCKC = "TCKC", TMSC = "TMSC" }
+
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { clocks = { analysis = "cjtag" } }
+settings = { chain = [4] }
+"#,
+        spacing: 1 << 6,
+    },
+];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn expected_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/expected")
+}
+
+/// The first 4 bytes of `bytes`' SHA-256, as 8 hex digits.
+fn short(bytes: &[u8]) -> String {
+    let d = Sha256::digest(bytes);
+    format!("{:02x}{:02x}{:02x}{:02x}", d[0], d[1], d[2], d[3])
+}
+
+/// One analysis of a case as it decoded.
+struct Section {
+    case: &'static str,
+    fixture: &'static str,
+    content_id: String,
+    analysis: String,
+    /// Each item rendered by name, with its kind's name, in canonical order.
+    lines: Vec<(String, String)>,
+    /// The state its decoder wrote at each of its chain's checkpoints: where, and the bytes.
+    states: Vec<(i64, Vec<u8>)>,
+}
+
+impl Section {
+    /// The rendering's digest: every line and a newline after each.
+    fn digest(&self) -> String {
+        let mut h = Sha256::new();
+        for (_, l) in &self.lines {
+            h.update(l.as_bytes());
+            h.update(b"\n");
+        }
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn hashes(&self) -> Vec<String> {
+        self.lines
+            .iter()
+            .map(|(_, l)| short(l.as_bytes()))
+            .collect()
+    }
+
+    fn states(&self) -> Vec<String> {
+        (self.states.iter())
+            .map(|(at, s)| format!("{at} {} {}", s.len(), short(s)))
+            .collect()
+    }
+
+    fn write(&self, out: &mut String) {
+        let _ = writeln!(out, "\ncase {} analysis {}", self.case, self.analysis);
+        let _ = writeln!(out, "fixture {} {}", self.fixture, self.content_id);
+        let _ = writeln!(out, "items {} sha256 {}", self.lines.len(), self.digest());
+        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+        for (k, _) in &self.lines {
+            *kinds.entry(k).or_default() += 1;
+        }
+        for (k, n) in kinds {
+            let _ = writeln!(out, "kind {k} {n}");
+        }
+        let _ = writeln!(out, "hashes");
+        for row in self.hashes().chunks(8) {
+            let _ = writeln!(out, "{}", row.join(" "));
+        }
+        let _ = writeln!(out, "checkpoints {}", self.states.len());
+        for s in self.states() {
+            let _ = writeln!(out, "{s}");
+        }
+    }
+}
+
+/// A decoder's version stamps.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Stamp {
+    decoder: String,
+    major: u32,
+    output: u32,
+    state: u32,
+}
+
+impl Stamp {
+    fn file(&self) -> String {
+        format!(
+            "{}.{}.o{}.s{}.txt",
+            self.decoder, self.major, self.output, self.state
+        )
+    }
+}
+
+/// Every case decoded: each analysis's section, by its decoder's stamps.
+fn decoded() -> BTreeMap<Stamp, Vec<Section>> {
+    let reg = registry();
+    let all = [Span {
+        start: Tick::MIN,
+        end: Tick::MAX,
+    }];
+    let mut out: BTreeMap<Stamp, Vec<Section>> = BTreeMap::new();
+    for case in CASES {
+        let path = root().join(case.fixture);
+        let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap());
+        let content_id = rec.content_id().expect("a finished fixture").to_string();
+        let recipe = Recipe::parse(case.recipe).unwrap();
+        let window = recipe::window(&rec);
+        let mut bound = (recipe.bind(&reg, &rec, window, &all, HostOptions::default()))
+            .unwrap_or_else(|e| panic!("{}: {e}", case.name));
+        while bound.host.step().unwrap() {}
+        let mut options = Options::default();
+        options.spacing = case.spacing;
+        let written = record::write_with(&rec, &recipe, &reg, options).unwrap();
+        let states = checkpoint_states(&written);
+        let h = &bound.host;
+        for b in &bound.analyses {
+            let def = h.definition(b.id);
+            let stamp = Stamp {
+                decoder: def.name.to_string(),
+                major: def.version,
+                output: def.output,
+                state: def.state,
+            };
+            let analysis = h.name(b.id).to_owned();
+            let section = Section {
+                case: case.name,
+                fixture: case.fixture,
+                content_id: content_id.clone(),
+                lines: canon::lines(h, b.id, h.bound(b.id).map(|u| u.analysis)),
+                states: states.get(&analysis).cloned().unwrap_or_default(),
+                analysis,
+            };
+            out.entry(stamp).or_default().push(section);
+        }
+    }
+    out
+}
+
+/// The state each analysis's decoder wrote at each of its chain's checkpoints in `written`, by
+/// the analysis's id.
+fn checkpoint_states(written: &record::Written) -> BTreeMap<String, Vec<(i64, Vec<u8>)>> {
+    let head = &written.head.analyses;
+    let root_of = |mut k: usize| {
+        for _ in 0..head.len() {
+            let up = head[k].inputs.iter().find_map(|(_, i)| match i {
+                rec::Input::Analysis(u) => Some(*u as usize),
+                rec::Input::Channel(_) => None,
+            });
+            match up {
+                Some(u) => k = u,
+                None => break,
+            }
+        }
+        k
+    };
+    let mut out: BTreeMap<String, Vec<(i64, Vec<u8>)>> = BTreeMap::new();
+    for chain in &written.chains {
+        // A checkpoint holds the chain's analyses in the head's order.
+        let members: Vec<usize> = (0..head.len())
+            .filter(|&k| root_of(k) == chain.wire as usize)
+            .collect();
+        for (at, _, bytes) in &chain.checkpoints {
+            let cut = rec::decode_checkpoint(bytes, *at).unwrap();
+            assert_eq!(cut.analyses.len(), members.len());
+            for (k, state) in members.iter().zip(cut.analyses) {
+                (out.entry(head[*k].id.clone()).or_default()).push((*at, state.decoder));
+            }
+        }
+    }
+    out
+}
+
+/// A decoder's expected output, as the file holds it.
+fn file_text(stamp: &Stamp, sections: &[Section]) -> String {
+    let mut out = format!(
+        "# The expected output of decoder {} on the committed fixtures, written by\n\
+         # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe \
+         --test expected\n\
+         decoder {} major {} output {} state {}\n",
+        stamp.decoder, stamp.decoder, stamp.major, stamp.output, stamp.state
+    );
+    for s in sections {
+        s.write(&mut out);
+    }
+    out
+}
+
+/// A section as an expected file holds it.
+#[derive(Default)]
+struct Held {
+    fixture: String,
+    items: String,
+    hashes: Vec<String>,
+    states: Vec<String>,
+}
+
+fn parse(text: &str) -> BTreeMap<(String, String), Held> {
+    let mut out: BTreeMap<(String, String), Held> = BTreeMap::new();
+    let mut at: Option<(String, String)> = None;
+    let mut in_hashes = false;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("case ") {
+            let (case, analysis) = rest.split_once(" analysis ").unwrap_or((rest, ""));
+            let key = (case.to_owned(), analysis.to_owned());
+            out.insert(key.clone(), Held::default());
+            at = Some(key);
+            in_hashes = false;
+            continue;
+        }
+        let Some(held) = at.as_ref().and_then(|k| out.get_mut(k)) else {
+            continue;
+        };
+        if let Some(f) = line.strip_prefix("fixture ") {
+            held.fixture = f.to_owned();
+        } else if line.starts_with("items ") {
+            held.items = line.to_owned();
+        } else if line == "hashes" {
+            in_hashes = true;
+        } else if line.starts_with("checkpoints ") {
+            in_hashes = false;
+        } else if in_hashes {
+            held.hashes.extend(line.split(' ').map(str::to_owned));
+        } else if !line.starts_with("kind ") && !line.is_empty() {
+            held.states.push(line.to_owned());
+        }
+    }
+    out
+}
+
+/// What makes `ours` differ from `text`, the expected file of the same versions.
+fn differences(stamp: &Stamp, text: &str, ours: &[Section]) -> Vec<String> {
+    let held = parse(text);
+    let name = stamp.file();
+    let mut out = vec![];
+    for s in ours {
+        let key = (s.case.to_owned(), s.analysis.clone());
+        let Some(h) = held.get(&key) else {
+            out.push(format!(
+                "{name}: case {} analysis {} has no expected output: the cases changed; write it \
+                 with TICKWAVE_EXPECTED=overwrite",
+                s.case, s.analysis
+            ));
+            continue;
+        };
+        if h.fixture != format!("{} {}", s.fixture, s.content_id) {
+            out.push(format!(
+                "{name}: case {}: the fixture changed ({} now): regenerate with \
+                 TICKWAVE_EXPECTED=overwrite",
+                s.case, s.content_id
+            ));
+            continue;
+        }
+        let ours_items = format!("items {} sha256 {}", s.lines.len(), s.digest());
+        if h.items != ours_items {
+            let hashes = s.hashes();
+            let first = (0..hashes.len().max(h.hashes.len()))
+                .find(|&k| hashes.get(k) != h.hashes.get(k))
+                .unwrap_or(0);
+            let what = match s.lines.get(first) {
+                Some((_, line)) => format!(
+                    "first differing item {}, item {first} of {}; this run renders it as\n  {line}",
+                    line.split(' ').next().unwrap_or("?"),
+                    s.lines.len()
+                ),
+                None => format!(
+                    "this run has {} items where {} were expected",
+                    s.lines.len(),
+                    h.hashes.len()
+                ),
+            };
+            out.push(format!(
+                "{name}: case {} analysis {}: the output changed without a version bump: {what}",
+                s.case, s.analysis
+            ));
+        }
+        let states = s.states();
+        if h.states != states {
+            let first = (0..states.len().max(h.states.len()))
+                .find(|&k| states.get(k) != h.states.get(k))
+                .unwrap_or(0);
+            out.push(format!(
+                "{name}: case {} analysis {}: the state at a checkpoint changed without a state \
+                 version bump: checkpoint {first}, expected `{}`, this run `{}` (where, length, \
+                 digest)",
+                s.case,
+                s.analysis,
+                h.states.get(first).map_or("none", String::as_str),
+                states.get(first).map_or("none", String::as_str)
+            ));
+        }
+    }
+    for (case, analysis) in held.keys() {
+        if !ours
+            .iter()
+            .any(|s| s.case == case && &s.analysis == analysis)
+        {
+            out.push(format!(
+                "{name}: case {case} analysis {analysis} is no longer decoded: the cases changed; \
+                 write it with TICKWAVE_EXPECTED=overwrite"
+            ));
+        }
+    }
+    out
+}
+
+/// Each file in the expected directory.
+fn files() -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(expected_dir())
+        .map(|d| {
+            d.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter(|n| n.ends_with(".txt"))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// The expected files of decoder `decoder`, of any versions.
+fn files_of<'a>(names: &'a [String], decoder: &str) -> impl Iterator<Item = &'a String> {
+    let prefix = format!("{decoder}.");
+    (names.iter()).filter(move |n| {
+        n.strip_prefix(&prefix)
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
+/// Each reference decoder's output on the committed fixtures is its expected output, at its
+/// versions: unchanged output and state where the versions are, and a file at the versions it
+/// states. A decoder the cases don't exercise fails, as does a file of no decoder.
+#[test]
+fn each_decoders_output_is_its_expected_output_at_its_versions() {
+    let mode = std::env::var("TICKWAVE_EXPECTED").unwrap_or_default();
+    let (write, overwrite) = match mode.as_str() {
+        "" => (false, false),
+        "write" => (true, false),
+        "overwrite" => (true, true),
+        other => panic!("TICKWAVE_EXPECTED={other}: write or overwrite"),
+    };
+    let decoded = decoded();
+    let names = files();
+    let mut problems = vec![];
+    for entry in &registry().decoders {
+        let d = &entry.definition;
+        if !decoded.keys().any(|s| s.decoder == d.name.as_ref()) {
+            problems.push(format!(
+                "decoder {}: no case exercises it; give it a fixture",
+                d.name
+            ));
+        }
+    }
+    // A file of a decoder the cases no longer run, or of versions it no longer has.
+    for name in &names {
+        let current = decoded.keys().any(|s| s.file() == *name);
+        let decoder = decoded
+            .keys()
+            .any(|s| files_of(&names, &s.decoder).any(|n| n == name));
+        if !current && !(write && decoder) {
+            match write {
+                true => std::fs::remove_file(expected_dir().join(name)).unwrap(),
+                false => problems.push(format!(
+                    "{name}: no decoder of these cases has these versions: regenerate with \
+                     TICKWAVE_EXPECTED=write, which removes it"
+                )),
+            }
+        }
+    }
+    for (stamp, sections) in &decoded {
+        let name = stamp.file();
+        let text = file_text(stamp, sections);
+        let path = expected_dir().join(&name);
+        let held = std::fs::read_to_string(&path).ok();
+        if write {
+            match held {
+                Some(h) if h != text && !overwrite => problems.push(format!(
+                    "{name}: refusing to write over it: the versions are the same and the \
+                     content differs. Raise the decoder's version where its output or state \
+                     changed; TICKWAVE_EXPECTED=overwrite writes over it where neither did. {}",
+                    differences(stamp, &h, sections).join("; ")
+                )),
+                _ => {
+                    std::fs::create_dir_all(expected_dir()).unwrap();
+                    std::fs::write(&path, &text).unwrap();
+                    for other in files_of(&names, &stamp.decoder).filter(|n| **n != name) {
+                        std::fs::remove_file(expected_dir().join(other)).unwrap();
+                    }
+                }
+            }
+            continue;
+        }
+        match held {
+            Some(h) if h == text => {}
+            Some(h) => {
+                let named = differences(stamp, &h, sections);
+                // A file that differs fails, though no rule above names how.
+                if named.is_empty() {
+                    problems.push(format!(
+                        "{name}: differs from this run's output: regenerate with \
+                         TICKWAVE_EXPECTED=overwrite where no output or state changed"
+                    ));
+                }
+                problems.extend(named);
+            }
+            None => match files_of(&names, &stamp.decoder).next() {
+                Some(other) => problems.push(format!(
+                    "{name}: the versions changed ({other} holds the last expected output): \
+                     regenerate with TICKWAVE_EXPECTED=write"
+                )),
+                None => problems.push(format!(
+                    "{name}: no expected output: write it with TICKWAVE_EXPECTED=write"
+                )),
+            },
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+/// Writes the synthetic fixtures where `TICKWAVE_FIXTURES=write`, from the tests' encoders: a JTAG
+/// wire of a DAP's accesses through JTAG-DP at a 1 µs period, and two cJTAG OScan1 sessions at a
+/// third of the encoder's rate. Each spans several of the 100 µs windows a decode record's pass
+/// reads, so the record takes checkpoints between them.
+#[test]
+fn the_synthetic_fixtures_are_written_on_request() {
+    if std::env::var("TICKWAVE_FIXTURES").as_deref() != Ok("write") {
+        return;
+    }
+    let dir = root().join("testdata/decoders");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut dap = jtag_wire::dap_session_then(jtag_wire::memory_read);
+    for (t, _) in &mut dap.clocks {
+        *t *= 10;
+    }
+    dap.period *= 10;
+    dap.end *= 10;
+    let jtag = tickwave_file(&dap.wires(), &["TCK", "TMS", "TDI", "TDO"]);
+    std::fs::write(dir.join("jtag-dap.tickwave"), jtag).unwrap();
+    let (mut cjtag, _) = cjtag_wire::synth_with(&[], 2);
+    for l in &mut cjtag.lines {
+        for e in &mut l.edges {
+            *e *= 3;
+        }
+    }
+    cjtag.end *= 3;
+    let cjtag = tickwave_file(&cjtag, &["TCKC", "TMSC"]);
+    std::fs::write(dir.join("cjtag.tickwave"), cjtag).unwrap();
+}

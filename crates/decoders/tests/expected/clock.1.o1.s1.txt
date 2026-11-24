@@ -1,0 +1,21 @@
+# The expected output of decoder clock on the committed fixtures, written by
+# TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
+decoder clock major 1 output 1 state 1
+
+case identify-swd analysis clock
+fixture web/fixtures/identify-swd.tickwave blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697
+items 2 sha256 a14986114f9c86b47df1c4a0a03e771bcbc2b7383a0d718896bc02c5786dd32f
+kind clock 1
+kind session 1
+hashes
+991c8561 35d67be5
+checkpoints 0
+
+case identify-jtag analysis clock
+fixture web/fixtures/identify-jtag.tickwave blake3:a60f152e38195d3a541668cd17e104d5c690b2ff422d984440e9afa1ef0828a7
+items 4 sha256 7eaa942d36f63efb2814be2e1cdd90635d3db633f27f2178847b28093c2068ba
+kind clock 2
+kind session 2
+hashes
+819c88f8 05c052a9 4b2a573e 478cf1b4
+checkpoints 0
