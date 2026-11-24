@@ -637,7 +637,7 @@ impl Running {
     /// Takes what the record gives the chains of wire analysis lanes `fresh`, whose forward runs
     /// are at their start: each analysis's overview and summaries, and a chain given whole is
     /// held there. A chain it no longer gives whole goes on with its pass, and a lane that loses
-    /// its overview keeps it as its estimate.
+    /// its overview keeps it as its estimate until it has one again.
     fn take(&mut self, fresh: &[usize]) {
         let Record::Read { reading, .. } = &mut self.record else {
             return;
@@ -648,10 +648,13 @@ impl Running {
                 (Ok(d), Some(s)) => Some(Density::overview(d, s.items(), &l.map)),
                 _ => None,
             };
-            if overview.is_none()
-                && let Some(old) = l.overview.take()
-            {
-                l.estimate.get_or_insert(old);
+            match &overview {
+                Some(_) => l.estimate = None,
+                None => {
+                    if let Some(old) = l.overview.take() {
+                        l.estimate.get_or_insert(old);
+                    }
+                }
             }
             (l.overview, l.summaries) = (overview, summaries);
         }

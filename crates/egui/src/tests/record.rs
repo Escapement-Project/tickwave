@@ -819,6 +819,16 @@ fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_r
             .all(|s| s == "decode record: in use")
     );
     stepped(&mut h, "drawn from the record again", settled);
+    {
+        let g = h.state().decode.lock();
+        let Phase::Running(r) = &g.phase else {
+            panic!("running");
+        };
+        assert!(
+            r.lanes[2].estimate.is_none(),
+            "the record's overview again, so no estimate"
+        );
+    }
     // As the tab changes it, on this thread: the window after the change is derived ahead of the
     // chain's pass, which is at its start.
     let mut r = bound(&with, &two(1));
