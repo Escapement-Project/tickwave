@@ -405,6 +405,28 @@ A menu beside the zoom buttons steps through one kind of annotation, "3 of 16". 
 kind of the annotation the view opened at, else the kind of the sidecar's first annotation.
 Clicking an annotation's label shows its span.
 
+Where the sidecar has `[[decode]]` tables (ANNOTATIONS.md, "Decoding"), the view decodes the
+recording in a worker of its own (Loading, above) and draws a track for each analysis under the
+rows, in the tables' order. A track has the rows its decoder lays its items out in, with its name
+and its rows' names in the names column, and under an analysis that reads the wire, a row of its
+items' parts. Zoomed out, it shows how many items start in each column, with a mark along its top
+where any is a condition. Zoomed in, each item is a box with its fullest label that fits, and the
+parts row shows each part, in the colour of the role that drives it, with its value or, once they're
+wide enough, its bits. A channel on a port that several drivers take turns on, such as SWD's SWDIO
+or cJTAG's TMSC, is drawn in the look of the role that drives each part of its analysis's items.
+Input not decoded yet is hatched, and lost input shaded. A condition is outlined in the attention
+ink, and a window decoded ahead of the pass is pale and dashed.
+
+A recording whose bundle has the tables can lay its tracks out from its first frame when the page
+gives neither `annotations` nor `annotationsText`. A bundle that holds a decode record (DECODING.md,
+"Checkpoints and windows") does, whatever `channels` and `window` say, and its tracks draw from the
+record. One without a record does only where the page gives neither `channels` nor `window`.
+Anywhere else, the tracks join the view once the sidecar is read, as for a sidecar the page names,
+and the view grows by their rows.
+
+The pointer on a box washes it and shows its label and its time. A click or a tap selects its item,
+outlined in ink; `selectedItem` and `tickwave-item` say which.
+
 An annotation's `paint` draws its channels over its span in its role's look (ANNOTATIONS.md,
 "Roles"). Between the zoom buttons and the menu, a key lists every role the sidecar declares, in
 its order: each its label and a short line drawn as the role's lines are. It is the recording's
@@ -429,6 +451,7 @@ It keeps to one line, cut where the toolbar runs out of room.
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
 | `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads. The view redraws the annotations and keeps its place, cursors and selection. While it is set, the annotation lane shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page slotted matches them. Null until the footer is in, and any stored view the facts wait on (above) |
+| `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its span in ticks and its fullest label; or null |
 
 | Event | When, and its `detail` |
 |---|---|
@@ -437,6 +460,7 @@ It keeps to one line, cut where the toolbar runs out of room.
 | `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel |
 | `tickwave-cursor` | a cursor is placed or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
 | `tickwave-annotation` | an annotation's label is clicked: `{id}` |
+| `tickwave-item` | an item is selected on a track, or the selection cleared: the `selectedItem` |
 | `tickwave-shape` | the reader moves, trims or reorders a channel, or moves a group: `{shape, aligns, channels, change, channel}`: the whole `shape` and `aligns`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, or `group` and its name for `"align"` |
 | `tickwave-ready` | the view has first drawn: `{height}` |
 | `tickwave-summary` | the view has the footer, and any stored view the facts wait on, and has compared the page's title and facts with it: the `summary`. Again if the page slots other text |

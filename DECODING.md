@@ -243,7 +243,8 @@ A definition gives three versions of the decoder, besides the contract version i
   within it.
 - **Output**: within a major, raised each time the items it emits for some input change, or its
   schema's kinds, fields, sequences, links, roles, reasons, needs or causes do. A label's wording, a
-  row's name or a sentence about a setting changes no output.
+  row's name, a sentence about a setting or a port's saying that drivers share it changes no
+  output.
 - **State**: raised each time the bytes it writes for its state change, for some input, or what it
   makes of them. 0 where it writes no state.
 
@@ -347,6 +348,13 @@ kept, and every read is served from it.
 The worker keeps what it fetched up to a bound, 64 MiB unless the page sets another, letting the
 least recently read go first. It keeps the decode record's bytes, the head and the frames read
 from it, whatever the bound.
+
+`<tickwave-view>` draws a track for each analysis from those answers, as the native renderer's
+tracks draw them: the worker lays each item on its lane, writes its labels fullest first and its
+parts, and says who drives the wire, through the same functions in `crates/present` the native
+renderer calls (`Lanes`, `driver_paint`, `selected`). The view asks for the window it is going to,
+counted in a column a CSS pixel, one window at a time: one asked meanwhile waits, and only the
+latest. Until an answer comes, the tracks draw the last one where it lies on the time axis.
 
 The host runs in slices of a few milliseconds, and between them the worker takes its messages. A
 newer window stops one still fetching or deriving, and an abort stops a request. While a pass

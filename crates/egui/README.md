@@ -256,10 +256,12 @@ current, pending until a result under the view's settings reaches its anchor, dr
 dashed, or missing, dashed in the attention ink. It keeps its label in its row in each, and the
 pointer resting near its line says where it stands.
 
-`Graph::decoded` draws a graph with a decode's tracks under it, from a `DecodeState` the host
-keeps as it keeps the `ViewState`. `DecodedGraph::panel` places the side panel beside the plot,
-or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen` let
-go of the file and open it again, as the viewer's do.
+`Graph::decoded` draws a graph with a decode's tracks under it, from a `DecodeState` the host keeps
+as it keeps the `ViewState`. A channel on a port that several drivers take turns on, such as SWD's
+SWDIO, is drawn in the look of the role that drives each part of its analysis's items;
+`DecodedGraph::painted` names other channels. `DecodedGraph::panel` places the side panel beside the
+plot, or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen`
+let go of the file and open it again, as the viewer's do.
 
 A track keeps its rows' height from the first frame. Its gutter names the analysis and each row.
 Lost input is shaded as the graph shades lost time, input not decoded yet is hatched, and decoded
