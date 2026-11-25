@@ -2,7 +2,7 @@
 // what crates/decode-wasm's `Session` writes, as data the page draws as it is: the page fits text
 // to its widths and paints, and decodes nothing itself.
 
-import type { Analysis, Waiting } from "../annotations.ts";
+import type { Analysis, CoreAnnotation, Waiting } from "../annotations.ts";
 
 /** Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`. */
 export interface Columns {
@@ -66,6 +66,15 @@ export type DecodeRequest =
   | { id: number; op: "list"; key: string; analysis: number; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number]; item: ItemKey | null }
   /** Lines [a, b) of an analysis's text: `TextPage`. */
   | { id: number; op: "text"; key: string; analysis: number; lines: readonly [number, number] }
+  /** Where alias `alias` stands in this decode, and whether its chain's settings differ from the
+   * recording's: `AliasState`, or null for no alias of that id. */
+  | { id: number; op: "aliasState"; key: string; alias: string }
+  /** Takes the settings `text`'s `[[decode]]` tables give: `Analyses`, or an error saying why not,
+   * the analyses left as they were. */
+  | { id: number; op: "setRecipe"; key: string; text: string }
+  /** With `on`, alias `alias`'s chain takes the recording's settings again, the reader's kept;
+   * without, the reader's back: `Analyses`. */
+  | { id: number; op: "useRecording"; key: string; alias: string; on: boolean }
   /** Answers `Analyses`, the analyses as bound again; a change refused says why in `refused`. */
   | { id: number; op: "change"; key: string; change: Change }
   /** The reads the worker has made for the recording: `Fetched`. */
@@ -162,6 +171,8 @@ export interface Analyses {
   readonly presets: readonly string[];
   /** The analyses as `[[decode]]` tables, changes and all. */
   readonly tables: readonly Analysis[];
+  /** The same as a sidecar's `[[decode]]` tables in TOML: a view's `recipe`. */
+  readonly recipe: string;
 }
 
 export interface Progress {
@@ -180,6 +191,32 @@ export interface Aliases {
   }[];
   /** Each alias's citation and its state, as a line. */
   readonly lines: readonly (readonly [string, string])[];
+  /** Each alias as an annotation lane draws it, in sidecar order. */
+  readonly annotations: readonly AliasAnnotation[];
+}
+
+/** An alias of a decoded item as an annotation lane draws it: its place among the sidecar's
+ * annotations, the place of the analysis it cites among those bound (null where it names none
+ * bound), its anchor on the axis, where its lane and label sit in every state, how it looks and
+ * where it stands, and the annotation it stands for: resolved while current, else its own fields
+ * at its anchor. `deriving` while its item derives from a record's checkpoint. */
+export interface AliasAnnotation {
+  readonly place: number;
+  readonly analysis: number | null;
+  readonly anchor: number;
+  readonly look: "current" | "pending" | "missing";
+  readonly state: string;
+  readonly deriving: boolean;
+  readonly annotation: CoreAnnotation;
+}
+
+/** Where an alias stands in a decode, as a reference's line says it, whether its chain's settings
+ * differ from the recording's, and whether the reader's are kept while it takes the recording's. */
+export interface AliasState {
+  readonly look: "current" | "pending" | "missing";
+  readonly line: string;
+  readonly differs: boolean;
+  readonly mine: boolean;
 }
 
 export interface Bound {

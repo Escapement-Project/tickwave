@@ -1118,3 +1118,305 @@ fn a_record_that_doesnt_hold_an_analysis_names_it_in_the_line() {
         "{line}"
     );
 }
+
+/// `SWD`'s tables with SWD's turnaround set to `t`.
+fn turnaround(t: u32) -> String {
+    with_turnaround(SWD, t)
+}
+
+/// `recipe`'s tables with SWD's turnaround set to `t`.
+fn with_turnaround(recipe: &str, t: u32) -> String {
+    recipe.replace(
+        "inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n",
+        &format!("inputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\nsettings = {{ turnaround = {t} }}\n"),
+    )
+}
+
+/// The first read's transfer's citation, on the SWD fixture.
+fn first_read() -> String {
+    read_citations().0
+}
+
+/// Each alias as a lane draws it: pending as bound, then the cited transfer current with its
+/// item's span and joined label, and one citing nothing missing at its anchor.
+#[test]
+fn each_alias_answers_its_annotation_in_each_state() {
+    let cited = first_read();
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let aliases = vec![alias(0, &cited), alias(1, "wire/transfer/1")];
+    let mut s = Session::bind(held, &tables(SWD), aliases).unwrap();
+    let a = s.aliases();
+    let looks = |a: &Value| {
+        (a["annotations"].as_array().unwrap().iter())
+            .map(|x| x["look"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(looks(&a), ["pending", "pending"]);
+    settle(&mut s, |s| {
+        looks(&s.aliases()) != ["pending", "pending"]
+            && !looks(&s.aliases()).contains(&json!("pending"))
+    });
+    let a = s.aliases();
+    assert_eq!(looks(&a), ["current", "missing"], "{a}");
+    let [current, missing] = [&a["annotations"][0], &a["annotations"][1]];
+    assert_eq!(current["annotation"]["id"], "cited-0");
+    assert_eq!(current["annotation"]["ref"], cited.as_str());
+    assert!(current["annotation"]["end"].as_i64() > current["annotation"]["start"].as_i64());
+    assert!(
+        current["annotation"]["label"]
+            .as_str()
+            .unwrap()
+            .starts_with("cited: ")
+    );
+    let anchor: i64 = cited.rsplit('/').next().unwrap().parse().unwrap();
+    assert_eq!(current["anchor"].as_f64(), Some(anchor as f64));
+    assert_eq!(
+        (
+            missing["annotation"]["start"].as_i64(),
+            &missing["annotation"]["end"]
+        ),
+        (Some(1), &Value::Null)
+    );
+    assert_eq!(missing["annotation"]["label"], "cited");
+    assert_eq!(missing["annotation"]["kind"], "transfer");
+    assert!(missing["state"].as_str().unwrap().starts_with("missing, "));
+    assert_eq!(
+        (current["place"].as_u64(), missing["place"].as_u64()),
+        (Some(0), Some(1))
+    );
+}
+
+/// The recipe as TOML, its settings changed and set back: the alias's chain differs from the
+/// recording's, then doesn't; an analysis added or left out is refused, the recipe as it was.
+#[test]
+fn a_recipe_sets_settings_and_refuses_analyses_added_or_left_out() {
+    let cited = first_read();
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![alias(0, &cited)]).unwrap();
+    let text = s.recipe_text();
+    assert!(
+        text.starts_with("[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n")
+            && text.contains("id = \"adi\""),
+        "in the sidecar's order: {text}"
+    );
+    assert_eq!(s.alias_state("cited-0")["differs"], false);
+    s.set_recipe(&turnaround(2)).unwrap();
+    assert!(
+        s.recipe_text().contains("turnaround = 2"),
+        "{}",
+        s.recipe_text()
+    );
+    assert_eq!(s.alias_state("cited-0")["differs"], true);
+    let added = format!(
+        "{SWD}\n[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = {{ clock = \"SWCLK\" }}\n"
+    );
+    let why = s.set_recipe(&added).unwrap_err();
+    assert!(why.contains("add an analysis, clock"), "{why}");
+    let left_out = SWD
+        .split("\n[[decode]]\nid = \"adi\"")
+        .next()
+        .unwrap()
+        .to_owned();
+    let why = s.set_recipe(&left_out).unwrap_err();
+    assert!(why.contains("leave out an analysis, adi"), "{why}");
+    assert!(s.recipe_text().contains("turnaround = 2"), "as it was");
+    s.set_recipe(&text).unwrap();
+    assert_eq!(s.alias_state("cited-0")["differs"], false);
+    assert!(!s.recipe_text().contains("turnaround"));
+}
+
+/// The reference's control: the cited chain on the recording's settings, the reader's kept, then
+/// back on the reader's.
+#[test]
+fn a_chain_takes_the_recordings_settings_and_the_readers_back() {
+    let cited = first_read();
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![alias(0, &cited)]).unwrap();
+    s.set_recipe(&turnaround(2)).unwrap();
+    s.use_recording("cited-0", true).unwrap();
+    let state = s.alias_state("cited-0");
+    assert_eq!(
+        (state["differs"].clone(), state["mine"].clone()),
+        (json!(false), json!(true))
+    );
+    assert!(!s.recipe_text().contains("turnaround"));
+    settle(&mut s, |s| s.alias_state("cited-0")["look"] == "current");
+    assert!(
+        s.alias_state("cited-0")["line"]
+            .as_str()
+            .unwrap()
+            .starts_with("current: cited: ")
+    );
+    s.use_recording("cited-0", false).unwrap();
+    let state = s.alias_state("cited-0");
+    assert_eq!(
+        (state["differs"].clone(), state["mine"].clone()),
+        (json!(true), json!(false))
+    );
+    assert!(s.recipe_text().contains("turnaround = 2"));
+    assert_eq!(s.alias_state("nothing"), Value::Null);
+}
+
+/// A setting that changes how SWD reads the wire leaves a transfer's data missing at its anchor:
+/// the synthetic SWD has no line reset to set its turnaround back. Set back, the record gives it
+/// again, current with no pass.
+#[test]
+fn a_setting_changed_and_set_back_takes_an_alias_missing_and_current_again() {
+    let (_, held) = served(synthetic_recorded());
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(20_000_000, 20_060_000, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    // A transfer's data: with two cycles of turnaround, data starts a cycle later.
+    let cited = (a[0]["items"].as_array().unwrap().iter())
+        .map(|i| {
+            let key: Key = serde_json::from_value(i["key"].clone()).unwrap();
+            s.select(0, key)["citation"].as_str().unwrap().to_owned()
+        })
+        .find(|c| c.starts_with("wire/data/"))
+        .unwrap();
+    let (_, held) = served(synthetic_recorded());
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![alias(0, &cited)]).unwrap();
+    let look = |s: &Session| s.alias_state("cited-0")["look"].clone();
+    settle(&mut s, |s| look(s) == "current");
+    let text = s.recipe_text();
+    s.set_recipe(&with_turnaround(SYNTHETIC, 2)).unwrap();
+    assert_eq!(
+        s.alias_state("cited-0")["differs"],
+        true,
+        "{}",
+        s.recipe_text()
+    );
+    assert_eq!(look(&s), "pending");
+    settle(&mut s, |s| look(s) != "pending");
+    assert_eq!(look(&s), "missing", "{}", s.alias_state("cited-0"));
+    s.set_recipe(&text).unwrap();
+    settle(&mut s, |s| look(s) != "pending");
+    assert_eq!(look(&s), "current");
+    assert_eq!(s.analyses()["analyses"][0]["from"], "record");
+}
+
+/// A change answers the window asked last, which the view shows, with no window asked again:
+/// decoded on the changed settings, then from the record once set back.
+#[test]
+fn a_change_answers_the_window_asked_last() {
+    let (_, held) = served(synthetic_recorded());
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(20_000_000, 20_060_000, 1200.0)).unwrap();
+    let labels = |a: &[Value]| -> Vec<String> {
+        (a[0]["items"].as_array().unwrap().iter())
+            .map(|i| i["labels"].to_string())
+            .collect()
+    };
+    let recorded = labels(&settled_answer(&mut s));
+    assert!(!recorded.is_empty());
+    let text = s.recipe_text();
+    s.set_recipe(&with_turnaround(SYNTHETIC, 2)).unwrap();
+    let changed = labels(&settled_answer(&mut s));
+    assert!(!changed.is_empty(), "decoded again");
+    assert_ne!(changed, recorded, "on the changed settings");
+    s.set_recipe(&text).unwrap();
+    assert_eq!(labels(&settled_answer(&mut s)), recorded);
+    assert_eq!(s.analyses()["analyses"][0]["from"], "record");
+}
+
+/// ADIv5's table, as `SWD` gives its inputs.
+const ADI_INPUTS: &str = "inputs = { transfers = { analysis = \"wire\" } }\n";
+
+/// `recipe`'s tables with ADIv5's IDRs set to `idr`.
+fn with_idr(recipe: &str, idr: &str) -> String {
+    recipe.replace(
+        ADI_INPUTS,
+        &format!("{ADI_INPUTS}settings = {{ idr = [{idr}] }}\n"),
+    )
+}
+
+/// The first read's ADIv5 access's citation, on the SWD fixture: it reads that read's transfer.
+fn first_access() -> String {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    let item = &a[1]["items"].as_array().unwrap()[0];
+    let key: Key = serde_json::from_value(item["key"].clone()).unwrap();
+    let cited = s.select(1, key)["citation"].as_str().unwrap().to_owned();
+    assert!(cited.starts_with("adi/"), "{cited}");
+    cited
+}
+
+/// What an alias's line and control look at is the analysis it cites and those it reads, down to
+/// the wire. ADIv5's setting changed leaves an alias of an SWD transfer as it was, and its control
+/// leaves ADIv5's setting be; SWD's changed reaches an alias of an ADIv5 access, which reads SWD's
+/// transfers. Each alias says which analysis it cites, none where it names none bound.
+#[test]
+fn an_alias_looks_at_the_analysis_it_cites_and_those_it_reads() {
+    let (transfer, access) = (first_read(), first_access());
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let aliases = vec![
+        alias(0, &transfer),
+        alias(1, &access),
+        alias(2, "nope/transfer/1"),
+    ];
+    let mut s = Session::bind(held, &tables(SWD), aliases).unwrap();
+    let cited: Vec<Value> = (s.aliases()["annotations"].as_array().unwrap().iter())
+        .map(|a| a["analysis"].clone())
+        .collect();
+    assert_eq!(cited, [json!(0), json!(1), Value::Null]);
+    let differs = |s: &Session| {
+        ["cited-0", "cited-1"].map(|id| s.alias_state(id)["differs"].as_bool().unwrap())
+    };
+    s.set_recipe(&with_idr(SWD, "0x24770011")).unwrap();
+    assert_eq!(
+        differs(&s),
+        [false, true],
+        "ADIv5's setting: the access's, not the transfer's"
+    );
+    s.use_recording("cited-0", true).unwrap();
+    assert!(
+        s.recipe_text().contains("idr"),
+        "the transfer's control leaves ADIv5's setting: {}",
+        s.recipe_text()
+    );
+    s.use_recording("cited-0", false).unwrap();
+    s.use_recording("cited-1", true).unwrap();
+    assert!(
+        !s.recipe_text().contains("idr"),
+        "the access's takes the recording's"
+    );
+    s.use_recording("cited-1", false).unwrap();
+    assert!(s.recipe_text().contains("idr"), "and back");
+    s.set_recipe(&turnaround(2)).unwrap();
+    assert_eq!(differs(&s), [true, true], "SWD's setting: both");
+    s.use_recording("cited-1", true).unwrap();
+    assert_eq!(
+        differs(&s),
+        [false, false],
+        "the access's control takes SWD's back too"
+    );
+}
+
+/// Tables that give an analysis another decoder, version or inputs are refused, and so are
+/// settings a decoder refuses, though another analysis's settings before them are fine: the
+/// decode is left as it was.
+#[test]
+fn a_recipe_refused_changes_nothing() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let text = s.recipe_text();
+    let swapped = SWD.replace(
+        "inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }",
+        "inputs = { SWCLK = \"SWDIO\", SWDIO = \"SWCLK\" }",
+    );
+    let newer = SWD.replacen("version = 1", "version = 2", 1);
+    for other in [swapped, newer] {
+        let why = s.set_recipe(&other).unwrap_err();
+        assert_eq!(
+            why,
+            "wire takes another decoder or other inputs; only settings change here"
+        );
+    }
+    // SWD's turnaround comes first and is fine; an IDR past 32 bits isn't one.
+    let why = (s.set_recipe(&with_idr(&turnaround(2), "4294967296"))).unwrap_err();
+    assert_eq!(s.recipe_text(), text, "nothing made");
+    assert_eq!(s.analyses()["analyses"][0]["from"], "record");
+    assert!(why.starts_with("adi: "), "{why}");
+}

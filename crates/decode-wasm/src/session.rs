@@ -37,6 +37,10 @@ pub struct Session {
     registry: Registry,
     /// The analyses as the reader has them: the tables bound, as the Decoders tab changed them.
     recipe: Recipe,
+    /// The analyses as the sidecar's tables bound them, and the reader's, kept while a chain
+    /// takes the recording's settings again (`use_recording`).
+    bound_recipe: Recipe,
+    mine: Option<Recipe>,
     aliases: Vec<(usize, Pending)>,
     /// Why the last change asked for was refused.
     refused: Option<String>,
@@ -111,6 +115,8 @@ impl Session {
         let s = Self {
             held,
             registry,
+            bound_recipe: recipe.clone(),
+            mine: None,
             recipe,
             aliases,
             refused: None,
@@ -158,6 +164,7 @@ impl Session {
         };
         json!({
             "analyses": analyses,
+            "recipe": self.recipe_text(),
             "painted": r.painted(),
             "record": record,
             "refused": self.refused,
@@ -314,6 +321,86 @@ impl Session {
         json!(self.running.record_line())
     }
 
+    /// The analyses as the reader has them, as a sidecar's `[[decode]]` tables in TOML: a view's
+    /// `recipe`.
+    pub fn recipe_text(&self) -> String {
+        #[derive(Serialize)]
+        struct Doc {
+            decode: Vec<Table>,
+        }
+        let tables = serde_json::from_value(Json::Array(self.tables()));
+        (tables.ok())
+            .and_then(|decode| toml::to_string(&Doc { decode }).ok())
+            .unwrap_or_default()
+    }
+
+    /// Takes the analyses `text`'s `[[decode]]` tables give: each analysis's settings, where they
+    /// differ. Or why not, where the tables don't read, or add, leave out or bind otherwise an
+    /// analysis, which this leaves as it was.
+    pub fn set_recipe(&mut self, text: &str) -> Result<(), String> {
+        let tables = escapement_tickwave_view::format::annotations::recipe(text)
+            .map_err(|problems| problems.join("; "))?;
+        let to = Recipe::from_tables(&tables).map_err(|e| e.to_string())?;
+        self.take(&to)
+    }
+
+    /// Takes recipe `to`'s settings, a change at a time, as the Decoders tab would. Each is checked
+    /// before any is made (`Running::recipe_changes`), so a refused one leaves the decode as it was.
+    fn take(&mut self, to: &Recipe) -> Result<(), String> {
+        let changes = self.running.recipe_changes(&self.recipe, to);
+        let changes = changes.inspect_err(|why| self.refused = Some(why.clone()))?;
+        for change in changes {
+            self.change_to(change)?;
+            if let Some(why) = &self.refused {
+                return Err(why.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// With `on`, the analysis alias `id` cites, and those it reads down to the wire
+    /// (`Running::decoded_from`), take the recording's settings again, the reader's kept; without,
+    /// the reader's back. An analysis stacked on the cited one keeps the reader's.
+    pub fn use_recording(&mut self, id: &str, on: bool) -> Result<(), String> {
+        let (_, _, k) = (self.running.alias_state(id)).ok_or_else(|| format!("no alias {id}"))?;
+        let k = k.ok_or_else(|| format!("{id} cites no analysis bound"))?;
+        let to = match on {
+            true => {
+                let chain: Vec<&str> = (self.running.decoded_from(k).into_iter())
+                    .map(|j| self.running.host.name(self.running.lanes[j].id))
+                    .collect();
+                let mut to = self.recipe.clone();
+                for a in to
+                    .analyses
+                    .iter_mut()
+                    .filter(|a| chain.contains(&a.id.as_str()))
+                {
+                    if let Some(b) = self.bound_recipe.analyses.iter().find(|b| b.id == a.id) {
+                        a.settings = b.settings.clone();
+                    }
+                }
+                self.mine.get_or_insert_with(|| self.recipe.clone());
+                to
+            }
+            false => match self.mine.take() {
+                Some(mine) => mine,
+                None => return Ok(()),
+            },
+        };
+        self.take(&to)
+    }
+
+    /// Where alias `id` stands in this view, as a reference's line says it, and whether the
+    /// analysis it cites, or one it reads, takes other settings than the recording's; null for no
+    /// alias of that id.
+    pub fn alias_state(&self, id: &str) -> Json {
+        let Some((look, line, k)) = self.running.alias_state(id) else {
+            return Json::Null;
+        };
+        let differs = k.is_some_and(|k| self.running.differs(k, &self.bound_recipe, &self.recipe));
+        json!({"look": look_name(look), "line": line, "differs": differs, "mine": self.mine.is_some()})
+    }
+
     /// The sidecar's aliases of decoded items as markers, and each one's state as a line.
     pub fn aliases(&self) -> Json {
         let markers: Vec<Json> = (self.running.cited_markers().into_iter())
@@ -326,7 +413,20 @@ impl Session {
                 json!({"tick": m.tick, "place": m.arrival, "text": m.text, "look": look, "hover": m.hover})
             })
             .collect();
-        json!({"markers": markers, "lines": self.running.cited_lines()})
+        let annotations: Vec<Json> = (self.running.aliased().into_iter())
+            .map(|a| {
+                json!({
+                    "place": a.place,
+                    "analysis": a.analysis,
+                    "anchor": a.anchor as f64,
+                    "look": look_name(a.look),
+                    "state": a.state,
+                    "deriving": a.deriving,
+                    "annotation": a.annotation,
+                })
+            })
+            .collect();
+        json!({"markers": markers, "lines": self.running.cited_lines(), "annotations": annotations})
     }
 
     /// Takes in the window a view shows: each chain derives it where it should, as egui's
@@ -820,16 +920,22 @@ impl Session {
         {
             return Err("no such analysis".into());
         }
+        self.change_to(change)
+    }
+
+    /// Makes `change`: why not where the running analyses refuse it. The window asked last is
+    /// asked again, so `answer` gives it as the change leaves it.
+    fn change_to(&mut self, change: Change) -> Result<(), String> {
         let removed =
             (self.running).apply(change, &mut self.recipe, &mut self.refused, &self.registry);
         if let Some(without) = removed {
             self.running = bound(&self.held, &self.registry, &without, &self.aliases)?;
             self.recipe = without;
             self.indexes.clear();
-            if let Some((asked, _)) = &self.asked {
-                let asked = asked.clone();
-                self.running.ask(&asked)?;
-            }
+        }
+        if let Some((asked, _)) = &self.asked {
+            let asked = asked.clone();
+            self.running.ask(&asked)?;
         }
         self.keep_record();
         Ok(())
@@ -943,4 +1049,13 @@ fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64) -> Vec<Json> 
             }))
         })
         .collect()
+}
+
+/// A look's name, as the page takes it.
+fn look_name(look: cite::Look) -> &'static str {
+    match look {
+        cite::Look::Current => "current",
+        cite::Look::Pending => "pending",
+        cite::Look::Missing => "missing",
+    }
 }

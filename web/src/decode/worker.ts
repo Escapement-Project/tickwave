@@ -11,6 +11,7 @@ import { FIRST_READ } from "../wasm/protocol.ts";
 import {
   READ_TIMEOUT,
   type Aliases,
+  type AliasState,
   type Analyses,
   type Bound,
   type Cited,
@@ -456,13 +457,27 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       await until(o, () => !o.reading, signal);
       return JSON.parse(o.session.text(m.analysis, m.lines[0], m.lines[1])) as TextPage;
     }
+    case "aliasState": {
+      const o = await opened(m.key);
+      return JSON.parse(o.session.aliasState(m.alias)) as AliasState | null;
+    }
+    case "setRecipe":
+    case "useRecording":
     case "change": {
       const o = await opened(m.key);
-      o.session.change(JSON.stringify(m.change));
-      o.reading = true;
-      o.failed = false;
-      const analyses = (o.pushed.analyses = o.session.analyses());
-      step(o);
+      let analyses: string;
+      try {
+        if (m.op === "setRecipe") o.session.setRecipe(m.text);
+        else if (m.op === "useRecording") o.session.useRecording(m.alias, m.on);
+        else o.session.change(JSON.stringify(m.change));
+        analyses = o.pushed.analyses = o.session.analyses();
+      } finally {
+        // Made, or refused part way through a recipe: the steps push the window answered last
+        // once it is derived again, and the analyses where the answer won't carry them.
+        o.reading = true;
+        o.failed = false;
+        step(o);
+      }
       return JSON.parse(analyses) as Analyses;
     }
     case "fetched": {

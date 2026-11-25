@@ -5,6 +5,7 @@ import type { Analysis, Waiting } from "../annotations.ts";
 import { aborted } from "../source.ts";
 import { startWorker } from "../wasm/start.ts";
 import type {
+  AliasState,
   Analyses,
   Bound,
   Change,
@@ -144,6 +145,18 @@ export class Decoding {
 
   text(analysis: number, lines: readonly [number, number], signal?: AbortSignal): Promise<TextPage> {
     return call({ op: "text", key: this.key, analysis, lines }, signal);
+  }
+
+  aliasState(alias: string): Promise<AliasState | null> {
+    return call({ op: "aliasState", key: this.key, alias });
+  }
+
+  setRecipe(text: string): Promise<Analyses> {
+    return call({ op: "setRecipe", key: this.key, text });
+  }
+
+  useRecording(alias: string, on: boolean): Promise<Analyses> {
+    return call({ op: "useRecording", key: this.key, alias, on });
   }
 
   change(change: Change, signal?: AbortSignal): Promise<Analyses> {

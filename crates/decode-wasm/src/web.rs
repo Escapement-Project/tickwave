@@ -187,6 +187,26 @@ impl DecodeSession {
         self.s.cite(citation).to_string()
     }
 
+    /// Where alias `id` stands in this view, and whether its chain's settings differ from the
+    /// recording's (`Session::alias_state`).
+    #[wasm_bindgen(js_name = aliasState)]
+    pub fn alias_state(&self, id: &str) -> String {
+        self.s.alias_state(id).to_string()
+    }
+
+    /// Takes the settings `text`'s `[[decode]]` tables give (`Session::set_recipe`).
+    #[wasm_bindgen(js_name = setRecipe)]
+    pub fn set_recipe(&mut self, text: &str) -> Result<(), JsError> {
+        self.s.set_recipe(text).map_err(err)
+    }
+
+    /// The chain alias `id` cites on the recording's settings, or back on the reader's
+    /// (`Session::use_recording`).
+    #[wasm_bindgen(js_name = useRecording)]
+    pub fn use_recording(&mut self, id: &str, on: bool) -> Result<(), JsError> {
+        self.s.use_recording(id, on).map_err(err)
+    }
+
     /// Rows `from..to` of an analysis's List, and the row of `item`, a key or null, where it
     /// lists it (`Session::list`).
     pub fn list(

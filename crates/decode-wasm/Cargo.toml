@@ -16,6 +16,7 @@ escapement-tickwave-present = { version = "0.1.2", path = "../present" }
 escapement-tickwave-view = { version = "0.1.2", path = "../view", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+toml = "1.2.2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3.107"
