@@ -218,6 +218,35 @@ impl Density {
     }
 }
 
+/// Sets each of `to`, the buckets of a level from bucket `lo`, to the sum of the two below it in
+/// `from`, the level below from its bucket `first`: bucket `j` above sums `2j` and `2j + 1` below,
+/// one outside `from` counting 0.
+fn pairs(from: &[u32], first: i64, mut to: &mut [u32], lo: i64) {
+    let below = |i: i64| (usize::try_from(i).ok()).and_then(|i| from.get(i)).copied();
+    // A bucket whose pair begins before `from`, as where `first` is odd.
+    let mut i = 2 * lo - first;
+    while i < 0 {
+        let Some((x, rest)) = to.split_first_mut() else {
+            return;
+        };
+        *x = below(i)
+            .unwrap_or(0)
+            .saturating_add(below(i + 1).unwrap_or(0));
+        (to, i) = (rest, i + 2);
+    }
+    let (pairs, last) = from.get(i as usize..).unwrap_or(&[]).as_chunks::<2>();
+    let mut out = to.iter_mut();
+    // Pairs first: a zip takes from its first iterator before it finds the second ended.
+    for (&[x, y], o) in pairs.iter().zip(&mut out) {
+        *o = x.saturating_add(y);
+    }
+    // The last bucket below alone, where `from` ends between a pair, then none.
+    let mut last = last.iter().copied();
+    for o in out {
+        *o = last.next().unwrap_or(0);
+    }
+}
+
 /// The most items a density holds apart as long.
 const LONG_AT_MOST: u64 = 1 << 16;
 
@@ -729,23 +758,32 @@ impl Density {
             (a, b) = (a >> 1, b >> 1);
             let (below, above) = self.levels.split_at_mut(k);
             let (from, to) = (&below[k - 1], &mut above[0]);
-            let at = |j: i64| {
-                let i = usize::try_from(j - from.first).ok()?;
-                Some((*from.counts.get(i)?, from.marked_at(i)))
-            };
-            for j in a..=b {
-                let (c, m) = [at(2 * j), at(2 * j + 1)]
-                    .into_iter()
-                    .flatten()
-                    .fold((0u32, 0u32), |(c, m), (x, y)| {
-                        (c.saturating_add(x), m.saturating_add(y))
-                    });
-                let i = (j - to.first) as usize;
-                if let Some(x) = to.counts.get_mut(i) {
-                    *x = c;
-                    to.set_marked(i, m);
-                }
+            let lo = a.max(to.first);
+            let hi = b.min(to.first + to.counts.len() as i64 - 1);
+            if lo > hi {
+                continue;
             }
+            let range = (lo - to.first) as usize..=(hi - to.first) as usize;
+            pairs(&from.counts, from.first, &mut to.counts[range.clone()], lo);
+            // Marks go up only from a level that has them, and a level above takes them on only
+            // where the pairs it sums hold one.
+            if from.marked.is_empty() {
+                if !to.marked.is_empty() {
+                    to.marked[range].fill(0);
+                }
+                continue;
+            }
+            if to.marked.is_empty() {
+                let i = |j: i64| usize::try_from(j - from.first).unwrap_or(0);
+                let under = from
+                    .marked
+                    .get(i(2 * lo)..i(2 * hi + 2).min(from.marked.len()));
+                if under.is_none_or(|m| m.iter().all(|&x| x == 0)) {
+                    continue;
+                }
+                to.marked = vec![0; to.counts.len()];
+            }
+            pairs(&from.marked, from.first, &mut to.marked[range], lo);
         }
     }
 
@@ -1065,6 +1103,101 @@ mod tests {
         let mut t = Density::default();
         t.tally(&[], &Mapping::IDENTITY);
         assert!(!t.draws(&wide, 100.0));
+    }
+
+    /// The levels above a finest one, every bucket left as `above` would make it, then cleared.
+    fn ladder(first: i64, counts: Vec<u32>, marked: Vec<u32>) -> Density {
+        let mut levels = vec![Level {
+            shift: 0,
+            first,
+            counts,
+            marked,
+        }];
+        while levels.last().unwrap().counts.len() > 2 {
+            let next = levels.last().unwrap().above();
+            levels.push(next);
+        }
+        for l in &mut levels[1..] {
+            l.counts.fill(0);
+            l.marked = vec![];
+        }
+        Density {
+            levels,
+            ..Density::default()
+        }
+    }
+
+    /// `carry` as it summed a bucket at a time.
+    fn carry_by_bucket(d: &mut Density, mut a: i64, mut b: i64) {
+        for k in 1..d.levels.len() {
+            (a, b) = (a >> 1, b >> 1);
+            let (below, above) = d.levels.split_at_mut(k);
+            let (from, to) = (&below[k - 1], &mut above[0]);
+            let at = |j: i64| {
+                let i = usize::try_from(j - from.first).ok()?;
+                Some((*from.counts.get(i)?, from.marked_at(i)))
+            };
+            for j in a..=b {
+                let (c, m) = [at(2 * j), at(2 * j + 1)]
+                    .into_iter()
+                    .flatten()
+                    .fold((0u32, 0u32), |(c, m), (x, y)| {
+                        (c.saturating_add(x), m.saturating_add(y))
+                    });
+                let i = (j - to.first) as usize;
+                if let Some(x) = to.counts.get_mut(i) {
+                    *x = c;
+                    to.set_marked(i, m);
+                }
+            }
+        }
+    }
+
+    /// Carried over slices, each level above sums the pairs below it as a bucket at a time did,
+    /// its marks too: whether the finest level starts on a pair's first bucket or its second, ends
+    /// inside a pair, carries all of it or part, holds marks or none.
+    #[test]
+    fn carry_sums_each_pair_below_as_a_bucket_at_a_time_did() {
+        // Five buckets from bucket 1: above them, 1 alone, then 2 + 3 and 4 + 5.
+        let mut d = ladder(1, vec![1, 2, 3, 4, 5], vec![]);
+        d.carry(1, 5);
+        assert_eq!(d.levels[1].counts, [1, 5, 9]);
+        assert_eq!(
+            (d.levels[2].first, &d.levels[2].counts[..]),
+            (0, &[6, 9][..])
+        );
+        for first in [0i64, 1, 6, 7] {
+            for len in [1usize, 2, 3, 8, 13] {
+                let counts: Vec<u32> = (0..len as u32).map(|k| k * 7 % 5 + 1).collect();
+                let none = vec![];
+                let some: Vec<u32> = (0..len as u32).map(|k| u32::from(k % 3 == 1) * 2).collect();
+                for marked in [&none, &some] {
+                    let last = first + len as i64 - 1;
+                    for (a, b) in [
+                        (first, last),
+                        (first + 1, last),
+                        (first, first),
+                        (last, last),
+                    ] {
+                        let (a, b) = (a.min(last), b.max(a.min(last)));
+                        let mut by_slice = ladder(first, counts.clone(), marked.clone());
+                        let mut by_bucket = ladder(first, counts.clone(), marked.clone());
+                        by_slice.carry(a, b);
+                        carry_by_bucket(&mut by_bucket, a, b);
+                        for (x, y) in by_slice.levels.iter().zip(&by_bucket.levels) {
+                            let at = format!("{first} {len} {a}..={b} at shift {}", x.shift);
+                            assert_eq!((x.first, &x.counts), (y.first, &y.counts), "{at}");
+                            let marks = |l: &Level| {
+                                (0..l.counts.len())
+                                    .map(|k| l.marked_at(k))
+                                    .collect::<Vec<_>>()
+                            };
+                            assert_eq!(marks(x), marks(y), "marks, {at}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Its finest level alone, an overview counts a window's items, decides what it draws and
