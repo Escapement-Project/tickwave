@@ -2628,6 +2628,23 @@ impl Host {
         retired
     }
 
+    /// Why `rebind` would refuse `settings` for analysis `a`, if it would: the same check, binding
+    /// nothing.
+    pub fn check_settings(
+        &self,
+        a: AnalysisId,
+        settings: &[(&str, Setting)],
+    ) -> Result<(), BindError> {
+        self.rebound(a, settings).map(|_| ())
+    }
+
+    /// Analysis `a` bound with `settings`, on the ports, input and tick it is bound on.
+    fn rebound(&self, a: AnalysisId, settings: &[(&str, Setting)]) -> Result<Bound, BindError> {
+        let an = &self.analyses[a.index()];
+        let (ports, input, tick) = (an.bound.ports.clone(), an.bound.input, an.bound.tick);
+        Bound::new(&an.def, settings, ports, input, tick)
+    }
+
     /// Binds analysis `a` with `settings` in place of those it was bound with, each left out at
     /// its default and checked as `add` checks them, and decodes its chain again: the wire
     /// analysis under it and everything stacked there start new runs where their forward runs
@@ -2640,10 +2657,7 @@ impl Host {
         a: AnalysisId,
         settings: &[(&str, Setting)],
     ) -> Result<Vec<RunId>, BindError> {
-        let an = &self.analyses[a.index()];
-        let (ports, input, tick) = (an.bound.ports.clone(), an.bound.input, an.bound.tick);
-        let with = Bound::new(&an.def, settings, ports, input, tick)?;
-        self.analyses[a.index()].bound = with;
+        self.analyses[a.index()].bound = self.rebound(a, settings)?;
         Ok(self.restart(self.root_of(a.index())))
     }
 
