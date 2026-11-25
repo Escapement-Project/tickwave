@@ -74,6 +74,26 @@ fn started_past(host: &Host, a: AnalysisId, t: Tick) -> bool {
 }
 
 impl Running {
+    /// The lane of the analysis `citation` cites and the item's id, or why it names none of the
+    /// analyses bound.
+    pub fn find(&self, citation: &str) -> Result<(usize, Id), String> {
+        let cited = Citation::parse(citation)?;
+        let a = (self.host.index(cited.analysis))
+            .ok_or_else(|| format!("its analysis {:?} isn't decoded", cited.analysis))?;
+        let k = (self.lanes.iter().position(|l| l.id == a))
+            .ok_or_else(|| format!("its analysis {:?} isn't drawn", cited.analysis))?;
+        let schema = &self.lanes[k].schema;
+        let kind = (schema.kind_id(cited.kind))
+            .ok_or_else(|| format!("{} has no kind {:?}", cited.analysis, cited.kind))?;
+        let disc = cited
+            .discriminator
+            .map_or(Ok(0), str::parse)
+            .map_err(|_| format!("its discriminator isn't one {} gives", cited.analysis))?;
+        let mut id = Id::new(kind, cited.anchor);
+        id.disc = disc;
+        Ok((k, id))
+    }
+
     /// Takes the recording's aliases of decoded items, each linked to its analysis's lane.
     pub(super) fn take_aliases(&mut self, aliases: Vec<(usize, Pending)>) {
         self.cites = (aliases.into_iter())
@@ -92,24 +112,11 @@ impl Running {
     /// runs keep whole every item at an anchor cited, which a pass that keeps none otherwise
     /// drops.
     pub(super) fn link_cites(&mut self) {
-        for c in &mut self.cites {
-            c.at = (|| {
-                let cited = Citation::parse(&c.alias.citation)?;
-                let a = (self.host.index(cited.analysis))
-                    .ok_or_else(|| format!("its analysis {:?} isn't decoded", cited.analysis))?;
-                let k = (self.lanes.iter().position(|l| l.id == a))
-                    .ok_or_else(|| format!("its analysis {:?} isn't drawn", cited.analysis))?;
-                let schema = &self.lanes[k].schema;
-                let kind = (schema.kind_id(cited.kind))
-                    .ok_or_else(|| format!("{} has no kind {:?}", cited.analysis, cited.kind))?;
-                let disc = cited
-                    .discriminator
-                    .map_or(Ok(0), str::parse)
-                    .map_err(|_| format!("its discriminator isn't one {} gives", cited.analysis))?;
-                let mut id = Id::new(kind, cited.anchor);
-                id.disc = disc;
-                Ok((k, id))
-            })();
+        let at: Vec<_> = (self.cites.iter())
+            .map(|c| self.find(&c.alias.citation))
+            .collect();
+        for (c, at) in self.cites.iter_mut().zip(at) {
+            c.at = at;
         }
         for k in 0..self.lanes.len() {
             let keep: Vec<Span> = (self.cites.iter())

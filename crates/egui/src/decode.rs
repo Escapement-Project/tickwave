@@ -628,17 +628,12 @@ fn panel(
             }
         })
         .collect();
-    let length = r.recording.length().max(1);
     let configured = (r.lanes.iter().enumerate())
         .map(|(k, l)| {
             let id = r.host.name(l.id);
             let inputs =
                 (recipe.analyses.iter().find(|a| a.id == id)).map_or(&[][..], |a| &a.inputs);
-            let reached = r.reached(k);
-            let done = reached.finished.is_none().then(|| {
-                let at = l.map.axis_saturating(reached.settled).clamp(0, length);
-                at as f64 / length as f64
-            });
+            let done = r.done(k);
             let items = match (r.held(k), &l.overview) {
                 (true, Some(o)) => o.top(),
                 _ => l.tally.top(),

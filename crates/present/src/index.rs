@@ -39,6 +39,24 @@ pub struct Line {
     pub from: Vec<Id>,
 }
 
+impl Line {
+    /// The items its characters came from, each once in the order they first come, and each
+    /// character's item by its place among them.
+    pub fn items(&self) -> (Vec<Id>, Vec<usize>) {
+        let mut items: Vec<Id> = vec![];
+        let from = (self.from.iter())
+            .map(|&id| match items.iter().position(|&i| i == id) {
+                Some(k) => k,
+                None => {
+                    items.push(id);
+                    items.len() - 1
+                }
+            })
+            .collect();
+        (items, from)
+    }
+}
+
 /// One analysis's store as the panel reads it.
 #[derive(Clone, Debug, Default)]
 pub struct Index {
@@ -784,7 +802,31 @@ mod tests {
         );
         for l in &index.lines {
             assert_eq!(l.from.len(), l.text.chars().count());
+            let (items, from) = l.items();
+            assert_eq!(from.len(), l.from.len());
+            let each: Vec<Id> = from.iter().map(|&k| items[k]).collect();
+            assert_eq!(each, l.from, "each character's item by its place");
+            let mut first: Vec<Id> = vec![];
+            for &id in &l.from {
+                if !first.contains(&id) {
+                    first.push(id);
+                }
+            }
+            assert_eq!(items, first, "each once, as they first come");
         }
+    }
+
+    /// A line of two items, the first again at its end: each once, in the order they first come.
+    #[test]
+    fn a_lines_items_are_each_once_and_each_character_names_its_own() {
+        let (a, b) = (Id::new(KindId(0), 10), Id::new(KindId(0), 20));
+        let line = Line {
+            start: 10,
+            at: (a, 0),
+            text: "abcd".into(),
+            from: vec![a, a, b, a],
+        };
+        assert_eq!(line.items(), (vec![a, b], vec![0, 0, 1, 0]));
     }
 
     #[test]

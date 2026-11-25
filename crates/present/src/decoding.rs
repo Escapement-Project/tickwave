@@ -85,6 +85,15 @@ pub struct Reached {
     pub finished: Option<Tick>,
 }
 
+/// Where an analysis's result comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// The decode record, which gives its chain whole.
+    Record,
+    /// The forward pass, and why the record doesn't give it.
+    Pass(String),
+}
+
 /// A recipe's analyses bound over a recording, as a view decodes and draws them.
 pub struct Running {
     pub host: Host,
@@ -391,6 +400,44 @@ impl Running {
                 .all(|l| l.overview.is_some())
     }
 
+    /// Where lane `k`'s result comes from: the record, where it gives the lane's chain whole, else
+    /// the forward pass, with what it takes from the record as why.
+    pub fn origin(&self, k: usize) -> Origin {
+        match self.held(k) {
+            true => Origin::Record,
+            false => Origin::Pass(self.recorded(k)),
+        }
+    }
+
+    /// The share of the recording lane `k`'s pass has settled, until it finishes.
+    pub fn done(&self, k: usize) -> Option<f64> {
+        let reached = self.reached(k);
+        let length = self.recording.length().max(1);
+        reached.finished.is_none().then(|| {
+            let at = (self.lanes[k].map.axis_saturating(reached.settled)).clamp(0, length);
+            at as f64 / length as f64
+        })
+    }
+
+    /// A view's line on the decode record, where it doesn't give every analysis's chain whole:
+    /// why, as the first such lane takes it, named where the record is read, and how far the
+    /// passes have come, the least of them, until every one has finished.
+    pub fn record_line(&self) -> Option<String> {
+        let passed: Vec<usize> = (0..self.lanes.len()).filter(|&k| !self.held(k)).collect();
+        let &first = passed.first()?;
+        let why = match &self.record {
+            Record::Read { .. } => format!("{}: {}", self.lanes[first].name, self.recorded(first)),
+            _ => self.recorded(first),
+        };
+        let done = (passed.iter())
+            .filter_map(|&k| self.done(k))
+            .reduce(f64::min);
+        Some(match done {
+            Some(d) => format!("{why}; decoding, {:.0} %", (d * 100.0).floor()),
+            None => format!("{why}; decoded"),
+        })
+    }
+
     /// What lane `k` takes from the decode record, as the Decoders tab says it.
     pub fn recorded(&self, k: usize) -> String {
         let reading = match &self.record {
@@ -602,6 +649,35 @@ impl Running {
             }
         }
         Ok(())
+    }
+
+    /// The window a view shows for lane `k`'s item at axis tick `at` to be decoded: `asked`'s
+    /// window centred there, halved while `ask` would neither derive it nor find `k`'s chain
+    /// covering it, as where its items crowd, and never narrower than `asked`'s width in ticks.
+    /// Inside the recording where it fits.
+    pub fn window_for(&self, k: usize, at: i64, asked: &Asked) -> Range<i64> {
+        let root = self.lanes[k].root;
+        let least = (asked.width.ceil() as i64).max(1);
+        let length = self.recording.length().max(1);
+        let mut span = (asked.window.end - asked.window.start).max(least);
+        loop {
+            let start = at.saturating_sub(span / 2);
+            let start = match span <= length {
+                true => start.clamp(0, length - span),
+                false => start,
+            };
+            let window = start..start.saturating_add(span);
+            let tried = Asked {
+                window: window.clone(),
+                ..asked.clone()
+            };
+            let left =
+                (self.wanted(&tried).into_iter()).any(|w| w.root == root && w.skipped.is_some());
+            if !left || span / 2 < least {
+                return window;
+            }
+            span /= 2;
+        }
     }
 
     /// What `ask` does with `asked` for each wire analysis lane, decided before it derives any:
