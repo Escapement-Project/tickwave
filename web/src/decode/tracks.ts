@@ -108,7 +108,7 @@ export class ViewDecode {
 
   /** Each analysis's track as it lays out. */
   get specs(): TrackSpec[] {
-    return (this.#bound?.analyses.analyses ?? []).map(specOf);
+    return (this.#analyses?.analyses ?? []).map(specOf);
   }
 
   get answers(): readonly (TrackAnswer | null)[] {
@@ -145,7 +145,7 @@ export class ViewDecode {
     if (this.#closed) return;
     this.#asking = null;
     this.#answered = asked;
-    this.#answers = this.#answers.map((_, k) => {
+    this.#answers = (this.#analyses?.analyses ?? []).map((_, k) => {
       const lane = lanes.find((l) => l.analysis === k);
       return lane ? { lane, columns: asked.columns } : null;
     });
@@ -190,7 +190,7 @@ export class ViewDecode {
       if (!was && this.finished) this.#hooks.decoders?.();
       this.#askAgain();
     } else if (p.push === "decoders") {
-      this.#analyses = p.analyses;
+      this.#setAnalyses(p.analyses);
       this.#hooks.decoders?.();
     } else if (p.push === "aliases") {
       this.#aliases = p.aliases;
@@ -209,15 +209,15 @@ export class ViewDecode {
   }
 
   /** The paint over the window last answered of each channel the decode paints, by channel: from
-   * its own analysis's answer, with that analysis's roles. A channel whose analysis answered no
-   * items, as in a crowded window, has none. */
+   * its own analysis's answer, with that analysis's roles, provisional where its window is. A
+   * channel whose analysis answered no items, as in a crowded window, has none. */
   get paint(): ReadonlyMap<string, DecodedPaint> {
     const paint = new Map<string, DecodedPaint>();
-    const analyses = this.#bound?.analyses;
+    const analyses = this.#analyses;
     for (const [channel, k] of analyses?.painted ?? []) {
-      const spans = this.#answers[k]?.lane.paint;
+      const lane = this.#answers[k]?.lane;
       const info = analyses?.analyses[k];
-      if (spans && info) paint.set(channel, { roles: info.roles, spans });
+      if (lane?.paint && info) paint.set(channel, { roles: info.roles, spans: lane.paint, provisional: lane.provisional });
     }
     return paint;
   }
@@ -230,11 +230,12 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.aliasState(alias) : Promise.resolve(null);
   }
 
-  /** Takes the settings `text`'s tables give; rejects with why not. */
+  /** Takes what `text`'s tables give: settings, analyses added, and analyses left out or bound
+   * otherwise; rejects with why not, the decode as it was. */
   async setRecipe(text: string): Promise<void> {
     if (!this.#decoding) return;
     this.#askedAgain = null;
-    this.#analyses = await this.#decoding.setRecipe(text);
+    this.#setAnalyses(await this.#decoding.setRecipe(text));
     this.#hooks.decoders?.();
   }
 
@@ -242,8 +243,16 @@ export class ViewDecode {
   async useRecording(alias: string, on: boolean): Promise<void> {
     if (!this.#decoding) return;
     this.#askedAgain = null;
-    this.#analyses = await this.#decoding.useRecording(alias, on);
+    this.#setAnalyses(await this.#decoding.useRecording(alias, on));
     this.#hooks.decoders?.();
+  }
+
+  /** The analyses as now bound: where they are others than before, added, left out or bound
+   * afresh, no answer drawn stands for them until the window is answered for them. */
+  #setAnalyses(a: Analyses): void {
+    const ids = (x: Analyses | null) => x?.analyses.map((y) => `${y.id}\n${y.decoder}`).join("\n");
+    if (ids(a) !== ids(this.#analyses)) this.#answers = a.analyses.map(() => null);
+    this.#analyses = a;
   }
 
   cite(citation: string): Promise<Cited | null> {

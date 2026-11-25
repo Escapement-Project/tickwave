@@ -960,6 +960,7 @@ export class TickwaveView extends TickwaveElement {
       },
       decoders: () => {
         if (this.#decode !== decode) return;
+        this.#tracksOf(decode);
         this.emit("tickwave-decode", this.decoders);
         for (const w of this.#watchers) w();
       },
@@ -988,6 +989,21 @@ export class TickwaveView extends TickwaveElement {
         void this.#applyCite();
       }
     });
+  }
+
+  /** The tracks laid out again where the analyses changed: one added, left out or bound afresh,
+   * as `recipe` can make them. The selection and the panel's tabs go with what they stood for. */
+  #tracksOf(decode: ViewDecode): void {
+    const plot = this.#plot;
+    const specs = decode.specs;
+    if (JSON.stringify(specs) === JSON.stringify(plot.tracksShown)) return;
+    plot.tracksShown = specs;
+    plot.trackAnswers = decode.answers;
+    plot.decodedPaint = decode.paint;
+    plot.decodedRoles = (decode.analyses?.analyses ?? []).flatMap((a) => a.roles);
+    this.#selectItem(null);
+    this.#panel.reset();
+    this.#layout(true);
   }
 
   /** `l`'s annotations with the decode's aliases of decoded items among them, each at its place
@@ -1159,7 +1175,8 @@ export class TickwaveView extends TickwaveElement {
   async #select(at: ItemAt, move: boolean, known: Selected | null = null): Promise<void> {
     const seq = ++this.#selectSeq;
     const decode = this.#decode;
-    const info = decode?.bound?.analyses.analyses[at.analysis];
+    // The analyses as they stand, not as bound: a recipe may have added one since.
+    const info = decode?.analyses?.analyses[at.analysis];
     if (!decode || !info) {
       this.#none(null, false);
       return;

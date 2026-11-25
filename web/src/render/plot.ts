@@ -34,7 +34,7 @@ import {
   type DigitalColumns,
   type Grid,
 } from "./columns.ts";
-import { boxAt, drawTracks, trackGutter, trackHeight, type Box, type DecodedPaint, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
+import { boxAt, DASH, drawTracks, PALE, trackGutter, trackHeight, type Box, type DecodedPaint, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
 import { looks } from "./shade.ts";
@@ -143,7 +143,12 @@ interface Stretch {
   readonly weight: number;
   /** In line widths; null for a solid line. */
   readonly dash: readonly number[] | null;
+  /** Its opacity: `PALE` where a decode's paint from a provisional window draws it. */
+  readonly alpha: number;
 }
+
+/** Added to a role's name where a decode's paint from a provisional window gives it. */
+const PROVISIONAL = "\u0001provisional";
 
 /** A digital row's fills: each layer's alpha, a column a device pixel from `left`, and the
  * layer's top and depth in device pixels, the band's and each rail's. */
@@ -203,10 +208,6 @@ export interface Layout {
 
 const AXIS_PX = 11;
 const LANE_ROW = 18;
-/** An alias's lane note: its alpha while pending, as a provisional window's items take, and the
- * dash and gap, in CSS pixels, of a pending or missing one, as egui draws cited markers. */
-const ALIAS_PALE = 0.35;
-const ALIAS_DASH = [3, 2];
 const AXIS_HEIGHT = 24;
 /** A group's head band: its name at the labels' size, with room above and below. */
 const HEAD_PX = 22;
@@ -1053,13 +1054,13 @@ export class Plot {
     const decodedRow = this.decodedPaint.has(c.name);
     const groups = new Map<string, Stretch[]>();
     for (const s of stretches) {
-      const key = s.dash || !decodedRow ? `${groups.size}` : `${s.colour}\n${s.weight}`;
+      const key = s.dash || !decodedRow ? `${groups.size}` : `${s.colour}\n${s.weight}\n${s.alpha}`;
       const g = groups.get(key);
       if (g) g.push(s);
       else groups.set(key, [s]);
     }
     for (const group of groups.values()) {
-      const { colour, weight, dash } = group[0];
+      const { colour, weight, dash, alpha } = group[0];
       const lw = width(weight);
       ctx.lineWidth = lw;
       // A dash is in line widths, the role's weight included.
@@ -1077,6 +1078,7 @@ export class Plot {
         for (const [a, b] of spans) ctx.rect(a, r.top * dpr, b - a, r.height * dpr);
         ctx.clip();
         ctx.strokeStyle = colour;
+        ctx.globalAlpha = alpha;
         if (dash) {
           // One phase along the stretch, from its start or the data's after a gap, in whatever
           // paths its line is in.
@@ -1092,7 +1094,7 @@ export class Plot {
         }
         ctx.fillStyle = colour;
         if (shapes.fills) this.#drawFills(shapes.fills, colour);
-        ctx.globalAlpha = coarse ? UNRESOLVED_ALPHA : 1;
+        ctx.globalAlpha = (coarse ? UNRESOLVED_ALPHA : 1) * alpha;
         ctx.fill(shapes.fill);
         ctx.restore();
       }
@@ -1147,10 +1149,11 @@ export class Plot {
     const spans: PaintSpan[] = [];
     // A decode's paint first, so a sidecar's annotation painting the same stretch wins.
     const decoded = this.decodedPaint.get(channel);
+    const mark = decoded?.provisional ? PROVISIONAL : "";
     if (decoded) {
       for (const [role, start, end] of decoded.spans) {
         const name = decoded.roles[role];
-        if (name !== undefined) spans.push({ from: Math.round(this.xAt(start) * dpr), to: Math.round(this.xAt(end) * dpr), role: name });
+        if (name !== undefined) spans.push({ from: Math.round(this.xAt(start) * dpr), to: Math.round(this.xAt(end) * dpr), role: name + mark });
       }
     }
     const declared = this.annotations?.declared.roles ?? [];
@@ -1161,12 +1164,20 @@ export class Plot {
       }
     }
     const roles = this.#rolesWithDecoded();
+    // Each role a second time where the decode's paint is provisional, so the cut keeps where it
+    // draws and the sidecar's over it doesn't.
+    const cut = mark ? [...roles, ...roles.map((r) => ({ ...r, name: r.name + mark }))] : roles;
     const lookOf = new Map<string, Look>();
-    return paintStretches(spans, roles, px0, px1).map(({ px0, px1, role }) => {
-      if (role === null) return { px0, px1, colour: p.trace, weight: p.lineWeight, dash: null };
-      let look = lookOf.get(role);
-      if (!look) lookOf.set(role, (look = roleLook(p, roles, role)!));
-      return { px0, px1, colour: look.colour, weight: p.lineWeight + look.weight, dash: look.dash };
+    return paintStretches(spans, cut, px0, px1).map(({ px0, px1, role }) => {
+      if (role === null) return { px0, px1, colour: p.trace, weight: p.lineWeight, dash: null, alpha: 1 };
+      const provisional = mark !== "" && role.endsWith(mark);
+      const name = provisional ? role.slice(0, -mark.length) : role;
+      let look = lookOf.get(name);
+      if (!look) lookOf.set(name, (look = roleLook(p, roles, name)!));
+      const weight = p.lineWeight + look.weight;
+      if (!provisional) return { px0, px1, colour: look.colour, weight, dash: look.dash, alpha: 1 };
+      // Its role's dash where it has one, else the provisional dash, in line widths.
+      return { px0, px1, colour: look.colour, weight, dash: look.dash ?? DASH.map((d) => d / weight), alpha: PALE };
     });
   }
 
@@ -1529,8 +1540,9 @@ export class Plot {
       // An alias of a decoded item: pending, pale and dashed; missing, dashed in the attention ink.
       const look = this.aliasNotes.get(n.id)?.look ?? "current";
       const ink = look === "missing" ? p.attention : emphasised ? p.ink : p.ink2;
-      ctx.globalAlpha = look === "pending" ? ALIAS_PALE : 1;
-      ctx.setLineDash(look === "current" ? [] : ALIAS_DASH);
+      // Pending, as a provisional window's items; pending or missing, dashed as egui's markers.
+      ctx.globalAlpha = look === "pending" ? PALE : 1;
+      ctx.setLineDash(look === "current" ? [] : [...DASH]);
       ctx.strokeStyle = ink;
       ctx.lineWidth = 1;
       ctx.beginPath();

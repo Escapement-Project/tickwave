@@ -17,11 +17,13 @@ const PAD = 3;
 const HATCH = 6;
 /** The names column's room between a track's name and its rows' names. */
 const NAME_GAP = 12;
-/** Opacity of a provisional window's shapes, and of a part's fill in its role's colour. */
-const PALE = 0.35;
+/** Opacity of a provisional window's shapes, its paint on the wire and a pending alias's note,
+ * and its dash and gap in CSS pixels: as egui draws them, testdata/present/provisional.json
+ * holding both views to them. */
+export const PALE = 0.35;
+export const DASH: readonly number[] = [3, 2];
+/** Opacity of a part's fill in its role's colour. */
 const PART = 0.18;
-/** A provisional window's dashed outline, in CSS pixels. */
-const DASH = [4, 3];
 
 /** An analysis as its track lays it out: its name, its lanes, whether it has a parts row, each
  * named row by its first lane, and its roles by place, as the decode worker binds it. */
@@ -51,6 +53,8 @@ export interface TrackAnswer {
 export interface DecodedPaint {
   readonly roles: readonly string[];
   readonly spans: readonly (readonly [number, number, number])[];
+  /** From a window decoded ahead of the forward pass: drawn pale and dashed, as its items are. */
+  readonly provisional: boolean;
 }
 
 /** A box drawn this frame, for the pointer to find. */
@@ -205,7 +209,7 @@ function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
   }
   if (answer.lane.provisional) {
     ctx.strokeStyle = p.ink2;
-    ctx.setLineDash(DASH);
+    ctx.setLineDash([...DASH]);
     ctx.beginPath();
     ctx.moveTo(d.plotLeft, bottom + PAD / 2);
     ctx.lineTo(d.plotRight, bottom + PAD / 2);
@@ -251,7 +255,7 @@ class Batch {
         } else {
           ctx.strokeStyle = look.style;
           ctx.lineWidth = look.width;
-          ctx.setLineDash(look.dash ? DASH : []);
+          ctx.setLineDash(look.dash ? [...DASH] : []);
           ctx.beginPath();
           for (let i = 0; i < r.length; i += 4) ctx.rect(r[i], r[i + 1], r[i + 2], r[i + 3]);
           ctx.stroke();
