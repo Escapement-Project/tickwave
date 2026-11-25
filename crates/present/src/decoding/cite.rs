@@ -44,6 +44,23 @@ pub struct Marker {
     pub hover: String,
 }
 
+/// A sidecar's alias of a decoded item as a view's annotation lane draws it: its place in sidecar
+/// order, the lane of the analysis it cites (None where it names none bound), its anchor on the
+/// axis, where its lane and label sit in every state, how it looks and why, and the annotation it
+/// stands for: the alias resolved while current, else its own fields at its anchor. `deriving`
+/// while a window chain derives its item from the record's checkpoint.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Aliased {
+    pub place: usize,
+    pub analysis: Option<usize>,
+    pub anchor: i64,
+    pub look: Look,
+    /// Where it stands, as the Decoders tab says it.
+    pub state: String,
+    pub deriving: bool,
+    pub annotation: Annotation,
+}
+
 /// How a cited marker draws: current, as any marker; pending, pale and dashed, as a provisional
 /// window's items; missing, dashed in the attention ink. Each keeps its label in its row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -359,10 +376,7 @@ impl Running {
     pub fn cited_markers(&self) -> Vec<Marker> {
         (self.cites.iter())
             .map(|c| {
-                let anchor = match c.at {
-                    Ok((k, id)) => self.lanes[k].map.axis_saturating(id.anchor),
-                    Err(_) => (Citation::parse(&c.alias.citation)).map_or(0, |cited| cited.anchor),
-                };
+                let anchor = self.anchor_of(c);
                 let own = (c.alias.label.as_deref())
                     .filter(|l| !l.is_empty())
                     .unwrap_or(&c.alias.citation);
@@ -405,20 +419,91 @@ impl Running {
             .collect()
     }
 
+    /// Each alias as a view's annotation lane draws it.
+    pub fn aliased(&self) -> Vec<Aliased> {
+        (self.cites.iter())
+            .map(|c| {
+                let anchor = self.anchor_of(c);
+                let (look, annotation) = match &c.state {
+                    Cited::Current { marker, .. } => (Look::Current, (**marker).clone()),
+                    other => {
+                        let alias = &c.alias;
+                        let cited = Citation::parse(&alias.citation)
+                            .ok()
+                            .map(|x| x.kind.to_owned());
+                        let look = match other {
+                            Cited::Missing(_) => Look::Missing,
+                            _ => Look::Pending,
+                        };
+                        let own = Annotation {
+                            id: alias.id.clone(),
+                            source: None,
+                            target: Some(alias.citation.clone()),
+                            start: anchor,
+                            end: None,
+                            channels: vec![],
+                            label: alias.label.clone().filter(|l| !l.is_empty()),
+                            kind: alias.kind.clone().or(cited),
+                            text: alias.text.clone(),
+                            paint: alias.paint.clone(),
+                            measure: None,
+                            values: alias.values.clone(),
+                        };
+                        (look, own)
+                    }
+                };
+                Aliased {
+                    place: c.place,
+                    analysis: c.at.as_ref().ok().map(|&(k, _)| k),
+                    anchor,
+                    look,
+                    state: state_of(&c.state),
+                    deriving: c.deriving.is_some(),
+                    annotation,
+                }
+            })
+            .collect()
+    }
+
+    /// Where alias `id` stands in this view, as a reference's line says it: current with its
+    /// label, or pending or missing and why; and the lane of the analysis it cites. None for an id
+    /// no alias has.
+    pub fn alias_state(&self, id: &str) -> Option<(Look, String, Option<usize>)> {
+        let c = self.cites.iter().find(|c| c.alias.id == id)?;
+        let k = c.at.as_ref().ok().map(|&(k, _)| k);
+        Some(match &c.state {
+            Cited::Current { marker, .. } => {
+                let label = marker.label.as_deref().unwrap_or(&c.alias.citation);
+                (Look::Current, format!("current: {label}"), k)
+            }
+            Cited::Pending(why) => (Look::Pending, format!("pending, {why}"), k),
+            Cited::Missing(why) => (Look::Missing, format!("missing, {why}"), k),
+        })
+    }
+
+    /// Alias `c`'s anchor on the axis: its citation's, through its analysis's mapping where it
+    /// names one bound.
+    fn anchor_of(&self, c: &Cite) -> i64 {
+        match c.at {
+            Ok((k, id)) => self.lanes[k].map.axis_saturating(id.anchor),
+            Err(_) => (Citation::parse(&c.alias.citation)).map_or(0, |cited| cited.anchor),
+        }
+    }
+
     /// Each alias's id and where it stands, as the Decoders tab says it.
     pub fn cited_lines(&self) -> Vec<(String, String)> {
         (self.cites.iter())
-            .map(|c| {
-                let state = match &c.state {
-                    Cited::Current { record: true, .. } => "current, from the decode record".into(),
-                    Cited::Current { record: false, .. } => {
-                        "current, from the pass with these settings".into()
-                    }
-                    Cited::Pending(why) => format!("pending, {why}"),
-                    Cited::Missing(why) => format!("missing, {why}"),
-                };
-                (c.alias.citation.clone(), state)
-            })
+            .map(|c| (c.alias.citation.clone(), state_of(&c.state)))
             .collect()
+    }
+}
+
+/// Where a cited item stands, as the Decoders tab says it.
+fn state_of(state: &Cited) -> String {
+    match state {
+        Cited::Current { record: true, .. } => "current, from the decode record".into(),
+        Cited::Current { record: false, .. } => "current, from the pass with these settings".into(),
+        Cited::Pending(why) => format!("pending, {why}"),
+        Cited::Missing(why) => format!("missing, {why}"),
     }
 }

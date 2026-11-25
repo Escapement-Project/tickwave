@@ -183,7 +183,8 @@ pub struct Lane {
     pub estimate: Option<Density>,
     /// The channel whose source's timeline its items are on.
     timeline: usize,
-    /// The lane of the analysis it is stacked on, and of the wire analysis under it all.
+    /// The lane of the analysis it is stacked on, always an earlier one, and of the wire analysis
+    /// under it all.
     pub reads: Option<usize>,
     pub root: usize,
     /// The decode record's density overview, its summaries counted, where the record gives the
@@ -398,6 +399,94 @@ impl Running {
             && (self.lanes.iter())
                 .filter(|l| l.root == root)
                 .all(|l| l.overview.is_some())
+    }
+
+    /// The settings lane `k` takes from a `[[decode]]` table's `given` ones: each it takes, the
+    /// table's where it gives it, else its default.
+    pub fn settings_of(&self, k: usize, given: &[(String, Setting)]) -> Vec<(String, Setting)> {
+        let id = self.lanes[k].id;
+        let (def, bound) = (self.host.definition(id), self.host.settings(id));
+        (def.settings.iter())
+            .filter(|d| d.applies_to(bound.input()))
+            .filter_map(|d| {
+                let table = given.iter().find(|(n, _)| d.name == n.as_str());
+                let value = table
+                    .map(|(_, v)| v.clone())
+                    .or_else(|| default_of(&d.ty))?;
+                Some((d.name.to_string(), value))
+            })
+            .collect()
+    }
+
+    /// Lane `k`'s settings as recipe `r` gives them, its defaults left out, by name: None where
+    /// `r` holds no analysis of its id.
+    fn settings_in(&self, k: usize, r: &Recipe) -> Option<Vec<(String, Setting)>> {
+        let id = self.lanes[k].id;
+        let a = (r.analyses.iter()).find(|a| a.id == self.host.name(id))?;
+        let def = self.host.definition(id);
+        let tick = self.host.settings(id).tick();
+        let mut settings = not_default(def, self.settings_of(k, &a.settings), tick);
+        settings.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(settings)
+    }
+
+    /// Lane `k` and the lanes it reads, down to its wire analysis's: what its items are decoded
+    /// from. An analysis stacked on `k` changes none of them.
+    pub fn decoded_from(&self, k: usize) -> Vec<usize> {
+        std::iter::successors(Some(k), |&j| self.lanes[j].reads).collect()
+    }
+
+    /// Whether lane `k`'s items are decoded with other settings in recipe `to` than in recipe
+    /// `from`: its own, or those of an analysis it reads (`decoded_from`).
+    pub fn differs(&self, k: usize, from: &Recipe, to: &Recipe) -> bool {
+        (self.decoded_from(k).into_iter())
+            .any(|j| self.settings_in(j, from) != self.settings_in(j, to))
+    }
+
+    /// The changes that take the analyses bound under recipe `now` to recipe `to`: each analysis's
+    /// settings, where they differ. Or why not, where `to` adds an analysis, leaves one out, or
+    /// binds one otherwise, changes only a Decoders tab makes, or gives an analysis settings its
+    /// decoder refuses. Each change is checked here, so making them refuses none.
+    pub fn recipe_changes(&self, now: &Recipe, to: &Recipe) -> Result<Vec<Change>, String> {
+        for a in &to.analyses {
+            let Some(b) = now.analyses.iter().find(|b| b.id == a.id) else {
+                return Err(format!(
+                    "the tables add an analysis, {}; only settings change here",
+                    a.id
+                ));
+            };
+            if (a.decoder.as_str(), a.version, &a.inputs)
+                != (b.decoder.as_str(), b.version, &b.inputs)
+            {
+                return Err(format!(
+                    "{} takes another decoder or other inputs; only settings change here",
+                    a.id
+                ));
+            }
+        }
+        if let Some(b) = (now.analyses.iter()).find(|b| !to.analyses.iter().any(|a| a.id == b.id)) {
+            return Err(format!(
+                "the tables leave out an analysis, {}; only settings change here",
+                b.id
+            ));
+        }
+        let mut changes = vec![];
+        for k in 0..self.lanes.len() {
+            let name = self.host.name(self.lanes[k].id);
+            let Some(a) = to.analyses.iter().find(|a| a.id == name) else {
+                continue;
+            };
+            if self.settings_in(k, now) != self.settings_in(k, to) {
+                let settings = self.settings_of(k, &a.settings);
+                let given: Vec<(&str, Setting)> = (settings.iter())
+                    .map(|(n, v)| (n.as_str(), v.clone()))
+                    .collect();
+                (self.host.check_settings(self.lanes[k].id, &given))
+                    .map_err(|e| format!("{name}: {e}"))?;
+                changes.push(Change::Settings(k, settings));
+            }
+        }
+        Ok(changes)
     }
 
     /// Where lane `k`'s result comes from: the record, where it gives the lane's chain whole, else
@@ -1064,19 +1153,21 @@ fn not_default(
                 let ticks = |x: escapement_tickwave_decode::Time| tick.and_then(|k| x.ticks(k));
                 return t != default && (ticks(*t).is_none() || ticks(*t) != ticks(*default));
             }
-            let default = match &d.ty {
-                SettingType::Flag { default } => Setting::Flag(*default),
-                SettingType::Int { default, .. } => Setting::Int(*default),
-                SettingType::Choice { names, default } => match names.get(*default) {
-                    Some(n) => Setting::Name(n.clone()),
-                    None => return true,
-                },
-                SettingType::List { default, .. } => Setting::List(default.clone()),
-                _ => return true,
-            };
-            *v != default
+            default_of(&d.ty).is_none_or(|default| *v != default)
         })
         .collect()
+}
+
+/// A setting type's default, as a value.
+fn default_of(ty: &SettingType) -> Option<Setting> {
+    Some(match ty {
+        SettingType::Flag { default } => Setting::Flag(*default),
+        SettingType::Int { default, .. } => Setting::Int(*default),
+        SettingType::Choice { names, default } => Setting::Name(names.get(*default)?.clone()),
+        SettingType::List { default, .. } => Setting::List(default.clone()),
+        SettingType::Time { default } => Setting::Time(*default),
+        _ => return None,
+    })
 }
 
 /// Time setting `id` as `bound` holds it: its ticks, as a time.
