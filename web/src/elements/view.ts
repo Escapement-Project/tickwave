@@ -200,6 +200,24 @@ export interface DecoderState {
   readonly why: string | null;
 }
 
+/** The element that scrolls `from` into view: its nearest ancestor, across shadow roots, whose
+ * content overflows it, else the page. */
+function scroller(from: Element): Element | null {
+  for (let e: Element | null = from.parentElement ?? ((from.getRootNode() as ShadowRoot).host ?? null); e; ) {
+    const y = getComputedStyle(e).overflowY;
+    if ((y === "auto" || y === "scroll") && e.scrollHeight > e.clientHeight) return e;
+    e = e.parentElement ?? ((e.getRootNode() as ShadowRoot).host ?? null);
+  }
+  return document.scrollingElement;
+}
+
+/** `v` as JSON with each object's keys in order, so tables that hold the same read the same. */
+function ordered(v: unknown): string {
+  return JSON.stringify(v, (_, x: unknown) =>
+    x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x,
+  );
+}
+
 /** Whether `a` and `b` are the same item, or both none. */
 function sameItem(a: Picked | null, b: Picked | null): boolean {
   return a === null || b === null ? a === b : a.analysis === b.analysis && sameKey(a.key, b.key);
@@ -279,6 +297,8 @@ export class TickwaveView extends TickwaveElement {
    * it binds. */
   #decode: ViewDecode | null = null;
   #decodeKey = "";
+  /** The recording and the aliases the decode was bound for, apart from its tables. */
+  #decodeAt = "";
   /** The item selected on a track, and the box the pointer is on. */
   #selectedItem: SelectedItem | null = null;
   #hoverBox: Box | null = null;
@@ -362,6 +382,9 @@ export class TickwaveView extends TickwaveElement {
       go: (at) => void this.#select(at, true),
       back: () => this.#plotBox.focus(),
       copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
+      decoding: () => ({ analyses: this.#decode?.analyses ?? null, aliases: this.#decode?.aliases ?? null, progress: this.#decode?.progress ?? [] }),
+      change: (c) => this.#readerChange((d) => d.change(c)),
+      useRecordingAll: (on) => this.#readerChange((d) => d.useRecordingAll(on)),
     });
     this.#readout.before(this.#panel.el);
     this.#plot = new Plot(this.root.querySelector("canvas")!, {
@@ -921,13 +944,22 @@ export class TickwaveView extends TickwaveElement {
   /**
    * The recording's decode, bound once its sidecar's `[[decode]]` tables are known, and again for
    * another recording or other tables. Until it binds, the plot holds its layout, so its first
-   * frame lays every track out with its rows.
+   * frame lays every track out with its rows. Tables that are the decode's own as the reader has
+   * them, as an editor writes a reader's change back into the sidecar, bind nothing: the decode
+   * goes on, its passes, selection and panel as they are.
    */
   #decodeFor(l: Loaded): void {
     const d = l.annotations.decode;
     const key = d.analyses.length === 0 ? "" : `${l.src.href}\n${JSON.stringify(d.analyses)}\n${JSON.stringify(d.pending)}`;
     if (key === this.#decodeKey) return;
+    const at = `${l.src.href}\n${JSON.stringify(d.pending)}`;
+    const own = this.#decode?.analyses?.tables;
+    if (key !== "" && at === this.#decodeAt && own && ordered(own) === ordered(d.analyses)) {
+      this.#decodeKey = key;
+      return;
+    }
     this.#decodeKey = key;
+    this.#decodeAt = at;
     this.#decode?.close();
     this.#decode = null;
     const plot = this.#plot;
@@ -957,10 +989,12 @@ export class TickwaveView extends TickwaveElement {
         if (this.#decode !== decode) return;
         this.#showRecordLine(decode.line);
         this.#panel.refresh();
+        this.#panel.progressed();
       },
       decoders: () => {
         if (this.#decode !== decode) return;
         this.#tracksOf(decode);
+        this.#panel.analysesChanged();
         this.emit("tickwave-decode", this.decoders);
         for (const w of this.#watchers) w();
       },
@@ -1002,7 +1036,7 @@ export class TickwaveView extends TickwaveElement {
     plot.decodedPaint = decode.paint;
     plot.decodedRoles = (decode.analyses?.analyses ?? []).flatMap((a) => a.roles);
     this.#selectItem(null);
-    this.#panel.reset();
+    this.#panel.tracksChanged();
     this.#layout(true);
   }
 
@@ -1038,13 +1072,14 @@ export class TickwaveView extends TickwaveElement {
       this.#renderKinds();
       this.#renderSteps();
     }
+    this.#panel.aliased();
     for (const w of this.#watchers) w();
   }
 
   /** The view's `[[decode]]` tables as TOML, the reader's changes in them; null where it decodes
-   * nothing. Setting it takes the settings its tables give: an analysis added, left out or bound
-   * otherwise is refused, with why in the view's notice. Set before the decode binds, it applies
-   * once it has. */
+   * nothing. Setting it takes what its tables give: settings, analyses added, and analyses left
+   * out or bound otherwise; tables the decoders refuse leave the decode as it was, with why in the
+   * view's notice. Set before the decode binds, it applies once it has. */
   get recipe(): string | null {
     return this.#decode?.analyses?.recipe ?? null;
   }
@@ -1069,6 +1104,32 @@ export class TickwaveView extends TickwaveElement {
   [ALIAS](id: string): Promise<AliasState | null> {
     const alias = this.#loaded?.annotations.decode.pending.some((w) => w.alias.id === id);
     return alias && this.#decode?.bound ? this.#decode.aliasState(id) : Promise.resolve(null);
+  }
+
+  /** A reader's change, from the Decoders tab: fires `tickwave-recipe` once made. One refused
+   * changes nothing, and the tab says why. The panel keeps its place on screen: the record line
+   * takes its room at once, as the change may have the record give less, and the page scrolls by
+   * what grew above the panel, a track added or the line. */
+  async #readerChange(make: (d: ViewDecode) => Promise<void>): Promise<void> {
+    const decode = this.#decode;
+    if (!decode?.bound) return;
+    const top = this.#panel.el.getBoundingClientRect().top;
+    if (this.#recordLine.hidden) {
+      this.#recordLine.hidden = false;
+      this.#recordLine.style.visibility = "hidden";
+      // A line's height before it has its words.
+      if (this.#recordLine.textContent === "") this.#recordLine.textContent = "\u00a0";
+    }
+    try {
+      await make(decode);
+    } catch (e) {
+      if (this.#decode === decode && !isAbort(e)) this.fail(e);
+      return;
+    } finally {
+      const grew = this.#panel.el.getBoundingClientRect().top - top;
+      if (grew !== 0) scroller(this)?.scrollBy(0, grew);
+    }
+    if (this.#decode === decode && decode.analyses?.refused === null) this.emit("tickwave-recipe", { recipe: this.recipe });
   }
 
   /** A reader's change, from a reference's control: fires `tickwave-recipe`. */

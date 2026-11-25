@@ -8,7 +8,7 @@ import { isAbort } from "../source.ts";
 import type { DecodedPaint, TrackAnswer, TrackSpec } from "../render/decoded.ts";
 import { isRegistered, registeredFile } from "../wasm/client.ts";
 import { Decoding } from "./client.ts";
-import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, Selected, TextPage } from "./protocol.ts";
+import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Change, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, Selected, TextPage } from "./protocol.ts";
 
 interface Asked {
   readonly window: { readonly start: number; readonly end: number };
@@ -99,6 +99,11 @@ export class ViewDecode {
    * every analysis whole. */
   get line(): string | null {
     return this.#line;
+  }
+
+  /** How far each analysis's pass has gone, and its items, as last told. */
+  get progress(): readonly Progress[] {
+    return this.#progress;
   }
 
   /** Whether every analysis's pass has finished, or the record gives it whole. */
@@ -244,6 +249,23 @@ export class ViewDecode {
     if (!this.#decoding) return;
     this.#askedAgain = null;
     this.#setAnalyses(await this.#decoding.useRecording(alias, on));
+    this.#hooks.decoders?.();
+  }
+
+  /** Every analysis on the recording's settings, as the tables bound it, or back on the
+   * reader's. */
+  async useRecordingAll(on: boolean): Promise<void> {
+    if (!this.#decoding) return;
+    this.#askedAgain = null;
+    this.#setAnalyses(await this.#decoding.useRecordingAll(on));
+    this.#hooks.decoders?.();
+  }
+
+  /** A change from the Decoders tab: made, or refused with why in the analyses' `refused`. */
+  async change(change: Change): Promise<void> {
+    if (!this.#decoding) return;
+    this.#askedAgain = null;
+    this.#setAnalyses(await this.#decoding.change(change));
     this.#hooks.decoders?.();
   }
 

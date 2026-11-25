@@ -1,0 +1,456 @@
+// A decoded view's Decoders tab, on e2e/pages/view.html: each action a reader takes in it, what
+// it does to the decode and to `decoders`, `tickwave-recipe`, and its controls holding their
+// places; the window a change decodes ahead of the pass; and the Open page's editor taking the
+// tables into the sidecar's text. On the fixtures scripts/generate.ts writes with the CLI.
+
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { existsSync, readFileSync } from "node:fs";
+
+const VIEW = "/e2e/pages/view.html";
+/** The SWD capture with its sidecar's table, and a record of it. */
+const RECORD = "fixtures/decoding.record.tickwave";
+const READ = { start: 377_000_000, end: 377_150_000 };
+/** The capture's first read, as SWD's transfer. */
+const TRANSFER = "wire/transfer/377095057";
+/** 48 ms of synthetic SWD with a record the CLI wrote, and its last 60 µs, where the pass reaches
+ * last. */
+const LONG = "fixtures/swd-long-aliases.record.tickwave";
+const END = { start: 47_981_626, end: 48_041_626 };
+const SITE = "/dist/site/";
+
+test.skip(![RECORD, LONG, "dist/site/open.html"].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it, and the site built");
+
+/** Opens a view, counting each `tickwave-recipe` it fires with its recipe. */
+async function open(page: Page, query: string): Promise<Locator> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { recipes: string[] };
+    w.recipes = [];
+    document.addEventListener("DOMContentLoaded", () =>
+      document.querySelector("#v")!.addEventListener("tickwave-recipe", (e) => w.recipes.push((e as CustomEvent<{ recipe: string }>).detail.recipe)),
+    );
+  });
+  await page.goto(`${VIEW}?open&${query}`);
+  const view = page.locator("#v");
+  await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
+  await settled(view);
+  return view;
+}
+
+const settled = (view: Locator) => view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+const decoders = (view: Locator) => view.evaluate((v) => (v as unknown as { decoders: { id: string; from: string }[] }).decoders.map((d) => [d.id, d.from]));
+const settings = (view: Locator, k = 0) => view.evaluate((v, k) => (v as unknown as { decoders: { settings: Record<string, unknown> }[] }).decoders[k]?.settings ?? null, k);
+const recipes = (page: Page) => page.evaluate(() => (window as unknown as { recipes: string[] }).recipes);
+const selected = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: { analysis: string } | null }).selectedItem);
+
+/** Clicks the tracks at tick `t`, `dy` CSS pixels under the first track's first lane. */
+async function clickTracks(page: Page, view: Locator, t: number, dy = 0): Promise<void> {
+  const at = await view.evaluate(
+    (v, [t, dy]) => {
+      const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+      const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
+      const [a, b] = [c.width * 0.4, c.width * 0.6];
+      const [ta, tb] = [tickAt(a), tickAt(b)];
+      const handles = [...v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')];
+      return { x: c.x + a + ((t - ta) / (tb - ta)) * (b - a), y: c.y + handles.at(-1)!.offsetTop + 16 + dy };
+    },
+    [t, dy] as const,
+  );
+  await page.mouse.click(at.x, at.y);
+}
+
+/** The Decoders tab, opened as a reader does: an item selected, then the tab. */
+async function tab(view: Locator): Promise<Locator> {
+  await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), TRANSFER);
+  await expect(view.locator(".panel")).toBeVisible();
+  await view.locator("[role=tab][data-tab=decoders]").click();
+  return view.locator(".panel .body");
+}
+
+/** Where `l` is on screen: null while a redraw of the tab has it between elements. */
+const box = async (l: Locator) => {
+  const b = await l.boundingBox();
+  return b && { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width) };
+};
+
+/** Where `l` is on screen, scrolled into the tab's view: as often as a late answer drawing the tab
+ * again takes. */
+async function placed(l: Locator): Promise<NonNullable<Awaited<ReturnType<typeof box>>>> {
+  let at: Awaited<ReturnType<typeof box>> = null;
+  await expect(async () => {
+    await l.scrollIntoViewIfNeeded();
+    at = await box(l);
+    expect(at).not.toBeNull();
+  }).toPass();
+  return at!;
+}
+
+test("a setting stepped, a flag turned, a decoder added on SWD, a list's row typed and the decoder removed: each fires tickwave-recipe once and leaves its control where it was", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const body = await tab(view);
+  const more = body.getByRole("button", { name: "turnaround: one more" });
+  const at = await placed(more);
+  await more.click();
+  await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
+  await expect(body.locator(".stepper .held > span:not(.widest)").first()).toHaveText("2");
+  await expect.poll(() => box(more)).toEqual(at);
+  expect((await recipes(page)).length).toBe(1);
+  expect((await recipes(page))[0]).toContain("turnaround = 2");
+  const on = body.locator("button[data-key='wire orundetect on']");
+  const onAt = await placed(on);
+  await on.click();
+  await expect.poll(() => settings(view)).toMatchObject({ orundetect: true });
+  await expect(on).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => box(on)).toEqual(onAt);
+  expect((await recipes(page)).length).toBe(2);
+  // A decoder reading SWD's transfers, at once: the panel stays on the tab, and the button where
+  // it was, as ADIv5's track comes in above the panel and its settings above the button.
+  const fit = body.getByRole("button", { name: "ADIv5 on SWD" });
+  const fitAt = await placed(fit);
+  await fit.click();
+  await expect.poll(() => decoders(view)).toEqual([
+    ["wire", "pass"],
+    ["adiv5", "pass"],
+  ]);
+  await expect(view.locator("[role=tab][data-tab=decoders]")).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => box(fit)).toEqual(fitAt);
+  expect((await recipes(page)).length).toBe(3);
+  // A list's row, typed in hex and taken on Enter, shows as typed.
+  const row = body.getByRole("textbox", { name: "idr: AP 0" });
+  await row.fill("0x2477_0011");
+  await row.press("Enter");
+  await expect.poll(() => settings(view, 1)).toMatchObject({ idr: [0x24770011] });
+  await expect(body.getByRole("textbox", { name: "idr: AP 0" })).toHaveValue("0x24770011");
+  expect((await recipes(page)).length).toBe(4);
+  // Junk is refused in the decoders' words: nothing changes, the row keeps what was typed.
+  const next = body.getByRole("textbox", { name: "idr: AP 1" });
+  await next.fill("zz");
+  await next.press("Enter");
+  await expect(body.locator(".decoders-bar .status")).toHaveText("Not done: idr: At most 256 whole numbers, each from -1 to 0xFFFFFFFF.");
+  await expect(body.getByRole("textbox", { name: "idr: AP 1" })).toHaveValue("zz");
+  await expect(body.getByRole("textbox", { name: "idr: AP 1" })).toHaveAttribute("aria-invalid", "true");
+  expect(await settings(view, 1)).toMatchObject({ idr: [0x24770011] });
+  expect((await recipes(page)).length).toBe(4);
+  // Removed, and every decoder reading it with it.
+  await body.getByRole("button", { name: "Remove ADIv5" }).click();
+  await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
+  expect((await recipes(page)).length).toBe(5);
+  await expect(body.locator(".decoders-bar .status")).toHaveText("");
+});
+
+test("a wire decoder and a preset added through their forms, a toggle closing its form, and the tab's control putting the recording's settings back and the reader's again", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const body = await tab(view);
+  // A form opens under the toggles, and its toggle closes it again.
+  const swd = body.locator("button[data-key='add wire 0']");
+  await swd.click();
+  await expect(swd).toHaveAttribute("aria-pressed", "true");
+  await expect(body.locator(".adding")).toBeVisible();
+  await swd.click();
+  await expect(swd).toHaveAttribute("aria-pressed", "false");
+  await expect(body.locator(".adding")).toHaveCount(0);
+  // The clock's port matches no channel by name: add waits for a channel.
+  const clock = body.getByRole("button", { name: "Clock", exact: true });
+  await clock.click();
+  const add = body.locator(".adding").getByRole("button", { name: "add", exact: true });
+  await expect(add).toBeDisabled();
+  await body.getByRole("combobox", { name: "Clock: clock" }).selectOption("SWDIO");
+  await expect(add).toBeEnabled();
+  await add.click();
+  await expect.poll(() => decoders(view)).toEqual([
+    ["wire", "record"],
+    ["clock", "pass"],
+  ]);
+  await expect(body.locator(".adding")).toHaveCount(0);
+  await expect(clock).toHaveAttribute("aria-pressed", "false");
+  expect((await recipes(page)).at(-1)).toContain('clock = "SWDIO"');
+  // A whole number from 0 to 100, set as wide as 100: stepped to 10, its + stays where it was.
+  const share = body.getByRole("button", { name: "share: one more" });
+  const shareAt = await placed(share);
+  for (let n = 3; n <= 10; n++) {
+    await share.click();
+    await expect.poll(() => settings(view, 1)).toMatchObject({ share: n });
+  }
+  await expect.poll(() => box(share)).toEqual(shareAt);
+  // A preset's stack, its ports on the channels of their names.
+  await body.getByRole("button", { name: "SWD, ADIv5, MEM-AP" }).click();
+  await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+  await expect.poll(() => decoders(view)).toEqual([
+    ["wire", "record"],
+    ["clock", "pass"],
+    ["swd", "pass"],
+    ["adi", "pass"],
+    ["mem", "pass"],
+  ]);
+  expect((await recipes(page)).length).toBe(10);
+  // The tables back whole, the reader's kept; then the reader's back.
+  const use = body.locator("button[data-key=use]");
+  const useAt = await placed(use);
+  await expect(use).toHaveText(/^Use the recording's settings/);
+  await use.click();
+  await expect.poll(() => decoders(view)).toEqual([["wire", "record"]]);
+  await expect(use.locator(".held > span:not(.widest)")).toHaveText("Use my settings");
+  await expect(use).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => box(use)).toEqual(useAt);
+  await use.click();
+  await expect.poll(() => (decoders(view))).toHaveLength(5);
+  await expect(use.locator(".held > span:not(.widest)")).toHaveText("Use the recording's settings");
+  expect((await recipes(page)).length).toBe(12);
+});
+
+test("an item of a decoder the tab added selects when clicked on its track", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const body = await tab(view);
+  await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
+  await expect.poll(() => decoders(view)).toHaveLength(2);
+  await settled(view);
+  // SWD's track and its parts row, then ADIv5's: down until a box of ADIv5's is under the pointer.
+  let picked: { analysis: string } | null = null;
+  for (let dy = 5 * 24; dy < 12 * 24 && picked?.analysis !== "adiv5"; dy += 8) {
+    await clickTracks(page, view, 377_120_000, dy);
+    picked = await selected(view);
+  }
+  expect(picked).toMatchObject({ analysis: "adiv5", label: "DP read DPIDR 0x6BA02477" });
+  await view.locator("[role=tab][data-tab=selected]").click();
+  await expect(view.locator(".panel .heading")).toHaveText("DP read DPIDR 0x6BA02477");
+});
+
+test("a change from the tab decodes the window at once, pale and dashed until the pass passes it; set back, the record gives it again with no pass", async ({ page }) => {
+  const view = await open(page, `src=${LONG}&window=${END.start}%20${END.end}`);
+  await clickTracks(page, view, (END.start + END.end) / 2);
+  await expect.poll(() => selected(view)).not.toBeNull();
+  await view.locator("[role=tab][data-tab=decoders]").click();
+  const body = view.locator(".panel .body");
+  // The sidecar's three aliases, a line each for the citation and where it stands.
+  await expect(body.locator(".section", { hasText: "Cited" })).toBeVisible();
+  await expect(body.locator(".section ~ .figures.line")).toHaveCount(3);
+  // Each frame from here: pixels in the transfers row drawn whole and drawn pale.
+  await view.evaluate((v) => {
+    const w = window as unknown as { frames: number[][]; sampling: boolean };
+    [w.frames, w.sampling] = [[], true];
+    const c = v.shadowRoot!.querySelector("canvas")!;
+    const ctx = c.getContext("2d")!;
+    const s = c.width / c.getBoundingClientRect().width;
+    const sample = () => {
+      const h = c.getBoundingClientRect().height;
+      const x0 = Math.round(120 * s);
+      const d = ctx.getImageData(x0, Math.round((h - 26 - 124 + 4) * s), c.width - x0, Math.round(24 * s)).data;
+      let [whole, pale] = [0, 0];
+      for (let i = 3; i < d.length; i += 4) {
+        if (d[i] > 200) whole++;
+        else if (d[i] > 40 && d[i] < 130) pale++;
+      }
+      w.frames.push([whole, pale]);
+      if (w.sampling) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector('[part="record-line"]')!.textContent), { timeout: 20_000 }).toMatch(/decoded$/);
+  await settled(view);
+  await page.waitForTimeout(200);
+  const frames = await page.evaluate(() => {
+    const w = window as unknown as { frames: number[][]; sampling: boolean };
+    w.sampling = false;
+    return w.frames;
+  });
+  expect(frames[0][0]).toBeGreaterThan(0);
+  const provisional = frames.findIndex(([whole, pale]) => whole === 0 && pale > 0);
+  expect(provisional, JSON.stringify(frames.slice(0, 40))).toBeGreaterThan(0);
+  expect(frames.at(-1)![0], JSON.stringify(frames.at(-1))).toBeGreaterThan(0);
+  // The pass has finished: the tab says so, with its count.
+  await expect(body.locator(".pass")).toHaveText(/^decoded: [\d,]+ items$/);
+  // Set back: the record gives the chain whole again, no pass runs, and the line keeps its room.
+  await body.getByRole("button", { name: "turnaround: one less" }).click();
+  await expect.poll(() => decoders(view)).toEqual([["wire", "record"]]);
+  const line = view.locator('[part="record-line"]');
+  await expect(line).toHaveCSS("visibility", "hidden");
+  expect(await line.evaluate((l) => (l as HTMLElement).hidden)).toBe(false);
+});
+
+test("the keys: Tab steps through the tab's controls, Enter turns a toggle, and Escape gives the focus back to the plot", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await tab(view);
+  const focused = () => view.evaluate((v) => (v.shadowRoot!.activeElement as HTMLElement | null)?.dataset.key ?? v.shadowRoot!.activeElement?.className ?? null);
+  await view.locator("[role=tab][data-tab=decoders]").focus();
+  // Use the recording's settings has nothing to do, and turnaround is at its least: both skipped.
+  // Firefox stops on the tab's scrolling region too, as it does on any.
+  const order: (string | null)[] = [];
+  while (order.length < 5) {
+    await page.keyboard.press("Tab");
+    const at = await focused();
+    if (at !== "scroll decoders-scroll") order.push(at);
+  }
+  expect(order).toEqual(["collapse", "remove wire", "wire turnaround more", "wire orundetect off", "wire orundetect on"]);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => settings(view)).toMatchObject({ orundetect: true });
+  await expect.poll(focused).toBe("wire orundetect on");
+  await page.keyboard.press("Escape");
+  expect(await focused()).toBe("plot");
+});
+
+/** Counts each bind the decode worker is asked for, from the page's first script. */
+async function countBinds(page: Page): Promise<() => Promise<number>> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { binds: number };
+    w.binds = 0;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+      if ((m as { op?: string })?.op === "bind") w.binds++;
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    } as typeof post;
+  });
+  return () => page.evaluate(() => (window as unknown as { binds: number }).binds);
+}
+
+/** The Open page with identify-swd and a sidecar of one SWD table, as a reader's file might be. */
+const OPEN_SIDECAR = readFileSync("fixtures/identify-swd.annotations.toml", "utf8")
+  .replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"')
+  .replace('include = ["identify-swd.swd.jsonl"]\n', 'include = ["identify-swd.swd.jsonl"]\n\n# The wire.\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n');
+
+test("on the Open page a change in the tab goes into the sidecar's text, which the view takes without binding again, and saved, opens the same", async ({ page }) => {
+  expect(OPEN_SIDECAR).toContain("[[decode]]");
+  let served = OPEN_SIDECAR;
+  await page.route("**/fixtures/c6b.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: served }));
+  const binds = await countBinds(page);
+  await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/c6b.annotations.toml`);
+  const view = page.locator("tickwave-view");
+  await page.waitForFunction(() => document.querySelector("tickwave-view") !== null && customElements.get("tickwave-view") !== undefined);
+  await settled(view);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
+  await settled(view);
+  expect(await binds()).toBe(1);
+  // Each text the editor hands the view.
+  await page.evaluate(() => {
+    const proto = customElements.get("tickwave-view")!.prototype as object;
+    const d = Object.getOwnPropertyDescriptor(proto, "annotationsText")!;
+    const w = window as unknown as { texts: (string | null)[] };
+    w.texts = [];
+    Object.defineProperty(proto, "annotationsText", {
+      ...d,
+      set(this: HTMLElement, t: string | null) {
+        w.texts.push(t);
+        d.set!.call(this, t);
+      },
+    });
+  });
+  const texts = () => page.evaluate(() => (window as unknown as { texts: (string | null)[] }).texts);
+  const body = await tab(view);
+  const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
+  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  const changed = OPEN_SIDECAR.replace('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n', 'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\nsettings = { turnaround = 2 }\n');
+  await expect.poll(handed).toBe(changed);
+  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+  // The editor read the file then, and wrote the change in before the view had it: the view never
+  // had the tables it no longer runs.
+  expect([...new Set(await texts())]).toEqual([changed]);
+  await settled(view);
+  expect(await binds()).toBe(1);
+  await expect(view.locator("[role=tab][data-tab=decoders]")).toHaveAttribute("aria-selected", "true");
+  // The recording's settings again: the file as it was read, so nothing to save.
+  const use = body.locator("button[data-key=use]");
+  await use.click();
+  await expect.poll(handed).toBe(OPEN_SIDECAR);
+  await expect(page.locator("#edit-state")).toHaveText("");
+  await use.click();
+  await expect.poll(handed).toBe(changed);
+  expect(await binds()).toBe(1);
+  // Saved, it is the text the editor holds, and the page opens with the same decoders.
+  await page.locator("#edit").click();
+  const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
+  expect(readFileSync((await d.path())!, "utf8")).toBe(changed);
+  served = changed;
+  await page.reload();
+  await settled(page.locator("tickwave-view"));
+  await expect.poll(() => settings(page.locator("tickwave-view"))).toMatchObject({ turnaround: 2 });
+});
+
+/** The SWD table as OPEN_SIDECAR writes it. */
+const WIRE_TABLE = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
+
+/** `text` with an annotation of a kind of its own after it, so the view's kinds say when it has
+ * read `text`: the same pass of the view compares its tables with the decode's. */
+const marked = (text: string, kind: string) => `${text}\n[[annotation]]\nid = "${kind}"\nstart = "377.12 ms"\nkind = "${kind}"\n`;
+
+test("a view handed a sidecar's text binds its decode again where the tables differ from the decode's, and not where they hold the same written otherwise", async ({ page }) => {
+  await page.route("**/fixtures/c6b.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: OPEN_SIDECAR }));
+  const binds = await countBinds(page);
+  const view = await open(page, `src=fixtures/identify-swd.tickwave&annotations=fixtures/c6b.annotations.toml&window=${READ.start}%20${READ.end}`);
+  await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
+  expect(await binds()).toBe(1);
+  const read = (kind: string) => expect(view.locator(`select.kind option[value=${kind}]`)).toHaveCount(1);
+  const hand = (text: string) => view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), text);
+  // The same table: its inputs as a table of their own, its keys in another order, its version in
+  // hex. Read, and the decode as it was.
+  const same = OPEN_SIDECAR.replace(WIRE_TABLE, '[[decode]]\nversion = 0x1\ndecoder = "swd"\nid = "wire"\n\n[decode.inputs]\nSWDIO = "SWDIO"\nSWCLK = "SWCLK"\n');
+  expect(same).not.toBe(OPEN_SIDECAR);
+  await hand(marked(same, "same"));
+  await read("same");
+  await settled(view);
+  expect(await binds()).toBe(1);
+  // A setting the decode doesn't have: bound again, decoding with it.
+  const turned = OPEN_SIDECAR.replace(WIRE_TABLE, `${WIRE_TABLE}settings = { turnaround = 2 }\n`);
+  await hand(marked(turned, "turned"));
+  await read("turned");
+  await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
+  expect(await binds()).toBe(2);
+  // An analysis the decode doesn't have, the same.
+  const added = OPEN_SIDECAR.replace(WIRE_TABLE, `${WIRE_TABLE}settings = { turnaround = 2 }\n\n[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n`);
+  await hand(marked(added, "added"));
+  await read("added");
+  await expect.poll(() => decoders(view)).toEqual([
+    ["wire", "pass"],
+    ["adi", "pass"],
+  ]);
+  expect(await binds()).toBe(3);
+});
+
+test("a view binds again for another recording with the same tables, and for an alias of a decoded item the tables bind no differently for", async ({ page }) => {
+  await page.route("**/fixtures/c6b.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: OPEN_SIDECAR }));
+  const binds = await countBinds(page);
+  // swd-long's bundle and its copy with a decode record hold the same sidecar, its one table.
+  const view = await open(page, `src=fixtures/swd-long.bundle.tickwave&window=${END.start}%20${END.end}`);
+  await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
+  expect(await binds()).toBe(1);
+  await view.evaluate((v) => v.setAttribute("src", "../../fixtures/swd-long.record.tickwave"));
+  await expect.poll(() => decoders(view)).toEqual([["wire", "record"]]);
+  expect(await binds()).toBe(2);
+  // The same tables with an alias of a decoded item added: bound again, which the alias needs.
+  await view.evaluate((v) => v.setAttribute("src", "../../fixtures/identify-swd.tickwave"));
+  await view.evaluate((v) => v.setAttribute("annotations", "../../fixtures/c6b.annotations.toml"));
+  await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
+  await settled(view);
+  const before = await binds();
+  const aliased = `${OPEN_SIDECAR}\n[[annotation]]\nid = "the-read"\nref = "${TRANSFER}"\nlabel = "The read"\n`;
+  await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), marked(aliased, "aliased"));
+  await expect(view.locator("select.kind option[value=aliased]")).toHaveCount(1);
+  await expect.poll(binds).toBe(before + 1);
+});
+
+test("on the Open page a sidecar whose tables the editor can't write takes no change into its text, says so, and the view keeps the change", async ({ page }) => {
+  // The table as an inline array: the reader takes it, the editor's [[decode]] tables don't.
+  const inline = OPEN_SIDECAR.replace(`\n# The wire.\n${WIRE_TABLE}`, '\ndecode = [{ id = "wire", decoder = "swd", version = 1, inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" } }]\n');
+  expect(inline).toContain("decode = [");
+  await page.route("**/fixtures/c6b-inline.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: inline }));
+  const binds = await countBinds(page);
+  await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/c6b-inline.annotations.toml`);
+  const view = page.locator("tickwave-view");
+  await page.waitForFunction(() => document.querySelector("tickwave-view") !== null && customElements.get("tickwave-view") !== undefined);
+  await settled(view);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
+  await settled(view);
+  await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
+  const body = await tab(view);
+  const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
+  const state = page.locator("#edit-state");
+  // While the editor reads the file, and once it has: the line emptied between, so the second
+  // change has to say it again.
+  for (const n of [2, 3]) {
+    await state.evaluate((e) => (e.textContent = ""));
+    await body.getByRole("button", { name: "turnaround: one more" }).click();
+    await expect(state).toHaveText("The decoders' change can't go into the sidecar");
+    await expect.poll(handed).toBe(inline);
+    await expect.poll(() => settings(view)).toMatchObject({ turnaround: n });
+  }
+  expect(await binds()).toBe(1);
+});

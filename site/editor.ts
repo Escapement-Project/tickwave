@@ -1,7 +1,8 @@
 // The Open page's annotation editor. It edits the hand-written file of a recording's sidecar in
 // place through the Rust core (convert-wasm's editAnnotations), which keeps the file's comments,
 // order and layout. A change is kept only once the sidecar checks, as `tickwave annotations check`
-// checks it, so the text in hand always does. Saving writes the file back where `tickwave open`
+// checks it, so the text in hand always does. A reader's change of the view's decoders goes into
+// the file's `[[decode]]` tables the same way. Saving writes the file back where `tickwave open`
 // serves it, or downloads it.
 
 import { readSidecar, type Annotation, type RecordingInfo, type Role, type TickwaveView } from "tickwave";
@@ -118,6 +119,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** While the sidecar is read, the annotation last named in the view: the editor opens on it. */
   let reading = false;
   let named: string | null = null;
+  /** The view's decoders as a reader changed them while the sidecar was read: written in before
+   * the view is handed the file, so the view never sees the tables it no longer has. */
+  let recipe: string | null = null;
 
   const fileName = sidecar.file?.name ?? (sidecar.save ?? sidecar.annotations)?.split("/").pop()?.split("?")[0] ?? null;
   const ownName = fileName ? decodeURIComponent(fileName) : `${sidecar.recording.replace(/\.tickwave$/i, "")}.annotations.toml`;
@@ -138,6 +142,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     }
   };
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline array:
+   * the change stays in the view. */
+  const UNWRITTEN = "The decoders' change can't go into the sidecar";
   const showState = () => {
     state.textContent = text === null ? "" : text === saved ? "" : "Changes not saved";
   };
@@ -184,11 +191,15 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       return false;
     }
     reading = false;
+    const tables = recipe;
+    recipe = null;
+    const written = tables === null || (await takeRecipe(tables));
     view.annotationsText = text;
     edit(null);
     if (named !== null) choose(named);
     named = null;
     showState();
+    if (!written) state.textContent = UNWRITTEN;
     return true;
   }
 
@@ -197,6 +208,21 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     const a = resolved.find((x) => x.id === id);
     if (!a) return;
     edit(a.source === null ? { kind: "hand", index: hand.findIndex((h) => h.id === a.id) } : { kind: "generated", id: a.id });
+  }
+
+  /** The view's decoders as a reader changed them, into the file's `[[decode]]` tables: whether
+   * they went in. Where the file isn't read yet, reading it writes them in and says so itself. */
+  async function takeRecipe(tables: string | null): Promise<boolean> {
+    if (tables === null) return true;
+    if (text === null) {
+      recipe = tables;
+      starting ??= start();
+      if (!(await starting)) starting = null;
+      return true;
+    }
+    const written = await change({ op: "decode", recipe: tables });
+    if (!written) state.textContent = UNWRITTEN;
+    return written;
   }
 
   /** Applies `edit`, keeping it only if the sidecar then checks. */
@@ -419,6 +445,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (current?.kind === "generated") edit({ kind: "new", ref: current.id });
   });
   on(byId("note-new"), "click", () => edit({ kind: "new", ref: null }));
+  on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => void takeRecipe(e.detail.recipe)) as (e: Event) => void);
   on(view, "tickwave-annotation" as keyof HTMLElementEventMap, ((e: CustomEvent<{ id: string }>) => {
     if (reading) named = e.detail.id;
     else if (!panel.hidden) choose(e.detail.id);

@@ -146,7 +146,7 @@ test("the tabs are a tablist the arrows move along; Tab reaches it after the plo
   }
   expect(stops.at(-1)).toBe("tab:Selected");
   expect(stops.slice(0, -1).every((s) => s?.startsWith("separator:") || s?.startsWith("scale"))).toBe(true);
-  for (const [key, tab] of [["ArrowRight", "List"], ["ArrowRight", "Text"], ["ArrowRight", "Selected"], ["End", "Text"], ["ArrowLeft", "List"], ["Home", "Selected"]]) {
+  for (const [key, tab] of [["ArrowRight", "List"], ["ArrowRight", "Text"], ["ArrowRight", "Decoders"], ["ArrowRight", "Selected"], ["End", "Decoders"], ["ArrowLeft", "Text"], ["Home", "Selected"]]) {
     await page.keyboard.press(key);
     expect(await active(view)).toBe(`tab:${tab}`);
     await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText(tab);
