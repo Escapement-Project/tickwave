@@ -621,9 +621,15 @@ fn the_open_fetches_the_tail_then_the_records_head_and_binding_reads_no_more() {
 /// Fetches window `w`'s plan into `held` round by round until it is ready; the bytes fetched,
 /// and the rounds that took.
 fn fetch_plan(s: &Session, held: &Held, bytes: &[u8], w: &Window) -> (u64, usize) {
+    fetch_rounds(held, bytes, || s.plan(w).unwrap())
+}
+
+/// Fetches what `plan` asks for into `held` round by round until it is ready, as the worker does;
+/// the bytes fetched, and the rounds that took.
+fn fetch_rounds(held: &Held, bytes: &[u8], plan: impl Fn() -> Value) -> (u64, usize) {
     let mut fetched = 0;
     for round in 1..10 {
-        let plan = s.plan(w).unwrap();
+        let plan = plan();
         let ranges = plan["ranges"].as_array().unwrap();
         for pair in ranges.windows(2) {
             let (a, n, b) = (
@@ -691,6 +697,45 @@ fn a_windows_plan_is_every_byte_its_derive_reads_and_few_of_the_files() {
             "the derive at {at} read only what its plan fetched"
         );
     }
+}
+
+#[test]
+fn an_aliass_derive_from_a_checkpoint_reads_only_what_its_plan_fetched() {
+    let bytes = synthetic_recorded();
+    // An item in the middle, past the record's first checkpoint.
+    let cited = {
+        let (_, held) = served(bytes.clone());
+        let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+        s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+        let a = settled_answer(&mut s);
+        let key: Key = serde_json::from_value(a[0]["items"][0]["key"].clone()).unwrap();
+        s.select(0, key)["citation"].as_str().unwrap().to_owned()
+    };
+    let (served, held) = served(bytes.clone());
+    opened(&held, &bytes);
+    let mut s = Session::bind(
+        Arc::clone(&held),
+        &tables(SYNTHETIC),
+        vec![alias(0, &cited)],
+    )
+    .unwrap();
+    let read = || served.reads.lock().unwrap().clone();
+    assert_eq!(read(), [], "the bind read for the alias's derive itself");
+    let (planned, rounds) = fetch_rounds(&held, &bytes, || s.plan_cites().unwrap());
+    // Both channels' index pages in one round, then the frame and the blocks.
+    assert_eq!(
+        (rounds, planned > 0),
+        (2, true),
+        "{planned} bytes in {rounds} rounds"
+    );
+    settle(&mut s, |s| s.aliases()["markers"][0]["look"] != "pending");
+    let a = s.aliases();
+    assert_eq!(a["markers"][0]["look"], "current", "{a}");
+    assert_eq!(
+        read(),
+        [],
+        "the alias's derive read what its plan didn't fetch"
+    );
 }
 
 #[test]

@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { parse } from "smol-toml";
 import type { Analysis, Waiting } from "../src/annotations.ts";
 import type { Hold } from "./decode-harness.ts";
-import type { Aliases, Analyses, Bound, DecodePush, DecodeWindow, Fetched, ItemKey, LaneAnswer, ListPage, Selected, TextPage } from "../src/decode/protocol.ts";
+import type { Aliases, AliasState, Analyses, Bound, DecodePush, DecodeWindow, Fetched, ItemKey, LaneAnswer, ListPage, Selected, TextPage } from "../src/decode/protocol.ts";
 import type { BindOptions } from "../src/decode/client.ts";
 
 const PAGE = "/e2e/pages/decode.html";
@@ -198,6 +198,21 @@ test("aliases of decoded items wait, then resolve current or missing, and say so
     .toEqual(["current", "missing"]);
   const last = (await pushes(page)).filter((p) => p.push === "aliases").at(-1) as { aliases: Aliases };
   expect(last.aliases.lines.map(([c]) => c)).toEqual([cited, "wire/transfer/1"]);
+});
+
+test("an alias's derive at bind reads what its plan fetched, nothing of its own", async ({ page }) => {
+  await open(page);
+  await bind(page, "probe", LONG, WIRE);
+  const lanes = await ask<LaneAnswer[]>(page, "probe", "window", MIDDLE);
+  const cited = (await ask<Selected>(page, "probe", "select", 0, lanes[0].items![0].key)).citation;
+  const { tag, src } = tagged(LONG);
+  await bind(page, "a", src, WIRE, [alias(0, cited)]);
+  await expect.poll(async () => (await ask<AliasState | null>(page, "a", "aliasState", "cited-0"))?.look).toBe("current");
+  const fetched = await ask<Fetched>(page, "a", "fetched");
+  expect(fetched.sync).toEqual({ requests: 0, bytes: 0 });
+  // The tail and the magic, then the plan's blocks.
+  expect(fetched.ahead.requests).toBeGreaterThan(2);
+  expect((await log(tag)).length).toBe(fetched.ahead.requests);
 });
 
 test("a newer window supersedes one still fetching, and an abort stops one", async ({ page }) => {

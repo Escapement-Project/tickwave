@@ -114,7 +114,8 @@ impl Session {
     ) -> Result<Self, String> {
         let recipe = Recipe::from_tables(tables).map_err(|e| e.to_string())?;
         let registry = registry();
-        let running = bound(&held, &registry, &recipe, &aliases)?;
+        // The aliases' derives start at the first step, once the worker has fetched `plan_cites`.
+        let running = bound(&held, &registry, &recipe, &aliases, false)?;
         let s = Self {
             held,
             registry,
@@ -446,7 +447,7 @@ impl Session {
     /// The analyses `recipe` gives, bound afresh in place of those running, as a removal binds
     /// what is left: every chain's pass starts again, or the record gives it.
     fn afresh(&mut self, recipe: Recipe) -> Result<(), String> {
-        self.running = bound(&self.held, &self.registry, &recipe, &self.aliases)?;
+        self.running = bound(&self.held, &self.registry, &recipe, &self.aliases, true)?;
         self.recipe = recipe;
         self.refused = None;
         self.indexes.clear();
@@ -596,6 +597,22 @@ impl Session {
         }
     }
 
+    /// The bytes the aliases' derives from the record's checkpoints read that the file doesn't
+    /// hold yet, for the worker to fetch before its first step starts them, as `plan` gives a
+    /// window's: `ready` false while it needs index pages first.
+    pub fn plan_cites(&self) -> Result<Json, String> {
+        self.held.planning();
+        let planned = self.running.plan_cites();
+        let missed = self.held.planned();
+        match planned {
+            Ok(ranges) => Ok(json!({"ready": true, "ranges": self.joined(ranges)})),
+            Err(_) if !missed.is_empty() => {
+                Ok(json!({"ready": false, "ranges": self.joined(missed)}))
+            }
+            Err(why) => Err(why),
+        }
+    }
+
     /// `ranges` not held yet, in file order, those that touch or overlap as one.
     fn joined(&self, mut ranges: Vec<(u64, u32)>) -> Vec<[u64; 2]> {
         ranges.sort_unstable();
@@ -620,9 +637,12 @@ impl Session {
         let (mut ran, mut changed) = (false, false);
         loop {
             let did = self.running.host.step().map_err(|e| e.to_string())?;
-            changed |= self.running.after_step();
+            let moved = self.running.after_step();
+            changed |= moved;
             ran |= did;
-            if !did || !more() {
+            // A step with no work may have started some: the aliases' derives, which the bind
+            // leaves to the first step.
+            if !(did || moved) || !more() {
                 break;
             }
         }
@@ -1116,12 +1136,14 @@ pub fn open_ranges(held: &Arc<Held>) -> Result<Vec<(u64, u32)>, String> {
     }
 }
 
-/// `recipe` bound over the recording `held` holds, opened afresh, with `aliases`.
+/// `recipe` bound over the recording `held` holds, opened afresh, with `aliases`, their derives
+/// started at once where `cite_on_bind`.
 fn bound(
     held: &Arc<Held>,
     registry: &Registry,
     recipe: &Recipe,
     aliases: &[(usize, Pending)],
+    cite_on_bind: bool,
 ) -> Result<Running, String> {
     let bytes = Arc::clone(held);
     let open = move || -> Result<Arc<Recording>, BindFailure> {
@@ -1132,7 +1154,10 @@ fn bound(
         &open,
         registry,
         recipe,
-        &DecodeOptions::default(),
+        &DecodeOptions {
+            cite_on_bind,
+            ..DecodeOptions::default()
+        },
         Some(aliases.to_vec()),
     )
 }

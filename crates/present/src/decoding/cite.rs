@@ -178,6 +178,42 @@ impl Running {
         changed
     }
 
+    /// The bytes the derives `cite` would start now read, for a host that fetches them ahead of
+    /// its first step, as `plan` gives a window's: each alias's item derived from the record's
+    /// latest checkpoint before its anchor, over the span `derived` asks for. Err where an index
+    /// page isn't held, with every other range still planned.
+    pub fn plan_cites(&self) -> Result<Vec<(u64, u32)>, String> {
+        let (mut out, mut failed) = (vec![], None);
+        let Record::Read { reading, .. } = &self.record else {
+            return Ok(out);
+        };
+        for c in &self.cites {
+            let Ok((k, id)) = c.at else { continue };
+            // What `resolve` takes without a derive, or a derive already under way.
+            let settled = matches!(c.state, Cited::Current { record: true, .. })
+                || matches!(c.state, Cited::Missing(_));
+            let lane = &self.lanes[k];
+            let summary = lane.schema.kind(id.kind).is_some_and(|d| d.summary);
+            if settled || c.deriving.is_some() || (summary && lane.summaries.is_some()) {
+                continue;
+            }
+            if !self.checkpoints_of(k) {
+                continue;
+            }
+            // Before the record's first checkpoint, only a chain held at its start derives.
+            let root = self.lanes[lane.root].id;
+            if reading.latest_at(root, id.anchor).is_none() && !self.host.held(root) {
+                continue;
+            }
+            let span = Span {
+                start: id.anchor,
+                end: id.anchor.saturating_add(self.window.max(1)),
+            };
+            self.plan_derive(lane.root, span, true, &mut out, &mut failed);
+        }
+        super::planned(out, failed)
+    }
+
     /// Where alias `c` stands now, a derive started or carried on where it needs one.
     fn resolve(&mut self, c: usize) -> Cited {
         let (k, id) = match &self.cites[c].at {

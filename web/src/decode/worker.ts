@@ -248,6 +248,20 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
     file.free();
     throw e;
   }
+  try {
+    // The aliases' derives start at the first step: their plan comes first, a round for each
+    // level of index pages, then their frames and blocks together.
+    for (let round = 0; round < ROUNDS; round++) {
+      const plan = JSON.parse(session.citePlan()) as { ready: boolean; ranges: [number, number][] };
+      await fetchAhead(file, bytes, plan.ranges, signal);
+      if (plan.ready) break;
+    }
+  } catch (e) {
+    readers.delete(number);
+    session.free();
+    file.free();
+    throw e;
+  }
   return {
     name: bytes.name,
     number,

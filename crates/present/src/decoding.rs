@@ -66,6 +66,9 @@ pub struct DecodeOptions {
     pub checkpoint_budget: usize,
     /// The least time between repaints while the pass runs.
     pub repaint_every: Duration,
+    /// Whether the bind starts deriving each alias's item at once. A host that fetches what those
+    /// derives read first (`Running::plan_cites`) leaves it false, and its first step starts them.
+    pub cite_on_bind: bool,
 }
 
 impl Default for DecodeOptions {
@@ -73,6 +76,7 @@ impl Default for DecodeOptions {
         Self {
             checkpoint_budget: 64 << 20,
             repaint_every: Duration::from_millis(100),
+            cite_on_bind: true,
         }
     }
 }
@@ -305,7 +309,9 @@ impl Running {
             None => r.recording.decoded_aliases().unwrap_or_default(),
         };
         r.take_aliases(aliases);
-        r.cite();
+        if options.cite_on_bind {
+            r.cite();
+        }
         Ok(r)
     }
 
@@ -871,48 +877,60 @@ impl Running {
             let Some((span, recorded)) = want.derive else {
                 continue;
             };
-            let lane = &self.lanes[want.root];
-            let mut from = span.start;
-            if recorded && let Record::Read { place, reading, .. } = &self.record {
-                match reading.latest_at(lane.id, span.start) {
-                    Some(at) => {
-                        if let Some((offset, len)) = reading.opened.frame_at(at.frame) {
-                            out.push((place.offset.saturating_add(offset), len));
-                        }
-                        from = at.entry.consumed;
+            self.plan_derive(want.root, span, recorded, &mut out, &mut failed);
+        }
+        planned(out, failed)
+    }
+
+    /// The bytes a derive of `span` of wire analysis lane `root`'s chain reads, into `out`: its
+    /// checkpoint frame where it derives from the record's checkpoints (`recorded`), and the
+    /// blocks of its wire channels from where it starts to two host windows past `span`. A channel
+    /// whose index pages don't read gives `failed` why, and the rest are still planned.
+    fn plan_derive(
+        &self,
+        root: usize,
+        span: Span,
+        recorded: bool,
+        out: &mut Vec<(u64, u32)>,
+        failed: &mut Option<String>,
+    ) {
+        let lane = &self.lanes[root];
+        let mut from = span.start;
+        if recorded && let Record::Read { place, reading, .. } = &self.record {
+            match reading.latest_at(lane.id, span.start) {
+                Some(at) => {
+                    if let Some((offset, len)) = reading.opened.frame_at(at.frame) {
+                        out.push((place.offset.saturating_add(offset), len));
                     }
-                    // From the chain's start, where a chain held is held.
-                    None => from = Tick::MIN,
+                    from = at.entry.consumed;
                 }
+                // From the chain's start, where a chain held is held.
+                None => from = Tick::MIN,
             }
-            // Two host windows past the span: the run's frontier passes the span's end in the
-            // first, and in the same turn it asks for the next, which the host reads too.
-            let map = lane.map;
-            let past =
-                map.first_at(map.origin().saturating_add(self.window)) - map.first_at(map.origin());
-            let until = span.end.saturating_add(past.max(1).saturating_mul(2));
-            let (a, b) = (map.axis_saturating(from), map.axis_saturating(until));
-            let name = self.host.name(lane.id);
-            let table = self.recipe.analyses.iter().find(|t| t.id == name);
-            for (_, input) in table.map_or(&[][..], |t| &t.inputs) {
-                let recipe::Input::Channel(c) = input else {
-                    continue;
-                };
-                let Some(c) = self.recording.channel(c) else {
-                    continue;
-                };
-                match self.recording.block_ranges(c, a, b) {
-                    Ok(ranges) => out.extend(ranges),
-                    Err(e) => failed = failed.or(Some(e.to_string())),
+        }
+        // Two host windows past the span: the run's frontier passes the span's end in the
+        // first, and in the same turn it asks for the next, which the host reads too.
+        let map = lane.map;
+        let past =
+            map.first_at(map.origin().saturating_add(self.window)) - map.first_at(map.origin());
+        let until = span.end.saturating_add(past.max(1).saturating_mul(2));
+        let (a, b) = (map.axis_saturating(from), map.axis_saturating(until));
+        let name = self.host.name(lane.id);
+        let table = self.recipe.analyses.iter().find(|t| t.id == name);
+        for (_, input) in table.map_or(&[][..], |t| &t.inputs) {
+            let recipe::Input::Channel(c) = input else {
+                continue;
+            };
+            let Some(c) = self.recording.channel(c) else {
+                continue;
+            };
+            match self.recording.block_ranges(c, a, b) {
+                Ok(ranges) => out.extend(ranges),
+                Err(e) => {
+                    failed.get_or_insert_with(|| e.to_string());
                 }
             }
         }
-        if let Some(why) = failed {
-            return Err(why);
-        }
-        out.sort_unstable();
-        out.dedup();
-        Ok(out)
     }
 
     /// Derives `span` of wire analysis lane `root`'s chain from the record's latest checkpoint
@@ -1043,6 +1061,16 @@ impl Running {
         let cited = self.cite();
         swapped || cited
     }
+}
+
+/// A plan's ranges, in file order and each once, or why a channel's index pages didn't read.
+fn planned(mut out: Vec<(u64, u32)>, failed: Option<String>) -> Result<Vec<(u64, u32)>, String> {
+    if let Some(why) = failed {
+        return Err(why);
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
 }
 
 /// What `ask` does for one wire analysis lane: the window it leaves underived, and the span it

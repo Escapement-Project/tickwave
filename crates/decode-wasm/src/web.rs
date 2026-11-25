@@ -157,6 +157,12 @@ impl DecodeSession {
         Ok(self.s.plan(&w).map_err(err)?.to_string())
     }
 
+    /// The bytes the aliases' derives read that the file doesn't hold yet (`Session::plan_cites`).
+    #[wasm_bindgen(js_name = citePlan)]
+    pub fn cite_plan(&self) -> Result<String, JsError> {
+        Ok(self.s.plan_cites().map_err(err)?.to_string())
+    }
+
     pub fn window(&mut self, window: &str) -> Result<(), JsError> {
         let w: Window = serde_json::from_str(window).map_err(err)?;
         self.s.window(&w).map_err(err)
