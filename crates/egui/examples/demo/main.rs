@@ -11,9 +11,9 @@
 //! page's view takes them; a recording that stores no colour draws its trace in ink. The other
 //! colours are the project's design tokens, from `site/tokens.css`. `--trace FILE` writes every
 //! span as a Chrome trace, for Perfetto or chrome://tracing, and `--quit-after S` closes the
-//! window after S seconds. For measuring, `--window FROM..TO` opens at a window, in seconds, and
-//! `--repaint` draws every frame though nothing changes. As it exits, the demo logs its peak
-//! resident set, as Linux gives it.
+//! window after S seconds. For measuring, `--window FROM..TO` opens at a window, in seconds,
+//! `--selection FROM..TO` selects a span, and `--repaint` draws every frame though nothing
+//! changes. As it exits, the demo logs its peak resident set, as Linux gives it.
 //!
 //! `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, through the
 //! reference decoders, and draws the decoded tracks under the graph with the side panel beside it,
@@ -68,6 +68,9 @@ struct Args {
     /// Open at this window, `FROM..TO` in seconds, rather than following.
     #[arg(long, value_parser = seconds)]
     window: Option<(f64, f64)>,
+    /// Open with this span selected, `FROM..TO` in seconds.
+    #[arg(long, value_parser = seconds)]
+    selection: Option<(f64, f64)>,
     /// Draw every frame, though nothing changes, to measure a frame's cost.
     #[arg(long)]
     repaint: bool,
@@ -215,12 +218,10 @@ impl Demo {
                 let length = viewer.recording(|r| r.length());
                 Window::At(v.start.unwrap_or(0)..v.end.unwrap_or(length))
             });
+        let timebase = viewer.recording(|r| r.timebase());
+        let tick = |s: f64| (s * timebase.num() as f64 / timebase.den() as f64) as i64;
         let window = match (args.window, stored_span) {
-            (Some((a, b)), _) => {
-                let timebase = viewer.recording(|r| r.timebase());
-                let tick = |s: f64| (s * timebase.num() as f64 / timebase.den() as f64) as i64;
-                Window::At(tick(a)..tick(b))
-            }
+            (Some((a, b)), _) => Window::At(tick(a)..tick(b)),
             (None, Some(span)) => span,
             (None, None) => follow.clone(),
         };
@@ -229,6 +230,7 @@ impl Demo {
             state: {
                 let mut state = ViewState::default();
                 state.window = window;
+                state.selection = args.selection.map(|(a, b)| tick(a)..tick(b));
                 state
             },
             faces,

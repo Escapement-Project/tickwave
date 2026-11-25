@@ -69,6 +69,9 @@ pub struct Capture {
     pub under: fn(u64) -> bool,
     /// (tick, number, label)
     pub markers: Vec<(i64, u64, String)>,
+    /// Each item promises every channel to its tick, as verge's Recorder writes. Without it, a
+    /// channel is known to its own items and the flushes, so a lane with no edge lags the pairs.
+    pub promise_with_items: bool,
 }
 
 impl Capture {
@@ -84,6 +87,7 @@ impl Capture {
             dio_gaps: Vec::new(),
             under: |_| false,
             markers: Vec::new(),
+            promise_with_items: true,
         }
     }
 
@@ -179,7 +183,7 @@ impl Capture {
             WriteOptions {
                 level: 1,
                 block_bytes: 1 << 16,
-                promise_with_items: true,
+                promise_with_items: self.promise_with_items,
                 ..WriteOptions::default()
             },
         )

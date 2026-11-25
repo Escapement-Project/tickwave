@@ -52,6 +52,34 @@ impl Live {
         self.writer.snapshot()
     }
 
+    /// Writes pairs up to `to`, flushed only at each whole second before them, and the snapshot
+    /// that covers them.
+    pub fn write_unflushed(&mut self, to: u64) -> Snapshot {
+        self.cap.items(&mut self.writer, self.pairs..to);
+        self.file.write_all(&self.writer.take_output()).unwrap();
+        self.file.flush().unwrap();
+        self.pairs = to;
+        self.writer.snapshot()
+    }
+
+    /// Writes an edge of digital channel `c` at `tick`, which may lie behind pairs already
+    /// written, as a channel whose items come late has one.
+    pub fn edge(&mut self, c: usize, tick: i64) {
+        self.writer.edge(c, tick).unwrap();
+    }
+
+    /// Writes marker `number` at `tick`, wherever the pairs have reached, and the snapshot after
+    /// it.
+    pub fn mark(&mut self, tick: i64, number: u64) -> Snapshot {
+        super::marker(
+            &mut self.writer,
+            &(tick, number, format!("marker {number}")),
+        );
+        self.file.write_all(&self.writer.take_output()).unwrap();
+        self.file.flush().unwrap();
+        self.writer.snapshot()
+    }
+
     /// Writes the rest of the pairs and finishes the file.
     pub fn finish(&mut self) {
         self.write(self.cap.count);
@@ -75,7 +103,7 @@ fn repaint(h: &Harness<'_, Host>) -> Duration {
 }
 
 /// The right end of the trace drawn: the greatest x of its lines' and dots' corners.
-fn trace_end(h: &Harness<'_, Host>) -> f32 {
+pub(super) fn trace_end(h: &Harness<'_, Host>) -> f32 {
     let plot = plot(h);
     let p = palette();
     vertices_of(h, plot, p.trace.unwrap())

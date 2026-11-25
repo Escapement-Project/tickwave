@@ -68,7 +68,8 @@ impl Request {
     }
 
     /// The query, its window resolved against `extent`. A recording being written, followed,
-    /// has its columns at fixed ticks, so the next snapshot's answer extends this one's.
+    /// has its columns at fixed ticks, and a window of its own stays where it is, so the next
+    /// snapshot's answer extends this one's.
     fn query(&self, extent: Option<&Range<i64>>, live: bool) -> Query {
         let window = self.window.resolve(extent, self.now);
         let mut q = Query::new(window.clone(), self.columns);
@@ -192,11 +193,13 @@ struct Slot {
 type Answered = std::thread::Result<Result<(Answer, Query), Error>>;
 
 impl Slot {
-    /// After a snapshot, the newest request again, where it follows the recording, ending at the
-    /// graph's latest now: from the answer to it where that is the one held.
+    /// After a snapshot, the newest request again, whatever its window, from the answer to it
+    /// where that is the one held: a snapshot can change any answer, through its channels, its
+    /// gaps, its markers, or the extent its strip spans. One that follows the recording ends at
+    /// the graph's latest now.
     #[cfg(feature = "live")]
     fn again(&self) -> Option<Job> {
-        let request = self.sent.as_ref().filter(|r| r.follows())?;
+        let request = self.sent.as_ref()?;
         let request = match self.now {
             now if now == request.now => Arc::clone(request),
             now => Arc::new(Request {
@@ -608,8 +611,8 @@ impl Viewer {
 
     /// A request or a snapshot is waiting, a snapshot is being taken, or a query runs, a
     /// snapshot's follow-up included: the answer drawn may be older than what the graph asks.
-    /// Once it is false, a followed window's answer is of the last snapshot given, unless
-    /// `failure` says why not; a window of its own is not asked again after a snapshot.
+    /// Once it is false, the answer is of the last snapshot given, unless `failure` says why
+    /// not.
     pub fn busy(&self) -> bool {
         let slot = self.shared.slot();
         #[cfg(feature = "live")]
@@ -714,6 +717,13 @@ impl Viewer {
         self.shared.slot().running.is_some()
     }
 
+    /// The query running has been cancelled.
+    #[cfg(test)]
+    pub(crate) fn cancelled(&self) -> bool {
+        let slot = self.shared.slot();
+        (slot.running.as_ref()).is_some_and(|c| c.load(Ordering::Relaxed))
+    }
+
     /// The query thread waits with nothing to run: it runs nothing more until a request, a
     /// snapshot, a reopen or a release.
     #[cfg(test)]
@@ -749,8 +759,8 @@ impl Drop for Viewer {
     }
 }
 
-/// The query thread: a new recording or snapshot first, then the newest request. After a
-/// snapshot it answers a request that follows the recording again at once, with no frame's
+/// The query thread: a new recording or snapshot first, then the newest request. After each
+/// snapshot it answers the newest request again at once, whatever its window, with no frame's
 /// asking, extending the answer held for it.
 fn answer(shared: &Shared) {
     loop {
