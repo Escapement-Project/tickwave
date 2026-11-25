@@ -17,10 +17,10 @@ use std::sync::Arc;
 /// The version of a checkpoint's host part and of where this writer takes checkpoints: the
 /// window size, the spacing, the frames' size, and how it picks the density overview's finest
 /// shifts.
-pub const HOST_VERSION: u32 = 1;
+pub const HOST_VERSION: u32 = 2;
 /// The work, in units, between a chain's checkpoints: an observation its wire analysis took, or
 /// an operation the host admitted from one of its analyses.
-pub const SPACING: u64 = 1 << 20;
+pub const SPACING: u64 = 1 << 18;
 /// A density overview's finest level spans the axis in at most 2^24 buckets, and an analysis's
 /// counts take at most 2^21 buckets that aren't 0; 1,024 buckets in a row at the chain's shift take
 /// no more than `SPACING` units.

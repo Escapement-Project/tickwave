@@ -803,10 +803,13 @@ inputs = { transfers = { analysis = "swd" } }
         head.analyses[sessions].major += 1;
         stamped(&head, &w.density);
         assert_eq!(check(false), Some(STALE_EXIT), "another major");
-        let mut head = w.head.clone();
-        head.host_version += 1;
-        stamped(&head, &w.density);
-        assert_eq!(check(false), Some(STALE_EXIT), "another host version");
+        // A later host's, or an earlier one's, as a record written before the spacing changed.
+        for host in [w.head.host_version + 1, w.head.host_version - 1] {
+            let mut head = w.head.clone();
+            head.host_version = host;
+            stamped(&head, &w.density);
+            assert_eq!(check(false), Some(STALE_EXIT), "host version {host}");
+        }
         // Broken, its stamps matching: a summary its schema refuses, a density count of a kind it
         // doesn't declare, and a checkpoint whose decoder's state its decoder refuses.
         let mut head = w.head.clone();

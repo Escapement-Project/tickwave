@@ -740,15 +740,18 @@ fn each_matching_rule_takes_or_leaves_its_part() {
     assert_eq!(each, all(true));
     assert!(swd.is_err() && clock.is_ok());
 
-    // Another host version: no chain's checkpoints.
+    // Another host version, later or earlier (as a record written before the spacing changed):
+    // no chain's checkpoints.
     let opened = rec::Opened::open_whole(&w.record, &expect(&rec)).unwrap();
-    let mut head = opened.head.clone();
-    head.host_version += 1;
     let density = densities(&opened);
-    let (payload, _) = rec::payload(&head, &density, &w.chains).unwrap();
-    let (each, swd, clock) = reading(&recipe, &reg, &rec::record(&payload));
-    assert_eq!(each, all(true));
-    assert!(swd.is_err() && clock.is_err());
+    for host in [opened.head.host_version + 1, opened.head.host_version - 1] {
+        let mut head = opened.head.clone();
+        head.host_version = host;
+        let (payload, _) = rec::payload(&head, &density, &w.chains).unwrap();
+        let (each, swd, clock) = reading(&recipe, &reg, &rec::record(&payload));
+        assert_eq!(each, all(true), "host version {host}");
+        assert!(swd.is_err() && clock.is_err(), "host version {host}");
+    }
 }
 
 /// The record's payload, as its record frames it.

@@ -1113,7 +1113,7 @@ keeping no items, with the host's default bounds, and with each wire decoder rea
 
 It counts every item the pass closes in the density overview. An analysis's finest shift is the
 coarser of two. The first is its chain's: the coarsest shift at which no 1,024 buckets in a row take
-more than 2^20 units of the chain's work (below), the spacing of its checkpoints, so a view zoomed
+more than 2^18 units of the chain's work (below), the spacing of its checkpoints, so a view zoomed
 in past it, a screen of columns each narrower than a bucket, derives its window at about the cost of
 a checkpoint's replay. A unit counts in the bucket that holds the axis tick the chain's wire
 analysis had taken its input to when the host admitted it, and the shift is never finer than the one
@@ -1125,14 +1125,14 @@ the analyses' finest levels, the finest first, until the overview fits.
 It takes checkpoints of each chain whose decoders all write their state, and one of whose kinds
 is not a summary kind: a chain whose items are all summaries, as a clock's are, needs none. It
 takes one between two of the host's steps, where the chain is quiet, once the chain has done at
-least 2^20 units of work since the one before, or since its start. A unit is an observation its wire
+least 2^18 units of work since the one before, or since its start. A unit is an observation its wire
 analysis took, or an operation the host admitted from one of its analyses. Replaying a stretch costs
 about the same for each unit, whatever the protocol, so the work from a checkpoint to any window is
 about the same everywhere. A checkpoint's `consumed` is past the one before it, and the first's is
 past the start: a quiet point due where the wire analysis has taken no input since the one before,
 or since its start, waits for one where it has. It takes none once the wire analysis has finished.
 It leaves out a checkpoint whose bytes would pass 4 MiB, or that holds a tick or a base outside
-`−2^62..2^62`, and takes the next a full 2^20 units later, as after one it keeps.
+`−2^62..2^62`, and takes the next a full 2^18 units later, as after one it keeps.
 
 It puts a chain's checkpoints in frames in order, a frame closing once its checkpoints' decoded
 bytes reach 32 KiB, and at the chain's last. It compresses each frame of the record, the head's, the
