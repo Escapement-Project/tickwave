@@ -186,7 +186,14 @@ beside the forward pass, from the latest checkpoint before the window, and runs 
 more will start in the window. Its stores keep the window's items, and the view reads them. A window
 the forward pass has not reached yet starts at its own start instead, without context. Its items are
 provisional: they say what they cannot know, and the view marks them. Once the pass is past the
-window, deriving it again gives the exact items.
+window, or has finished short of its end, as it does for a window reaching past the recording's
+end, deriving it again gives the exact items.
+
+Both views draw what a provisional window gives, its items and its paint on the wire, at an
+opacity of 0.35 and dashed 3 on, 2 off, in CSS pixels or egui points; an alias's note while
+it is pending takes the same look. `testdata/present/provisional.json` holds the two figures, and a
+test on each side holds its view to them. The paint is provisional by the analysis that paints it,
+so one analysis's window decoded ahead of its pass draws pale while another's draws as it is.
 
 ```mermaid
 %%{init: {"gantt": {"leftPadding": 190, "fontSize": 13, "sectionFontSize": 13}}}%%
@@ -387,11 +394,38 @@ first frame waits for the session to bind and for the item: from the record or t
 alias is current, or from a window derived ahead of the pass while it is pending, which draws pale
 and dashed as provisional windows do.
 
-A view's `recipe` is its tables as TOML, written by the session (`recipe_text`). Setting it turns
-the tables into the settings changes the Decoders tab makes (`Running::recipe_changes`), and
-refuses an analysis added, left out or bound otherwise, or a setting its decoder doesn't take, in
-the session's words. It checks every change before it makes any, so a refusal leaves the decode
-as it was. A reference's line asks the view's session where the cited alias stands, and whether
+A view's `recipe` is its tables as TOML, written by the session (`recipe_text`). Setting it takes
+what the tables give (`Running::recipe_changes`). It checks every table first: it binds the whole
+recipe in a host of its own (`Running::check`), through the same registry, over the same recording,
+so each decoder and its version, each port's channel, the analysis each reads and the kinds it reads
+of it, and every setting are checked as binding checks them, and the decode as it runs is left as it
+is. That binding reads nothing the decode doesn't hold. A table refused leaves the decode as it was,
+the session's words saying why. Then the settings that differ and the analyses added are made one at
+a time, as the Decoders tab makes them, each after the one it reads, and the other chains go on as
+they were. A recipe that leaves an analysis out, or gives an id another decoder, version or inputs,
+is bound afresh, as a removal binds what is left: every chain's pass starts again, or the record
+gives it, and an alias of an analysis replaced resolves against the new one or goes missing. The
+Decoders tab's add is checked the same way, so a preset refused at its second analysis adds nothing
+of its first.
+
+After a change the window on screen decodes at once, ahead of the pass. The pass has counted
+nothing yet, so the lane's estimate (the overview the record gave, or what the pass before counted)
+says how many items the window holds; a bucket of it the window cuts counts its share, so a window
+inside one bucket isn't judged crowded for that bucket's whole count.
+
+A reader's value for a setting, from the tab or typed, is held to its type in present
+(`settings::value`): a whole number in decimal, or in hex or binary with `0x` or `0b`, in its range;
+a list's rows so, at most as many as it takes; a choice's name; a time with its unit; a flag. Junk is
+refused with what the setting takes, "A whole number from 1 to 4.", and nothing changes. Each
+setting's answer carries its value as the tab shows it, in its notation, and that sentence.
+
+A "use the recording's settings" control keeps the reader's recipe while it shows the recording's.
+A reference's line has one for the analyses its alias's item is decoded from (`use_recording`). The
+session's `use_recording_all` does the same for every analysis, binding the sidecar's tables again
+whole, for a Decoders tab's control. The two keep one recipe, and either's "use my settings" puts it
+back. Any other change lets it go, so that button undoes only its own control's change.
+
+A reference's line asks the view's session where the cited alias stands, and whether
 the cited analysis, or one it reads down to the wire (`Running::decoded_from`), takes other
 settings than the bound tables give. An analysis stacked on the cited one doesn't count: it
 changes nothing of the item. The line's control puts those analyses back on the bound tables'

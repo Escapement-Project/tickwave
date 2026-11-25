@@ -238,7 +238,8 @@ items. It tallies each analysis's items as they close, and a track draws that ta
 as how many items start in each column. Zoomed in, the window on screen and a width either side
 are decoded again from the nearest checkpoint before them, and the tracks and the panel read
 those items. A window the pass hasn't reached yet is decoded from its own start, and draws pale
-with dashed outlines until the pass gets there. Checkpoints take at most 64 MiB, unless
+with dashed outlines until the pass gets there, its analysis's paint on the wire too: each
+`DecodedPaint` says whether its window is provisional. Checkpoints take at most 64 MiB, unless
 `DecodeOptions` says otherwise.
 
 A recording that holds a decode record current for the recipe (`tickwave decode --record`) draws

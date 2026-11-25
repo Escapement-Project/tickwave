@@ -415,7 +415,9 @@ parts row shows each part, in the colour of the role that drives it, with its va
 wide enough, its bits. A channel on a port that several drivers take turns on, such as SWD's SWDIO
 or cJTAG's TMSC, is drawn in the look of the role that drives each part of its analysis's items.
 Input not decoded yet is hatched, and lost input shaded. A condition is outlined in the attention
-ink, and a window decoded ahead of the pass is pale and dashed.
+ink, and a window decoded ahead of the pass is pale and dashed, its paint on the wire too. After a
+change of settings the window on screen decodes so at once, and is exact once the pass has passed
+it.
 
 A recording whose bundle has the tables can lay its tracks out from its first frame when the page
 gives neither `annotations` nor `annotationsText`. A bundle that holds a decode record (DECODING.md,
@@ -487,7 +489,7 @@ It keeps to one line, cut where the toolbar runs out of room.
 | `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads. The view redraws the annotations and keeps its place, cursors and selection. While it is set, the annotation lane shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page slotted matches them. Null until the footer is in, and any stored view the facts wait on (above) |
 | `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its span in ticks and its fullest label; or null. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a panel action does, first to a window narrow enough for the decode to hold it where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the panel says why. Set before the decode binds, it applies once it has. Null clears the selection |
-| `recipe` | the view's `[[decode]]` tables as TOML, with the reader's changes, or null where the view decodes nothing. Setting it takes each analysis's settings from the tables given. Tables that add an analysis, leave one out, give one another decoder or other inputs, or give one a setting its decoder doesn't take are refused: the view's notice says why, as a `tickwave-error`, and the decode stays as it was, every setting the tables give checked before any is taken. Setting it fires no `tickwave-recipe`. Set before the decode binds, it applies once it has |
+| `recipe` | the view's `[[decode]]` tables as TOML, with the reader's changes, or null where the view decodes nothing. Setting it takes what the tables given say: each analysis's settings, analyses added, and analyses left out or given another decoder, version or inputs under the same id; the tracks are laid out for them, and the selection goes. Every table is checked before any of it is taken, so tables with any the decoders refuse, such as a decoder this tickwave hasn't, a channel the recording hasn't, or a setting out of its range, leave the decode as it was: the view's notice says why, as a `tickwave-error`. Setting it fires no `tickwave-recipe`. Set before the decode binds, it applies once it has |
 | `decoders` | each analysis, `{id, decoder, settings, from, why}`: its id and decoder, its settings by name, and where its result comes from: `"record"` where the decode record gives it whole, else `"pass"`, with why not the record in `why`. Empty where the view decodes nothing |
 
 | Event | When, and its `detail` |
