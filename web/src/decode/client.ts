@@ -159,6 +159,10 @@ export class Decoding {
     return call({ op: "useRecording", key: this.key, alias, on });
   }
 
+  useRecordingAll(on: boolean): Promise<Analyses> {
+    return call({ op: "useRecordingAll", key: this.key, on });
+  }
+
   change(change: Change, signal?: AbortSignal): Promise<Analyses> {
     return call({ op: "change", key: this.key, change }, signal);
   }

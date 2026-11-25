@@ -463,12 +463,14 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     }
     case "setRecipe":
     case "useRecording":
+    case "useRecordingAll":
     case "change": {
       const o = await opened(m.key);
       let analyses: string;
       try {
         if (m.op === "setRecipe") o.session.setRecipe(m.text);
         else if (m.op === "useRecording") o.session.useRecording(m.alias, m.on);
+        else if (m.op === "useRecordingAll") o.session.useRecordingAll(m.on);
         else o.session.change(JSON.stringify(m.change));
         analyses = o.pushed.analyses = o.session.analyses();
       } finally {

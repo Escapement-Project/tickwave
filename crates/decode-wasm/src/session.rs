@@ -225,6 +225,8 @@ impl Session {
             "painted": r.painted(),
             "record": record,
             "refused": self.refused,
+            "differs": self.differs(),
+            "mine": self.mine.is_some(),
             "channels": r.channels,
             "decoders": decoders,
             "presets": presets,
@@ -239,11 +241,34 @@ impl Session {
         self.recipe.analyses.iter().map(table_json).collect()
     }
 
+    /// Whether the analyses as the reader has them differ from those the sidecar's tables bound:
+    /// one added or left out, one bound otherwise, or settings that decode differently.
+    fn differs(&self) -> bool {
+        // The same analyses, in whatever order: ids are unique in a recipe, and ports in a table.
+        let same = |a: &recipe::Analysis, b: &recipe::Analysis| {
+            (a.id == b.id && a.decoder == b.decoder && a.version == b.version)
+                && a.inputs.len() == b.inputs.len()
+                && a.inputs.iter().all(|i| b.inputs.contains(i))
+        };
+        let (now, bound) = (&self.recipe.analyses, &self.bound_recipe.analyses);
+        let shaped =
+            now.len() == bound.len() && now.iter().all(|a| bound.iter().any(|b| same(a, b)));
+        let r = &self.running;
+        !shaped || (0..r.lanes.len()).any(|k| r.differs(k, &self.bound_recipe, &self.recipe))
+    }
+
     fn analysis(&self, k: usize) -> Json {
         let r = &self.running;
         let lane = &r.lanes[k];
         let def = r.host.definition(lane.id);
         let bound = r.host.settings(lane.id);
+        // A whole number's least and greatest in its notation: what its value is set as wide as.
+        let bounds = |d: &SettingDecl, min: i64, max: i64| {
+            json!([
+                settings::number(min, d.notation, max),
+                settings::number(max, d.notation, max)
+            ])
+        };
         let (lanes, rows) = lane.schema.layout();
         let mut named: Vec<(usize, &str)> = (lane.schema.kinds.iter().zip(&rows))
             .filter_map(|(kind, l)| Some((l.start, lane.schema.rows.get(kind.row)?.as_ref())))
@@ -276,6 +301,7 @@ impl Session {
                         o.insert("default".into(), json!(default));
                         o.insert("min".into(), json!(min));
                         o.insert("max".into(), json!(max));
+                        o.insert("bounds".into(), bounds(d, *min, *max));
                     }
                     SettingType::Choice { names, default } => {
                         let names: Vec<&str> = names.iter().map(|n| n.as_ref()).collect();
@@ -293,6 +319,7 @@ impl Session {
                         o.insert("default".into(), json!(default));
                         o.insert("min".into(), json!(min));
                         o.insert("max".into(), json!(max));
+                        o.insert("bounds".into(), bounds(d, *min, *max));
                         o.insert("atMost".into(), json!(at_most));
                     }
                     SettingType::Time { default } => {

@@ -1549,6 +1549,63 @@ fn another_change_lets_go_of_the_readers_settings_a_control_kept() {
     assert_eq!(s.recipe_text(), readers);
 }
 
+/// The Decoders tab's control is told whether the reader's analyses differ from those the tables
+/// bound: a setting that decodes otherwise, one added or one left out does; a setting put back,
+/// even written out where the tables left it to its default, doesn't. While the control holds the
+/// reader's, it says so.
+#[test]
+fn the_tab_is_told_whether_the_readers_analyses_differ_from_the_recordings() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let state = |s: &Session| {
+        let a = s.analyses();
+        (
+            a["differs"].as_bool().unwrap(),
+            a["mine"].as_bool().unwrap(),
+        )
+    };
+    assert_eq!(state(&s), (false, false));
+    // A whole number's bounds in its notation, for the tab to set its value as wide as the widest.
+    let setting = |a: &Value, k: usize, name: &str| {
+        (a["analyses"][k]["settings"].as_array().unwrap().iter())
+            .find(|x| x["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let a = s.analyses();
+    assert_eq!(setting(&a, 0, "turnaround")["bounds"], json!(["1", "4"]));
+    assert_eq!(setting(&a, 1, "idr")["bounds"], json!(["-1", "0xFFFFFFFF"]));
+    let turnaround = |n: i64| json!({"settings": {"analysis": 0, "values": {"turnaround": n}}});
+    s.change(&turnaround(2)).unwrap();
+    assert_eq!(state(&s), (true, false));
+    s.change(&turnaround(1)).unwrap();
+    assert_eq!(state(&s), (false, false), "the default again");
+    let clock = json!({"add": [{"id": "clock", "decoder": "clock", "version": 1, "label": null,
+        "inputs": {"clock": "SWCLK"}, "settings": {}}]});
+    s.change(&clock).unwrap();
+    assert_eq!(state(&s), (true, false), "one added");
+    s.use_recording_all(true).unwrap();
+    assert_eq!(
+        state(&s),
+        (false, true),
+        "the tables back, the reader's kept"
+    );
+    s.use_recording_all(false).unwrap();
+    assert_eq!(state(&s), (true, false));
+    s.change(&json!({"remove": 2})).unwrap();
+    assert_eq!(state(&s), (false, false), "the one added left out again");
+    s.change(&json!({"remove": 1})).unwrap();
+    assert_eq!(state(&s), (true, false), "one of the tables' left out");
+    s.set_recipe(SWD).unwrap();
+    assert_eq!(state(&s), (false, false), "the tables again");
+    s.set_recipe(&SWD.replace(
+        "SWCLK = \"SWCLK\", SWDIO = \"SWDIO\"",
+        "SWCLK = \"SWDIO\", SWDIO = \"SWCLK\"",
+    ))
+    .unwrap();
+    assert_eq!(state(&s), (true, false), "an id bound otherwise");
+}
+
 /// A reader's values through the tab's change: typed in the setting's notation, or junk, which
 /// is refused with what the setting takes and changes nothing, whatever it is.
 #[test]

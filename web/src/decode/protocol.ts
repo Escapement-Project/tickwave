@@ -75,6 +75,9 @@ export type DecodeRequest =
   /** With `on`, alias `alias`'s chain takes the recording's settings again, the reader's kept;
    * without, the reader's back: `Analyses`. */
   | { id: number; op: "useRecording"; key: string; alias: string; on: boolean }
+  /** With `on`, every analysis takes the recording's settings again, as the tables bound it, the
+   * reader's kept; without, the reader's back: `Analyses`. */
+  | { id: number; op: "useRecordingAll"; key: string; on: boolean }
   /** Answers `Analyses`, the analyses as bound again; a change refused says why in `refused`. */
   | { id: number; op: "change"; key: string; change: Change }
   /** The reads the worker has made for the recording: `Fetched`. */
@@ -123,6 +126,9 @@ export interface SettingInfo {
   readonly max?: number;
   readonly names?: readonly string[];
   readonly atMost?: number;
+  /** A whole number's least and greatest, or a list row's, in its notation: what its value is
+   * set as wide as. */
+  readonly bounds?: readonly [string, string];
 }
 
 /** An analysis as bound. */
@@ -180,6 +186,10 @@ export interface Analyses {
   readonly record: "read" | { readonly ignored: string } | null;
   /** Why the last change was refused. */
   readonly refused: string | null;
+  /** Whether the analyses as the reader has them differ from those the tables bound. */
+  readonly differs: boolean;
+  /** Whether a "use the recording's settings" control holds the reader's, to put back. */
+  readonly mine: boolean;
   readonly channels: readonly string[];
   readonly decoders: readonly DecoderInfo[];
   readonly presets: readonly string[];
