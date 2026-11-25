@@ -74,6 +74,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
     case "includes":
       if (m.url) return handJson(await fetchText(m.url, signal), decodeURIComponent(new URL(m.url).pathname)).include;
       return handJson(m.hand ?? "", m.where).include;
+    case "tail":
+      return (await recording(m.key)).tail();
     case "bundled":
       // Read the first time a view asks: a first draw reads nothing past the footer.
       return (await recording(m.key)).annotations(m.span, signal);

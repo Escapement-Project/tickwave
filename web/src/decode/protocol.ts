@@ -3,6 +3,7 @@
 // to its widths and paints, and decodes nothing itself.
 
 import type { Analysis, CoreAnnotation, Waiting } from "../annotations.ts";
+import type { FileTail } from "../wasm/client.ts";
 
 /** Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`. */
 export interface Columns {
@@ -39,13 +40,15 @@ export type Change =
 export type DecodeRequest =
   /** Binds a sidecar's `[[decode]]` tables and its aliases of decoded items, as the viewer's
    * sidecar read gives them, over the recording at `url` or in `file`, replacing what `key` had
-   * bound. Each read gives up after `timeout` ms; the worker keeps at most `keepBytes` of the
-   * file besides its decode record, 1 MiB at least. Answers `Bound`. */
+   * bound. `tail`, the viewer's copy of a URL's end, stands in for the worker's own first read.
+   * Each read gives up after `timeout` ms; the worker keeps at most `keepBytes` of the file
+   * besides its decode record, 1 MiB at least. Answers `Bound`. */
   | {
       id: number;
       op: "bind";
       key: string;
       url?: string;
+      tail?: FileTail;
       file?: File;
       tables: readonly Analysis[];
       aliases: readonly Waiting[];

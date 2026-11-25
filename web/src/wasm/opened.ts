@@ -35,7 +35,7 @@ import {
 } from "../source.ts";
 import type { Analysis, CoreAnnotation, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
-import { join, type Bytes } from "./bytes.ts";
+import { HttpBytes, join, type Bytes } from "./bytes.ts";
 import { handJson } from "./hand.ts";
 import { FIRST_READ } from "./protocol.ts";
 
@@ -469,6 +469,7 @@ export class Opened {
   readonly #rec: WasmRecording;
   readonly #id = nextId++;
   readonly #reader: Reader;
+  readonly #bytes: Bytes;
   readonly #name: string;
   /** Each channel's and derived channel's mapping to the axis, and its start in source ticks. */
   readonly #maps: Mapping[];
@@ -484,6 +485,7 @@ export class Opened {
   private constructor(rec: WasmRecording, fileLength: number, bytes: Bytes) {
     this.#rec = rec;
     this.#reader = new Reader(bytes);
+    this.#bytes = bytes;
     this.#name = bytes.name;
     this.header = JSON.parse(rec.header) as Header;
     const h = this.header;
@@ -629,6 +631,14 @@ export class Opened {
       throw notRecording(e);
     }
     return new Opened(rec, size, bytes);
+  }
+
+  /** A copy of the file's end as the open read it, `[from, size)`, for the decode worker to take
+   * in place of reading it again; null for a local file. */
+  tail(): { from: number; bytes: Uint8Array; size: number } | null {
+    const end = this.#bytes instanceof HttpBytes ? this.#bytes.end : null;
+    // What it holds of the end runs to the file's last byte.
+    return end && { from: end.from, bytes: end.bytes.slice(), size: end.from + end.bytes.length };
   }
 
   /** Overview channel `o`'s levels' shifts, finest first, its strip's last. */

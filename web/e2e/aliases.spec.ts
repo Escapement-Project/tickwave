@@ -285,6 +285,40 @@ test.describe("an inset", () => {
   });
 });
 
+test("a view and an alias's inset of one recording decode over the viewer's read of its end", async ({ page }) => {
+  // The decode worker's binds, as the page sends them.
+  await page.addInitScript(() => {
+    const binds: { ladders?: boolean; tail: boolean }[] = [];
+    (window as unknown as { e2eBinds: typeof binds }).e2eBinds = binds;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+      const msg = m as { op?: string; tables?: unknown; ladders?: boolean; tail?: unknown };
+      if (msg?.op === "bind" && msg.tables) binds.push({ ladders: msg.ladders, tail: msg.tail !== undefined });
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    };
+  });
+  const t = tag();
+  await open(page, `view&window=${AROUND}&inset=late-read&tag=${t}`);
+  await settled(page.locator("#v"));
+  await settled(page.locator("#i0"));
+  const binds = await page.evaluate(() => (window as unknown as { e2eBinds: { ladders?: boolean; tail: boolean }[] }).e2eBinds);
+  expect(binds).toEqual([{ tail: true }, { tail: true }]);
+  const ranges = ((await (await fetch(`http://127.0.0.1:8124/__log?tag=${t}`)).json()) as { range: string | null }[]).map((r) => r.range);
+  expect(ranges.filter((r) => r === "bytes=-32768"), "the file's end, read again").toHaveLength(1);
+  // The magic, by each session.
+  expect(ranges.filter((r) => r === "bytes=0-7")).toHaveLength(2);
+});
+
+test("a view of a recording its first read holds whole decodes it with no read of its own", async ({ page }) => {
+  const t = tag();
+  await open(page, `view&src=fixtures/decoding.record.tickwave&tag=${t}`);
+  await settled(page.locator("#v"));
+  const log = (await (await fetch(`http://127.0.0.1:8124/__log?tag=${t}`)).json()) as { url: string; range: string | null }[];
+  // The viewer's: its read of the end, which the server refuses with the file's size, then the
+  // whole file. The decode worker takes that and reads nothing.
+  expect(log.filter((r) => r.url.startsWith("/fixtures/")).map((r) => r.range)).toEqual(["bytes=-32768", "bytes=0-14428"]);
+});
+
 test("an alias's inset draws the track of the analysis it cites", async ({ page }) => {
   // The capture's first read as SWD's transfer and as ADIv5's access, which reads that transfer.
   const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", "fixtures/identify-swd.tickwave"], { encoding: "utf8" }))![0];

@@ -3,6 +3,7 @@
 
 import type { Analysis, Waiting } from "../annotations.ts";
 import { aborted } from "../source.ts";
+import type { FileTail } from "../wasm/client.ts";
 import { startWorker } from "../wasm/start.ts";
 import type {
   AliasState,
@@ -103,7 +104,7 @@ export class Decoding {
    * sidecar read gives them, over a recording. `onPush` hears what the worker sends unasked; a
    * window it sends is the latest asked for. */
   static async bind(
-    target: { readonly url: string } | { readonly file: File },
+    target: { readonly url: string; readonly tail?: FileTail } | { readonly file: File },
     tables: readonly Analysis[],
     aliases: readonly Waiting[],
     onPush: (p: DecodePush) => void,

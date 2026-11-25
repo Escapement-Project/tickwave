@@ -6,7 +6,8 @@
 import type { Analysis, Waiting } from "../annotations.ts";
 import { isAbort } from "../source.ts";
 import type { DecodedPaint, TrackAnswer, TrackSpec } from "../render/decoded.ts";
-import { isRegistered, registeredFile } from "../wasm/client.ts";
+import { sourceFor } from "../registry.ts";
+import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm/client.ts";
 import { Decoding } from "./client.ts";
 import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Change, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, Selected, TextPage } from "./protocol.ts";
 
@@ -16,8 +17,9 @@ interface Asked {
   readonly columns: Columns;
 }
 
-/** The recording a view reads, as the decode worker takes it: a local file, or a URL. */
-export type DecodeTarget = { readonly url: string } | { readonly file: File };
+/** The recording a view reads, as the decode worker takes it: a local file, or a URL, with the
+ * viewer's copy of its end where the page has one. */
+export type DecodeTarget = { readonly url: string; readonly tail?: FileTail } | { readonly file: File };
 
 export interface DecodeHooks {
   /** What the tracks draw changed. */
@@ -58,7 +60,7 @@ export class ViewDecode {
 
   constructor(target: DecodeTarget, tables: readonly Analysis[], aliases: readonly Waiting[], hooks: DecodeHooks) {
     this.#hooks = hooks;
-    this.ready = Decoding.bind(target, tables, aliases, (p) => this.#push(p)).then(
+    this.ready = withTail(target).then((t) => Decoding.bind(t, tables, aliases, (p) => this.#push(p))).then(
       (d) => {
         if (this.#closed) {
           void d.close();
@@ -295,6 +297,15 @@ export class ViewDecode {
     this.#decoding = null;
     if (d) void d.close().catch(() => {});
   }
+}
+
+/** `target` with the viewer worker's copy of the file's end, where the page's source for it has
+ * read one: the decode worker takes it in place of reading the tail again. */
+async function withTail(target: DecodeTarget): Promise<DecodeTarget> {
+  if (!("url" in target)) return target;
+  const source = await sourceFor(new URL(target.url)).catch(() => null);
+  const tail = source instanceof WasmSource ? await source.tail().catch(() => null) : null;
+  return tail ? { ...target, tail } : target;
 }
 
 /** The recording at `src` as the decode worker reads it: a local file the page registered, or a

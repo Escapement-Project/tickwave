@@ -91,6 +91,13 @@ function call<T>(body: Body, signal?: AbortSignal): Promise<T> {
   });
 }
 
+/** A file's last bytes, from `from` to its `size`. */
+export interface FileTail {
+  readonly from: number;
+  readonly bytes: Uint8Array;
+  readonly size: number;
+}
+
 export class WasmSource implements Source {
   readonly #key: string;
   readonly #url: string | null;
@@ -161,6 +168,13 @@ export class WasmSource implements Source {
   async overview(channel: number, start: number, end: number, maxBucket: number, signal?: AbortSignal): Promise<Overview | null> {
     await this.#open();
     return call<Overview | null>({ op: "overview", key: this.#key, channel, start, end, maxBucket }, signal);
+  }
+
+  /** A copy of the file's end as the worker's open read it, `[from, size)`, for the decode worker
+   * to take in place of reading it again; null for a local file. */
+  async tail(): Promise<FileTail | null> {
+    await this.#open();
+    return call<FileTail | null>({ op: "tail", key: this.#key });
   }
 
   /** Asked for with the open, not after it: the worker fetches the sidecar while the recording's

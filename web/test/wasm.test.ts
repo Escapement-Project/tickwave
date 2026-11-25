@@ -493,6 +493,18 @@ test("HTTP: a server that ignores Range sends the whole file once, and it serves
   assert.deepEqual(s.log, ["bytes=-1024"]);
 });
 
+test("HTTP: the end it hands on is what it read of the end, and of a file sent whole its last MiB at most", async () => {
+  const s = server(NINE, { ranges: true });
+  await s.bytes.tail(512);
+  assert.deepEqual([s.bytes.end!.from, s.bytes.end!.bytes.length], [NINE.length - 512, 512]);
+  const small = server(NINE, { ranges: false });
+  await small.bytes.tail(512);
+  assert.deepEqual([small.bytes.end!.from, small.bytes.end!.bytes.length], [0, NINE.length]);
+  const big = server(new Uint8Array(3 << 20), { ranges: false });
+  await big.bytes.tail(512);
+  assert.deepEqual([big.bytes.end!.from, big.bytes.end!.bytes.length], [2 << 20, 1 << 20]);
+});
+
 test("HTTP: a compressed range, or the wrong range, is refused", async () => {
   await assert.rejects(Opened.open(wasm(), server(NINE, { ranges: true, encoding: "gzip" }).bytes, 512), /compresses it \(gzip\)/);
   const shifted = server(NINE, { ranges: true, shift: 7 });

@@ -1,12 +1,14 @@
 // The decode worker: tickwave-decode.wasm, and each recording a page decodes. The module reads a
 // recording's bytes through `tickwaveDecodeRead`, synchronously: a range request, or a local
 // file's read. Before then the worker fetches what it knows a read will need, in parallel: the
-// tail and the magic, then the decode record's head, and before a window derives, the frame and
-// blocks its plan names. The host steps in slices, so an abort or a newer window gets in between.
+// tail and the magic, or the magic alone beside the viewer's tail the page hands over, then the
+// decode record's head, and before a window derives, the frame and blocks its plan names. The
+// host steps in slices, so an abort or a newer window gets in between.
 
 import init, { DecodeFile, DecodeSession } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named } from "../source.ts";
 import { FileBytes, HttpBytes, type Bytes, type Fetch } from "../wasm/bytes.ts";
+import type { FileTail } from "../wasm/client.ts";
 import { FIRST_READ } from "../wasm/protocol.ts";
 import {
   READ_TIMEOUT,
@@ -213,12 +215,21 @@ async function firstRound(bytes: Bytes, signal: AbortSignal) {
   return { tail, magic, whole: whole() };
 }
 
+/** Round one of an open whose file's end the page handed over, the viewer's read of it: the magic
+ * alone, where that end isn't the whole file. */
+async function magicRound(bytes: Bytes, given: FileTail, signal: AbortSignal) {
+  const tail = { bytes: given.bytes, size: given.size };
+  if (given.from === 0) return { tail, magic: null, whole: null };
+  const magic = await bytes.read(0, MAGIC, signal);
+  return { tail, magic, whole: bytes instanceof HttpBytes ? bytes.whole : null };
+}
+
 async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal): Promise<Open> {
   await load();
   const counts: Counts = { ahead: { requests: 0, bytes: 0 }, sync: { requests: 0, bytes: 0 } };
   const timeout = m.timeout ?? READ_TIMEOUT;
   const bytes: Bytes = m.file ? new FileBytes(m.file, m.file.name) : new HttpBytes(m.url!, aheadFetch(timeout, counts));
-  const { tail, magic, whole } = await firstRound(bytes, signal);
+  const { tail, magic, whole } = !m.file && m.tail ? await magicRound(bytes, m.tail, signal) : await firstRound(bytes, signal);
   const size = whole?.length ?? tail!.size;
   const number = nextFile++;
   const file = new DecodeFile(number, size, m.keepBytes ?? 0);
