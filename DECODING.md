@@ -304,7 +304,9 @@ and is hatched as not decoded yet past where the pass has reached.
 
 Where the recording holds a decode record current for the recipe, the decode reads its head at
 open and draws from it at once: each analysis's density overview zoomed out, and its summaries
-wherever no window is derived. A chain the record gives whole runs no forward pass. Its windows
+wherever no window is derived. It builds each overview from the record's decoded bytes as it reads
+them, an analysis at a time, holds none of their buckets in lists, and lets the bytes go once every
+overview is built. A chain the record gives whole runs no forward pass. Its windows
 are derived from the record's checkpoints, fetching the frame that holds the latest before each,
 and are never provisional. The overview says how many items start where but not how long any is,
 so a window with few enough items to draw apart is derived, for its items to say whether they
