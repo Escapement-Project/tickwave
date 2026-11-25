@@ -15,6 +15,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+use escapement_tickwave_present::decoding::Record;
 use escapement_tickwave_view::format::annotations::{self, Analysis, Pending};
 use escapement_tickwave_view::format::auxiliary;
 use escapement_tickwave_view::format::decode::{DecodeError, Footer};
@@ -839,6 +840,13 @@ fn a_session_without_ladders_builds_the_finest_level_alone_and_answers_as_one_wi
             .map(|l| l.overview.as_ref().map_or(0, |o| o.heap().1.len()))
             .collect();
         let given: Vec<bool> = (0..r.lanes.len()).map(|k| r.held(k)).collect();
+        if let Record::Read { reading, .. } = &r.record {
+            let kept = reading.opened.density_bytes();
+            assert_eq!(
+                kept, 0,
+                "the record's density bytes kept past its overviews"
+            );
+        }
         // The window to decode the item in, which the counts narrow from the whole recording.
         let found = s.cite(&cited)["window"].clone();
         s.window(&w).unwrap();

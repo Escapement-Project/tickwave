@@ -7,6 +7,7 @@
 use crate::decode::{DecodeError, inflate_limited};
 use crate::record::{self, CHECK_LEN, compress_bound};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::ops::Range;
 
 /// The record's kind.
 pub const KIND: u8 = 192;
@@ -347,19 +348,6 @@ struct WEntry {
     consumed: i64,
     observed: u64,
     length: u32,
-}
-
-#[derive(Serialize, Deserialize)]
-struct WDensity {
-    shift: u8,
-    counts: Vec<WCount>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct WCount {
-    kind: u16,
-    conditions: bool,
-    buckets: Vec<(u64, u64)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -945,44 +933,393 @@ fn write_head(head: &Head) -> Result<WHead, RecordError> {
     })
 }
 
-/// One analysis's density overview from its encoding, its buckets held to the `length` of the
-/// axis.
-fn read_density(w: WDensity, length: i64) -> Result<Density, RecordError> {
-    check(w.shift <= MAX_SHIFT, "a density shift past 62")?;
-    let buckets = (length.max(0) as u64).div_ceil(1u64 << w.shift);
-    let mut counts: Vec<Count> = Vec::with_capacity(w.counts.len());
-    for c in w.counts {
-        check(
-            counts
-                .last()
-                .is_none_or(|p| (p.kind, p.conditions) < (c.kind, c.conditions)),
-            "density counts out of order of kind, or one twice",
-        )?;
-        let mut out = Vec::with_capacity(c.buckets.len());
-        let mut next = 0u64;
-        for (zeros, n) in c.buckets {
-            let at = next
-                .checked_add(zeros)
-                .filter(|&at| at < buckets)
-                .ok_or_else(|| RecordError("a density bucket past the level's last".into()))?;
-            check(n >= 1, "a density bucket of 0")?;
-            out.push((at, n));
-            next = at + 1;
-        }
-        counts.push(Count {
-            kind: c.kind,
-            conditions: c.conditions,
-            buckets: out,
-        });
+/// A density overview as a reader walks it: the writer's `Density`, or one analysis's read from
+/// a record's bytes as it goes (`Opened::density`).
+pub trait DensityWalk {
+    /// Its finest level's shift.
+    fn shift(&self) -> u8;
+    /// Whether it has a count, buckets in it or none.
+    fn has_counts(&self) -> bool;
+    /// Its first and last bucket that isn't 0, over every count; None where none is.
+    fn span(&self) -> Option<(u64, u64)>;
+    /// Each count's buckets that aren't 0, in order, as `(conditions, bucket, n)`: whether the
+    /// count is of conditions, the bucket's index and how many start in it.
+    fn walk(&self, each: impl FnMut(bool, u64, u64));
+}
+
+impl DensityWalk for Density {
+    fn shift(&self) -> u8 {
+        self.shift
     }
-    Ok(Density {
-        shift: w.shift,
-        counts,
-    })
+
+    fn has_counts(&self) -> bool {
+        !self.counts.is_empty()
+    }
+
+    fn span(&self) -> Option<(u64, u64)> {
+        let first = self.counts.iter().filter_map(|c| c.buckets.first()).min();
+        let last = self.counts.iter().filter_map(|c| c.buckets.last()).max();
+        first.zip(last).map(|(&(a, _), &(b, _))| (a, b))
+    }
+
+    fn walk(&self, mut each: impl FnMut(bool, u64, u64)) {
+        for c in &self.counts {
+            for &(j, n) in &c.buckets {
+                each(c.conditions, j, n);
+            }
+        }
+    }
+}
+
+/// What a walk over one analysis's encoded density sees, in order: its shift, then each count's
+/// kind and conditions followed by its buckets, each as its distance past the one before and its
+/// count, and its end.
+trait Sink {
+    fn shift(&mut self, shift: u8);
+    fn count(&mut self, kind: u16, conditions: bool);
+    fn bucket(&mut self, zeros: u64, n: u64);
+    fn end(&mut self);
+}
+
+/// The density overview's encoding, read a value at a time as postcard reads it, by postcard's
+/// rules and with its errors: what `encode_density` writes, without serde's visitors between.
+struct Enc<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Enc<'_> {
+    #[inline(always)]
+    fn byte(&mut self) -> postcard::Result<u8> {
+        let b = *(self.bytes.get(self.at)).ok_or(postcard::Error::DeserializeUnexpectedEnd)?;
+        self.at += 1;
+        Ok(b)
+    }
+
+    /// A varint of at most `max` bytes, its last at most `last`.
+    #[inline(always)]
+    fn varint(&mut self, max: usize, last: u8) -> postcard::Result<u64> {
+        // Most of an overview's numbers take a byte.
+        if let Some(&b) = self.bytes.get(self.at)
+            && b < 0x80
+        {
+            self.at += 1;
+            return Ok(u64::from(b));
+        }
+        let mut out = 0u64;
+        for i in 0..max {
+            let b = self.byte()?;
+            out |= u64::from(b & 0x7f) << (7 * i);
+            if b & 0x80 == 0 {
+                return match i == max - 1 && b > last {
+                    true => Err(postcard::Error::DeserializeBadVarint),
+                    false => Ok(out),
+                };
+            }
+        }
+        Err(postcard::Error::DeserializeBadVarint)
+    }
+
+    #[inline(always)]
+    fn u64(&mut self) -> postcard::Result<u64> {
+        self.varint(10, 1)
+    }
+
+    fn u16(&mut self) -> postcard::Result<u16> {
+        self.varint(3, 3).map(|v| v as u16)
+    }
+
+    /// A sequence's length: a `usize` varint, as wide as the platform's.
+    fn len(&mut self) -> postcard::Result<usize> {
+        self.len_of(usize::BITS).map(|v| v as usize)
+    }
+
+    /// A length as a platform whose `usize` is `bits` wide reads it.
+    fn len_of(&mut self, bits: u32) -> postcard::Result<u64> {
+        match bits {
+            64 => self.varint(10, 1),
+            _ => self.varint(5, 15).map(|v| v & u64::from(u32::MAX)),
+        }
+    }
+
+    fn bool(&mut self) -> postcard::Result<bool> {
+        match self.byte()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(postcard::Error::DeserializeBadBool),
+        }
+    }
+
+    /// One analysis's density: its shift, then its counts, each a kind, whether it counts
+    /// conditions and its buckets. `WDensityOut` writes it.
+    fn density(&mut self, sink: &mut impl Sink) -> postcard::Result<()> {
+        sink.shift(self.byte()?);
+        for _ in 0..self.len()? {
+            let (kind, conditions) = (self.u16()?, self.bool()?);
+            sink.count(kind, conditions);
+            for _ in 0..self.len()? {
+                let zeros = self.u64()?;
+                sink.bucket(zeros, self.u64()?);
+            }
+        }
+        sink.end();
+        Ok(())
+    }
+}
+
+/// One analysis's density held to its rules as it is walked, its buckets to the `length` of the
+/// axis: what reading it whole held them to.
+struct Check {
+    length: i64,
+    shift: u8,
+    buckets: u64,
+    kinds: Vec<(u16, bool)>,
+    next: u64,
+    /// The count's first bucket, and the span of those before it.
+    first: Option<u64>,
+    span: Option<(u64, u64)>,
+    broke: Option<String>,
+}
+
+impl Check {
+    fn new(length: i64) -> Self {
+        Self {
+            length,
+            shift: 0,
+            buckets: 0,
+            kinds: vec![],
+            next: 0,
+            first: None,
+            span: None,
+            broke: None,
+        }
+    }
+
+    fn broke(&mut self, why: &str) {
+        self.broke.get_or_insert_with(|| why.to_owned());
+    }
+
+    /// The count's buckets into the span.
+    fn ended(&mut self) {
+        if let Some(a) = self.first.take() {
+            let b = self.next - 1;
+            self.span = Some(self.span.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
+        }
+    }
+}
+
+impl Sink for Check {
+    fn shift(&mut self, shift: u8) {
+        self.shift = shift;
+        match shift <= MAX_SHIFT {
+            true => self.buckets = (self.length.max(0) as u64).div_ceil(1u64 << shift),
+            false => self.broke("a density shift past 62"),
+        }
+    }
+
+    fn count(&mut self, kind: u16, conditions: bool) {
+        self.ended();
+        if self.kinds.last().is_some_and(|&p| p >= (kind, conditions)) {
+            self.broke("density counts out of order of kind, or one twice");
+        }
+        self.kinds.push((kind, conditions));
+        self.next = 0;
+    }
+
+    #[inline(always)]
+    fn bucket(&mut self, zeros: u64, n: u64) {
+        if self.broke.is_some() {
+            return;
+        }
+        let Some(at) = (self.next.checked_add(zeros)).filter(|&at| at < self.buckets) else {
+            return self.broke("a density bucket past the level's last");
+        };
+        if n == 0 {
+            return self.broke("a density bucket of 0");
+        }
+        self.first.get_or_insert(at);
+        self.next = at + 1;
+    }
+
+    fn end(&mut self) {
+        self.ended();
+    }
+}
+
+/// Each bucket of one analysis's density, its index from the distances before it, handed on with
+/// its count's place and whether that count is of conditions.
+struct Each<F> {
+    count: usize,
+    conditions: bool,
+    next: u64,
+    each: F,
+}
+
+impl<F: FnMut(usize, bool, u64, u64)> Sink for Each<F> {
+    fn shift(&mut self, _: u8) {}
+
+    fn count(&mut self, _: u16, conditions: bool) {
+        self.count = self.count.wrapping_add(1);
+        self.conditions = conditions;
+        self.next = 0;
+    }
+
+    #[inline(always)]
+    fn bucket(&mut self, zeros: u64, n: u64) {
+        let at = self.next.saturating_add(zeros);
+        self.next = at.saturating_add(1);
+        (self.each)(self.count, self.conditions, at, n);
+    }
+
+    fn end(&mut self) {}
+}
+
+/// One analysis's density in a record's density overview, held to its rules: its shift, its
+/// counts' kinds, its span and its place in the overview's decoded bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Placed {
+    shift: u8,
+    kinds: Vec<(u16, bool)>,
+    span: Option<(u64, u64)>,
+    at: Range<usize>,
+}
+
+/// A record's density overview as its decoded bytes, and each analysis's place in them or why it
+/// breaks a rule. Its buckets are read as a reader walks them, never held as a list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Densities {
+    raw: Vec<u8>,
+    each: Vec<Result<Placed, RecordError>>,
+}
+
+impl Densities {
+    /// The `n` analyses' densities in `raw`, the overview's decoded bytes, each held to its rules
+    /// and to the axis's `length`. Where the bytes don't spell the overview whole, or spell another
+    /// number of densities, every analysis is without one.
+    fn read(raw: Vec<u8>, n: usize, length: i64) -> Self {
+        let mut e = Enc { bytes: &raw, at: 0 };
+        let read = (|| -> postcard::Result<_> {
+            let len = e.len()?;
+            let mut each = vec![];
+            // Past the head's analyses the overview is refused whole: their bytes are only read.
+            for k in 0..len {
+                let (from, mut c) = (e.at, Check::new(length));
+                e.density(&mut c)?;
+                if k < n {
+                    each.push(match c.broke {
+                        Some(why) => Err(RecordError(why)),
+                        None => Ok(Placed {
+                            shift: c.shift,
+                            kinds: c.kinds,
+                            span: c.span,
+                            at: from..e.at,
+                        }),
+                    });
+                }
+            }
+            Ok((len, each))
+        })();
+        let placed = match read {
+            Err(err) => Err(RecordError(format!("the density overview: {err}"))),
+            Ok(_) if e.at < raw.len() => Err(RecordError(format!(
+                "the density overview: {} bytes after its last field",
+                raw.len() - e.at
+            ))),
+            Ok(read) => Ok(read),
+        };
+        let each = match placed {
+            Ok((len, each)) if len == n => each,
+            Ok(_) => (0..n)
+                .map(|_| bad("a density overview not of each analysis"))
+                .collect(),
+            Err(e) => (0..n).map(|_| Err(e.clone())).collect(),
+        };
+        match each.iter().any(Result::is_ok) {
+            true => Self { raw, each },
+            false => Self { raw: vec![], each },
+        }
+    }
+
+    /// Every analysis without a density overview, for `why`.
+    fn broken(why: &RecordError, n: usize) -> Self {
+        Self {
+            raw: vec![],
+            each: (0..n).map(|_| Err(why.clone())).collect(),
+        }
+    }
+}
+
+/// One analysis's density overview in a record, read from the overview's decoded bytes as it is
+/// walked: none of its buckets is held.
+#[derive(Clone, Copy, Debug)]
+pub struct DensityRead<'a> {
+    placed: &'a Placed,
+    bytes: &'a [u8],
+}
+
+impl DensityRead<'_> {
+    /// Each count's kind and whether it counts conditions, in order.
+    pub fn kinds(&self) -> &[(u16, bool)] {
+        &self.placed.kinds
+    }
+
+    /// Each bucket with its count's place in `kinds` and whether that count is of conditions.
+    fn each(&self, each: impl FnMut(usize, bool, u64, u64)) {
+        let mut sink = Each {
+            count: usize::MAX,
+            conditions: false,
+            next: 0,
+            each,
+        };
+        let mut e = Enc {
+            bytes: self.bytes,
+            at: 0,
+        };
+        // It read whole as the record opened, so it reads whole again.
+        let _ = e.density(&mut sink);
+    }
+
+    /// The overview as the writer's `Density`, its buckets in lists.
+    pub fn to_density(&self) -> Density {
+        let mut counts: Vec<Count> = (self.placed.kinds.iter())
+            .map(|&(kind, conditions)| Count {
+                kind,
+                conditions,
+                buckets: vec![],
+            })
+            .collect();
+        self.each(|k, _, at, n| {
+            if let Some(c) = counts.get_mut(k) {
+                c.buckets.push((at, n));
+            }
+        });
+        Density {
+            shift: self.placed.shift,
+            counts,
+        }
+    }
+}
+
+impl DensityWalk for DensityRead<'_> {
+    fn shift(&self) -> u8 {
+        self.placed.shift
+    }
+
+    fn has_counts(&self) -> bool {
+        !self.placed.kinds.is_empty()
+    }
+
+    fn span(&self) -> Option<(u64, u64)> {
+        self.placed.span
+    }
+
+    fn walk(&self, mut each: impl FnMut(bool, u64, u64)) {
+        self.each(|_, conditions, at, n| each(conditions, at, n));
+    }
 }
 
 /// `d` as the record writes it, each bucket's index as its distance from the one before: what
-/// `WDensity` reads back. Checked first, so that it writes from `d` itself.
+/// `Enc::density` reads back. Checked first, so that it writes from `d` itself.
 fn write_density(d: &Density) -> Result<WDensityOut<'_>, RecordError> {
     for c in &d.counts {
         let mut next = 0u64;
@@ -1302,9 +1639,8 @@ impl Prefix {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opened {
     pub head: Head,
-    /// Each analysis's density overview, in the head's order; the reason where it breaks a rule,
-    /// which leaves that analysis without one.
-    pub density: Vec<Result<Density, RecordError>>,
+    /// Each analysis's density overview, in the head's order, or the reason it breaks a rule.
+    density: Densities,
     /// Each checkpoint frame's offset and length in the record, from its start.
     frames: Vec<(u64, u32)>,
     length: u64,
@@ -1363,16 +1699,10 @@ impl Opened {
                 "a frame longer than zstd's bound for its decoded length",
             )?;
         }
-        let density = match inflate_frame(density_frame, p.density_len as usize, MAX_DENSITY)
-            .and_then(|raw| from_bytes::<Vec<WDensity>>(&raw, "the density overview"))
-        {
-            Ok(ws) if ws.len() == head.analyses.len() => (ws.into_iter())
-                .map(|w| read_density(w, expect.length))
-                .collect(),
-            Ok(_) => (head.analyses.iter())
-                .map(|_| bad("a density overview not of each analysis"))
-                .collect(),
-            Err(e) => (head.analyses.iter()).map(|_| Err(e.clone())).collect(),
+        let n = head.analyses.len();
+        let density = match inflate_frame(density_frame, p.density_len as usize, MAX_DENSITY) {
+            Ok(raw) => Densities::read(raw, n, expect.length),
+            Err(e) => Densities::broken(&e, n),
         };
         let mut at = (record::PAYLOAD_AT + p.frames_at) as u64;
         let mut frames = Vec::with_capacity(p.frame_lens.len());
@@ -1431,6 +1761,33 @@ impl Opened {
     /// The record's length, its framing included.
     pub fn length(&self) -> u64 {
         self.length
+    }
+
+    /// Analysis `k`'s density overview, `k` in the head's order, or the reason it breaks a rule,
+    /// which leaves the analysis without one. None past the head's analyses, and once
+    /// `forget_densities` has let them go.
+    pub fn density(&self, k: usize) -> Option<Result<DensityRead<'_>, &RecordError>> {
+        let placed = self.density.each.get(k)?;
+        Some(placed.as_ref().map(|placed| DensityRead {
+            placed,
+            bytes: self.density.raw.get(placed.at.clone()).unwrap_or(&[]),
+        }))
+    }
+
+    /// How many density overviews it holds, read or broken: the head's analyses', until
+    /// `forget_densities`.
+    pub fn densities(&self) -> usize {
+        self.density.each.len()
+    }
+
+    /// The density overview's decoded bytes it holds, from which each analysis's is walked.
+    pub fn density_bytes(&self) -> usize {
+        self.density.raw.len()
+    }
+
+    /// Lets go of the density overview's bytes, once a reader has walked what it needs of them.
+    pub fn forget_densities(&mut self) {
+        self.density = Densities::default();
     }
 }
 
@@ -1509,11 +1866,208 @@ mod tests {
             ],
         };
         let raw = encode_density(std::slice::from_ref(&d)).unwrap();
-        let ws: Vec<WDensity> = from_bytes(&raw, "the density overview").unwrap();
-        let back: Vec<Density> = (ws.into_iter())
-            .map(|w| read_density(w, 1 << 16).unwrap())
-            .collect();
-        assert_eq!(back, [d]);
+        let read = Densities::read(raw, 1, 1 << 16);
+        assert_eq!(walked(&read), [Ok(d.clone())]);
+        let placed = read.each[0].as_ref().unwrap();
+        assert_eq!(placed.kinds, [(0, false), (2, true)]);
+        assert_eq!(placed.span, Some((0, 900)), "its first and last bucket");
+    }
+
+    /// A varint reads as postcard reads it: each width's, the 32-bit platform's lengths too
+    /// (the browser's), over every value's encoding, cuts of it and bytes past its last.
+    #[test]
+    fn a_varint_reads_as_postcard_reads_it() {
+        let mut inputs: Vec<Vec<u8>> = vec![];
+        for v in [
+            0u64,
+            1,
+            127,
+            128,
+            300,
+            65_535,
+            65_536,
+            u32::MAX as u64,
+            1 << 35,
+            u64::MAX,
+        ] {
+            let b = postcard::to_allocvec(&v).unwrap();
+            inputs.extend((0..=b.len()).map(|k| b[..k].to_vec()));
+        }
+        for len in 1..=11 {
+            for last in [0u8, 1, 2, 3, 4, 15, 16, 0x7f, 0x80] {
+                inputs.push([vec![0xffu8; len - 1], vec![last]].concat());
+                inputs.push([vec![0x80u8; len - 1], vec![last]].concat());
+            }
+        }
+        let ours = |b: &[u8], read: fn(&mut Enc) -> postcard::Result<u64>| {
+            let mut e = Enc { bytes: b, at: 0 };
+            read(&mut e).map(|v| (v, e.at))
+        };
+        let theirs = |r: postcard::Result<(u64, &[u8])>, b: &[u8]| {
+            r.map(|(v, rest)| (v, b.len() - rest.len()))
+        };
+        for b in &inputs {
+            let p64 = theirs(postcard::take_from_bytes::<u64>(b), b);
+            assert_eq!(ours(b, |e| e.u64()), p64, "u64 {b:?}");
+            assert_eq!(ours(b, |e| e.len_of(64)), p64, "a 64-bit length {b:?}");
+            let p32 = postcard::take_from_bytes::<u32>(b).map(|(v, r)| (u64::from(v), r));
+            assert_eq!(
+                ours(b, |e| e.len_of(32)),
+                theirs(p32, b),
+                "a 32-bit length {b:?}"
+            );
+            let p16 = postcard::take_from_bytes::<u16>(b).map(|(v, r)| (u64::from(v), r));
+            assert_eq!(
+                ours(b, |e| e.u16().map(u64::from)),
+                theirs(p16, b),
+                "u16 {b:?}"
+            );
+        }
+    }
+
+    /// The density overview as the record's reader read it whole before it walked it in place:
+    /// every analysis's buckets in lists, each held to its rules.
+    #[derive(Deserialize)]
+    struct WDensity {
+        shift: u8,
+        counts: Vec<WCount>,
+    }
+
+    #[derive(Deserialize)]
+    struct WCount {
+        kind: u16,
+        conditions: bool,
+        buckets: Vec<(u64, u64)>,
+    }
+
+    fn whole(raw: &[u8], n: usize, length: i64) -> Vec<Result<Density, RecordError>> {
+        let one = |w: WDensity| -> Result<Density, RecordError> {
+            check(w.shift <= MAX_SHIFT, "a density shift past 62")?;
+            let buckets = (length.max(0) as u64).div_ceil(1u64 << w.shift);
+            let mut counts: Vec<Count> = vec![];
+            for c in w.counts {
+                check(
+                    (counts.last()).is_none_or(|p| (p.kind, p.conditions) < (c.kind, c.conditions)),
+                    "density counts out of order of kind, or one twice",
+                )?;
+                let (mut out, mut next) = (vec![], 0u64);
+                for (zeros, n) in c.buckets {
+                    let at = (next.checked_add(zeros))
+                        .filter(|&at| at < buckets)
+                        .ok_or_else(|| {
+                            RecordError("a density bucket past the level's last".into())
+                        })?;
+                    check(n >= 1, "a density bucket of 0")?;
+                    out.push((at, n));
+                    next = at + 1;
+                }
+                counts.push(Count {
+                    kind: c.kind,
+                    conditions: c.conditions,
+                    buckets: out,
+                });
+            }
+            Ok(Density {
+                shift: w.shift,
+                counts,
+            })
+        };
+        match from_bytes::<Vec<WDensity>>(raw, "the density overview") {
+            Ok(ws) if ws.len() == n => ws.into_iter().map(one).collect(),
+            Ok(_) => (0..n)
+                .map(|_| bad("a density overview not of each analysis"))
+                .collect(),
+            Err(e) => (0..n).map(|_| Err(e.clone())).collect(),
+        }
+    }
+
+    /// Each analysis's density as the walk gives it back, in lists.
+    fn walked(d: &Densities) -> Vec<Result<Density, RecordError>> {
+        (d.each.iter())
+            .map(|p| {
+                let p = p.as_ref().map_err(Clone::clone)?;
+                let read = DensityRead {
+                    placed: p,
+                    bytes: &d.raw[p.at.clone()],
+                };
+                Ok(read.to_density())
+            })
+            .collect()
+    }
+
+    /// Read in place, an overview reads as it did read whole: each analysis's buckets, or the
+    /// same reason it breaks a rule, over overviews that keep them, break one, or end early or
+    /// late, and over every cut and every changed byte of one that holds.
+    #[test]
+    fn a_density_overview_read_in_place_reads_as_it_did_whole() {
+        let count = |kind, conditions, buckets: Vec<(u64, u64)>| Count {
+            kind,
+            conditions,
+            buckets,
+        };
+        let good = vec![
+            Density {
+                shift: 3,
+                counts: vec![
+                    count(0, false, vec![(0, 2), (5, 1), (6, 7), (900, 1)]),
+                    count(0, true, vec![(5, 1)]),
+                    count(2, false, vec![(40, 3)]),
+                ],
+            },
+            Density::default(),
+            Density {
+                shift: 10,
+                counts: vec![count(1, false, vec![]), count(4, true, vec![(5, 300)])],
+            },
+        ];
+        let raw = encode_density(&good).unwrap();
+        let length = 8 * 1000;
+        // Written as the writer writes them, the reader's rules broken one at a time.
+        // A density as postcard writes it: its shift, then each count's kind, conditions and
+        // buckets, each bucket's distance past the one before and its count.
+        type Written = (u8, Vec<(u16, bool, Vec<(u64, u64)>)>);
+        let as_written = |ds: &[Written]| postcard::to_allocvec(&ds.to_vec()).unwrap();
+        let broken = [
+            as_written(&[(63, vec![(0, false, vec![(0, 1)])])]),
+            as_written(&[(3, vec![(2, false, vec![]), (1, false, vec![])])]),
+            as_written(&[(3, vec![(2, false, vec![]), (2, false, vec![])])]),
+            as_written(&[(3, vec![(0, false, vec![(999, 1), (0, 1)])])]),
+            as_written(&[(3, vec![(0, false, vec![(1, 1), (u64::MAX, 1)])])]),
+            as_written(&[(3, vec![(0, false, vec![(1, 0)])])]),
+            as_written(&[(3, vec![(0, false, vec![(1, 1)])]), (3, vec![])]),
+            [&raw[..], &[0]].concat(),
+            vec![],
+            vec![1, 3, 1, 0, 2, 0],
+        ];
+        let mut cases: Vec<(Vec<u8>, usize)> = vec![(raw.clone(), 3), (raw.clone(), 2)];
+        cases.extend(broken.into_iter().map(|b| (b, 1)));
+        for cut in 0..raw.len() {
+            cases.push((raw[..cut].to_vec(), 3));
+        }
+        for at in 0..raw.len() {
+            for byte in [0, 1, 2, 0x7f, 0x80, 0xff] {
+                let mut b = raw.clone();
+                b[at] = byte;
+                cases.push((b, 3));
+            }
+        }
+        let mut differ = 0;
+        for (b, n) in &cases {
+            let read = Densities::read(b.clone(), *n, length);
+            assert_eq!(walked(&read), whole(b, *n, length), "{b:?} as {n}");
+            if read.each.iter().all(Result::is_err) {
+                assert!(
+                    read.raw.is_empty(),
+                    "bytes kept with nothing to walk in them"
+                );
+            }
+            differ += usize::from(walked(&read).iter().any(Result::is_err));
+        }
+        assert_eq!(
+            walked(&Densities::read(raw.clone(), 3, length)),
+            good.into_iter().map(Ok).collect::<Vec<_>>()
+        );
+        assert!(differ > cases.len() / 2, "few cases broke a rule: {differ}");
     }
 
     /// `HEAD_AT_MOST` counts a frame length for each frame a head can list: the least a listed

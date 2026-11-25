@@ -314,12 +314,19 @@ fn derived(
     in_window(items, w)
 }
 
+/// Each analysis's density overview as `opened` reads it, in the writer's lists.
+fn densities(opened: &rec::Opened) -> Vec<rec::Density> {
+    (0..opened.densities())
+        .map(|k| opened.density(k).unwrap().unwrap().to_density())
+        .collect()
+}
+
 /// `rec` read and written again: its head, density overview and each checkpoint decoded and
 /// encoded again into a record.
 fn again(rec: &Recording, w: &record::Written) -> Vec<u8> {
     let opened = rec::Opened::open_whole(&w.record, &expect(rec)).unwrap();
     assert_eq!(opened.head, w.head);
-    let density: Vec<rec::Density> = opened.density.iter().map(|d| d.clone().unwrap()).collect();
+    let density = densities(&opened);
     assert_eq!(density, w.density);
     let mut chains: Vec<rec::Chain> = vec![];
     for (k, f) in opened.head.frames.iter().enumerate() {
@@ -737,7 +744,7 @@ fn each_matching_rule_takes_or_leaves_its_part() {
     let opened = rec::Opened::open_whole(&w.record, &expect(&rec)).unwrap();
     let mut head = opened.head.clone();
     head.host_version += 1;
-    let density: Vec<rec::Density> = opened.density.iter().map(|d| d.clone().unwrap()).collect();
+    let density = densities(&opened);
     let (payload, _) = rec::payload(&head, &density, &w.chains).unwrap();
     let (each, swd, clock) = reading(&recipe, &reg, &rec::record(&payload));
     assert_eq!(each, all(true));
@@ -786,7 +793,9 @@ fn a_record_of_another_version_or_content_or_broken_is_left_never_a_panic() {
             match rec::Opened::open_whole(&rec::record(&p), &e) {
                 // The density overview's decoded length: its frame is refused, and every
                 // analysis is without a density overview; the rest of the record stands.
-                Ok(o) if at == 14 => assert!(o.density.iter().all(|d| d.is_err())),
+                Ok(o) if at == 14 => {
+                    assert!((0..o.densities()).all(|k| matches!(o.density(k), Some(Err(_)))))
+                }
                 Ok(_) => panic!("length at {at} read"),
                 Err(_) => {}
             }

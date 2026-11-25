@@ -302,7 +302,11 @@ impl Density {
     /// counted as `of` counts items, placed on the axis by `map`. Its finest level is the
     /// overview's, or coarser where that would hold more than `FINEST` buckets. Its items are the
     /// overview's starts and the summaries: it has no count of parts.
-    pub fn overview(record: &rec::Density, summaries: &BTreeMap<Id, Item>, map: &Mapping) -> Self {
+    pub fn overview(
+        record: &impl rec::DensityWalk,
+        summaries: &BTreeMap<Id, Item>,
+        map: &Mapping,
+    ) -> Self {
         Self::overview_built(record, summaries, map, true)
     }
 
@@ -312,7 +316,7 @@ impl Density {
     /// where the ladder takes a coarser level's. For a view that shows a few items, and draws a
     /// crowded window rarely.
     pub fn overview_finest(
-        record: &rec::Density,
+        record: &impl rec::DensityWalk,
         summaries: &BTreeMap<Id, Item>,
         map: &Mapping,
     ) -> Self {
@@ -320,22 +324,23 @@ impl Density {
     }
 
     fn overview_built(
-        record: &rec::Density,
+        record: &impl rec::DensityWalk,
         summaries: &BTreeMap<Id, Item>,
         map: &Mapping,
         ladder: bool,
     ) -> Self {
         let mut d = Self::default();
-        let s = record.shift;
-        let at = |j: u64| {
-            i64::try_from(j)
-                .unwrap_or(i64::MAX)
-                .saturating_mul(1i64 << s)
+        let s = record.shift();
+        // Bucket `j`'s start on the axis, `j << s`, past `i64::MAX` held there: a multiply that
+        // checks for overflow is a call into compiler-rt on wasm32, once a bucket.
+        let at = |j: u64| match i64::try_from(j) {
+            Ok(j) if j <= i64::MAX >> s => j << s,
+            _ => i64::MAX,
         };
         let axis = |t: Tick| map.axis_saturating(t);
-        let buckets = (record.counts.iter()).flat_map(|c| [c.buckets.first(), c.buckets.last()]);
+        let buckets = record.span().map(|(a, b)| [at(a), at(b)]);
         let starts = summaries.values().map(|i| axis(i.start));
-        let mut span = (buckets.flatten().map(|&(j, _)| at(j))).chain(starts);
+        let mut span = buckets.into_iter().flatten().chain(starts);
         let Some(first) = span.next() else {
             d.counted = Counted::All;
             return d;
@@ -355,23 +360,22 @@ impl Density {
             false => d.finest_from(s),
         }
         let l = &mut d.levels[0];
-        for c in &record.counts {
-            for &(j, n) in &c.buckets {
-                let k = ((at(j) >> l.shift) - l.first) as usize;
-                let n = u32::try_from(n).unwrap_or(u32::MAX);
-                if k >= l.counts.len() {
-                    continue;
-                }
-                match c.conditions {
-                    true => l.add_marked(k, n),
-                    false => {
-                        l.counts[k] = l.counts[k].saturating_add(n);
-                        d.items += u64::from(n);
-                        d.top += u64::from(n);
-                    }
+        let mut items = 0u64;
+        record.walk(|conditions, j, n| {
+            let k = ((at(j) >> l.shift) - l.first) as usize;
+            let n = u32::try_from(n).unwrap_or(u32::MAX);
+            if k >= l.counts.len() {
+                return;
+            }
+            match conditions {
+                true => l.add_marked(k, n),
+                false => {
+                    l.counts[k] = l.counts[k].saturating_add(n);
+                    items += u64::from(n);
                 }
             }
-        }
+        });
+        (d.items, d.top) = (d.items + items, d.top + items);
         for i in summaries.values() {
             d.add(i, &axis, &condition);
         }
@@ -383,7 +387,7 @@ impl Density {
         d.counted = Counted::All;
         // Its finest level, which `widen_from` makes coarser than the record's where that one
         // would hold more than `FINEST` buckets.
-        d.finest = (!record.counts.is_empty()).then_some(d.levels[0].shift);
+        d.finest = record.has_counts().then_some(d.levels[0].shift);
         d
     }
 
@@ -1200,6 +1204,24 @@ mod tests {
         assert_eq!((d.share(0, 5 * b), d.share(6 * b, 6 * b)), (0.0, 0.0));
         // Over 100 points, 30 starts aren't crowded; the bucket's 300 are.
         assert!(d.crowded(&tenth, 100.0) && !d.crowded_by_share(&tenth, 100.0));
+    }
+
+    /// A bucket whose start lies past the axis's last tick is placed at that tick: at shift 62,
+    /// bucket 1 starts at 2^62, and buckets 2 and `u64::MAX` past the axis, so the span ends at its
+    /// last tick and the one bucket there holds them all.
+    #[test]
+    fn a_bucket_past_the_axis_lies_at_its_end() {
+        let record = rec::Density {
+            shift: 62,
+            counts: vec![rec::Count {
+                kind: 0,
+                conditions: false,
+                buckets: vec![(1, 3), (2, 4), (u64::MAX, 5)],
+            }],
+        };
+        let d = Density::overview(&record, &BTreeMap::new(), &Mapping::IDENTITY);
+        assert_eq!((d.lo, d.hi), (1 << 62, i64::MAX));
+        assert_eq!(d.count(i64::MAX - 1, i64::MAX, 0.0).0, 12);
     }
 
     /// A record's finest level spanning more than `FINEST` buckets at its shift is held a level

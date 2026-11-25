@@ -8,6 +8,9 @@
 //!   frames compressed.
 //! - `record_open`: the record opened from its bytes, its head and density overview decoded and
 //!   held to their rules, and its first checkpoint frame decoded.
+//! - `record_overview`: the same record with a density overview as big as a long capture's
+//!   in its shape, 720,000 buckets over its four analyses, opened, and each analysis's overview
+//!   built from it as a view binds: the ladder, or its finest level alone as an inset's.
 //! - `record_restore`: on a host whose forward pass hasn't run, the checkpoint a reader takes for
 //!   a window in the recording's middle: its frame decoded, the checkpoint held to the host's
 //!   rules and restored as a window chain.
@@ -20,10 +23,12 @@ use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Options, Reading, Written};
 use escapement_tickwave_decode::{Derived, Host, HostOptions, Span, Tick};
 use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_egui::track::Density;
 use escapement_tickwave_format::decode_record as rec;
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader,
 };
+use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Cache, Recording};
@@ -184,6 +189,56 @@ fn record_open((bytes, e): (Vec<u8>, rec::Expect)) -> usize {
     black_box(opened.checkpoints(0, frame).unwrap().len())
 }
 
+/// The written record with a density overview in the shape of a long capture's in place of its
+/// own: for each analysis three kinds counted in 60,000 buckets each over 300,000 at shift 6, and
+/// a few conditions.
+fn to_overview(ladder: bool) -> (Vec<u8>, rec::Expect, bool) {
+    let (r, recipe, reg) = to_write(());
+    let w = written(&r, &recipe, &reg);
+    let count = |kind, conditions, buckets| rec::Count {
+        kind,
+        conditions,
+        buckets,
+    };
+    let density: Vec<rec::Density> = (0..w.head.analyses.len() as u64)
+        .map(|a| {
+            let mut counts: Vec<rec::Count> = (0..3u64)
+                .map(|c| {
+                    let buckets = (0..60_000u64).map(|k| (k * 5 + c, (k + a) % 9 + 1));
+                    count(c as u16, false, buckets.collect())
+                })
+                .collect();
+            counts.push(count(
+                0,
+                true,
+                (0..20).map(|k| (k * 15_000 + a, 1)).collect(),
+            ));
+            counts.sort_by_key(|c| (c.kind, c.conditions));
+            rec::Density { shift: 6, counts }
+        })
+        .collect();
+    let (payload, _) = rec::payload(&w.head, &density, &w.chains).unwrap();
+    (rec::record(&payload), expect(&r), ladder)
+}
+
+#[library_benchmark]
+#[bench::ladder(args = (true,), setup = to_overview)]
+#[bench::finest(args = (false,), setup = to_overview)]
+fn record_overview((bytes, e, ladder): (Vec<u8>, rec::Expect, bool)) -> u64 {
+    let opened = rec::Opened::open_whole(&bytes, &e).unwrap();
+    let none = BTreeMap::new();
+    let mut items = 0;
+    for k in 0..opened.densities() {
+        let d = opened.density(k).unwrap().unwrap();
+        let built = match ladder {
+            true => Density::overview(&d, &none, &Mapping::IDENTITY),
+            false => Density::overview_finest(&d, &none, &Mapping::IDENTITY),
+        };
+        items += built.items();
+    }
+    black_box(items)
+}
+
 /// A host bound with the recipe, its forward pass not run, window chains taking every turn they
 /// can; the record read on it; a window in the recording's middle, and the checkpoint a reader
 /// takes for it with its frame's bytes.
@@ -248,7 +303,13 @@ fn holds_transfers((h, d, window): (Host, Derived, Span)) {
 
 library_benchmark_group!(
     name = decode_record,
-    benchmarks = [record_write, record_open, record_restore, record_derive]
+    benchmarks = [
+        record_write,
+        record_open,
+        record_overview,
+        record_restore,
+        record_derive
+    ]
 );
 
 main!(

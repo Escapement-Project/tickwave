@@ -3,17 +3,17 @@
 //! leaves a record or a part of one that breaks a rule.
 //!
 //! An input is `[mode u8][rest]`. In mode 0 the rest is a record's payload, framed and opened:
-//! each analysis's summaries and density overview taken, and a window derived from each of the
-//! first checkpoints of each chain the reader takes. In mode 1 it is `[checkpoint u8][bytes]`, a
-//! checkpoint's decoded bytes against the fixture record's checkpoint of that index: restored on
-//! the SWD chain and a window derived from it. A seed is the fixture's payload, or one of its
-//! checkpoints.
+//! each analysis's summaries and density overview taken, the overview walked, and a window derived
+//! from each of the first checkpoints of each chain the reader takes. In mode 1 it is
+//! `[checkpoint u8][bytes]`, a checkpoint's decoded bytes against the fixture record's checkpoint
+//! of that index: restored on the SWD chain and a window derived from it. A seed is the fixture's
+//! payload, or one of its checkpoints.
 
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Options, Reading};
 use escapement_tickwave_decode::{AnalysisId, Host, HostOptions, Span, Tick};
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_format::decode_record as rec;
+use escapement_tickwave_format::decode_record::{self as rec, DensityWalk};
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader,
 };
@@ -222,7 +222,9 @@ fn record_of(f: &Fixture, payload: &[u8]) {
         .collect();
     for &a in &ids {
         let _ = r.summaries(a);
-        let _ = r.density(a);
+        if let Ok(d) = r.density(a) {
+            d.walk(|_, _, _| ());
+        }
         let _ = r.analysis(a);
     }
     let roots: Vec<AnalysisId> = ["swd", "clock"].iter().filter_map(|n| h.index(n)).collect();

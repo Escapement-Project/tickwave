@@ -635,14 +635,13 @@ impl Reading {
                     let s = host
                         .summaries_from_data(a, &head.analyses[*at].summaries)
                         .map_err(|e| e.to_string());
-                    let d = match &opened.density[*at] {
-                        Err(e) => Err(e.0.clone()),
-                        Ok(d) => {
+                    let d = match opened.density(*at) {
+                        None => Err("the record holds no density overview for it".into()),
+                        Some(Err(e)) => Err(e.0.clone()),
+                        Some(Ok(d)) => {
                             let schema = &host.definition(a).schema;
-                            let fits = (d.counts.iter()).all(|c| {
-                                schema
-                                    .kind(crate::KindId(c.kind))
-                                    .is_some_and(|k| !k.summary)
+                            let fits = (d.kinds().iter()).all(|&(kind, _)| {
+                                schema.kind(crate::KindId(kind)).is_some_and(|k| !k.summary)
                             });
                             if fits {
                                 Ok(*at)
@@ -741,11 +740,12 @@ impl Reading {
         self.at(a, &self.summaries).map(|v| &v[..])
     }
 
-    /// Analysis `a`'s density overview, until `forget_densities`.
-    pub fn density(&self, a: AnalysisId) -> Result<&rec::Density, &str> {
+    /// Analysis `a`'s density overview, read from the record's bytes as it is walked, until
+    /// `forget_densities`.
+    pub fn density(&self, a: AnalysisId) -> Result<rec::DensityRead<'_>, &str> {
         let at = *self.at(a, &self.density)?;
-        match self.opened.density.get(at) {
-            Some(d) => d.as_ref().map_err(|e| e.0.as_str()),
+        match self.opened.density(at) {
+            Some(d) => d.map_err(|e| e.0.as_str()),
             None => Err("the reading has let its density overviews go"),
         }
     }
@@ -759,7 +759,7 @@ impl Reading {
     /// Lets go of the density overviews the record held, once a view has drawn its own from
     /// them: what they say of the record stays, in `density_read` and `stale`.
     pub fn forget_densities(&mut self) {
-        self.opened.density = Vec::new();
+        self.opened.forget_densities();
     }
 
     /// Analysis `a`'s summaries in a store of their own, each closed: what a view reads of the

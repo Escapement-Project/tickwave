@@ -366,14 +366,12 @@ impl Running {
         let Record::Read { reading, .. } = &mut self.record else {
             return;
         };
-        let built = match self.ladders {
-            true => Density::overview,
-            false => Density::overview_finest,
-        };
+        let ladders = self.ladders;
         for l in self.lanes.iter_mut().filter(|l| fresh.contains(&l.root)) {
             let summaries = reading.summary_store(l.id).ok();
             let overview = match (reading.density(l.id), &summaries) {
-                (Ok(d), Some(s)) => Some(built(d, s.items(), &l.map)),
+                (Ok(d), Some(s)) if ladders => Some(Density::overview(&d, s.items(), &l.map)),
+                (Ok(d), Some(s)) => Some(Density::overview_finest(&d, s.items(), &l.map)),
                 _ => None,
             };
             match &overview {

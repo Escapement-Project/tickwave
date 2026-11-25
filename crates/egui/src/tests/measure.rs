@@ -456,38 +456,21 @@ fn parts(r: &Running) -> String {
         })
         .map(|run| run.store().bytes())
         .sum();
-    let (mut opened, mut copies, mut entries) = (0usize, 0usize, 0usize);
+    let (mut opened, mut entries) = (0usize, 0usize);
     if let Record::Read { reading, .. } = &r.record {
-        use escapement_tickwave_view::format::decode_record as rec;
-        let size = |d: &rec::Density| -> usize {
-            (d.counts.iter())
-                .map(|c| c.buckets.capacity() * size_of::<(u64, u64)>() + size_of::<rec::Count>())
-                .sum()
-        };
-        for d in reading.opened.density.iter().flatten() {
-            opened += size(d);
-            entries += d.counts.iter().map(|c| c.buckets.len()).sum::<usize>();
+        use escapement_tickwave_view::format::decode_record::DensityWalk;
+        opened = reading.opened.density_bytes();
+        for k in 0..reading.opened.densities() {
+            if let Some(Ok(d)) = reading.opened.density(k) {
+                d.walk(|_, _, _| entries += 1);
+            }
         }
-        // A reading that hands out the opened record's own densities holds no copy.
-        let opened_holds = |d: &rec::Density| {
-            reading
-                .opened
-                .density
-                .iter()
-                .flatten()
-                .any(|o| std::ptr::eq(o, d))
-        };
-        copies = (r.lanes.iter())
-            .filter_map(|l| reading.density(l.id).ok())
-            .filter(|d| !opened_holds(d))
-            .map(size)
-            .sum();
     }
     let _ = writeln!(
         out,
         "cited windows' stores: {cited} B; the record's densities as opened {opened} B ({entries} \
-         buckets), the reading's copies {copies} B; decode parts in all: {} B",
-        total + cited + opened + copies
+         buckets); decode parts in all: {} B",
+        total + cited + opened
     );
     out
 }
