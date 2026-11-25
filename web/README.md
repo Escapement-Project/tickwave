@@ -139,12 +139,15 @@ opened once, in one worker that holds the WASM module.
 - A local file reads through `File.slice`.
 - Decoded blocks and index pages sit in an LRU of 192 MiB, shared by every recording on the
   page.
-- An aborted request stops at once, and so does a read no other request is waiting on.
+- An aborted request stops at once. A read it started goes on, and its bytes go into the cache: a
+  request that takes its place, as a view's next window takes its last one's, finds them there, or
+  shares the read while it is under way.
 - `configure({ firstRead, maxDecodedBytes, cacheBytes })` changes the first read, the most the
   decoder takes from one block, and the cache's size.
 
 An element's `annotations` attribute names a sidecar's TOML file. The worker fetches it and the
-files it includes, relative to its URL, and resolves them with the Rust core. Without the
+files it includes, relative to its URL, while the recording's footer comes, and resolves them with
+the Rust core once both are in. Without the
 attribute, a recording with a bundled sidecar uses that, read from the file when a view first asks
 for it. A view draws before its annotations come, with room kept for their lane. Once they have
 come, a lane with none on the channels shown says so. A sidecar's problems go to the console and to

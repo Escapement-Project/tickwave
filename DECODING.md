@@ -346,8 +346,11 @@ derives, the session lists the bytes the derive will read: the record's frame ho
 checkpoint it starts from, and its chain's blocks from there to two host windows past the span it
 derives. Before the record's first checkpoint, the blocks start at the chain's start. The worker
 fetches those it doesn't hold, in parallel, ranges that touch as one request, and the derive
-reads from them. A read nothing fetched goes out as a synchronous range request, or a local file's
-synchronous read: a forward pass's, or an alias's derive. Each request has a timeout, 20 s unless
+reads from them. The aliases' derives from the record's checkpoints are listed the same way once
+the session binds, and fetched before its first step starts them. A read nothing fetched goes out
+as a synchronous range request, or a local file's synchronous read: a forward pass's, or an
+alias's derive the session didn't list, after a change or again over a longer span for an item
+still open past the first. Each request has a timeout, 20 s unless
 the page sets another. A read that fails or times out comes back to the page as an error, and is
 made again at the page's next request. A server that answers a range with the whole file has it
 kept, and every read is served from it.
