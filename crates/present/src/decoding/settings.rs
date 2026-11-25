@@ -1,0 +1,231 @@
+//! A Decoders tab's words for settings and what can be added, for egui's tab and the browser's:
+//! a setting's number in its notation, and a number a reader types read back; a reader's value for
+//! a setting taken, or refused with what the setting takes; a count with its thousands grouped;
+//! and which port a decoder reads another's output by.
+
+use escapement_tickwave_decode::{
+    Definition, Name, Notation, Setting, SettingDecl, SettingType, Time,
+};
+
+/// A setting's whole number as its notation reads, decimal where it gives none: in hex, as
+/// many digits as `max` takes. A negative one reads in decimal whatever the notation.
+pub fn number(v: i64, notation: Option<Notation>, max: i64) -> String {
+    let bits = 64 - max.max(1).leading_zeros() as usize;
+    match notation {
+        _ if v < 0 => v.to_string(),
+        Some(Notation::Hex) => format!("0x{v:0w$X}", w = bits.div_ceil(4)),
+        Some(Notation::Binary) => format!("0b{v:0bits$b}"),
+        _ => v.to_string(),
+    }
+}
+
+/// A whole number typed in decimal, or in hex or binary with `0x` or `0b`, `_` between digits.
+pub fn parse(text: &str) -> Option<i64> {
+    let t: String = text.trim().chars().filter(|&c| c != '_').collect();
+    let (negative, t) = match t.strip_prefix('-') {
+        Some(rest) => (true, rest.to_owned()),
+        None => (false, t),
+    };
+    let lower = t.to_ascii_lowercase();
+    let (radix, digits) = match (lower.strip_prefix("0x"), lower.strip_prefix("0b")) {
+        (Some(h), _) => (16, h),
+        (_, Some(b)) => (2, b),
+        _ => (10, lower.as_str()),
+    };
+    // A second sign, or one after `0x`, is not a whole number written out.
+    if !digits.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let v = i64::from_str_radix(digits, radix).ok()?;
+    Some(if negative { v.checked_neg()? } else { v })
+}
+
+/// A count with its thousands grouped: 12,345.
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (k, c) in digits.chars().enumerate() {
+        if k > 0 && (digits.len() - k).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The port `reader`'s input takes an analysis of definition `read` by, where it reads one: an
+/// input that names the definition, or any, and every kind it reads in its schema.
+pub fn reads(reader: &Definition, read: &Definition) -> Option<String> {
+    let (_, input) = reader.upstream_input(&read.name)?;
+    let held = |k: &Name| read.schema.kind_id(k).is_some();
+    input.kinds.iter().all(held).then(|| input.port.to_string())
+}
+
+/// What setting `decl` takes, as a sentence: what a refused value is told.
+pub fn takes(decl: &SettingDecl) -> String {
+    match &decl.ty {
+        SettingType::Flag { .. } => "On or off.".into(),
+        &SettingType::Int { min, max, .. } => {
+            let n = |x| number(x, decl.notation, max);
+            format!("A whole number from {} to {}.", n(min), n(max))
+        }
+        SettingType::Choice { names, .. } => {
+            let names: Vec<&str> = names.iter().map(|n| n.as_ref()).collect();
+            format!("One of {}.", names.join(", "))
+        }
+        &SettingType::List {
+            min, max, at_most, ..
+        } => {
+            let n = |x| number(x, decl.notation, max);
+            format!(
+                "At most {at_most} whole numbers, each from {} to {}.",
+                n(min),
+                n(max)
+            )
+        }
+        SettingType::Time { .. } => "A number and its unit: s, ms, us, ns or ps.".into(),
+        _ => "Nothing this version can set.".into(),
+    }
+}
+
+/// A value a reader gave for a setting, before it is held to the setting's type: as a page's
+/// control sends it, or as typed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Given<'a> {
+    Flag(bool),
+    Int(i64),
+    /// A name, a time, or a whole number in any notation `parse` reads.
+    Text(&'a str),
+    /// A list's rows, each a whole number or its text.
+    List(Vec<Given<'a>>),
+    /// Anything else, which no setting takes.
+    Other,
+}
+
+/// `given` as setting `decl`'s value, or what the setting takes (`takes`) where it isn't one.
+pub fn value(decl: &SettingDecl, given: &Given<'_>) -> Result<Setting, String> {
+    let refused = || takes(decl);
+    let int = |g: &Given<'_>, min: i64, max: i64| {
+        let v = match g {
+            &Given::Int(v) => Some(v),
+            Given::Text(t) => parse(t),
+            _ => None,
+        };
+        v.filter(|v| (min..=max).contains(v)).ok_or_else(refused)
+    };
+    match (&decl.ty, given) {
+        (SettingType::Flag { .. }, &Given::Flag(f)) => Ok(Setting::Flag(f)),
+        (&SettingType::Int { min, max, .. }, g) => int(g, min, max).map(Setting::Int),
+        (SettingType::Choice { names, .. }, Given::Text(t)) => (names.iter())
+            .find(|n| n.as_ref() == *t)
+            .map(|n| Setting::Name(n.clone()))
+            .ok_or_else(refused),
+        (
+            &SettingType::List {
+                min, max, at_most, ..
+            },
+            Given::List(rows),
+        ) if rows.len() <= at_most => (rows.iter())
+            .map(|g| int(g, min, max))
+            .collect::<Result<_, _>>()
+            .map(Setting::List),
+        (SettingType::Time { .. }, Given::Text(t)) => {
+            Time::parse(t).map(Setting::Time).ok_or_else(refused)
+        }
+        _ => Err(refused()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_number_reads_in_its_notation_and_is_typed_back() {
+        let word = 0xFFFF_FFFF;
+        assert_eq!(number(0x2477_0011, Some(Notation::Hex), word), "0x24770011");
+        assert_eq!(number(1, Some(Notation::Hex), word), "0x00000001");
+        assert_eq!(number(-1, Some(Notation::Hex), word), "-1");
+        assert_eq!(number(5, Some(Notation::Binary), 7), "0b101");
+        assert_eq!(number(4, None, 32), "4");
+        for typed in ["0x24770011", "0X2477_0011", " 611778577 "] {
+            assert_eq!(parse(typed), Some(0x2477_0011), "{typed}");
+        }
+        assert_eq!(parse("-1"), Some(-1));
+        assert_eq!(parse("0b101"), Some(5));
+        for typed in ["", "x", "0x", "1.5", "--1", "-+1", "0x-1"] {
+            assert_eq!(parse(typed), None, "{typed}");
+        }
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1_234_567), "1,234,567");
+    }
+
+    /// A reader's values held to each type: taken where they fit, else refused with what the
+    /// setting takes, whatever the junk, and never a panic.
+    #[test]
+    fn a_readers_value_is_taken_or_refused_with_what_the_setting_takes() {
+        let int = SettingDecl::int("turnaround", 1..=4, 1).notation(Notation::Decimal);
+        let list = SettingDecl::list("idr", -1..=0xFFFF_FFFF, 2, vec![]).notation(Notation::Hex);
+        let choice = SettingDecl::choice("mode", ["a", "b"], 0);
+        let time = SettingDecl::time("gap", Time::parse("1 us").unwrap());
+        let flag = SettingDecl::flag("on", false);
+        assert_eq!(value(&int, &Given::Int(2)), Ok(Setting::Int(2)));
+        assert_eq!(value(&int, &Given::Text(" 0x3 ")), Ok(Setting::Int(3)));
+        let row = Given::Text("0x2477_0011");
+        assert_eq!(
+            value(&list, &Given::List(vec![row, Given::Int(-1)])),
+            Ok(Setting::List(vec![0x2477_0011, -1]))
+        );
+        assert_eq!(
+            value(&choice, &Given::Text("b")),
+            Ok(Setting::Name("b".into()))
+        );
+        assert!(matches!(
+            value(&time, &Given::Text("2.5 ns")),
+            Ok(Setting::Time(_))
+        ));
+        assert_eq!(value(&flag, &Given::Flag(true)), Ok(Setting::Flag(true)));
+        let big = "9".repeat(4000);
+        for junk in [
+            Given::Text(""),
+            Given::Text("abc"),
+            Given::Text("0x"),
+            Given::Text(&big),
+            Given::Text("-9223372036854775808"),
+            Given::Int(5),
+            Given::Int(i64::MIN),
+            Given::Flag(true),
+            Given::Other,
+            Given::List(vec![]),
+        ] {
+            assert_eq!(
+                value(&int, &junk),
+                Err("A whole number from 1 to 4.".into()),
+                "{junk:?}"
+            );
+        }
+        let three = Given::List(vec![Given::Int(0); 3]);
+        for junk in [
+            three,
+            Given::List(vec![Given::Text("zz")]),
+            Given::List(vec![Given::Int(1 << 40)]),
+            Given::Text("1"),
+        ] {
+            assert_eq!(
+                value(&list, &junk),
+                Err("At most 2 whole numbers, each from -1 to 0xFFFFFFFF.".into()),
+                "{junk:?}"
+            );
+        }
+        assert_eq!(
+            value(&choice, &Given::Text("c")),
+            Err("One of a, b.".into())
+        );
+        assert_eq!(
+            value(&time, &Given::Text("soon")),
+            Err("A number and its unit: s, ms, us, ns or ps.".into())
+        );
+        assert_eq!(value(&flag, &Given::Text("on")), Err("On or off.".into()));
+    }
+}

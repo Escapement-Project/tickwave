@@ -112,6 +112,11 @@ export interface SettingInfo {
   readonly notation: string | null;
   readonly entries: string | null;
   readonly value: unknown;
+  /** The value as the tab shows it: a whole number in its notation, a list's rows so, a time as
+   * it reads, a flag or a name as it is. */
+  readonly text: unknown;
+  /** What it takes, as a sentence, as a refused value is told. */
+  readonly takes: string;
   readonly type: "flag" | "int" | "choice" | "list" | "time" | "other";
   readonly default?: unknown;
   readonly min?: number;
@@ -149,6 +154,15 @@ export interface AnalysisInfo {
   readonly why: string | null;
 }
 
+/** What the Decoders tab can add: a wire decoder or a preset, each its tables on the recording's
+ * channels as a form starts them, and each decoder that reads an analysis here, by its place,
+ * at once. A decoder is its place among `decoders`. */
+export interface Adding {
+  readonly wire: readonly { readonly decoder: number; readonly label: string; readonly tables: readonly Analysis[] }[];
+  readonly presets: readonly { readonly name: string; readonly tables: readonly Analysis[] }[];
+  readonly fits: readonly { readonly analysis: number; readonly decoder: number; readonly table: Analysis }[];
+}
+
 export interface DecoderInfo {
   readonly name: string;
   readonly version: number;
@@ -169,6 +183,7 @@ export interface Analyses {
   readonly channels: readonly string[];
   readonly decoders: readonly DecoderInfo[];
   readonly presets: readonly string[];
+  readonly add: Adding;
   /** The analyses as `[[decode]]` tables, changes and all. */
   readonly tables: readonly Analysis[];
   /** The same as a sidecar's `[[decode]]` tables in TOML: a view's `recipe`. */
@@ -179,6 +194,11 @@ export interface Progress {
   /** Where nothing before it will change, on the axis; null for everywhere. */
   readonly settled: number | null;
   readonly finished: number | null;
+  /** The share of the recording its pass has settled, until it finishes; null once it has. */
+  readonly done: number | null;
+  /** The items it counts: those its pass closed that are no part of another, or the record's
+   * count of them where it gives the analysis whole. */
+  readonly items: number;
 }
 
 export interface Aliases {

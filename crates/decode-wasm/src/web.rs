@@ -207,6 +207,13 @@ impl DecodeSession {
         self.s.use_recording(id, on).map_err(err)
     }
 
+    /// Every analysis on the recording's settings and as its tables bound them, or back on the
+    /// reader's (`Session::use_recording_all`).
+    #[wasm_bindgen(js_name = useRecordingAll)]
+    pub fn use_recording_all(&mut self, on: bool) -> Result<(), JsError> {
+        self.s.use_recording_all(on).map_err(err)
+    }
+
     /// Rows `from..to` of an analysis's List, and the row of `item`, a key or null, where it
     /// lists it (`Session::list`).
     pub fn list(

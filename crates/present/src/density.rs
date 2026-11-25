@@ -857,6 +857,38 @@ impl Density {
         }
     }
 
+    /// Whether `window` over `width` points is too crowded to draw items apart, as an estimate
+    /// tells it: as `crowded`, but counting by `share`, so a window inside one of its buckets
+    /// isn't crowded for that bucket's whole count.
+    pub fn crowded_by_share(&self, window: &std::ops::Range<i64>, width: f32) -> bool {
+        self.coarse(window, width) || self.share(window.start, window.end) as f32 * CROWDED > width
+    }
+
+    /// Items starting in `[from, to)` as the finest level tells them, each bucket the range cuts
+    /// counted for its share by length, its starts taken as spread evenly through it. `count`
+    /// takes such a bucket whole.
+    pub fn share(&self, from: i64, to: i64) -> f64 {
+        let Some(l) = self.levels.first().filter(|_| from < to) else {
+            return 0.0;
+        };
+        let whole = self.count_at(0, from, to).0 as f64;
+        let width = (1i128 << l.shift) as f64;
+        let at = |t: i64| {
+            let j = t >> l.shift;
+            let k = usize::try_from(j - l.first).ok()?;
+            Some((f64::from(*l.counts.get(k)?), (i128::from(j) << l.shift)))
+        };
+        // The parts of the end buckets outside the range.
+        let mut out = 0.0;
+        if let Some((c, start)) = at(from) {
+            out += c * (i128::from(from) - start) as f64 / width;
+        }
+        if let Some((c, start)) = at(to - 1) {
+            out += c * (start + (1i128 << l.shift) - i128::from(to)) as f64 / width;
+        }
+        (whole - out).max(0.0)
+    }
+
     /// Items starting in `[from, to)` and how many are conditions, at the coarsest level whose
     /// buckets are no wider than `per`; with `per` 0, the finest.
     #[inline]
@@ -985,6 +1017,37 @@ mod tests {
         let mut t = Density::default();
         t.tally(&[], &Mapping::IDENTITY);
         assert!(!t.draws(&wide, 100.0));
+    }
+
+    /// An estimate's share of a window: a bucket the window cuts counts for the share of it the
+    /// window covers, where `count` takes it whole; and the window narrower than a bucket isn't
+    /// crowded for the bucket's whole count.
+    #[test]
+    fn a_share_counts_the_buckets_a_window_cuts_by_how_much_it_covers() {
+        // Buckets of 2^10 ticks: 300 starts in bucket 5, 100 in bucket 6.
+        let record = rec::Density {
+            shift: 10,
+            counts: vec![rec::Count {
+                kind: 0,
+                conditions: false,
+                buckets: vec![(5, 300), (6, 100)],
+            }],
+        };
+        let d = Density::overview(&record, &BTreeMap::new(), &Mapping::IDENTITY);
+        let b = 1 << 10;
+        // A tenth of bucket 5: count takes 300, the share 30.
+        let tenth = 5 * b..5 * b + b / 10;
+        assert_eq!(d.count(tenth.start, tenth.end, 0.0).0, 300);
+        assert!((d.share(tenth.start, tenth.end) - 30.0).abs() < 1.0);
+        // The second half of bucket 5 and the first quarter of 6: 150 and 25.
+        assert!((d.share(5 * b + b / 2, 6 * b + b / 4) - 175.0).abs() < 1.0);
+        // Whole buckets as count has them, and nothing outside them or for an empty range.
+        assert_eq!(d.share(5 * b, 7 * b), 400.0);
+        // A range ending where a bucket ends takes nothing of the next.
+        assert_eq!(d.share(5 * b, 6 * b), 300.0);
+        assert_eq!((d.share(0, 5 * b), d.share(6 * b, 6 * b)), (0.0, 0.0));
+        // Over 100 points, 30 starts aren't crowded; the bucket's 300 are.
+        assert!(d.crowded(&tenth, 100.0) && !d.crowded_by_share(&tenth, 100.0));
     }
 
     /// A record's finest level spanning more than `FINEST` buckets at its shift is held a level

@@ -473,10 +473,11 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         analyses = o.pushed.analyses = o.session.analyses();
       } finally {
         // Made, or refused part way through a recipe: the steps push the window answered last
-        // once it is derived again, and the analyses where the answer won't carry them.
+        // once it is derived again, and the analyses where the answer won't carry them. They
+        // start after this answer goes, so the page has the analyses before a window of them.
         o.reading = true;
         o.failed = false;
-        step(o);
+        setTimeout(() => step(o), 0);
       }
       return JSON.parse(analyses) as Analyses;
     }

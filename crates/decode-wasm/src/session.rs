@@ -7,10 +7,13 @@
 
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
-use escapement_tickwave_decode::{Id, Item, Schema, SeqId, Setting, SettingType, Tick, Time};
+use escapement_tickwave_decode::{
+    Id, Item, Schema, SeqId, Setting, SettingDecl, SettingType, Tick,
+};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::{
-    Asked, BindFailure, Change, DecodeOptions, Origin, Record, Running, cite, held,
+    Asked, BindFailure, Change, DecodeOptions, Origin, Record, Running, Taking, cite, held,
+    settings,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -157,6 +160,60 @@ impl Session {
         let presets: Vec<&str> = (self.registry.presets.iter())
             .map(|p| p.name.as_str())
             .collect();
+        let on = |recipe: &Recipe| -> Vec<Json> {
+            (recipe
+                .on_channels(&self.registry, &r.channels)
+                .analyses
+                .iter())
+            .map(table_json)
+            .collect()
+        };
+        // What the Decoders tab can add: a wire decoder or a preset, each its tables on the
+        // recording's channels as a form starts them, and each decoder that reads an analysis
+        // here, at once.
+        let wire: Vec<Json> = (self.registry.decoders.iter().enumerate())
+            .filter(|(_, e)| e.definition.wire_input().is_some())
+            .map(|(k, e)| {
+                let d = &e.definition;
+                let one = recipe::Analysis {
+                    id: d.name.to_string(),
+                    decoder: d.name.to_string(),
+                    version: d.version,
+                    label: None,
+                    inputs: vec![],
+                    settings: vec![],
+                };
+                let tables = on(&Recipe {
+                    analyses: vec![one],
+                });
+                json!({"decoder": k, "label": e.label, "tables": tables})
+            })
+            .collect();
+        let stacks: Vec<Json> = (self.registry.presets.iter())
+            .map(|p| json!({"name": p.name, "tables": on(&p.recipe)}))
+            .collect();
+        let mut fits = vec![];
+        for (k, lane) in r.lanes.iter().enumerate() {
+            let read = r.host.definition(lane.id);
+            for (e, entry) in self.registry.decoders.iter().enumerate() {
+                let Some(port) = settings::reads(&entry.definition, read) else {
+                    continue;
+                };
+                let d = &entry.definition;
+                let one = recipe::Analysis {
+                    id: d.name.to_string(),
+                    decoder: d.name.to_string(),
+                    version: d.version,
+                    label: None,
+                    inputs: vec![(
+                        port,
+                        recipe::Input::Analysis(r.host.name(lane.id).to_owned()),
+                    )],
+                    settings: vec![],
+                };
+                fits.push(json!({"analysis": k, "decoder": e, "table": table_json(&one)}));
+            }
+        }
         let record = match &r.record {
             Record::None => Json::Null,
             Record::Ignored(why) => json!({"ignored": why}),
@@ -171,6 +228,7 @@ impl Session {
             "channels": r.channels,
             "decoders": decoders,
             "presets": presets,
+            "add": {"wire": wire, "presets": stacks, "fits": fits},
             "tables": self.tables(),
         })
     }
@@ -178,23 +236,7 @@ impl Session {
     /// The analyses as the reader has them, as `[[decode]]` tables: what a page writes into the
     /// sidecar's text.
     pub fn tables(&self) -> Vec<Json> {
-        (self.recipe.analyses.iter())
-            .map(|a| {
-                let inputs: serde_json::Map<String, Json> = (a.inputs.iter())
-                    .map(|(n, i)| {
-                        let v = match i {
-                            recipe::Input::Channel(c) => json!(c),
-                            recipe::Input::Analysis(x) => json!({"analysis": x}),
-                        };
-                        (n.clone(), v)
-                    })
-                    .collect();
-                let settings: serde_json::Map<String, Json> = (a.settings.iter())
-                    .map(|(n, v)| (n.clone(), setting_json(v)))
-                    .collect();
-                json!({"id": a.id, "decoder": a.decoder, "version": a.version, "label": a.label, "inputs": inputs, "settings": settings})
-            })
-            .collect()
+        self.recipe.analyses.iter().map(table_json).collect()
     }
 
     fn analysis(&self, k: usize) -> Json {
@@ -212,13 +254,16 @@ impl Session {
         let settings: Vec<Json> = (def.settings.iter())
             .filter(|d| d.applies_to(bound.input()))
             .map(|d| {
-                let value = values.get(d.name.as_ref()).map(setting_json);
+                let held = values.get(d.name.as_ref());
+                let value = held.map(setting_json);
                 let mut s = json!({
                     "name": d.name.as_ref(),
                     "about": d.about.as_deref(),
                     "notation": d.notation.map(|n| format!("{n:?}").to_lowercase()),
                     "entries": d.entries.as_deref(),
                     "value": value,
+                    "text": held.map(|v| setting_text(d, v)),
+                    "takes": settings::takes(d),
                 });
                 let o = s.as_object_mut().expect("an object");
                 match &d.ty {
@@ -309,6 +354,8 @@ impl Session {
                 json!({
                     "settled": tick(at.settled).map(|_| map.axis_saturating(at.settled) as f64),
                     "finished": at.finished.map(|f| map.axis_saturating(f) as f64),
+                    "done": r.done(k),
+                    "items": r.items(k),
                 })
             })
             .collect();
@@ -334,26 +381,76 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Takes the analyses `text`'s `[[decode]]` tables give: each analysis's settings, where they
-    /// differ. Or why not, where the tables don't read, or add, leave out or bind otherwise an
-    /// analysis, which this leaves as it was.
+    /// Takes the analyses `text`'s `[[decode]]` tables give: each analysis's settings, the ones
+    /// they add, and the ones they leave out or give another decoder, version or inputs under
+    /// the same id. Or why not, where the tables don't read or any of them doesn't bind, which
+    /// leaves the decode as it was. The reader's settings a "use the recording's settings"
+    /// control kept go.
     pub fn set_recipe(&mut self, text: &str) -> Result<(), String> {
         let tables = escapement_tickwave_view::format::annotations::recipe(text)
             .map_err(|problems| problems.join("; "))?;
         let to = Recipe::from_tables(&tables).map_err(|e| e.to_string())?;
-        self.take(&to)
+        self.take(&to)?;
+        self.mine = None;
+        Ok(())
     }
 
-    /// Takes recipe `to`'s settings, a change at a time, as the Decoders tab would. Each is checked
-    /// before any is made (`Running::recipe_changes`), so a refused one leaves the decode as it was.
+    /// Takes recipe `to`, every table checked before anything is made
+    /// (`Running::recipe_changes`), so a refused one leaves the decode as it was: the settings
+    /// that differ and the analyses added a change at a time, as the Decoders tab makes them, or
+    /// where `to` leaves one out, `to` bound afresh.
     fn take(&mut self, to: &Recipe) -> Result<(), String> {
-        let changes = self.running.recipe_changes(&self.recipe, to);
-        let changes = changes.inspect_err(|why| self.refused = Some(why.clone()))?;
+        let taking = self.running.recipe_changes(&self.recipe, to);
+        let changes = match taking.inspect_err(|why| self.refused = Some(why.clone()))? {
+            Taking::Afresh => return self.afresh(to.clone()),
+            Taking::Changes(changes) => changes,
+        };
         for change in changes {
+            // None is refused: each binds a table the check bound, through the same registry,
+            // over the same recording, with the same checks, after the one it reads.
             self.change_to(change)?;
             if let Some(why) = &self.refused {
                 return Err(why.clone());
             }
+        }
+        Ok(())
+    }
+
+    /// The analyses `recipe` gives, bound afresh in place of those running, as a removal binds
+    /// what is left: every chain's pass starts again, or the record gives it.
+    fn afresh(&mut self, recipe: Recipe) -> Result<(), String> {
+        self.running = bound(&self.held, &self.registry, &recipe, &self.aliases)?;
+        self.recipe = recipe;
+        self.refused = None;
+        self.indexes.clear();
+        self.ask_again()
+    }
+
+    /// With `on`, every analysis takes the recording's settings again, and the analyses the
+    /// sidecar's tables give come back as they bound them, those added gone; the reader's kept.
+    /// Without, the reader's back. The Decoders tab's control, beside a reference's: they keep
+    /// the reader's as one.
+    pub fn use_recording_all(&mut self, on: bool) -> Result<(), String> {
+        let to = match on {
+            true => self.bound_recipe.clone(),
+            false => match &self.mine {
+                Some(mine) => mine.clone(),
+                None => return Ok(()),
+            },
+        };
+        self.switch(on, &to)
+    }
+
+    /// Takes `to` for a "use the recording's settings" control: with `on`, the reader's recipe
+    /// kept where nothing has kept it yet; without, the kept one let go once taken.
+    fn switch(&mut self, on: bool, to: &Recipe) -> Result<(), String> {
+        let mine = self.recipe.clone();
+        self.take(to)?;
+        match on {
+            true => {
+                self.mine.get_or_insert(mine);
+            }
+            false => self.mine = None,
         }
         Ok(())
     }
@@ -379,15 +476,14 @@ impl Session {
                         a.settings = b.settings.clone();
                     }
                 }
-                self.mine.get_or_insert_with(|| self.recipe.clone());
                 to
             }
-            false => match self.mine.take() {
-                Some(mine) => mine,
+            false => match &self.mine {
+                Some(mine) => mine.clone(),
                 None => return Ok(()),
             },
         };
-        self.take(&to)
+        self.switch(on, &to)
     }
 
     /// Where alias `id` stands in this view, as a reference's line says it, and whether the
@@ -893,8 +989,15 @@ impl Session {
                 let decl = (def.settings.iter())
                     .find(|d| d.name.as_ref() == name.as_str())
                     .ok_or_else(|| format!("{} takes no setting {name:?}", def.name))?;
-                let value = setting_from(&decl.ty, v)
-                    .ok_or_else(|| format!("{name}: not a value of its type: {v}"))?;
+                // A value the reader gave, typed or not: one its setting doesn't take is refused
+                // with what it takes.
+                let value = match settings::value(decl, &given(v)) {
+                    Ok(value) => value,
+                    Err(takes) => {
+                        self.refused = Some(format!("{name}: {takes}"));
+                        return Ok(());
+                    }
+                };
                 match settings.iter_mut().find(|(n, _)| n == name) {
                     Some(slot) => slot.1 = value,
                     None => settings.push((name.clone(), value)),
@@ -920,7 +1023,26 @@ impl Session {
         {
             return Err("no such analysis".into());
         }
-        self.change_to(change)
+        // Analyses added are checked whole before any binds, so a preset refused at its second
+        // leaves nothing of its first.
+        let change = match change {
+            Change::Add(added) => {
+                let added = added.fresh(|id| self.recipe.analyses.iter().any(|a| a.id == id));
+                let mut with = self.recipe.clone();
+                with.analyses.extend(added.analyses.iter().cloned());
+                if let Err(why) = self.running.check(&with) {
+                    self.refused = Some(why);
+                    return Ok(());
+                }
+                Change::Add(added)
+            }
+            other => other,
+        };
+        self.change_to(change)?;
+        if self.refused.is_none() {
+            self.mine = None;
+        }
+        Ok(())
     }
 
     /// Makes `change`: why not where the running analyses refuse it. The window asked last is
@@ -929,10 +1051,14 @@ impl Session {
         let removed =
             (self.running).apply(change, &mut self.recipe, &mut self.refused, &self.registry);
         if let Some(without) = removed {
-            self.running = bound(&self.held, &self.registry, &without, &self.aliases)?;
-            self.recipe = without;
-            self.indexes.clear();
+            return self.afresh(without);
         }
+        self.ask_again()
+    }
+
+    /// Asks again for the window asked last, so `answer` gives it as a change leaves it; and keeps
+    /// the record's bytes the decode now reads.
+    fn ask_again(&mut self) -> Result<(), String> {
         if let Some((asked, _)) = &self.asked {
             let asked = asked.clone();
             self.running.ask(&asked)?;
@@ -997,20 +1123,51 @@ fn setting_json(v: &Setting) -> Json {
 }
 
 /// A page's value for a setting of type `ty`.
-fn setting_from(ty: &SettingType, v: &Json) -> Option<Setting> {
-    Some(match ty {
-        SettingType::Flag { .. } => Setting::Flag(v.as_bool()?),
-        SettingType::Int { .. } => Setting::Int(v.as_i64()?),
-        SettingType::Choice { .. } => Setting::Name(v.as_str()?.to_owned().into()),
-        SettingType::List { .. } => Setting::List(
-            v.as_array()?
-                .iter()
-                .map(Json::as_i64)
-                .collect::<Option<_>>()?,
+/// A `[[decode]]` table as a page reads it.
+fn table_json(a: &recipe::Analysis) -> Json {
+    let inputs: serde_json::Map<String, Json> = (a.inputs.iter())
+        .map(|(n, i)| {
+            let v = match i {
+                recipe::Input::Channel(c) => json!(c),
+                recipe::Input::Analysis(x) => json!({"analysis": x}),
+            };
+            (n.clone(), v)
+        })
+        .collect();
+    let settings: serde_json::Map<String, Json> = (a.settings.iter())
+        .map(|(n, v)| (n.clone(), setting_json(v)))
+        .collect();
+    json!({"id": a.id, "decoder": a.decoder, "version": a.version, "label": a.label, "inputs": inputs, "settings": settings})
+}
+
+/// A setting's value as a Decoders tab shows it: a whole number in its notation, a list's rows
+/// so, a time as it reads; a flag or a name as it is.
+fn setting_text(decl: &SettingDecl, v: &Setting) -> Json {
+    let max = match &decl.ty {
+        &SettingType::Int { max, .. } | &SettingType::List { max, .. } => max,
+        _ => i64::MAX,
+    };
+    match v {
+        &Setting::Int(i) => json!(settings::number(i, decl.notation, max)),
+        Setting::List(l) => json!(
+            l.iter()
+                .map(|&i| settings::number(i, decl.notation, max))
+                .collect::<Vec<_>>()
         ),
-        SettingType::Time { .. } => Setting::Time(Time::parse(v.as_str()?)?),
-        _ => return None,
-    })
+        other => setting_json(other),
+    }
+}
+
+/// A value a page gave for a setting, as `settings::value` holds it to the setting's type.
+fn given(v: &Json) -> settings::Given<'_> {
+    use settings::Given;
+    match v {
+        &Json::Bool(b) => Given::Flag(b),
+        Json::Number(n) => n.as_i64().map_or(Given::Other, Given::Int),
+        Json::String(s) => Given::Text(s),
+        Json::Array(rows) => Given::List(rows.iter().map(given).collect()),
+        _ => Given::Other,
+    }
 }
 
 /// An item's spanned fields in a track's parts row: each one's stretch on the axis, the role

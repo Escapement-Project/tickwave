@@ -17,6 +17,7 @@
 //! Decoders tab reads the record again for the analyses as changed.
 
 pub mod cite;
+pub mod settings;
 
 use crate::{Density, Labels, condition};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
@@ -443,32 +444,35 @@ impl Running {
             .any(|j| self.settings_in(j, from) != self.settings_in(j, to))
     }
 
-    /// The changes that take the analyses bound under recipe `now` to recipe `to`: each analysis's
-    /// settings, where they differ. Or why not, where `to` adds an analysis, leaves one out, or
-    /// binds one otherwise, changes only a Decoders tab makes, or gives an analysis settings its
-    /// decoder refuses. Each change is checked here, so making them refuses none.
-    pub fn recipe_changes(&self, now: &Recipe, to: &Recipe) -> Result<Vec<Change>, String> {
-        for a in &to.analyses {
-            let Some(b) = now.analyses.iter().find(|b| b.id == a.id) else {
-                return Err(format!(
-                    "the tables add an analysis, {}; only settings change here",
-                    a.id
-                ));
-            };
-            if (a.decoder.as_str(), a.version, &a.inputs)
-                != (b.decoder.as_str(), b.version, &b.inputs)
-            {
-                return Err(format!(
-                    "{} takes another decoder or other inputs; only settings change here",
-                    a.id
-                ));
-            }
-        }
-        if let Some(b) = (now.analyses.iter()).find(|b| !to.analyses.iter().any(|a| a.id == b.id)) {
-            return Err(format!(
-                "the tables leave out an analysis, {}; only settings change here",
-                b.id
-            ));
+    /// Why recipe `to` doesn't bind over this recording, if it doesn't: every table bound as the
+    /// decode binds one (its decoder and version in the registry, each port's channel in the
+    /// recording, the analysis it reads and the kinds it reads of it, its settings), in a host
+    /// of its own that decodes nothing. The decode as it runs is left as it is. Else the ids in
+    /// an order each comes after the one it reads.
+    pub fn check(&self, to: &Recipe) -> Result<Vec<String>, String> {
+        let b = (to.bind(
+            &self.registry,
+            &self.recording,
+            self.window,
+            &[],
+            HostOptions::default(),
+        ))
+        .map_err(|e| e.to_string())?;
+        Ok((b.analyses.iter())
+            .map(|a| b.host.name(a.id).to_owned())
+            .collect())
+    }
+
+    /// What takes the analyses bound under recipe `now` to recipe `to`, every table in `to`
+    /// checked first (`check`), so nothing is made where any is refused.
+    pub fn recipe_changes(&self, now: &Recipe, to: &Recipe) -> Result<Taking, String> {
+        let order = self.check(to)?;
+        let same = |a: &Planned, b: &Planned| {
+            (a.decoder.as_str(), a.version, &a.inputs) == (b.decoder.as_str(), b.version, &b.inputs)
+        };
+        let kept = |b: &Planned| to.analyses.iter().any(|a| a.id == b.id && same(a, b));
+        if !now.analyses.iter().all(kept) {
+            return Ok(Taking::Afresh);
         }
         let mut changes = vec![];
         for k in 0..self.lanes.len() {
@@ -477,16 +481,28 @@ impl Running {
                 continue;
             };
             if self.settings_in(k, now) != self.settings_in(k, to) {
-                let settings = self.settings_of(k, &a.settings);
-                let given: Vec<(&str, Setting)> = (settings.iter())
-                    .map(|(n, v)| (n.as_str(), v.clone()))
-                    .collect();
-                (self.host.check_settings(self.lanes[k].id, &given))
-                    .map_err(|e| format!("{name}: {e}"))?;
-                changes.push(Change::Settings(k, settings));
+                changes.push(Change::Settings(k, self.settings_of(k, &a.settings)));
             }
         }
-        Ok(changes)
+        // `Change::Add` binds them in its order: each after the one it reads, as the check did.
+        let added: Vec<Planned> = (order.iter())
+            .filter(|id| !now.analyses.iter().any(|b| &b.id == *id))
+            .filter_map(|id| to.analyses.iter().find(|a| &a.id == id).cloned())
+            .collect();
+        if !added.is_empty() {
+            changes.push(Change::Add(Recipe { analyses: added }));
+        }
+        Ok(Taking::Changes(changes))
+    }
+
+    /// The items lane `k` counts: the closed ones its pass has tallied that are no part of
+    /// another, or the decode record's count of them where it gives the analysis whole.
+    pub fn items(&self, k: usize) -> u64 {
+        let l = &self.lanes[k];
+        match (self.held(k), &l.overview) {
+            (true, Some(o)) => o.top(),
+            _ => l.tally.top(),
+        }
     }
 
     /// Where lane `k`'s result comes from: the record, where it gives the lane's chain whole, else
@@ -811,12 +827,23 @@ impl Running {
                     .sum();
                 let drawn = self.lanes[root].counting(true).draws(window, width);
                 items > WINDOW_ITEMS_AT_MOST || (drawn && items > 0)
-            } else if counted || estimated {
+            } else if counted {
                 let items: u64 = lanes()
-                    .map(|l| l.counting(counted).count(wide.start, wide.end, 0.0).0)
+                    .map(|l| l.counting(true).count(wide.start, wide.end, 0.0).0)
                     .sum();
-                let crowded = self.lanes[root].counting(counted).crowded(window, width);
+                let crowded = self.lanes[root].counting(true).crowded(window, width);
                 items > WINDOW_ITEMS_AT_MOST || (crowded && items > 0)
+            } else if estimated {
+                // An estimate, such as the overview a record gave before a change: its buckets can
+                // be far wider than a window zoomed in, so each counts its share of the window,
+                // and the window on screen derives at once, ahead of the pass (A5).
+                let items: f64 = lanes()
+                    .map(|l| l.counting(false).share(wide.start, wide.end))
+                    .sum();
+                let crowded = self.lanes[root]
+                    .counting(false)
+                    .crowded_by_share(window, width);
+                items > WINDOW_ITEMS_AT_MOST as f64 || (crowded && items > 0.0)
             } else {
                 let seconds = wide.end.saturating_sub(wide.start) as f64 / asked.per_second;
                 seconds > AHEAD_AT_MOST.as_secs_f64()
@@ -956,10 +983,14 @@ impl Running {
         let mut swapped = false;
         for root in 0..self.chains.len() {
             // A window derived ahead of the forward pass, without context, is derived again from a
-            // checkpoint once the pass is past it; it stays drawn until the new one is.
+            // checkpoint once the pass is past it, or has finished short of its end, as a window
+            // reaching past the recording's end leaves it; it stays drawn until the new one is.
+            let id = self.lanes[root].id;
             let redo = (self.chains[root].drawn.as_ref())
                 .filter(|c| c.provisional && self.chains[root].pending.is_none())
-                .filter(|c| self.host.consumed(self.lanes[root].id) >= c.span.end)
+                .filter(|c| {
+                    self.host.finished(id).is_some() || self.host.consumed(id) >= c.span.end
+                })
                 .map(|c| (c.span, c.axis.clone()));
             if let Some((span, axis)) = redo
                 && let Ok(d) = self.host.derive(self.lanes[root].id, span)
@@ -1197,6 +1228,17 @@ pub fn held(def: &Definition, bound: &Bound) -> Vec<(String, Setting)> {
             Some((d.name.to_string(), value))
         })
         .collect()
+}
+
+/// What takes the analyses as bound under one recipe to another (`Running::recipe_changes`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Taking {
+    /// The settings that differ, then the analyses added, each after the one it reads: made one
+    /// at a time on the decode as it runs, its other chains going on as they were.
+    Changes(Vec<Change>),
+    /// An analysis left out, or one whose id stays with another decoder, version or inputs: the
+    /// recipe is bound afresh, as a removal binds what is left.
+    Afresh,
 }
 
 /// A change the reader asked for in the Decoders tab.
