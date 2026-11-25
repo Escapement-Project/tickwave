@@ -2,9 +2,9 @@
 // recording's bytes through `tickwaveDecodeRead`, synchronously: a range request, or a local
 // file's read. Before then the worker fetches what it knows a read will need, in parallel: the
 // tail and the magic, or the magic alone beside the viewer's tail the page hands over, then the
-// decode record's head, and before a window derives, the frame and blocks its plan names. The
-// sessions of one recording share what it fetched. The host steps in slices, so an abort or a
-// newer window gets in between.
+// decode record's head and the block index pages of the channels its tables read, and before a
+// window derives, the frame and blocks its plan names. The sessions of one recording share what
+// it fetched. The host steps in slices, so an abort or a newer window gets in between.
 
 import init, { DecodeFile, DecodeSession } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named } from "../source.ts";
@@ -287,6 +287,8 @@ async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: Abor
   const number = nextFile++;
   const file = new DecodeFile(number, size, m.keepBytes ?? 0);
   const inFlight: Fetching["inFlight"] = new Map();
+  // The channels its tables read, whose block index pages a window's plan reads first.
+  const channels = [...new Set(m.tables.flatMap((t) => Object.values(t.inputs).filter((i) => typeof i === "string")))];
   try {
     readers.set(
       number,
@@ -300,7 +302,7 @@ async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: Abor
       if (magic) file.add(0, magic);
     }
     for (let round = 0; round < ROUNDS; round++) {
-      const at = file.openRanges();
+      const at = file.openRanges(channels);
       if (at.length === 0) break;
       const ranges: [number, number][] = [];
       for (let k = 0; k < at.length; k += 2) ranges.push([at[k], at[k + 1]]);

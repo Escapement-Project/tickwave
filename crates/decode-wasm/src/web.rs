@@ -87,11 +87,12 @@ impl DecodeFile {
     }
 
     /// The ranges to fetch before a session binds over the file, as [offset, length, ...]: the
-    /// rest of its footer where the tail held isn't all of it, else its decode record's head.
-    /// Empty once it holds both, or where the file places no record.
+    /// rest of its footer where the tail held isn't all of it, else its decode record's head, and
+    /// the block index pages of `channels`, the channels the session's tables read. Empty once
+    /// it holds them.
     #[wasm_bindgen(js_name = openRanges)]
-    pub fn open_ranges(&self) -> Result<Vec<f64>, JsError> {
-        let ranges = crate::session::open_ranges(&self.held).map_err(err)?;
+    pub fn open_ranges(&self, channels: Vec<String>) -> Result<Vec<f64>, JsError> {
+        let ranges = crate::session::open_ranges(&self.held, &channels).map_err(err)?;
         Ok(ranges
             .iter()
             .flat_map(|&(o, l)| [o as f64, f64::from(l)])

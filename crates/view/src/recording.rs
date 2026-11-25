@@ -1910,6 +1910,16 @@ impl Recording {
         escapement_tickwave_format::auxiliary::decode_place(&f.footer())
     }
 
+    /// Where the top index places the pages of channel `c`'s block table, as offset and length:
+    /// what a read of its blocks fetches first. None while the file is being written, or for a
+    /// channel without blocks of its own.
+    pub fn block_pages(&self, c: usize) -> Option<Vec<(u64, u32)>> {
+        let footer = self.finished()?.footer();
+        let blocks = footer.channels.get(c)?.blocks.as_ref()?;
+        let top = blocks.levels.last()?;
+        Some(top.iter().map(|e| (e.offset, e.length)).collect())
+    }
+
     /// `len` of the file's bytes from `offset`, as stored: for a record the view doesn't read
     /// itself, such as the decode record.
     pub fn stored(&self, offset: u64, len: usize) -> Result<Vec<u8>, Error> {

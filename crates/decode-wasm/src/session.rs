@@ -1150,10 +1150,15 @@ impl Session {
     }
 }
 
+/// The most bytes of the bound channels' block index pages an open fetches.
+const PAGES_AT_MOST: u64 = 64 << 10;
+
 /// The ranges to fetch before a session binds over the file `held` holds: the rest of its footer
-/// where the tail held isn't all of it, else its decode record's head. Empty once it holds both,
-/// or where the file places no record.
-pub fn open_ranges(held: &Arc<Held>) -> Result<Vec<(u64, u32)>, String> {
+/// where the tail held isn't all of it, else its decode record's head where it places one, and
+/// the top index pages of `channels`' block tables, in order up to `PAGES_AT_MOST`. A window's
+/// plan, or an alias's, reads those pages first: fetched with the head, they take no round of
+/// their own. Empty once it holds them all.
+pub fn open_ranges(held: &Arc<Held>, channels: &[String]) -> Result<Vec<(u64, u32)>, String> {
     held.planning();
     let bytes: Arc<dyn Bytes> = Arc::clone(held) as Arc<dyn Bytes>;
     let opened = Recording::open(bytes, Cache::new(1 << 20));
@@ -1163,12 +1168,25 @@ pub fn open_ranges(held: &Arc<Held>) -> Result<Vec<(u64, u32)>, String> {
         Err(_) if !missed.is_empty() => return Ok(missed),
         Err(e) => return Err(e.to_string()),
     };
-    match rec.decode_place() {
-        Some(Ok(p)) if !held.holds(p.offset, p.head) => {
-            Ok(vec![(p.offset, u32::try_from(p.head).unwrap_or(u32::MAX))])
-        }
-        _ => Ok(vec![]),
+    let mut out = vec![];
+    if let Some(Ok(p)) = rec.decode_place()
+        && !held.holds(p.offset, p.head)
+    {
+        out.push((p.offset, u32::try_from(p.head).unwrap_or(u32::MAX)));
     }
+    let pages = (channels.iter())
+        .filter_map(|name| rec.block_pages(rec.channel(name)?))
+        .flatten()
+        .filter(|&(o, l)| !held.holds(o, u64::from(l)));
+    let mut taken = 0;
+    for (o, l) in pages {
+        taken += u64::from(l);
+        if taken > PAGES_AT_MOST {
+            break;
+        }
+        out.push((o, l));
+    }
+    Ok(out)
 }
 
 /// `recipe` bound over the recording `held` holds, opened afresh through `with`'s cache, with

@@ -578,14 +578,20 @@ fn windows_across_a_recording_derive_from_its_record_what_a_pass_decodes() {
 }
 
 /// Holds what round one of an open fetches, the magic and the last 32 KiB, then each round
-/// `open_ranges` asks for until it asks for none; the rounds after the first.
+/// `open_ranges` asks for until it asks for none; the rounds after the first. None of the
+/// channels' index pages.
 fn opened(held: &Arc<Held>, bytes: &[u8]) -> Vec<Vec<(u64, u32)>> {
+    opened_reading(held, bytes, &[])
+}
+
+/// `opened`, its rounds taking the block index pages of `channels` too.
+fn opened_reading(held: &Arc<Held>, bytes: &[u8], channels: &[String]) -> Vec<Vec<(u64, u32)>> {
     let tail = bytes.len().saturating_sub(32 << 10);
     held.add(0, bytes[..12].to_vec());
     held.add(tail as u64, bytes[tail..].to_vec());
     let mut rounds = vec![];
     loop {
-        let round = open_ranges(held).unwrap();
+        let round = open_ranges(held, channels).unwrap();
         if round.is_empty() {
             return rounds;
         }
@@ -617,6 +623,38 @@ fn the_open_fetches_the_tail_then_the_records_head_and_binding_reads_no_more() {
         0,
         "binding read nothing past the two rounds, though its pass is held: {:?}",
         served.reads.lock().unwrap()
+    );
+}
+
+#[test]
+fn the_open_fetches_the_channels_index_pages_with_the_records_head_so_a_plan_takes_one_round() {
+    let bytes = synthetic_recorded();
+    let rec = Recording::open(Arc::new(bytes.clone()), Cache::new(1 << 20)).unwrap();
+    let place = rec.decode_place().unwrap().unwrap();
+    let channels = ["SWCLK".to_owned(), "SWDIO".to_owned()];
+    let pages: Vec<(u64, u32)> = (channels.iter())
+        .flat_map(|n| rec.block_pages(rec.channel(n).unwrap()).unwrap())
+        .collect();
+    let tail = (bytes.len() - (32 << 10)) as u64;
+    assert!(
+        !pages.is_empty() && pages.iter().all(|&(o, _)| o < tail),
+        "the pages lie before the tail: {pages:?}"
+    );
+    let (served, held) = served(bytes.clone());
+    let rounds = opened_reading(&held, &bytes, &channels);
+    let mut round = vec![(place.offset, place.head as u32)];
+    round.extend(&pages);
+    assert_eq!(rounds, [round], "the pages with the record's head");
+    let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    let (_, rounds) = fetch_plan(&s, &held, &bytes, &w);
+    assert_eq!(rounds, 1, "the frame and the blocks, in one round");
+    s.window(&w).unwrap();
+    settled_answer(&mut s);
+    assert_eq!(
+        *served.reads.lock().unwrap(),
+        [],
+        "the derive read what wasn't fetched"
     );
 }
 
