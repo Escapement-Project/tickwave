@@ -1,0 +1,427 @@
+// Aliases of decoded items in a view, an inset, a reference and a chart's evidence, on
+// e2e/pages/aliases.html: swd-long with a sidecar of an SWD `[[decode]]` table and three aliases
+// bundled, with a decode record (swd-long-aliases.record.tickwave) and without
+// (swd-long-aliases.bundle.tickwave), which scripts/generate.ts writes with the CLI. late-read
+// cites the last transfer a turnaround of 2 doesn't decode; no-item and late-none cite no item, at
+// the recording's start and a tick past late-read's anchor.
+
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+
+const PAGE = "/e2e/pages/aliases.html";
+const RECORD = "fixtures/swd-long-aliases.record.tickwave";
+const BUNDLE = "fixtures/swd-long-aliases.bundle.tickwave";
+const CLI = "../target/release/tickwave";
+
+test.skip(![RECORD, BUNDLE, CLI].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
+
+/** late-read's item as the record gives it. */
+const LATE = { start: 48_015_637, end: 48_027_114, label: "A late read: Read AP 0x0C: OK, 0x00000000" };
+/** late-read's anchor, and late-none's. */
+const LATE_ANCHOR = 48_015_758;
+const LATE_NONE = 48_015_759;
+/** 60 µs around late-read. */
+const AROUND = encodeURIComponent("47990000 48050000");
+/** ink-2, which an alias's note takes, blue; the attention ink, a missing one's, red. */
+const STYLE = encodeURIComponent("--ink-2: rgb(0, 0, 230); --attention-ink: rgb(230, 0, 0)");
+const BLUE = [0, 0, 230];
+const RED = [230, 0, 0];
+/** SWD's track: its four rows and its parts row, 24 px each, under the rows with a 4 px gap; the
+ * axis under it, and the 2 px above that. */
+const TRACK = 4 + 5 * 24;
+const AXIS = 24 + 2;
+const ERRORS = 3;
+/** The first lane's labels, above its brackets. */
+const LABELS = { top: 4, height: 12 };
+
+const tags = { n: 0 };
+const tag = () => `aliases-${process.pid}-${Date.now()}-${tags.n++}`;
+
+async function open(page: Page, query: string): Promise<void> {
+  await page.goto(`${PAGE}?${query}`);
+  await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
+}
+
+const settled = (e: Locator) => e.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+const viewWindow = (view: Locator) => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
+const recipe = (view: Locator) => view.evaluate((v) => (v as unknown as { recipe: string | null }).recipe);
+const setRecipe = (view: Locator, text: string) => view.evaluate((v, t) => void ((v as unknown as { recipe: string }).recipe = t), text);
+const turnaround = (view: Locator) => view.evaluate((v) => (v as unknown as { decoders: { settings: Record<string, unknown>; from: string }[] }).decoders.map((d) => [d.settings.turnaround, d.from]));
+const annotation = (inset: Locator) => inset.evaluate((i) => (i as unknown as { annotation: { id: string; start: number; end: number | null; label: string | null } | null }).annotation);
+/** The recipe with SWD's turnaround set. */
+const withTurnaround = (text: string, n: number) => text.replace("[decode.settings]", `[decode.settings]\nturnaround = ${n}`);
+
+interface Band {
+  /** Pixels near BLUE and near RED drawn whole, near BLUE at a pending alias's pale alpha, and
+   * drawn at all. */
+  blue: number;
+  red: number;
+  pale: number;
+  inked: number;
+  /** The CSS x of the leftmost pixel near BLUE drawn whole, or null. */
+  blueLeft: number | null;
+}
+
+/** What the canvas draws in the annotation lane, above its first channel row, or in the plot's
+ * part of SWD's track row `row`. Counted in the page: a band's pixels are too many to send. */
+function band(view: Locator, row: "lane" | number | { top: number; height: number }): Promise<Band> {
+  return view.evaluate(
+    (v, [row, colours, track, axis]) => {
+      const c = v.shadowRoot!.querySelector("canvas")!;
+      const r = c.getBoundingClientRect();
+      const s = c.width / r.width;
+      const [top, height, left] =
+        row === "lane"
+          ? [0, v.shadowRoot!.querySelector<HTMLElement>('[part="row-handle"]')!.offsetTop - 28, 0]
+          : typeof row === "number"
+            ? // A row's name sits in the gutter, left of the plot.
+              [r.height - axis - track + 4 + row * 24, 24, 120]
+            : [row.top, row.height, 0];
+      const x0 = Math.round(left * s);
+      const d = c.getContext("2d")!.getImageData(x0, Math.round(top * s), c.width - x0, Math.max(1, Math.round(height * s))).data;
+      const w = c.width - x0;
+      const near = (i: number, rgb: number[]) => rgb.every((v, k) => Math.abs(d[i + k] - v) < 40);
+      const out = { blue: 0, red: 0, pale: 0, inked: 0, blueLeft: null as number | null };
+      for (let i = 0; i < d.length; i += 4) {
+        const a = d[i + 3];
+        if (a > 40) out.inked++;
+        if (a > 200 && near(i, colours[0])) {
+          out.blue++;
+          const x = (x0 + ((i / 4) % w)) / s;
+          if (out.blueLeft === null || x < out.blueLeft) out.blueLeft = x;
+        }
+        if (a > 200 && near(i, colours[1])) out.red++;
+        if (a > 40 && a < 130 && near(i, colours[0])) out.pale++;
+      }
+      return out;
+    },
+    [row, [BLUE, RED], TRACK, AXIS] as const,
+  );
+}
+
+/** The canvas x of tick `t`, from the view's own mapping (`tickAt`). */
+async function xOf(view: Locator, t: number): Promise<number> {
+  return view.evaluate((v, t) => {
+    const r = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const at = (x: number) => (v as unknown as { tickAt(x: number): number | null }).tickAt(r.x + x)!;
+    const [a, b] = [r.width * 0.4, r.width * 0.6];
+    const [ta, tb] = [at(a), at(b)];
+    return a + ((t - ta) / (tb - ta)) * (b - a);
+  }, t);
+}
+
+test.describe("a view", () => {
+  test("draws an alias at its anchor: current from the record, missing once a setting loses its item, current again set back", async ({ page }) => {
+    await open(page, `view&window=${AROUND}&style=${STYLE}`);
+    const view = page.locator("#v");
+    await settled(view);
+    // Current: its item's span bracketed from its start, its label from its anchor, in ink-2, as
+    // the lane's other notes. late-none, a tick past its anchor, is missing throughout, in the
+    // attention ink.
+    const current = await band(view, "lane");
+    expect(current.blue).toBeGreaterThan(20);
+    expect(Math.abs(current.blueLeft! - (await xOf(view, LATE.start)))).toBeLessThan(3);
+    expect(Math.abs((await band(view, LABELS)).blueLeft! - ((await xOf(view, LATE_ANCHOR)) + 4))).toBeLessThan(3);
+    const red = current.red;
+    expect(red).toBeGreaterThan(0);
+    expect((await band(view, ERRORS)).inked).toBe(0);
+    const text = (await recipe(view))!;
+    expect(text).toContain('id = "wire"');
+    // A turnaround of 2 decodes the window again, with faults, and loses the cited transfer.
+    await setRecipe(view, withTurnaround(text, 2));
+    await expect.poll(() => turnaround(view)).toEqual([[2, "pass"]]);
+    await expect.poll(async () => (await band(view, ERRORS)).inked).toBeGreaterThan(0);
+    await expect
+      .poll(async () => {
+        const b = await band(view, "lane");
+        return [b.blue, b.red > red];
+      })
+      .toEqual([0, true]);
+    // Set back: the record's again, current, the window as it was.
+    await setRecipe(view, text);
+    await expect.poll(() => turnaround(view)).toEqual([[1, "record"]]);
+    await expect
+      .poll(async () => {
+        const b = await band(view, "lane");
+        return [b.blue > 20, b.red];
+      })
+      .toEqual([true, red]);
+    await expect.poll(async () => (await band(view, ERRORS)).inked).toBe(0);
+  });
+
+  test("draws an alias pale while the pass is behind it, then current", async ({ page }) => {
+    // The first 60 reads wait 80 ms each: the pass reaches late-read seconds after the window
+    // ahead of it has decoded.
+    await open(page, `view&src=${BUNDLE}&window=${AROUND}&style=${STYLE}&tag=${tag()}&after=0&until=60&stall=80`);
+    const view = page.locator("#v");
+    await settled(view);
+    // The steps' count, a live region, is set only when its words change.
+    await view.evaluate((v) => {
+      const w = window as unknown as { said: number };
+      w.said = 0;
+      new MutationObserver((m) => (w.said += m.length)).observe(v.shadowRoot!.querySelector(".steps .count")!, { childList: true, characterData: true, subtree: true });
+    });
+    // late-read and late-none both wait, pale.
+    const pending = await band(view, "lane");
+    expect([pending.pale > 10, pending.blue, pending.red]).toEqual([true, 0, 0]);
+    await expect.poll(async () => (await band(view, "lane")).blue, { timeout: 30_000 }).toBeGreaterThan(20);
+    expect(await page.evaluate(() => (window as unknown as { said: number }).said)).toBe(0);
+  });
+
+  test("steps through aliases with the annotations, and window= and show() bring one into view", async ({ page }) => {
+    await open(page, `view&window=late-read`);
+    const view = page.locator("#v");
+    await settled(view);
+    // Opened while the pass was behind it, at its anchor, which its item holds.
+    let w = await viewWindow(view);
+    expect(w.start < LATE.start && w.end > LATE.end).toBe(true);
+    // In start order: no-item at the recording's start, late-read, late-none past its anchor.
+    const count = view.locator(".steps .count");
+    await expect(count).toHaveText("2 of 3");
+    await view.locator(".steps .next").click();
+    await expect(count).toHaveText("3 of 3");
+    await expect.poll(async () => ((w = await viewWindow(view)), w.start < LATE_NONE && w.end > LATE_NONE)).toBe(true);
+    await view.locator(".steps .prev").click();
+    await view.locator(".steps .prev").click();
+    await expect(count).toHaveText("1 of 3");
+    await expect.poll(async () => ((w = await viewWindow(view)), w.start < 1 && w.end > 1)).toBe(true);
+    // Current, its item's span with a quarter of it either side.
+    await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("late-read"));
+    w = await viewWindow(view);
+    expect([w.start, w.end].map(Math.round)).toEqual([LATE.start - (LATE.end - LATE.start) / 4, LATE.end + (LATE.end - LATE.start) / 4].map(Math.round));
+    await expect(count).toHaveText("2 of 3");
+  });
+});
+
+test("settled waits for an alias the decode record is still deriving", async ({ page }) => {
+  // The first 60 reads wait 80 ms each, while the record's chain derives the items cited from its
+  // start.
+  await open(page, `view&window=${AROUND}&style=${STYLE}&inset=late-none&tag=${tag()}&after=0&until=60&stall=80`);
+  const [view, inset] = [page.locator("#v"), page.locator("#i0")];
+  await settled(view);
+  // late-read current, and late-none missing.
+  const b = await band(view, "lane");
+  expect([b.blue > 20, b.red > 0]).toEqual([true, true]);
+  await settled(inset);
+  expect(await inset.evaluate((i) => i.shadowRoot!.querySelector(".decoded-note")!.textContent)).toMatch(/^missing, /);
+});
+
+test.describe("an inset", () => {
+  test("decodes its alias on the recording's own settings, whatever a view of it takes", async ({ page }) => {
+    await open(page, `view&window=${AROUND}&style=${STYLE}&inset=late-read`);
+    const [view, inset] = [page.locator("#v"), page.locator("#i0")];
+    await settled(view);
+    await settled(inset);
+    await setRecipe(view, withTurnaround((await recipe(view))!, 2));
+    await expect.poll(async () => (await band(view, "lane")).blue).toBe(0);
+    await settled(inset);
+    expect(await annotation(inset)).toMatchObject({ id: "late-read", start: LATE.start, end: LATE.end, label: LATE.label });
+    await expect(inset.locator("figcaption")).toHaveText("A late read");
+    await expect(inset.locator(".decoded-note")).toBeHidden();
+  });
+
+  test("keeps one height from its first frame, current, provisional, pending or missing", async ({ page }) => {
+    // Each frame's height from the first drawn; and before it, whether the caption or the foot
+    // showed, growing the inset towards a height it then changes.
+    await page.addInitScript(() => {
+      const w = window as unknown as { heights: number[]; early: boolean };
+      [w.heights, w.early] = [[], false];
+      const watch = () => {
+        const i = document.querySelector<HTMLElement>("#i0");
+        const r = i?.shadowRoot;
+        if (r?.querySelector("canvas")?.style.height) {
+          if (w.heights[w.heights.length - 1] !== i!.offsetHeight) w.heights.push(i!.offsetHeight);
+        } else if (r && [...r.querySelectorAll<HTMLElement>("figcaption, .foot")].some((e) => e.offsetHeight > 0)) w.early = true;
+        requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+    });
+    const heights = () => page.evaluate(() => (window as unknown as { heights: number[] }).heights);
+    const early = () => page.evaluate(() => (window as unknown as { early: boolean }).early);
+    const note = (inset: Locator) => inset.evaluate((i) => {
+      const n = i.shadowRoot!.querySelector<HTMLElement>(".decoded-note")!;
+      return n.hidden ? null : n.textContent;
+    });
+    const seen: number[] = [];
+    // Current from the record, and missing.
+    for (const id of ["late-read", "no-item"]) {
+      await open(page, `inset=${id}`);
+      const inset = page.locator("#i0");
+      await settled(inset);
+      expect(await note(inset), id).toEqual(id === "late-read" ? null : expect.stringMatching(/^missing, /));
+      expect(await early(), id).toBe(false);
+      seen.push(...(await heights()));
+    }
+    // Without the record, the pass held back: late-read provisional from the window ahead, then
+    // current; late-none pending, then missing.
+    for (const id of ["late-read", "late-none"]) {
+      await open(page, `src=${BUNDLE}&inset=${id}&tag=${tag()}&after=0&until=60&stall=80`);
+      const inset = page.locator("#i0");
+      await settled(inset);
+      if (id === "late-read") {
+        expect(await note(inset)).toBeNull();
+        expect(await annotation(inset)).toMatchObject({ start: LATE.start, end: LATE.end });
+      } else expect(await note(inset)).toMatch(/^pending, /);
+      await expect.poll(() => note(inset), { timeout: 30_000 }).toEqual(id === "late-read" ? null : expect.stringMatching(/^missing, /));
+      await expect.poll(async () => (await annotation(inset))?.label, { timeout: 30_000 }).toBe(id === "late-read" ? LATE.label : "No item late");
+      expect(await early(), id).toBe(false);
+      seen.push(...(await heights()));
+    }
+    expect(new Set(seen).size, String(seen)).toBe(1);
+  });
+
+  test("in a closed details loads nothing of decoding until it opens", async ({ page }) => {
+    await open(page, `details=late-read`);
+    const decoding = () => page.evaluate(() => performance.getEntriesByType("resource").some((e) => e.name.endsWith("/dist/tickwave-decode-worker.js")));
+    await page.waitForTimeout(500);
+    expect(await decoding()).toBe(false);
+    await page.locator("#d summary").click();
+    const inset = page.locator("#d0");
+    await expect(inset.locator("figcaption")).toHaveText("A late read");
+    await settled(inset);
+    expect(await annotation(inset)).toMatchObject({ label: LATE.label });
+    expect(await decoding()).toBe(true);
+  });
+});
+
+test("an alias's inset draws the track of the analysis it cites", async ({ page }) => {
+  // The capture's first read as SWD's transfer and as ADIv5's access, which reads that transfer.
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", "fixtures/identify-swd.tickwave"], { encoding: "utf8" }))![0];
+  const sidecar = [
+    'format = "tickwave-annotations/1.1"',
+    `recording_id = "${id}"`,
+    "",
+    '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }',
+    "",
+    '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }',
+    "",
+    '[[annotation]]\nid = "transfer"\nref = "wire/transfer/377095057"\nlabel = "The transfer"',
+    "",
+    '[[annotation]]\nid = "access"\nref = "adi/dp-read/377095057"\nlabel = "The access"',
+  ].join("\n");
+  await page.route("**/fixtures/c5-adi.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  const shown: { label: string | null; height: string }[] = [];
+  for (const cited of ["transfer", "access"]) {
+    await page.goto(`/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/c5-adi.annotations.toml&annotation=${cited}`);
+    const inset = page.locator("#i");
+    await settled(inset);
+    shown.push({ label: (await annotation(inset))?.label ?? null, height: await inset.evaluate((i) => i.shadowRoot!.querySelector("canvas")!.style.height) });
+  }
+  expect(shown.map((s) => s.label)).toEqual(["The transfer: Read DP 0x00: OK, 0x6BA02477", "The access: DP read DPIDR 0x6BA02477"]);
+  // SWD's track and ADIv5's lay out their own rows.
+  expect(shown[0].height).not.toBe(shown[1].height);
+});
+
+test("an alias's inset whose decode fails to load says so, and lays out its rows", async ({ page }) => {
+  await page.route("**/dist/tickwave-decode.wasm", (route) => route.fulfill({ status: 404, body: "" }));
+  await open(page, `inset=late-read`);
+  const inset = page.locator("#i0");
+  await expect(inset.locator('[part="notice"]')).toBeVisible();
+  await expect(inset.locator("figcaption")).toHaveText("A late read");
+  await expect.poll(() => inset.evaluate((i) => i.shadowRoot!.querySelector("canvas")!.style.height)).not.toBe("");
+});
+
+test.describe("a reference", () => {
+  /** Opens #r as the focus arriving on it does. */
+  async function openByKeys(page: Page): Promise<Locator> {
+    const ref = page.locator("#r");
+    await ref.evaluate((r) => (r as HTMLElement).focus());
+    await expect(ref.locator('[part="popover"]')).toBeVisible();
+    return ref;
+  }
+  /** Where the control is: on the page, and in the popover. */
+  const control = (ref: Locator) =>
+    ref.evaluate((r) => {
+      const b = r.shadowRoot!.querySelector(".differs button")!.getBoundingClientRect();
+      const p = r.shadowRoot!.querySelector(".pop")!.getBoundingClientRect();
+      return { page: [b.x + scrollX, b.y + scrollY, b.width, b.height], popover: [b.x - p.x, b.y - p.y] };
+    });
+  const focused = (ref: Locator) => ref.evaluate((r) => r.shadowRoot!.activeElement?.closest("button")?.querySelector(".held > span:not(.widest)")?.textContent ?? null);
+
+  test("opens with no line where the view's settings are the recording's", async ({ page }) => {
+    await open(page, `view&window=${AROUND}&ref=late-read`);
+    await settled(page.locator("#v"));
+    const ref = await openByKeys(page);
+    await settled(ref.locator("tickwave-inset"));
+    await expect(ref.locator('[part="differs"]')).toHaveCount(0);
+  });
+
+  test("where they differ, opens with the line, whose control switches the view's chain, fires tickwave-recipe and holds its place", async ({ page }) => {
+    await open(page, `view&window=${AROUND}&ref=late-read`);
+    const view = page.locator("#v");
+    await settled(view);
+    await page.evaluate(() => {
+      const w = window as unknown as { recipes: string[] };
+      w.recipes = [];
+      document.addEventListener("tickwave-recipe", (e) => w.recipes.push((e as CustomEvent<{ recipe: string }>).detail.recipe));
+    });
+    const recipes = () => page.evaluate(() => (window as unknown as { recipes: string[] }).recipes);
+    const text = (await recipe(view))!;
+    await setRecipe(view, withTurnaround(text, 2));
+    await expect.poll(() => turnaround(view)).toEqual([[2, "pass"]]);
+    // The page's own change is no reader's: it fires nothing.
+    expect(await recipes()).toEqual([]);
+    const ref = await openByKeys(page);
+    const line = ref.locator('[part="differs"]');
+    await expect(line).toHaveAttribute("aria-live", "polite");
+    // The state keeps two lines' room, whatever it says.
+    const room = await line.locator(".state").evaluate((e) => [e.getBoundingClientRect().height, parseFloat(getComputedStyle(e).lineHeight)]);
+    expect(room[0]).toBeCloseTo(2 * room[1], 0);
+    await expect.poll(() => line.locator(".state").textContent()).toMatch(/^In the view: missing, /);
+    const words = line.locator("button .held > span:not(.widest)");
+    await expect(words).toHaveText("Use the recording's settings");
+    await settled(ref.locator("tickwave-inset"));
+    // The control is next in the focus order.
+    await page.keyboard.press("Tab");
+    expect(await focused(ref)).toBe("Use the recording's settings");
+    const before = await control(ref);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => turnaround(view)).toEqual([[1, "record"]]);
+    await expect(words).toHaveText("Use my settings");
+    await expect.poll(() => line.locator(".state").textContent()).toBe(`In the view: current: ${LATE.label}`);
+    expect(await control(ref)).toEqual(before);
+    expect(await focused(ref)).toBe("Use my settings");
+    expect((await recipes()).map((r) => r.includes("turnaround"))).toEqual([false]);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => turnaround(view)).toEqual([[2, "pass"]]);
+    await expect(words).toHaveText("Use the recording's settings");
+    expect(await control(ref)).toEqual(before);
+    expect((await recipes()).map((r) => r.includes("turnaround = 2"))).toEqual([false, true]);
+    await page.keyboard.press("Escape");
+    await expect(ref.locator('[part="popover"]')).toBeHidden();
+  });
+
+  test("to an alias in a closed view shows the recording's own decode of it, with no line", async ({ page }) => {
+    await open(page, `view=closed&ref=late-read`);
+    const ref = await openByKeys(page);
+    const inset = ref.locator("tickwave-inset");
+    await expect(inset.locator("figcaption")).toHaveText("A late read");
+    await settled(inset);
+    expect(await annotation(inset)).toMatchObject({ label: LATE.label });
+    await expect(ref.locator('[part="differs"]')).toHaveCount(0);
+    await expect(page.locator("#v")).not.toHaveAttribute("open");
+  });
+});
+
+test("a chart's point citing an alias opens its inset, which loads decoding as it first shows", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/e2e/pages/evidence.html");
+  const chart = page.locator("#c");
+  await chart.evaluate((c) => (c as unknown as { settled(): Promise<void> }).settled());
+  await chart.evaluate(async (c, src) => {
+    const data = await (await fetch("/fixtures/evidence.chart.json")).json();
+    data.series[0].points[0].evidence = { recording: src, annotation: "late-read" };
+    (c as HTMLElement & { data: unknown }).data = data;
+  }, `/${RECORD}`);
+  const decoding = () => page.evaluate(() => performance.getEntriesByType("resource").some((e) => e.name.endsWith("/dist/tickwave-decode-worker.js")));
+  expect(await decoding()).toBe(false);
+  const circle = page.locator('#c g.tw-series[data-series="a"] circle.tw-pt').first();
+  const box = (await page.locator("#c svg.tw-plot").boundingBox())!;
+  await page.mouse.move(box.x + Number(await circle.getAttribute("cx")) + 3, box.y + Number(await circle.getAttribute("cy")) + 3);
+  const inset = page.locator("#c .tw-pop tickwave-inset");
+  await expect(inset.locator("figcaption")).toHaveText("A late read");
+  await settled(inset);
+  expect(await annotation(inset)).toMatchObject({ label: LATE.label, start: LATE.start, end: LATE.end });
+  expect(await decoding()).toBe(true);
+});

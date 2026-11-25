@@ -18,7 +18,8 @@ import { browserKey } from "../keys.ts";
 import { absolute, annotationsFor, BUNDLE_ONLY, bundledIn, prefetch } from "../registry.ts";
 import { TickwaveElement } from "./base.ts";
 import type { TickwaveInset } from "./inset.ts";
-import type { TickwaveView } from "./view.ts";
+import { ALIAS, USE_RECORDING, WATCH, type TickwaveView } from "./view.ts";
+import type { AliasState } from "../decode/protocol.ts";
 
 const CSS = `
 :host { display: inline; font: inherit; line-height: inherit; color: inherit;
@@ -40,6 +41,17 @@ const CSS = `
 .tw-pt { stroke: var(--surface, Canvas); }
 .tw-hollow { fill: var(--surface, Canvas); }
 .said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Where the view's settings differ from the recording's on the cited item's chain: the view's state
+   of the item, and the control that switches the view between the two. The state keeps two lines'
+   room whatever it says, so the control stays where the reader pressed it. */
+.differs { display: grid; justify-items: start; gap: 4px; margin: 0 4px 8px; font-size: 12px; line-height: 1.4;
+  color: var(--ink-2, GrayText); }
+.differs .state { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  height: 2.8em; }
+.differs button { min-height: 22px; padding: 0 7px; font-size: 12px; }
+.differs .held { display: inline-grid; }
+.differs .held > span { grid-area: 1 / 1; }
+.differs .held > .widest { visibility: hidden; }
 `;
 
 /** A mouse that leaves the text or the popover has this long to reach the other. */
@@ -95,6 +107,12 @@ export class TickwaveRef extends TickwaveElement {
   /** The points as text, which describe the reference. */
   #pointsText = "";
 
+  // Citing an alias of a decoded item.
+  /** The line on the view's state of the item, while the popover holds it, and what stops it
+   * following the view. */
+  #differs: HTMLElement | null = null;
+  #unwatch: (() => void) | null = null;
+
   constructor() {
     super(CSS, `<slot></slot><div class="pop" part="popover" popover="manual"></div><span class="said" aria-live="polite"></span>`);
     this.#pop = this.root.querySelector(".pop")!;
@@ -142,6 +160,8 @@ export class TickwaveRef extends TickwaveElement {
       void this.#go(e);
     });
     this.addEventListener("keydown", (e) => {
+      // The popover's control answers its own keys.
+      if (this.#differs && e.composedPath().includes(this.#differs)) return;
       // As a button answers: Enter, and Space, which would otherwise scroll the page.
       if (e.key === "Enter" || (e.key === " " && this.hasAttribute("for"))) {
         e.preventDefault();
@@ -375,7 +395,86 @@ export class TickwaveRef extends TickwaveElement {
       this.#configure(this.#inset);
       this.#pop.append(this.#inset);
     }
-    this.#showPop(false);
+    const opening = ++this.#openings;
+    // Where the `for` view's settings differ on the cited item's chain, the popover opens with the
+    // line on the view's state of it, its room taken from the first.
+    void this.#aliasState().then((state) => {
+      if (opening !== this.#openings) return;
+      this.#showDiffers(state);
+      this.#showPop(false);
+    });
+  }
+
+  /** Where the `for` view stands on the alias cited, where it is one the view has bound. */
+  async #aliasState(): Promise<AliasState | null> {
+    const view = this.#view;
+    const id = this.getAttribute("annotation");
+    if (!view || !id) return null;
+    try {
+      return await view[ALIAS](id);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The line and its control, where the view's settings differ from the recording's or the view
+   * keeps the reader's while it takes the recording's; none where they match. */
+  #showDiffers(state: AliasState | null): void {
+    const shown = state !== null && (state.differs || state.mine);
+    if (!shown) {
+      this.#differs?.remove();
+      this.#differs = null;
+      return;
+    }
+    let box = this.#differs;
+    if (!box) {
+      box = this.#differs = document.createElement("div");
+      box.className = "differs";
+      box.setAttribute("part", "differs");
+      box.setAttribute("aria-live", "polite");
+      const line = document.createElement("span");
+      line.className = "state";
+      const button = document.createElement("button");
+      button.type = "button";
+      const held = document.createElement("span");
+      held.className = "held";
+      const words = document.createElement("span");
+      held.append(words, ...["Use the recording's settings", "Use my settings"].map((w) => Object.assign(document.createElement("span"), { className: "widest", textContent: w })));
+      for (const w of held.querySelectorAll(".widest")) w.setAttribute("aria-hidden", "true");
+      button.append(held);
+      button.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void this.#switch();
+      });
+      box.append(line, button);
+      // Above the inset, whose first layout grows the popover under it.
+      this.#pop.prepend(box);
+      const view = this.#view;
+      this.#unwatch = view ? view[WATCH](() => void this.#aliasState().then((s) => this.#fillDiffers(s))) : null;
+    }
+    this.#fillDiffers(state);
+  }
+
+  #fillDiffers(state: AliasState | null): void {
+    const box = this.#differs;
+    if (!box || !state) return;
+    const line = `In the view: ${state.line}`;
+    const state_ = box.querySelector(".state")!;
+    if (state_.textContent !== line) state_.textContent = line;
+    const words = box.querySelector(".held > span:not(.widest)")!;
+    const word = state.mine ? "Use my settings" : "Use the recording's settings";
+    if (words.textContent !== word) words.textContent = word;
+  }
+
+  /** The control: the view's chain on the recording's settings, the reader's kept, or back on the
+   * reader's. */
+  async #switch(): Promise<void> {
+    const view = this.#view;
+    const id = this.getAttribute("annotation");
+    const state = await this.#aliasState();
+    if (!view || !id || !state) return;
+    await view[USE_RECORDING](id, !state.mine);
+    this.#fillDiffers(await this.#aliasState());
   }
 
   /** Shows the popover, holding the inset or the chart's points, and keeps it beside the text. */
@@ -400,12 +499,17 @@ export class TickwaveRef extends TickwaveElement {
   #close(): void {
     clearTimeout(this.#closing);
     this.#inset?.clear();
+    this.#unwatch?.();
+    this.#unwatch = null;
+    this.#differs?.remove();
+    this.#differs = null;
     this.#stopPosition?.();
     this.#stopPosition = null;
     if (this.#pop.matches(":popover-open")) this.#pop.hidePopover();
+    // An opening still waiting on the view says nothing once the reference has closed.
+    this.#openings++;
     if (this.#engaged) {
       this.#engaged = false;
-      this.#openings++;
       this.#light(-1);
     }
     if (!this.#held) {

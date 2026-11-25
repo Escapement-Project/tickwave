@@ -203,6 +203,10 @@ export interface Layout {
 
 const AXIS_PX = 11;
 const LANE_ROW = 18;
+/** An alias's lane note: its alpha while pending, as a provisional window's items take, and the
+ * dash and gap, in CSS pixels, of a pending or missing one, as egui draws cited markers. */
+const ALIAS_PALE = 0.35;
+const ALIAS_DASH = [3, 2];
 const AXIS_HEIGHT = 24;
 /** A group's head band: its name at the labels' size, with room above and below. */
 const HEAD_PX = 22;
@@ -298,6 +302,9 @@ export class Plot {
   info: RecordingInfo | null = null;
   tracks: Track[] = [];
   annotations: Resolved | null = null;
+  /** The aliases of decoded items among the annotations, by id: the anchor their lane and label sit
+   * at in every state, and how they look. */
+  aliasNotes: ReadonlyMap<string, { readonly anchor: number; readonly look: "current" | "pending" | "missing" }> = new Map();
   /** The annotation lane shows even with nothing in it, as while a page edits the annotations. */
   keepLane = false;
   /** Said in a kept lane where no annotation falls on a shown channel, anywhere in the recording.
@@ -436,6 +443,11 @@ export class Plot {
   /** Whether the layout can be drawn: every analog row's base is in, and no decode is binding. */
   #ready(): boolean {
     return this.#based() && !this.decodeHeld;
+  }
+
+  /** Whether the layout waits for a frame to size the canvas and draw it. */
+  get held(): boolean {
+    return this.#held;
   }
 
   /** Once no track's last read failed, the failures reported are over. */
@@ -828,7 +840,7 @@ export class Plot {
 
     const revealX = this.reveal ?? Infinity;
     const lane = this.laneNotes();
-    const noteIns: NoteIn[] = lane.map((a) => ({ id: a.id, start: a.start, end: a.end, label: a.label }));
+    const noteIns: NoteIn[] = lane.map((a) => ({ id: a.id, start: a.start, end: a.end, label: a.label, at: this.aliasNotes.get(a.id)?.anchor }));
     const noteFont = this.#font(this.config.labelPx);
     this.notes = this.config.lanes > 0 && l.laneHeight > 0
       ? layoutNotes(noteIns, (t) => this.xAt(t), l.plotLeft, l.plotRight, this.config.lanes, (s) => this.measure(s, noteFont))
@@ -1514,7 +1526,12 @@ export class Plot {
         ctx.fillStyle = p.wash;
         ctx.fillRect(n.left - 3, y, n.right - n.left + 6, LANE_ROW);
       }
-      ctx.strokeStyle = emphasised ? p.ink : p.ink2;
+      // An alias of a decoded item: pending, pale and dashed; missing, dashed in the attention ink.
+      const look = this.aliasNotes.get(n.id)?.look ?? "current";
+      const ink = look === "missing" ? p.attention : emphasised ? p.ink : p.ink2;
+      ctx.globalAlpha = look === "pending" ? ALIAS_PALE : 1;
+      ctx.setLineDash(look === "current" ? [] : ALIAS_DASH);
+      ctx.strokeStyle = ink;
       ctx.lineWidth = 1;
       ctx.beginPath();
       const by = Math.round(y + LANE_ROW - 4) + 0.5;
@@ -1530,12 +1547,14 @@ export class Plot {
         ctx.lineTo(b, by + 3);
       }
       ctx.stroke();
+      ctx.setLineDash([]);
       if (n.label) {
         ctx.font = this.#font(this.config.labelPx, emphasised ? 600 : 400);
-        ctx.fillStyle = emphasised ? p.ink : p.ink2;
+        ctx.fillStyle = ink;
         ctx.textAlign = "left";
         ctx.fillText(n.label, n.labelX, y + LANE_ROW - 7);
       }
+      ctx.globalAlpha = 1;
     }
     ctx.restore();
     // In the first sub-lane, where a label sits after the start of its note.

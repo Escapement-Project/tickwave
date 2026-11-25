@@ -96,7 +96,7 @@ test(
   async () => {
     const file = new Uint8Array(readFileSync(at("fixtures/decoding.bundle.tickwave")));
     const r = await Opened.open(wasm(), new MemoryBytes(file, "decoding.bundle.tickwave"));
-    const alias = { id: "first-read", ref: "wire/transfer/377094557", label: "The first read", kind: null, text: null, paint: null, values: null };
+    const alias = { id: "first-read", ref: "wire/transfer/377095057", label: "The first read", kind: null, text: null, paint: null, values: null };
     // The bundle alone: of the eight before it, only attach and reset-clock resolve without the
     // generated annotations, so the alias's place in the file, 8, is index 2 in the list.
     const bundle = (await r.annotations([0, 0]))!;

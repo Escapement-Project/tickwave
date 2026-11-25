@@ -2,7 +2,7 @@
 // a channel and an annotation lane, with zoom, pan, cursors, a selection and its readouts; and where
 // its sidecar has `[[decode]]` tables, a track an analysis under the rows.
 
-import { indexAnnotations, ofKind, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
+import { fromCore, indexAnnotations, ofKind, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
@@ -18,10 +18,10 @@ import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, z
 import { browserKey } from "../keys.ts";
 import { ShapedSource } from "../shaped-source.ts";
 import { isMergePreview } from "../merge-preview.ts";
-import { isRegistered, registeredFile, registeredName, registeredSidecar } from "../wasm/client.ts";
-import { ViewDecode, type DecodeTarget } from "../decode/tracks.ts";
+import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.ts";
+import { decodeTarget, ViewDecode } from "../decode/tracks.ts";
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
-import type { AnalysisInfo, ItemAt, Selected } from "../decode/protocol.ts";
+import type { AliasAnnotation, AliasState, AnalysisInfo, ItemAt, Selected } from "../decode/protocol.ts";
 import { DecodePanel, PANEL_CSS } from "./panel.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
@@ -181,6 +181,15 @@ export interface SelectedItem {
   readonly label: string;
 }
 
+/** What a reference asks of its `for` view about an alias it cites: where the alias stands in the
+ * view and whether its chain's settings differ from the recording's (`view[ALIAS](id)`, null for
+ * no alias of that id); the chain on the recording's settings, or back on the reader's
+ * (`view[USE_RECORDING](id, on)`); and a call each time an alias's state or the settings change,
+ * until the returned function is called (`view[WATCH](f)`). Not for pages. */
+export const ALIAS = Symbol("tickwave alias");
+export const USE_RECORDING = Symbol("tickwave use recording");
+export const WATCH = Symbol("tickwave watch aliases");
+
 /** An analysis as `decoders` gives it: where its result comes from, "record" where the decode
  * record gives it whole, else "pass", with why not the record. */
 export interface DecoderState {
@@ -189,14 +198,6 @@ export interface DecoderState {
   readonly settings: Readonly<Record<string, unknown>>;
   readonly from: "record" | "pass" | "window";
   readonly why: string | null;
-}
-
-/** The recording at `src` as the decode worker reads it: a local file the page registered, or a
- * `.tickwave` URL; null for any other source, which decodes nothing. */
-function decodeTarget(src: URL): DecodeTarget | null {
-  const file = isRegistered(src) ? registeredFile(src) : null;
-  if (file) return { file };
-  return src.pathname.toLowerCase().endsWith(".tickwave") ? { url: src.href } : null;
 }
 
 /** Whether `a` and `b` are the same item, or both none. */
@@ -284,6 +285,12 @@ export class TickwaveView extends TickwaveElement {
   #selectSeq = 0;
   /** A citation `selectedItem` was set to before the decode bound, applied once it has. */
   #pendingCite: string | null = null;
+  /** Tables `recipe` was set to before the decode bound, taken once it has. */
+  #pendingRecipe: string | null = null;
+  /** The sidecar's annotations with the decode's aliases at their places, by what they came from. */
+  #merged: { readonly from: Resolved; readonly aliases: readonly AliasAnnotation[]; readonly out: Resolved } | null = null;
+  /** What a reference has asked to hear of alias changes (`WATCH`). */
+  readonly #watchers = new Set<() => void>();
   readonly #panel: DecodePanel;
   readonly #recordLine: HTMLElement;
   #key!: HTMLElement;
@@ -370,7 +377,8 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.onRecovered = (m) => this.forgetProblem(m);
     this.#plot.onStall = (ms) => this.waiting(ms);
     this.#plot.onTracksNeed = (w, width, columns) => this.#decode?.ask(w, width, columns);
-    this.#plot.tracksSettled = () => this.#decode?.settled(this.#plot.view) ?? true;
+    // The tracks for the window, and no alias's item still deriving from a record's checkpoint.
+    this.#plot.tracksSettled = () => (this.#decode?.settled(this.#plot.view) ?? true) && !(this.#decode?.aliases?.annotations ?? []).some((a) => a.deriving);
     this.#prober = new Prober(
       this.#plot,
       () => this.#loaded,
@@ -878,9 +886,11 @@ export class TickwaveView extends TickwaveElement {
       }
     }
     // Another sidecar for the same recording: its lane, its paint and its steps.
-    const annotated = this.#plot.annotations !== l.annotations;
+    const shown = this.#annotationsOf(l);
+    const annotated = this.#plot.annotations !== shown;
     if (annotated) {
-      this.#plot.annotations = l.annotations;
+      this.#plot.annotations = shown;
+      this.#plot.aliasNotes = this.#aliasNotes();
       this.storedColourChanged();
       this.#renderKey();
       this.#plot.focus = null;
@@ -928,7 +938,10 @@ export class TickwaveView extends TickwaveElement {
     plot.hoverItem = null;
     this.#selectItem(null);
     this.#panel.reset();
-    this.#showRecordLine(null);
+    this.#showRecordLine(null, true);
+    this.#merged = null;
+    plot.annotations = l.annotations;
+    plot.aliasNotes = new Map();
     const target = key ? decodeTarget(l.src) : null;
     plot.decodeHeld = target !== null;
     if (!target) return;
@@ -946,7 +959,12 @@ export class TickwaveView extends TickwaveElement {
         this.#panel.refresh();
       },
       decoders: () => {
-        if (this.#decode === decode) this.emit("tickwave-decode", this.decoders);
+        if (this.#decode !== decode) return;
+        this.emit("tickwave-decode", this.decoders);
+        for (const w of this.#watchers) w();
+      },
+      aliased: () => {
+        if (this.#decode === decode) this.#aliased();
       },
       failed: (e) => {
         if (this.#decode === decode) this.fail(e);
@@ -964,17 +982,109 @@ export class TickwaveView extends TickwaveElement {
       plot.decodeHeld = false;
       this.#layout(true);
       if (bound) {
+        this.#aliased();
         this.emit("tickwave-decode", this.decoders);
+        void this.#applyRecipe();
         void this.#applyCite();
       }
     });
   }
 
+  /** `l`'s annotations with the decode's aliases of decoded items among them, each at its place
+   * in sidecar order: annotations like any other, for the lane, the stepper, `window=` and
+   * `show()`. */
+  #annotationsOf(l: Loaded): Resolved {
+    const aliases = this.#decode?.aliases?.annotations ?? [];
+    if (aliases.length === 0) return l.annotations;
+    const m = this.#merged;
+    if (m && m.from === l.annotations && m.aliases === aliases) return m.out;
+    const list = [...l.annotations.list];
+    for (const a of [...aliases].sort((x, y) => x.place - y.place)) list.splice(Math.min(a.place, list.length), 0, fromCore(a.annotation));
+    const r = l.annotations;
+    const out = indexAnnotations(list, r.errors, r.partial, r.declared, r.notes, r.decode);
+    this.#merged = { from: r, aliases, out };
+    return out;
+  }
+
+  /** Each alias among the annotations, by id: its anchor and its look. */
+  #aliasNotes(): Map<string, { anchor: number; look: AliasAnnotation["look"] }> {
+    const aliases = this.#decode?.aliases?.annotations ?? [];
+    return new Map(aliases.map((a) => [a.annotation.id, { anchor: a.anchor, look: a.look }]));
+  }
+
+  /** An alias's state changed: the lane, the stepper and a reference listening take it in. */
+  #aliased(): void {
+    const l = this.#loaded;
+    if (l) {
+      this.#plot.annotations = this.#annotationsOf(l);
+      this.#plot.aliasNotes = this.#aliasNotes();
+      this.#plot.invalidate();
+      this.#renderKinds();
+      this.#renderSteps();
+    }
+    for (const w of this.#watchers) w();
+  }
+
+  /** The view's `[[decode]]` tables as TOML, the reader's changes in them; null where it decodes
+   * nothing. Setting it takes the settings its tables give: an analysis added, left out or bound
+   * otherwise is refused, with why in the view's notice. Set before the decode binds, it applies
+   * once it has. */
+  get recipe(): string | null {
+    return this.#decode?.analyses?.recipe ?? null;
+  }
+
+  set recipe(text: string) {
+    this.#pendingRecipe = String(text);
+    void this.#applyRecipe();
+  }
+
+  async #applyRecipe(): Promise<void> {
+    const text = this.#pendingRecipe;
+    const decode = this.#decode;
+    if (text === null || !decode?.bound) return;
+    this.#pendingRecipe = null;
+    try {
+      await decode.setRecipe(text);
+    } catch (e) {
+      if (this.#decode === decode && !isAbort(e)) this.fail(named("TickwaveRecipeError", e instanceof Error ? e.message : String(e)));
+    }
+  }
+
+  [ALIAS](id: string): Promise<AliasState | null> {
+    const alias = this.#loaded?.annotations.decode.pending.some((w) => w.alias.id === id);
+    return alias && this.#decode?.bound ? this.#decode.aliasState(id) : Promise.resolve(null);
+  }
+
+  /** A reader's change, from a reference's control: fires `tickwave-recipe`. */
+  async [USE_RECORDING](id: string, on: boolean): Promise<void> {
+    const decode = this.#decode;
+    if (!decode?.bound) return;
+    try {
+      await decode.useRecording(id, on);
+    } catch (e) {
+      if (this.#decode === decode && !isAbort(e)) this.fail(e);
+      return;
+    }
+    if (this.#decode === decode) this.emit("tickwave-recipe", { recipe: this.recipe });
+  }
+
+  [WATCH](f: () => void): () => void {
+    this.#watchers.add(f);
+    return () => this.#watchers.delete(f);
+  }
+
   /** The line on the decode record, where it doesn't give every analysis whole: shown from the
-   * first frame, as the decode binds before it. */
-  #showRecordLine(line: string | null): void {
-    this.#recordLine.hidden = line === null;
-    if (this.#recordLine.textContent !== (line ?? "")) this.#recordLine.textContent = line ?? "";
+   * first frame, as the decode binds before it. Once shown, it keeps its room for this decode: a
+   * change that has the record give every analysis again moves nothing under the reader. */
+  #showRecordLine(line: string | null, fresh = false): void {
+    if (fresh) this.#recordLine.hidden = true;
+    if (line === null) {
+      this.#recordLine.style.visibility = "hidden";
+      return;
+    }
+    this.#recordLine.hidden = false;
+    this.#recordLine.style.visibility = "";
+    if (this.#recordLine.textContent !== line) this.#recordLine.textContent = line;
   }
 
   /** Each analysis, `{id, decoder, settings, from, why}`: where its result comes from, "record"
@@ -1992,9 +2102,11 @@ export class TickwaveView extends TickwaveElement {
     await this.#loading;
     // An annotation not yet read may be in a part not read: every one is read before it is missed.
     if (this.#loaded && !this.#loaded.annotations.byId.has(id) && this.#loaded.annotations.partial) await this.#readAnnotations(null);
+    // An alias of a decoded item is among them once the decode has bound.
+    if (this.#loaded?.annotations.decode.pending.some((w) => w.alias.id === id)) await this.#decode?.ready;
     const loaded = this.#loaded;
     if (!loaded) return;
-    const a = loaded.annotations.byId.get(id);
+    const a = this.#annotationsOf(loaded).byId.get(id);
     if (!a) {
       this.fail(new Error(`no annotation ${id}`));
       return;
@@ -2162,7 +2274,7 @@ export class TickwaveView extends TickwaveElement {
     if (this.#asLoaded) this.#asLoaded = { ...this.#asLoaded, annotations };
     this.#reportSidecar(annotations);
     this.#apply();
-    this.#plot.focus = focus !== null && annotations.byId.has(focus) ? focus : null;
+    this.#plot.focus = focus !== null && this.#annotationsOf(this.#loaded).byId.has(focus) ? focus : null;
     this.#stepIndex = at === undefined ? -1 : this.#ofKind().findIndex((a) => a.id === at);
     this.#renderSteps();
   }
@@ -2722,14 +2834,14 @@ export class TickwaveView extends TickwaveElement {
     const l = this.#loaded;
     const kind = this.#kind.value;
     if (!l || !kind) return [];
-    return ofKind(l.annotations, kind);
+    return ofKind(this.#annotationsOf(l), kind);
   }
 
   #renderKinds(): void {
     const l = this.#loaded;
     if (!l) return;
     // In sidecar order: the first annotation's kind is the default.
-    const kinds = [...new Set(l.annotations.list.map((a) => a.kind).filter((k): k is string => k !== null))];
+    const kinds = [...new Set(this.#annotationsOf(l).list.map((a) => a.kind).filter((k): k is string => k !== null))];
     this.#steps.hidden = kinds.length === 0;
     const current = this.#kind.value;
     if (kinds.join("\n") !== [...this.#kind.options].map((o) => o.value).join("\n")) {
@@ -2742,7 +2854,10 @@ export class TickwaveView extends TickwaveElement {
   #renderSteps(): void {
     const list = this.#ofKind();
     const count = this.#steps.querySelector(".count")!;
-    count.textContent = `${this.#stepIndex >= 0 ? formatCount(this.#stepIndex + 1) : "\u2013"} of ${formatCount(list.length)}`;
+    // An alias's state changing redraws the steps as a pass goes: a live region set to the same
+    // words says them again.
+    const said = `${this.#stepIndex >= 0 ? formatCount(this.#stepIndex + 1) : "\u2013"} of ${formatCount(list.length)}`;
+    if (count.textContent !== said) count.textContent = said;
     // A bundled sidecar read a range at a time may hold more of the kind: the count says so.
     count.classList.toggle("partial", this.#loaded?.annotations.partial === true);
     (this.#steps.querySelector(".prev") as HTMLButtonElement).disabled = list.length === 0 || this.#stepIndex === 0;

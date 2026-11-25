@@ -4,8 +4,14 @@
 // by keys, and open the recording at a note, over the span zoomed to: in a view on the page (`for`),
 // on another page (`href`), or through the reference whose popover holds it. A click on the
 // plot opens it, and so does the footer's Open, the way a finger opens it.
+//
+// Its annotation may be an alias of a decoded item (ANNOTATIONS.md, "Decoded items"): it then
+// decodes the recording itself, with its sidecar's own tables, never a view's changed settings,
+// and draws the item's track under its channels.
 
-import { covers, type Annotation, type MeasureKind } from "../annotations.ts";
+import { covers, fromCore, type Annotation, type MeasureKind, type PendingAlias } from "../annotations.ts";
+import type { AliasAnnotation, Columns } from "../decode/protocol.ts";
+import { decodeTarget, specOf, ViewDecode } from "../decode/tracks.ts";
 import { INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep } from "../attributes.ts";
 import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
@@ -67,10 +73,19 @@ canvas { display: block; }
   text-underline-offset: .2em; cursor: pointer; white-space: nowrap; }
 .open:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; border-radius: 4px; }
 .key svg { vertical-align: middle; margin-right: 5px; }
+/* Over the decoded item's track rows, which keep their room in every state: where it stands while
+   it is pending, or why it is missing. */
+.decoded-note { position: absolute; right: 0; display: flex; align-items: center; justify-content: center; padding: 0 8px;
+  pointer-events: none; }
+.decoded-note > span { padding: 2px 6px; border-radius: 3px; background: var(--page, Canvas); font-size: 12px; line-height: 1.3;
+  text-align: center; color: var(--ink-2, GrayText); }
+.decoded-note.missing > span { color: var(--attention-ink, CanvasText); }
+/* Until an alias's first frame, so the inset grows once, to its height, as a plain one does. */
+figure.held > figcaption, figure.held > .text, figure.held > .foot { display: none; }
 `;
 
 const HTML = `<figure part="inset"><figcaption part="label"></figcaption><p class="text" part="text" hidden></p>
-<div class="frame" part="frame"><canvas part="canvas" aria-hidden="true"></canvas><a class="hit" part="plot" hidden></a><span class="opens-at" part="opens-at" aria-hidden="true" hidden>Opens here</span></div>
+<div class="frame" part="frame"><canvas part="canvas" aria-hidden="true"></canvas><div class="decoded-note" part="decoded-note" hidden><span></span></div><a class="hit" part="plot" hidden></a><span class="opens-at" part="opens-at" aria-hidden="true" hidden>Opens here</span></div>
 <div class="foot" part="foot"><span class="line" hidden><span class="strut figures" aria-hidden="true">\u200b</span><span class="measure figures" part="measure" hidden></span><span class="reading" part="reading" aria-hidden="true"></span></span><a class="open" part="open" tabindex="-1" hidden>Open ›</a><span class="key" part="key"></span></div>
 <span class="said" aria-live="polite"></span>
 <div class="notice" part="notice" role="status" hidden></div></figure>`;
@@ -96,6 +111,17 @@ export class TickwaveInset extends TickwaveElement {
   readonly #line: HTMLElement;
   readonly #reading: HTMLElement;
   readonly #said: HTMLElement;
+  readonly #note: HTMLElement;
+  /** The alias of a decoded item the inset shows, and its own decode of the recording. */
+  #alias: PendingAlias | null = null;
+  #decode: ViewDecode | null = null;
+  /** The analysis the alias cites, by its place among those bound; -1 before the bind. */
+  #cited = -1;
+  /** The item's span once a window holds it, and the search for it under way. */
+  #itemSpan: { start: number; end: number } | null = null;
+  #finding: Promise<void> | null = null;
+  /** Called as the decode's answers change, by what waits on them. */
+  #onAnswers = new Set<() => void>();
   readonly #prober: Prober;
   /** Whether a reader can point at it: a chart's popover, for one, lets the pointer through. */
   #readable = false;
@@ -164,6 +190,12 @@ export class TickwaveInset extends TickwaveElement {
     this.#line = this.root.querySelector(".line")!;
     this.#reading = this.root.querySelector(".reading")!;
     this.#said = this.root.querySelector(".said")!;
+    this.#note = this.root.querySelector(".decoded-note")!;
+    // While the alias's item is found, the window asked is the one it may lie in, not the plot's.
+    this.#plot.onTracksNeed = (w, width, columns) => {
+      if (!this.#plot.decodeHeld) this.#decode?.ask(w, width, columns);
+    };
+    this.#plot.tracksSettled = () => (this.#decode?.settled(this.#plot.view) ?? true) && !this.#state()?.deriving;
     this.#prober = new Prober(this.#plot, () => this.#loaded, (r) => this.#probed(r));
     this.#opensAt = this.root.querySelector(".opens-at")!;
     this.#open = this.root.querySelector(".open")!;
@@ -242,6 +274,8 @@ export class TickwaveInset extends TickwaveElement {
     this.#intersect.disconnect();
     removeEventListener("beforeprint", this.#print);
     this.#becameHidden();
+    // Its decode goes with it; shown again, it binds again.
+    this.#setAlias(this.#alias);
   }
 
   #becameHidden(): void {
@@ -273,6 +307,7 @@ export class TickwaveInset extends TickwaveElement {
       this.#width = width;
       this.#layout();
     }
+    this.#bindAlias();
     this.#maybeSweep();
   }
 
@@ -300,6 +335,7 @@ export class TickwaveInset extends TickwaveElement {
     const key = `${src}\n${annotations ?? ""}`;
     if (key !== this.#loadKey) {
       this.#loadKey = key;
+      this.#setAlias(null);
       this.#loaded = null;
       this.#missing = null;
       this.clearProblems();
@@ -395,8 +431,10 @@ export class TickwaveInset extends TickwaveElement {
     return this.#sweepFrame !== 0;
   }
 
-  /** Resolves after the next frame drawn with every row's data. */
-  settled(): Promise<void> {
+  /** Resolves after the next frame drawn with every row's data, and for an alias of a decoded
+   * item, its track's. */
+  async settled(): Promise<void> {
+    await this.#finding;
     return this.#plot.whenSettled();
   }
 
@@ -430,15 +468,19 @@ export class TickwaveInset extends TickwaveElement {
     const l = this.#loaded;
     if (!l) return;
     const id = this.getAttribute("annotation");
-    const a = id ? (l.annotations.byId.get(id) ?? null) : null;
+    const own = id ? (l.annotations.byId.get(id) ?? null) : null;
+    // An alias of a decoded item, which the inset decodes itself.
+    const waiting = id && !own ? l.annotations.decode.pending.find((w) => w.alias.id === id) : undefined;
+    if (waiting?.alias.id !== this.#alias?.id) this.#setAlias(waiting?.alias ?? null);
+    const a = own ?? (waiting ? this.#aliasAnnotation() : null);
     // One inset can show annotation after annotation, a chart's popover for one: a missing one
     // stays in the notice only while it is the one asked for. One that may be in a part not read
     // is not missing until every part is.
-    if (id && !a && l.annotations.partial) {
+    if (id && !own && !waiting && l.annotations.partial) {
       this.#readMore();
       return;
     }
-    const absent = id && !a ? `no annotation ${id}` : null;
+    const absent = id && !own && !waiting ? `no annotation ${id}` : null;
     if (this.#missing !== null && this.#missing !== absent) this.forgetProblem(this.#missing);
     this.#missing = absent;
     if (absent) this.fail(new Error(absent));
@@ -448,10 +490,12 @@ export class TickwaveInset extends TickwaveElement {
       this.#zoomed = null;
     }
     this.#annotation = a;
-    this.#caption.textContent = a ? (a.label ?? a.id) : "";
+    // An alias's caption and text are its own, in every state.
+    const alias = waiting?.alias;
+    this.#caption.textContent = alias ? alias.label || alias.id : a ? (a.label ?? a.id) : "";
     const text = this.root.querySelector(".text") as HTMLElement;
-    text.textContent = a?.text ?? "";
-    text.hidden = !a?.text;
+    text.textContent = (alias ? alias.text : a?.text) ?? "";
+    text.hidden = !text.textContent;
     // The page's channels, else the stored view's, as a view takes them; its span stays the
     // annotation's.
     const stored = l.annotations.declared.view?.channels;
@@ -470,10 +514,157 @@ export class TickwaveInset extends TickwaveElement {
     this.#readable = getComputedStyle(this).pointerEvents !== "none";
     if (this.#lit !== null && !l.annotations.byId.has(this.#lit)) this.clear();
     this.#layout();
+    this.#renderNote();
     this.#renderMeasure();
     this.#renderKey();
     this.#renderHit();
     this.#readMore();
+  }
+
+  // An alias of a decoded item ------------------------------------------------------------------
+
+  /** Shows `alias`, or with null no alias: the last one's decode goes, and the first frame holds
+   * until the new one's has bound and found its item, so the track has its rows from it. */
+  #setAlias(alias: PendingAlias | null): void {
+    this.#decode?.close();
+    this.#decode = null;
+    this.#alias = alias;
+    this.#cited = -1;
+    this.#itemSpan = null;
+    this.#finding = null;
+    this.#onAnswers.clear();
+    const plot = this.#plot;
+    plot.tracksShown = [];
+    plot.trackAnswers = [];
+    plot.decodedPaint = new Map();
+    plot.decodedRoles = [];
+    plot.decodeHeld = alias !== null;
+    this.#note.hidden = true;
+    this.#layoutKey = "";
+    this.#bindAlias();
+  }
+
+  /** Binds the alias's decode, the first time the inset shows: its sidecar's own tables, so a
+   * view's changed settings never reach it. Then finds its item, and lets the first frame draw. */
+  #bindAlias(): void {
+    const l = this.#loaded;
+    const alias = this.#alias;
+    if (!l || !alias || this.#decode || !this.#visible) return;
+    const target = decodeTarget(l.src);
+    if (!target) {
+      this.fail(new Error(`${alias.id} cites a decoded item, and only a .tickwave recording is decoded`));
+      this.#plot.decodeHeld = false;
+      this.#layoutKey = "";
+      this.#layout();
+      return;
+    }
+    const decode = new ViewDecode(target, l.annotations.decode.analyses, [{ place: 0, alias }], {
+      changed: () => {
+        if (this.#decode === decode) this.#answers();
+      },
+      aliased: () => {
+        if (this.#decode === decode) this.#show();
+      },
+      failed: (e) => {
+        if (this.#decode === decode) this.fail(e);
+      },
+    });
+    this.#decode = decode;
+    this.#finding = decode.ready
+      .then(async (bound) => {
+        if (this.#decode !== decode || !bound) return;
+        this.#cited = decode.aliases?.annotations[0]?.analysis ?? -1;
+        const info = bound.analyses.analyses[this.#cited];
+        this.#plot.tracksShown = info ? [specOf(info)] : [];
+        this.#plot.decodedRoles = info?.roles ?? [];
+        // A current alias has its item's span, and a missing one its anchor; a pending one's item
+        // may be in a window decoded ahead of the pass.
+        if (decode.aliases?.annotations[0]?.look === "pending") await this.#find(decode, alias);
+      })
+      .catch((e: unknown) => {
+        if (this.#decode === decode && !isAbort(e)) this.fail(e);
+      })
+      .then(() => {
+        // Found, or failed and reported: the first frame draws.
+        if (this.#decode !== decode) return;
+        this.#plot.decodeHeld = false;
+        this.#layoutKey = "";
+        this.#show();
+      });
+  }
+
+  /** The alias's item, where a window holds it: from the window the decode answers for it where
+   * the one it holds doesn't, as a view's `selectedItem` finds one. */
+  async #find(decode: ViewDecode, alias: PendingAlias): Promise<void> {
+    let c = await decode.cite(alias.ref);
+    if (c && c.analysis !== undefined && !c.selected && c.window) {
+      const [start, end] = c.window;
+      const width = Math.max(1, this.#width);
+      const columns: Columns = { x0: start, per: (end - start) / width, count: Math.ceil(width) };
+      decode.ask({ start, end }, width, columns);
+      await this.#answered(decode, { start, end });
+      if (this.#decode !== decode) return;
+      c = await decode.cite(alias.ref);
+    }
+    const found = c && c.analysis !== undefined ? c.selected : null;
+    this.#itemSpan = found && { start: found.start, end: found.end };
+  }
+
+  /** Resolves once `decode` holds its answer for `window`, or has gone. */
+  #answered(decode: ViewDecode, window: { start: number; end: number }): Promise<void> {
+    return new Promise((resolve) => {
+      const check = () => {
+        if (this.#decode === decode && !decode.settled(window)) return;
+        this.#onAnswers.delete(check);
+        resolve();
+      };
+      this.#onAnswers.add(check);
+      check();
+    });
+  }
+
+  /** The decode answered: its track draws the cited analysis's answer. */
+  #answers(): void {
+    const d = this.#decode;
+    if (!d) return;
+    this.#plot.trackAnswers = this.#cited >= 0 ? [d.answers[this.#cited]] : [];
+    this.#plot.decodedPaint = d.paint;
+    this.#plot.invalidate();
+    for (const f of [...this.#onAnswers]) f();
+  }
+
+  /** The alias as the inset shows it: resolved, while current; else its own fields over its item's
+   * span where a window holds it, pale until the pass reaches it, or at its anchor. Null until
+   * its item is looked for. */
+  #aliasAnnotation(): Annotation | null {
+    const state = this.#state();
+    if (!state || this.#plot.decodeHeld) return null;
+    const a = fromCore(state.annotation);
+    if (state.look === "current") return a;
+    const span = this.#itemSpan;
+    return span ? { ...a, start: span.start, end: span.end } : a;
+  }
+
+  #state(): AliasAnnotation | null {
+    return (this.#alias && this.#decode?.aliases?.annotations[0]) ?? null;
+  }
+
+  /** Over the track rows, which keep their room: where the item stands while no window holds it,
+   * or why it is missing, in the decode's words. */
+  #renderNote(): void {
+    const state = this.#state();
+    const l = this.#plot.layout;
+    const say = !state || this.#plot.decodeHeld || !l ? null : state.look === "missing" || (state.look === "pending" && !this.#itemSpan) ? state.state : null;
+    this.#note.hidden = say === null;
+    if (say === null || !l) return;
+    this.#note.firstElementChild!.textContent = say;
+    this.#note.classList.toggle("missing", state!.look === "missing");
+    const rows = l.decoded;
+    const top = rows.length > 0 ? rows[0].top : 0;
+    const bottom = rows.length > 0 ? rows[rows.length - 1].top + rows[rows.length - 1].height : l.height;
+    this.#note.style.top = `${top}px`;
+    this.#note.style.height = `${bottom - top}px`;
+    this.#note.style.left = `${l.plotLeft}px`;
   }
 
   #layout(): void {
@@ -488,6 +679,7 @@ export class TickwaveInset extends TickwaveElement {
       this.#layoutKey = key;
       this.#plot.resize(this.#width, null);
     }
+    this.#caption.parentElement!.classList.toggle("held", this.#alias !== null && this.#plot.held);
     const w = this.#window(l.info);
     if (w) {
       this.#zoomed = this.#zoomed && this.#inSpan(this.#zoomed);
@@ -697,7 +889,8 @@ export class TickwaveInset extends TickwaveElement {
     this.#measure.textContent = "";
     const asks = !!l && !!a?.measure && a.end !== null;
     this.#measure.hidden = !asks;
-    this.#line.hidden = !asks && !(l && a && this.#readable);
+    // An alias's line is held in every state: its measure comes with its item.
+    this.#line.hidden = !asks && !(l && a && this.#readable) && !this.#alias;
     if (!l || !a?.measure || a.end === null) return;
     const ch = l.info.channels.findIndex((c) => c.name === a.measure!.channel);
     if (ch < 0 || l.info.channels[ch].kind !== "digital") {

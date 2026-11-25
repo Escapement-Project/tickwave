@@ -64,6 +64,23 @@ test("notes: a free lane with the most room is taken", () => {
   assert.deepEqual(out.map((n) => [n.id, n.lane]).sort(), [["p0", 0], ["p1", 1], ["p2", 0]]);
 });
 
+test("notes: an alias takes its lane and its label at its anchor, its bracket over its item's span", () => {
+  // x's bracket ends at 100; the alias's item spans [50, 300), its anchor at 120.
+  const x = { id: "x", start: 0, end: 100, label: "x" };
+  const alias = { id: "alias", start: 50, end: 300, label: "the alias" };
+  const out = layoutNotes([x, { ...alias, at: 120 }], (t) => t, 0, 500, 1, measure);
+  assert.deepEqual(
+    out.map((n) => [n.id, n.lane, n.x0, n.x1, n.labelX]),
+    [
+      ["x", 0, 0, 100, 47],
+      ["alias", 0, 50, 300, 124],
+    ],
+  );
+  // Without its anchor it starts inside x's bracket, and the one lane has no room for it.
+  const plain = layoutNotes([x, alias], (t) => t, 0, 500, 1, measure);
+  assert.deepEqual(plain.map((n) => n.id), ["x"]);
+});
+
 test("elide: at least six characters, or nothing", () => {
   // 60 px holds ten characters: nine and the ellipsis.
   assert.equal(elide("line reset, 51 clocks", 60, measure), "line rese…");

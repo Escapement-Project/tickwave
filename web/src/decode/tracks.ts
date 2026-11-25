@@ -6,8 +6,9 @@
 import type { Analysis, Waiting } from "../annotations.ts";
 import { isAbort } from "../source.ts";
 import type { DecodedPaint, TrackAnswer, TrackSpec } from "../render/decoded.ts";
+import { isRegistered, registeredFile } from "../wasm/client.ts";
 import { Decoding } from "./client.ts";
-import type { Analyses, AnalysisInfo, Bound, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, Selected, TextPage } from "./protocol.ts";
+import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, Selected, TextPage } from "./protocol.ts";
 
 interface Asked {
   readonly window: { readonly start: number; readonly end: number };
@@ -25,6 +26,8 @@ export interface DecodeHooks {
   decoders?(): void;
   /** The passes' progress, or the line on the decode record, changed. */
   progressed?(): void;
+  /** An alias's state changed. */
+  aliased?(): void;
   /** A problem to show: the decode goes on with what it has. */
   failed(e: unknown): void;
   /** What the worker sent unasked, for those listening. */
@@ -37,6 +40,7 @@ export class ViewDecode {
   #closed = false;
   #bound: Bound | null = null;
   #analyses: Analyses | null = null;
+  #aliases: Aliases | null = null;
   #progress: readonly Progress[] = [];
   #line: string | null = null;
   #answers: (TrackAnswer | null)[] = [];
@@ -45,6 +49,11 @@ export class ViewDecode {
   #asking: Asked | null = null;
   /** Asked for while another was out: sent when it comes back. */
   #next: Asked | null = null;
+  /** Pushed before the bind's answer came, as the worker's first steps push: taken in once it
+   * has, as they are newer than it. */
+  #early: DecodePush[] = [];
+  /** The window last asked for again, once, after a pass went past it. */
+  #askedAgain: Asked | null = null;
   readonly ready: Promise<Bound | null>;
 
   constructor(target: DecodeTarget, tables: readonly Analysis[], aliases: readonly Waiting[], hooks: DecodeHooks) {
@@ -58,9 +67,11 @@ export class ViewDecode {
         this.#decoding = d;
         this.#bound = d.bound;
         this.#analyses = d.bound.analyses;
+        this.#aliases = d.bound.aliases;
         this.#progress = d.bound.progress;
         this.#line = d.bound.line;
         this.#answers = d.bound.analyses.analyses.map(() => null);
+        for (const p of this.#early.splice(0)) this.#push(p);
         return d.bound;
       },
       (e) => {
@@ -77,6 +88,11 @@ export class ViewDecode {
   /** The analyses as last told: as bound, then as the record's use of them changes. */
   get analyses(): Analyses | null {
     return this.#analyses;
+  }
+
+  /** The sidecar's aliases of decoded items as last told: as bound, then as each resolves. */
+  get aliases(): Aliases | null {
+    return this.#aliases;
   }
 
   /** The view's line on the decode record, with the passes' progress; null where the record gives
@@ -143,19 +159,42 @@ export class ViewDecode {
     if (next) this.#send(next);
   }
 
+  /** Asks once more for the window answered where the decode skipped it and a pass has since
+   * gone past it: it skips one a pass behind it hasn't counted, and may derive it now. egui's
+   * view asks for its window every frame. */
+  #askAgain(): void {
+    const a = this.#answered;
+    if (!a || a === this.#askedAgain || this.#asking || this.#next) return;
+    const again = this.#answers.some((x, k) => {
+      const p = this.#progress[k];
+      return x?.lane.skipped && p !== undefined && (p.finished !== null || p.settled === null || p.settled >= a.window.end);
+    });
+    if (!again) return;
+    this.#askedAgain = a;
+    this.#send(a);
+  }
+
   #push(p: DecodePush): void {
     if (this.#closed) return;
+    if (!this.#decoding && p.push !== "failed") {
+      this.#early.push(p);
+      return;
+    }
     if (p.push === "window" && this.#answered && !this.#asking) this.#answer(this.#answered, p.lanes);
     else if (p.push === "failed") this.#hooks.failed(Object.assign(new Error(p.message), { name: p.name }));
-    else if (p.push === "progress" && this.#decoding) {
+    else if (p.push === "progress") {
       const was = this.finished;
       this.#progress = p.progress;
       this.#line = p.line;
       this.#hooks.progressed?.();
       if (!was && this.finished) this.#hooks.decoders?.();
-    } else if (p.push === "decoders" && this.#decoding) {
+      this.#askAgain();
+    } else if (p.push === "decoders") {
       this.#analyses = p.analyses;
       this.#hooks.decoders?.();
+    } else if (p.push === "aliases") {
+      this.#aliases = p.aliases;
+      this.#hooks.aliased?.();
     }
     this.#hooks.pushed?.(p);
   }
@@ -187,6 +226,26 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.select(analysis, key) : Promise.resolve(null);
   }
 
+  aliasState(alias: string): Promise<AliasState | null> {
+    return this.#decoding ? this.#decoding.aliasState(alias) : Promise.resolve(null);
+  }
+
+  /** Takes the settings `text`'s tables give; rejects with why not. */
+  async setRecipe(text: string): Promise<void> {
+    if (!this.#decoding) return;
+    this.#askedAgain = null;
+    this.#analyses = await this.#decoding.setRecipe(text);
+    this.#hooks.decoders?.();
+  }
+
+  /** Alias `alias`'s chain on the recording's settings, or back on the reader's. */
+  async useRecording(alias: string, on: boolean): Promise<void> {
+    if (!this.#decoding) return;
+    this.#askedAgain = null;
+    this.#analyses = await this.#decoding.useRecording(alias, on);
+    this.#hooks.decoders?.();
+  }
+
   cite(citation: string): Promise<Cited | null> {
     return this.#decoding ? this.#decoding.cite(citation) : Promise.resolve(null);
   }
@@ -205,6 +264,14 @@ export class ViewDecode {
     this.#decoding = null;
     if (d) void d.close().catch(() => {});
   }
+}
+
+/** The recording at `src` as the decode worker reads it: a local file the page registered, or a
+ * `.tickwave` URL; null for any other source, which decodes nothing. */
+export function decodeTarget(src: URL): DecodeTarget | null {
+  const file = isRegistered(src) ? registeredFile(src) : null;
+  if (file) return { file };
+  return src.pathname.toLowerCase().endsWith(".tickwave") ? { url: src.href } : null;
 }
 
 /** An analysis's track as the plot lays it out. */
