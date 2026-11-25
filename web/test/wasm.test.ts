@@ -613,7 +613,7 @@ test("a query's reads wait on no timer: the reads asked for in a task start when
   assert.equal(got, 15286);
 });
 
-test("an abort stops the request at once, and the read no other request waits on", async () => {
+test("an abort stops the request at once and leaves its read going, which a later request joins", async () => {
   const slow = new SlowBytes(new MemoryBytes(NINE, "identify-swd.4k.tickwave"));
   // The footer comes at once, with the whole file in the first read; every page and block read
   // waits. Two requests for SWCLK share its page's read.
@@ -628,13 +628,12 @@ test("an abort stops the request at once, and the read no other request waits on
   await until(() => slow.reads === 1);
   c.abort();
   await assert.rejects(first, (e) => isAbort(e));
-  // The second request still waits on the read, so it was not aborted.
-  assert.equal(slow.aborts, 0);
   slow.release();
   const got = await second;
   assert.ok(!(got instanceof Error) && !isAbort(got), `the second request failed: ${got}`);
   assert.equal((got as { ticks: Float64Array }).ticks.length, 15286);
-  // Alone on a read, an abort stops it.
+  // Alone on a read, an abort leaves it going: a request made while it is in flight joins it, with
+  // nothing kept in the cache to serve it otherwise.
   slow.free = false;
   setCacheBytes(1);
   const d = new AbortController();
@@ -643,16 +642,57 @@ test("an abort stops the request at once, and the read no other request waits on
   await until(() => slow.reads > reads);
   d.abort();
   await assert.rejects(third, (e) => isAbort(e));
-  assert.equal(slow.aborts, 1);
-  // A request that arrives before the aborted read has rejected starts a read of its own,
-  // instead of joining the dead one.
   const fourth = s.edges(0, 0, s.info.length).catch((e: unknown) => e);
-  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(slow.reads, reads + 1, "the next request read again instead of joining the read in flight");
   slow.release();
   const last = await fourth;
-  assert.ok(!isAbort(last), "the next request joined the aborted read");
+  assert.ok(!(last instanceof Error) && !isAbort(last), `the next request failed: ${last}`);
   assert.equal((last as { ticks: Float64Array }).ticks.length, 15286);
+  assert.equal(slow.aborts, 0);
   setCacheBytes(192 << 20);
+});
+
+test("an abort while the turn's reads are still queued rejects at once, without waiting for them", async () => {
+  const slow = new SlowBytes(new MemoryBytes(NINE, "identify-swd.4k.tickwave"));
+  const s = await Opened.open(wasm(), slow);
+  const c = new AbortController();
+  const asked = s.edges(0, 0, s.info.length, c.signal).then(
+    () => "answered",
+    (e: unknown) => (isAbort(e) ? "aborted" : String(e)),
+  );
+  // Microtasks only: the request queues its page's read for the turn, a task of its own, which
+  // hasn't run when the abort lands.
+  for (let i = 0; i < 100; i++) await Promise.resolve();
+  assert.equal(slow.reads, 0, "the turn ran before the abort");
+  c.abort();
+  // The reads wait until released: a request that waits for them is still waiting a moment later.
+  const got = await Promise.race([asked, new Promise((r) => setTimeout(() => r("still waiting"), 200))]);
+  assert.equal(got, "aborted");
+  slow.release();
+});
+
+test("a read whose only request was aborted lands in the cache: the next request reads none of it again", async () => {
+  // What the query reads, on a recording opened afresh: SWCLK's page, then its blocks.
+  const plain = new MemoryBytes(NINE, "identify-swd.4k.tickwave");
+  const p = await Opened.open(wasm(), plain);
+  const opened = plain.reads.length;
+  await p.edges(0, 0, p.info.length);
+  const whole = plain.reads.length - opened;
+  const slow = new SlowBytes(new MemoryBytes(NINE, "identify-swd.4k.tickwave"));
+  const s = await Opened.open(wasm(), slow);
+  const c = new AbortController();
+  const first = s.edges(0, 0, s.info.length, c.signal);
+  while (slow.reads === 0) await new Promise((r) => setTimeout(r, 0));
+  c.abort();
+  await assert.rejects(first, (e) => isAbort(e));
+  // The page's read was all that had started; it lands though no request waits on it.
+  slow.release();
+  await new Promise((r) => setTimeout(r, 20));
+  const reads = slow.reads;
+  const got = await s.edges(0, 0, s.info.length);
+  assert.equal(got.ticks.length, 15286);
+  assert.equal(slow.reads - reads, whole - 1, "the aborted request's page was read again");
 });
 
 test("a bundle asked for twice at once: the first caller's abort leaves the other's read going", async () => {

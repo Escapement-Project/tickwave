@@ -312,54 +312,54 @@ function afterTask(f: () => void): void {
 interface Flight {
   readonly keys: readonly string[];
   readonly result: Promise<Map<string, Sized>>;
-  readonly controller: AbortController;
-  waiters: number;
 }
 
 /**
  * Ranges of one recording read and made into what a request wants, each kept in the cache under its
  * key. The ranges every request asks for in one turn are read together, and those lying close share
  * one read: a view asks for each of its channels apart, and Chromium starts a request to a URL only
- * once the one before it has its answer. An abort stops waiting at once, and stops a read no other
- * request waits on.
+ * once the one before it has its answer. A read in flight is shared by every request for its
+ * ranges. An abort stops waiting at once and leaves the read going, so a window that takes the
+ * place of an aborted one finds its bytes in flight or in the cache, not read twice.
  */
 class Reader {
   readonly #bytes: Bytes;
   readonly #flights = new Map<string, Flight>();
   /** The ranges asked for and not yet read, by key, until the turn ends. */
   readonly #queued = new Map<string, Want<Sized>>();
-  #turn: Promise<void> | null = null;
+  #turn: Promise<Map<string, Flight>> | null = null;
 
   constructor(bytes: Bytes) {
     this.#bytes = bytes;
   }
 
-  /** Resolves once the ranges queued in this turn are in flight. */
-  #flush(): Promise<void> {
+  /** Resolves, once the ranges queued in this turn are in flight, with each one's flight by key. */
+  #flush(): Promise<Map<string, Flight>> {
     this.#turn ??= new Promise((resolve) =>
       afterTask(() => {
         this.#turn = null;
         const order = [...this.#queued.values()].sort((a, b) => a.from - b.from);
         this.#queued.clear();
+        const flown = new Map<string, Flight>();
         for (let i = 0; i < order.length; ) {
           let j = i + 1;
           let to = order[i].to;
           while (j < order.length && order[j].from - to <= JOIN) to = Math.max(to, order[j++].to);
-          this.#fly(order.slice(i, j));
+          const f = this.#fly(order.slice(i, j));
+          for (const k of f.keys) flown.set(k, f);
           i = j;
         }
-        resolve();
+        resolve(flown);
       }),
     );
     return this.#turn;
   }
 
   #fly(wants: readonly Want<Sized>[]): Flight {
-    const controller = new AbortController();
     const from = wants[0].from;
     const to = Math.max(...wants.map((w) => w.to));
     const result = (async () => {
-      const bytes = await this.#bytes.read(from, to, controller.signal);
+      const bytes = await this.#bytes.read(from, to);
       if (bytes.length !== to - from) throw new Error(`${this.#bytes.name}: the file ends before byte ${to}`);
       const out = new Map<string, Sized>();
       for (const w of wants) {
@@ -369,7 +369,7 @@ class Reader {
       }
       return out;
     })();
-    const flight: Flight = { keys: wants.map((w) => w.key), result, controller, waiters: 0 };
+    const flight: Flight = { keys: wants.map((w) => w.key), result };
     for (const k of flight.keys) this.#flights.set(k, flight);
     result.then(
       () => this.#land(flight),
@@ -378,7 +378,8 @@ class Reader {
     return flight;
   }
 
-  /** Takes a flight off the board, so the next request for its ranges starts afresh. */
+  /** Takes a flight off the board once it lands: its ranges are in the cache, or a failed read is
+   * tried afresh by the next request for them. */
   #land(flight: Flight): void {
     for (const k of flight.keys) if (this.#flights.get(k) === flight) this.#flights.delete(k);
   }
@@ -388,66 +389,37 @@ class Reader {
     if (signal?.aborted) throw aborted();
     const got = new Map<string, T>();
     const joined = new Set<Flight>();
-    let fresh = new Map<string, Want<T>>();
-    const sort = (w: Want<T>) => {
+    const fresh = new Map<string, Want<T>>();
+    for (const w of wants) {
+      if (got.has(w.key) || fresh.has(w.key)) continue;
       const cached = cache.get(w.key) as T | undefined;
       const flying = this.#flights.get(w.key);
       if (cached) got.set(w.key, cached);
       else if (flying) joined.add(flying);
-      else return true;
-      return false;
-    };
-    for (const w of wants) if (!got.has(w.key) && !fresh.has(w.key) && sort(w)) fresh.set(w.key, w);
-    // A range another request's abort took off the board before this one joined it is asked for
-    // again in the next turn.
-    while (fresh.size > 0) {
+      else fresh.set(w.key, w);
+    }
+    if (fresh.size > 0) {
       for (const [k, w] of fresh) if (!this.#queued.has(k)) this.#queued.set(k, w);
-      await this.#flush();
-      if (signal?.aborted) {
-        for (const k of fresh.keys()) {
-          const f = this.#flights.get(k);
-          if (f && f.waiters === 0) {
-            this.#land(f);
-            f.controller.abort();
-          }
-        }
-        throw aborted();
-      }
-      const again = new Map<string, Want<T>>();
-      for (const [k, w] of fresh) if (sort(w)) again.set(k, w);
-      fresh = again;
+      const flown = await this.#flush();
+      if (signal?.aborted) throw aborted();
+      for (const k of fresh.keys()) joined.add(flown.get(k)!);
     }
     if (joined.size > 0) {
-      for (const f of joined) f.waiters++;
-      // An aborted read must not be joined by a later request, so it lands as it aborts.
-      const leave = () => {
-        for (const f of joined) {
-          if (--f.waiters > 0) continue;
-          this.#land(f);
-          f.controller.abort();
-        }
-      };
-      try {
-        const results = await new Promise<Map<string, Sized>[]>((resolve, reject) => {
-          const onAbort = () => reject(aborted());
-          signal?.addEventListener("abort", onAbort, { once: true });
-          Promise.all([...joined].map((f) => f.result)).then(
-            (r) => {
-              signal?.removeEventListener("abort", onAbort);
-              resolve(r);
-            },
-            (e) => {
-              signal?.removeEventListener("abort", onAbort);
-              reject(e);
-            },
-          );
-        });
-        for (const m of results) for (const [k, v] of m) got.set(k, v as T);
-      } catch (e) {
-        leave();
-        throw e;
-      }
-      for (const f of joined) f.waiters--;
+      const results = await new Promise<Map<string, Sized>[]>((resolve, reject) => {
+        const onAbort = () => reject(aborted());
+        signal?.addEventListener("abort", onAbort, { once: true });
+        Promise.all([...joined].map((f) => f.result)).then(
+          (r) => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve(r);
+          },
+          (e) => {
+            signal?.removeEventListener("abort", onAbort);
+            reject(e);
+          },
+        );
+      });
+      for (const m of results) for (const [k, v] of m) got.set(k, v as T);
     }
     return wants.map((w) => got.get(w.key)!);
   }
