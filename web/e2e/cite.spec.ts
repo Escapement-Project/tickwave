@@ -53,6 +53,68 @@ test("a reference rings its points over the chart's highlight, in the plot and t
   await expect(both).toHaveAttribute("role", "button");
 });
 
+test("a reference rings its points over the plot without drawing it again, and the rings follow the points when the chart lays out again", async ({ page }) => {
+  await open(page);
+  const c = page.locator("#c");
+  // Each ring's centre, and the centre of clang's marker at each setting, in the plot's units.
+  const ringed = () => c.locator(".tw-rings circle").evaluateAll((cs) => cs.map((e) => [(e as SVGCircleElement).cx.baseVal.value, (e as SVGCircleElement).cy.baseVal.value]));
+  const markers = () =>
+    c.locator('.tw-data g.tw-series[data-series="clang"] :is(.tw-pt, .tw-hollow)').evaluateAll((ms) =>
+      ms.map((m) => {
+        const b = (m as SVGGraphicsElement).getBBox();
+        return [b.x + b.width / 2, b.y + b.height / 2];
+      }),
+    );
+  // clang@1, the highlight's, then clang@50, the reference's: the first setting and the last.
+  const onMarkers = async () => {
+    const [at, m] = [await ringed(), await markers()];
+    return at.length === 2 && [m[0], m[m.length - 1]].every((p, k) => Math.hypot(p[0] - at[k][0], p[1] - at[k][1]) < 0.1);
+  };
+  await c.evaluate((el) => ((window as unknown as { drawn: Element }).drawn = el.querySelector(".tw-data > g.tw-series")!));
+  await page.locator("#ours").hover();
+  await expect(rings(page)).toHaveCount(2);
+  expect(await onMarkers()).toBe(true);
+  expect(await page.evaluate(() => (window as unknown as { drawn: Element }).drawn.isConnected), "the plot drawn again").toBe(true);
+  // Narrower, the chart lays out again, and the rings go where the points do.
+  const before = await ringed();
+  await c.evaluate((el) => (el.closest("figure")!.style.width = "460px"));
+  await expect.poll(async () => (await ringed())[1]?.[0]).not.toBe(before[1][0]);
+  expect(await onMarkers()).toBe(true);
+  await expect.poll(() => popOpen(page.locator("#ours"))).toBe(true);
+  await page.mouse.move(5, 5);
+  await expect(rings(page)).toHaveCount(1);
+});
+
+test("a chart built again keeps its rings, its highlight's and a reference's", async ({ page }) => {
+  await open(page);
+  const c = page.locator("#c");
+  await page.locator("#ours").hover();
+  await expect(rings(page)).toHaveCount(2);
+  // A legend asked for builds the chart's parts again.
+  await c.evaluate((el) => el.setAttribute("legend", "above"));
+  await expect(c.locator(".tw-legend")).toHaveCount(1);
+  await expect(rings(page)).toHaveCount(2);
+  await page.mouse.move(5, 5);
+  await expect(rings(page)).toHaveCount(1);
+});
+
+test("a reference's popover of points shows in the frame its rings do", async ({ page }) => {
+  await open(page);
+  const states = await page.locator("#ours").evaluate(async (el) => {
+    const ref = el as HTMLElement;
+    const pop = ref.shadowRoot!.querySelector(".pop")!;
+    const chart = document.getElementById("c")!;
+    const state = () => [chart.querySelectorAll(".tw-rings circle").length, pop.matches(":popover-open")];
+    ref.focus();
+    // The focus's promises settled, in the same task, before any frame.
+    for (let k = 0; k < 50; k++) await Promise.resolve();
+    const settled = state();
+    const first = await new Promise((r) => requestAnimationFrame(() => r(state())));
+    return { settled, first };
+  });
+  expect(states).toEqual({ settled: [2, true], first: [2, true] });
+});
+
 test("the mouse leaving clears a reference's rings, and Escape does", async ({ page }) => {
   await open(page);
   const ours = page.locator("#ours");

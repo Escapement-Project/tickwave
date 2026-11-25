@@ -11,7 +11,7 @@ import { parseChart, type ChartData, type Evidence, type Pattern, type Series } 
 import { grouped } from "./decimal.ts";
 import { layout, type Layout, type Placed, type SeriesLayout } from "./layout.ts";
 import { figure, swatch } from "./readout.ts";
-import { render, type Colours, type Paint } from "./render.ts";
+import { render, rings, type Colours, type Paint } from "./render.ts";
 import { DEFAULT_HEIGHT, HEIGHT_PROPERTY, LINES_PROPERTY, READOUT_LINE, READOUT_TEXT } from "./reserve.ts";
 import { MARKS, marks, parseKey, type TableKey } from "./table.ts";
 import { SERIES_TOKEN } from "../tokens.ts";
@@ -31,7 +31,7 @@ const EVIDENCE_HINT = "Enter opens the recording behind the picked point.";
 const CSS = `
 :where(tickwave-chart) { display: block; position: relative; }
 :where(tickwave-chart):focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 4px; }
-:where(tickwave-chart[data-pending]) :is(.tw-data, .tw-hit) { visibility: hidden; }
+:where(tickwave-chart[data-pending]) :is(.tw-data, .tw-rings, .tw-hit) { visibility: hidden; }
 :where(tickwave-chart) .tw-pt { stroke: var(--surface, Canvas); }
 :where(tickwave-chart) .tw-hollow { fill: var(--surface, Canvas); }
 :where(tickwave-chart) .tw-plot { display: block; overflow: visible; }
@@ -118,6 +118,9 @@ export class TickwaveChart extends HTMLElement {
   #svg: SVGSVGElement | null = null;
   /** The plot's drawing, redrawn whole. */
   #plot: SVGGElement | null = null;
+  /** The rings over the plot, drawn alone as a reference's come and go, and their markup. */
+  #ringLayer: SVGGElement | null = null;
+  #ringsHtml = "";
   /** Takes the plot's pointer events. It outlives every redraw: a press whose element a redraw
    * removed before the release would end in no click. */
   #hit: SVGRectElement | null = null;
@@ -451,10 +454,13 @@ export class TickwaveChart extends HTMLElement {
     this.#svg.setAttribute("font-size", "12");
     this.#plot = document.createElementNS(SVG, "g");
     this.#plot.classList.add("tw-data");
+    this.#ringLayer = document.createElementNS(SVG, "g");
+    this.#ringLayer.classList.add("tw-rings");
+    this.#ringsHtml = "";
     this.#hit = document.createElementNS(SVG, "rect");
     this.#hit.classList.add("tw-hit");
     this.#hit.setAttribute("fill", "transparent");
-    this.#svg.append(this.#plot, this.#hit);
+    this.#svg.append(this.#plot, this.#ringLayer, this.#hit);
     this.#legendHtml = this.#readoutHtml = "";
     this.#readout = document.createElement("div");
     this.#readout.className = "tw-readout";
@@ -652,7 +658,6 @@ export class TickwaveChart extends HTMLElement {
         x: this.#x,
         series: this.#series,
         limit: this.#limit || this.#highlightsLimits,
-        rings: this.#rings(),
         sweep: sweepX,
         labels: this.#sweep !== null ? 0 : this.#labels,
         endLabels: labelWidth !== null,
@@ -671,13 +676,23 @@ export class TickwaveChart extends HTMLElement {
     this.#name();
     this.#drawLegend(data, c);
     this.#drawReadout(data, c);
-    this.#markTable(data);
+    this.#drawRings();
     if (!this.#ready) {
       this.#ready = true;
       this.#compareReserved(height);
       if (!this.#sweepWanted()) this.#finishSweep();
       this.dispatchEvent(new CustomEvent("tickwave-ready", { bubbles: true, composed: true, detail: { height: this.offsetHeight } }));
     }
+  }
+
+  /** Rings the points over the plot as last laid out, and marks them in the table. */
+  #drawRings(): void {
+    const data = this.#data;
+    const l = this.#layout;
+    if (!data || !l || !this.#ringLayer) return;
+    const markup = rings(l, this.#rings());
+    if (markup !== this.#ringsHtml) this.#ringLayer.innerHTML = this.#ringsHtml = markup;
+    this.#markTable(data);
   }
 
   /** The points to ring: `highlight`'s `series@x` tokens, then a reference's, each once. */
@@ -1263,11 +1278,11 @@ export class TickwaveChart extends HTMLElement {
         this.#cited = { points: [...points], by };
         // Rings on points not drawn yet would show before them: the sweep ends, as for a highlight.
         if (this.#sweep !== null || this.#labels !== null || (!this.#swept && this.#data)) this.#finishSweep();
-        else this.#draw();
+        else this.#drawRings();
         return () => {
           if (this.#cited?.by !== by) return;
           this.#cited = null;
-          this.#draw();
+          this.#drawRings();
         };
       },
       open: (point) => {

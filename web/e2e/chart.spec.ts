@@ -419,6 +419,21 @@ test("a chart below the fold is drawn whole, hidden by CSS alone until its sweep
   await expect(c3.locator("text.tw-end")).toHaveText(["Verge", "NXP"]);
 });
 
+test("rings set on a chart still waiting for its sweep stay hidden with its plot until it draws", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto(PAGE);
+  const c3 = page.locator("#c3");
+  await expect(c3).toHaveAttribute("data-pending", "");
+  await c3.evaluate((c) => c.setAttribute("highlight", "clang@50"));
+  await expect(c3.locator('.tw-rings circle[r="9"]')).toHaveCount(1);
+  await expect(c3).toHaveAttribute("data-pending", "");
+  await expect(c3.locator(".tw-rings circle")).toBeHidden();
+  await c3.scrollIntoViewIfNeeded();
+  await expect(c3).not.toHaveAttribute("data-pending", "");
+  await expect(c3.locator(".tw-rings circle")).toBeVisible();
+});
+
 test("a chart a fifth on screen waits; its sweep plays once 60 % of it shows", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.setViewportSize({ width: 900, height: 700 });

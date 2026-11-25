@@ -9,7 +9,7 @@ import { parseChart, type ChartData } from "../src/chart/data.ts";
 import { grouped } from "../src/chart/decimal.ts";
 import { f1, layout } from "../src/chart/layout.ts";
 import { figure } from "../src/chart/readout.ts";
-import { render, type Colours, type State } from "../src/chart/render.ts";
+import { render, rings, type Colours, type State } from "../src/chart/render.ts";
 
 const RAW = JSON.parse(readFileSync(new URL("../fixtures/figure1.chart.json", import.meta.url), "utf8"));
 const FIG1 = parseChart(RAW);
@@ -28,7 +28,7 @@ const COLOURS: Colours = {
   fontText: "sans-serif",
 };
 
-const AT_REST: State = { x: null, series: null, limit: false, rings: [], sweep: null, labels: null, endLabels: true, xName: "SWD clock asked for, MHz", yUnit: "KiB/s" };
+const AT_REST: State = { x: null, series: null, limit: false, sweep: null, labels: null, endLabels: true, xName: "SWD clock asked for, MHz", yUnit: "KiB/s" };
 
 const near = (actual: number, expected: number, why: string) => assert.ok(Math.abs(actual - expected) < 0.05, `${why}: ${actual}, not ${expected}`);
 const log50 = (v: number) => 52 + (504 * Math.log(v)) / Math.log(50);
@@ -252,10 +252,8 @@ test("a point's own ring: a thin circle in ink around it alone, apart from a hig
   const at = l.series.find((s) => s.series.id === "clang")!.placed.find((p) => p.index === 5)!;
   const ring = `<circle cx="${f1(at.x)}" cy="${f1(at.y)}" r="8" fill="none" stroke="#1d1d1d" style="stroke:var(--ink)" stroke-width="1"/>`;
   assert.ok(render(l, AT_REST, COLOURS).includes(`<g class="tw-marked">${ring}</g>`));
-  // A highlight on the same point draws its own ring, wider and heavier, besides.
-  const both = render(l, { ...AT_REST, rings: [["clang", 5]] }, COLOURS);
-  assert.ok(both.includes(`<g class="tw-marked">${ring}</g>`));
-  assert.ok(both.includes(`<circle cx="${f1(at.x)}" cy="${f1(at.y)}" r="9" fill="none" stroke="currentColor" stroke-width="2"/>`));
+  // A highlight on the same point draws its own ring, wider and heavier, over the plot besides.
+  assert.equal(rings(l, [["clang", 5]]), `<circle cx="${f1(at.x)}" cy="${f1(at.y)}" r="9" fill="none" stroke="currentColor" stroke-width="2"/>`);
   assert.ok(render(l, { ...AT_REST, series: "stock" }, COLOURS).includes(`<g class="tw-marked">${ring.replace("/>", ' opacity=".2"/>')}</g>`));
   // Not before the sweep reaches its point.
   assert.ok(!render(l, { ...AT_REST, sweep: at.x - 1, labels: 0 }, COLOURS).includes("tw-marked"));

@@ -34,8 +34,6 @@ export interface State {
   readonly x: number | null;
   readonly series: string | null;
   readonly limit: boolean;
-  /** Points to ring: [series id, setting index]. */
-  readonly rings: readonly (readonly [string, number])[];
   /** The sweep's x, while it plays; null once the lines are whole. */
   readonly sweep: number | null;
   /** A share of each end label's characters, while they show; null once whole. */
@@ -101,13 +99,20 @@ export function render(l: Layout, state: State, c: Colours): string {
   }
   if (marked.length) out.push(`<g class="tw-marked">${marked.join("")}</g>`);
 
-  for (const [id, i] of state.rings) {
-    const p = l.series.find((s) => s.series.id === id)?.placed.find((q) => q.index === i);
-    if (p) out.push(`<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="9" fill="none" stroke="currentColor" stroke-width="2"/>`);
-  }
   if (state.x !== null) {
     const x = l.xs[state.x];
     out.push(`<line x1="${f1(x)}" x2="${f1(x)}" y1="${l.top}" y2="${f1(l.bottom)}" stroke="currentColor" stroke-opacity=".35"/>`);
+  }
+  return out.join("");
+}
+
+/** The rings that pick points out, a highlight's or a reference's, each [series id, setting index],
+ * as markup over the plot `l` lays out. */
+export function rings(l: Layout, points: readonly (readonly [string, number])[]): string {
+  const out: string[] = [];
+  for (const [id, i] of points) {
+    const p = l.series.find((s) => s.series.id === id)?.placed.find((q) => q.index === i);
+    if (p) out.push(`<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="9" fill="none" stroke="currentColor" stroke-width="2"/>`);
   }
   return out.join("");
 }
