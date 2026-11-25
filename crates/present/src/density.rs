@@ -303,6 +303,28 @@ impl Density {
     /// overview's, or coarser where that would hold more than `FINEST` buckets. Its items are the
     /// overview's starts and the summaries: it has no count of parts.
     pub fn overview(record: &rec::Density, summaries: &BTreeMap<Id, Item>, map: &Mapping) -> Self {
+        Self::overview_built(record, summaries, map, true)
+    }
+
+    /// As `overview`, its finest level alone, without the ladder of coarser levels above it, and
+    /// without their memory or the building of them. It counts a window's items and decides which
+    /// windows it draws as `overview` does; a column it draws sums the finest buckets under it,
+    /// where the ladder takes a coarser level's. For a view that shows a few items, and draws a
+    /// crowded window rarely.
+    pub fn overview_finest(
+        record: &rec::Density,
+        summaries: &BTreeMap<Id, Item>,
+        map: &Mapping,
+    ) -> Self {
+        Self::overview_built(record, summaries, map, false)
+    }
+
+    fn overview_built(
+        record: &rec::Density,
+        summaries: &BTreeMap<Id, Item>,
+        map: &Mapping,
+        ladder: bool,
+    ) -> Self {
         let mut d = Self::default();
         let s = record.shift;
         let at = |j: u64| {
@@ -328,7 +350,10 @@ impl Density {
         }
         d.raise_long(pick_long(&classes, open, hi.saturating_sub(lo) as u128));
         (d.lo, d.hi) = (lo, hi);
-        d.widen_from(s);
+        match ladder {
+            true => d.widen_from(s),
+            false => d.finest_from(s),
+        }
         let l = &mut d.levels[0];
         for c in &record.counts {
             for &(j, n) in &c.buckets {
@@ -350,8 +375,10 @@ impl Density {
         for i in summaries.values() {
             d.add(i, &axis, &condition);
         }
-        let first = d.levels[0].first;
-        d.carry(first, first + d.levels[0].counts.len() as i64 - 1);
+        if ladder {
+            let first = d.levels[0].first;
+            d.carry(first, first + d.levels[0].counts.len() as i64 - 1);
+        }
         d.held.sort_unstable_by_key(|h| h.id);
         d.counted = Counted::All;
         // Its finest level, which `widen_from` makes coarser than the record's where that one
@@ -673,6 +700,23 @@ impl Density {
         for l in &mut self.levels {
             l.cover(lo >> l.shift, hi >> l.shift);
         }
+    }
+
+    /// The finest level `widen_from` builds, alone: `2^base` axis ticks a bucket, or coarser
+    /// while that would hold more than `finest_at_most` buckets.
+    fn finest_from(&mut self, base: u8) {
+        let (lo, hi) = (self.lo, self.hi);
+        let need = |shift: u8| (hi >> shift) - (lo >> shift) + 1;
+        let mut shift = base;
+        while shift < 63 && need(shift) > self.finest_at_most as i64 {
+            shift += 1;
+        }
+        self.levels = vec![Level {
+            shift,
+            first: lo >> shift,
+            counts: vec![0; need(shift) as usize],
+            marked: vec![],
+        }];
     }
 
     /// Sums the finest level's buckets `a..=b`, changed since, into the levels above.
@@ -1017,6 +1061,114 @@ mod tests {
         let mut t = Density::default();
         t.tally(&[], &Mapping::IDENTITY);
         assert!(!t.draws(&wide, 100.0));
+    }
+
+    /// Its finest level alone, an overview counts a window's items, decides what it draws and
+    /// finds the summaries a window meets as its ladder does.
+    #[test]
+    fn an_overview_without_its_ladder_counts_and_draws_as_the_ladder_does() {
+        let record = rec::Density {
+            shift: 10,
+            counts: vec![
+                rec::Count {
+                    kind: 0,
+                    conditions: false,
+                    buckets: vec![(5, 200), (40, 1), (900, 7)],
+                },
+                rec::Count {
+                    kind: 0,
+                    conditions: true,
+                    buckets: vec![(5, 2)],
+                },
+            ],
+        };
+        let mut summary = Item::new(Id::new(KindId(2), 7_000), 7_000);
+        summary.end = Some(9_000);
+        summary.status = Some(Status::Complete);
+        let summaries = BTreeMap::from([(summary.id, summary)]);
+        let map = Mapping::IDENTITY;
+        let (ladder, finest) = (
+            Density::overview(&record, &summaries, &map),
+            Density::overview_finest(&record, &summaries, &map),
+        );
+        assert!(ladder.heap().1.len() > 1);
+        assert_eq!(
+            finest.heap().1.len(),
+            1,
+            "a ladder built above the finest level"
+        );
+        let counts = |d: &Density| (d.items(), d.top());
+        assert_eq!(
+            counts(&finest),
+            counts(&ladder),
+            "counted unlike the ladder"
+        );
+        // 200, 1 and 7 starts and the summary; the conditions aren't items.
+        assert_eq!(counts(&finest), (209, 209));
+        let b = 1i64 << 10;
+        for w in [
+            0..b,
+            5 * b..6 * b,
+            0..100 * b,
+            30 * b..2_000 * b,
+            7_000..7_001,
+        ] {
+            assert_eq!(
+                finest.count(w.start, w.end, 0.0),
+                ladder.count(w.start, w.end, 0.0),
+                "{w:?}"
+            );
+            for width in [1.0, 10.0, 100.0, 1000.0] {
+                let said = |d: &Density| (d.draws(&w, width), d.crowded(&w, width));
+                assert_eq!(said(&finest), said(&ladder), "{w:?} over {width}");
+            }
+        }
+        assert_eq!(finest.count(0, 1_000 * b, 0.0), (209, 2));
+        let met = |d: &Density, w: std::ops::Range<i64>| -> Vec<Id> {
+            d.meeting(&summaries, &map, &w, 0).map(|i| i.id).collect()
+        };
+        for w in [0..7_000, 8_000..8_001, 9_000..20_000] {
+            assert_eq!(met(&finest, w.clone()), met(&ladder, w.clone()), "{w:?}");
+        }
+        assert_eq!(met(&finest, 8_000..8_001), [Id::new(KindId(2), 7_000)]);
+        // A record's level past `FINEST` buckets, a level coarser, as the ladder's finest.
+        let wide = rec::Density {
+            shift: 0,
+            counts: vec![rec::Count {
+                kind: 0,
+                conditions: false,
+                buckets: vec![(0, 300), ((1 << 20) + 1, 1)],
+            }],
+        };
+        let none = BTreeMap::new();
+        let (l, f) = (
+            Density::overview(&wide, &none, &map),
+            Density::overview_finest(&wide, &none, &map),
+        );
+        let level = |d: &Density| {
+            (
+                d.levels[0].shift,
+                d.levels[0].first,
+                d.levels[0].counts.len(),
+            )
+        };
+        assert_eq!(level(&f), level(&l), "a finest level unlike the ladder's");
+        assert_eq!(level(&f).0, 1);
+        // A record's level of `FINEST` buckets exactly, kept.
+        let full = rec::Density {
+            shift: 0,
+            counts: vec![rec::Count {
+                kind: 0,
+                conditions: false,
+                buckets: vec![(0, 1), (FINEST as u64 - 1, 1)],
+            }],
+        };
+        let (l, f) = (
+            Density::overview(&full, &none, &map),
+            Density::overview_finest(&full, &none, &map),
+        );
+        assert_eq!(level(&f), level(&l), "a finest level unlike the ladder's");
+        assert_eq!(level(&f), (0, 0, FINEST));
     }
 
     /// An estimate's share of a window: a bucket the window cuts counts for the share of it the

@@ -128,8 +128,14 @@ pub struct DecodeSession {
 #[wasm_bindgen]
 impl DecodeSession {
     /// Binds `tables`, the sidecar's `[[decode]]` tables as JSON, with `aliases`, its aliases of
-    /// decoded items and their places, over `file`.
-    pub fn bind(file: &DecodeFile, tables: &str, aliases: &str) -> Result<DecodeSession, JsError> {
+    /// decoded items and their places, over `file`: the record's density overviews as ladders
+    /// where `ladders`, else their finest levels alone.
+    pub fn bind(
+        file: &DecodeFile,
+        tables: &str,
+        aliases: &str,
+        ladders: bool,
+    ) -> Result<DecodeSession, JsError> {
         let tables: Vec<escapement_tickwave_view::format::annotations::Analysis> =
             serde_json::from_str(tables).map_err(|e| err(format!("the tables: {e}")))?;
         let waiting: Vec<Waiting> =
@@ -137,6 +143,7 @@ impl DecodeSession {
         let aliases = waiting.into_iter().map(|w| (w.place, w.alias)).collect();
         let with = BindWith {
             cache: file.cache.clone(),
+            ladders,
         };
         let s = Session::bind_with(Arc::clone(&file.held), &tables, aliases, with).map_err(err)?;
         Ok(DecodeSession { s })

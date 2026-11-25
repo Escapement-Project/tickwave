@@ -44,7 +44,9 @@ export type DecodeRequest =
    * Each read gives up after `timeout` ms; the worker keeps at most `keepBytes` of the file
    * besides its decode record, 1 MiB at least. The sessions of one URL or one `File` share the
    * bytes read and the blocks decoded from them, with the first one's `timeout` and `keepBytes`.
-   * Answers `Bound`. */
+   * With `ladders` false, the session builds each of the decode record's density overviews as
+   * its finest level alone, without the ladder of coarser levels: for a view that shows a few
+   * items, as an inset does. Answers `Bound`. */
   | {
       id: number;
       op: "bind";
@@ -56,6 +58,7 @@ export type DecodeRequest =
       aliases: readonly Waiting[];
       timeout?: number;
       keepBytes?: number;
+      ladders?: boolean;
     }
   /** The window a view shows, numbered `gen`: a higher one replaces it. Answers `LaneAnswer[]`
    * once its chains have derived it, or an AbortError where a higher one came first. */

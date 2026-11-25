@@ -8,7 +8,7 @@ import { isAbort } from "../source.ts";
 import type { DecodedPaint, TrackAnswer, TrackSpec } from "../render/decoded.ts";
 import { sourceFor } from "../registry.ts";
 import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm/client.ts";
-import { Decoding } from "./client.ts";
+import { Decoding, type BindOptions } from "./client.ts";
 import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Change, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, Selected, TextPage } from "./protocol.ts";
 
 interface Asked {
@@ -58,9 +58,9 @@ export class ViewDecode {
   #askedAgain: Asked | null = null;
   readonly ready: Promise<Bound | null>;
 
-  constructor(target: DecodeTarget, tables: readonly Analysis[], aliases: readonly Waiting[], hooks: DecodeHooks) {
+  constructor(target: DecodeTarget, tables: readonly Analysis[], aliases: readonly Waiting[], hooks: DecodeHooks, options: BindOptions = {}) {
     this.#hooks = hooks;
-    this.ready = withTail(target).then((t) => Decoding.bind(t, tables, aliases, (p) => this.#push(p))).then(
+    this.ready = withTail(target).then((t) => Decoding.bind(t, tables, aliases, (p) => this.#push(p), options)).then(
       (d) => {
         if (this.#closed) {
           void d.close();

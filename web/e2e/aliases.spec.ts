@@ -285,7 +285,7 @@ test.describe("an inset", () => {
   });
 });
 
-test("a view and an alias's inset of one recording decode over the viewer's read of its end, read once", async ({ page }) => {
+test("a view and an alias's inset of one recording decode over the viewer's read of its end, read once, the inset without ladders", async ({ page }) => {
   // The decode worker's binds, as the page sends them.
   await page.addInitScript(() => {
     const binds: { ladders?: boolean; tail: boolean }[] = [];
@@ -302,7 +302,8 @@ test("a view and an alias's inset of one recording decode over the viewer's read
   await settled(page.locator("#v"));
   await settled(page.locator("#i0"));
   const binds = await page.evaluate(() => (window as unknown as { e2eBinds: { ladders?: boolean; tail: boolean }[] }).e2eBinds);
-  expect(binds).toEqual([{ tail: true }, { tail: true }]);
+  expect(binds).toEqual(expect.arrayContaining([{ tail: true }, { ladders: false, tail: true }]));
+  expect(binds).toHaveLength(2);
   const ranges = ((await (await fetch(`http://127.0.0.1:8124/__log?tag=${t}`)).json()) as { range: string | null }[]).map((r) => r.range);
   expect(ranges.filter((r) => r === "bytes=-32768"), "the file's end, read again").toHaveLength(1);
   expect(ranges.filter((r) => r === "bytes=0-7"), "the magic, read again").toHaveLength(1);

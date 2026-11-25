@@ -69,6 +69,11 @@ pub struct DecodeOptions {
     /// Whether the bind starts deriving each alias's item at once. A host that fetches what those
     /// derives read first (`Running::plan_cites`) leaves it false, and its first step starts them.
     pub cite_on_bind: bool,
+    /// Whether the record's density overviews are built as ladders, a level for each scale a
+    /// view draws them at. A view that shows a few items, as an inset of one does, leaves it
+    /// false: each overview is its finest level alone, which counts a window's items as the ladder
+    /// does, without the coarser levels' memory or the building of them.
+    pub ladders: bool,
 }
 
 impl Default for DecodeOptions {
@@ -77,6 +82,7 @@ impl Default for DecodeOptions {
             checkpoint_budget: 64 << 20,
             repaint_every: Duration::from_millis(100),
             cite_on_bind: true,
+            ladders: true,
         }
     }
 }
@@ -111,6 +117,8 @@ pub struct Running {
     /// The recording's digital channels, by name: what a wire port can read.
     pub channels: Vec<String>,
     budget: usize,
+    /// Whether the record's overviews are built as ladders (`DecodeOptions::ladders`).
+    ladders: bool,
     /// What the panel reads where no chain meets the window, as the tracks draw nothing there.
     empty: Store,
     pub record: Record,
@@ -279,6 +287,7 @@ impl Running {
             window,
             channels,
             budget: options.checkpoint_budget,
+            ladders: options.ladders,
             empty: Store::default(),
             record: Record::None,
             broken: BTreeMap::new(),
@@ -357,10 +366,14 @@ impl Running {
         let Record::Read { reading, .. } = &mut self.record else {
             return;
         };
+        let built = match self.ladders {
+            true => Density::overview,
+            false => Density::overview_finest,
+        };
         for l in self.lanes.iter_mut().filter(|l| fresh.contains(&l.root)) {
             let summaries = reading.summary_store(l.id).ok();
             let overview = match (reading.density(l.id), &summaries) {
-                (Ok(d), Some(s)) => Some(Density::overview(d, s.items(), &l.map)),
+                (Ok(d), Some(s)) => Some(built(d, s.items(), &l.map)),
                 _ => None,
             };
             match &overview {

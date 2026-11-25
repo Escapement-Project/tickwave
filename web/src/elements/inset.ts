@@ -559,17 +559,25 @@ export class TickwaveInset extends TickwaveElement {
       this.#layout();
       return;
     }
-    const decode = new ViewDecode(target, l.annotations.decode.analyses, [{ place: 0, alias }], {
-      changed: () => {
-        if (this.#decode === decode) this.#answers();
+    // It shows one item's span: the finest levels count its windows as the ladders do, without
+    // the coarser levels that draw a recording zoomed out.
+    const decode = new ViewDecode(
+      target,
+      l.annotations.decode.analyses,
+      [{ place: 0, alias }],
+      {
+        changed: () => {
+          if (this.#decode === decode) this.#answers();
+        },
+        aliased: () => {
+          if (this.#decode === decode) this.#show();
+        },
+        failed: (e) => {
+          if (this.#decode === decode) this.fail(e);
+        },
       },
-      aliased: () => {
-        if (this.#decode === decode) this.#show();
-      },
-      failed: (e) => {
-        if (this.#decode === decode) this.fail(e);
-      },
-    });
+      { ladders: false },
+    );
     this.#decode = decode;
     this.#finding = decode.ready
       .then(async (bound) => {

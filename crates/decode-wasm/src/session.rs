@@ -41,12 +41,16 @@ pub struct BindWith {
     /// The cache of decoded blocks and index pages it reads through. The sessions of one file
     /// share one, so a block one of them decoded is there for the others.
     pub cache: Cache,
+    /// Whether the record's density overviews are built as ladders (`DecodeOptions::ladders`):
+    /// an inset's session, which shows a few items, builds their finest levels alone.
+    pub ladders: bool,
 }
 
 impl Default for BindWith {
     fn default() -> Self {
         Self {
             cache: Cache::new(CACHE),
+            ladders: true,
         }
     }
 }
@@ -132,7 +136,7 @@ impl Session {
         Self::bind_with(held, tables, aliases, BindWith::default())
     }
 
-    /// As `bind`, with `with`: a cache the file's other sessions share, say.
+    /// As `bind`, with `with`: a cache the file's other sessions share, say, or no ladders.
     pub fn bind_with(
         held: Arc<Held>,
         tables: &[Table],
@@ -1211,6 +1215,7 @@ fn bound(
         recipe,
         &DecodeOptions {
             cite_on_bind,
+            ladders: with.ladders,
             ..DecodeOptions::default()
         },
         Some(aliases.to_vec()),

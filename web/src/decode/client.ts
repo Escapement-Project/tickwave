@@ -85,6 +85,10 @@ export interface BindOptions {
   readonly timeout?: number;
   /** The most the worker keeps of the file besides its decode record, bytes. */
   readonly keepBytes?: number;
+  /** Whether the session builds the decode record's density overviews as ladders, a level for
+   * each scale, or their finest levels alone, which count a window as the ladders do with none of
+   * the coarser levels: ladders unless given. */
+  readonly ladders?: boolean;
   readonly signal?: AbortSignal;
 }
 

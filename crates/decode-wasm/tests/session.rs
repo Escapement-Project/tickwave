@@ -815,6 +815,54 @@ fn a_second_session_of_a_file_decodes_none_of_the_blocks_the_first_did() {
 }
 
 #[test]
+fn a_session_without_ladders_builds_the_finest_level_alone_and_answers_as_one_with_them() {
+    let bytes = synthetic_recorded();
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    // An item in the middle, which a session that has asked for no window doesn't hold.
+    let cited = {
+        let (_, held) = served(bytes.clone());
+        let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+        s.window(&w).unwrap();
+        let a = settled_answer(&mut s);
+        let key: Key = serde_json::from_value(a[0]["items"][0]["key"].clone()).unwrap();
+        s.select(0, key)["citation"].as_str().unwrap().to_owned()
+    };
+    let bound = |ladders: bool| {
+        let (_, held) = served(bytes.clone());
+        let with = BindWith {
+            ladders,
+            ..BindWith::default()
+        };
+        let mut s = Session::bind_with(held, &tables(SYNTHETIC), vec![], with).unwrap();
+        let r = s.running();
+        let levels: Vec<usize> = (r.lanes.iter())
+            .map(|l| l.overview.as_ref().map_or(0, |o| o.heap().1.len()))
+            .collect();
+        let given: Vec<bool> = (0..r.lanes.len()).map(|k| r.held(k)).collect();
+        // The window to decode the item in, which the counts narrow from the whole recording.
+        let found = s.cite(&cited)["window"].clone();
+        s.window(&w).unwrap();
+        (levels, given, found, settled_answer(&mut s))
+    };
+    let (levels, given, found, answer) = bound(true);
+    assert!(levels.iter().all(|&n| n > 1), "{levels:?}");
+    assert!(given.iter().all(|&g| g), "the record gives every chain");
+    let length = Recording::open(Arc::new(bytes.clone()), Cache::new(1 << 20))
+        .unwrap()
+        .length() as f64;
+    let span = found[1].as_f64().unwrap() - found[0].as_f64().unwrap();
+    assert!(
+        span < length / 2.0,
+        "the citation's window, not narrowed: {found}"
+    );
+    let (one, given_without, found_without, answered) = bound(false);
+    assert_eq!(one, vec![1; levels.len()], "levels built above the finest");
+    assert_eq!(given_without, given, "the record gives the same chains");
+    assert_eq!(found_without, found, "the citation's window");
+    assert_eq!(answered, answer);
+}
+
+#[test]
 fn an_alias_waits_then_resolves_current_and_one_to_nothing_missing() {
     let bytes = recorded(&file("web/fixtures/identify-swd.tickwave"), SWD);
     let cited = {
