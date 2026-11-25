@@ -6,7 +6,9 @@
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::record::{self, Options};
 use escapement_tickwave_decode_wasm::bytes::{Fetch, Held};
-use escapement_tickwave_decode_wasm::session::{Columns, Key, Session, Window, open_ranges};
+use escapement_tickwave_decode_wasm::session::{
+    BindWith, Columns, Key, Session, Window, open_ranges,
+};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader,
@@ -735,6 +737,42 @@ fn an_aliass_derive_from_a_checkpoint_reads_only_what_its_plan_fetched() {
         read(),
         [],
         "the alias's derive read what its plan didn't fetch"
+    );
+}
+
+#[test]
+fn a_second_session_of_a_file_decodes_none_of_the_blocks_the_first_did() {
+    let bytes = synthetic_recorded();
+    let place = (Recording::open(Arc::new(bytes.clone()), Cache::new(1 << 20)).unwrap())
+        .decode_place()
+        .unwrap()
+        .unwrap();
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    let with = BindWith::default();
+    let (_, held) = served(bytes.clone());
+    opened(&held, &bytes);
+    let mut first =
+        Session::bind_with(Arc::clone(&held), &tables(SYNTHETIC), vec![], with.clone()).unwrap();
+    fetch_plan(&first, &held, &bytes, &w);
+    first.window(&w).unwrap();
+    let answer = settled_answer(&mut first);
+    assert!(
+        with.cache.bytes() > 0,
+        "the first decoded nothing into the cache"
+    );
+    // The second's bytes hold what an open reads and the record, none of the channels: a block
+    // it doesn't find in the cache it reads.
+    let (served, held) = served(bytes.clone());
+    opened(&held, &bytes);
+    let record = place.offset as usize..(place.offset + place.length) as usize;
+    held.add(place.offset, bytes[record].to_vec());
+    let mut second = Session::bind_with(held, &tables(SYNTHETIC), vec![], with.clone()).unwrap();
+    second.window(&w).unwrap();
+    assert_eq!(settled_answer(&mut second), answer);
+    assert_eq!(
+        *served.reads.lock().unwrap(),
+        [],
+        "the second read blocks the first decoded"
     );
 }
 

@@ -43,7 +43,8 @@ export type DecodeRequest =
    * bound. `tail`, the viewer's copy of a URL's end, stands in for the worker's own first read.
    * Each read gives up after `timeout` ms; the worker keeps at most `keepBytes` of the file
    * besides its decode record, 1 MiB at least. The sessions of one URL or one `File` share the
-   * bytes read, with the first one's `timeout` and `keepBytes`. Answers `Bound`. */
+   * bytes read and the blocks decoded from them, with the first one's `timeout` and `keepBytes`.
+   * Answers `Bound`. */
   | {
       id: number;
       op: "bind";
@@ -400,6 +401,8 @@ export interface Fetched {
   readonly sync: { readonly requests: number; readonly bytes: number };
   /** The server sent the whole file. */
   readonly whole: boolean;
+  /** About the bytes of the blocks and index pages decoded from it, which its sessions share. */
+  readonly decoded: number;
   /** The last window answered: the time its plan took to fetch, then to derive and answer, and
    * what it fetched ahead. */
   readonly lastWindow: { readonly fetchMs: number; readonly deriveMs: number; readonly ahead: { readonly requests: number; readonly bytes: number } } | null;

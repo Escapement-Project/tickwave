@@ -215,20 +215,24 @@ test("an alias's derive at bind reads what its plan fetched, nothing of its own"
   expect((await log(tag)).length).toBe(fetched.ahead.requests);
 });
 
-test("the sessions of one recording share its bytes, and keep them when one closes, until the last does", async ({ page }) => {
+test("the sessions of one recording share its bytes and blocks, and keep both when one closes, until the last does", async ({ page }) => {
   await open(page);
   const { tag, src } = tagged(LONG);
   await bind(page, "a", src, WIRE);
   await ask(page, "a", "window", MIDDLE);
   const read = (await log(tag)).length;
+  const { decoded } = await ask<Fetched>(page, "a", "fetched");
+  expect(decoded).toBeGreaterThan(0);
   await bind(page, "b", src, WIRE);
   expect((await ask<LaneAnswer[]>(page, "b", "window", MIDDLE))[0].items!.length).toBeGreaterThan(0);
   expect(await log(tag), "the second session read again what the first had").toHaveLength(read);
+  expect((await ask<Fetched>(page, "b", "fetched")).decoded, "the second decoded again what the first had").toBe(decoded);
   await ask(page, "a", "close");
-  // Elsewhere, it fetches into the bytes the first left.
+  // Elsewhere, it fetches into the bytes and the blocks the first left.
   const later = { ...MIDDLE, start: MIDDLE.start + 4_000_000, end: MIDDLE.end + 4_000_000 };
   expect((await ask<LaneAnswer[]>(page, "b", "window", later))[0].items!.length).toBeGreaterThan(0);
-  expect((await ask<Fetched>(page, "b", "fetched")).sync.requests).toBe(0);
+  const after = await ask<Fetched>(page, "b", "fetched");
+  expect([after.sync.requests, after.decoded > decoded]).toEqual([0, true]);
   const more = (await log(tag)).length;
   expect(more).toBeGreaterThan(read);
   await ask(page, "b", "window", MIDDLE);

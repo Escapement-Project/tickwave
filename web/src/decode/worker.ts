@@ -627,7 +627,13 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     }
     case "fetched": {
       const o = await opened(m.key);
-      return { ahead: { ...o.counts.ahead }, sync: { ...o.counts.sync }, whole: o.bytes instanceof HttpBytes && o.bytes.whole !== null, lastWindow: o.last } satisfies Fetched;
+      return {
+        ahead: { ...o.counts.ahead },
+        sync: { ...o.counts.sync },
+        whole: o.bytes instanceof HttpBytes && o.bytes.whole !== null,
+        decoded: o.file.decoded(),
+        lastWindow: o.last,
+      } satisfies Fetched;
     }
     case "close": {
       const o = sessions.get(m.key);

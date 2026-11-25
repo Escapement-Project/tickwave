@@ -4,7 +4,8 @@
 //! and a failure there comes back as the call's error.
 
 use crate::bytes::{Fetch, Held, KEEP_AT_LEAST, KEEP_AT_MOST};
-use crate::session::{Key, Session, Window};
+use crate::session::{BindWith, Key, Session, Window};
+use escapement_tickwave_view::Cache;
 use escapement_tickwave_view::format::annotations::Pending;
 use js_sys::Uint8Array;
 use serde::Deserialize;
@@ -52,10 +53,11 @@ fn err(e: impl std::fmt::Display) -> JsError {
 }
 
 /// A recording's bytes in the worker: those it fetched ahead, and its synchronous read for the
-/// rest.
+/// rest; and the blocks and index pages decoded from them, which its sessions share.
 #[wasm_bindgen]
 pub struct DecodeFile {
     held: Arc<Held>,
+    cache: Cache,
 }
 
 #[wasm_bindgen]
@@ -70,6 +72,7 @@ impl DecodeFile {
         };
         DecodeFile {
             held: Arc::new(Held::new(size as u64, Box::new(Worker(file)), keep)),
+            cache: Cache::new(crate::session::CACHE),
         }
     }
 
@@ -100,6 +103,11 @@ impl DecodeFile {
         let (n, b) = self.held.fetched();
         vec![n as f64, b as f64]
     }
+
+    /// About the bytes of the blocks and index pages its sessions decoded and hold.
+    pub fn decoded(&self) -> f64 {
+        self.cache.bytes() as f64
+    }
 }
 
 /// An alias of a decoded item and its place in sidecar order, as the viewer's sidecar read gives
@@ -126,7 +134,10 @@ impl DecodeSession {
         let waiting: Vec<Waiting> =
             serde_json::from_str(aliases).map_err(|e| err(format!("the aliases: {e}")))?;
         let aliases = waiting.into_iter().map(|w| (w.place, w.alias)).collect();
-        let s = Session::bind(Arc::clone(&file.held), &tables, aliases).map_err(err)?;
+        let with = BindWith {
+            cache: file.cache.clone(),
+        };
+        let s = Session::bind_with(Arc::clone(&file.held), &tables, aliases, with).map_err(err)?;
         Ok(DecodeSession { s })
     }
 
