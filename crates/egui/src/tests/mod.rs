@@ -478,18 +478,20 @@ pub struct Host {
     pub motion: bool,
     /// What the graph's response said it drew, through `Graph::shown`.
     pub shown: Option<crate::Shown>,
-    /// Whether the decoded paint comes from a provisional window.
-    pub provisional: bool,
     /// A span lit from elsewhere, in axis ticks.
     pub lit: Option<std::ops::Range<i64>>,
-    /// Paint from decoded output, an analysis's at a time: its stretches, the channels it paints
-    /// and the decoder's roles.
-    pub decoded: Vec<(
-        Vec<crate::Driven>,
-        Vec<String>,
-        Vec<escapement_tickwave_view::format::annotations::Role>,
-    )>,
+    /// Paint from decoded output, an analysis's at a time.
+    pub decoded: Vec<PaintSet>,
 }
+
+/// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
+/// whether it comes from a provisional window.
+pub type PaintSet = (
+    Vec<crate::Driven>,
+    Vec<String>,
+    Vec<escapement_tickwave_view::format::annotations::Role>,
+    bool,
+);
 
 pub fn harness(state: ViewState) -> Harness<'static, Host> {
     harness_at(state, 1.0)
@@ -515,7 +517,6 @@ pub fn harness_at(state: ViewState, pixels_per_point: f32) -> Harness<'static, H
         motion: false,
         shown: None,
         decoded: Default::default(),
-        provisional: false,
         lit: None,
     };
     Harness::builder()
@@ -528,11 +529,14 @@ pub fn harness_at(state: ViewState, pixels_per_point: f32) -> Harness<'static, H
                 let Some(viewer) = &host.viewer else { return };
                 host.id = Some(ui.make_persistent_id(IdSalt::new(SALT)));
                 let decoded: Vec<crate::DecodedPaint<'_>> = (host.decoded.iter())
-                    .map(|(paints, channels, roles)| crate::DecodedPaint {
-                        paints,
-                        channels,
-                        roles,
-                    })
+                    .map(
+                        |(paints, channels, roles, provisional)| crate::DecodedPaint {
+                            paints,
+                            channels,
+                            roles,
+                            provisional: *provisional,
+                        },
+                    )
                     .collect();
                 let graph = match host.trace {
                     Some(t) => Graph::new(viewer, &mut host.state, &host.palette, t),
@@ -546,7 +550,6 @@ pub fn harness_at(state: ViewState, pixels_per_point: f32) -> Harness<'static, H
                     .now(host.now)
                     .motion(host.motion)
                     .decoded_paint(&decoded)
-                    .decoded_provisional(host.provisional)
                     .lit(host.lit.clone())
                     .id_salt(SALT);
                 if host.strip {

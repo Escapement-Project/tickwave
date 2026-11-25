@@ -400,6 +400,7 @@ fn draw(ui: &mut egui::Ui, host: &mut Host2) {
         paints: &paints,
         channels: &host.painted,
         roles: &roles,
+        provisional: host.provisional,
     }];
     let lit = (host.panel.lit)
         .map(|l| host.map.axis_saturating(l.start)..host.map.axis_saturating(l.end));
@@ -412,8 +413,7 @@ fn draw(ui: &mut egui::Ui, host: &mut Host2) {
             .lit(lit)
             .motion(false)
             .lanes(&host.lanes)
-            .decoded_paint(&paint)
-            .decoded_provisional(host.provisional),
+            .decoded_paint(&paint),
     );
     host.heights.clear();
     let Some(shown) = Graph::shown(&response) else {
@@ -792,6 +792,7 @@ fn graph_frame_times() {
                     paints: &paints,
                     channels: &painted,
                     roles: &roles,
+                    provisional: false,
                 }];
                 let response = ui.add(
                     Graph::lanes_only(&viewer, state, &face.palette)

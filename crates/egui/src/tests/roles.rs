@@ -586,8 +586,8 @@ fn provisional_decoded_paint_draws_pale_and_dashed_under_the_sidecars_paint() {
         }],
         vec!["DIO3".into()],
         vec![role("target"), role("probe")],
+        true,
     )];
-    h.state_mut().provisional = true;
     for _ in 0..4 {
         h.step();
         std::thread::sleep(Duration::from_millis(2));
@@ -630,6 +630,7 @@ fn decoded_paint_draws_its_channel_by_the_role_it_names_under_the_sidecars_paint
         }],
         vec!["DIO3".into()],
         vec![role("target"), role("probe")],
+        false,
     )];
     for _ in 0..4 {
         h.step();
@@ -674,7 +675,12 @@ fn each_analysis_s_decoded_paint_draws_its_channels_by_its_own_roles() {
             role: 0,
             span: 2 * SECOND..4 * SECOND,
         };
-        (vec![paint], vec![channel.to_owned()], vec![role(name)])
+        (
+            vec![paint],
+            vec![channel.to_owned()],
+            vec![role(name)],
+            false,
+        )
     };
     h.state_mut().decoded = vec![set("DIO2", "probe"), set("DIO3", "other")];
     for _ in 0..4 {
@@ -700,5 +706,59 @@ fn each_analysis_s_decoded_paint_draws_its_channels_by_its_own_roles() {
     assert!(
         shows(&h, MAGENTA, lanes[2]).is_empty(),
         "DIO2 not by the other"
+    );
+}
+
+/// Each analysis's decoded paint is pale and dashed by its own window: one provisional, ahead of
+/// its pass, the other exact, each on its channel, as the track marks each analysis's items.
+#[test]
+fn each_analysis_s_decoded_paint_is_provisional_by_its_own_window() {
+    let mut h = shown(ROLES, |p| {
+        let other = RoleHost {
+            colour: Some(MAGENTA),
+            ..RoleHost::default()
+        };
+        p.roles.insert("other".into(), other);
+    });
+    let role = |name: &str| escapement_tickwave_view::format::annotations::Role {
+        name: name.into(),
+        label: name.into(),
+        colour: None,
+        weight: 0.0,
+        dash: None,
+    };
+    let set = |channel: &str, name: &str, provisional: bool| {
+        let paint = crate::Driven {
+            role: 0,
+            span: 2 * SECOND..4 * SECOND,
+        };
+        (
+            vec![paint],
+            vec![channel.to_owned()],
+            vec![role(name)],
+            provisional,
+        )
+    };
+    h.state_mut().decoded = vec![set("DIO2", "probe", true), set("DIO3", "other", false)];
+    for _ in 0..4 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let lanes = drawn(&h).layout.lanes;
+    let span = (x_of(&h, 2 * SECOND), x_of(&h, 4 * SECOND));
+    assert!(
+        shows(&h, GREEN, lanes[2]).is_empty(),
+        "DIO2's not at full strength"
+    );
+    let pale = GREEN.gamma_multiply(palette().pale);
+    let seen: Vec<Rect> = (seen_if(&h, |c| c == pale, lanes[2]).into_iter())
+        .map(|(_, r)| r)
+        .collect();
+    let dashes = runs(&seen, 0.0);
+    assert!(dashes.len() > 10, "DIO2's dashed: {dashes:?}");
+    let magenta = runs(&shows(&h, MAGENTA, lanes[3]), 0.0);
+    assert!(
+        magenta.len() == 1 && near(magenta[0], span),
+        "DIO3's whole, at full strength: {magenta:?}"
     );
 }

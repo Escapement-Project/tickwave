@@ -96,14 +96,17 @@ pub struct DecodedPaint<'a> {
     pub paints: &'a [Driven],
     pub channels: &'a [String],
     pub roles: &'a [Role],
+    /// The paints come from a window decoded ahead of the forward pass, as a track's
+    /// `provisional` says of its items: they draw at the palette's `pale`, dashed where their
+    /// role's look has no dash of its own.
+    pub provisional: bool,
 }
 
-/// Paint from decoded output, an analysis's at a time, and whether it comes from a provisional
-/// window; and the markers a decode resolves from a sidecar's aliases of decoded items.
+/// Paint from decoded output, an analysis's at a time; and the markers a decode resolves from a
+/// sidecar's aliases of decoded items.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Decoded<'a> {
     pub paints: &'a [DecodedPaint<'a>],
-    pub provisional: bool,
     pub cited: &'a [CitedMarker],
 }
 
@@ -211,14 +214,6 @@ impl<'a> Graph<'a> {
     #[cfg(feature = "decode")]
     pub(crate) fn state_mut(&mut self) -> &mut ViewState {
         self.state
-    }
-
-    /// The decoded paint comes from a window decoded ahead of the forward pass, as a track's
-    /// `provisional` says of its items: it draws at the palette's `pale`, dashed where its role's
-    /// look has no dash of its own. Paint the sidecar gives keeps its look.
-    pub fn decoded_provisional(mut self, provisional: bool) -> Self {
-        self.decoded.provisional = provisional;
-        self
     }
 
     /// The fitted value range reaches zero.

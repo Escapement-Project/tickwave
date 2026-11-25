@@ -528,16 +528,17 @@ fn tracked(
                     &s.window,
                     s.plot.end - s.plot.start,
                 );
-                sets.push((paints, on, decoder_roles(&lane.schema)));
+                sets.push((paints, on, decoder_roles(&lane.schema), src.provisional));
             }
         }
     }
     drop(g);
     let paints: Vec<DecodedPaint<'_>> = (sets.iter())
-        .map(|(paints, channels, roles)| DecodedPaint {
+        .map(|(paints, channels, roles, provisional)| DecodedPaint {
             paints,
             channels,
             roles,
+            provisional: *provisional,
         })
         .collect();
     let graph = graph.decoded_paint(&paints).cited(&cited).gutter(gutter);
@@ -634,10 +635,7 @@ fn panel(
             let inputs =
                 (recipe.analyses.iter().find(|a| a.id == id)).map_or(&[][..], |a| &a.inputs);
             let done = r.done(k);
-            let items = match (r.held(k), &l.overview) {
-                (true, Some(o)) => o.top(),
-                _ => l.tally.top(),
-            };
+            let items = r.items(k);
             Configured {
                 id,
                 inputs,

@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 use egui::{Align, Button, ComboBox, Grid, Layout, ScrollArea, TextEdit, Ui};
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
 use escapement_tickwave_decode::{
-    Bound, Definition, InputDecl, Notation, Setting, SettingDecl, SettingId, SettingType, Time,
+    Bound, Definition, InputDecl, Setting, SettingDecl, SettingId, SettingType, Time,
 };
+use escapement_tickwave_present::decoding::settings::{grouped, number, parse, reads};
 use escapement_tickwave_present::decoding::{Change, held, setting_time as time};
 
 use super::Panel;
@@ -364,52 +365,6 @@ impl Panel<'_> {
     }
 }
 
-/// A setting's whole number as its notation reads, decimal where it gives none: in hex, as
-/// many digits as `max` takes. A negative one reads in decimal whatever the notation.
-fn number(v: i64, notation: Option<Notation>, max: i64) -> String {
-    let bits = 64 - max.max(1).leading_zeros() as usize;
-    match notation {
-        _ if v < 0 => v.to_string(),
-        Some(Notation::Hex) => format!("0x{v:0w$X}", w = bits.div_ceil(4)),
-        Some(Notation::Binary) => format!("0b{v:0bits$b}"),
-        _ => v.to_string(),
-    }
-}
-
-/// A whole number typed in decimal, or in hex or binary with `0x` or `0b`, `_` between digits.
-fn parse(text: &str) -> Option<i64> {
-    let t: String = text.trim().chars().filter(|&c| c != '_').collect();
-    let (negative, t) = match t.strip_prefix('-') {
-        Some(rest) => (true, rest.to_owned()),
-        None => (false, t),
-    };
-    let lower = t.to_ascii_lowercase();
-    let (radix, digits) = match (lower.strip_prefix("0x"), lower.strip_prefix("0b")) {
-        (Some(h), _) => (16, h),
-        (_, Some(b)) => (2, b),
-        _ => (10, lower.as_str()),
-    };
-    // A second sign, or one after `0x`, is not a whole number written out.
-    if !digits.starts_with(|c: char| c.is_ascii_alphanumeric()) {
-        return None;
-    }
-    let v = i64::from_str_radix(digits, radix).ok()?;
-    Some(if negative { v.checked_neg()? } else { v })
-}
-
-/// A count with its thousands grouped: 12,345.
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (k, c) in digits.chars().enumerate() {
-        if k > 0 && (digits.len() - k).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// How many analyses the one at `k` is stacked above.
 fn depth(analyses: &[Configured<'_>], k: usize) -> usize {
     let mut n = 0;
@@ -594,39 +549,5 @@ impl Panel<'_> {
             }
         });
         result
-    }
-}
-
-/// The port `reader`'s input takes an analysis of definition `read` by, where it reads one: an
-/// input that names the definition, or any, and every kind it reads in its schema.
-fn reads(reader: &Definition, read: &Definition) -> Option<String> {
-    let (_, input) = reader.upstream_input(&read.name)?;
-    let held = |k: &escapement_tickwave_decode::Name| read.schema.kind_id(k).is_some();
-    input.kinds.iter().all(held).then(|| input.port.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_setting_number_reads_in_its_notation_and_is_typed_back() {
-        let word = 0xFFFF_FFFF;
-        assert_eq!(number(0x2477_0011, Some(Notation::Hex), word), "0x24770011");
-        assert_eq!(number(1, Some(Notation::Hex), word), "0x00000001");
-        assert_eq!(number(-1, Some(Notation::Hex), word), "-1");
-        assert_eq!(number(5, Some(Notation::Binary), 7), "0b101");
-        assert_eq!(number(4, None, 32), "4");
-        for typed in ["0x24770011", "0X2477_0011", " 611778577 "] {
-            assert_eq!(parse(typed), Some(0x2477_0011), "{typed}");
-        }
-        assert_eq!(parse("-1"), Some(-1));
-        assert_eq!(parse("0b101"), Some(5));
-        for typed in ["", "x", "0x", "1.5", "--1", "-+1", "0x-1"] {
-            assert_eq!(parse(typed), None, "{typed}");
-        }
-        assert_eq!(grouped(0), "0");
-        assert_eq!(grouped(999), "999");
-        assert_eq!(grouped(1_234_567), "1,234,567");
     }
 }

@@ -1,0 +1,5 @@
+{
+  "note": "How both views draw what a window decoded ahead of the forward pass gives (its items, their paint on the wire) and a pending alias's note: at this opacity, dashed with this dash and gap, in CSS pixels or egui points. egui's palette.rs and draw.rs and the web's render/decoded.ts hold them; a test on each side reads this file.",
+  "pale": 0.35,
+  "dash": [3, 2]
+}

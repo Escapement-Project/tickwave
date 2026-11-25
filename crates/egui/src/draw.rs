@@ -656,8 +656,8 @@ fn over(top: &[Stretch], under: &[Stretch]) -> Vec<(Stretch, bool)> {
 /// Row `rect` of channel `c` cut where the role painting it changes (`roles::stretches`), each
 /// stretch the part of `rect` it covers and its pen: the latest paint with a declared role draws a
 /// column, the sidecar's over decoded paint, and the trace's own pen the rest. Decoded paint from
-/// a provisional window draws pale and dashed. `rect` alone, in the trace's pen, where nothing
-/// paints it.
+/// an analysis's provisional window draws pale and dashed, another analysis's as it is. `rect`
+/// alone, in the trace's pen, where nothing paints it.
 fn stretches(f: &Frame, c: usize, rect: Rect) -> Vec<(Rect, Pen)> {
     let p = f.palette;
     let plain = Pen {
@@ -672,12 +672,28 @@ fn stretches(f: &Frame, c: usize, rect: Rect) -> Vec<(Rect, Pen)> {
     let ppp = f.pixels_per_point;
     let column = |t: i64| ((f.view.x(t as f64) - rect.left()) * ppp).round() as i64;
     let d = f.decoded;
+    // Each role twice: as itself, then as it paints from a provisional window, so the cut keeps
+    // which analysis's paint draws each column and whether its window is provisional.
+    let n = f.roles.len();
+    let twins: Vec<Role> = (f.roles.iter())
+        .chain(f.roles.iter())
+        .enumerate()
+        .map(|(k, r)| match k < n {
+            true => r.clone(),
+            false => Role {
+                name: format!("{}\u{1}provisional", r.name),
+                ..r.clone()
+            },
+        })
+        .collect();
     let decoded: Vec<(i64, i64, &str)> = (d.paints.iter())
         .filter(|set| set.channels.is_empty() || set.channels.iter().any(|n| n == name))
         .flat_map(|set| {
             (set.paints.iter()).filter_map(|q| {
                 let role = set.roles.get(usize::from(q.role))?;
-                Some((column(q.span.start), column(q.span.end), role.name.as_str()))
+                let at = f.roles.iter().position(|r| r.name == role.name)?;
+                let twin = &twins[at + if set.provisional { n } else { 0 }];
+                Some((column(q.span.start), column(q.span.end), twin.name.as_str()))
             })
         })
         .collect();
@@ -688,7 +704,7 @@ fn stretches(f: &Frame, c: usize, rect: Rect) -> Vec<(Rect, Pen)> {
     let w = (rect.width() * ppp).round() as i64;
     let cut = over(
         &roles::stretches(&sidecar, f.roles, 0, w),
-        &roles::stretches(&decoded, f.roles, 0, w),
+        &roles::stretches(&decoded, &twins, 0, w),
     );
     if cut.iter().all(|(s, _)| s.role.is_none()) {
         return vec![(rect, plain)];
@@ -697,10 +713,11 @@ fn stretches(f: &Frame, c: usize, rect: Rect) -> Vec<(Rect, Pen)> {
         .map(|(s, under)| {
             let x = |px: i64| rect.left() + px as f32 / ppp;
             let clip = Rect::from_x_y_ranges(x(s.px0)..=x(s.px1), rect.y_range());
+            let provisional = under && s.role.is_some_and(|r| r >= n);
             let mut pen = (s.role)
-                .and_then(|r| role_pen(f, &f.roles[r].name))
+                .and_then(|r| role_pen(f, &f.roles[r % n.max(1)].name))
                 .unwrap_or_else(|| plain.clone());
-            if under && d.provisional {
+            if provisional {
                 pen.colour = pen.colour.gamma_multiply(p.pale);
                 pen.dash.get_or_insert_with(|| PROVISIONAL_DASH.to_vec());
             }
@@ -1549,7 +1566,27 @@ mod tests {
     use escapement_tickwave_view::format::annotations::Role;
     use escapement_tickwave_view::roles::{self, Stretch};
 
-    use super::{over, reach, within};
+    use super::{PROVISIONAL_DASH, over, reach, within};
+
+    /// A provisional window's look is the web's: its opacity and its dash, as
+    /// `testdata/present/provisional.json` holds them for both views' tests.
+    #[test]
+    fn a_provisional_window_draws_as_the_shared_file_says() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/present/provisional.json"
+        );
+        let shared: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let dash: Vec<f32> = (shared["dash"].as_array().unwrap().iter())
+            .map(|d| d.as_f64().unwrap() as f32)
+            .collect();
+        assert_eq!(dash, PROVISIONAL_DASH);
+        for visuals in [egui::Visuals::light(), egui::Visuals::dark()] {
+            let pale = crate::Palette::from_visuals(&visuals).pale;
+            assert_eq!(pale, shared["pale"].as_f64().unwrap() as f32);
+        }
+    }
 
     /// The sidecar's paint cut over decoded paint cut apart is the one cut of both in sidecar
     /// order, as the lanes drew them before decoded paint could be provisional; and a stretch is
