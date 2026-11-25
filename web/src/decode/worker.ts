@@ -3,7 +3,8 @@
 // file's read. Before then the worker fetches what it knows a read will need, in parallel: the
 // tail and the magic, or the magic alone beside the viewer's tail the page hands over, then the
 // decode record's head, and before a window derives, the frame and blocks its plan names. The
-// host steps in slices, so an abort or a newer window gets in between.
+// sessions of one recording share what it fetched. The host steps in slices, so an abort or a
+// newer window gets in between.
 
 import init, { DecodeFile, DecodeSession } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named } from "../source.ts";
@@ -144,14 +145,42 @@ interface Waiter {
   reject(e: unknown): void;
 }
 
-interface Open {
-  readonly name: string;
-  readonly number: number;
+/** Where ranges are fetched ahead into: a recording's bytes, and the ranges being fetched, by
+ * offset, which another session waits for rather than fetching them again. */
+interface Fetching {
   readonly bytes: Bytes;
   readonly file: DecodeFile;
+  readonly inFlight: Map<number, { readonly len: number; readonly done: Promise<void> }>;
+}
+
+/** A recording's bytes in the worker, read once and shared by every session bound over it: a view's,
+ * a reference's inset's and an inset's of one recording read none of it twice. */
+interface Store extends Fetching {
+  readonly name: string;
+  readonly number: number;
+  readonly counts: Counts;
+}
+
+/** A store as its sessions share it: its place in `stores`, how many use it, and what stops its
+ * open. The last of them to leave stops the open, or frees the store. */
+interface Shared {
+  readonly at: string | File;
+  users: number;
+  readonly store: Promise<Store>;
+  readonly stop: AbortController;
+}
+
+/** Each recording's store, by its URL or its local file. */
+const stores = new Map<string | File, Shared>();
+
+interface Open extends Fetching {
+  readonly name: string;
+  readonly number: number;
   readonly session: DecodeSession;
   readonly counts: Counts;
   readonly key: string;
+  /** Its store, which it leaves when it closes. */
+  readonly shared: Shared;
   /** The highest window generation asked for, and what stops its request. */
   gen: number;
   window: AbortController | null;
@@ -189,9 +218,29 @@ function hold(file: DecodeFile, bytes: Bytes, offset: number, got: Uint8Array): 
   else file.add(offset, got);
 }
 
-/** Fetches `ranges` ([offset, length] each) in parallel into `file`. */
-async function fetchAhead(file: DecodeFile, bytes: Bytes, ranges: readonly (readonly [number, number])[], signal: AbortSignal): Promise<void> {
-  await Promise.all(ranges.map(async ([o, l]) => hold(file, bytes, o, await bytes.read(o, o + l, signal))));
+/** Fetches `ranges` ([offset, length] each) in parallel into `at.file`. */
+async function fetchAhead(at: Fetching, ranges: readonly (readonly [number, number])[], signal: AbortSignal): Promise<void> {
+  await Promise.all(ranges.map(([o, l]) => fetchRange(at, o, l, signal)));
+}
+
+/** Fetches `l` bytes from `o` into `at.file`, or waits for another session's fetch of them. Where
+ * that one fails or is aborted, it fetches them itself. */
+async function fetchRange(at: Fetching, o: number, l: number, signal: AbortSignal): Promise<void> {
+  const other = at.inFlight.get(o);
+  if (other && other.len >= l) {
+    try {
+      return await unlessAborted(other.done, signal);
+    } catch (e) {
+      if (signal.aborted) throw e;
+    }
+  }
+  const mine = { len: l, done: at.bytes.read(o, o + l, signal).then((got) => hold(at.file, at.bytes, o, got)) };
+  at.inFlight.set(o, mine);
+  try {
+    await mine.done;
+  } finally {
+    if (at.inFlight.get(o) === mine) at.inFlight.delete(o);
+  }
 }
 
 /** Round one of an open: the magic and the tail an open reads first (the view crate's
@@ -224,7 +273,11 @@ async function magicRound(bytes: Bytes, given: FileTail, signal: AbortSignal) {
   return { tail, magic, whole: bytes instanceof HttpBytes ? bytes.whole : null };
 }
 
-async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal): Promise<Open> {
+/** Opens the store of the recording `m` binds: its tail and magic (or the magic beside the
+ * viewer's tail the page handed over), then the decode record's head. With the first session's
+ * timeout and `keepBytes`, which later ones share. `signal` is the store's own, not a session's:
+ * another session may be waiting on the same open. */
+async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal): Promise<Store> {
   await load();
   const counts: Counts = { ahead: { requests: 0, bytes: 0 }, sync: { requests: 0, bytes: 0 } };
   const timeout = m.timeout ?? READ_TIMEOUT;
@@ -233,7 +286,7 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
   const size = whole?.length ?? tail!.size;
   const number = nextFile++;
   const file = new DecodeFile(number, size, m.keepBytes ?? 0);
-  let session: DecodeSession;
+  const inFlight: Fetching["inFlight"] = new Map();
   try {
     readers.set(
       number,
@@ -251,36 +304,101 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
       if (at.length === 0) break;
       const ranges: [number, number][] = [];
       for (let k = 0; k < at.length; k += 2) ranges.push([at[k], at[k + 1]]);
-      await fetchAhead(file, bytes, ranges, signal);
+      await fetchAhead({ file, bytes, inFlight }, ranges, signal);
     }
-    session = DecodeSession.bind(file, JSON.stringify(m.tables), JSON.stringify(m.aliases));
   } catch (e) {
     readers.delete(number);
     file.free();
     throw e;
   }
+  return { name: bytes.name, number, bytes, file, inFlight, counts };
+}
+
+/** The store `m`'s recording is read through, opened by the first session to bind it, with one
+ * more user, whom `release` takes off. */
+function share(m: Extract<DecodeRequest, { op: "bind" }>): Shared {
+  const at = m.file ?? m.url!;
+  let shared = stores.get(at);
+  if (!shared) {
+    const stop = new AbortController();
+    shared = { at, users: 0, store: openStore(m, stop.signal), stop };
+    stores.set(at, shared);
+  }
+  shared.users++;
+  return shared;
+}
+
+/** A session leaves its store: the last to leave stops its open, or frees it, its file and its
+ * reads. It takes the store out of `stores`, so the next bind opens the recording afresh, after an
+ * open that failed too: every session waiting on that one leaves it. */
+function release(shared: Shared): void {
+  if (--shared.users > 0) return;
+  if (stores.get(shared.at) === shared) stores.delete(shared.at);
+  shared.stop.abort();
+  shared.store.then(
+    (s) => {
+      readers.delete(s.number);
+      s.file.free();
+    },
+    () => {},
+  );
+}
+
+/** `p`, or an AbortError as soon as `signal` aborts. */
+function unlessAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(aborted());
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(aborted());
+    signal.addEventListener("abort", stop, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener("abort", stop);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener("abort", stop);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** Binds `m` over its recording's store. */
+async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal): Promise<Open> {
+  const shared = share(m);
+  let store: Store;
   try {
+    store = await unlessAborted(shared.store, signal);
+  } catch (e) {
+    release(shared);
+    throw e;
+  }
+  const { file, bytes } = store;
+  let session: DecodeSession | null = null;
+  try {
+    session = DecodeSession.bind(file, JSON.stringify(m.tables), JSON.stringify(m.aliases));
     // The aliases' derives start at the first step: their plan comes first, a round for each
     // level of index pages, then their frames and blocks together.
     for (let round = 0; round < ROUNDS; round++) {
       const plan = JSON.parse(session.citePlan()) as { ready: boolean; ranges: [number, number][] };
-      await fetchAhead(file, bytes, plan.ranges, signal);
+      await fetchAhead(store, plan.ranges, signal);
       if (plan.ready) break;
     }
   } catch (e) {
-    readers.delete(number);
-    session.free();
-    file.free();
+    session?.free();
+    release(shared);
     throw e;
   }
   return {
-    name: bytes.name,
-    number,
+    name: store.name,
+    number: store.number,
     bytes,
     file,
+    inFlight: store.inFlight,
     session,
-    counts,
+    counts: store.counts,
     key: m.key,
+    shared,
     gen: -Infinity,
     window: null,
     answered: -Infinity,
@@ -301,9 +419,8 @@ function close(o: Open): void {
   o.window?.abort();
   for (const w of o.waiters) w.reject(named("TickwaveClosed", `${o.name} is closed`));
   o.waiters.clear();
-  readers.delete(o.number);
   o.session.free();
-  o.file.free();
+  release(o.shared);
 }
 
 /** Pushes what changed since it was last pushed: progress, the aliases and the analyses at most
@@ -447,7 +564,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       try {
         for (let round = 0; round < ROUNDS; round++) {
           const plan = JSON.parse(o.session.plan(window)) as { ready: boolean; ranges: [number, number][] };
-          await fetchAhead(o.file, o.bytes, plan.ranges, both);
+          await fetchAhead(o, plan.ranges, both);
           if (plan.ready) break;
         }
         t1 = performance.now();

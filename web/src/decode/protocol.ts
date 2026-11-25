@@ -42,7 +42,8 @@ export type DecodeRequest =
    * sidecar read gives them, over the recording at `url` or in `file`, replacing what `key` had
    * bound. `tail`, the viewer's copy of a URL's end, stands in for the worker's own first read.
    * Each read gives up after `timeout` ms; the worker keeps at most `keepBytes` of the file
-   * besides its decode record, 1 MiB at least. Answers `Bound`. */
+   * besides its decode record, 1 MiB at least. The sessions of one URL or one `File` share the
+   * bytes read, with the first one's `timeout` and `keepBytes`. Answers `Bound`. */
   | {
       id: number;
       op: "bind";
@@ -392,8 +393,8 @@ export type Cited =
     }
   | { readonly analysis?: undefined; readonly why: string };
 
-/** The reads made for a recording: fetched ahead in parallel, and read synchronously where
- * nothing fetched ahead held them. */
+/** The reads made for a recording, by every session sharing its bytes: fetched ahead in parallel,
+ * and read synchronously where nothing fetched ahead held them. */
 export interface Fetched {
   readonly ahead: { readonly requests: number; readonly bytes: number };
   readonly sync: { readonly requests: number; readonly bytes: number };

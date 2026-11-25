@@ -215,6 +215,30 @@ test("an alias's derive at bind reads what its plan fetched, nothing of its own"
   expect((await log(tag)).length).toBe(fetched.ahead.requests);
 });
 
+test("the sessions of one recording share its bytes, and keep them when one closes, until the last does", async ({ page }) => {
+  await open(page);
+  const { tag, src } = tagged(LONG);
+  await bind(page, "a", src, WIRE);
+  await ask(page, "a", "window", MIDDLE);
+  const read = (await log(tag)).length;
+  await bind(page, "b", src, WIRE);
+  expect((await ask<LaneAnswer[]>(page, "b", "window", MIDDLE))[0].items!.length).toBeGreaterThan(0);
+  expect(await log(tag), "the second session read again what the first had").toHaveLength(read);
+  await ask(page, "a", "close");
+  // Elsewhere, it fetches into the bytes the first left.
+  const later = { ...MIDDLE, start: MIDDLE.start + 4_000_000, end: MIDDLE.end + 4_000_000 };
+  expect((await ask<LaneAnswer[]>(page, "b", "window", later))[0].items!.length).toBeGreaterThan(0);
+  expect((await ask<Fetched>(page, "b", "fetched")).sync.requests).toBe(0);
+  const more = (await log(tag)).length;
+  expect(more).toBeGreaterThan(read);
+  await ask(page, "b", "window", MIDDLE);
+  expect(await log(tag), "the first window's bytes were let go").toHaveLength(more);
+  // The last session to close lets the recording go: the next one opens it again.
+  await ask(page, "b", "close");
+  await bind(page, "c", src, WIRE);
+  expect((await log(tag)).slice(more).map((r) => r.range).sort()).toEqual(["bytes=-32768", "bytes=0-7"]);
+});
+
 test("a newer window supersedes one still fetching, and an abort stops one", async ({ page }) => {
   await open(page);
   // How many range reads binding makes, then sessions whose next read waits 5 s.
@@ -298,6 +322,44 @@ test("a read that fails or times out comes back as an error, and the worker goes
   const lanes = await ask<LaneAnswer[]>(page, "b", "window", MIDDLE);
   expect([lanes[0].deriving, lanes[0].items!.length > 0]).toEqual([false, true]);
   expect((await ask<LaneAnswer[]>(page, "probe", "window", MIDDLE))[0].items!.length).toBeGreaterThan(0);
+});
+
+test("a recording whose open failed is opened afresh by the next bind", async ({ page }) => {
+  await open(page);
+  // Its first read fails; every one after it is answered.
+  const { src } = tagged(LONG);
+  const flaky = `${src}&after=0&until=1&fail=503`;
+  expect(await failingBind(page, flaky, WIRE)).toBe("TickwaveHttpError: swd-long.record.tickwave: HTTP 503");
+  await bind(page, "a", flaky, WIRE);
+  expect((await ask<LaneAnswer[]>(page, "a", "window", MIDDLE))[0].items!.length).toBeGreaterThan(0);
+});
+
+test("a bind aborted while its recording opens stops the open's reads, and the next bind opens it afresh", async ({ page }) => {
+  await open(page);
+  // The open's first two reads, its tail and its magic, wait 3 s.
+  const { tag, src } = tagged(LONG);
+  const slow = `${src}&after=0&until=2&stall=3000`;
+  const aborted = await page.evaluate(
+    async ([src, tables, tag]) => {
+      const stop = new AbortController();
+      const bound = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.bind("a", src, tables, [], { signal: stop.signal }).then(
+        () => "bound",
+        (e: Error) => e.name,
+      );
+      while ((await (await fetch(`/__log?tag=${tag}`)).json()).length < 2) await new Promise((r) => setTimeout(r, 50));
+      stop.abort();
+      return bound;
+    },
+    [slow, WIRE, tag] as const,
+  );
+  const at = Date.now();
+  expect(aborted).toBe("AbortError");
+  // Its own reads: a bind that waited for the aborted open would have taken that one's.
+  await bind(page, "b", slow, WIRE);
+  expect((await log(tag)).filter((r) => r.range === "bytes=-32768"), "the next bind took the aborted open").toHaveLength(2);
+  // Once their wait is over, the stalled reads go unanswered: the browser stopped them.
+  await page.waitForTimeout(Math.max(0, 3500 - (Date.now() - at)));
+  expect((await log(tag)).slice(0, 2).map((r) => r.status)).toEqual([0, 0]);
 });
 
 /** How many items each analysis of recording `name` starts over [0, length), in `pieces` windows. */

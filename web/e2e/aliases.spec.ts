@@ -285,7 +285,7 @@ test.describe("an inset", () => {
   });
 });
 
-test("a view and an alias's inset of one recording decode over the viewer's read of its end", async ({ page }) => {
+test("a view and an alias's inset of one recording decode over the viewer's read of its end, read once", async ({ page }) => {
   // The decode worker's binds, as the page sends them.
   await page.addInitScript(() => {
     const binds: { ladders?: boolean; tail: boolean }[] = [];
@@ -305,8 +305,11 @@ test("a view and an alias's inset of one recording decode over the viewer's read
   expect(binds).toEqual([{ tail: true }, { tail: true }]);
   const ranges = ((await (await fetch(`http://127.0.0.1:8124/__log?tag=${t}`)).json()) as { range: string | null }[]).map((r) => r.range);
   expect(ranges.filter((r) => r === "bytes=-32768"), "the file's end, read again").toHaveLength(1);
-  // The magic, by each session.
-  expect(ranges.filter((r) => r === "bytes=0-7")).toHaveLength(2);
+  expect(ranges.filter((r) => r === "bytes=0-7"), "the magic, read again").toHaveLength(1);
+  // The view's alias and the inset's derive from the record's checkpoints at once: the second
+  // waits for the first's fetches. A range is read by the viewer and by the decode worker.
+  const most = Math.max(...[...new Set(ranges)].map((r) => ranges.filter((x) => x === r).length));
+  expect(most, "a range fetched by both sessions").toBeLessThanOrEqual(2);
 });
 
 test("a view of a recording its first read holds whole decodes it with no read of its own", async ({ page }) => {
