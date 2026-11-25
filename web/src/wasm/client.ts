@@ -163,9 +163,13 @@ export class WasmSource implements Source {
     return call<Overview | null>({ op: "overview", key: this.#key, channel, start, end, maxBucket }, signal);
   }
 
+  /** Asked for with the open, not after it: the worker fetches the sidecar while the recording's
+   * head is read, and resolves it once both are in. */
   async sidecar(url: URL): Promise<Sidecar> {
-    await this.#open();
-    const { json, names } = await call<{ json: string; names: string[] }>({ op: "sidecar", key: this.#key, url: url.href, recordingFile: this.fileName });
+    const [, { json, names }] = await Promise.all([
+      this.#open(),
+      call<{ json: string; names: string[] }>({ op: "sidecar", key: this.#key, url: url.href, recordingFile: this.fileName }),
+    ]);
     return { ...sidecarFromCore(json), files: names };
   }
 

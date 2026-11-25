@@ -176,6 +176,7 @@ export const BUNDLE_ONLY: readonly [number, number] = [0, 0];
  * parts until something reads their span. */
 export async function prefetch(src: URL, annotations: URL | null): Promise<void> {
   const s = await sourceFor(src);
-  await s.prefetch();
-  await Promise.allSettled([infoFor(src), annotations ? annotationsFor(annotations, src) : bundledIn(src, BUNDLE_ONLY)]);
+  // A sidecar's read goes out beside the head's. A bundled sidecar's waits for the footer, which
+  // bundledIn reads first.
+  await Promise.allSettled([s.prefetch(), infoFor(src), annotations ? annotationsFor(annotations, src) : bundledIn(src, BUNDLE_ONLY)]);
 }

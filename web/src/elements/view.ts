@@ -14,7 +14,7 @@ import { channelIndices, EASE_MS, Plot } from "../render/plot.ts";
 import { clampRange, fitRange, moveRange, scaleLimits, zoomRange, type ScaleLimits, type ValueRange } from "../render/scale.ts";
 import { channelSampleTick, channelStart, inChannel, isAbort, named, readingStep, sampleAtOrBefore, spanned, type RecordingInfo } from "../source.ts";
 import { parseTime, toTicks, type TimeSpec } from "../time.ts";
-import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, zoomKey, type Loaded } from "./base.ts";
+import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { browserKey } from "../keys.ts";
 import { ShapedSource } from "../shaped-source.ts";
 import { isMergePreview } from "../merge-preview.ts";
@@ -668,6 +668,7 @@ export class TickwaveView extends TickwaveElement {
       // sidecar's are from the file, unless the view opens at one of them. Their lane keeps its
       // room from the first draw where some are expected, so nothing moves when they land.
       const at = parseWindow(this.getAttribute("window"))?.kind === "annotation";
+      if (text === null) sidecarAhead(src, annotations);
       this.#loading = loadHead(src).then(
         async (head) => {
           if (this.#loadKey !== key) return null;
@@ -760,6 +761,7 @@ export class TickwaveView extends TickwaveElement {
     const key = this.#storedKey(src);
     if (this.hasAttribute("channels") || this.#storedRead?.key === key) return;
     this.#storedRead = { key, view: null, settled: false };
+    sidecarAhead(src.href, annotations);
     void infoFor(src)
       .then((info) => (annotations !== null || info.bundled === true ? loadAnnotations(src, annotations, null, BUNDLE_ONLY) : null))
       .then(

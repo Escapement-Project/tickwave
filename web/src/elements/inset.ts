@@ -22,7 +22,7 @@ import { roleLook, swatch, type Colour } from "../roles.ts";
 import { isAbort, named, readingStep, type RecordingInfo } from "../source.ts";
 import { secondsValue, toTicks } from "../time.ts";
 import { browserKey } from "../keys.ts";
-import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, zoomKey, type Loaded } from "./base.ts";
+import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import type { TickwaveView } from "./view.ts";
 
 const CSS = `
@@ -340,6 +340,7 @@ export class TickwaveInset extends TickwaveElement {
       this.#missing = null;
       this.clearProblems();
       this.#readSpans = [];
+      sidecarAhead(src, annotations);
       loadHead(src)
         .then(async (head) => ({ ...head, annotations: await this.#annotated(head.src, annotations) }))
         .then(

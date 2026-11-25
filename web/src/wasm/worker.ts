@@ -59,8 +59,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
     case "overview":
       return (await recording(m.key)).overview(m.channel, m.start, m.end, m.maxBucket, signal);
     case "sidecar": {
-      const r = await recording(m.key);
-      const { hand, names, texts } = await sidecar(m.url, signal);
+      // The page posts the open first, so the recording is opening, or open.
+      const [r, { hand, names, texts }] = await Promise.all([recording(m.key), sidecar(m.url, signal)]);
       return { json: r.resolveAnnotations(hand, names, texts, m.recordingFile), names };
     }
     case "resolve":
