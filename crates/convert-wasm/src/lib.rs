@@ -360,7 +360,8 @@ pub fn unzip(request: &str) -> Result<String, JsError> {
 
 /// Applies one edit to a sidecar's hand-written TOML `text` and returns the new text. `op` is
 /// JSON: `{op: "start", recording, recording_id}` on empty text, `{op: "insert" | "replace",
-/// index, fields}`, `{op: "remove", index}` or `{op: "move", from, to}`. Throws with a message
+/// index, fields}`, `{op: "remove", index}`, `{op: "move", from, to}`, or `{op: "decode",
+/// recipe}`, which puts a recipe's `[[decode]]` tables in place of the file's. Throws with a message
 /// when the edit can't be made. Needs nothing from `tickwaveConvert`, so a page can call it from
 /// a worker that never converts.
 #[wasm_bindgen(js_name = editAnnotations)]

@@ -551,6 +551,11 @@ fn main() {
         ),
         ("remove", r#"{"op":"remove","index":2}"#),
         ("move", r#"{"op":"move","from":0,"to":3}"#),
+        (
+            "decode",
+            r#"{"op":"decode","recipe":"[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\ninputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\nsettings = { turnaround = 2 }\n"}"#,
+        ),
+        ("decode-none", r#"{"op":"decode","recipe":""}"#),
     ] {
         c.put("edit", name, &[&toml[..], b"\0", op.as_bytes()].concat());
     }
@@ -558,6 +563,13 @@ fn main() {
         "edit",
         "start",
         br#"\0{"op":"start","recording":"r.tickwave","recording_id":"blake3:00"}"#,
+    );
+    // A file with tables, one kept, one changed and one added.
+    let recipe = r#"{"op":"decode","recipe":"[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\nlabel = \"SWD\"\ninputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n\n[[decode]]\nid = \"adi\"\ndecoder = \"adiv5\"\nversion = 1\ninputs = { transfers = { analysis = \"wire\" } }\nsettings = { pause = \"1 ms\", list = [1, 2] }\n\n[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = { clock = \"SWCLK\" }\n"}"#;
+    c.put(
+        "edit",
+        "decode-tables",
+        &[decoding.as_bytes(), b"\0", recipe.as_bytes()].concat(),
     );
 
     for p in files(&fixtures.join("zip"), "zip") {

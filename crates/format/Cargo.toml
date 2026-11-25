@@ -31,7 +31,8 @@ annotations = []
 # instead: the parser would cost its decoder more than anything else in it.
 toml = ["annotations", "dep:toml"]
 # Edits of the hand-written file that keep its comments and layout, for the annotation editor.
-edit = ["annotations", "dep:toml_edit"]
+# Putting a recipe's tables in reads them as a recipe file is read.
+edit = ["annotations", "toml", "dep:toml_edit"]
 
 [[test]]
 name = "edit"

@@ -110,7 +110,9 @@ export type Edit =
   | { op: "insert"; index: number; fields: Fields }
   | { op: "replace"; index: number; fields: Fields }
   | { op: "remove"; index: number }
-  | { op: "move"; from: number; to: number };
+  | { op: "move"; from: number; to: number }
+  /** The file's `[[decode]]` tables become those of `recipe`, a view's `recipe`. */
+  | { op: "decode"; recipe: string };
 
 /** An annotation as the hand-written file holds it, any key it has included. */
 export type HandAnnotation = Fields & Record<string, unknown>;

@@ -511,3 +511,149 @@ fn edits_leave_the_role_and_view_tables_alone() {
         assert_eq!(out.matches("[view]").count(), 1, "{op}");
     }
 }
+
+/// HEAD naming format 1.1, as a file holding `[[decode]]` tables does.
+fn head_1_1() -> String {
+    HEAD.replace("\"tickwave-annotations/1\"", "\"tickwave-annotations/1.1\"")
+}
+
+fn decode_op(recipe: &str) -> String {
+    serde_json::json!({"op": "decode", "recipe": recipe}).to_string()
+}
+
+const SWD_TABLE: &str = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+                         inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+
+/// A file without tables gets a recipe's as ANNOTATIONS.md lays them out, before its first
+/// annotation, and names format 1.1; every other byte stays.
+#[test]
+fn decode_puts_a_recipes_tables_before_the_annotations_and_names_1_1() {
+    let recipe = format!(
+        "{SWD_TABLE}\n[[decode]]\nid = \"adi\"\ndecoder = \"adiv5\"\nversion = 1\nlabel = \"ADIv5\"\n\
+         inputs = {{ transfers = {{ analysis = \"swd\" }} }}\nsettings = {{ idr = [0x24770011], \
+         pause = \"20 ms\", on = true }}\n"
+    );
+    let out = ok(&fixture(), &decode_op(&recipe));
+    let tables = "\n[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+                  inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n\n[[decode]]\nid = \"adi\"\n\
+                  decoder = \"adiv5\"\nversion = 1\nlabel = \"ADIv5\"\n\
+                  inputs = { transfers = { analysis = \"swd\" } }\n\
+                  settings = { idr = [611778577], on = true, pause = \"20 ms\" }\n";
+    assert_eq!(out, [&head_1_1(), tables, A, B, C, TAIL].concat());
+    assert_eq!(resolved(&out).len(), 3);
+    // The same recipe again changes nothing.
+    assert_eq!(ok(&out, &decode_op(&recipe)), out);
+}
+
+// Two tables as a reader might write them by hand: one with a comment above it, odd spacing and
+// its inputs as a table of their own, and one after the first annotation, a setting in hex.
+const D1: &str = r#"
+# The wire.
+[[decode]]
+id = "swd"
+decoder="swd"
+version = 1
+label = "SWD"   # its track's name
+
+[decode.inputs]
+SWCLK = "SWCLK"
+SWDIO = "SWDIO"
+"#;
+const D2: &str = r#"
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+settings = { idr = [0x24770011], dp = 0x2BA01477 }
+"#;
+
+fn with_tables() -> String {
+    [&head_1_1(), D1, A, D2, B, C, TAIL].concat()
+}
+
+/// A table whose fields a recipe keeps keeps its text, comments and all; one it changes keeps
+/// how each field that doesn't change is written, its header line and the comments above it; a
+/// table it adds goes after them, in its order, where the file's first table stood.
+#[test]
+fn decode_keeps_what_does_not_change_as_written() {
+    let recipe = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\nlabel = \"SWD\"\n\
+                  inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n\n[[decode]]\nid = \"adi\"\n\
+                  decoder = \"adiv5\"\nversion = 1\ninputs = { transfers = { analysis = \"swd\" } }\n\
+                  settings = { idr = [0x24770011], dp = 1 }\n\n[[decode]]\nid = \"clock\"\n\
+                  decoder = \"clock\"\nversion = 1\ninputs = { clock = \"SWCLK\" }\n";
+    let out = ok(&with_tables(), &decode_op(recipe));
+    let adi = "\n[[decode]]\nid = \"adi\"\ndecoder = \"adiv5\"\nversion = 1\n\
+               inputs = { transfers = { analysis = \"swd\" } }\n\
+               settings = { idr = [0x24770011], dp = 1 }\n";
+    let clock = "\n[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\n\
+                 inputs = { clock = \"SWCLK\" }\n";
+    assert_eq!(out, [&head_1_1(), D1, adi, clock, A, B, C, TAIL].concat());
+    // A field of the first table changed: its comment, header and sub-table stay as written.
+    let relabelled = recipe.replace("label = \"SWD\"\n", "");
+    let out = ok(&with_tables(), &decode_op(&relabelled));
+    let d1 = D1.replace("label = \"SWD\"   # its track's name\n", "");
+    assert!(
+        out.starts_with(&[head_1_1().as_str(), &d1].concat()),
+        "{out}"
+    );
+}
+
+/// A recipe with no tables takes the file's out, with the comments above them; the file keeps
+/// format 1.1.
+#[test]
+fn decode_with_no_tables_takes_them_out_and_keeps_the_format() {
+    let out = ok(&with_tables(), &decode_op(""));
+    assert_eq!(out, [&head_1_1(), A, B, C, TAIL].concat());
+    // A 1.0 file with none stays 1.0.
+    assert_eq!(ok(&fixture(), &decode_op("")), fixture());
+}
+
+/// Tables go at the file's end where it has no annotation, before the comments that close it,
+/// with its line ends.
+#[test]
+fn decode_in_a_file_without_annotations_writes_its_line_ends() {
+    let text = format!("{HEAD}{TAIL}").replace('\n', "\r\n");
+    let out = ok(&text, &decode_op(SWD_TABLE));
+    let want = format!("{}\n{SWD_TABLE}{TAIL}", head_1_1()).replace('\n', "\r\n");
+    assert_eq!(out, want);
+}
+
+#[test]
+fn decode_refuses_tables_that_break_the_rules_and_files_it_cannot_hold_them_in() {
+    for (recipe, wanted) in [
+        (
+            "x = 1\n",
+            "the recipe holds [[decode]] tables and nothing else, not x",
+        ),
+        (
+            "[[decode]]\nid = \"a b\"\ndecoder = \"swd\"\nversion = 1\ninputs = {}\n",
+            "decode 1: id \"a b\": an id holds no whitespace, '/' or '\\'",
+        ),
+        (
+            &format!("{SWD_TABLE}\n{SWD_TABLE}"),
+            "decode \"swd\": id is used twice",
+        ),
+    ] {
+        assert_eq!(refused(&fixture(), &decode_op(recipe)), wanted, "{recipe}");
+    }
+    let inline = format!("{}decode = []\n", head_1_1());
+    assert_eq!(
+        refused(&inline, &decode_op(SWD_TABLE)),
+        "`decode` is an inline array, `decode = [...]`; the editor edits `[[decode]]` tables only"
+    );
+    let unnamed = "recording_id = \"x\"\n";
+    assert_eq!(
+        refused(unnamed, &decode_op(SWD_TABLE)),
+        "the file names no format, and [[decode]] tables need \"tickwave-annotations/1.1\""
+    );
+    let other = "format = \"tickwave-annotations/2\"\n";
+    assert_eq!(
+        refused(other, &decode_op(SWD_TABLE)),
+        "the file's format is \"tickwave-annotations/2\", not tickwave-annotations/1"
+    );
+    assert!(
+        refused(&fixture(), r#"{"op": "decode", "recipe": "", "x": 1}"#)
+            .starts_with("the edit: unknown field `x`")
+    );
+}

@@ -32,7 +32,7 @@ pub const FORMAT: &str = "tickwave-annotations/1";
 const MINOR: u32 = 1;
 
 /// The minor version a format names, `FORMAT` itself being minor 0: None for any other format.
-fn minor(format: &str) -> Option<u32> {
+pub(crate) fn minor(format: &str) -> Option<u32> {
     let rest = format.strip_prefix(FORMAT)?;
     if rest.is_empty() {
         return Some(0);
