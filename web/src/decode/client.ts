@@ -8,6 +8,7 @@ import type {
   Analyses,
   Bound,
   Change,
+  Cited,
   DecodePush,
   DecodeRequest,
   DecodeWindow,
@@ -133,8 +134,12 @@ export class Decoding {
     return call({ op: "select", key: this.key, analysis, item }, signal);
   }
 
-  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], signal?: AbortSignal): Promise<ListPage> {
-    return call({ op: "list", key: this.key, analysis, hidden, conditions, rows }, signal);
+  cite(citation: string, signal?: AbortSignal): Promise<Cited> {
+    return call({ op: "cite", key: this.key, citation }, signal);
+  }
+
+  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null = null, signal?: AbortSignal): Promise<ListPage> {
+    return call({ op: "list", key: this.key, analysis, hidden, conditions, rows, item }, signal);
   }
 
   text(analysis: number, lines: readonly [number, number], signal?: AbortSignal): Promise<TextPage> {

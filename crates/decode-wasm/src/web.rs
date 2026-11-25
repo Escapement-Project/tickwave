@@ -138,6 +138,11 @@ impl DecodeSession {
         self.s.progress().to_string()
     }
 
+    #[wasm_bindgen(js_name = recordLine)]
+    pub fn record_line(&self) -> String {
+        self.s.record_line().to_string()
+    }
+
     pub fn aliases(&self) -> String {
         self.s.aliases().to_string()
     }
@@ -178,6 +183,12 @@ impl DecodeSession {
         Ok(self.s.select(analysis, key).to_string())
     }
 
+    pub fn cite(&self, citation: &str) -> String {
+        self.s.cite(citation).to_string()
+    }
+
+    /// Rows `from..to` of an analysis's List, and the row of `item`, a key or null, where it
+    /// lists it (`Session::list`).
     pub fn list(
         &self,
         analysis: usize,
@@ -185,10 +196,13 @@ impl DecodeSession {
         conditions: bool,
         from: usize,
         to: usize,
-    ) -> String {
-        self.s
-            .list(analysis, &hidden, conditions, from..to)
-            .to_string()
+        item: &str,
+    ) -> Result<String, JsError> {
+        let item: Option<Key> = serde_json::from_str(item).map_err(err)?;
+        Ok(self
+            .s
+            .list(analysis, &hidden, conditions, from..to, item)
+            .to_string())
     }
 
     pub fn text(&self, analysis: usize, from: usize, to: usize) -> String {

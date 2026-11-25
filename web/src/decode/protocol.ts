@@ -58,9 +58,12 @@ export type DecodeRequest =
   /** Item `item` of analysis `analysis`, as the Selected tab shows it: `Selected`, or null where
    * the window last asked for holds no such item. */
   | { id: number; op: "select"; key: string; analysis: number; item: ItemKey }
+  /** The item a citation names, and the item in full where the window last asked for holds it:
+   * `Cited`. */
+  | { id: number; op: "cite"; key: string; citation: string }
   /** Rows [a, b) of an analysis's List, its kinds `hidden` left out, or only the items holding a
-   * condition: `ListPage`. */
-  | { id: number; op: "list"; key: string; analysis: number; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number] }
+   * condition, and the row of `item` where it lists it: `ListPage`. */
+  | { id: number; op: "list"; key: string; analysis: number; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number]; item: ItemKey | null }
   /** Lines [a, b) of an analysis's text: `TextPage`. */
   | { id: number; op: "text"; key: string; analysis: number; lines: readonly [number, number] }
   /** Answers `Analyses`, the analyses as bound again; a change refused says why in `refused`. */
@@ -76,8 +79,9 @@ export type DecodeReply = { id: number; ok: true; value: unknown } | { id: numbe
 
 /** What the worker sends unasked, as a bound recording's passes run. */
 export type DecodePush =
-  /** How far each analysis's pass has gone, at most every 100 ms while one runs. */
-  | { push: "progress"; key: string; progress: Progress[] }
+  /** How far each analysis's pass has gone, and the view's line on the decode record, at most
+   * every 100 ms while one runs. */
+  | { push: "progress"; key: string; progress: Progress[]; line: string | null }
   /** The aliases, when one's state changes. */
   | { push: "aliases"; key: string; aliases: Aliases }
   /** The analyses, when what they take from the record changes. */
@@ -130,6 +134,10 @@ export interface AnalysisInfo {
   readonly record: string;
   /** Whether the record gives its chain whole. */
   readonly held: boolean;
+  /** Where its result comes from: the record, which gives its chain whole, or the pass, with why
+   * not the record. */
+  readonly from: "record" | "pass" | "window";
+  readonly why: string | null;
 }
 
 export interface DecoderInfo {
@@ -178,6 +186,9 @@ export interface Bound {
   readonly analyses: Analyses;
   readonly aliases: Aliases;
   readonly progress: readonly Progress[];
+  /** The view's line on the decode record, where it doesn't give every analysis whole, with the
+   * passes' progress. */
+  readonly line: string | null;
 }
 
 /** A spanned field of an item on the wire: what it tries to show, fullest first, the role that
@@ -224,9 +235,20 @@ export interface LaneAnswer {
   readonly paint?: readonly (readonly [number, number, number])[];
 }
 
+/** An item, by its analysis and key, and its span on the axis, where the store holds it. */
+export interface ItemAt {
+  readonly analysis: number;
+  readonly key: ItemKey;
+  readonly start: number | null;
+  readonly end: number | null;
+}
+
 export interface Selected {
   readonly analysis: number;
   readonly key: ItemKey;
+  /** Its span on the axis: an open item's to where the decode has settled. */
+  readonly start: number;
+  readonly end: number;
   /** Its kind's name, which previous and next step through. */
   readonly kind: string;
   readonly heading: string;
@@ -243,11 +265,11 @@ export interface Selected {
     readonly more: number;
   }[];
   readonly unknowns: readonly string[];
-  readonly links: readonly { readonly role: string; readonly citation: string; readonly target: { readonly analysis: number; readonly key: ItemKey } | null }[];
-  readonly readers: readonly { readonly analysis: number; readonly key: ItemKey; readonly title: string; readonly fields: readonly (readonly [string, string])[] }[];
+  readonly links: readonly { readonly role: string; readonly citation: string; readonly target: ItemAt | null }[];
+  readonly readers: readonly { readonly at: ItemAt; readonly title: string; readonly fields: readonly (readonly [string, string])[] }[];
   readonly moreReaders: string | null;
-  readonly previous: ItemKey | null;
-  readonly next: ItemKey | null;
+  readonly previous: ItemAt | null;
+  readonly next: ItemAt | null;
   /** Its readers, previous and next are still being read. */
   readonly reading: boolean;
   /** What the tab shows, as lines of text. */
@@ -257,6 +279,8 @@ export interface Selected {
 export interface ListPage {
   readonly reading: boolean;
   readonly total: number;
+  /** The row of the item asked about, where the list holds it. */
+  readonly row: number | null;
   readonly rows: readonly {
     readonly key: ItemKey;
     readonly time: string;
@@ -273,8 +297,30 @@ export interface ListPage {
 export interface TextPage {
   readonly reading: boolean;
   readonly total: number;
-  readonly lines: readonly { readonly start: number; readonly time: string; readonly text: string; readonly from: readonly ItemKey[] }[];
+  /** Each line's items once, with their spans, and each character's item by its place among them. */
+  readonly lines: readonly {
+    readonly start: number;
+    readonly time: string;
+    readonly text: string;
+    readonly items: readonly { readonly key: ItemKey; readonly start: number | null; readonly end: number | null }[];
+    readonly from: readonly number[];
+  }[];
 }
+
+/** The item a citation names: its analysis, key and anchor on the axis, and the item in full where
+ * the window last asked for holds it, else why not and the window to show, [start, end] on the
+ * axis, for the decode to hold it there; or only why, where it names none of the analyses
+ * bound. */
+export type Cited =
+  | {
+      readonly analysis: number;
+      readonly key: ItemKey;
+      readonly anchor: number;
+      readonly selected: Selected | null;
+      readonly why: string | null;
+      readonly window: readonly [number, number] | null;
+    }
+  | { readonly analysis?: undefined; readonly why: string };
 
 /** The reads made for a recording: fetched ahead in parallel, and read synchronously where
  * nothing fetched ahead held them. */

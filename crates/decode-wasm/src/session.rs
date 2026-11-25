@@ -10,7 +10,7 @@ use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{Id, Item, Schema, SeqId, Setting, SettingType, Tick, Time};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::{
-    Asked, BindFailure, Change, DecodeOptions, Record, Running, cite, held,
+    Asked, BindFailure, Change, DecodeOptions, Origin, Record, Running, cite, held,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -267,6 +267,10 @@ impl Session {
             });
         let kinds: Vec<&str> = lane.schema.kinds.iter().map(|k| k.name.as_ref()).collect();
         let roles: Vec<&str> = lane.schema.roles.iter().map(|r| r.as_ref()).collect();
+        let (from, why) = match r.origin(k) {
+            Origin::Record => ("record", None),
+            Origin::Pass(why) => ("pass", Some(why)),
+        };
         json!({
             "id": name,
             "label": lane.name,
@@ -283,6 +287,8 @@ impl Session {
             "settings": settings,
             "record": r.recorded(k),
             "held": r.held(k),
+            "from": from,
+            "why": why,
         })
     }
 
@@ -300,6 +306,12 @@ impl Session {
             })
             .collect();
         json!(reached)
+    }
+
+    /// The view's line on the decode record, where it doesn't give every analysis whole, with the
+    /// passes' progress; null where it does.
+    pub fn record_line(&self) -> Json {
+        json!(self.running.record_line())
     }
 
     /// The sidecar's aliases of decoded items as markers, and each one's state as a line.
@@ -576,17 +588,26 @@ impl Session {
                 })
             })
             .collect();
-        let target =
-            |t: Option<(usize, Id)>| t.map(|(b, id)| json!({"analysis": b, "key": Key::from(id)}));
+        let at = |b: usize, id: Id| {
+            let (start, end) = self
+                .span(b, id, &window)
+                .unwrap_or((Json::Null, Json::Null));
+            json!({"analysis": b, "key": Key::from(id), "start": start, "end": end})
+        };
         let links: Vec<Json> = (sel.links.iter())
-            .map(|l| json!({"role": l.role, "citation": l.citation, "target": target(l.target)}))
+            .map(|l| json!({"role": l.role, "citation": l.citation, "target": l.target.map(|(b, id)| at(b, id))}))
             .collect();
         let readers: Vec<Json> = (sel.readers.iter())
-            .map(|rd| json!({"analysis": rd.analysis, "key": Key::from(rd.id), "title": rd.title, "fields": rd.fields}))
+            .map(|rd| json!({"at": at(rd.analysis, rd.id), "title": rd.title, "fields": rd.fields}))
             .collect();
+        let (start, end) = self
+            .span(a, id, &window)
+            .unwrap_or((Json::Null, Json::Null));
         json!({
             "analysis": a,
             "key": key,
+            "start": start,
+            "end": end,
             "kind": sel.kind,
             "heading": sel.heading,
             "when": sel.when,
@@ -598,10 +619,66 @@ impl Session {
             "links": links,
             "readers": readers,
             "moreReaders": sel.more_readers,
-            "previous": sel.previous.map(Key::from),
-            "next": sel.next.map(Key::from),
+            "previous": sel.previous.map(|id| at(a, id)),
+            "next": sel.next.map(|id| at(a, id)),
             "reading": sel.reading,
             "text": sel.as_text(),
+        })
+    }
+
+    /// Item `id` of analysis `k`'s span on the axis, in the store `window` meets: an open one to
+    /// where it has settled.
+    fn span(&self, k: usize, id: Id, window: &Range<i64>) -> Option<(Json, Json)> {
+        let r = &self.running;
+        let src = r.source(k, window);
+        let item = src.items.get(&id)?;
+        let map = r.lanes[k].map;
+        let end = item.end.unwrap_or(src.settled.max(item.start));
+        Some((
+            json!(map.axis_saturating(item.start) as f64),
+            json!(map.axis_saturating(end) as f64),
+        ))
+    }
+
+    /// The item `citation` names, for a view setting its selection: the analysis's place, the
+    /// item's key and its anchor on the axis, and the item in full where the store the window last
+    /// asked for holds it. Where it doesn't, why not, and the window to show for the decode to
+    /// hold it there (`Running::window_for`); where it names none of the analyses bound, why.
+    pub fn cite(&self, citation: &str) -> Json {
+        let r = &self.running;
+        let (k, id) = match r.find(citation) {
+            Ok(at) => at,
+            Err(why) => return json!({"why": format!("{citation}: {why}")}),
+        };
+        let anchor = r.lanes[k].map.axis_saturating(id.anchor);
+        let selected = self.select(k, Key::from(id));
+        let (why, window) = match selected.is_null() {
+            false => (None, None),
+            true => {
+                let asked = match &self.asked {
+                    Some((asked, _)) => asked.clone(),
+                    None => {
+                        let tb = r.recording.timebase();
+                        Asked {
+                            window: 0..r.recording.length().max(1),
+                            width: 1000.0,
+                            per_second: tb.num() as f64 / tb.den() as f64,
+                        }
+                    }
+                };
+                let w = r.window_for(k, anchor, &asked);
+                let why =
+                    format!("{citation}: missing, the decode holds no such item at its anchor");
+                (Some(why), Some([w.start as f64, w.end as f64]))
+            }
+        };
+        json!({
+            "analysis": k,
+            "key": Key::from(id),
+            "anchor": anchor as f64,
+            "selected": selected,
+            "why": why,
+            "window": window,
         })
     }
 
@@ -610,14 +687,23 @@ impl Session {
     }
 
     /// Rows `from..to` of analysis `a`'s List, its kinds `hidden` left out, or only the items
-    /// holding a condition: none while its store is still being read.
-    pub fn list(&self, a: usize, hidden: &[u16], conditions: bool, rows: Range<usize>) -> Json {
+    /// holding a condition, and the row of `item` where it lists it: none while its store is
+    /// still being read.
+    pub fn list(
+        &self,
+        a: usize,
+        hidden: &[u16],
+        conditions: bool,
+        rows: Range<usize>,
+        item: Option<Key>,
+    ) -> Json {
         let r = &self.running;
+        let reading = json!({"reading": true, "total": 0, "rows": [], "row": null});
         let (Some(index), Some(lane)) = (self.indexes.get(a), r.lanes.get(a)) else {
-            return json!({"reading": true, "total": 0, "rows": []});
+            return reading;
         };
         if !index.read() {
-            return json!({"reading": true, "total": 0, "rows": []});
+            return reading;
         }
         let hidden: Vec<escapement_tickwave_decode::KindId> = hidden
             .iter()
@@ -651,7 +737,8 @@ impl Session {
                 }))
             })
             .collect();
-        json!({"reading": false, "total": shown.len(), "rows": out})
+        let row = item.and_then(|k| shown.row(k.id()));
+        json!({"reading": false, "total": shown.len(), "rows": out, "row": row})
     }
 
     /// Lines `from..to` of analysis `a`'s text, each with its start on the axis and as a time,
@@ -667,13 +754,23 @@ impl Session {
         let all = index.lines();
         let tb = r.recording.timebase();
         let range = lines.start.min(all.len())..lines.end.min(all.len());
+        let window = self.window_asked();
         let out: Vec<Json> = (all[range].iter())
             .map(|l| {
-                let from: Vec<Key> = l.from.iter().map(|&id| Key::from(id)).collect();
+                let (items, from) = l.items();
+                let items: Vec<Json> = (items.into_iter())
+                    .map(|id| {
+                        let (start, end) = self
+                            .span(a, id, &window)
+                            .unwrap_or((Json::Null, Json::Null));
+                        json!({"key": Key::from(id), "start": start, "end": end})
+                    })
+                    .collect();
                 json!({
                     "start": lane.map.axis_saturating(l.start) as f64,
                     "time": escapement_tickwave_present::time(&lane.map, tb, l.start),
                     "text": l.text,
+                    "items": items,
                     "from": from,
                 })
             })

@@ -404,7 +404,9 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
     let a = settled_answer(&mut s);
-    settle(&mut s, |s| s.list(0, &[], false, 0..1)["reading"] == false);
+    settle(&mut s, |s| {
+        s.list(0, &[], false, 0..1, None)["reading"] == false
+    });
     let transfer = (a[0]["items"].as_array().unwrap().iter())
         .find(|i| !i["parts"].as_array().unwrap().is_empty())
         .unwrap();
@@ -423,7 +425,7 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     assert!(!sel["parts"].as_array().unwrap().is_empty());
     assert!(sel["parts"][0]["title"].is_string());
     assert!(sel["readers"].as_array().unwrap().len() <= 32);
-    let list = s.list(0, &[], false, 0..10);
+    let list = s.list(0, &[], false, 0..10, None);
     assert_eq!(list["reading"], false);
     assert!(list["total"].as_u64().unwrap() >= 1);
     let row = &list["rows"][0];
@@ -433,7 +435,10 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
             .unwrap()
             .contains(row["label"].as_str().unwrap())
     );
-    let conditions = s.list(0, &[], true, 0..1000);
+    // The row of the item selected, as the List scrolls to it.
+    let fifth: Key = serde_json::from_value(list["rows"][4]["key"].clone()).unwrap();
+    assert_eq!(s.list(0, &[], false, 0..1, Some(fifth))["row"], 4);
+    let conditions = s.list(0, &[], true, 0..1000, None);
     assert!(conditions["total"].as_u64().unwrap() <= list["total"].as_u64().unwrap());
     // No reference decoder declares its text: the tab answers none.
     assert_eq!(s.text(0, 0..10)["total"], 0);
@@ -886,5 +891,230 @@ fn a_window_before_the_records_first_checkpoint_plans_from_the_chains_start() {
         derive(true),
         [],
         "the derive read only what its plan fetched"
+    );
+}
+
+#[test]
+fn each_analysis_says_where_its_result_comes_from_and_the_view_where_the_record_falls_short() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let a = s.analyses();
+    assert_eq!(a["analyses"][0]["from"], "record");
+    assert_eq!(a["analyses"][0]["why"], Value::Null);
+    assert_eq!(s.record_line(), Value::Null);
+
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let a = s.analyses();
+    assert_eq!(a["analyses"][1]["from"], "pass");
+    assert_eq!(a["analyses"][1]["why"], "decode record: none");
+    let line = s.record_line();
+    assert!(
+        line.as_str()
+            .unwrap()
+            .starts_with("decode record: none; decoding, "),
+        "{line}"
+    );
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settle(&mut s, |s| s.progress()[0]["finished"] != Value::Null);
+    settle(&mut s, |s| s.progress()[1]["finished"] != Value::Null);
+    assert_eq!(s.record_line(), "decode record: none; decoded");
+}
+
+#[test]
+fn a_citation_finds_its_item_with_its_span_or_says_why_not() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    settle(&mut s, |s| {
+        s.list(0, &[], false, 0..1, None)["reading"] == false
+    });
+    let items = a[0]["items"].as_array().unwrap();
+    // A transfer with one before and after it in the window.
+    let middle = &items[items.len() / 2];
+    let key: Key = serde_json::from_value(middle["key"].clone()).unwrap();
+    let sel = s.select(0, key);
+    let citation = sel["citation"].as_str().unwrap().to_owned();
+    assert_eq!(
+        (sel["start"].as_f64(), sel["end"].as_f64()),
+        (middle["start"].as_f64(), middle["end"].as_f64())
+    );
+    for near in ["previous", "next"] {
+        let at = &sel[near];
+        assert_eq!(at["analysis"], 0, "{sel}");
+        assert!(
+            at["start"].as_f64().unwrap() < at["end"].as_f64().unwrap(),
+            "{sel}"
+        );
+        let other = s.select(0, serde_json::from_value(at["key"].clone()).unwrap());
+        assert_eq!(other["start"], at["start"], "{near}");
+    }
+    assert!(sel["previous"]["end"].as_f64() <= sel["start"].as_f64());
+    assert!(sel["next"]["start"].as_f64() >= sel["end"].as_f64());
+
+    let found = s.cite(&citation);
+    assert_eq!(found["analysis"], 0);
+    assert_eq!(found["key"], sel["key"]);
+    assert_eq!(found["anchor"].as_f64(), Some(key.anchor as f64));
+    assert_eq!(found["selected"]["citation"], citation.as_str());
+    assert_eq!(found["why"], Value::Null);
+
+    let unbound = s.cite("nowire/transfer/1");
+    assert_eq!(unbound["analysis"], Value::Null);
+    let why = unbound["why"].as_str().unwrap();
+    assert!(
+        why.starts_with("nowire/transfer/1: ") && why.contains("isn't decoded"),
+        "{why}"
+    );
+    assert!(
+        s.cite("wire/nokind/1")["why"]
+            .as_str()
+            .unwrap()
+            .contains("has no kind")
+    );
+    let missing = s.cite("wire/transfer/1");
+    assert_eq!(missing["analysis"], 0);
+    assert_eq!(missing["selected"], Value::Null);
+    assert!(
+        missing["why"].as_str().unwrap().contains("missing"),
+        "{missing}"
+    );
+}
+
+/// The citations of a transfer and of a part of it, from the SWD fixture's first read.
+fn read_citations() -> (String, String) {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    let items = a[0]["items"].as_array().unwrap();
+    let cite = |i: &Value| {
+        let key: Key = serde_json::from_value(i["key"].clone()).unwrap();
+        s.select(0, key)["citation"].as_str().unwrap().to_owned()
+    };
+    let transfer = items
+        .iter()
+        .find(|i| !i["parts"].as_array().unwrap().is_empty())
+        .unwrap();
+    let part = items
+        .iter()
+        .find(|i| i["parts"].as_array().unwrap().is_empty())
+        .unwrap();
+    (cite(transfer), cite(part))
+}
+
+/// Without a record, from the whole recording, where the pass keeps no items: a citation answers
+/// the window to show, narrower and round its anchor; shown and decoded, the item is there. One
+/// whose anchor holds no item says missing there too.
+#[test]
+fn a_citation_the_window_doesnt_decode_answers_the_window_that_does() {
+    let length = 523_583_100;
+    let (transfer, part) = read_citations();
+    for citation in [transfer.as_str(), part.as_str(), "wire/transfer/2"] {
+        // Afresh: a chain derived for the last one would hold this one's item.
+        let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+        let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+        s.window(&window(0, length, 1000.0)).unwrap();
+        settle(&mut s, |s| s.progress()[1]["finished"] != Value::Null);
+        let c = s.cite(citation);
+        assert_eq!(
+            c["selected"],
+            Value::Null,
+            "{citation}: the pass keeps none"
+        );
+        let w = c["window"].as_array().unwrap();
+        let (a, b) = (w[0].as_f64().unwrap() as i64, w[1].as_f64().unwrap() as i64);
+        let anchor = c["anchor"].as_f64().unwrap() as i64;
+        // Narrower than the whole where its items crowd; near the start, where they are few, a
+        // quarter of it derives.
+        assert!(
+            b - a <= length / 4 && a <= anchor && anchor < b,
+            "{citation}: {a}..{b}"
+        );
+        s.window(&window(a, b, 1000.0)).unwrap();
+        settled_answer(&mut s);
+        let again = s.cite(citation);
+        if citation == "wire/transfer/2" {
+            assert_eq!(again["selected"], Value::Null);
+            assert!(
+                again["why"].as_str().unwrap().contains("missing"),
+                "{again}"
+            );
+        } else {
+            assert_eq!(again["selected"]["citation"], citation, "{again}");
+            assert_eq!(again["window"], Value::Null);
+        }
+    }
+}
+
+/// The line's progress is the least of the passes': a clock on SWCLK runs its own pass beside
+/// SWD's, and the two are apart at some step.
+#[test]
+fn the_record_lines_progress_is_the_least_of_the_passes() {
+    const BOTH: &str = r#"
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "clock"
+decoder = "clock"
+version = 1
+inputs = { clock = "SWCLK" }
+"#;
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(BOTH), vec![]).unwrap();
+    let length = s.running().recording.length() as f64;
+    let (mut apart, mut seen) = (false, 0);
+    for _ in 0..100_000 {
+        let p = s.progress();
+        let shares: Vec<f64> = (p.as_array().unwrap().iter())
+            .filter(|x| x["finished"].is_null())
+            .map(|x| {
+                x["settled"]
+                    .as_f64()
+                    // Null before the pass has settled anything.
+                    .map_or(0.0, |t| t.clamp(0.0, length) / length)
+            })
+            .map(|share| (share * 100.0).floor())
+            .collect();
+        let line = s.record_line();
+        let line = line.as_str().unwrap();
+        if shares.is_empty() {
+            assert_eq!(line, "decode record: none; decoded");
+            break;
+        }
+        let least = shares.iter().copied().fold(f64::INFINITY, f64::min);
+        assert_eq!(
+            line,
+            format!("decode record: none; decoding, {least:.0} %"),
+            "{p}"
+        );
+        apart |= shares.iter().any(|&x| x != least);
+        seen += 1;
+        if s.step(&mut || false).unwrap()["ran"] == false {
+            break;
+        }
+    }
+    assert!(apart, "the passes were never apart, over {seen} steps");
+}
+
+/// A record read that doesn't give an analysis names it in the line: a clock the record never
+/// held, beside the SWD it holds.
+#[test]
+fn a_record_that_doesnt_hold_an_analysis_names_it_in_the_line() {
+    let with_clock = format!(
+        "{SWD}\n[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = {{ clock = \"SWCLK\" }}\n"
+    );
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let s = Session::bind(held, &tables(&with_clock), vec![]).unwrap();
+    assert_eq!(s.analyses()["record"], "read");
+    let line = s.record_line();
+    assert!(
+        line.as_str().unwrap().starts_with("Clock: decode record: "),
+        "{line}"
     );
 }

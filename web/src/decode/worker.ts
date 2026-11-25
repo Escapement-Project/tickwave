@@ -13,6 +13,7 @@ import {
   type Aliases,
   type Analyses,
   type Bound,
+  type Cited,
   type DecodePush,
   type DecodeReply,
   type DecodeRequest,
@@ -161,7 +162,7 @@ interface Open {
   closed: boolean;
   waiters: Set<Waiter>;
   pushedAt: number;
-  pushed: { progress: string; aliases: string; analyses: string };
+  pushed: { progress: string; line: string; aliases: string; analyses: string };
   last: Fetched["lastWindow"];
 }
 
@@ -263,7 +264,7 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
     closed: false,
     waiters: new Set(),
     pushedAt: -Infinity,
-    pushed: { progress: "", aliases: "", analyses: "" },
+    pushed: { progress: "", line: "", aliases: "", analyses: "" },
     last: null,
   };
 }
@@ -287,10 +288,11 @@ function push(o: Open, changed: boolean, now: boolean): void {
   if (now || t - o.pushedAt >= PUSH_EVERY) {
     o.pushedAt = t;
     const progress = o.session.progress();
-    if (progress !== o.pushed.progress) {
-      o.pushed.progress = progress;
+    const line = o.session.recordLine();
+    if (progress !== o.pushed.progress || line !== o.pushed.line) {
+      [o.pushed.progress, o.pushed.line] = [progress, line];
       moved = true;
-      post({ push: "progress", key: o.key, progress: JSON.parse(progress) as Progress[] });
+      post({ push: "progress", key: o.key, progress: JSON.parse(progress) as Progress[], line: JSON.parse(line) as string | null });
     }
     const aliases = o.session.aliases();
     if (aliases !== o.pushed.aliases) {
@@ -393,10 +395,13 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       sessions.set(m.key, o);
       o.catch(() => sessions.get(m.key) === o && sessions.delete(m.key));
       const s = await o;
+      const [progress, line] = [s.session.progress(), s.session.recordLine()];
+      [s.pushed.progress, s.pushed.line] = [progress, line];
       const bound: Bound = {
         analyses: JSON.parse((s.pushed.analyses = s.session.analyses())) as Analyses,
         aliases: JSON.parse((s.pushed.aliases = s.session.aliases())) as Aliases,
-        progress: JSON.parse((s.pushed.progress = s.session.progress())) as Progress[],
+        progress: JSON.parse(progress) as Progress[],
+        line: JSON.parse(line) as string | null,
       };
       step(s);
       return bound;
@@ -436,10 +441,15 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       await until(o, () => !o.reading, signal);
       return JSON.parse(o.session.select(m.analysis, JSON.stringify(m.item)));
     }
+    case "cite": {
+      const o = await opened(m.key);
+      await until(o, () => !o.reading, signal);
+      return JSON.parse(o.session.cite(m.citation)) as Cited;
+    }
     case "list": {
       const o = await opened(m.key);
       await until(o, () => !o.reading, signal);
-      return JSON.parse(o.session.list(m.analysis, Uint16Array.from(m.hidden), m.conditions, m.rows[0], m.rows[1])) as ListPage;
+      return JSON.parse(o.session.list(m.analysis, Uint16Array.from(m.hidden), m.conditions, m.rows[0], m.rows[1], JSON.stringify(m.item))) as ListPage;
     }
     case "text": {
       const o = await opened(m.key);
