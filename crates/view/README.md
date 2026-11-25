@@ -82,14 +82,16 @@ snapshots since then changed, works out the rest, and gives exactly what `query`
 the fallbacks. It keeps a digital channel's held fallback, over the extent it had, where what a
 host draws of it is as it was: the extent starts where it did and still ends inside `around`, and
 nothing before `around` changed. So a followed recording's lanes are not read over the whole
-extent at each snapshot. The strip is worked out again, as it shows the extent growing. A writer
+extent at each snapshot. The strip is worked out again, as it shows the extent growing.
+`Recording::extend` also answers a query that isn't aligned where its window hasn't moved, as a
+window the reader set doesn't move between snapshots: its columns sit at the same ticks. A writer
 takes each channel's items in that channel's order, so one channel can lag the others: past a
-channel's promise its columns are provisional. A channel changes from the earlier of its promise
-in the snapshot before and the length then, or from the start of a gap reported since, which can
-lie further back. It declines where it can't, and the caller queries whole: the query asks
-anything else, the window moved back or by more than its width, `around`'s start moved on, or the
-answer is another recording's or older than the 64 snapshots whose changes a recording keeps.
-Every answer names the recording and snapshot it was made from.
+channel's promise its columns are provisional. A channel changes from the earlier of its promise in
+the snapshot before and the length then, or from the start of a gap reported since, which can lie
+further back. It declines where it can't, and the caller queries whole: the query asks anything
+else, the window moved back or by more than its width, or at all where it isn't aligned, `around`'s
+start moved on, or the answer is another recording's or older than the 64 snapshots whose changes a
+recording keeps. Every answer names the recording and snapshot it was made from.
 
 `Recording::statistics` counts each sample whose time covers part of the interval, one that starts
 before it included, and weights its value by the time it covers there, exactly: the measured time

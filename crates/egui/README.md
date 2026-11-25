@@ -34,23 +34,22 @@ channel's coarsest level: a finished file's footer holds it, so the first frame 
 past the footer. The graph keeps room for the marker labels from that frame on whenever the
 recording has markers, read or not. A graph
 following a recording as it is written draws every frame. After each snapshot the viewer answers
-the followed request again itself, at once: it keeps the columns of the answer it holds before
-the first tick the snapshot changed, and reads only from there, its window ending at the now the
-graph gave it last. The graph asks again only when what it asks changes, or when the window has
-moved past what the answer covers; there is no timer. A change of the channels drawn is asked at
-once. Any other change waits only for a request of the graph's own under way, so a pan draws its
-answers as they come rather than cancelling each one. It cancels a snapshot's follow-up, which
-the next snapshot runs again. An answer covers its window and at least a width either side, so a
-moving now alone asks nothing: the graph draws the answer it holds, moved to the window on
-screen, and the trace scrolls every frame. A followed window's columns sit at fixed ticks, so its
-answer's window ends a whole column on, and now scrolls the picture between columns.
-`Viewer::answer` gives the latest answer, with the window's and the selection's statistics for a
-host's panel. `Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken,
-or a query runs, a follow-up included, so the answer drawn may be older than the view. Once it is
-false, a followed window's answer is of the last snapshot given, unless `Viewer::failure` says
-why not. `Viewer::failure` says why the last query or snapshot failed. `Viewer::recording` reads
-the recording itself, for what it says of the whole capture: samples lost, gaps, sources and
-markers.
+the last request again itself, at once, whatever its window: it keeps the columns of the answer it
+holds before the first tick the snapshot changed, and reads only from there. A followed window ends
+at the now the graph gave it last. The graph asks again only when what it asks changes, or when the
+window has moved past what the answer covers; there is no timer. A change of the channels drawn is
+asked at once. Any other change waits only for a request of the graph's own under way, so a pan
+draws its answers as they come rather than cancelling each one. It cancels a snapshot's follow-up,
+which the next snapshot runs again. An answer covers its window and at least a width either side, so
+a moving now alone asks nothing: the graph draws the answer it holds, moved to the window on screen,
+and the trace scrolls every frame. A followed window's columns sit at fixed ticks, so its answer's
+window ends a whole column on, and now scrolls the picture between columns. `Viewer::answer` gives
+the latest answer, with the window's and the selection's statistics for a host's panel.
+`Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query runs,
+a follow-up included, so the answer drawn may be older than the view. Once it is false, the answer
+is of the last snapshot given, unless `Viewer::failure` says why not. `Viewer::failure` says why the
+last query or snapshot failed. `Viewer::recording` reads the recording itself, for what it says of
+the whole capture: samples lost, gaps, sources and markers.
 
 ## A recording being written
 
