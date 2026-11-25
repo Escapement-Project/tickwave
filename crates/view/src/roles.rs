@@ -125,14 +125,21 @@ pub struct Stretch {
 /// where several cover a column, the latest draws it. A span naming a role `roles` doesn't hold
 /// draws nothing, so what lies under it shows. Neighbours in one role are one stretch.
 pub fn stretches(spans: &[(i64, i64, &str)], roles: &[Role], px0: i64, px1: i64) -> Vec<Stretch> {
+    let placed: Vec<(i64, i64, usize)> = (spans.iter())
+        .filter_map(|&(from, to, role)| {
+            Some((from, to, roles.iter().position(|r| r.name == role)?))
+        })
+        .collect();
+    stretches_by_place(&placed, px0, px1)
+}
+
+/// `stretches`, of spans that each give their role by its place among the roles.
+pub fn stretches_by_place(spans: &[(i64, i64, usize)], px0: i64, px1: i64) -> Vec<Stretch> {
     // (column, span, whether it begins there); a span is its place in sidecar order and its role's.
     let mut marks: Vec<(i64, usize, bool)> = Vec::new();
     let mut kept: Vec<usize> = Vec::new();
-    for &(from, to, role) in spans {
+    for &(from, to, r) in spans {
         let (from, to) = (from.max(px0), to.min(px1));
-        let Some(r) = roles.iter().position(|r| r.name == role) else {
-            continue;
-        };
         if to <= from {
             continue;
         }
