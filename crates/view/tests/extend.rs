@@ -734,6 +734,89 @@ fn an_extended_answer_is_a_fresh_querys_with_runs_starting_every_other_batch() {
     }
 }
 
+/// Windows of their own, each set once at snapshot 60 a way from the extent's end there and held
+/// still, answered fresh and extended after every snapshot after it, for each of `seeds`: the
+/// extended answer held against the fresh one by `same`. Each window's extends and refusals.
+fn own_windows_every_snapshot(seeds: std::ops::RangeInclusive<u64>) -> Vec<(i64, i64, u32, u32)> {
+    // (from the extent's end, width, columns): columns of 57 1/7 ticks, of 111 1/9 reading the
+    // overview, of 80, under a tick each, a window ahead of the data, and one before tick 0 whose
+    // `around` starts there too.
+    let windows: [(i64, i64, u32); 6] = [
+        (-300, 400, 7),
+        (-1200, 1000, 9),
+        (-10, 50, 60),
+        (0, 640, 8),
+        (500, 3000, 11),
+        (-6000, 273, 13),
+    ];
+    let cancel = AtomicBool::new(false);
+    let mut counts: Vec<(i64, i64, u32, u32)> =
+        windows.iter().map(|&(a, w, _)| (a, w, 0, 0)).collect();
+    for seed in seeds {
+        let mut rec = Recorder::new(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15), 1 << 40);
+        let cache = Cache::new(if seed % 2 == 0 { 0 } else { 1 << 20 });
+        let mut live: Option<Recording> = None;
+        let mut held: Vec<Option<(Answer, Query)>> = windows.iter().map(|_| None).collect();
+        let mut queries: Vec<Option<Query>> = windows.iter().map(|_| None).collect();
+        for n in 0..250u64 {
+            let snapshot = rec.batch();
+            match &mut live {
+                None => {
+                    live =
+                        Some(Recording::live(snapshot, rec.file.clone(), cache.clone()).unwrap());
+                }
+                Some(r) => r.update(snapshot).unwrap(),
+            }
+            let r = live.as_ref().unwrap();
+            let Some(extent) = r.extent() else {
+                continue;
+            };
+            if n < 60 {
+                continue;
+            }
+            for (k, &(from_end, width, columns)) in windows.iter().enumerate() {
+                let q = queries[k].get_or_insert_with(|| {
+                    let start = extent.end + from_end;
+                    let mut q = query(start..start + width, columns, Some((P, 9)));
+                    q.aligned = false;
+                    q
+                });
+                let at = format!(
+                    "seed {seed}, snapshot {n}, {width} ticks in {columns} columns, window {:?}",
+                    q.window
+                );
+                let fresh = r.query(q, &cancel).unwrap();
+                let next = match &held[k] {
+                    Some((answer, asked)) => match r.extend(answer, asked, q, &cancel).unwrap() {
+                        Some(e) => {
+                            same(&e, answer, &fresh, &at);
+                            counts[k].2 += 1;
+                            e
+                        }
+                        None => {
+                            counts[k].3 += 1;
+                            fresh
+                        }
+                    },
+                    None => fresh,
+                };
+                held[k] = Some((next, q.clone()));
+            }
+        }
+    }
+    counts
+}
+
+#[test]
+fn a_window_of_its_own_extended_is_a_fresh_querys_after_every_snapshot() {
+    for (from_end, width, extended, refused) in own_windows_every_snapshot(1..=6) {
+        assert!(
+            extended > 1000 && refused == 0,
+            "{width} ticks from {from_end}: {extended} extended, {refused} refused"
+        );
+    }
+}
+
 /// A live recording of V and I at a pair every 10 ticks to tick 1,990, in blocks of 16 samples,
 /// each item promising its tick, read through `file`, and its writer.
 fn pairs_to_1990(file: &Arc<Growing>) -> (Writer, Recording) {
@@ -830,6 +913,56 @@ fn an_extend_keeps_the_columns_before_the_first_change_and_reads_from_there() {
     rec.query(&q, &cancel).unwrap();
     let all = file.reads.lock().unwrap().len();
     assert!(all > 4 * reads.len(), "{all} against {}", reads.len());
+}
+
+/// A window of its own, not aligned, its columns 400 / 7 ticks: column 12 runs from 1,985 5/7 to
+/// 2,042 6/7, so it holds the last pair, at 1,990.
+#[test]
+fn a_window_of_its_own_keeps_its_columns_before_the_first_change() {
+    let file = Arc::new(Growing::default());
+    let (mut w, mut rec) = pairs_to_1990(&file);
+    let cancel = AtomicBool::new(false);
+    let mut asked = Query::new(1700..2100, 7);
+    asked.channels = vec![I];
+    let mut held = rec.query(&asked, &cancel).unwrap();
+    assert_eq!((held.around.clone(), held.grid.count), (1300..2500, 21));
+    let Drawn::Analog { columns, .. } = &mut held.channels[0] else {
+        panic!("I is analog")
+    };
+    for k in [11, 12] {
+        columns.min[k] = -1.0;
+    }
+    for n in 200..203u64 {
+        w.sample(V, 3300 + n % 7).unwrap();
+        w.sample(I, 1_000_000 + n * 37).unwrap();
+    }
+    w.flush(2021).unwrap();
+    let snapshot = w.snapshot();
+    file.bytes.lock().unwrap().extend(w.take_output());
+    rec.update(snapshot).unwrap();
+    let extended = rec.extend(&held, &asked, &asked, &cancel).unwrap().unwrap();
+    let fresh = rec.query(&asked, &cancel).unwrap();
+    let (Drawn::Analog { columns: e, .. }, Drawn::Analog { columns: f, .. }) =
+        (&extended.channels[0], &fresh.channels[0])
+    else {
+        panic!("I is analog")
+    };
+    assert_eq!(e.min[11], -1.0, "kept");
+    assert_ne!(f.min[11], -1.0);
+    assert_eq!(
+        &e.min[12..],
+        &f.min[12..],
+        "worked out again from column 12"
+    );
+    assert_eq!(&e.max, &f.max);
+    let mut moved = asked.clone();
+    moved.window = 1701..2101;
+    assert!(
+        rec.extend(&held, &asked, &moved, &cancel)
+            .unwrap()
+            .is_none(),
+        "moved by a tick: its columns sit at other ticks"
+    );
 }
 
 #[test]

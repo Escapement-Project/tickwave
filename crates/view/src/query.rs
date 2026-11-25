@@ -321,9 +321,24 @@ impl Drawn {
     }
 }
 
-/// Where column `k` of an aligned grid starts.
+/// The tick column `k` of `g` starts in: the whole tick at or before its edge, which on an
+/// aligned grid is a tick.
 fn start_of(g: &Grid, k: usize) -> i64 {
-    (g.x0 + k as f64 * g.per) as i64
+    (g.x0 + k as f64 * g.per).floor() as i64
+}
+
+/// The column of `g` tick `t` falls in, as the columns place a tick: at or past column `k`'s
+/// edge `x0 + k × per`, in f64, and before the next one's. 0 before the grid, `count` past it.
+fn column_of(g: &Grid, t: i64) -> usize {
+    let (t, edge) = (t as f64, |k: usize| g.x0 + k as f64 * g.per);
+    let mut k = ((t - g.x0) / g.per).floor().clamp(0.0, g.count as f64) as usize;
+    while k > 0 && edge(k) > t {
+        k -= 1;
+    }
+    while k < g.count && edge(k + 1) <= t {
+        k += 1;
+    }
+    k
 }
 
 /// The columns of `g` that any tick of [from, to) falls in.
@@ -389,11 +404,12 @@ impl Recording {
 
     /// What `query` answers, worked out from `held`, this recording's answer to `asked`: the
     /// columns before the first tick any snapshot since changed are kept, and the rest is worked
-    /// out as `query` would, statistics whole. Both queries are aligned, and `query` asks what
-    /// `asked` did, its window moved later by at most its width; their statistics may differ.
-    /// None where it can't, for a whole query instead: `query` asks anything else, `held` is
-    /// another recording's or older than the changes it keeps, or `around`'s start moved, since
-    /// a column's range is joined to the one before it back to there.
+    /// out as `query` would, statistics whole. `query` asks what `asked` did, their statistics
+    /// aside, with its window moved later by at most its width where both are aligned, and not
+    /// moved where neither is. None where it can't, for a whole query instead: `query` asks
+    /// anything else, `held` is another recording's or older than the changes it keeps, or
+    /// `around`'s start moved, since a column's range is joined to the one before it back to
+    /// there.
     ///
     /// A digital channel's fallback is the held one, over the extent it had, where what a host
     /// draws of it is as it was: the extent starts where it did and ends inside `around`, the
@@ -418,8 +434,7 @@ impl Recording {
         let width = before.window.end - before.window.start;
         let moved = now.window.start - before.window.start;
         if !same
-            || !before.aligned
-            || !now.aligned
+            || before.aligned != now.aligned
             || (held.window.clone(), held.around.clone(), held.grid)
                 != (before.window.clone(), before.around.clone(), before.grid)
             || now.window.end - now.window.start != width
@@ -457,11 +472,10 @@ impl Recording {
                 return Ok(None);
             }
             // The column holding the first tick that changed is worked out again, and those after.
-            let first = i128::from(changed.from(c, now.grid.per)) - i128::from(now.around.start);
-            let column = first.div_euclid(now.grid.per as i128);
+            let column = column_of(&now.grid, changed.from(c, now.grid.per));
             keep.push(Keep {
                 held: drawn,
-                from: column.clamp(0, before.grid.count.min(now.grid.count) as i128) as usize,
+                from: column.min(before.grid.count),
             });
         }
         self.answer(query, now, &keep, &kept, &Reading::new(cancel), How::Exact)
@@ -634,9 +648,9 @@ impl Recording {
     }
 
     /// Channel `c` over `range` on `g`. With a `window`, an analog channel's single samples
-    /// where there are few enough, and its fit over the window. With `keep`, on an aligned grid,
-    /// the columns before its `from` are the held ones, and only data from there on is read for
-    /// the columns. A sketch takes the channel's coarsest level and no single samples.
+    /// where there are few enough, and its fit over the window. With `keep`, the columns before
+    /// its `from` are the held ones, and only data from there on is read for the columns. A
+    /// sketch takes the channel's coarsest level and no single samples.
     #[expect(
         clippy::too_many_arguments,
         reason = "a channel, its grid and range, what it draws with, and what it keeps"
@@ -668,21 +682,14 @@ impl Recording {
             Place::Digital { gaps, .. } => {
                 let mut cols = DigitalColumns::empty(g.count);
                 let mut piece = DigitalColumns::empty(g.count);
-                // A column's state is its own ticks' alone.
-                let from = match keep {
+                let held = match keep {
                     Some(Keep {
                         held: Drawn::Digital { columns: h, .. },
                         from,
-                    }) => {
-                        cols.state[..from].copy_from_slice(&h.state[..from]);
-                        cols.at[..from].copy_from_slice(&h.at[..from]);
-                        cols.edges[..from].copy_from_slice(&h.edges[..from]);
-                        cols.high[..from].copy_from_slice(&h.high[..from]);
-                        cols.known[..from].copy_from_slice(&h.known[..from]);
-                        from
-                    }
-                    _ => 0,
+                    }) => Some((h, from)),
+                    _ => None,
                 };
+                let from = held.map_or(0, |h| h.1);
                 for span in &spans {
                     let span = match from {
                         0 => span.clone(),
@@ -691,6 +698,16 @@ impl Recording {
                     if span.end > span.start {
                         self.digital_span(c, place, g, span, level, &mut cols, &mut piece, r)?;
                     }
+                }
+                // A column's state is its own ticks' alone. Copied after the spans: one that
+                // starts at a tick before a kept column's end on a grid that isn't aligned
+                // reaches into that column.
+                if let Some((h, from)) = held {
+                    cols.state[..from].copy_from_slice(&h.state[..from]);
+                    cols.at[..from].copy_from_slice(&h.at[..from]);
+                    cols.edges[..from].copy_from_slice(&h.edges[..from]);
+                    cols.high[..from].copy_from_slice(&h.high[..from]);
+                    cols.known[..from].copy_from_slice(&h.known[..from]);
                 }
                 // The gaps `range` reaches: they lie in order and apart.
                 let first = gaps.partition_point(|x| x.to <= range.start);
@@ -1117,9 +1134,43 @@ mod tests {
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 
-    use super::{Query, WHOLE_COLUMNS, WHOLES};
+    use super::{Query, WHOLE_COLUMNS, WHOLES, column_of};
     use crate::cache::Cache;
+    use crate::columns::Grid;
     use crate::recording::Recording;
+
+    /// Ticks the quotient `(t - x0) / per` puts a column past where the edges `x0 + k × per` do,
+    /// and one it puts a column short, each a column of 60 / 2,691 and 3 / 2,952 ticks.
+    #[test]
+    fn a_tick_falls_in_the_column_its_edges_place_it_in() {
+        for (x0, width, columns, t, k) in [(-51, 60, 2691, 69, 5381), (903, 3, 2952, 905, 1968)] {
+            let g = Grid {
+                x0: f64::from(x0),
+                per: f64::from(width) / f64::from(columns),
+                count: 3 * columns as usize,
+            };
+            let quotient = ((t as f64 - g.x0) / g.per).floor() as usize;
+            assert_ne!(
+                quotient, k,
+                "{x0} + {width} / {columns}: the quotient agrees"
+            );
+            let edge = |k: usize| g.x0 + k as f64 * g.per;
+            assert!(
+                edge(k) <= t as f64 && (t as f64) < edge(k + 1),
+                "{x0} + {width} / {columns}: tick {t} lies outside column {k}"
+            );
+            assert_eq!(column_of(&g, t), k, "{x0} + {width} / {columns}, tick {t}");
+        }
+        let g = Grid {
+            x0: 100.0,
+            per: 2.5,
+            count: 4,
+        };
+        assert_eq!(
+            [99, 100, 102, 103, 109, 110, 111].map(|t| column_of(&g, t)),
+            [0, 0, 0, 1, 3, 4, 4]
+        );
+    }
 
     #[test]
     fn a_finished_recording_keeps_the_last_few_columns_over_its_extent() {
