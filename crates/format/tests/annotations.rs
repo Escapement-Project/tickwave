@@ -967,3 +967,72 @@ fn a_generator_file_is_named_by_its_head_of_this_major_version_only() {
     let other = GENERATED.replacen("tickwave-annotations/1", "tickwave-annotations/2", 1);
     assert_eq!(generator_source(&other), None);
 }
+
+/// A hand-written file's include order and annotation count read through `toml_edit` as the
+/// `toml` crate's serde reads them: the same lists and counts, and None for the same files, over
+/// the fixtures' sidecars and files that give either key another shape, or aren't TOML.
+#[test]
+fn include_order_and_count_read_as_the_toml_crate_reads_them() {
+    use escapement_tickwave_format::annotations::{hand_written_count, include_order};
+    #[derive(serde::Deserialize)]
+    struct Include {
+        #[serde(default)]
+        include: Vec<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Annotations {
+        #[serde(default)]
+        annotation: Vec<toml::Value>,
+    }
+    let fixtures = ["identify-swd", "roles"].map(|f| {
+        let path = format!(
+            "{}/../../web/fixtures/{f}.annotations.toml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(path).unwrap()
+    });
+    let mut cases: Vec<String> = fixtures.to_vec();
+    cases.extend(
+        [
+            "",
+            "# nothing\n",
+            "x = 1\n",
+            "include = []\n",
+            "include = ['a.jsonl', \"b.jsonl\"]\n",
+            "\"include\" = ['a.jsonl']\n",
+            "include = 'a.jsonl'\n",
+            "include = [1]\n",
+            "include = ['a.jsonl', 1]\n",
+            "include = [['a.jsonl']]\n",
+            "[[include]]\nx = 1\n",
+            "[include]\na = 'b'\n",
+            "include.a = 'b'\n",
+            "include = ['a']\ninclude = ['b']\n",
+            "include = [\n",
+            "[[annotation]]\nid = 'a'\n\n[[annotation]]\nid = 'b'\n",
+            "annotation = [1, 'x', {}]\n",
+            "annotation = []\n",
+            "annotation = 1\n",
+            "[annotation]\nid = 'a'\n",
+            "annotation.id = 'a'\n",
+            "include = ['a.jsonl']\n\n[[annotation]]\nid = 'a'\n",
+            "[[annotation]]\nid = 'a'\n[annotation.values]\nx = '1'\n",
+            "[[annotation]\n",
+            "a = \n",
+        ]
+        .map(str::to_owned),
+    );
+    let (mut refused, mut read) = (0, 0);
+    for text in &cases {
+        let theirs = toml::from_str::<Include>(text).ok().map(|i| i.include);
+        assert_eq!(include_order(text), theirs, "{text}");
+        let count = toml::from_str::<Annotations>(text)
+            .ok()
+            .map(|a| a.annotation.len());
+        assert_eq!(hand_written_count(text), count, "{text}");
+        refused += usize::from(theirs.is_none()) + usize::from(count.is_none());
+        read += usize::from(theirs.is_some_and(|i| !i.is_empty()))
+            + usize::from(count.is_some_and(|n| n > 0));
+    }
+    assert!(refused > 8 && read > 8, "{refused} refused, {read} read");
+}

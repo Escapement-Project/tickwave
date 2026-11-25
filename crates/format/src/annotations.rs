@@ -678,28 +678,32 @@ pub fn generator_roles(text: &str) -> Vec<serde_json::Value> {
         .unwrap_or_default()
 }
 
-/// The files a hand-written file includes, in its order; None when its TOML doesn't read.
+/// The files a hand-written file includes, in its order; None when its TOML doesn't read or its
+/// `include` isn't a list of strings. Read through `toml_edit`, as the editor reads the file, so a
+/// converter that bundles and edits sidecars carries one TOML parser.
 #[cfg(feature = "toml")]
 pub fn include_order(hand: &str) -> Option<Vec<String>> {
-    #[derive(Deserialize)]
-    struct Include {
-        #[serde(default)]
-        include: Vec<String>,
+    let doc = toml_edit::Document::parse(hand).ok()?;
+    match doc.as_table().get("include") {
+        None => Some(Vec::new()),
+        Some(item) => (item.as_array()?.iter())
+            .map(|v| v.as_str().map(str::to_owned))
+            .collect(),
     }
-    toml::from_str::<Include>(hand).ok().map(|i| i.include)
 }
 
-/// How many annotations a hand-written file holds; None when its TOML doesn't read.
+/// How many annotations a hand-written file holds; None when its TOML doesn't read or its
+/// `annotation` isn't a list. Read through `toml_edit`, as `include_order` is.
 #[cfg(feature = "toml")]
 pub fn hand_written_count(hand: &str) -> Option<usize> {
-    #[derive(Deserialize)]
-    struct Annotations {
-        #[serde(default)]
-        annotation: Vec<toml::Value>,
+    use toml_edit::{Item, Value};
+    let doc = toml_edit::Document::parse(hand).ok()?;
+    match doc.as_table().get("annotation") {
+        None => Some(0),
+        Some(Item::ArrayOfTables(a)) => Some(a.len()),
+        Some(Item::Value(Value::Array(a))) => Some(a.len()),
+        Some(_) => None,
     }
-    toml::from_str::<Annotations>(hand)
-        .ok()
-        .map(|a| a.annotation.len())
 }
 
 /// The roles a sidecar declares (ANNOTATIONS.md, "Roles"), `hand` its hand-written file's TOML and
@@ -780,6 +784,79 @@ pub fn recipe(text: &str) -> Result<Vec<Analysis>, Vec<String>> {
         )]);
     }
     let file = toml_map(table).map_err(|e| vec![format!("the recipe: {e}")])?;
+    recipe_tables(&file)
+}
+
+/// As `recipe`, the text parsed by `toml_edit`, as the annotation editor parses a sidecar, and
+/// its document turned into the JSON a page makes of TOML: the editor reads a recipe without the
+/// `toml` crate's parser.
+#[cfg(feature = "edit")]
+pub fn recipe_edited(text: &str) -> Result<Vec<Analysis>, Vec<String>> {
+    let doc: toml_edit::Document<&str> =
+        (toml_edit::Document::parse(text)).map_err(|e| vec![format!("the recipe: {e}")])?;
+    let table = doc.as_table();
+    if let Some((k, _)) = table.iter().find(|(k, _)| *k != "decode") {
+        return Err(vec![format!(
+            "the recipe holds [[decode]] tables and nothing else, not {k}"
+        )]);
+    }
+    recipe_tables(&edit_table(table))
+}
+
+/// A `toml_edit` table as the JSON the `toml` crate's table makes (`toml_map`): a date or a time
+/// as that crate writes one, a float that isn't finite as null.
+#[cfg(feature = "edit")]
+fn edit_table(table: &toml_edit::Table) -> Map {
+    use toml_edit::Item;
+    let item = |i: &Item| match i {
+        Item::None => None,
+        Item::Value(v) => Some(edit_value(v)),
+        Item::Table(t) => Some(Value::Object(edit_table(t))),
+        Item::ArrayOfTables(a) => Some(Value::Array(
+            a.iter().map(|t| Value::Object(edit_table(t))).collect(),
+        )),
+    };
+    // Inserted one by one: a map collected from an iterator sorts it first, which is code of its
+    // own in the convert module, the size this read is for.
+    let mut out = Map::new();
+    for (k, i) in table.iter() {
+        if let Some(v) = item(i) {
+            out.insert(k.to_owned(), v);
+        }
+    }
+    out
+}
+
+#[cfg(feature = "edit")]
+fn edit_value(v: &toml_edit::Value) -> Value {
+    use toml_edit::Value as V;
+    match v {
+        V::String(s) => Value::String(s.value().clone()),
+        V::Integer(i) => Value::from(*i.value()),
+        V::Float(f) => serde_json::Number::from_f64(*f.value()).map_or(Value::Null, Value::Number),
+        V::Boolean(b) => Value::Bool(*b.value()),
+        V::Datetime(d) => {
+            let mut m = Map::new();
+            m.insert(
+                "$__toml_private_datetime".into(),
+                Value::String(d.value().to_string()),
+            );
+            Value::Object(m)
+        }
+        V::Array(a) => Value::Array(a.iter().map(edit_value).collect()),
+        V::InlineTable(t) => {
+            let mut out = Map::new();
+            for (k, v) in t.iter() {
+                out.insert(k.to_owned(), edit_value(v));
+            }
+            Value::Object(out)
+        }
+    }
+}
+
+/// A recipe's `[[decode]]` tables, from the JSON a page makes of its TOML.
+#[cfg(any(feature = "toml", feature = "edit"))]
+fn recipe_tables(file: &Map) -> Result<Vec<Analysis>, Vec<String>> {
     let tables = match file.get("decode") {
         None => return Ok(Vec::new()),
         Some(Value::Array(tables)) => tables,

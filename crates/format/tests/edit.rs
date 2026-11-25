@@ -657,3 +657,66 @@ fn decode_refuses_tables_that_break_the_rules_and_files_it_cannot_hold_them_in()
             .starts_with("the edit: unknown field `x`")
     );
 }
+
+/// The editor reads a recipe through `toml_edit` as a recipe file is read through the `toml`
+/// crate: the same analyses, or the same problems, over recipes that hold every kind of value a
+/// setting can be given, nested and dotted, and ones that break the rules or aren't TOML.
+#[test]
+fn the_editor_reads_a_recipe_as_a_recipe_file_is_read() {
+    use escapement_tickwave_format::annotations::{recipe, recipe_edited};
+    let fixtures = ["cjtag", "jtag-dap"].map(|f| {
+        let path = format!(
+            "{}/../../web/fixtures/{f}.recipe.toml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(path).unwrap()
+    });
+    let settings = [
+        "turnaround = 2",
+        "x = -0.0\ny = 1.5e3\nz = inf\nw = nan",
+        "list = [1, \"a\", [true, 2.5], { k = 1 }]",
+        "at = 1979-05-27T07:32:00Z\nday = 1979-05-27\nlocal = 07:32:00.5\nnaive = 1979-05-27T00:32:00",
+        "nested = { a = { b = [] } }",
+        "big = 9223372036854775807\nhex = 0xff\nbin = 0b101\noct = 0o17",
+        "s = 'lit'\nm = \"\"\"\nmulti\nline\"\"\"",
+    ];
+    let mut cases: Vec<String> = fixtures.to_vec();
+    for s in settings {
+        cases.push(format!("{SWD_TABLE}[decode.settings]\n{s}\n"));
+        cases.push(format!(
+            "{SWD_TABLE}settings = {{ {} }}\n",
+            s.replace('\n', ", ")
+        ));
+    }
+    cases.extend(
+        [
+            "",
+            "# nothing\n",
+            "x = 1\n",
+            "decode = 1\n",
+            "decode = [1, 2]\n",
+            "decode = []\n",
+            "[[decode]]\n",
+            "[[decode]\nid = \"a\"\n",
+            "a = \n",
+            "id = 'unterminated\n",
+            "[[decode]]\nid = \"a\"\nid = \"b\"\n",
+            "[[decode]]\nid = \"a b\"\ndecoder = \"swd\"\nversion = 1\ninputs = {}\n",
+            "[decode]\nid = \"swd\"\n",
+            "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\ninputs.SWCLK = \"SWCLK\"\ninputs.SWDIO = \"SWDIO\"\n",
+        ]
+        .map(str::to_owned),
+    );
+    cases.push(format!("{SWD_TABLE}\n{SWD_TABLE}"));
+    let mut refused = 0;
+    for text in &cases {
+        let (theirs, ours) = (recipe(text), recipe_edited(text));
+        assert_eq!(ours, theirs, "{text}");
+        refused += usize::from(ours.is_err());
+    }
+    assert!(
+        refused > 5 && refused < cases.len() - 5,
+        "{refused} of {}",
+        cases.len()
+    );
+}

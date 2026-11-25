@@ -28,8 +28,9 @@ encode = ["dep:rayon", "annotations", "toml"]
 # Sidecar checks, with the hand-written file handed in as JSON.
 annotations = []
 # Sidecar checks reading the hand-written file's TOML. The browser parses TOML in JavaScript
-# instead: the parser would cost its decoder more than anything else in it.
-toml = ["annotations", "dep:toml"]
+# instead: the parser would cost its decoder more than anything else in it. A bundled sidecar's
+# include order and annotation count read through toml_edit, as the editor does.
+toml = ["annotations", "dep:toml", "dep:toml_edit"]
 # Edits of the hand-written file that keep its comments and layout, for the annotation editor.
 # Putting a recipe's tables in reads them as a recipe file is read.
 edit = ["annotations", "toml", "dep:toml_edit"]

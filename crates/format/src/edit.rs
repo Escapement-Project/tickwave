@@ -274,7 +274,7 @@ fn decode(
     eol: &str,
     recipe: &str,
 ) -> Result<String, Error> {
-    let tables = crate::annotations::recipe(recipe).map_err(|p| Error(p.join("; ")))?;
+    let tables = crate::annotations::recipe_edited(recipe).map_err(|p| Error(p.join("; ")))?;
     let old: Vec<&Table> = match parsed.as_table().get("decode") {
         None => Vec::new(),
         Some(Item::ArrayOfTables(a)) => a.iter().collect(),
