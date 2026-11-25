@@ -276,8 +276,9 @@ The side panel has four tabs:
   links, and the items stacked on it that read it. Previous and next step through its kind, and
   an item off screen comes into view, keeping the window's span. Its citation, or the tab as
   text, copies to the clipboard.
-- **List**: an analysis's items as rows in time order, filtered by kind or to those holding a
-  condition. A click selects one.
+- **List**: an analysis's items as rows in time order: those the decode holds where the window is,
+  the window's own decode zoomed in, and zoomed out, the summaries the decode record holds or the
+  pass keeps. Filtered by kind or to those holding a condition. A click selects one.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines.
 - **Decoders**: each analysis under the one it reads, with its inputs, its settings as controls,
   how far its pass has come, and what it takes from the decode record. A setting changed decodes

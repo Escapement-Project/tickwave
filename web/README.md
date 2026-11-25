@@ -425,7 +425,32 @@ Anywhere else, the tracks join the view once the sidecar is read, as for a sidec
 and the view grows by their rows.
 
 The pointer on a box washes it and shows its label and its time. A click or a tap selects its item,
-outlined in ink; `selectedItem` and `tickwave-item` say which.
+outlined in ink, and opens the panel under the rows. The panel is there from the first selection on.
+Close collapses it to its tabs, where the same control reads Open; the selection stays, and a click
+on a box opens it again. Its content is `--tickwave-panel-lines` lines tall, 12 where the page sets
+none, read again each time the view resizes.
+
+Selected shows the item in full: its heading, time and status, its citation with controls that copy
+it or the whole tab as text, its fields, its parts as sections that open to their elements, the
+values it couldn't know and why, its links, and the items that read it. Previous and next step
+through its kind. List shows one analysis's items as rows: those the decode holds where the window
+is, the window's own decode zoomed in, and zoomed out, the summaries the decode record holds or the
+pass keeps. Each of its kinds can be shown or left out, or the items holding a condition shown
+alone. Text shows the lines an analysis's text kind declares, where one does. What they say of the
+items comes from the decode, as the native renderer's panel has it.
+
+A row, previous or next, a link or a reader selects its item. Where the window doesn't show the item
+whole, the plot moves to it: the window keeps its span with the item in its middle, or fits an item
+longer than it with a quarter of the item's length either side. A click on a track never moves the
+plot.
+
+Tab reaches the panel's tabs after the plot, and the arrow keys move between them. In List, up and
+down move along the rows and Enter selects one. Escape in the panel gives the focus back to the
+plot.
+
+Where the decode record doesn't give every analysis whole, a line between the toolbar and the plot
+says so from the first frame, with how far the passes have come:
+"decode record: none; decoding, 43 %", then "decoded" once they have finished.
 
 An annotation's `paint` draws its channels over its span in its role's look (ANNOTATIONS.md,
 "Roles"). Between the zoom buttons and the menu, a key lists every role the sidecar declares, in
@@ -439,7 +464,7 @@ It keeps to one line, cut where the toolbar runs out of room.
 | `reveal(id, span?)` | `show(id, span)`, then brings the view into sight and, once it has drawn, puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
-| `settled()` | resolves once the view has drawn everything it shows |
+| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included |
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
 | `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to |
@@ -451,7 +476,8 @@ It keeps to one line, cut where the toolbar runs out of room.
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
 | `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads. The view redraws the annotations and keeps its place, cursors and selection. While it is set, the annotation lane shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page slotted matches them. Null until the footer is in, and any stored view the facts wait on (above) |
-| `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its span in ticks and its fullest label; or null |
+| `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its span in ticks and its fullest label; or null. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a panel action does, first to a window narrow enough for the decode to hold it where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the panel says why. Set before the decode binds, it applies once it has. Null clears the selection |
+| `decoders` | each analysis, `{id, decoder, settings, from, why}`: its id and decoder, its settings by name, and where its result comes from: `"record"` where the decode record gives it whole, else `"pass"`, with why not the record in `why`. Empty where the view decodes nothing |
 
 | Event | When, and its `detail` |
 |---|---|
@@ -460,7 +486,8 @@ It keeps to one line, cut where the toolbar runs out of room.
 | `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel |
 | `tickwave-cursor` | a cursor is placed or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
 | `tickwave-annotation` | an annotation's label is clicked: `{id}` |
-| `tickwave-item` | an item is selected on a track, or the selection cleared: the `selectedItem` |
+| `tickwave-item` | an item is selected, by a click, the panel or `selectedItem`, or the selection cleared: the `selectedItem`. Null where `selectedItem` was set to a citation the decode can't find, even where it was already null |
+| `tickwave-decode` | the view's decode binds, `decoders` changes, or every pass has finished: the `decoders` |
 | `tickwave-shape` | the reader moves, trims or reorders a channel, or moves a group: `{shape, aligns, channels, change, channel}`: the whole `shape` and `aligns`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, or `group` and its name for `"align"` |
 | `tickwave-ready` | the view has first drawn: `{height}` |
 | `tickwave-summary` | the view has the footer, and any stored view the facts wait on, and has compared the page's title and facts with it: the `summary`. Again if the page slots other text |
@@ -636,6 +663,7 @@ and fall back to system colours on a page without them:
 | `--tickwave-role-<name>-dash` | the role's dash and gap lengths, in line widths, as its declaration gives them: numbers apart by spaces or commas, in pairs, together at least 1. `none` draws a dashed role solid |
 | `--tickwave-line-weight` | the traces' lines in a view and an inset: an analog trace, and a digital row's levels and edges. A number of CSS pixels, with or without `px`; 1.5 where it is unset or not a positive number. A role's weight adds to it. Rules, axes, the selection and markers stay a pixel wide. The chart doesn't read it |
 | `--font-text`, `--font-figures` | labels; the readouts' figures |
+| `--tickwave-panel-lines` | how many lines a decoded view's panel shows under its tabs: a whole number, 12 where it is unset or not one. Read again each time the view resizes, so a media or container query that changes it takes effect then |
 
 A digital row reads at most 2,097,152 edges for a view, the view's and a view's width either side.
 Where the overview it holds can't rule more out, it counts them from the recording's index first.
@@ -666,8 +694,9 @@ Each element exposes its pieces to `::part()`. On the view: `summary`, `title`, 
 Annotations), `annotations-download-button` (Annotations), `annotations-download-list` (the list it
 opens), `annotations-download-link` (each link in the list), `annotations-download-note` (why the
 list holds the hand-written file alone), `viewer`, `toolbar`, `key`, `plot`, `hint`, `reading` (the
-label at the pointer), `row-handle`, `readout`, `steps`, `notice` and `button` (each button, and
-the Download link).
+label at the pointer), `row-handle`, `readout`, `steps`, `notice`, `record-line` (the line on the
+decode record), `panel`, `panel-bar` (its tabs and Close), `panel-body` and `button` (each button,
+and the Download link).
 Inside `facts`, each fact is a `fact` and also `fact-length`, `fact-channels` or `fact-size`, with
 a `fact-separator` ("; ") between two. On the inset: `inset`, `label`, `text`, `frame`, `canvas`,
 `plot` (over the canvas, what the pointer and the keys reach), `foot`, `measure`, `reading` (what

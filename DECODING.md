@@ -356,6 +356,12 @@ renderer calls (`Lanes`, `driver_paint`, `selected`). The view asks for the wind
 counted in a column a CSS pixel, one window at a time: one asked meanwhile waits, and only the
 latest. Until an answer comes, the tracks draw the last one where it lies on the time axis.
 
+The view's side panel asks the worker for the selected item in full, a page of an analysis's List
+or lines of its Text, and the item a citation names, each with its span on the axis. The words are
+present's, as egui's panel has them. So is the view's line on the decode record, which says why
+the record doesn't give an analysis whole and how far the passes have come (`record_line`), and
+each analysis's `from` in `decoders` (`origin`).
+
 The host runs in slices of a few milliseconds, and between them the worker takes its messages. A
 newer window stops one still fetching or deriving, and an abort stops a request. While a pass
 runs, the worker sends how far it has reached, the aliases' states as they change, and the window
