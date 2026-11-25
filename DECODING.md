@@ -421,9 +421,23 @@ setting's answer carries its value as the tab shows it, in its notation, and tha
 
 A "use the recording's settings" control keeps the reader's recipe while it shows the recording's.
 A reference's line has one for the analyses its alias's item is decoded from (`use_recording`). The
-session's `use_recording_all` does the same for every analysis, binding the sidecar's tables again
-whole, for a Decoders tab's control. The two keep one recipe, and either's "use my settings" puts it
-back. Any other change lets it go, so that button undoes only its own control's change.
+Decoders tab has one for every analysis (`use_recording_all`), which binds the sidecar's tables again
+whole. The two keep one recipe, and either's "use my settings" puts it back. Any other change lets it
+go, so that button undoes only its own control's change. The session tells the tab whether the
+reader's analyses differ from the tables' (`differs`): one added, left out or bound otherwise, or a
+setting that decodes otherwise, so one set back to its default, written out or not, doesn't count.
+
+The view's Decoders tab shows what the session's `analyses` answer gives: each analysis with its
+settings, their values in their notation and the bounds a whole number's value is set as wide as,
+and what can be added (`add`): each wire decoder and each preset's tables on the recording's
+channels, as its form starts, and each decoder that reads an analysis here. Its words for a decoder
+are the session's; the tab's own are its controls'. A change goes to the session as `change`, and a
+refusal comes back in `refused`, which the tab shows on a line of its own.
+
+On the Open page, a change in the tab reaches the sidecar's text: the editor puts the view's
+`recipe` in place of the file's `[[decode]]` tables, keeping the text of each table that doesn't
+change, and how each field that doesn't change is written (`format::edit`, `Op::Decode`). A view
+handed that text keeps its decode, as its tables are the decode's own as the reader has them.
 
 A reference's line asks the view's session where the cited alias stands, and whether
 the cited analysis, or one it reads down to the wire (`Running::decoded_from`), takes other

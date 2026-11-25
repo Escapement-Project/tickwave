@@ -215,6 +215,9 @@ the sidecar's file first.
 A change that would break one of the sidecar's checks is refused, and the form says why. The editor
 changes only what you change: the file keeps its comments, its order and its layout.
 
+A view that decodes the recording has a Decoders tab in its panel. On the Open page, a change you
+make there goes into the sidecar's `[[decode]]` tables too, so saving the sidecar keeps it.
+
 On this site, Download the sidecar saves the file to your downloads. When
 [`tickwave open`](converter.html#opening-a-recording) shows the recording, Save the sidecar writes
 it back beside the recording instead.

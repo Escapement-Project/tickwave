@@ -441,6 +441,22 @@ pass keeps. Each of its kinds can be shown or left out, or the items holding a c
 alone. Text shows the lines an analysis's text kind declares, where one does. What they say of the
 items comes from the decode, as the native renderer's panel has it.
 
+Decoders shows each analysis, under the one it reads: its decoder, the channels or the analysis it
+reads, how far its pass has come and how many items it has, what it takes from the decode record,
+and its settings. A reader changes a setting there: a flag or a choice by its toggles, a whole
+number by − and +, a list's rows and a time by typing, taken on Enter or as the focus leaves. A
+value the decoder doesn't take is refused, with what it takes, and the typed text stays to be put
+right. Under them are the sidecar's aliases of decoded items, with where each stands, and what can
+be added: a decoder reading the recording's channels or a preset stack, each with a form that gives
+its ports channels, or a decoder that reads an analysis already there, added at once. Remove takes
+an analysis out, and every analysis reading it. "Use the recording's settings" puts the tables back
+as the view bound them, and reads "Use my settings" until pressed again, which puts the reader's
+back; it shares what it keeps with a reference's control (below). The window on screen decodes at
+once after a change, pale and dashed until the pass behind it reaches it. Each control holds its
+place as its value changes, and the panel keeps its place on screen: where a change adds a track
+or the line on the decode record above it, the page scrolls by what grew. The changes stay in the
+view until the page reloads; each fires `tickwave-recipe`.
+
 A row, previous or next, a link or a reader selects its item. Where the window doesn't show the item
 whole, the plot moves to it: the window keeps its span with the item in its middle, or fits an item
 longer than it with a quarter of the item's length either side. A click on a track never moves the
@@ -454,7 +470,8 @@ Where the decode record doesn't give every analysis whole, a line between the to
 says so from the first frame, with how far the passes have come:
 "decode record: none; decoding, 43 %", then "decoded" once they have finished. Once shown, the line
 keeps its room while the view decodes that recording. A change of settings that has the record give
-every analysis again empties it, and moves nothing.
+every analysis again empties it, and moves nothing. A change in the Decoders tab gives it its room
+at once, before the decode says what it holds.
 
 An alias of a decoded item (ANNOTATIONS.md, "Decoded items") joins the lane, the steps, `window`
 and `show()` once the decode has bound, at its place among the sidecar's annotations. Its note and
@@ -501,7 +518,7 @@ It keeps to one line, cut where the toolbar runs out of room.
 | `tickwave-annotation` | an annotation's label is clicked: `{id}` |
 | `tickwave-item` | an item is selected, by a click, the panel or `selectedItem`, or the selection cleared: the `selectedItem`. Null where `selectedItem` was set to a citation the decode can't find, even where it was already null |
 | `tickwave-decode` | the view's decode binds, `decoders` changes, or every pass has finished: the `decoders` |
-| `tickwave-recipe` | the reader switches the view's settings from a reference's line (`<tickwave-ref>`, below): `{recipe}`, the view's `recipe` as it now is |
+| `tickwave-recipe` | the reader changes the view's decoders in the Decoders tab, or switches its settings from a reference's line (`<tickwave-ref>`, below): `{recipe}`, the view's `recipe` as it now is. Not where the change was refused |
 | `tickwave-shape` | the reader moves, trims or reorders a channel, or moves a group: `{shape, aligns, channels, change, channel}`: the whole `shape` and `aligns`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, or `group` and its name for `"align"` |
 | `tickwave-ready` | the view has first drawn: `{height}` |
 | `tickwave-summary` | the view has the footer, and any stored view the facts wait on, and has compared the page's title and facts with it: the `summary`. Again if the page slots other text |

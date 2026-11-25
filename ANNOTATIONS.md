@@ -220,6 +220,12 @@ file.
 The tables travel with the hand-written file, so a bundle carries them as it carries `[view]`. A
 merge carries none of them, as it carries none of the hand-written file.
 
+tickwave's editor writes the tables from a view's Decoders tab: a reader's change puts the view's
+tables in place of the file's. A table that doesn't change keeps its text, and one that does keeps
+the comments above it and how each field that doesn't change is written. A new table is laid out as
+above, with the others, before the first annotation where the file had none. A file of format 1.0
+given a table names 1.1, and one left with none keeps its format.
+
 ## Decoded items
 
 A decoded item is cited as `<analysis>/<kind>/<anchor>`, with `.<discriminator>` after it where the
