@@ -340,8 +340,12 @@ selected item in full, the List's rows and the Text's lines. The page fits text 
 paints; it decodes nothing itself.
 
 The worker reads a recording by byte range. Opening takes two rounds of requests: the magic and
-the file's last 32 KiB together, then the decode record's head where those 32 KiB don't hold it.
-Binding reads nothing of the channels where the record gives a chain whole. Before a window
+the file's last 32 KiB together, then the decode record's head where those 32 KiB don't hold it,
+with the block index pages of the channels the tables read, up to 64 KiB of them, where those
+aren't held either. A window's plan reads those pages first, so they take no round of its own.
+Where the page's viewer has opened the recording, the page hands the worker the viewer's read of
+the file's end, and the first round fetches only the magic, or nothing where it is the whole file.
+Binding reads none of the channels' blocks where the record gives a chain whole. Before a window
 derives, the session lists the bytes the derive will read: the record's frame holding the
 checkpoint it starts from, and its chain's blocks from there to two host windows past the span it
 derives. Before the record's first checkpoint, the blocks start at the chain's start. The worker
@@ -391,11 +395,17 @@ drawn in the lane's secondary ink, as the lane's other notes are, where egui dra
 in ink.
 
 An inset of an alias binds a session of its own, with the sidecar's tables, so a view's changed
-settings never reach it. Each element holds its own session and fetched bytes: a page with a view,
-a reference and an inset of one recording reads its footer and decode record once for each. Its
-first frame waits for the session to bind and for the item: from the record or the pass while the
-alias is current, or from a window derived ahead of the pass while it is pending, which draws pale
-and dashed as provisional windows do.
+settings never reach it. It builds each of the record's density overviews as its finest level
+alone, without the coarser levels above it: those draw a recording zoomed out, and an inset shows
+one item's span. Its first frame waits for the session to bind and for the item: from the record
+or the pass while the alias is current, or from a window derived ahead of the pass while it is
+pending, which draws pale and dashed as provisional windows do.
+
+The sessions of one recording share the bytes the worker fetched for it, and the blocks and index
+pages decoded from them, up to 64 MiB: a page with a view, a reference and an inset of one
+recording reads its footer and decode record once, and decodes a block once. A range one session
+is fetching, another waits for rather than fetching it again. The first session's timeout and
+bound hold for the others, and the last of them to close lets the bytes and the blocks go.
 
 A view's `recipe` is its tables as TOML, written by the session (`recipe_text`). Setting it takes
 what the tables give (`Running::recipe_changes`). It checks every table first: it binds the whole
