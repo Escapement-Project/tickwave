@@ -5,7 +5,8 @@ Instruction-count benches for the writer, repair and the view, run under Callgri
 round of measurement on full-size captures: the per-item path, a block whose edge step shrinks late,
 a flush after a long idle span, a snapshot with marker lines pending, one compression slice of each
 kind of data, repair of a cut file, warm and cold queries, statistics that sum each sample, markers
-by range, and a decoder's input merged from a running clock's channels. All of them run in about a
+by range, a decoder's input merged from a running clock's channels, and a frame of egui's graph,
+a decode's tracks and the paint of who drives each wire included. All of them run in about a
 minute, and a count moves by at most a few hundredths of a percent from run to run, so a change of a
 percent shows. Confirm a change on full-size captures before you trust it: counts don't model the
 page cache, the other threads or the 2 ms bound on a writer's call.

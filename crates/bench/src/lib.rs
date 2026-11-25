@@ -295,6 +295,91 @@ pub enum Capture {
     /// `Verge` with no markers and a sidecar bundled that paints I and the DIO lanes in two
     /// roles, one dashed, over four spans from 4.2 s to 5.9 s.
     Painted,
+    /// SWD on SWCLK and SWDIO at 1 GHz, built like the web's swd-long fixture: SELECT, CSW and
+    /// TAR written, then `SWD_READS` transfers from tick 10. But every transfer is a read of DRW,
+    /// 48 bits, on a steady bit of `SWD_PERIOD` ticks: no RDBUFF pairs, no wandering clock.
+    SwdLong,
+}
+
+/// SwdLong's reads of DRW.
+pub const SWD_READS: u32 = 4000;
+/// SwdLong's ticks a bit: SWD at 4 MHz, at 1 GHz.
+pub const SWD_PERIOD: i64 = 250;
+/// SwdLong's bits before its first read: the three writes and the idle before them.
+pub const SWD_BEFORE: i64 = 8 + 3 * 48;
+
+/// The bits of SWD writing SELECT, CSW and TAR, then reading DRW `reads` times, idle before and
+/// after each: 48 bits a transfer.
+fn swd_bits(reads: u32) -> Vec<bool> {
+    let mut bits = vec![false; 8];
+    let mut put = |ap: bool, read: bool, addr: u32, data: u32| {
+        let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);
+        let parity = ap ^ read ^ a2 ^ a3;
+        bits.extend([true, ap, read, a2, a3, parity, false, true]);
+        bits.extend([true, true, false, false]);
+        if !read {
+            bits.push(true);
+        }
+        bits.extend((0..32).map(|k| data >> k & 1 == 1));
+        bits.push(data.count_ones() % 2 == 1);
+        if read {
+            bits.push(true);
+        }
+        bits.extend([false, false]);
+    };
+    put(false, false, 0x8, 0);
+    put(true, false, 0x0, 0x2300_0012);
+    put(true, false, 0x4, 0x2000_0000);
+    for k in 0..reads {
+        put(true, true, 0xC, k.wrapping_mul(2_654_435_761));
+    }
+    bits.extend([false; 8]);
+    bits
+}
+
+/// SWCLK and SWDIO carrying `swd_bits`, a bit every `SWD_PERIOD` ticks from tick 10.
+fn swd_long() -> Vec<u8> {
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let digital = |name: &str| DeclaredChannel {
+        name: name.into(),
+        source_name: name.to_lowercase(),
+        source: 0,
+        data: DeclaredKind::Digital { initial: false },
+        shaping: Default::default(),
+        overview_shift: None,
+        codec: None,
+        requires: Vec::new(),
+    };
+    let d = Declaration {
+        timebase,
+        channels: vec![digital("SWCLK"), digital("SWDIO")],
+        derived: vec![],
+        sources: vec![SourceHeader::new(
+            SourceFormat::Other("swd".into()),
+            timebase,
+        )],
+        title: None,
+        meta: BTreeMap::new(),
+        overview_shift: 6,
+        requires: Vec::new(),
+    };
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    let mut file = w.take_output();
+    let mut level = false;
+    let bits = swd_bits(SWD_READS);
+    for (k, &b) in bits.iter().enumerate() {
+        let at = 10 + k as i64 * SWD_PERIOD;
+        if b != level {
+            w.edge(1, at).unwrap();
+            level = b;
+        }
+        w.edge(0, at + SWD_PERIOD / 2).unwrap();
+        w.edge(0, at + SWD_PERIOD).unwrap();
+    }
+    let end = 10 + (bits.len() as i64 + 1) * SWD_PERIOD;
+    file.extend(w.take_output());
+    file.extend(&w.finish(end, &[end; 2], Finish::default()).unwrap().tail);
+    file
 }
 
 impl Capture {
@@ -306,6 +391,7 @@ impl Capture {
             Self::CutMarkers => "cut-markers",
             Self::Clock => "clock",
             Self::Painted => "painted",
+            Self::SwdLong => "swd-long",
         }
     }
 
@@ -354,6 +440,7 @@ impl Capture {
                 )]);
                 plain().finish_bundled(10, Some(Bundle::Files(files)))
             }
+            Self::SwdLong => swd_long(),
         }
     }
 
