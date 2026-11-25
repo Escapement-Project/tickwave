@@ -450,7 +450,17 @@ plot.
 
 Where the decode record doesn't give every analysis whole, a line between the toolbar and the plot
 says so from the first frame, with how far the passes have come:
-"decode record: none; decoding, 43 %", then "decoded" once they have finished.
+"decode record: none; decoding, 43 %", then "decoded" once they have finished. Once shown, the line
+keeps its room while the view decodes that recording. A change of settings that has the record give
+every analysis again empties it, and moves nothing.
+
+An alias of a decoded item (ANNOTATIONS.md, "Decoded items") joins the lane, the steps, `window`
+and `show()` once the decode has bound, at its place among the sidecar's annotations. Its note and
+its label sit at its anchor whatever its state. While it is current, it is the item's annotation:
+the item's label after its own, and a bracket over the item from its start. While the pass hasn't
+reached it, its note is pale and dashed. Where the decode holds no item at its anchor, the note is
+dashed in the attention ink. `show()` and `window` frame the alias as it stands: the item with a
+quarter of its length either side, or the alias's anchor while it waits.
 
 An annotation's `paint` draws its channels over its span in its role's look (ANNOTATIONS.md,
 "Roles"). Between the zoom buttons and the menu, a key lists every role the sidecar declares, in
@@ -464,7 +474,7 @@ It keeps to one line, cut where the toolbar runs out of room.
 | `reveal(id, span?)` | `show(id, span)`, then brings the view into sight and, once it has drawn, puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
-| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included |
+| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record |
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
 | `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to |
@@ -477,6 +487,7 @@ It keeps to one line, cut where the toolbar runs out of room.
 | `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads. The view redraws the annotations and keeps its place, cursors and selection. While it is set, the annotation lane shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page slotted matches them. Null until the footer is in, and any stored view the facts wait on (above) |
 | `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its span in ticks and its fullest label; or null. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a panel action does, first to a window narrow enough for the decode to hold it where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the panel says why. Set before the decode binds, it applies once it has. Null clears the selection |
+| `recipe` | the view's `[[decode]]` tables as TOML, with the reader's changes, or null where the view decodes nothing. Setting it takes each analysis's settings from the tables given. Tables that add an analysis, leave one out, give one another decoder or other inputs, or give one a setting its decoder doesn't take are refused: the view's notice says why, as a `tickwave-error`, and the decode stays as it was, every setting the tables give checked before any is taken. Setting it fires no `tickwave-recipe`. Set before the decode binds, it applies once it has |
 | `decoders` | each analysis, `{id, decoder, settings, from, why}`: its id and decoder, its settings by name, and where its result comes from: `"record"` where the decode record gives it whole, else `"pass"`, with why not the record in `why`. Empty where the view decodes nothing |
 
 | Event | When, and its `detail` |
@@ -488,6 +499,7 @@ It keeps to one line, cut where the toolbar runs out of room.
 | `tickwave-annotation` | an annotation's label is clicked: `{id}` |
 | `tickwave-item` | an item is selected, by a click, the panel or `selectedItem`, or the selection cleared: the `selectedItem`. Null where `selectedItem` was set to a citation the decode can't find, even where it was already null |
 | `tickwave-decode` | the view's decode binds, `decoders` changes, or every pass has finished: the `decoders` |
+| `tickwave-recipe` | the reader switches the view's settings from a reference's line (`<tickwave-ref>`, below): `{recipe}`, the view's `recipe` as it now is |
 | `tickwave-shape` | the reader moves, trims or reorders a channel, or moves a group: `{shape, aligns, channels, change, channel}`: the whole `shape` and `aligns`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, or `group` and its name for `"align"` |
 | `tickwave-ready` | the view has first drawn: `{height}` |
 | `tickwave-summary` | the view has the footer, and any stored view the facts wait on, and has compared the page's title and facts with it: the `summary`. Again if the page slots other text |
@@ -563,6 +575,18 @@ the focus. A reference passes its arrow keys to `arrowKey(event)`, which answers
 inset's own and says whether it did. It reads the lit note from `lit` and the zoomed span from
 `zoomed` only while its popover is open, and lights none with `clear()` as the popover closes.
 
+An inset of an alias of a decoded item decodes the recording itself, with its sidecar's own
+`[[decode]]` tables, so a view's changed settings never reach it. It shows the item's track under
+its channels, and loads the decoders the first time it shows, not before: one in a closed
+`<details>` loads nothing until the details open. Its first frame waits for the decode to bind and
+find the item, so the track has its rows from it, and the label and the foot come with that frame.
+The caption and text are the alias's own. While it is current, the inset shows the item. While the
+pass hasn't reached it, it shows the item as a window decoded ahead of the pass gives it, pale and
+dashed, and that becomes current at the same span once the pass resolves it. Where no window holds
+the item yet, or the decode holds none at the anchor, a note over the track says why, in the
+decode's words. The inset keeps one height through all of them. Where the decode fails to load,
+the inset lays out its rows, empty, and its notice says why.
+
 An inset takes its final height once its recording's footer and sidecar are in. The line under the
 trace is held from then, where the annotation asks for a measure or a reader can point at the
 inset, so neither the data's arrival nor the pointer moves anything below it. Before then it has
@@ -599,6 +623,19 @@ reference itself.
 
 A reference fetches nothing until it scrolls into view. Then it fetches the recording's footer and
 the sidecar, and the inset fetches the data when it opens.
+
+A reference to an alias of a decoded item shows it as the recording gives it, as its inset does.
+The item comes from its analysis and the analyses that one reads, down to the wire: an SWD
+transfer from SWD, an ADIv5 access from ADIv5 and SWD. Where the `for` view's settings for those
+differ from the recording's, the popover opens with a line above the inset: where the item stands
+in the view, as "In the view: missing, …", and a button. "Use the recording's settings" puts those
+analyses back on the recording's settings, keeping the reader's, and the button then reads "Use my
+settings", which puts the reader's back. A setting changed on an analysis stacked on the item's,
+such as ADIv5's for an SWD transfer, changes nothing of the item: no line, and the button leaves it.
+Each fires `tickwave-recipe` on the view. The button comes next in the focus order after the
+reference, and stays where the reader pressed it: the line keeps two lines' room, and the button
+the room of its longer words. The line is a live region, so a screen reader says the change. Where
+the settings match, or the view is closed, there is no line.
 
 A reference whose `for` names a chart cites the chart's points instead:
 
@@ -700,7 +737,8 @@ and the Download link).
 Inside `facts`, each fact is a `fact` and also `fact-length`, `fact-channels` or `fact-size`, with
 a `fact-separator` ("; ") between two. On the inset: `inset`, `label`, `text`, `frame`, `canvas`,
 `plot` (over the canvas, what the pointer and the keys reach), `foot`, `measure`, `reading` (what
-the pointer or the keys lit), `key` and `notice`. On the reference: `popover`.
+the pointer or the keys lit), `key`, `notice` and `decoded-note` (over an alias's track, why its
+item doesn't show). On the reference: `popover` and `differs` (the line on the view's settings).
 A part an element hides stays hidden, whatever `display` a page's rule gives it. A page's slotted
 spans sit inside `title` and `facts`, and take the page's own rules.
 

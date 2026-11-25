@@ -51,7 +51,8 @@ is decoded from its own start, and its items are provisional: they say what they
 without what came before.
 
 `rebind` changes an analysis's settings and decodes its chain again from the start: the wire
-analysis under it and everything stacked on that.
+analysis under it and everything stacked on that. `check_settings` says whether `rebind` would take
+the settings, binding nothing, so several changes can be checked before any is made.
 
 A chain's checkpoint can also be kept as data, as a decode record keeps it (FORMAT.md,
 "Checkpoints"). `checkpoint_data` writes one where the chain is quiet, each decoder's state through

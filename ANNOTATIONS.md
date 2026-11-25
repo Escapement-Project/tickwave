@@ -341,7 +341,8 @@ Resolving an alias of a decoded item needs the item. `tickwave annotations check
 it from the recording's decode record. Where the record is missing or stale, it decodes to resolve
 the aliases, and still exits non-zero. Without `--decode`, check prints the alias with its `ref` and
 no span, and that is not a problem. The browser resolves it when a view or inset shows it, which
-loads the decoders. The native viewer resolves it as `--decode` does and shows it as a marker,
+loads the decoders, and draws it in the annotation lane, current, pending or missing (DECODING.md,
+"In the browser"). The native viewer resolves it as `--decode` does and shows it as a marker,
 current, pending or missing (DECODING.md, "In the native renderer"). A reader that leaves out an
 analysis leaves out each alias of its items too, and says so.
 

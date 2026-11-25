@@ -365,7 +365,38 @@ each analysis's `from` in `decoders` (`origin`).
 The host runs in slices of a few milliseconds, and between them the worker takes its messages. A
 newer window stops one still fetching or deriving, and an abort stops a request. While a pass
 runs, the worker sends how far it has reached, the aliases' states as they change, and the window
-last answered again where what it draws has changed.
+last answered again where what it draws has changed. What it sends before the page has its answer
+to the bind, the page takes in once it has. A change of settings asks for the window last answered
+again, so its answer is the window as the change leaves it. A window the session skipped, as it
+skips one a pass behind it hasn't counted yet, the page asks for once more when the pass has gone
+past it. egui's view asks for its window every frame, so it needs neither.
+
+The sidecar's aliases of decoded items resolve in the session as in the native renderer, through
+the same `Running` (`aliased`, `alias_state`). The view draws each as an annotation in its lane,
+at its place in the sidecar's order: its note and label at its anchor whatever its state, and
+while it is current, the item's annotation with a bracket over the item. Pending, the note is pale
+and dashed; missing, dashed in the attention ink, as egui draws its markers. Two things differ from
+egui. An alias is a note in the annotation lane, not a marker across the plot. And a current one is
+drawn in the lane's secondary ink, as the lane's other notes are, where egui draws a current marker
+in ink.
+
+An inset of an alias binds a session of its own, with the sidecar's tables, so a view's changed
+settings never reach it. Each element holds its own session and fetched bytes: a page with a view,
+a reference and an inset of one recording reads its footer and decode record once for each. Its
+first frame waits for the session to bind and for the item: from the record or the pass while the
+alias is current, or from a window derived ahead of the pass while it is pending, which draws pale
+and dashed as provisional windows do.
+
+A view's `recipe` is its tables as TOML, written by the session (`recipe_text`). Setting it turns
+the tables into the settings changes the Decoders tab makes (`Running::recipe_changes`), and
+refuses an analysis added, left out or bound otherwise, or a setting its decoder doesn't take, in
+the session's words. It checks every change before it makes any, so a refusal leaves the decode
+as it was. A reference's line asks the view's session where the cited alias stands, and whether
+the cited analysis, or one it reads down to the wire (`Running::decoded_from`), takes other
+settings than the bound tables give. An analysis stacked on the cited one doesn't count: it
+changes nothing of the item. The line's control puts those analyses back on the bound tables'
+settings and keeps the reader's, then puts those back (`use_recording`). The session's answer for
+each alias carries the place of the analysis it cites, which an inset draws the track of.
 
 ## From the command line
 
