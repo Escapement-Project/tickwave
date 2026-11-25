@@ -21,6 +21,8 @@ import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredFile, registeredName, registeredSidecar } from "../wasm/client.ts";
 import { ViewDecode, type DecodeTarget } from "../decode/tracks.ts";
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
+import type { AnalysisInfo, ItemAt, Selected } from "../decode/protocol.ts";
+import { DecodePanel, PANEL_CSS } from "./panel.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
 import type { Palette } from "../palette.ts";
@@ -109,7 +111,11 @@ canvas { display: block; }
 .files a:focus-visible { outline-offset: -2px; }
 .files:focus { outline: none; }
 .files .note { margin: 4px 8px; font-size: 12px; color: var(--ink-2, GrayText); }
-`;
+/* Why the decode record doesn't give every analysis, and the passes' progress: one line, its
+   figures tabular so a count going up moves nothing. */
+.record-line { padding: 0 14px 4px; font-size: 12px; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+${PANEL_CSS}`;
 
 const HTML = `
 <div class="summary" part="summary">
@@ -131,6 +137,7 @@ const HTML = `
       <button type="button" class="next" part="button" aria-label="Next">›</button>
     </div>
   </div>
+  <div class="record-line" part="record-line" hidden></div>
   <div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas aria-hidden="true"></canvas><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div>
   <div class="readout" part="readout" aria-live="polite"></div>
 </div>
@@ -172,6 +179,16 @@ export interface SelectedItem {
   readonly end: number;
   /** Its fullest label. */
   readonly label: string;
+}
+
+/** An analysis as `decoders` gives it: where its result comes from, "record" where the decode
+ * record gives it whole, else "pass", with why not the record. */
+export interface DecoderState {
+  readonly id: string;
+  readonly decoder: string;
+  readonly settings: Readonly<Record<string, unknown>>;
+  readonly from: "record" | "pass" | "window";
+  readonly why: string | null;
 }
 
 /** The recording at `src` as the decode worker reads it: a local file the page registered, or a
@@ -265,6 +282,10 @@ export class TickwaveView extends TickwaveElement {
   #selectedItem: SelectedItem | null = null;
   #hoverBox: Box | null = null;
   #selectSeq = 0;
+  /** A citation `selectedItem` was set to before the decode bound, applied once it has. */
+  #pendingCite: string | null = null;
+  readonly #panel: DecodePanel;
+  readonly #recordLine: HTMLElement;
   #key!: HTMLElement;
   /** What the key shows: the roles it was built from, and the palette. */
   #keyShown: { roles: string; palette: Palette } | null = null;
@@ -326,6 +347,16 @@ export class TickwaveView extends TickwaveElement {
     this.#steps = this.root.querySelector(".steps")!;
     this.#key = this.root.querySelector(".key")!;
     this.#kind = this.root.querySelector(".kind")!;
+    this.#recordLine = this.root.querySelector(".record-line")!;
+    this.#panel = new DecodePanel({
+      analyses: () => this.#decode?.analyses?.analyses ?? [],
+      list: (a, hidden, conditions, rows, item) => this.#decode?.list(a, hidden, conditions, rows, item) ?? Promise.resolve(null),
+      text: (a, lines) => this.#decode?.text(a, lines) ?? Promise.resolve(null),
+      go: (at) => void this.#select(at, true),
+      back: () => this.#plotBox.focus(),
+      copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
+    });
+    this.#readout.before(this.#panel.el);
     this.#plot = new Plot(this.root.querySelector("canvas")!, {
       axis: true,
       lanes: 3,
@@ -896,6 +927,8 @@ export class TickwaveView extends TickwaveElement {
     plot.decodedRoles = [];
     plot.hoverItem = null;
     this.#selectItem(null);
+    this.#panel.reset();
+    this.#showRecordLine(null);
     const target = key ? decodeTarget(l.src) : null;
     plot.decodeHeld = target !== null;
     if (!target) return;
@@ -905,6 +938,15 @@ export class TickwaveView extends TickwaveElement {
         plot.trackAnswers = decode.answers;
         plot.decodedPaint = decode.paint;
         plot.invalidate();
+        this.#panel.refresh();
+      },
+      progressed: () => {
+        if (this.#decode !== decode) return;
+        this.#showRecordLine(decode.line);
+        this.#panel.refresh();
+      },
+      decoders: () => {
+        if (this.#decode === decode) this.emit("tickwave-decode", this.decoders);
       },
       failed: (e) => {
         if (this.#decode === decode) this.fail(e);
@@ -917,10 +959,34 @@ export class TickwaveView extends TickwaveElement {
         plot.tracksShown = decode.specs;
         plot.trackAnswers = decode.answers;
         plot.decodedRoles = bound.analyses.analyses.flatMap((a) => a.roles);
+        this.#showRecordLine(decode.line);
       }
       plot.decodeHeld = false;
       this.#layout(true);
+      if (bound) {
+        this.emit("tickwave-decode", this.decoders);
+        void this.#applyCite();
+      }
     });
+  }
+
+  /** The line on the decode record, where it doesn't give every analysis whole: shown from the
+   * first frame, as the decode binds before it. */
+  #showRecordLine(line: string | null): void {
+    this.#recordLine.hidden = line === null;
+    if (this.#recordLine.textContent !== (line ?? "")) this.#recordLine.textContent = line ?? "";
+  }
+
+  /** Each analysis, `{id, decoder, settings, from, why}`: where its result comes from, "record"
+   * where the decode record gives it whole, else "pass", with why not the record. */
+  get decoders(): DecoderState[] {
+    return (this.#decode?.analyses?.analyses ?? []).map((a) => ({
+      id: a.id,
+      decoder: a.decoder,
+      settings: Object.fromEntries(a.settings.map((s) => [s.name, s.value])),
+      from: a.from,
+      why: a.why,
+    }));
   }
 
   /** The item selected on a track, `{citation, analysis, kind, start, end, label}`, or null. */
@@ -928,44 +994,133 @@ export class TickwaveView extends TickwaveElement {
     return this.#selectedItem;
   }
 
-  /** Selects the item in `box`, or with null clears the selection; `tickwave-item` says which,
-   * once the decode has told its citation. Where it tells none, nothing is selected. */
-  #selectItem(box: Box | null): void {
-    const seq = ++this.#selectSeq;
-    const plot = this.#plot;
-    const none = () => {
-      if (plot.selectedItem) {
-        plot.selectedItem = null;
-        plot.invalidate();
-      }
-      if (!this.#selectedItem) return;
-      this.#selectedItem = null;
-      this.emit("tickwave-item", null);
-    };
-    const decode = this.#decode;
-    const info = box && decode?.bound?.analyses.analyses[box.analysis];
-    if (!box || !decode || !info) {
-      none();
+  /** Selects the item a citation names, bringing it into view, or with null clears the selection.
+   * Until the decode has found it, `selectedItem` stays as it was; then `tickwave-item` says which,
+   * or null, with why in the panel, where the citation names none. Set before the decode binds, it
+   * applies once it has. */
+  set selectedItem(item: string | { readonly citation: string } | null) {
+    this.#pendingCite = null;
+    if (item === null) {
+      this.#selectItem(null);
       return;
     }
-    plot.selectedItem = { analysis: box.analysis, key: box.key, start: box.start };
-    plot.invalidate();
-    decode.select(box.analysis, box.key).then(
-      (s) => {
+    this.#pendingCite = typeof item === "object" ? String(item.citation) : String(item);
+    void this.#applyCite();
+  }
+
+  /** Clears the selection, or selects the item in `box`, which stays where it is drawn. */
+  #selectItem(box: Box | null): void {
+    if (box) {
+      void this.#select({ analysis: box.analysis, key: box.key, start: box.start, end: box.end }, false);
+      return;
+    }
+    ++this.#selectSeq;
+    this.#none(null, false);
+  }
+
+  /** Nothing selected, with `why` in the panel; `tickwave-item` null where an item was selected,
+   * or `always`. */
+  #none(why: string | null, always: boolean): void {
+    const plot = this.#plot;
+    if (plot.selectedItem) {
+      plot.selectedItem = null;
+      plot.invalidate();
+    }
+    this.#panel.setSelected(null, why);
+    const was = this.#selectedItem;
+    this.#selectedItem = null;
+    if (was || always) this.emit("tickwave-item", null);
+  }
+
+  /** `s`, of analysis `info`, selected: outlined on its track, in full in the panel. */
+  #picked(s: Selected, info: AnalysisInfo, emit: boolean): void {
+    this.#plot.selectedItem = { analysis: s.analysis, key: s.key, start: s.start };
+    this.#plot.invalidate();
+    this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: s.start, end: s.end, label: s.heading };
+    this.#panel.setSelected(s);
+    if (emit) this.emit("tickwave-item", this.#selectedItem);
+  }
+
+  /**
+   * Selects item `at` and opens the panel. With `move`, as a panel action does, an item the window
+   * doesn't show whole is brought into view, and shown again from the window it is then in; a
+   * click on a track doesn't move the plot. `known` is the item in full where it is.
+   */
+  async #select(at: ItemAt, move: boolean, known: Selected | null = null): Promise<void> {
+    const seq = ++this.#selectSeq;
+    const decode = this.#decode;
+    const info = decode?.bound?.analyses.analyses[at.analysis];
+    if (!decode || !info) {
+      this.#none(null, false);
+      return;
+    }
+    this.#panel.open();
+    this.#plot.selectedItem = { analysis: at.analysis, key: at.key, start: at.start ?? known?.start ?? 0 };
+    this.#plot.invalidate();
+    try {
+      const s = known ?? (await decode.select(at.analysis, at.key));
+      if (seq !== this.#selectSeq) return;
+      if (!s) {
+        this.#none("The item selected is not decoded here.", false);
+        return;
+      }
+      this.#picked(s, info, true);
+      if (!move || !this.#bringIntoView(s.start, s.end)) return;
+      await this.#plot.whenSettled();
+      if (seq !== this.#selectSeq) return;
+      const again = await decode.select(at.analysis, at.key);
+      if (seq === this.#selectSeq && again) this.#picked(again, info, false);
+    } catch (e) {
+      if (seq !== this.#selectSeq) return;
+      this.#none(null, false);
+      if (!isAbort(e)) this.fail(e);
+    }
+  }
+
+  /** Selects the item the citation set last names, once the decode has bound: from the window as
+   * it is, else from the window the decode answers for it, shown and decoded. Missing only then. */
+  async #applyCite(): Promise<void> {
+    const citation = this.#pendingCite;
+    const decode = this.#decode;
+    if (citation === null || !decode?.bound) return;
+    this.#pendingCite = null;
+    const seq = ++this.#selectSeq;
+    this.#panel.open();
+    try {
+      let c = await decode.cite(citation);
+      if (seq !== this.#selectSeq) return;
+      if (c && c.analysis !== undefined && !c.selected && c.window) {
+        this.#plot.view = { start: c.window[0], end: c.window[1] };
+        this.#viewChanged();
+        await this.#plot.whenSettled();
         if (seq !== this.#selectSeq) return;
-        if (!s) {
-          none();
-          return;
-        }
-        this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: box.start, end: box.end, label: box.label };
-        this.emit("tickwave-item", this.#selectedItem);
-      },
-      (e) => {
+        c = await decode.cite(citation);
         if (seq !== this.#selectSeq) return;
-        none();
-        if (!isAbort(e)) this.fail(e);
-      },
-    );
+      }
+      if (!c || c.analysis === undefined || !c.selected) {
+        this.#none(c?.why ?? null, true);
+        return;
+      }
+      await this.#select({ analysis: c.analysis, key: c.key, start: c.selected.start, end: c.selected.end }, true, c.selected);
+    } catch (e) {
+      if (seq !== this.#selectSeq) return;
+      this.#none(null, true);
+      if (!isAbort(e)) this.fail(e);
+    }
+  }
+
+  /** Brings ticks [start, end] into view where the window doesn't show them whole: the window
+   * keeps its span with them in its middle, or fits a span longer than it with a quarter of its
+   * length either side. Whether the window moved. */
+  #bringIntoView(start: number, end: number): boolean {
+    const v = this.#plot.target;
+    if (start >= v.start && end <= v.end) return false;
+    const span = v.end - v.start;
+    const length = end - start;
+    const mid = (start + end) / 2;
+    this.#plot.view = length <= span ? { start: mid - span / 2, end: mid + span / 2 } : { start: start - length / 4, end: end + length / 4 };
+    this.#viewChanged();
+    return true;
   }
 
   /**
@@ -996,6 +1151,7 @@ export class TickwaveView extends TickwaveElement {
    * annotations mean nothing in it. */
   #forget(): void {
     this.#selectItem(null);
+    this.#panel.reset();
     this.#setCursors(null, null);
     this.#plot.selection = null;
     this.#plot.focus = null;
@@ -1012,6 +1168,7 @@ export class TickwaveView extends TickwaveElement {
     const height = this.#plotBox.clientHeight;
     if (width === this.#size.width && Math.abs(height - this.#size.height) < 1) return;
     this.#size = { width, height };
+    this.#panel.layout();
     this.#layout(true);
   }
 

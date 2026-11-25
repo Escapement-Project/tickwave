@@ -7,7 +7,7 @@ import type { Analysis, Waiting } from "../annotations.ts";
 import { isAbort } from "../source.ts";
 import type { DecodedPaint, TrackAnswer, TrackSpec } from "../render/decoded.ts";
 import { Decoding } from "./client.ts";
-import type { AnalysisInfo, Bound, Columns, DecodePush, ItemKey, LaneAnswer, Selected } from "./protocol.ts";
+import type { Analyses, AnalysisInfo, Bound, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, Selected, TextPage } from "./protocol.ts";
 
 interface Asked {
   readonly window: { readonly start: number; readonly end: number };
@@ -21,6 +21,10 @@ export type DecodeTarget = { readonly url: string } | { readonly file: File };
 export interface DecodeHooks {
   /** What the tracks draw changed. */
   changed(): void;
+  /** The analyses as bound changed, or every pass has finished. */
+  decoders?(): void;
+  /** The passes' progress, or the line on the decode record, changed. */
+  progressed?(): void;
   /** A problem to show: the decode goes on with what it has. */
   failed(e: unknown): void;
   /** What the worker sent unasked, for those listening. */
@@ -32,6 +36,9 @@ export class ViewDecode {
   #decoding: Decoding | null = null;
   #closed = false;
   #bound: Bound | null = null;
+  #analyses: Analyses | null = null;
+  #progress: readonly Progress[] = [];
+  #line: string | null = null;
   #answers: (TrackAnswer | null)[] = [];
   /** The window last answered, and the one asked for and not yet answered. */
   #answered: Asked | null = null;
@@ -50,6 +57,9 @@ export class ViewDecode {
         }
         this.#decoding = d;
         this.#bound = d.bound;
+        this.#analyses = d.bound.analyses;
+        this.#progress = d.bound.progress;
+        this.#line = d.bound.line;
         this.#answers = d.bound.analyses.analyses.map(() => null);
         return d.bound;
       },
@@ -62,6 +72,22 @@ export class ViewDecode {
 
   get bound(): Bound | null {
     return this.#bound;
+  }
+
+  /** The analyses as last told: as bound, then as the record's use of them changes. */
+  get analyses(): Analyses | null {
+    return this.#analyses;
+  }
+
+  /** The view's line on the decode record, with the passes' progress; null where the record gives
+   * every analysis whole. */
+  get line(): string | null {
+    return this.#line;
+  }
+
+  /** Whether every analysis's pass has finished, or the record gives it whole. */
+  get finished(): boolean {
+    return this.#progress.length > 0 && this.#progress.every((p) => p.finished !== null);
   }
 
   /** Each analysis's track as it lays out. */
@@ -121,6 +147,16 @@ export class ViewDecode {
     if (this.#closed) return;
     if (p.push === "window" && this.#answered && !this.#asking) this.#answer(this.#answered, p.lanes);
     else if (p.push === "failed") this.#hooks.failed(Object.assign(new Error(p.message), { name: p.name }));
+    else if (p.push === "progress" && this.#decoding) {
+      const was = this.finished;
+      this.#progress = p.progress;
+      this.#line = p.line;
+      this.#hooks.progressed?.();
+      if (!was && this.finished) this.#hooks.decoders?.();
+    } else if (p.push === "decoders" && this.#decoding) {
+      this.#analyses = p.analyses;
+      this.#hooks.decoders?.();
+    }
     this.#hooks.pushed?.(p);
   }
 
@@ -149,6 +185,18 @@ export class ViewDecode {
 
   select(analysis: number, key: ItemKey): Promise<Selected | null> {
     return this.#decoding ? this.#decoding.select(analysis, key) : Promise.resolve(null);
+  }
+
+  cite(citation: string): Promise<Cited | null> {
+    return this.#decoding ? this.#decoding.cite(citation) : Promise.resolve(null);
+  }
+
+  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<ListPage | null> {
+    return this.#decoding ? this.#decoding.list(analysis, hidden, conditions, rows, item) : Promise.resolve(null);
+  }
+
+  text(analysis: number, lines: readonly [number, number]): Promise<TextPage | null> {
+    return this.#decoding ? this.#decoding.text(analysis, lines) : Promise.resolve(null);
   }
 
   close(): void {

@@ -1,0 +1,516 @@
+// A decoded view's side panel, on e2e/pages/view.html: SWD over the fixtures scripts/generate.ts
+// writes, with a decode record (decoding.record.tickwave) and without (decoding.bundle.tickwave);
+// the panel's tabs and keys, the moves its actions make, `selectedItem` set by citation,
+// `decoders` and `tickwave-decode`, and the line on the decode record.
+
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+
+const VIEW = "/e2e/pages/view.html";
+const RECORD = "fixtures/decoding.record.tickwave";
+const BUNDLE = "fixtures/decoding.bundle.tickwave";
+const LONG = "fixtures/swd-long.tickwave";
+const CLI = "../target/release/tickwave";
+
+test.skip(![RECORD, BUNDLE, LONG, CLI].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
+
+/** The capture's first read, the transfer that reads DPIDR, and the next, a write, past it. */
+const READ = { start: 377_000_000, end: 377_150_000 };
+const READ_LABEL = "Read DP 0x00: OK, 0x6BA02477";
+
+/** Records every `tickwave-item` and `tickwave-decode` the view fires, and what the page copies. */
+async function listen(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { items: unknown[]; decodes: unknown[]; copied: string[] };
+    w.items = [];
+    w.decodes = [];
+    w.copied = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t: string) => void w.copied.push(t) } });
+    document.addEventListener("DOMContentLoaded", () => {
+      const v = document.querySelector("#v")!;
+      v.addEventListener("tickwave-item", (e) => w.items.push((e as CustomEvent).detail));
+      v.addEventListener("tickwave-decode", (e) => w.decodes.push((e as CustomEvent).detail));
+    });
+  });
+}
+
+const seen = <T>(page: Page, what: "items" | "decodes" | "copied") => page.evaluate((k) => (window as unknown as Record<string, unknown[]>)[k], what) as Promise<T[]>;
+
+async function open(page: Page, query: string): Promise<Locator> {
+  await listen(page);
+  await page.goto(`${VIEW}?open&${query}`);
+  const view = page.locator("#v");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await settled(view);
+  return view;
+}
+
+const settled = (view: Locator) => view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+const win = (view: Locator) => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
+const item = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string; kind: string; start: number; end: number; label: string } | null }).selectedItem);
+const active = (view: Locator) => view.evaluate((v) => {
+  const a = v.shadowRoot!.activeElement as HTMLElement | null;
+  return a ? `${a.getAttribute("role") ?? a.className}:${a.textContent?.trim()}` : null;
+});
+
+/** Clicks the first track's first lane at tick `t`: the lane just under the channel rows. */
+async function clickTrack(page: Page, view: Locator, t: number): Promise<void> {
+  const at = await view.evaluate((v, t) => {
+    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
+    const [a, b] = [c.width * 0.4, c.width * 0.6];
+    const [ta, tb] = [tickAt(a), tickAt(b)];
+    const handles = [...v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')];
+    return { x: c.x + a + ((t - ta) / (tb - ta)) * (b - a), y: c.y + handles.at(-1)!.offsetTop + 16 };
+  }, t);
+  await page.mouse.click(at.x, at.y);
+}
+
+/** The item selected, once the decode has told it. */
+async function picked(view: Locator): Promise<{ citation: string; kind: string; start: number; end: number; label: string }> {
+  await expect.poll(() => item(view)).not.toBeNull();
+  return (await item(view))!;
+}
+
+const canvasTop = (view: Locator) => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect().top);
+
+test("a click on a box opens the panel under the rows at the item, which stays put as the view grows; its copies take the citation and the tab", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const panel = view.locator(".panel");
+  await expect(panel).toBeHidden();
+  const [top, height] = [await canvasTop(view), await view.evaluate((v) => (v as HTMLElement).offsetHeight)];
+  await clickTrack(page, view, 377_120_000);
+  await expect(panel).toBeVisible();
+  await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Selected");
+  await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
+  const citation = (await panel.locator(".citation").textContent())!;
+  expect(citation).toMatch(/^wire\/transfer\/\d+$/);
+  expect(await canvasTop(view)).toBe(top);
+  expect(await view.evaluate((v) => (v as HTMLElement).offsetHeight)).toBeGreaterThan(height + 12 * 18);
+  expect(await win(view)).toEqual(READ);
+  expect(await item(view)).toMatchObject({ citation, label: READ_LABEL });
+  await panel.getByRole("button", { name: "copy", exact: true }).click();
+  await panel.getByRole("button", { name: "copy item" }).click();
+  const copied = await seen<string>(page, "copied");
+  expect(copied[0]).toBe(citation);
+  expect(copied[1].split("\n")).toContain(citation);
+  expect(copied[1].split("\n")[0]).toBe(READ_LABEL);
+});
+
+test("Close collapses the panel to its tabs and becomes Open where it was; the selection stays, and a click on a box opens it again", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  const control = view.locator(".panel .collapse");
+  const word = control.locator(".shown");
+  await expect(word).toHaveText("Close");
+  await expect(control).toHaveAccessibleName("Close the panel");
+  const at = await control.boundingBox();
+  await control.click();
+  await expect(word).toHaveText("Open");
+  await expect(control).toHaveAccessibleName("Open the panel");
+  await expect(control).toHaveAttribute("aria-expanded", "false");
+  await expect(view.locator(".panel .body")).toBeHidden();
+  await expect(view.locator("[role=tablist]")).toBeVisible();
+  expect(await control.boundingBox()).toEqual(at);
+  expect((await item(view))?.label).toBe(READ_LABEL);
+  await control.click();
+  await expect(view.locator(".panel .body")).toBeVisible();
+  await control.click();
+  await clickTrack(page, view, 377_120_000);
+  await expect(view.locator(".panel .body")).toBeVisible();
+  await expect(word).toHaveText("Close");
+});
+
+test("--tickwave-panel-lines sets the panel's lines, read again as the view resizes", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 900 });
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("--tickwave-panel-lines: 5")}`);
+  await clickTrack(page, view, 377_120_000);
+  const body = view.locator(".panel .body");
+  await expect.poll(() => body.evaluate((b) => b.getBoundingClientRect().height)).toBe(5 * 18);
+  // A page's rule changing it with the width takes effect on the resize.
+  await view.evaluate((v) => (v as HTMLElement).style.setProperty("--tickwave-panel-lines", "8"));
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await expect.poll(() => body.evaluate((b) => b.getBoundingClientRect().height)).toBe(8 * 18);
+});
+
+test("the tabs are a tablist the arrows move along; Tab reaches it after the plot, and Escape gives the focus back to the plot", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  await view.locator(".plot").focus();
+  // Past the plot's own controls, its rows' handles, and before the readout.
+  const stops: (string | null)[] = [];
+  for (let k = 0; k < 20 && stops.at(-1) !== "tab:Selected"; k++) {
+    await page.keyboard.press("Tab");
+    stops.push(await active(view));
+  }
+  expect(stops.at(-1)).toBe("tab:Selected");
+  expect(stops.slice(0, -1).every((s) => s?.startsWith("separator:") || s?.startsWith("scale"))).toBe(true);
+  for (const [key, tab] of [["ArrowRight", "List"], ["ArrowRight", "Text"], ["ArrowRight", "Selected"], ["End", "Text"], ["ArrowLeft", "List"], ["Home", "Selected"]]) {
+    await page.keyboard.press(key);
+    expect(await active(view)).toBe(`tab:${tab}`);
+    await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText(tab);
+    await expect(view.locator("[role=tabpanel]")).toHaveAttribute("aria-labelledby", `panel-tab-${tab.toLowerCase()}`);
+  }
+  await page.keyboard.press("Tab");
+  expect(await active(view)).toMatch(/^collapse/);
+  await page.keyboard.press("Escape");
+  expect(await active(view)).toMatch(/^group:/);
+  // The Text tab, where no analysis declares its text.
+  await view.locator("[role=tab]", { hasText: "Text" }).click();
+  await expect(view.locator(".panel .note")).toHaveText("No analysis here reads as text.");
+});
+
+test("in List, up and down move along the rows and Enter selects one, the plot moving to it, keeping its span, where it is off screen", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  await view.locator("[role=tab]", { hasText: "List" }).click();
+  const rows = view.locator("[role=listbox]");
+  await expect(rows.locator("[role=option][aria-selected=true]")).toHaveAttribute("aria-label", new RegExp(READ_LABEL.replace(/[()]/g, "\\$&")));
+  await rows.focus();
+  // The selection's row, then down to the first row past the window: a row's time is its start.
+  const startOf = async () => {
+    const id = await rows.getAttribute("aria-activedescendant");
+    const label = await rows.locator(`#${id}`).getAttribute("aria-label");
+    return { label: label!, ms: parseFloat(label!) };
+  };
+  let row = await startOf();
+  while (row.ms * 1e6 < READ.end) {
+    await page.keyboard.press("ArrowDown");
+    row = await startOf();
+  }
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowDown");
+  expect((await startOf()).label).toBe(row.label);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await item(view))?.start).toBe(Math.round(row.ms * 1e6));
+  const w = await win(view);
+  const it = (await item(view))!;
+  expect(w.end - w.start).toBeCloseTo(READ.end - READ.start, 0);
+  expect(it.start).toBeGreaterThanOrEqual(w.start);
+  expect(it.end).toBeLessThanOrEqual(w.end);
+  expect(row.label).toContain(it.label);
+});
+
+test("next and previous step through the kind, moving the plot to an item off screen; a click on a track never moves it", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  const first = await picked(view);
+  expect(await win(view)).toEqual(READ);
+  await expect(view.locator(".panel .previous")).toBeDisabled();
+  const next = view.locator(".panel .next");
+  const place = await next.boundingBox();
+  await next.click();
+  await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(READ.end);
+  const second = (await item(view))!;
+  const w = await win(view);
+  expect(w.end - w.start).toBeCloseTo(READ.end - READ.start, 0);
+  expect((second.start + second.end) / 2).toBeCloseTo((w.start + w.end) / 2, -1);
+  // Previous and next stay where they were pressed.
+  expect(await next.boundingBox()).toEqual(place);
+  await view.locator(".panel .previous").click();
+  await expect.poll(async () => (await item(view))?.citation).toBe(first.citation);
+  expect((await win(view)).start).toBeLessThanOrEqual(first.start);
+  // A click on a box the window cuts off, as a panel action would bring into view, moves nothing.
+  const cut = { start: first.start - 100_000, end: Math.round((first.start + first.end) / 2) };
+  await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), cut);
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: string | null }).selectedItem = null));
+  await settled(view);
+  await clickTrack(page, view, (first.start + cut.end) / 2);
+  await expect.poll(async () => (await item(view))?.citation).toBe(first.citation);
+  await page.waitForTimeout(300);
+  expect(await win(view)).toEqual(cut);
+});
+
+test("a reader and a link select the item they name: a transfer's ADIv5 access, and back", async ({ page }) => {
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", LONG], { encoding: "utf8" }))![0];
+  const sidecar = [
+    'format = "tickwave-annotations/1.1"',
+    `recording_id = "${id}"`,
+    "",
+    "[[decode]]",
+    'id = "wire"',
+    'decoder = "swd"',
+    "version = 1",
+    'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }',
+    "",
+    "[[decode]]",
+    'id = "adi"',
+    'decoder = "adiv5"',
+    "version = 1",
+    'inputs = { transfers = { analysis = "wire" } }',
+  ].join("\n");
+  await page.route("**/fixtures/adi.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  const view = await open(page, `src=${LONG}&annotations=fixtures/adi.annotations.toml&window=0%2060000`);
+  await clickTrack(page, view, 8_000);
+  const transfer = await picked(view);
+  expect(transfer.citation).toMatch(/^wire\/transfer\//);
+  const reader = view.locator(".panel details.reader");
+  await expect(reader).toHaveCount(1);
+  await reader.locator("summary").click();
+  await reader.getByRole("button", { name: "select it" }).click();
+  await expect.poll(async () => (await item(view))?.citation).toMatch(/^adi\//);
+  const link = view.locator(".panel .links button.link", { hasText: transfer.citation });
+  await link.click();
+  await expect.poll(async () => (await item(view))?.citation).toBe(transfer.citation);
+});
+
+test("selectedItem set to a citation selects it, moving the plot there; one naming nothing, or nothing at its anchor, leaves it null, tells the page, and the panel says why", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  await view.locator(".panel .next").click();
+  await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(READ.end);
+  const second = (await item(view))!;
+  await view.locator(".panel .previous").click();
+  await expect.poll(async () => (await item(view))?.citation).not.toBe(second.citation);
+  await settled(view);
+  const items = (await seen(page, "items")).length;
+  const set = (c: string | null) => view.evaluate((v, c) => void ((v as unknown as { selectedItem: string | null }).selectedItem = c), c);
+  await set(second.citation);
+  await expect.poll(async () => (await item(view))?.citation).toBe(second.citation);
+  const w = await win(view);
+  expect(second.start).toBeGreaterThanOrEqual(w.start);
+  expect(second.end).toBeLessThanOrEqual(w.end);
+  expect((await seen<{ citation: string }>(page, "items")).at(-1)?.citation).toBe(second.citation);
+  // Nothing the decode binds: null, told; and told again while it is already null.
+  await set("nowire/transfer/1");
+  await expect.poll(async () => (await seen(page, "items")).length).toBe(items + 2);
+  expect((await seen(page, "items")).at(-1)).toBeNull();
+  expect(await item(view)).toBeNull();
+  await expect(view.locator(".panel .note")).toHaveText('nowire/transfer/1: its analysis "nowire" isn\'t decoded');
+  await set("wire/transfer/2");
+  await expect.poll(async () => (await seen(page, "items")).length, { timeout: 20_000 }).toBe(items + 3);
+  expect((await seen(page, "items")).at(-1)).toBeNull();
+  await expect(view.locator(".panel .note")).toHaveText(/^wire\/transfer\/2: missing, /);
+  await set(null);
+  expect(await item(view)).toBeNull();
+});
+
+test("selectedItem set before the view's decode binds selects the item once it has", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  const citation = (await picked(view)).citation;
+  await page.goto("about:blank");
+  await listen(page);
+  await page.goto(`${VIEW}?src=${RECORD}`);
+  const closed = page.locator("#v");
+  await closed.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), citation);
+  expect(await item(closed)).toBeNull();
+  await closed.evaluate((v) => ((v as unknown as { open: boolean }).open = true));
+  await expect.poll(async () => (await item(closed))?.citation, { timeout: 20_000 }).toBe(citation);
+  await expect(closed.locator(".panel")).toBeVisible();
+  await expect(closed.locator(".panel .heading")).toHaveText(READ_LABEL);
+});
+
+test("decoders says where each analysis's result comes from, and tickwave-decode fires as the view binds and as the pass finishes", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}`);
+  const decoders = await view.evaluate((v) => (v as unknown as { decoders: unknown }).decoders);
+  expect(decoders).toEqual([{ id: "wire", decoder: "swd", settings: expect.any(Object), from: "record", why: null }]);
+  await expect.poll(async () => (await seen(page, "decodes")).length).toBe(1);
+  expect((await seen(page, "decodes"))[0]).toEqual(decoders);
+
+  await page.goto("about:blank");
+  const plain = await open(page, `src=${BUNDLE}`);
+  const passed = await plain.evaluate((v) => (v as unknown as { decoders: unknown }).decoders);
+  expect(passed).toEqual([{ id: "wire", decoder: "swd", settings: expect.any(Object), from: "pass", why: "decode record: none" }]);
+  // Once as it binds, once more as its pass finishes; never as the reader pans.
+  await expect.poll(async () => (await seen(page, "decodes")).length, { timeout: 20_000 }).toBe(2);
+  await plain.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
+  await settled(plain);
+  await page.waitForTimeout(300);
+  expect((await seen(page, "decodes")).length).toBe(2);
+});
+
+test("without a record, a line between the toolbar and the plot says so with the pass's progress, from the first frame, and stays as the pass finishes; with one, none", async ({ page }) => {
+  const record = await open(page, `src=${RECORD}`);
+  await expect(record.locator(".record-line")).toBeHidden();
+
+  await page.goto("about:blank");
+  // Every frame from the first drawn: the line, and the view's height.
+  await page.addInitScript(() => {
+    const frames: [string, number][] = [];
+    (window as unknown as { frames: typeof frames }).frames = frames;
+    const watch = () => {
+      const v = document.querySelector("#v") as HTMLElement | null;
+      const root = v?.shadowRoot;
+      if (root && root.querySelector("canvas")!.style.height !== "") {
+        const line = root.querySelector<HTMLElement>(".record-line")!;
+        frames.push([line.hidden ? "" : line.textContent!, v!.offsetHeight]);
+      }
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  });
+  const plain = await open(page, `src=${BUNDLE}`);
+  const line = plain.locator(".record-line");
+  await expect(line).toHaveText("decode record: none; decoded", { timeout: 20_000 });
+  await expect(line).not.toHaveAttribute("aria-live");
+  const frames = await page.evaluate(() => (window as unknown as { frames: [string, number][] }).frames);
+  expect(frames[0][0]).toMatch(/^decode record: none; (decoding, \d+ %|decoded)$/);
+  expect(new Set(frames.map(([, h]) => h)).size).toBe(1);
+  // Between the toolbar and the plot.
+  const order = await plain.evaluate((v) => [...v.shadowRoot!.querySelector(".viewer")!.children].map((c) => c.className.split(" ")[0]));
+  expect(order.indexOf("record-line")).toBe(order.indexOf("toolbar") + 1);
+  expect(order.indexOf("plot")).toBe(order.indexOf("record-line") + 1);
+});
+
+const setItem = (view: Locator, to: string | { citation: string } | null) =>
+  view.evaluate((v, to) => void ((v as unknown as { selectedItem: unknown }).selectedItem = to), to);
+
+test("selectedItem set from the whole recording, without a record, selects a transfer or a part by showing a window the decode derives; an anchor with no item is still missing", async ({ page }) => {
+  const cases = [
+    [BUNDLE, ["wire/transfer/377095057", "wire/request/377095057"]],
+    ["fixtures/swd-long.bundle.tickwave", ["wire/transfer/20020917", "wire/data/113084"]],
+  ] as const;
+  for (const [src, citations] of cases) {
+    for (const citation of citations) {
+      await page.goto("about:blank");
+      const view = await open(page, `src=${src}`);
+      const whole = await win(view);
+      await setItem(view, citation);
+      await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000, message: `${src} ${citation}` }).toBe(citation);
+      const w = await win(view);
+      const it = (await item(view))!;
+      expect(w.end - w.start, `${src} ${citation}`).toBeLessThan(whole.end - whole.start);
+      expect(it.start).toBeGreaterThanOrEqual(w.start);
+      expect(it.end).toBeLessThanOrEqual(w.end);
+    }
+  }
+  await page.goto("about:blank");
+  const view = await open(page, `src=${BUNDLE}`);
+  await setItem(view, "wire/transfer/2");
+  await expect.poll(async () => (await seen(page, "items")).length, { timeout: 20_000 }).toBe(1);
+  expect(await item(view)).toBeNull();
+  await expect(view.locator(".panel .note")).toHaveText(/^wire\/transfer\/2: missing, /);
+});
+
+test("selectedItem takes another view's selectedItem, and keeps its value while a set is under way", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  const first = await picked(view);
+  await view.locator(".panel .next").click();
+  await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
+  const second = (await item(view))!;
+  // The previous one back, as the object the getter gave: until it is found, the getter gives the
+  // one selected.
+  const during = await view.evaluate((v, to) => {
+    const e = v as unknown as { selectedItem: unknown };
+    e.selectedItem = to;
+    return (e.selectedItem as { citation: string } | null)?.citation ?? null;
+  }, first);
+  expect(during).toBe(second.citation);
+  await expect.poll(async () => (await item(view))?.citation).toBe(first.citation);
+});
+
+test("Enter on previous back to the first item, where previous is disabled, leaves the focus on the Selected tab", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  const first = await picked(view);
+  await expect(view.locator(".panel .previous")).toBeDisabled();
+  await view.locator(".panel .next").click();
+  await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
+  await view.locator(".panel .previous").focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await item(view))?.citation).toBe(first.citation);
+  await settled(view);
+  await expect(view.locator(".panel .previous")).toBeDisabled();
+  expect(await active(view)).toBe("tab:Selected");
+});
+
+test("Enter on next steps item to item, the focus staying on next; an answer equal to the one shown leaves an opened part open", async ({ page }) => {
+  const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020060000`);
+  await clickTrack(page, view, 20_030_000);
+  const starts = [(await picked(view)).start];
+  await view.locator(".panel .next").focus();
+  for (let k = 0; k < 3; k++) {
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(starts.at(-1)!);
+    starts.push((await item(view))!.start);
+    await settled(view);
+    expect(await active(view)).toMatch(/^next:/);
+  }
+  // The same item again: its answer equal, Selected stays as it is, the part opened open.
+  const part = view.locator(".panel details.part").first();
+  await part.locator("summary").click();
+  await expect(part).toHaveAttribute("open", "");
+  await view.evaluate((v) => ((window as unknown as { shown: unknown }).shown = v.shadowRoot!.querySelector(".panel .heading")));
+  await setItem(view, (await item(view))!.citation);
+  await expect.poll(async () => (await seen(page, "items")).length).toBe(5);
+  await settled(view);
+  await page.waitForTimeout(300);
+  await expect(part).toHaveAttribute("open", "");
+  expect(await view.evaluate((v) => v.shadowRoot!.querySelector(".panel .heading") === (window as unknown as { shown: unknown }).shown)).toBe(true);
+});
+
+test("an item longer than the window is fitted with a quarter of its length either side", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  const first = await picked(view);
+  // A window a tenth of the transfer, on its start: next's transfer is longer than it.
+  const short = Math.round((first.end - first.start) / 10);
+  await view.evaluate((v, [a, b]) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(a, b), [first.start, first.start + short]);
+  await settled(view);
+  await view.locator(".panel .next").click();
+  await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
+  const next = (await item(view))!;
+  const quarter = (next.end - next.start) / 4;
+  const w = await win(view);
+  expect(w.start).toBeCloseTo(next.start - quarter, -1);
+  expect(w.end).toBeCloseTo(next.end + quarter, -1);
+});
+
+test("the List follows a pan, its kinds' column one width whatever the kind, and PageDown, PageUp, Home and End move along it", async ({ page }) => {
+  const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020060000`);
+  await clickTrack(page, view, 20_030_000);
+  await picked(view);
+  await view.locator("[role=tab]", { hasText: "List" }).click();
+  const rows = view.locator("[role=listbox]");
+  const firstRow = () => rows.locator("[role=option]").first().getAttribute("aria-label");
+  await expect.poll(firstRow).not.toBeNull();
+  const before = await firstRow();
+  // Each row's kind and label: the labels all start at one x.
+  const columns = await rows.evaluate((r) =>
+    [...r.querySelectorAll<HTMLElement>("[role=option]")].map((o) => [o.querySelector(".kind")!.textContent, o.querySelector<HTMLElement>(".kind")!.getBoundingClientRect().width, o.querySelector<HTMLElement>(".label")!.getBoundingClientRect().left] as const),
+  );
+  expect(new Set(columns.map(([kind]) => kind)).size).toBeGreaterThan(1);
+  expect(new Set(columns.map(([, w]) => w)).size).toBe(1);
+  expect(new Set(columns.map(([, , x]) => x)).size).toBe(1);
+  // The keys: from the selection's row.
+  await rows.focus();
+  const at = async () => Number((await rows.getAttribute("aria-activedescendant"))!.replace("panel-row-", ""));
+  const total = Number(await rows.locator("[role=option]").first().getAttribute("aria-setsize"));
+  const page_ = Math.floor((await rows.evaluate((r) => r.clientHeight)) / 18) - 1;
+  await page.keyboard.press("Home");
+  expect(await at()).toBe(0);
+  await page.keyboard.press("PageDown");
+  expect(await at()).toBe(page_);
+  await page.keyboard.press("PageDown");
+  expect(await at()).toBe(2 * page_);
+  await page.keyboard.press("PageUp");
+  expect(await at()).toBe(page_);
+  await page.keyboard.press("End");
+  expect(await at()).toBe(total - 1);
+  // A pan far away, the List at its top: it reads what the decode holds there.
+  await page.keyboard.press("Home");
+  expect(await firstRow()).toBe(before);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(40_000_000, 40_060_000));
+  await settled(view);
+  await expect.poll(firstRow, { timeout: 5_000 }).not.toBe(before);
+  expect(parseFloat((await firstRow())!)).toBeGreaterThan(39);
+});
+
+test("previous and next keep their places across kinds, and the record line's figures are tabular", async ({ page }) => {
+  const view = await open(page, `src=${BUNDLE}&window=${READ.start}%20${READ.end}`);
+  expect(await view.locator(".record-line").evaluate((l) => getComputedStyle(l).fontVariantNumeric)).toBe("tabular-nums");
+  await clickTrack(page, view, 377_120_000);
+  await picked(view);
+  const boxes = () => Promise.all([view.locator(".panel .previous").boundingBox(), view.locator(".panel .next").boundingBox()]);
+  const transfer = await boxes();
+  // A part of another kind, from the List.
+  await view.locator("[role=tab]", { hasText: "List" }).click();
+  await view.locator("[role=option]").filter({ has: page.locator(".kind", { hasText: /^ack$/ }) }).first().click();
+  await expect.poll(async () => (await item(view))?.kind).toBe("ack");
+  await view.locator("[role=tab]", { hasText: "Selected" }).click();
+  await expect(view.locator(".panel .next .held > span").first()).toHaveText("next ack ▸");
+  expect(await boxes()).toEqual(transfer);
+});

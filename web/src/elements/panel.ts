@@ -1,0 +1,734 @@
+// A decoded view's side panel, under its rows: the selected item in full, an analysis's items as
+// a list, and its text. Every word of decoding in it comes from the decode worker's answers; the
+// panel sets them and its own controls' words, and fits them to its rows.
+
+import type { AnalysisInfo, ItemAt, ItemKey, ListPage, Selected, TextPage } from "../decode/protocol.ts";
+import { sameKey } from "../render/decoded.ts";
+
+/** A list row's and a line of text's height, CSS pixels: what `--tickwave-panel-lines` counts. */
+export const PANEL_ROW = 18;
+/** The panel's lines where the page sets none. */
+const LINES = 12;
+/** Rows asked for at a time, past those on screen. */
+const PAGE = 64;
+/** The least time between two reads of the List or the Text as the decode's answers come, ms: a
+ * pan's answers come a frame apart. */
+const REFRESH_MS = 100;
+
+export const PANEL_CSS = `
+.panel { margin: 6px 10px 0 14px; font-size: 13px; line-height: ${PANEL_ROW}px; }
+.panel .bar { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--hair, GrayText); padding-bottom: 4px;
+  margin-bottom: 4px; }
+.panel [role=tablist] { display: flex; gap: 4px; flex: 1 1 auto; }
+.panel [role=tab][aria-selected=true] { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); border-color: var(--ink, CanvasText); }
+/* Each of these holds its place as its words change: set as wide as the widest of them. */
+.panel .held { display: inline-grid; justify-items: center; }
+.panel .held > span { grid-area: 1 / 1; }
+.panel .held > .widest { visibility: hidden; }
+.panel .body { display: flex; flex-direction: column; overflow: hidden; }
+.panel .body:focus-visible { outline-offset: -2px; }
+.panel .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.panel .quiet { color: var(--ink-2, GrayText); }
+.panel .note { color: var(--ink-2, GrayText); }
+.panel .steps-row { display: flex; justify-content: space-between; gap: 6px; padding-bottom: 4px; }
+.panel .steps-row .held { justify-items: start; }
+.panel .steps-row .next .held { justify-items: end; }
+.panel button.link { border: 0; padding: 0 2px; min-height: 0; text-decoration: underline; text-underline-offset: .2em; }
+.panel .heading { font-weight: 600; }
+.panel .cite { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.panel .cite button { border: 0; padding: 0 2px; min-height: 0; color: var(--ink-2, GrayText); text-decoration: underline;
+  text-underline-offset: .2em; }
+.panel dl, .panel .grid { display: grid; grid-template-columns: max-content 1fr; gap: 0 12px; margin: 4px 0; }
+.panel dt { color: var(--ink-2, GrayText); }
+.panel dd { margin: 0; }
+.panel .elements { display: grid; grid-template-columns: max-content max-content 1fr; gap: 0 12px; }
+.panel details > summary { cursor: pointer; }
+.panel details > :not(summary) { margin-left: 14px; }
+.panel .choosers { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 4px; }
+.panel .choosers button { min-height: 22px; padding: 0 7px; font-size: 12px; }
+.panel .choosers button[aria-pressed=true] { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); border-color: var(--ink, CanvasText); }
+.panel .rows { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.panel .rows:focus-visible { outline-offset: -2px; }
+.panel .spacer { position: relative; }
+.panel .row { position: absolute; left: 0; right: 0; height: ${PANEL_ROW}px; display: flex; gap: 12px; padding: 0 4px;
+  white-space: nowrap; overflow: hidden; cursor: pointer; box-sizing: border-box; }
+.panel .row:hover, .panel .row.active { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.panel .row.picked { outline: 1px solid var(--ink, CanvasText); outline-offset: -1px; border-radius: 2px; }
+.panel .row .time { color: var(--ink-2, GrayText); flex: none; }
+/* As wide as the analysis's widest kind, measured once a list, so the labels stay put. */
+.panel .row .kind { color: var(--ink-2, GrayText); flex: none; width: var(--kind-width, auto); }
+.panel .row .label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.panel .row .mark { flex: none; color: var(--attention-ink, CanvasText); font-weight: 600; }
+.panel .row .char:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+/* The selected item's characters, outlined in ink as its box is on the track. */
+.panel .row .char.picked { outline: 1px solid var(--ink, CanvasText); outline-offset: -1px; border-radius: 2px; }
+`;
+
+const HTML = `
+<div class="bar" part="panel-bar">
+  <div role="tablist" aria-label="Decoded items">
+    <button type="button" role="tab" id="panel-tab-selected" aria-controls="panel-body" data-tab="selected">Selected</button>
+    <button type="button" role="tab" id="panel-tab-list" aria-controls="panel-body" data-tab="list">List</button>
+    <button type="button" role="tab" id="panel-tab-text" aria-controls="panel-body" data-tab="text">Text</button>
+  </div>
+  <button type="button" class="collapse" part="button" aria-controls="panel-body"><span class="held"><span class="shown"></span><span class="widest" aria-hidden="true">Close</span><span class="widest" aria-hidden="true">Open</span></span></button>
+</div>
+<div class="body" id="panel-body" role="tabpanel" part="panel-body"></div>`;
+
+type Tab = "selected" | "list" | "text";
+
+/** What the panel asks of the view it sits in. */
+export interface PanelHost {
+  /** The analyses as bound. */
+  analyses(): readonly AnalysisInfo[];
+  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<ListPage | null>;
+  text(analysis: number, lines: readonly [number, number]): Promise<TextPage | null>;
+  /** Selects the item, bringing it into view where the window doesn't show it whole. */
+  go(at: ItemAt): void;
+  /** Gives the focus back to the plot. */
+  back(): void;
+  copy(text: string): void;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string | null, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+/** A word set as wide as the widest of `forms`, showing `shown`. */
+function held(shown: string, forms: readonly string[], cls = ""): HTMLSpanElement {
+  const h = el("span", `held ${cls}`.trim());
+  const widest = forms.map((f) => {
+    const w = el("span", "widest", f);
+    w.setAttribute("aria-hidden", "true");
+    return w;
+  });
+  h.append(el("span", null, shown), ...widest);
+  return h;
+}
+
+/** A virtual list's rows: those on screen drawn, fetched a page at a time. A higher version
+ * drops the answers asked for before it. */
+interface Paged<T> {
+  version: number;
+  answered: boolean;
+  total: number;
+  reading: boolean;
+  rows: Map<number, T>;
+  asked: Set<number>;
+}
+
+const paged = <T>(version: number): Paged<T> => ({ version, answered: false, total: 0, reading: false, rows: new Map(), asked: new Set() });
+
+type ListRow = ListPage["rows"][number];
+type TextLine = TextPage["lines"][number];
+
+export class DecodePanel {
+  readonly el: HTMLElement;
+  readonly #host: PanelHost;
+  readonly #body: HTMLElement;
+  readonly #tabs: HTMLButtonElement[];
+  readonly #collapse: HTMLButtonElement;
+  #tab: Tab = "selected";
+  #collapsed = false;
+  #selected: Selected | null = null;
+  /** Why nothing is selected, where a selection asked for found nothing: Rust's words. */
+  #why: string | null = null;
+  #lines = LINES;
+  /** The List: the analysis listed, by its place, the kinds left out of each, and conditions only. */
+  #listed: number | null = null;
+  #hidden = new Map<number, Set<number>>();
+  #conditions = false;
+  #list: Paged<ListRow> = paged(0);
+  /** The row the keys are on, and the selection's row where the list holds it. */
+  #active = -1;
+  #picked: number | null = null;
+  #texted: number | null = null;
+  #text: Paged<TextLine> = paged(0);
+  #rowsEl: HTMLElement | null = null;
+  /** What Selected last showed, so an answer equal to it changes nothing the reader has open,
+   * and the citation of the item it showed. */
+  #shown = "";
+  #shownCitation: string | null = null;
+  /** When the List or the Text was last read again, and a read waiting for its turn. */
+  #refreshedAt = -Infinity;
+  #refreshTimer = 0;
+
+  constructor(host: PanelHost) {
+    this.#host = host;
+    this.el = el("div", "panel");
+    this.el.setAttribute("part", "panel");
+    this.el.hidden = true;
+    this.el.innerHTML = HTML;
+    this.#body = this.el.querySelector(".body")!;
+    this.#tabs = [...this.el.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+    this.#collapse = this.el.querySelector(".collapse")!;
+    for (const t of this.#tabs) t.addEventListener("click", () => this.#choose(t.dataset.tab as Tab, false));
+    this.el.querySelector("[role=tablist]")!.addEventListener("keydown", (e) => this.#tabKey(e as KeyboardEvent));
+    this.#collapse.addEventListener("click", () => this.#setCollapsed(!this.#collapsed));
+    this.el.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      this.#host.back();
+    });
+    this.#renderBar();
+  }
+
+  /** The panel shown and expanded, as a selection opens it. */
+  open(): void {
+    const was = !this.el.hidden && !this.#collapsed;
+    this.el.hidden = false;
+    this.#collapsed = false;
+    this.#renderBar();
+    if (!was) {
+      this.layout();
+      this.#render();
+    }
+  }
+
+  /** Gone until the next selection: another recording, or other tables. */
+  reset(): void {
+    clearTimeout(this.#refreshTimer);
+    this.#refreshTimer = 0;
+    this.el.hidden = true;
+    this.#collapsed = false;
+    this.#tab = "selected";
+    this.#selected = null;
+    this.#why = null;
+    this.#listed = null;
+    this.#texted = null;
+    this.#hidden.clear();
+    this.#conditions = false;
+    this.#shown = "";
+    this.#shownCitation = null;
+    this.#body.replaceChildren();
+    this.#renderBar();
+  }
+
+  /** The item selected, in full, or why there is none. */
+  setSelected(s: Selected | null, why: string | null = null): void {
+    const was = this.#selected;
+    const moved = !s || !was || s.analysis !== was.analysis || !sameKey(s.key, was.key);
+    const listed = this.#listAnalysis();
+    this.#selected = s;
+    this.#why = s ? null : why;
+    if (this.el.hidden || this.#collapsed) return;
+    if (this.#tab === "selected") {
+      if (JSON.stringify([s, this.#why]) !== this.#shown) this.#renderSelected();
+    } else if (this.#tab === "list" && listed !== this.#listAnalysis()) this.#renderList();
+    else if (this.#tab === "list" && moved) this.#fetchList(true, true);
+    else if (this.#tab === "text") this.#drawRows();
+  }
+
+  /** What the decode holds changed: the list and the text read again where they show, at most
+   * every `REFRESH_MS`, and once more after the last change. */
+  refresh(): void {
+    if (this.el.hidden || this.#collapsed || this.#tab === "selected" || this.#refreshTimer) return;
+    const wait = this.#refreshedAt + REFRESH_MS - performance.now();
+    if (wait > 0) {
+      this.#refreshTimer = window.setTimeout(() => {
+        this.#refreshTimer = 0;
+        this.refresh();
+      }, wait);
+      return;
+    }
+    this.#refreshedAt = performance.now();
+    if (this.#tab === "list") {
+      this.#list.version++;
+      this.#list.asked.clear();
+      this.#fetchList(true, false);
+    } else if (this.#tab === "text") {
+      this.#text.version++;
+      this.#text.asked.clear();
+      this.#fetchText();
+    }
+  }
+
+  /** The content's height from `--tickwave-panel-lines`, read through the cascade each layout. */
+  layout(): void {
+    const lines = Math.round(parseFloat(getComputedStyle(this.el).getPropertyValue("--tickwave-panel-lines")));
+    const n = Number.isFinite(lines) && lines >= 1 ? Math.min(lines, 200) : LINES;
+    if (n === this.#lines && this.#body.style.height) return;
+    this.#lines = n;
+    this.#body.style.height = `${n * PANEL_ROW}px`;
+    if (!this.el.hidden) this.#drawRows();
+  }
+
+  #setCollapsed(collapsed: boolean): void {
+    this.#collapsed = collapsed;
+    this.#renderBar();
+    if (!collapsed) this.#render();
+  }
+
+  #renderBar(): void {
+    for (const t of this.#tabs) {
+      const on = t.dataset.tab === this.#tab;
+      t.setAttribute("aria-selected", String(on));
+      t.tabIndex = on ? 0 : -1;
+    }
+    this.#body.hidden = this.#collapsed;
+    this.#body.setAttribute("aria-labelledby", `panel-tab-${this.#tab}`);
+    const word = this.#collapsed ? "Open" : "Close";
+    this.#collapse.setAttribute("aria-expanded", String(!this.#collapsed));
+    this.#collapse.setAttribute("aria-label", `${word} the panel`);
+    this.#collapse.querySelector(".shown")!.textContent = word;
+  }
+
+  #choose(tab: Tab, focus: boolean): void {
+    if (this.#collapsed) this.#setCollapsed(false);
+    if (tab !== this.#tab) {
+      this.#tab = tab;
+      this.#renderBar();
+      this.#render();
+    }
+    if (focus) this.#tabs.find((t) => t.dataset.tab === tab)?.focus();
+  }
+
+  #tabKey(e: KeyboardEvent): void {
+    const order: Tab[] = ["selected", "list", "text"];
+    const at = order.indexOf(this.#tab);
+    const to =
+      e.key === "ArrowRight" ? order[(at + 1) % order.length]
+      : e.key === "ArrowLeft" ? order[(at + order.length - 1) % order.length]
+      : e.key === "Home" ? order[0]
+      : e.key === "End" ? order[order.length - 1]
+      : null;
+    if (!to) return;
+    e.preventDefault();
+    this.#choose(to, true);
+  }
+
+  #render(): void {
+    this.#rowsEl = null;
+    if (this.#tab === "selected") this.#renderSelected();
+    else if (this.#tab === "list") this.#renderList();
+    else this.#renderText();
+  }
+
+  // Selected -------------------------------------------------------------------------------------
+
+  /** Selected drawn afresh. The control the focus is on keeps it, by its name, and for the same
+   * item, the sections the reader opened stay open, scrolled where they were. */
+  #renderSelected(): void {
+    const s = this.#selected;
+    const same = s !== null && s.citation === this.#shownCitation;
+    this.#shown = JSON.stringify([s, this.#why]);
+    this.#shownCitation = s?.citation ?? null;
+    const active = (this.el.getRootNode() as ShadowRoot | Document).activeElement as HTMLElement | null;
+    const focused = active && this.#body.contains(active) ? (active.dataset.key ?? null) : null;
+    const opened = new Set(same ? [...this.#body.querySelectorAll<HTMLElement>("details[open] > summary")].map((e) => e.dataset.key) : []);
+    const scrolled = same ? (this.#body.querySelector(".scroll")?.scrollTop ?? 0) : 0;
+    const kinds = s ? (this.#host.analyses()[s.analysis]?.kinds ?? [s.kind]) : [];
+    const step = (which: "previous" | "next") => {
+      const at = s?.[which] ?? null;
+      const word = (k: string) => (which === "previous" ? `◂ previous ${k}` : `next ${k} ▸`);
+      const b = el("button", which);
+      b.dataset.key = which;
+      b.type = "button";
+      b.append(held(word(s?.kind ?? ""), kinds.map(word)));
+      b.disabled = at === null;
+      if (at) b.addEventListener("click", () => this.#host.go(at));
+      return b;
+    };
+    const steps = el("div", "steps-row");
+    steps.append(step("previous"), step("next"));
+    const scroll = el("div", "scroll");
+    if (!s) {
+      scroll.append(el("p", "note", this.#why ?? "Select an item on a track to see it here."));
+      this.#body.replaceChildren(scroll);
+      return;
+    }
+    const cite = el("div", "cite");
+    const copy = el("button", null, "copy");
+    copy.dataset.key = "copy";
+    copy.type = "button";
+    copy.title = "Copy the citation";
+    copy.addEventListener("click", () => this.#host.copy(s.citation));
+    const all = el("button", null, "copy item");
+    all.dataset.key = "copy item";
+    all.type = "button";
+    all.title = "Copy this tab as text";
+    all.addEventListener("click", () => this.#host.copy(s.text));
+    cite.append(el("span", "quiet citation", s.citation), copy, all);
+    scroll.append(el("div", "heading", s.heading), el("div", "figures when", s.when), el("div", "status", s.status), cite);
+    if (s.fields.length > 0) scroll.append(this.#grid(s.fields));
+    for (const p of s.parts) {
+      const d = el("details", "part");
+      const summary = el("summary", "figures", p.title);
+      summary.dataset.key = `part ${p.title}`;
+      d.append(summary);
+      if (p.when) d.append(el("div", "figures", p.when));
+      if (p.driver) d.append(el("div", "quiet", `driven by ${p.driver}`));
+      if (p.elements.length > 0) {
+        const g = el("div", "elements");
+        for (const [n, value, at] of p.elements) g.append(el("span", "quiet", String(n)), el("span", "figures", value), el("span", "quiet", at));
+        d.append(g);
+      }
+      if (p.more > 0) d.append(el("div", "quiet", `and ${p.more} more`));
+      scroll.append(d);
+    }
+    for (const u of s.unknowns) scroll.append(el("p", "quiet", u));
+    if (s.links.length > 0) {
+      const g = el("div", "grid links");
+      for (const l of s.links) {
+        g.append(el("span", "quiet", l.role));
+        const target = l.target;
+        if (target) {
+          const b = el("button", "link figures", l.citation);
+          b.dataset.key = `link ${l.role} ${l.citation}`;
+          b.type = "button";
+          b.addEventListener("click", () => this.#host.go(target));
+          g.append(b);
+        } else g.append(el("span", "figures", l.citation));
+      }
+      scroll.append(g);
+    }
+    for (const r of s.readers) {
+      const d = el("details", "reader");
+      const summary = el("summary", null, r.title);
+      summary.dataset.key = `reader ${r.title}`;
+      d.append(summary, this.#grid(r.fields));
+      const b = el("button", null, "select it");
+      b.dataset.key = `select ${r.title}`;
+      b.type = "button";
+      b.addEventListener("click", () => this.#host.go(r.at));
+      d.append(b);
+      scroll.append(d);
+    }
+    if (s.moreReaders) scroll.append(el("p", "quiet", s.moreReaders));
+    // Last, so it moves nothing when it goes.
+    if (s.reading) scroll.append(el("p", "note", "Still reading the decode: its neighbours and readers may be missing."));
+    for (const summary of scroll.querySelectorAll<HTMLElement>("details > summary")) {
+      if (opened.has(summary.dataset.key)) (summary.parentElement as HTMLDetailsElement).open = true;
+    }
+    this.#body.replaceChildren(steps, scroll);
+    scroll.scrollTop = scrolled;
+    if (focused === null) return;
+    // Where that control is gone or disabled, as previous is at the first item, the focus stays in
+    // the panel on its tab rather than falling to the page.
+    const again = [...this.#body.querySelectorAll<HTMLElement>("[data-key]")].find((e) => e.dataset.key === focused);
+    const tab = this.#tabs.find((t) => t.dataset.tab === "selected")!;
+    (again && !(again as HTMLButtonElement).disabled ? again : tab).focus({ preventScroll: true });
+  }
+
+  #grid(fields: readonly (readonly [string, string])[]): HTMLElement {
+    const dl = el("dl", null);
+    for (const [name, value] of fields) dl.append(el("dt", null, name), el("dd", "figures", value));
+    return dl;
+  }
+
+  // List -----------------------------------------------------------------------------------------
+
+  /** The analysis listed: the one chosen, else the selection's, else the first. */
+  #listAnalysis(): number {
+    const n = this.#host.analyses().length;
+    const a = this.#listed ?? this.#selected?.analysis ?? 0;
+    return Math.min(a, Math.max(0, n - 1));
+  }
+
+  /** The List drawn afresh, for its analysis and its filters as they are. */
+  #renderList(): void {
+    const analyses = this.#host.analyses();
+    const a = this.#listAnalysis();
+    const info = analyses[a];
+    const choosers = el("div", "choosers");
+    if (analyses.length > 1) {
+      for (const [k, an] of analyses.entries()) {
+        choosers.append(this.#toggle(an.label, k === a, () => {
+          this.#listed = k;
+          this.#renderList();
+        }));
+      }
+    }
+    const hidden = this.#hidden.get(a) ?? new Set<number>();
+    for (const [k, name] of (info?.kinds ?? []).entries()) {
+      choosers.append(this.#toggle(name, !hidden.has(k), () => {
+        const h = new Set(hidden);
+        if (h.has(k)) h.delete(k);
+        else h.add(k);
+        this.#hidden.set(a, h);
+        this.#renderList();
+      }));
+    }
+    choosers.append(this.#toggle("conditions only", this.#conditions, () => {
+      this.#conditions = !this.#conditions;
+      this.#renderList();
+    }));
+    const rows = el("div", "rows");
+    rows.tabIndex = 0;
+    rows.setAttribute("role", "listbox");
+    rows.setAttribute("aria-label", info ? `${info.label}: items` : "Items");
+    rows.append(el("div", "spacer"));
+    rows.addEventListener("scroll", () => this.#drawRows());
+    rows.addEventListener("keydown", (e) => this.#listKey(e));
+    this.#rowsEl = rows;
+    this.#body.replaceChildren(choosers, rows);
+    const kinds = info?.kinds ?? [];
+    if (kinds.length > 1) {
+      const widest = held(kinds[0], kinds);
+      rows.append(widest);
+      rows.style.setProperty("--kind-width", `${Math.ceil(widest.getBoundingClientRect().width)}px`);
+      widest.remove();
+    }
+    this.#list = paged(this.#list.version + 1);
+    this.#active = -1;
+    this.#picked = null;
+    this.#fetchList(true, true);
+  }
+
+  #toggle(text: string, on: boolean, click: () => void): HTMLButtonElement {
+    const b = el("button", null, text);
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(on));
+    b.addEventListener("click", click);
+    return b;
+  }
+
+  /** Asks for the rows on screen and a page past them not held yet. With `find`, also where the
+   * selection's row is, and with `scroll`, scrolls the list to it, near the middle, the keys on
+   * it. */
+  #fetchList(find = false, scroll = false): void {
+    const a = this.#listAnalysis();
+    const hidden = [...(this.#hidden.get(a) ?? [])];
+    const s = this.#selected;
+    const item = find && s && s.analysis === a ? s.key : null;
+    const [from, to] = this.#onScreen();
+    const start = item ? from : this.#firstMissing(this.#list, from, to);
+    if (start === null) return;
+    const list = this.#list;
+    const version = list.version;
+    for (let i = start; i < start + PAGE; i++) list.asked.add(i);
+    void this.#host.list(a, hidden, this.#conditions, [start, start + PAGE], item).then((page) => {
+      if (!page || this.#list.version !== version || this.#tab !== "list") return;
+      list.answered = true;
+      list.total = page.total;
+      list.reading = page.reading;
+      if (page.reading) list.asked.clear();
+      page.rows.forEach((r, k) => list.rows.set(start + k, r));
+      if (find) this.#picked = page.row;
+      if (scroll && page.row !== null) {
+        this.#active = page.row;
+        this.#scrollTo(page.row, true);
+      }
+      this.#drawRows();
+    });
+  }
+
+  #firstMissing<T>(p: Paged<T>, from: number, to: number): number | null {
+    for (let i = from; i < Math.max(to, from + 1); i++) if (!p.asked.has(i)) return i;
+    return null;
+  }
+
+  /** The rows a scroller shows, from the first to one past the last. */
+  #onScreen(): [number, number] {
+    const r = this.#rowsEl;
+    if (!r) return [0, PAGE];
+    const first = Math.floor(r.scrollTop / PANEL_ROW);
+    return [first, first + Math.ceil(r.clientHeight / PANEL_ROW) + 1];
+  }
+
+  #scrollTo(row: number, middle: boolean): void {
+    const r = this.#rowsEl;
+    if (!r) return;
+    const top = row * PANEL_ROW;
+    if (middle) r.scrollTop = Math.max(0, top - (r.clientHeight - PANEL_ROW) / 2);
+    else if (top < r.scrollTop) r.scrollTop = top;
+    else if (top + PANEL_ROW > r.scrollTop + r.clientHeight) r.scrollTop = top + PANEL_ROW - r.clientHeight;
+  }
+
+  /** The rows on screen, those held drawn; any not held asked for. */
+  #drawRows(): void {
+    const r = this.#rowsEl;
+    if (!r) return;
+    if (this.#tab === "list") this.#drawList(r);
+    else if (this.#tab === "text") this.#drawText(r);
+  }
+
+  #drawList(r: HTMLElement): void {
+    const list = this.#list;
+    const spacer = r.querySelector<HTMLElement>(".spacer")!;
+    spacer.style.height = `${list.total * PANEL_ROW}px`;
+    const note = this.#body.querySelector(".note");
+    const say = list.reading ? "Still reading the decode." : list.answered && list.total === 0 ? "No items here." : null;
+    if (say && !note) this.#body.append(el("p", "note", say));
+    else if (say && note) note.textContent = say;
+    else note?.remove();
+    const [from, to] = this.#onScreen();
+    const shown: HTMLElement[] = [];
+    for (let i = from; i < Math.min(to, list.total); i++) {
+      const row = list.rows.get(i);
+      if (!row) continue;
+      const e = el("div", "row");
+      e.id = `panel-row-${i}`;
+      e.setAttribute("role", "option");
+      e.setAttribute("aria-setsize", String(list.total));
+      e.setAttribute("aria-posinset", String(i + 1));
+      e.setAttribute("aria-selected", String(i === this.#picked));
+      e.setAttribute("aria-label", row.line);
+      e.classList.toggle("active", i === this.#active);
+      e.classList.toggle("picked", i === this.#picked);
+      e.style.top = `${i * PANEL_ROW}px`;
+      e.append(el("span", "time figures", row.time));
+      if (row.kind !== null) e.append(el("span", "kind", row.kind));
+      e.append(el("span", "label", row.label));
+      if (row.condition) e.append(el("span", "mark", "!"));
+      e.addEventListener("click", () => {
+        this.#active = i;
+        this.#pick(row);
+      });
+      shown.push(e);
+    }
+    spacer.replaceChildren(...shown);
+    if (this.#active >= 0 && this.#active < list.total) r.setAttribute("aria-activedescendant", `panel-row-${this.#active}`);
+    else r.removeAttribute("aria-activedescendant");
+    if (this.#firstMissing(list, from, Math.min(to, list.total)) !== null) this.#fetchList();
+  }
+
+  #pick(row: ListRow): void {
+    this.#host.go({ analysis: this.#listAnalysis(), key: row.key, start: row.start, end: row.end });
+  }
+
+  #listKey(e: KeyboardEvent): void {
+    const total = this.#list.total;
+    if (total === 0) return;
+    const page = Math.max(1, Math.floor((this.#rowsEl?.clientHeight ?? PANEL_ROW) / PANEL_ROW) - 1);
+    const at = this.#active < 0 ? (this.#picked ?? -1) : this.#active;
+    let to: number;
+    switch (e.key) {
+      case "ArrowDown":
+        to = at + 1;
+        break;
+      case "ArrowUp":
+        to = at < 0 ? 0 : at - 1;
+        break;
+      case "PageDown":
+        to = at + page;
+        break;
+      case "PageUp":
+        to = at - page;
+        break;
+      case "Home":
+        to = 0;
+        break;
+      case "End":
+        to = total - 1;
+        break;
+      case "Enter": {
+        e.preventDefault();
+        const row = this.#list.rows.get(at);
+        if (row) this.#pick(row);
+        return;
+      }
+      default:
+        return;
+    }
+    e.preventDefault();
+    this.#active = Math.max(0, Math.min(total - 1, to));
+    this.#scrollTo(this.#active, false);
+    this.#drawRows();
+  }
+
+  // Text -----------------------------------------------------------------------------------------
+
+  /** The analysis whose text shows: the one chosen, else the selection's, else the first that
+   * has text; null where none has. */
+  #textAnalysis(): number | null {
+    const texted = this.#host.analyses().flatMap((a, k) => (a.text ? [k] : []));
+    const ok = (k: number | null | undefined) => k !== null && k !== undefined && texted.includes(k);
+    if (ok(this.#texted)) return this.#texted;
+    if (ok(this.#selected?.analysis)) return this.#selected!.analysis;
+    return texted[0] ?? null;
+  }
+
+  #renderText(): void {
+    const a = this.#textAnalysis();
+    if (a === null) {
+      this.#body.replaceChildren(el("p", "note", "No analysis here reads as text."));
+      return;
+    }
+    const analyses = this.#host.analyses();
+    const texted = analyses.flatMap((x, k) => (x.text ? [k] : []));
+    const parts: HTMLElement[] = [];
+    if (texted.length > 1) {
+      const choosers = el("div", "choosers");
+      for (const k of texted) {
+        choosers.append(this.#toggle(analyses[k].label, k === a, () => {
+          this.#texted = k;
+          this.#renderText();
+        }));
+      }
+      parts.push(choosers);
+    }
+    const rows = el("div", "rows");
+    rows.tabIndex = 0;
+    rows.setAttribute("role", "list");
+    rows.setAttribute("aria-label", `${analyses[a].label}: text`);
+    rows.append(el("div", "spacer"));
+    rows.addEventListener("scroll", () => this.#drawRows());
+    this.#rowsEl = rows;
+    parts.push(rows);
+    this.#body.replaceChildren(...parts);
+    this.#text = paged(this.#text.version + 1);
+    this.#fetchText();
+  }
+
+  #fetchText(): void {
+    const a = this.#textAnalysis();
+    if (a === null) return;
+    const [from, to] = this.#onScreen();
+    const start = this.#firstMissing(this.#text, from, to);
+    if (start === null) return;
+    const text = this.#text;
+    const version = text.version;
+    for (let i = start; i < start + PAGE; i++) text.asked.add(i);
+    void this.#host.text(a, [start, start + PAGE]).then((page) => {
+      if (!page || this.#text.version !== version || this.#tab !== "text") return;
+      text.answered = true;
+      text.total = page.total;
+      text.reading = page.reading;
+      if (page.reading) text.asked.clear();
+      page.lines.forEach((l, k) => text.rows.set(start + k, l));
+      this.#drawRows();
+    });
+  }
+
+  #drawText(r: HTMLElement): void {
+    const text = this.#text;
+    const a = this.#textAnalysis();
+    if (a === null) return;
+    const spacer = r.querySelector<HTMLElement>(".spacer")!;
+    spacer.style.height = `${text.total * PANEL_ROW}px`;
+    const note = this.#body.querySelector(".note");
+    const say = text.reading ? "Still reading the decode." : text.answered && text.total === 0 ? "No text decoded here yet." : null;
+    if (say && !note) this.#body.append(el("p", "note", say));
+    else if (say && note) note.textContent = say;
+    else note?.remove();
+    const [from, to] = this.#onScreen();
+    const s = this.#selected;
+    const shown: HTMLElement[] = [];
+    for (let i = from; i < Math.min(to, text.total); i++) {
+      const line = text.rows.get(i);
+      if (!line) continue;
+      const e = el("div", "row");
+      e.setAttribute("role", "listitem");
+      e.style.top = `${i * PANEL_ROW}px`;
+      e.append(el("span", "time figures", line.time));
+      const chars = el("span", "label figures");
+      [...line.text].forEach((c, k) => {
+        const item = line.items[line.from[k]];
+        const span = el("span", "char", c);
+        if (item) {
+          if (s && s.analysis === a && sameKey(item.key, s.key)) span.classList.add("picked");
+          span.addEventListener("click", () => this.#host.go({ analysis: a, key: item.key, start: item.start, end: item.end }));
+        }
+        chars.append(span);
+      });
+      e.append(chars);
+      shown.push(e);
+    }
+    spacer.replaceChildren(...shown);
+    if (this.#firstMissing(text, from, Math.min(to, text.total)) !== null) this.#fetchText();
+  }
+}
