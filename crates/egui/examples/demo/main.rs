@@ -9,11 +9,12 @@
 //! S seconds in, written as fast as they can be. A recording's stored view (ANNOTATIONS.md, "The
 //! stored view") gives the channels drawn, the window it opens at and the trace's colour, as a
 //! page's view takes them; a recording that stores no colour draws its trace in ink. The other
-//! colours are the project's design tokens, from `site/tokens.css`. `--trace FILE` writes every
-//! span as a Chrome trace, for Perfetto or chrome://tracing, and `--quit-after S` closes the
-//! window after S seconds. For measuring, `--window FROM..TO` opens at a window, in seconds,
-//! `--selection FROM..TO` selects a span, and `--repaint` draws every frame though nothing
-//! changes. As it exits, the demo logs its peak resident set, as Linux gives it.
+//! colours are the project's design tokens, from `site/tokens.css`. The graph's probe reads the
+//! row under the pointer, and a sample its `under_range` flag is high at reads "under range".
+//! `--trace FILE` writes every span as a Chrome trace, for Perfetto or chrome://tracing, and
+//! `--quit-after S` closes the window after S seconds. For measuring, `--window FROM..TO` opens at
+//! a window, in seconds, `--selection FROM..TO` selects a span, and `--repaint` draws every frame
+//! though nothing changes. As it exits, the demo logs its peak resident set, as Linux gives it.
 //!
 //! `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, through the
 //! reference decoders, and draws the decoded tracks under the graph with the side panel beside it,
@@ -315,6 +316,7 @@ impl eframe::App for Demo {
                 None => Graph::lanes_only(&self.viewer, &mut self.state, &face.palette),
             }
             .flag(self.flag)
+            .flag_word("under range")
             .lanes(&self.lanes)
             .include_zero(true)
             .now(now)

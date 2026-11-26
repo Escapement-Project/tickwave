@@ -151,6 +151,35 @@ impl<'a> Trace<'a> {
         fit
     }
 
+    /// The value ranges the trace draws over `w`: each sample whose time reaches into it with the
+    /// step from the one before, or each column, with its join to the one before.
+    pub fn ranges(&self, w: &Range<i64>) -> Vec<(f64, f64)> {
+        let mut out = Vec::new();
+        let mut last: Option<f64> = None;
+        for p in self.samples.unwrap_or_default() {
+            if p.end <= w.start || p.tick >= w.end || p.value.is_nan() {
+                last = (!p.value.is_nan()).then_some(p.value);
+                continue;
+            }
+            let from = match (p.joined, last) {
+                (true, Some(v)) => v,
+                _ => p.value,
+            };
+            out.push((from.min(p.value), from.max(p.value)));
+            last = Some(p.value);
+        }
+        let mut before: Option<Piece> = None;
+        for p in self.pieces(w) {
+            let (mut lo, mut hi) = (p.min, p.max);
+            if let Some(b) = before.filter(|_| p.joined) {
+                (lo, hi) = (lo.min(b.max), hi.max(b.min));
+            }
+            out.push((lo, hi));
+            before = Some(p);
+        }
+        out
+    }
+
     /// The lost spans over `w`: the answer's in `around`, the strip's past it.
     fn lost(&self, w: &Range<i64>) -> Vec<Range<i64>> {
         let a = &self.around;
@@ -249,6 +278,13 @@ pub(crate) struct Frame<'a> {
     pub pixels_per_point: f32,
     /// Where the Live toggle sits, which the axis's labels keep clear of.
     pub live: Option<Rect>,
+    /// The row the probe reads, washed across the plot, a lane's name drawn in ink.
+    pub probed: Option<(crate::probe::Row, Rect)>,
+    /// The pulse the probe measures, marked in the lane it is in.
+    pub mark: Option<(Rect, crate::probe::Mark)>,
+    /// The marker under the pointer, by its place in the window's page: its label washed, as
+    /// the web washes the note under the pointer.
+    pub lit_marker: Option<usize>,
 }
 
 impl Frame<'_> {
@@ -1173,17 +1209,23 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
             );
         }
     }
+    if let Some((_, rect)) = f.probed {
+        painter.rect_filled(rect, 0.0, p.wash);
+    }
+    if let Some((lane, mark)) = &f.mark {
+        crate::probe::paint_mark(ui, mark, *lane, f.view, p);
+    }
     {
         let _span = tracing::debug_span!("markers").entered();
         markers(f, &plot);
     }
-    for (text, pos, align, font) in axis {
-        let galley = painter.layout_no_wrap(text, font, p.ink_2);
+    for (text, pos, align, font, ink) in axis {
+        let galley = painter.layout_no_wrap(text, font, ink);
         let at = align.anchor_size(pos, galley.size());
         if f.live.is_some_and(|r| r.intersects(at)) {
             continue;
         }
-        painter.galley(at.min, galley, p.ink_2);
+        painter.galley(at.min, galley, ink);
     }
     if let Some(rect) = l.key {
         key(ui, f, rect);
@@ -1224,8 +1266,9 @@ fn key(ui: &Ui, f: &Frame, rect: Rect) {
     }
 }
 
-/// The rules across the field, and the labels of both axes and the lanes for drawing last.
-fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::FontId)> {
+/// The rules across the field, and the labels of both axes and the lanes for drawing last: each
+/// in `ink_2`, but the name of the lane the probe reads, in `ink`.
+fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::FontId, Color32)> {
     let l = f.layout;
     let p = f.palette;
     let painter = ui.painter().with_clip_rect(l.rect);
@@ -1258,6 +1301,7 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
             pos2(x, l.axis.top() + 5.0),
             Align2::CENTER_TOP,
             p.figures.clone(),
+            p.ink_2,
         ));
     }
     let unit = (f.channel)
@@ -1290,12 +1334,14 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
                     pos2(right, y + nudge),
                     align,
                     p.figures.clone(),
+                    p.ink_2,
                 ));
             }
         }
     }
-    for (&c, rect) in f.lanes.iter().zip(&l.lanes) {
+    for (i, (&c, rect)) in f.lanes.iter().zip(&l.lanes).enumerate() {
         if let Some(info) = f.facts.channels.get(c) {
+            let read = matches!(f.probed, Some((crate::probe::Row::Lane(k), _)) if k == i);
             labels.push((
                 info.name.clone(),
                 pos2(
@@ -1304,6 +1350,7 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
                 ),
                 Align2::RIGHT_CENTER,
                 p.labels.clone(),
+                if read { p.ink } else { p.ink_2 },
             ));
         }
     }
@@ -1721,29 +1768,34 @@ fn markers(f: &Frame, plot: &egui::Painter) {
     let rect = f.layout.plot;
     let page = f.held.map(|h| &h.answer.markers.window);
     let own = page.into_iter().flat_map(|page| &page.entries);
-    let mut all: Vec<(i64, u64, String, CitedLook)> = own
-        .map(|m| {
+    let mut all: Vec<(i64, u64, String, CitedLook, bool)> = (own.enumerate())
+        .map(|(i, m)| {
             (
                 m.cursor.tick,
                 m.cursor.arrival,
                 marker_text(m),
                 CitedLook::Current,
+                f.lit_marker == Some(i),
             )
         })
         .chain(
             f.decoded
                 .cited
                 .iter()
-                .map(|m| (m.tick, m.arrival, m.text.clone(), m.look)),
+                .map(|m| (m.tick, m.arrival, m.text.clone(), m.look, false)),
         )
         .collect();
-    all.sort_by_key(|&(tick, arrival, _, _)| (tick, arrival));
+    all.sort_by_key(|&(tick, arrival, _, _, _)| (tick, arrival));
     let mut occupied = [rect.left() - 1.0; 3];
     let mut labels = Vec::new();
-    for (tick, _, text, look) in all {
+    for (tick, _, text, look, lit) in all {
         let x = f.view.x(tick as f64);
         if x < rect.left() || x > rect.right() {
             continue;
+        }
+        if lit {
+            let band = Rect::from_min_max(pos2(x - 3.0, rect.top()), pos2(x + 3.0, rect.bottom()));
+            plot.rect_filled(band, 0.0, p.wash);
         }
         let ink = match look {
             CitedLook::Current => p.ink,
@@ -1751,7 +1803,9 @@ fn markers(f: &Frame, plot: &egui::Painter) {
             CitedLook::Missing => p.attention_ink,
         };
         let line = [pos2(x, rect.top()), pos2(x, rect.bottom())];
-        plot.line_segment(line, Stroke::new(3.0, p.surface));
+        if !lit {
+            plot.line_segment(line, Stroke::new(3.0, p.surface));
+        }
         match look {
             CitedLook::Current => {
                 plot.line_segment(line, Stroke::new(1.0, ink));
@@ -1775,11 +1829,15 @@ fn markers(f: &Frame, plot: &egui::Painter) {
         {
             *right = left + galley.size().x + 8.0;
             let top = rect.top() + LABEL_TOP + row as f32 * f.layout.label_row;
-            labels.push((pos2(left, top), galley, ink));
+            labels.push((pos2(left, top), galley, ink, lit));
         }
     }
-    for (pos, galley, ink) in labels {
-        plot.rect_filled(Rect::from_min_size(pos, galley.size()), 0.0, p.surface);
+    for (pos, galley, ink, lit) in labels {
+        let ground = Rect::from_min_size(pos, galley.size());
+        match lit {
+            true => plot.rect_filled(ground.expand(2.0), 0.0, p.wash),
+            false => plot.rect_filled(ground, 0.0, p.surface),
+        };
         plot.galley(pos, galley, ink);
     }
     if page.is_some_and(|page| page.next.is_some()) {

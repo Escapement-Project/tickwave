@@ -278,7 +278,10 @@ fn a_selection_started_straight_after_a_zoom_keeps_the_zoom() {
     let per = (zoomed.end - zoomed.start) as f64 / f64::from(plot(&h).width());
     let points = (selection.end - selection.start) as f64 / per;
     assert!((points - 60.0).abs() < 1.0, "{points}");
-    // Washed from where the drag started to where it ended.
+    // Washed from where the drag started to where it ended, the pointer gone so the probe washes
+    // no row.
+    h.event(egui::Event::PointerGone);
+    h.step();
     let field = drawn(&h).layout.rect;
     let wash = rects_of(&h, field, palette().wash);
     assert_eq!(wash.len(), 1, "{wash:?}");

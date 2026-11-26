@@ -16,6 +16,7 @@ mod graph;
 mod palette;
 #[cfg(feature = "decode")]
 pub mod panel;
+mod probe;
 mod state;
 mod strip;
 #[cfg(feature = "decode")]
@@ -33,6 +34,21 @@ pub use decode::{
 pub use escapement_tickwave_view as view;
 pub use graph::{DecodedPaint, Driven, Extras, Graph, Shown};
 pub use palette::Palette;
+pub use probe::Reading;
 pub use state::{ViewState, Window, Y};
 pub use strip::Strip;
 pub use viewer::{Viewer, ViewerOptions};
+
+/// A probe's reading is `non_exhaustive`, so a field added later breaks no host: outside this
+/// crate none is built, by a literal or by a struct update.
+///
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_egui::*;
+/// fn again(r: &Reading) -> Reading { Reading { ..r.clone() } }
+/// ```
+/// ```
+/// # use escapement_tickwave_egui::*;
+/// fn lines(r: &Reading) -> &[String] { &r.lines }
+/// ```
+#[cfg(doctest)]
+pub struct NonExhaustive;

@@ -80,6 +80,38 @@ impl Live {
         self.writer.snapshot()
     }
 
+    /// Writes pairs up to `to` as verge's energy recorder does: in messages of `per` pairs, each
+    /// after `Writer::promise` with the message before's last pair, a flush at each whole second,
+    /// and the snapshot after the last whole message. With each item promising nothing
+    /// (`promise_with_items` off), a lane is known only to the message before's last pair, or
+    /// the last flush, while V and I hold the current message's.
+    pub fn messages(&mut self, to: u64, per: u64) -> Snapshot {
+        assert!(
+            !self.cap.promise_with_items,
+            "verge writes with promise_with_items off"
+        );
+        while self.pairs < to {
+            let end = (self.pairs + per).min(to);
+            if self.pairs > 0 {
+                let last = self.cap.tick(self.pairs - 1);
+                self.writer
+                    .promise(last.max(self.writer.promised()))
+                    .unwrap();
+                // `items` flushes at each whole second inside the pairs it writes, not at one
+                // they start on.
+                let at = self.cap.tick(self.pairs);
+                if at % SECOND == 0 {
+                    self.writer.flush(at).unwrap();
+                }
+            }
+            self.cap.items(&mut self.writer, self.pairs..end);
+            self.pairs = end;
+        }
+        self.file.write_all(&self.writer.take_output()).unwrap();
+        self.file.flush().unwrap();
+        self.writer.snapshot()
+    }
+
     /// Writes the rest of the pairs and finishes the file.
     pub fn finish(&mut self) {
         self.write(self.cap.count);

@@ -5,8 +5,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use egui::{
-    AsIdSalt, CursorIcon, IdSalt, PointerButton, Rect, Response, Sense, Stroke, StrokeKind, Ui,
-    Vec2, Widget, WidgetInfo, pos2, vec2,
+    AsIdSalt, CursorIcon, IdSalt, PointerButton, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
+    Ui, Vec2, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::Role;
@@ -17,8 +17,9 @@ use escapement_tickwave_view::{MarkerCursor, MarkerQuery, Resolution};
 
 use crate::draw::{self, Trace};
 use crate::palette::Palette;
+use crate::probe::{self, Probed, REST, Reading};
 use crate::state::{ViewState, Window, Y};
-use crate::viewer::{Facts, Held, Request, Viewer};
+use crate::viewer::{Facts, Held, Landed, Measured, Request, Viewer};
 
 /// The window's markers drawn at most; past it the graph says there are more.
 const MARKER_LIMIT: usize = 512;
@@ -67,6 +68,13 @@ pub struct Extras {
 /// A zoom step sets the host's window to where it goes at once, and the graph eases the window it
 /// draws there over 150 ms, unless `motion` is off. A step during an ease starts again from the
 /// window drawn; a pan, or a window the host sets, jumps.
+///
+/// The probe reads the row under the pointer from the answer the graph holds, beside the row:
+/// an analog value, or the range its pixel draws; a lane's pulse, its level and width, period,
+/// duty, frequency and the width's inverse, marked on the lane; a crowded pixel's edges and share
+/// high. A pulse whose edges lie past the answer reads "measuring…" until the pointer has rested
+/// in it 150 ms and the viewer's query thread has found them. It hides while a drag holds the
+/// graph. `probe` turns it off; `Graph::shown` gives what it read, and AccessKit a label.
 pub struct Graph<'a> {
     viewer: &'a Viewer,
     state: &'a mut ViewState,
@@ -85,6 +93,8 @@ pub struct Graph<'a> {
     decoded: Decoded<'a>,
     lit: Option<Range<i64>>,
     gutter: f32,
+    probe: bool,
+    flag_word: Option<&'a str>,
 }
 
 pub use escapement_tickwave_view::roles::Driven;
@@ -160,6 +170,8 @@ impl<'a> Graph<'a> {
             decoded: Decoded::default(),
             lit: None,
             gutter: 0.0,
+            probe: true,
+            flag_word: None,
         }
     }
 
@@ -269,6 +281,21 @@ impl<'a> Graph<'a> {
         self.gutter = width;
         self
     }
+
+    /// Whether the probe reads the row under the pointer; on by default. Off, the graph draws no
+    /// reading and no marks, gives no reading in `Graph::shown` and AccessKit none.
+    pub fn probe(mut self, on: bool) -> Self {
+        self.probe = on;
+        self
+    }
+
+    /// The word the probe gives as a second line where it reads samples the `flag` channel is
+    /// high at, "under range" say: the host's, since nothing in a recording says what a flag
+    /// means. None by default, and no line.
+    pub fn flag_word(mut self, word: &'a str) -> Self {
+        self.flag_word = Some(word);
+        self
+    }
 }
 
 /// Where the graph's parts sit, in points.
@@ -332,8 +359,14 @@ pub struct Shown {
     /// The columns the lanes were drawn in, from the answer held; none before one has come. A
     /// track bins its density in them, so a bin lies under the column it counts.
     pub grid: Option<Grid>,
+    /// What the probe read under the pointer in that frame; None where it read nothing, while a
+    /// drag held the graph, and with the probe off.
+    pub reading: Option<Reading>,
     #[cfg(test)]
     pub(crate) layout: Layout,
+    /// Where the reading was painted, before the clip.
+    #[cfg(test)]
+    pub(crate) placed: Option<Rect>,
 }
 
 impl Shown {
@@ -345,6 +378,7 @@ impl Shown {
             plot,
             y: (0.0, 1.0),
             grid: None,
+            reading: None,
             #[cfg(test)]
             layout: Layout {
                 rect: Rect::NOTHING,
@@ -355,6 +389,8 @@ impl Shown {
                 label_row: 0.0,
                 key: None,
             },
+            #[cfg(test)]
+            placed: None,
         }
     }
 }
@@ -380,6 +416,25 @@ struct Memory {
     /// Where a selection drag started.
     anchor: Option<i64>,
     shown: Option<Shown>,
+    /// The pulse under the pointer, waiting on the rest or on its measurement.
+    rest: Option<Rest>,
+    /// The last pulse measured: it reads at once anywhere within it.
+    measured: Option<Measured>,
+    /// The viewer `rest`'s ask and `measured` came from: a host may hand the graph's id another.
+    viewer: u64,
+}
+
+/// A pulse the pointer rests in, as the probe read it first, with the window the reader had then;
+/// the tick read last frame, its measurement's ask once asked, and whether that failed.
+#[derive(Clone, Debug)]
+struct Rest {
+    channel: usize,
+    level: bool,
+    tick: i64,
+    since: f64,
+    window: Window,
+    ask: Option<u64>,
+    failed: bool,
 }
 
 /// Ranges with low below high: a fixed range with none gets one.
@@ -752,6 +807,15 @@ impl Graph<'_> {
     fn request(&self, columns: u32, facts: &Facts) -> Request {
         let mut channels: Vec<usize> = self.trace.into_iter().collect();
         channels.extend_from_slice(self.lanes);
+        // The flag's columns too, undrawn, where the probe gives its word: a column of the
+        // trace too crowded for single samples reads the word where any of its samples is
+        // flagged.
+        if let Some(f) = self.flag.filter(|_| self.probe && self.flag_word.is_some())
+            && self.trace.is_some()
+            && !channels.contains(&f)
+        {
+            channels.push(f);
+        }
         let following = matches!(self.state.window, Window::Follow { .. });
         let mut markers = MarkerQuery::default();
         markers.limit = MARKER_LIMIT;
@@ -879,6 +943,39 @@ impl Widget for Graph<'_> {
         if let Some(rect) = live {
             self.live_toggle(ui, id, rect, &view);
         }
+        // What the probe reads at the pointer, from the answer held, while no drag holds the
+        // graph; and the marker there, whose tooltip shows.
+        let probing = tracing::debug_span!("probe").entered();
+        let hover = ui
+            .input(|i| i.pointer.hover_pos())
+            .filter(|p| layout.rect.contains(*p));
+        // The marker whose tooltip shows: the only one asked for a tooltip, so it is the one lit.
+        let marker = (hover.zip(held.as_ref())).and_then(|(p, h)| marker_at(p, h, &view, &layout));
+        let pointer = hover.filter(|_| self.probe);
+        let pointer = pointer.filter(|_| !response.dragged() && !value_axis.dragged());
+        if memory.viewer != self.viewer.id() {
+            (memory.rest, memory.measured) = (None, None);
+            memory.viewer = self.viewer.id();
+        }
+        let ask = memory.rest.as_ref().and_then(|r| r.ask);
+        match ask.and_then(|ask| self.viewer.measured(ask)) {
+            Some(Landed::Measured(found)) => {
+                memory.measured = Some(found);
+                memory.rest = None;
+            }
+            Some(Landed::Failed) => memory.rest.iter_mut().for_each(|r| r.failed = true),
+            None => {}
+        }
+        let mut probed = (pointer.zip(held.as_ref())).and_then(|(p, h)| {
+            let measured = memory.measured.as_ref();
+            let flag = (self.flag, self.flag_word.filter(|_| self.flag.is_some()));
+            probe::read(
+                p, &layout, &view, h, self.trace, self.lanes, &facts, flag, measured,
+            )
+        });
+        self.rest(ui, &mut memory, probed.as_mut(), held.as_ref(), time);
+        let lit_marker = marker.filter(|_| pointer.is_some());
+        drop(probing);
         {
             let _span = tracing::debug_span!("build query").entered();
             let columns = (layout.plot.width() * ui.pixels_per_point())
@@ -920,22 +1017,67 @@ impl Widget for Graph<'_> {
                 decoded: self.decoded,
                 pixels_per_point: ui.pixels_per_point(),
                 live,
+                probed: probed.as_ref().map(|x| (x.row, x.rect)),
+                mark: (probed.as_ref())
+                    .and_then(|x| x.mark.map(|m| (x.rect, m)))
+                    .filter(|_| {
+                        matches!(probed.as_ref().map(|x| x.row), Some(probe::Row::Lane(_)))
+                    }),
+                lit_marker,
             },
         );
         if let Some(rect) = live {
             self.paint_live(ui, id.with("live"), rect);
         }
-        if let Some(h) = &held {
-            hover_markers(ui, id, h, &view, &layout, facts.timebase);
+        if let (Some(h), Some(i)) = (&held, marker) {
+            hover_marker(ui, id, h, i, &view, &layout, facts.timebase);
         }
         hover_cited(ui, id, self.decoded.cited, &view, &layout);
+        #[cfg(test)]
+        let mut placed = None;
+        if let (Some(probed), Some(p)) = (&probed, pointer) {
+            let _span = tracing::debug_span!("reading").entered();
+            let visible = layout.rect.intersect(ui.clip_rect());
+            // The trace's ranges under a reading across [x0, x1], as y spans.
+            let band = |x0: f32, x1: f32| -> Vec<(f32, f32)> {
+                let Some(t) = trace.as_ref() else {
+                    return Vec::new();
+                };
+                let (a, b) = (view.tick(x0).floor() as i64, view.tick(x1).ceil() as i64);
+                let at = |v: f64| {
+                    layout.plot.bottom() - ((v - y.0) / (y.1 - y.0)) as f32 * layout.plot.height()
+                };
+                (t.ranges(&(a..b.max(a + 1))).into_iter())
+                    .map(|(lo, hi)| (at(hi), at(lo)))
+                    .collect()
+            };
+            let lines = &probed.reading.lines;
+            let (many, one) = (
+                probe::lay_out(ui, lines, self.palette, false),
+                probe::lay_out(ui, lines, self.palette, true),
+            );
+            let (size, one_size) = (probe::size_of(&many), probe::size_of(&one));
+            let trace_row = self.trace.is_some();
+            let (rect, on_one) = probe::place(
+                size, one_size, probed, p, &layout, trace_row, visible, live, band,
+            );
+            let galleys = if on_one { one } else { many };
+            probe::paint(ui, id, probed, galleys, rect, visible, self.palette);
+            #[cfg(test)]
+            {
+                placed = Some(rect);
+            }
+        }
         memory.shown = Some(Shown {
+            reading: probed.map(|x| x.reading),
             y,
             grid: held.as_ref().map(|h| h.answer.grid),
             window: view.window.clone(),
             plot: layout.plot.left()..layout.plot.right(),
             #[cfg(test)]
             layout,
+            #[cfg(test)]
+            placed,
         });
         let easing = memory.ease.is_some();
         ui.data_mut(|d| d.insert_temp(id, memory));
@@ -951,6 +1093,75 @@ impl Widget for Graph<'_> {
 }
 
 impl Graph<'_> {
+    /// The rest before a pulse whose edges lie past the answer is measured: it goes on while the
+    /// pointer stays within one pulse, the reader leaves the window be and no zoom step eases
+    /// it, and anything else ends it, cancelling its measurement. A measured pulse that runs to
+    /// the end of a recording since grown is measured again after a rest too, its figures read
+    /// meanwhile, so a pulse whose end isn't recorded yet is measured at most once a rest.
+    fn rest(
+        &self,
+        ui: &Ui,
+        memory: &mut Memory,
+        probed: Option<&mut Probed>,
+        held: Option<&Held>,
+        time: f64,
+    ) {
+        let wanted = probed
+            .as_deref()
+            .and_then(|p| p.wants.clone().or_else(|| p.stale.clone()));
+        let Some(m) = wanted else {
+            if memory.rest.take().is_some_and(|r| r.ask.is_some()) {
+                self.viewer.cancel_measure();
+            }
+            return;
+        };
+        let same = memory.rest.as_ref().is_some_and(|r| {
+            r.channel == m.channel
+                && r.level == m.pulse.level
+                && r.window == self.state.window
+                && memory.ease.is_none()
+                && held.is_some_and(|h| probe::one_pulse(h, m.channel, r.tick, m.tick))
+        });
+        if !same {
+            if memory.rest.take().is_some_and(|r| r.ask.is_some()) {
+                self.viewer.cancel_measure();
+            }
+            memory.rest = Some(Rest {
+                channel: m.channel,
+                level: m.pulse.level,
+                tick: m.tick,
+                since: time,
+                window: self.state.window.clone(),
+                ask: None,
+                failed: false,
+            });
+        }
+        let Some(r) = memory.rest.as_mut() else {
+            return;
+        };
+        // Each frame's tick is checked against the last one's, not the first: under a followed
+        // window the tick a rest started on leaves the answer while the pointer rests.
+        r.tick = m.tick;
+        // A pulse whose measurement failed reads its level alone, and isn't asked again until the
+        // rest ends.
+        if r.failed
+            && let Some(p) = probed
+            && p.reading.measuring
+        {
+            let level = if r.level { "high" } else { "low" };
+            (p.reading.lines, p.reading.measuring) = (vec![level.into()], false);
+        }
+        if r.ask.is_some() {
+            return;
+        }
+        let waited = time - r.since;
+        if waited >= REST {
+            r.ask = Some(self.viewer.measure(m));
+        } else {
+            ui.ctx().request_repaint_after_secs((REST - waited) as f32);
+        }
+    }
+
     /// Where the Live toggle sits: at the time axis's right end, one size whichever its state.
     fn live_rect(&self, ui: &Ui, layout: &Layout) -> Rect {
         let p = self.palette;
@@ -1025,35 +1236,49 @@ fn hover_cited(ui: &Ui, id: egui::Id, cited: &[CitedMarker], view: &View, layout
     }
 }
 
-/// Each marker in the window answers the pointer near its line, over the plot and the lanes, with
-/// its time and its label.
-fn hover_markers(
+/// The first marker in the window's page whose line `p` is within reach of: the only one asked
+/// for a tooltip, and the one lit.
+fn marker_at(p: Pos2, held: &Held, view: &View, layout: &Layout) -> Option<usize> {
+    let plot = layout.plot;
+    let bottom = layout.lanes.last().map_or(plot.bottom(), |r| r.bottom());
+    if p.y < plot.top() || p.y > bottom {
+        return None;
+    }
+    let page = &held.answer.markers.window.entries;
+    page.iter().position(|m| {
+        let x = view.x(m.cursor.tick as f64);
+        x >= plot.left() && x <= plot.right() && (p.x - x).abs() <= MARKER_REACH
+    })
+}
+
+/// Marker `i` of the window's page answers the pointer near its line, over the plot and the
+/// lanes, with its time and its label: `marker_at`'s pick, so no other marker's tooltip shows, nor
+/// one kept open from the frame before.
+fn hover_marker(
     ui: &Ui,
     id: egui::Id,
     held: &Held,
+    i: usize,
     view: &View,
     layout: &Layout,
     timebase: Ratio,
 ) {
-    let plot = layout.plot;
+    let Some(m) = held.answer.markers.window.entries.get(i) else {
+        return;
+    };
+    let (plot, x) = (layout.plot, view.x(m.cursor.tick as f64));
     let bottom = layout.lanes.last().map_or(plot.bottom(), |r| r.bottom());
-    for (i, m) in held.answer.markers.window.entries.iter().enumerate() {
-        let x = view.x(m.cursor.tick as f64);
-        if x < plot.left() || x > plot.right() {
-            continue;
-        }
-        let near = Rect::from_min_max(
-            pos2(x - MARKER_REACH, plot.top()),
-            pos2(x + MARKER_REACH, bottom),
-        );
-        let time = format_interval(m.cursor.tick, timebase, Ratio::ONE);
-        let text = match draw::marker_text(m) {
-            label if label.is_empty() => time,
-            label => format!("{time} · {label}"),
-        };
-        ui.interact(near, id.with(("marker", i)), Sense::hover())
-            .on_hover_text(text);
-    }
+    let near = Rect::from_min_max(
+        pos2(x - MARKER_REACH, plot.top()),
+        pos2(x + MARKER_REACH, bottom),
+    );
+    let time = format_interval(m.cursor.tick, timebase, Ratio::ONE);
+    let text = match draw::marker_text(m) {
+        label if label.is_empty() => time,
+        label => format!("{time} · {label}"),
+    };
+    ui.interact(near, id.with(("marker", i)), Sense::hover())
+        .on_hover_text(text);
 }
 
 impl Graph<'_> {

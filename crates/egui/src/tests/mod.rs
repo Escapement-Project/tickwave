@@ -13,6 +13,7 @@ mod lanes;
 mod live;
 #[cfg(feature = "decode")]
 mod measure;
+mod probe;
 #[cfg(feature = "decode")]
 mod record;
 mod roles;
@@ -207,7 +208,12 @@ impl Capture {
         let mut under = before.is_some_and(self.under);
         let mut flushed = self.tick(pairs.start) / SECOND;
         let start = self.tick(pairs.start);
-        let mut gaps = self.dio_gaps.iter().filter(|g| g.end > start).peekable();
+        // A gap is written once a pair reaches its end: those the pairs before reached are in.
+        let reached = pairs
+            .start
+            .checked_sub(1)
+            .map_or(i64::MIN, |j| self.tick(j));
+        let mut gaps = self.dio_gaps.iter().filter(|g| g.end > reached).peekable();
         let mut markers = self.markers.iter().filter(|m| m.0 >= start).peekable();
         let last = pairs.end == self.count;
         for i in pairs {
@@ -343,6 +349,11 @@ impl Gate {
     /// Reads waiting for it to open.
     pub fn holding(&self) -> u64 {
         self.holding.load(Ordering::Relaxed)
+    }
+
+    /// The reads it lets through before it closes; None while it is open.
+    pub fn left(&self) -> Option<u64> {
+        *self.reads.lock().unwrap()
     }
 }
 
@@ -489,6 +500,10 @@ pub struct Host {
     pub lit: Option<std::ops::Range<i64>>,
     /// Paint from decoded output, an analysis's at a time.
     pub decoded: Vec<PaintSet>,
+    /// Whether the probe reads; on, as a graph's is by default.
+    pub probe: bool,
+    /// The probe's word for flagged samples.
+    pub flag_word: Option<&'static str>,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -506,6 +521,17 @@ pub fn harness(state: ViewState) -> Harness<'static, Host> {
 
 /// A harness at `pixels_per_point` device pixels a point.
 pub fn harness_at(state: ViewState, pixels_per_point: f32) -> Harness<'static, Host> {
+    harness_sized(state, egui::vec2(1080.0, 700.0), pixels_per_point, false)
+}
+
+/// A harness `size` points, at `pixels_per_point` device pixels a point, rendering through wgpu
+/// where `wgpu`.
+pub fn harness_sized(
+    state: ViewState,
+    size: Vec2,
+    pixels_per_point: f32,
+    wgpu: bool,
+) -> Harness<'static, Host> {
     let host = Host {
         viewer: None,
         state,
@@ -525,60 +551,67 @@ pub fn harness_at(state: ViewState, pixels_per_point: f32) -> Harness<'static, H
         shown: None,
         decoded: Default::default(),
         lit: None,
+        probe: true,
+        flag_word: None,
     };
-    Harness::builder()
-        .with_size(egui::vec2(1080.0, 700.0))
+    let builder = Harness::builder()
+        .with_size(size)
         .with_pixels_per_point(pixels_per_point)
         // A frame's time, so two clicks a few frames apart make a double click.
-        .with_step_dt(1.0 / 60.0)
-        .build_ui_state(
-            |ui, host: &mut Host| {
-                let Some(viewer) = &host.viewer else { return };
-                host.id = Some(ui.make_persistent_id(IdSalt::new(SALT)));
-                let decoded: Vec<crate::DecodedPaint<'_>> = (host.decoded.iter())
-                    .map(
-                        |(paints, channels, roles, provisional)| crate::DecodedPaint {
-                            paints,
-                            channels,
-                            roles,
-                            provisional: *provisional,
-                        },
-                    )
-                    .collect();
-                let graph = match host.trace {
-                    Some(t) => Graph::new(viewer, &mut host.state, &host.palette, t),
-                    None => Graph::lanes_only(viewer, &mut host.state, &host.palette),
-                };
-                let mut graph = graph
-                    .flag(host.flag)
-                    .lanes(&host.lanes)
-                    .include_zero(host.include_zero)
-                    .extras(host.extras)
-                    .now(host.now)
-                    .motion(host.motion)
-                    .decoded_paint(&decoded)
-                    .lit(host.lit.clone())
-                    .id_salt(SALT);
-                if host.strip {
-                    graph = graph.height(ui.available_height() - STRIP - 8.0);
-                }
-                let response = ui.add(graph);
-                host.changed |= response.changed();
-                host.shown = Graph::shown(&response);
-                if host.strip {
-                    host.strip_id = Some(ui.make_persistent_id(IdSalt::new(STRIP_SALT)));
-                    let response = ui.add(
-                        Strip::new(viewer, &mut host.state, &host.palette)
-                            .include_zero(host.include_zero)
-                            .now(host.now)
-                            .height(STRIP)
-                            .id_salt(STRIP_SALT),
-                    );
-                    host.strip_changed |= response.changed();
-                }
-            },
-            host,
-        )
+        .with_step_dt(1.0 / 60.0);
+    let builder = if wgpu { builder.wgpu() } else { builder };
+    builder.build_ui_state(
+        |ui, host: &mut Host| {
+            let Some(viewer) = &host.viewer else { return };
+            host.id = Some(ui.make_persistent_id(IdSalt::new(SALT)));
+            let decoded: Vec<crate::DecodedPaint<'_>> = (host.decoded.iter())
+                .map(
+                    |(paints, channels, roles, provisional)| crate::DecodedPaint {
+                        paints,
+                        channels,
+                        roles,
+                        provisional: *provisional,
+                    },
+                )
+                .collect();
+            let graph = match host.trace {
+                Some(t) => Graph::new(viewer, &mut host.state, &host.palette, t),
+                None => Graph::lanes_only(viewer, &mut host.state, &host.palette),
+            };
+            let mut graph = graph
+                .flag(host.flag)
+                .lanes(&host.lanes)
+                .include_zero(host.include_zero)
+                .extras(host.extras)
+                .now(host.now)
+                .motion(host.motion)
+                .decoded_paint(&decoded)
+                .lit(host.lit.clone())
+                .probe(host.probe)
+                .id_salt(SALT);
+            if let Some(word) = host.flag_word {
+                graph = graph.flag_word(word);
+            }
+            if host.strip {
+                graph = graph.height(ui.available_height() - STRIP - 8.0);
+            }
+            let response = ui.add(graph);
+            host.changed |= response.changed();
+            host.shown = Graph::shown(&response);
+            if host.strip {
+                host.strip_id = Some(ui.make_persistent_id(IdSalt::new(STRIP_SALT)));
+                let response = ui.add(
+                    Strip::new(viewer, &mut host.state, &host.palette)
+                        .include_zero(host.include_zero)
+                        .now(host.now)
+                        .height(STRIP)
+                        .id_salt(STRIP_SALT),
+                );
+                host.strip_changed |= response.changed();
+            }
+        },
+        host,
+    )
 }
 
 /// A harness showing `file` through a gate, with `state`.

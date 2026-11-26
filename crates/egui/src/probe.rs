@@ -1,0 +1,751 @@
+//! The probe: the row under the pointer, read from the answer the graph holds, as the web's
+//! prober reads the tiles a view has drawn. An analog row reads a value or the range its pixel
+//! draws; a lane reads a pulse's level, width, period, frequency and duty, marked on the lane, or
+//! a crowded pixel's edges and share high. A pulse whose edges lie past the answer is measured on
+//! the viewer's query thread once the pointer has rested within it.
+
+use egui::text::{LayoutJob, TextFormat};
+use egui::{Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use escapement_tickwave_view::columns::{DigitalColumns, Edges, Grid, State};
+use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::probe::{
+    self, AnalogAt, Dense, EdgeAt, Known, Pulse, dense_figures, pulse_figures,
+};
+use escapement_tickwave_view::readouts::format_value;
+use escapement_tickwave_view::{Drawn, Point, Resolution, SpanEdges};
+
+use crate::graph::{Layout, View};
+use crate::palette::Palette;
+use crate::viewer::{Facts, Held, Measure, Measured};
+
+/// A pulse whose edges lie past the answer is measured once the pointer has rested within it
+/// this long, in seconds.
+pub(crate) const REST: f64 = 0.15;
+/// The reading where one pixel holds several edges, after its edges and its share of time high.
+const ZOOM_IN: &str = "zoom in to measure";
+const UNMEASURED: &str = "unmeasured";
+const EDGES_LOST: &str = "edges lost";
+const MEASURING: &str = "measuring…";
+/// Room between the reading and what it sits beside, and inside its box, in points.
+const GAP: f32 = 4.0;
+const PAD: f32 = 4.0;
+/// The pointer's arrow, as wide as a reading to its right keeps clear of, in points.
+const CURSOR: f32 = 12.0;
+/// A pulse's span marks: how far inside its lane, and their heads' length.
+const MARK_INSET: f32 = 6.0;
+const MARK_OFF: f32 = 3.0;
+const ARROW: f32 = 5.0;
+
+/// What the probe read under the pointer in the frame drawn, as `Graph::shown` gives it. A host
+/// builds none.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Reading {
+    /// The row's channel.
+    pub channel: usize,
+    /// The tick read.
+    pub tick: i64,
+    /// The reading's lines, as drawn.
+    pub lines: Vec<String>,
+    /// The pulse's edges are being found on the viewer's query thread: the lines give its level
+    /// and "measuring…" meanwhile.
+    pub measuring: bool,
+}
+
+/// A row of the graph: the trace, or a lane by its place under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Row {
+    Trace,
+    Lane(usize),
+}
+
+/// A pulse the reading measures, marked on its lane: a span along its level between its edges,
+/// and one along the other level over its period.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Mark {
+    pub level: bool,
+    pub start: i64,
+    pub end: i64,
+    pub next: Option<i64>,
+}
+
+/// What a frame read at the pointer.
+#[derive(Clone, Debug)]
+pub(crate) struct Probed {
+    pub row: Row,
+    /// The row's rect.
+    pub rect: Rect,
+    /// The row's name as the graph draws it, or the trace's channel's.
+    pub name: String,
+    pub reading: Reading,
+    pub mark: Option<Mark>,
+    /// The x the reading goes under: the middle of the pulse it measures, or the pointer's.
+    pub under: f32,
+    /// A pulse whose edges lie past the answer, to measure once the pointer rests in it.
+    pub wants: Option<Measure>,
+    /// A measured pulse that runs to the end of a recording since grown, to measure again; its
+    /// figures read meanwhile.
+    pub stale: Option<Measure>,
+}
+
+/// The row at `p`, if any: the trace's plot, or a lane, across the plot's width.
+pub(crate) fn row_at(p: Pos2, layout: &Layout, trace: bool) -> Option<(Row, Rect)> {
+    if p.x < layout.plot.left() || p.x >= layout.plot.right() {
+        return None;
+    }
+    if trace && layout.plot.contains(p) {
+        return Some((Row::Trace, layout.plot));
+    }
+    let i = layout.lanes.iter().position(|r| r.contains(p))?;
+    Some((Row::Lane(i), layout.lanes[i]))
+}
+
+/// One code step of a channel, as its readouts keep to.
+fn resolution(r: Option<Resolution>) -> Option<f64> {
+    match r? {
+        Resolution::Code { scale, .. } => Some((scale.num() as f64 / scale.den() as f64).abs()),
+        Resolution::Step(step) => Some(step.abs()),
+    }
+}
+
+/// An analog channel over the ticks [c0, c1) a column covers, from the samples the answer holds:
+/// the one sample whose time holds `tick` where the column holds at most one, else the smallest
+/// and largest in it, as the trace draws them; and whether any of them is flagged.
+pub(crate) fn from_points(points: &[Point], c0: f64, c1: f64, tick: i64) -> (AnalogAt, bool) {
+    let i = points.partition_point(|p| (p.tick as f64) < c0);
+    let j = i + points[i..].partition_point(|p| (p.tick as f64) < c1);
+    let inside = &points[i..j];
+    if inside.len() > 1 {
+        let (mut min, mut max, mut flagged) = (f64::INFINITY, f64::NEG_INFINITY, false);
+        for p in inside.iter().filter(|p| !p.value.is_nan()) {
+            min = min.min(p.value);
+            max = max.max(p.value);
+            flagged |= p.flagged;
+        }
+        return match min.partial_cmp(&max) {
+            Some(std::cmp::Ordering::Less) => (AnalogAt::Range { min, max }, flagged),
+            Some(std::cmp::Ordering::Equal) => (AnalogAt::Value(min), flagged),
+            _ => (AnalogAt::None, false),
+        };
+    }
+    let at = points.partition_point(|p| p.tick <= tick);
+    match at.checked_sub(1).map(|k| &points[k]) {
+        Some(p) if tick < p.end && !p.value.is_nan() => (AnalogAt::Value(p.value), p.flagged),
+        _ => (AnalogAt::None, false),
+    }
+}
+
+/// Whether a measured pulse holds `tick`.
+fn within(p: &Pulse, tick: i64) -> bool {
+    let after = |e: EdgeAt| e.tick().is_none_or(|s| s <= tick);
+    let before = |e: EdgeAt| e.tick().is_none_or(|e| tick < e);
+    after(p.start) && before(p.end)
+}
+
+/// A complete pulse's lines, the edge-loss gaps that bound its known span said: before it,
+/// after it.
+fn pulse_lines(
+    p: &Pulse,
+    timebase: Ratio,
+    known: Known,
+    step: Ratio,
+    lost: (bool, bool),
+) -> Vec<String> {
+    let f = pulse_figures(p, timebase, known, step);
+    let mut lines = vec![format!("{} {}", f.level, f.width)];
+    if let Some(period) = &f.period {
+        lines.push(format!("period {period}"));
+        lines.push(format!("duty {}", f.duty.as_deref().unwrap_or("–")));
+        lines.push(f.frequency.clone().unwrap_or_else(|| "–".into()));
+    }
+    if let Some(w) = &f.inverse_width {
+        lines.push(format!("1/width {w}"));
+    }
+    if lost.0 && p.start == EdgeAt::Open {
+        lines.push("edges lost before".into());
+    }
+    if lost.1 && p.end == EdgeAt::Open {
+        lines.push("edges lost after".into());
+    }
+    lines
+}
+
+/// A crowded pixel's lines: its figures, then the ask to zoom in.
+fn dense_lines(d: Option<&Dense>, timebase: Ratio, step: Ratio) -> Vec<String> {
+    let mut lines = d.map_or_else(Vec::new, |d| dense_figures(d, timebase, step));
+    lines.push(ZOOM_IN.into());
+    lines
+}
+
+/// What the probe reads at `p`: the row there, from the answer `held` holds, drawn over `view`.
+/// `measured` is the last pulse measured, which reads at once anywhere within it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a frame's pointer, layout, view, answer and channels, and what it was given"
+)]
+pub(crate) fn read(
+    p: Pos2,
+    layout: &Layout,
+    view: &View,
+    held: &Held,
+    trace: Option<usize>,
+    lanes: &[usize],
+    facts: &Facts,
+    (flag, flag_word): (Option<usize>, Option<&str>),
+    measured: Option<&Measured>,
+) -> Option<Probed> {
+    let (row, rect) = row_at(p, layout, trace.is_some())?;
+    let channel = match row {
+        Row::Trace => trace?,
+        Row::Lane(i) => *lanes.get(i)?,
+    };
+    let info = facts.channels.get(channel)?;
+    let at = held.request.channels.iter().position(|&c| c == channel)?;
+    let step = held.steps.get(at).copied().unwrap_or(Ratio::ONE);
+    let answer = &held.answer;
+    let tick = view.tick(p.x).floor() as i64;
+    let (grid, around) = (answer.grid, &answer.around);
+    if tick < around.start || tick >= around.end {
+        return None;
+    }
+    let k = column_of(&grid, tick)?;
+    let (c0, c1) = (
+        grid.x0 + k as f64 * grid.per,
+        grid.x0 + (k + 1) as f64 * grid.per,
+    );
+    let timebase = facts.timebase;
+    let mut probed = Probed {
+        row,
+        rect,
+        name: info.name.clone(),
+        reading: Reading {
+            channel,
+            tick,
+            lines: Vec::new(),
+            measuring: false,
+        },
+        mark: None,
+        under: p.x,
+        wants: None,
+        stale: None,
+    };
+    match answer.channels.get(at)? {
+        Drawn::Analog {
+            columns,
+            samples,
+            lost,
+            ..
+        } => {
+            if lost.iter().any(|l| l.start <= tick && tick < l.end) {
+                probed.reading.lines = vec![UNMEASURED.into()];
+                return Some(probed);
+            }
+            let (value, flagged) = match samples {
+                Some(points) => from_points(points, c0, c1, tick),
+                None => (
+                    column_at(columns.min[k], columns.max[k]),
+                    flag_at(held, flag, k),
+                ),
+            };
+            let v = |x: f64| {
+                format_value(
+                    x,
+                    resolution(info.resolution),
+                    &info.unit,
+                    info.significant.map(u32::from),
+                )
+            };
+            probed.reading.lines = match value {
+                AnalogAt::Value(x) => vec![v(x)?],
+                // Ends that read alike to the channel's digits read as one value: the digits
+                // can't tell them apart.
+                AnalogAt::Range { min, max } => match (v(min)?, v(max)?) {
+                    (a, b) if a == b => vec![a],
+                    (a, b) => vec![format!("{a} to {b}")],
+                },
+                AnalogAt::None => return None,
+            };
+            if flagged && let Some(word) = flag_word {
+                probed.reading.lines.push(word.into());
+            }
+            Some(probed)
+        }
+        Drawn::Digital {
+            columns,
+            gaps,
+            edges,
+            crowded,
+            ..
+        } => {
+            if gaps.iter().any(|g| g.start <= tick && tick < g.end) {
+                probed.reading.lines = vec![EDGES_LOST.into()];
+                return Some(probed);
+            }
+            let state = columns.state[k];
+            if state == State::None {
+                return None;
+            }
+            let mut lost = (false, false);
+            // Whether the answer says for certain which level the tick is at: from its edges, or
+            // from a column wholly low or high.
+            let certain = edges.is_some() || matches!(state, State::Low | State::High);
+            let (pulse, known) = match edges {
+                Some(spans) => {
+                    let SpanEdges {
+                        span, level, ticks, ..
+                    } = spans.iter().find(|s| s.span.contains(&tick))?;
+                    let e = Edges {
+                        level: *level,
+                        ticks,
+                    };
+                    let (a, b) = (c0.ceil() as i64, c1.ceil() as i64);
+                    let n = ticks.partition_point(|&t| t < b) - ticks.partition_point(|&t| t < a);
+                    if n > 1 {
+                        let whole = Known {
+                            start: span.start,
+                            end: span.end,
+                        };
+                        let d = probe::dense_from_edges(&e, c0, c1, whole);
+                        probed.reading.lines = dense_lines(Some(&d), timebase, step);
+                        return Some(probed);
+                    }
+                    // Where `around` cuts the span, its edges past `around` aren't in hand.
+                    let known = Known {
+                        start: if span.start > around.start {
+                            span.start
+                        } else {
+                            i64::MIN / 2
+                        },
+                        end: if span.end < around.end {
+                            span.end
+                        } else {
+                            i64::MAX / 2
+                        },
+                    };
+                    lost = (
+                        gaps.iter().any(|g| g.end == known.start),
+                        gaps.iter().any(|g| g.start == known.end),
+                    );
+                    let p = probe::pulse_from_edges(&e, span.start, span.end, known, tick);
+                    (p, known)
+                }
+                None => {
+                    let level = match state {
+                        State::Low => false,
+                        State::High => true,
+                        State::Rise | State::Fall => level_in(columns, &grid, k, tick)?,
+                        State::Busy | State::None => {
+                            let d = (crowded.iter().find(|x| x.0 == k).map(|x| x.1))
+                                .or_else(|| exact_column(columns, k));
+                            probed.reading.lines = dense_lines(d.as_ref(), timebase, step);
+                            return Some(probed);
+                        }
+                    };
+                    let unread = Pulse {
+                        level,
+                        start: EdgeAt::Unread,
+                        end: EdgeAt::Unread,
+                        next: EdgeAt::Unread,
+                    };
+                    let whole = Known {
+                        start: i64::MIN / 2,
+                        end: i64::MAX / 2,
+                    };
+                    (unread, whole)
+                }
+            };
+            // A measured pulse reads wherever it holds the tick, but not over a level the answer
+            // is certain of and it isn't: an Open end holds every later tick, past edges written
+            // since.
+            let (pulse, known) = match measured {
+                Some(m)
+                    if !probe::complete(&pulse)
+                        && m.channel == channel
+                        && within(&m.pulse, tick)
+                        && (!certain || m.pulse.level == pulse.level) =>
+                {
+                    lost = m.lost;
+                    let open = [m.pulse.start, m.pulse.end, m.pulse.next].contains(&EdgeAt::Open);
+                    if open && m.length != facts.length {
+                        probed.stale = Some(Measure {
+                            channel,
+                            pulse: Pulse {
+                                end: if m.pulse.end == EdgeAt::Open {
+                                    EdgeAt::Unread
+                                } else {
+                                    m.pulse.end
+                                },
+                                next: if m.pulse.next == EdgeAt::Open {
+                                    EdgeAt::Unread
+                                } else {
+                                    m.pulse.next
+                                },
+                                ..m.pulse
+                            },
+                            tick,
+                            // Searched to the end of what was known then: the pointer may be
+                            // past an edge written since.
+                            after: m.known.end - 1,
+                        });
+                    }
+                    (m.pulse, m.known)
+                }
+                _ => (pulse, known),
+            };
+            if !probe::complete(&pulse) {
+                let level = if pulse.level { "high" } else { "low" };
+                probed.reading.lines = vec![level.into(), MEASURING.into()];
+                probed.reading.measuring = true;
+                probed.wants = Some(Measure {
+                    channel,
+                    pulse,
+                    tick,
+                    after: tick,
+                });
+                return Some(probed);
+            }
+            probed.reading.lines = pulse_lines(&pulse, timebase, known, step, lost);
+            if let (EdgeAt::Tick(start), EdgeAt::Tick(end)) = (pulse.start, pulse.end) {
+                let next = pulse.next.tick();
+                probed.mark = Some(Mark {
+                    level: pulse.level,
+                    start,
+                    end,
+                    next,
+                });
+                let last = next.unwrap_or(end);
+                probed.under = (view.x(start as f64) + view.x(last as f64)) / 2.0;
+            }
+            Some(probed)
+        }
+        _ => None,
+    }
+}
+
+/// Whether the flag channel `flag` is high anywhere in column `k`, where the answer holds its
+/// columns: a column holding a flagged sample.
+fn flag_at(held: &Held, flag: Option<usize>, k: usize) -> bool {
+    let Some(at) = flag.and_then(|f| held.request.channels.iter().position(|&c| c == f)) else {
+        return false;
+    };
+    match held.answer.channels.get(at) {
+        Some(Drawn::Digital { columns, .. }) => {
+            matches!(
+                columns.state.get(k),
+                Some(State::High | State::Rise | State::Fall | State::Busy)
+            )
+        }
+        _ => false,
+    }
+}
+
+/// An analog column's reading: its one value, its range, or nothing where it holds nothing.
+fn column_at(min: f64, max: f64) -> AnalogAt {
+    match min.partial_cmp(&max) {
+        Some(std::cmp::Ordering::Less) => AnalogAt::Range { min, max },
+        Some(std::cmp::Ordering::Equal) => AnalogAt::Value(min),
+        _ => AnalogAt::None,
+    }
+}
+
+/// A busy column read from edges alone, from its own counts: its edges and its known ticks,
+/// those high.
+fn exact_column(
+    columns: &escapement_tickwave_view::columns::DigitalColumns,
+    k: usize,
+) -> Option<Dense> {
+    let (edges, high, known) = (columns.edges[k], columns.high[k], columns.known[k]);
+    (edges.fract() == 0.0 && edges >= 0.0).then(|| Dense {
+        edges: (edges as u64, edges as u64),
+        ticks: known.round() as i64,
+        exact: Some((high.round() as i64, known.round() as i64)),
+        share: None,
+    })
+}
+
+/// Whether ticks `a` and `b` of `channel` lie in one pulse, as far as the answer `held` shows:
+/// no edge between them.
+pub(crate) fn one_pulse(held: &Held, channel: usize, a: i64, b: i64) -> bool {
+    let (lo, hi) = (a.min(b), a.max(b));
+    let Some(at) = held.request.channels.iter().position(|&c| c == channel) else {
+        return false;
+    };
+    let answer = &held.answer;
+    if lo < answer.around.start || hi >= answer.around.end {
+        return false;
+    }
+    let Some(Drawn::Digital { columns, edges, .. }) = answer.channels.get(at) else {
+        return false;
+    };
+    if let Some(spans) = edges {
+        let Some(s) = spans.iter().find(|s| s.span.contains(&lo)) else {
+            return false;
+        };
+        // An edge at a tick starts the level after it: none in (lo, hi].
+        let after = |t: i64| s.ticks.partition_point(|&x| x <= t);
+        return hi < s.span.end && after(hi) == after(lo);
+    }
+    let g = answer.grid;
+    let (Some(k0), Some(k1)) = (column_of(&g, lo), column_of(&g, hi)) else {
+        return false;
+    };
+    let (Some(level), Some(other)) = (level_in(columns, &g, k0, lo), level_in(columns, &g, k1, hi))
+    else {
+        return false;
+    };
+    // No edge between them: the columns between wholly at the level, the one edge of `lo`'s
+    // column before it and that of `hi`'s after it.
+    let edge_on = |k: usize, ahead: bool| match columns.state[k] {
+        State::Rise => level != ahead,
+        State::Fall => level == ahead,
+        _ => true,
+    };
+    let at_level = |k: usize| columns.state[k] == if level { State::High } else { State::Low };
+    level == other
+        && (k0 == k1 || edge_on(k0, false) && edge_on(k1, true))
+        && (k0 + 1..k1).all(at_level)
+}
+
+/// The column of `g` that `t` falls in, as the columns place it; None outside the grid.
+fn column_of(g: &Grid, t: i64) -> Option<usize> {
+    let k = g.column(t);
+    (g.x0 + k as f64 * g.per <= t as f64 && k < g.count).then_some(k)
+}
+
+/// The level at tick `t` in column `k`, where the column says: its level where it holds no edge,
+/// the side of its one edge `t` is on where it holds one, None where it holds several or none.
+fn level_in(columns: &DigitalColumns, g: &Grid, k: usize, t: i64) -> Option<bool> {
+    let c0 = g.x0 + k as f64 * g.per;
+    let past = || (t as f64 + 0.5 - c0) / g.per >= columns.at[k];
+    match columns.state[k] {
+        State::Low => Some(false),
+        State::High => Some(true),
+        State::Rise => Some(past()),
+        State::Fall => Some(!past()),
+        State::Busy | State::None => None,
+    }
+}
+
+/// Where the reading goes, `size` points on its lines or `one` on one line, for the row `probed`
+/// read at `p`: beside the row, on the side toward the rows' middle, never over the row; inside a
+/// row at least three readings tall, at the pointer's height and to its left, clear of the trace
+/// there. Where no side of the row holds it inside `visible`, it goes on one line beside the row,
+/// or else over the time axis, clear of the Live toggle, as it does in a graph of one row with no
+/// room above or below it. Whether it is on one line.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a reading's sizes, the row it reads and where the graph's parts are"
+)]
+pub(crate) fn place(
+    size: Vec2,
+    one: Vec2,
+    probed: &Probed,
+    p: Pos2,
+    layout: &Layout,
+    trace: bool,
+    visible: Rect,
+    live: Option<Rect>,
+    trace_y: impl Fn(f32, f32) -> Vec<(f32, f32)>,
+) -> (Rect, bool) {
+    let row = probed.rect;
+    let plot = layout.plot;
+    let keep = |r: Rect| {
+        let dx = (visible.left() - r.left()).max(0.0) + (visible.right() - r.right()).min(0.0);
+        let dy = (visible.top() - r.top()).max(0.0) + (visible.bottom() - r.bottom()).min(0.0);
+        r.translate(vec2(dx, dy))
+    };
+    if row.height() >= 3.0 * size.y {
+        // Beside the pointer, at its height where the trace under it leaves room, else moved up
+        // or down to the nearest place clear of it: to the pointer's left, or to its right where
+        // that is nearer its height or the left has no room.
+        let clear = |x: f32| {
+            let ranges = trace_y(x, x + size.x);
+            let free = |y: f32| {
+                ranges
+                    .iter()
+                    .all(|&(a, b)| y > b + GAP || y + size.y < a - GAP)
+            };
+            let (lo, hi) = (row.top() + GAP, row.bottom() - GAP - size.y);
+            let at = (p.y - size.y / 2.0).clamp(lo, hi.max(lo));
+            (0..)
+                .map(|k| k as f32 * 2.0)
+                .take_while(|d| at - d >= lo || at + d <= hi)
+                .flat_map(|d| [at - d, at + d])
+                .find(|&y| (lo..=hi).contains(&y) && free(y))
+        };
+        let (left, right) = (p.x - GAP - size.x, p.x + CURSOR + GAP);
+        let room = |x: f32| x >= plot.left() && x + size.x <= plot.right();
+        let pick = [left, right]
+            .into_iter()
+            .filter(|&x| room(x))
+            .filter_map(|x| clear(x).map(|y| (x, y)))
+            .min_by(|a, b| {
+                let off = |y: f32| (y + size.y / 2.0 - p.y).abs();
+                off(a.1).total_cmp(&off(b.1))
+            });
+        let (x, y) = pick.unwrap_or_else(|| {
+            let x = if room(left) { left } else { right };
+            let (lo, hi) = (row.top() + GAP, row.bottom() - GAP - size.y);
+            (x, (p.y - size.y / 2.0).clamp(lo, hi.max(lo)))
+        });
+        return (keep(Rect::from_min_size(pos2(x, y), size)), false);
+    }
+    let rows: Vec<Rect> = (trace.then_some(plot).into_iter())
+        .chain(layout.lanes.iter().copied())
+        .collect();
+    let top = rows.first().map_or(row.top(), |r| r.top());
+    let bottom = rows.last().map_or(row.bottom(), |r| r.bottom());
+    let below = row.center().y <= (top + bottom) / 2.0;
+    // Beside the row on the side toward the middle, or the other where only it is on screen.
+    let beside = |size: Vec2| {
+        let x = (probed.under - size.x / 2.0)
+            .clamp(plot.left(), (plot.right() - size.x).max(plot.left()));
+        let (b, a) = (row.bottom() + GAP, row.top() - GAP - size.y);
+        let fits = |y: f32| y >= visible.top() && y + size.y <= visible.bottom();
+        let y = match (below, fits(b), fits(a)) {
+            (true, true, _) | (false, true, false) => Some(b),
+            (false, _, true) | (true, false, true) => Some(a),
+            _ => None,
+        };
+        y.map(|y| Rect::from_min_size(pos2(x, y), size))
+    };
+    if rows.len() > 1
+        || (row.top() - layout.rect.top()).max(layout.rect.bottom() - row.bottom()) >= size.y + GAP
+    {
+        if let Some(r) = beside(size) {
+            return (r, false);
+        }
+        if let Some(r) = beside(one) {
+            return (r, true);
+        }
+    }
+    let axis = layout.axis;
+    let right = live.map_or(plot.right(), |l| l.left() - GAP);
+    let x = (probed.under - one.x / 2.0)
+        .min(right - one.x)
+        .max(plot.left());
+    (
+        Rect::from_min_size(pos2(x, axis.center().y - one.y / 2.0), one),
+        true,
+    )
+}
+
+/// The reading's lines laid out: the first in `ink`, the rest in `ink_2`, a level word set as
+/// wide as "high". On one line, joined, where `one`.
+pub(crate) fn lay_out(
+    ui: &Ui,
+    lines: &[String],
+    palette: &Palette,
+    one: bool,
+) -> Vec<std::sync::Arc<egui::Galley>> {
+    let font = palette.figures.clone();
+    let width = |s: &str| {
+        ui.painter()
+            .layout_no_wrap(s.to_owned(), font.clone(), palette.ink)
+            .size()
+            .x
+    };
+    let job = |text: &str, colour| {
+        let mut job = LayoutJob::default();
+        let format = TextFormat::simple(font.clone(), colour);
+        let (word, rest) = match text.find(' ') {
+            Some(i) => text.split_at(i),
+            None => (text, ""),
+        };
+        let pad = match word {
+            "low" => (width("high") - width("low")).max(0.0),
+            _ => 0.0,
+        };
+        job.append(word, 0.0, format.clone());
+        if !rest.is_empty() || pad > 0.0 {
+            job.append(rest, pad, format);
+        }
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    if one {
+        return vec![job(&lines.join(", "), palette.ink)];
+    }
+    (lines.iter().enumerate())
+        .map(|(i, l)| job(l, if i == 0 { palette.ink } else { palette.ink_2 }))
+        .collect()
+}
+
+/// The reading's size, laid out as `galleys`, its padding about it.
+pub(crate) fn size_of(galleys: &[std::sync::Arc<egui::Galley>]) -> Vec2 {
+    let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
+    let h: f32 = galleys.iter().map(|g| g.size().y).sum();
+    vec2(w + 2.0 * PAD, h + 2.0 * PAD)
+}
+
+/// Paints the reading at `rect`, clipped to `clip`, over everything else, on the palette's
+/// `surface` with a `hair` edge, and gives it to AccessKit as a label: the row's name, then the
+/// lines.
+pub(crate) fn paint(
+    ui: &Ui,
+    id: egui::Id,
+    probed: &Probed,
+    galleys: Vec<std::sync::Arc<egui::Galley>>,
+    rect: Rect,
+    clip: Rect,
+    palette: &Palette,
+) {
+    let painter = ui.painter().with_clip_rect(clip);
+    painter.rect(
+        rect,
+        3.0,
+        palette.surface,
+        Stroke::new(1.0, palette.hair),
+        StrokeKind::Inside,
+    );
+    let mut y = rect.top() + PAD;
+    for g in galleys {
+        let h = g.size().y;
+        painter.galley(pos2(rect.left() + PAD, y), g, palette.ink);
+        y += h;
+    }
+    let label = format!("{}: {}", probed.name, probed.reading.lines.join(", "));
+    ui.interact(rect.intersect(clip), id.with("reading"), Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label.clone()));
+}
+
+/// Paints a pulse's marks in `lane`, clipped to the plot's width: the width's span just inside
+/// its level, the period's just inside the other, each with heads that point at the edges where
+/// it is wide enough to show them.
+pub(crate) fn paint_mark(ui: &Ui, mark: &Mark, lane: Rect, view: &View, palette: &Palette) {
+    let clip = Rect::from_min_max(
+        pos2(view.left, lane.top()),
+        pos2(view.left + view.width, lane.bottom()),
+    );
+    let painter = ui.painter().with_clip_rect(clip);
+    let (high, low) = (
+        lane.top() + MARK_INSET + MARK_OFF,
+        lane.bottom() - MARK_INSET - MARK_OFF,
+    );
+    let (near, far) = if mark.level { (high, low) } else { (low, high) };
+    let x = |t: i64| view.x(t as f64);
+    let stroke = Stroke::new(1.0, palette.ink);
+    let span = |a: f32, b: f32, y: f32| {
+        let off = ARROW + 2.0;
+        let (lo, hi) = (
+            (a + 1.0).max(clip.left() - off),
+            (b - 1.0).min(clip.right() + off),
+        );
+        if hi <= lo {
+            return;
+        }
+        painter.line_segment([pos2(lo, y), pos2(hi, y)], stroke);
+        if b - a >= 2.0 * ARROW + 6.0 {
+            for (tip, back) in [(lo, lo + ARROW), (hi, hi - ARROW)] {
+                painter.add(Shape::convex_polygon(
+                    vec![pos2(tip, y), pos2(back, y - 3.0), pos2(back, y + 3.0)],
+                    palette.ink,
+                    Stroke::NONE,
+                ));
+            }
+        }
+    };
+    span(x(mark.start), x(mark.end), near);
+    if let Some(next) = mark.next {
+        span(x(mark.start), x(next), far);
+    }
+}
