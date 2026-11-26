@@ -3,13 +3,13 @@
 //! Its rows are reserved from the first frame and keep their height: the rows its schema's kinds
 //! declare, each with its lanes, and where asked for, a row of their parts and bits. The gutter
 //! holds the analysis's name and the name the schema gives each row. The pointer resting on a box
-//! shows its fullest label, start and length. Zoomed out, where items would crowd, it draws how
-//! many start in each pixel column from a `Density` ladder instead, so a frame's work follows the
-//! columns on screen, not the capture. Conditions (an item closed incomplete, a value unknown,
-//! anything the host marks) show at every zoom, and so does the selected item, as an ink tick at
-//! its start while the track draws density. Lost input is shaded as the waveform's lost time is,
-//! input not decoded yet is hatched, and decoded input with nothing in it is left bare, so the
-//! three differ without hue.
+//! shows its fullest label, start and length. Zoomed out, where items would crowd, it draws where
+//! they start from a `Density` ladder instead, as a crowded lane draws its edges, so a frame's work
+//! follows the columns on screen, not the capture. Conditions (an item closed incomplete, a value
+//! unknown, anything the host marks) show at every zoom, and so does the selected item, as an ink
+//! tick at its start while the track draws density. Lost input is shaded as the waveform's lost
+//! time is, input not decoded yet is hatched, and decoded input with nothing in it is left bare, so
+//! the three differ without hue.
 
 use egui::{Align2, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2};
 use escapement_tickwave_decode::{Element, Id, Item, Schema, Span, Tick};
@@ -18,6 +18,7 @@ use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::shade;
 
 use crate::graph::Shown;
 use crate::palette::Palette;
@@ -176,8 +177,9 @@ impl<'a> Track<'a> {
         self
     }
 
-    /// The ticks of the recording's axis a second, for the times its hover text gives. Without it
-    /// the text gives only the item's label.
+    /// The ticks of the recording's axis a second, for the times its hover text gives and the rate
+    /// a crowded column shades by. Without it the text gives only the item's label, and a crowded
+    /// column draws in full.
     pub fn timebase(mut self, timebase: Ratio) -> Self {
         self.timebase = Some(timebase);
         self
@@ -392,27 +394,15 @@ fn bin_columns(shown: &Shown, s: &Scale, pixels_per_point: f32) -> Grid {
 }
 
 impl Track<'_> {
-    /// Each of `grid`'s columns' count of items starting in it, as a bar whose height grows with
-    /// the count's logarithm, and a mark at the top where any is a condition.
+    /// Where items start in each of `grid`'s columns, as a crowded lane draws its edges: a column
+    /// where any does filled to the row's height, at the band's opacity for the rate they start at
+    /// (`shade::band`), so a steady run reads as one band and changes only at its edges. A mark at
+    /// the top where any is a condition.
     fn density_bins(&self, s: &Scale, grid: Grid, row: Rect, shapes: &mut Vec<Shape>) {
         let p = self.palette;
         let Some(level) = self.density.level(grid.per) else {
             return;
         };
-        let mut bins = Vec::with_capacity(grid.count);
-        let mut most = 1u64;
-        for k in 0..grid.count {
-            let (x0, x1) = (
-                grid.x0 + k as f64 * grid.per,
-                grid.x0 + (k + 1) as f64 * grid.per,
-            );
-            let a = x0.floor() as i64;
-            let b = (x1.floor() as i64).max(a + 1);
-            let (c, m) = self.density.count_at(level, a, b);
-            most = most.max(c);
-            bins.push((x0, x1, a, b, c, m));
-        }
-        let scale = (most as f32 + 1.0).log2();
         let lost = |a: i64, b: i64| {
             (self.lost.iter()).any(|l| {
                 let (la, lb) = (
@@ -422,25 +412,31 @@ impl Track<'_> {
                 la < b && a < lb
             })
         };
-        for &(x0, x1, a, b, c, m) in &bins {
+        for k in 0..grid.count {
+            let (x0, x1) = (
+                grid.x0 + k as f64 * grid.per,
+                grid.x0 + (k + 1) as f64 * grid.per,
+            );
+            let a = x0.floor() as i64;
+            let b = (x1.floor() as i64).max(a + 1);
+            let (c, m) = self.density.count_at(level, a, b);
             if c == 0 && m == 0 {
                 continue;
             }
             let x = s.x(x0).max(s.left);
             let x1 = s.x(x1).min(s.right).max(x);
-            let h = ((c as f32 + 1.0).log2() / scale * (row.height() - 2.0 * PAD)).max(1.0);
+            let opacity = (self.timebase).map_or(1.0, |tb| {
+                shade::band(shade::rate(c as f64, grid.per, tb)) as f32
+            });
             let ink = match lost(a, b) {
-                true => p.ink_2.gamma_multiply(p.pale),
-                false => p.ink_2,
+                true => p.ink.gamma_multiply(opacity * p.pale),
+                false => p.ink.gamma_multiply(opacity),
             };
             // A part that is a condition marks the column it starts in, which may hold no item
             // of the top row.
             if c > 0 {
                 shapes.push(Shape::rect_filled(
-                    Rect::from_min_max(
-                        pos2(x, row.bottom() - PAD - h),
-                        pos2(x1, row.bottom() - PAD),
-                    ),
+                    Rect::from_min_max(pos2(x, row.top() + PAD), pos2(x1, row.bottom() - PAD)),
                     0.0,
                     ink,
                 ));
@@ -771,6 +767,96 @@ mod tests {
         }
     }
 
+    /// Zoomed out, a steady run of items draws as a crowded lane draws its edges: each column it
+    /// covers filled to one height, the row's. Where items start about 2.5 to a column, so the
+    /// columns count 2 and 3 in turn, their opacities differ by little; where they start faster
+    /// than `shade::RATE_TOP` a second, the band takes its top opacity.
+    #[test]
+    fn a_steady_run_of_items_draws_one_band_of_the_rows_height() {
+        use escapement_tickwave_decode::{Op, Store};
+        use escapement_tickwave_view::shade::TOP;
+        // A tick a nanosecond: 400 ticks apart over the first 100,000 ticks, then 4 apart.
+        let starts = (0..250i64)
+            .map(|k| k * 400)
+            .chain((0..25_000).map(|k| 100_000 + k * 4));
+        let mut store = Store::with_keep(vec![all()]);
+        for t in starts {
+            let id = Id::new(KindId(0), t);
+            let ops = [
+                Op::Open {
+                    id,
+                    parent: None,
+                    start: t,
+                },
+                Op::Close {
+                    id,
+                    end: t + 1,
+                    status: Status::Complete,
+                },
+            ];
+            store.apply_batch(&ops, 8).unwrap();
+        }
+        let schema = Schema::new(vec![escapement_tickwave_decode::KindDecl::new("item")]);
+        let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+        let density = Density::of(store.items(), &map, condition);
+        // 1,000 ticks a point.
+        let shown = Shown::new(0..200_000, 0.0..200.0);
+        let (labels, palette) = (
+            Labels::default(),
+            Palette::from_visuals(&egui::Visuals::default()),
+        );
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 100.0))),
+            ..egui::RawInput::default()
+        };
+        let mut out = egui::Context::default().run_ui(input, |ui| {
+            let track = Track::new(
+                &shown,
+                "t",
+                &schema,
+                store.items(),
+                &density,
+                &labels,
+                &palette,
+                map,
+            )
+            .timebase(Ratio::integer(1_000_000_000).unwrap());
+            ui.add(track);
+        });
+        out.textures_delta.clear();
+        fn walk(s: &Shape, bars: &mut Vec<(Rect, egui::Color32)>) {
+            match s {
+                Shape::Vec(v) => v.iter().for_each(|s| walk(s, bars)),
+                Shape::Rect(r) if r.stroke.width == 0.0 && r.rect.height() > PAD => {
+                    bars.push((r.rect, r.fill))
+                }
+                _ => {}
+            }
+        }
+        let mut bars = vec![];
+        for c in &out.shapes {
+            walk(&c.shape, &mut bars);
+        }
+        assert_eq!(bars.len(), 200, "a column each: {bars:?}");
+        let heights: std::collections::BTreeSet<_> = (bars.iter())
+            .map(|(r, _)| (r.top().to_bits(), r.bottom().to_bits()))
+            .collect();
+        assert_eq!(heights.len(), 1, "one height: {bars:?}");
+        let alpha =
+            |r: std::ops::Range<usize>| -> Vec<u8> { bars[r].iter().map(|b| b.1.a()).collect() };
+        // From 2 to 3 a column moves the opacity 0.4 * log2(1.5) / log2(1e8), 2.2 parts in 255.
+        // The column each side of where the rate changes counts some of both: the ladder's
+        // buckets can be wider than a column.
+        let sparse = alpha(1..99);
+        let (lo, hi) = (sparse.iter().min().unwrap(), sparse.iter().max().unwrap());
+        assert!(hi - lo <= 5, "2.5 a column: {sparse:?}");
+        let top = palette.ink.gamma_multiply(TOP as f32);
+        assert!(
+            bars[101..].iter().all(|b| b.1 == top),
+            "faster than the top rate"
+        );
+    }
+
     /// Zoomed out, a part that is a condition marks the column it starts in, though no item of
     /// the top row starts there.
     #[test]
@@ -847,8 +933,9 @@ mod tests {
             }
         }
         let (mut marks, mut bars) = (vec![], vec![]);
+        // Without a timebase, a column's band draws in full ink.
         for c in &out.shapes {
-            walk(&c.shape, palette.ink_2, &mut marks, &mut bars);
+            walk(&c.shape, palette.ink, &mut marks, &mut bars);
         }
         // The columns whose ticks meet the bucket the part starts in, all after the item's.
         assert_eq!(bars.len(), 1, "the item's column: {bars:?}");
