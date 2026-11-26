@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use escapement_tickwave_decode::{Id, KindDecl, KindId, Op, Schema, Span, Status, Store, Tick};
-use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
+use escapement_tickwave_decoders::{adiv5, cjtag, jtag, sessions, swd};
 use escapement_tickwave_egui::track::{Density, Labels, Track, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -950,6 +950,16 @@ fn a_tracks_gutter_holds_its_name_and_each_rows_name_beside_the_row() {
         assert!(name.right() < r.left(), "the name clear of {row}");
     }
     assert_eq!(texts.len(), 4, "{texts:?}");
+    // SWD's sessions, whose name and first row's a names column narrower than they are runs
+    // together: the gutter holds both whole, the room between them kept.
+    let (plot, texts) = gutter_texts("SWD sessions", &sessions::schema());
+    let name = (texts.iter()).find(|(s, _)| s == "SWD sessions").unwrap().1;
+    let first = (texts.iter()).find(|(s, _)| s == "sessions").unwrap().1;
+    assert!(first.right() <= plot, "{first:?}, {plot}");
+    assert!(
+        first.left() - name.right() >= 12.0,
+        "the name 12 px clear of its first row's: {name:?}, {first:?}"
+    );
     // A schema that names no rows: the name alone, and the gutter only as wide as it.
     let (plot, texts) = gutter_texts("SWD", &Schema::new(vec![KindDecl::new("transfer")]));
     assert_eq!(texts.len(), 1, "{texts:?}");
