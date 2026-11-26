@@ -681,3 +681,25 @@ test("the point mark hides where the sample read lies left of the plot", async (
   await expect(probe(view)).toHaveText(/^1\.251\smA$/);
   await expect(view.locator(".point")).toBeVisible();
 });
+
+test("under a short analog row the label sits beside the pointer's x, clear of the row under it there", async ({ page }) => {
+  // I at its least, 40 px, a third of a 1-line label's three: its label goes under it, over the
+  // rows below, to the pointer's left.
+  await page.goto(`${VIEW}?open&src=fixtures/energy.tickwave`);
+  const view = page.locator("#v");
+  await settle(view, 0, 2_880_000);
+  const handle = view.locator('[part="row-handle"]').nth(1);
+  await handle.focus();
+  await page.keyboard.press("Home");
+  await settle(view);
+  expect(await handle.getAttribute("aria-valuenow")).toBe("40");
+  const [, end] = await rowSpan(view, 1);
+  const top = end - 40;
+  const p = (await view.locator(".plot").boundingBox())!;
+  const x = p.x + p.width / 2;
+  await page.mouse.move(x, (top + end) / 2);
+  await expect(probe(view)).toContainText("mA");
+  const label = (await probe(view).boundingBox())!;
+  expect(label.y >= end || label.y + label.height <= top).toBe(true);
+  expect(label.x + label.width).toBeLessThanOrEqual(x - 10);
+});

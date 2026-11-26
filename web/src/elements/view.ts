@@ -2751,7 +2751,7 @@ export class TickwaveView extends TickwaveElement {
       plot: { left: l.plotLeft, right: l.plotRight, height: l.height },
       axis: l.height > l.axisTop ? { top: l.axisTop, bottom: l.height } : null,
       visible: this.#visible(),
-      under: span ? (span.x0 + span.x1) / 2 : p.x,
+      under: span ? (span.x0 + span.x1) / 2 : null,
       trace: (x0, x1) => this.#plot.traceSpans(row, x0, x1),
     });
     if (where.one) this.#fill(box, lines, true);

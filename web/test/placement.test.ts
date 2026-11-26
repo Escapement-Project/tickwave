@@ -43,6 +43,18 @@ test("where the side toward the middle has no room on screen, the other side; wh
   assert.deepEqual(place(where(2, { visible: { left: 0, top: 30, right: 1000, bottom: 166 } })), { x: 450, y: 116, one: false });
 });
 
+test("a reading of no marked pulse sits beside the pointer's x: to its left, the right where the left has no room", () => {
+  // Row 1, under it at 86; the pointer at 500: to its left the reading starts at 500 - 10 - 6 - 100.
+  assert.deepEqual(place(where(1, { under: null })), { x: 384, y: 86, one: false });
+  // On screen from 420 only: to its right, at 500 + 10 + 6.
+  assert.deepEqual(place(where(1, { under: null, visible: { left: 420, top: 0, right: 1000, bottom: 166 } })), { x: 516, y: 86, one: false });
+  // On one line, 300 wide, where its lines don't fit under the row: 500 - 16 - 300.
+  assert.deepEqual(place(where(1, { under: null, visible: { left: 0, top: 0, right: 1000, bottom: 120 } })), { x: 184, y: 86, one: true });
+  // Over the time axis in a plot of one short row, the same.
+  const axis = where(0, { under: null, rows: { top: 20, bottom: 50, count: 1 }, plot: { left: 40, right: 1000, height: 76 }, axis: { top: 52, bottom: 76 } });
+  assert.deepEqual(place(axis), { x: 184, y: 54, one: true });
+});
+
 test("held to the plot's width, the reading's middle under the pulse where it can be", () => {
   assert.deepEqual(place(where(1, { under: 60 })), { x: 40, y: 86, one: false });
   assert.deepEqual(place(where(1, { under: 990 })), { x: 900, y: 86, one: false });

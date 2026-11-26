@@ -3,7 +3,9 @@
 // three readings tall, beside the pointer at its height, clear of what the row draws there. Where a
 // tall row has no clear place on either side of the pointer, and in every other row, beside the
 // row; where neither side of the row has room, on one line beside it, or else over the time axis.
-// Always inside the part of the view on screen. In the plot's CSS pixels.
+// Across, a marked pulse's reading is centred under the pulse; any other sits beside the pointer's
+// x, to its left, the right where the left has no room on screen. Always inside the part of the
+// view on screen. In the plot's CSS pixels.
 
 /** Room between the reading and what it sits beside. */
 export const GAP = 6;
@@ -51,8 +53,9 @@ export interface Where {
   readonly axis: { readonly top: number; readonly bottom: number } | null;
   /** The part of the plot on screen. */
   readonly visible: Rect;
-  /** Under the pulse it measures, or the pointer. */
-  readonly under: number;
+  /** The middle of the marked pulse it measures, which it goes under; null for a reading beside
+   * the pointer. */
+  readonly under: number | null;
   /** What a tall row draws over x0..x1, as y spans: what a reading inside it keeps clear of. */
   readonly trace: (x0: number, x1: number) => readonly (readonly [number, number])[];
 }
@@ -91,10 +94,19 @@ export function place(w: Where): Placement {
     }
     if (best) return keep(best.x, best.y, size, false);
   }
+  // Across, `width` wide.
+  const across = (width: number): number => {
+    if (w.under !== null) return Math.max(plot.left, Math.min(Math.max(plot.left, plot.right - width), w.under - width / 2));
+    const [lo, hi] = [Math.max(plot.left, visible.left), Math.min(plot.right, visible.right)];
+    const [left, right] = [p.x - CURSOR - GAP - width, p.x + CURSOR + GAP];
+    if (left >= lo) return left;
+    if (right + width <= hi) return right;
+    return Math.max(lo, Math.min(hi - width, left));
+  };
   // Beside the row on the side toward the middle, or the other where only it is on screen.
   const below = row.top + row.height / 2 <= (w.rows.top + w.rows.bottom) / 2;
   const beside = (s: Size): { x: number; y: number } | null => {
-    const x = Math.max(plot.left, Math.min(Math.max(plot.left, plot.right - s.w), w.under - s.w / 2));
+    const x = across(s.w);
     const [b, a] = [bottom + GAP, row.top - GAP - s.h];
     const fits = (y: number) => y >= visible.top && y + s.h <= visible.bottom;
     if ((below && fits(b)) || (!below && fits(b) && !fits(a))) return { x, y: b };
@@ -109,7 +121,7 @@ export function place(w: Where): Placement {
   }
   // A plot of one short row: over the time axis, on one line.
   const one = w.one();
-  const x = Math.max(plot.left, Math.min(plot.right - one.w, w.under - one.w / 2));
+  const x = across(one.w);
   const axis = w.axis ?? { top: bottom, bottom: bottom + one.h };
   return keep(x, (axis.top + axis.bottom) / 2 - one.h / 2, one, true);
 }
