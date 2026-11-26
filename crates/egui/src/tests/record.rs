@@ -226,6 +226,8 @@ pub(super) struct View {
     pub(super) decode: Decode,
     pub(super) decoded: DecodeState,
     pub(super) lanes: Vec<usize>,
+    /// The plot as the last frame laid it out.
+    pub(super) plot: Option<egui::Rect>,
 }
 
 /// A view of `file` at `window`, `width` points wide, its tracks decoding `recipe`, under
@@ -272,12 +274,13 @@ pub(super) fn view_with(
         .build_ui_state(
             |ui, v: &mut View| {
                 let palette = palette();
-                ui.add(
+                let r = ui.add(
                     Graph::lanes_only(&v.viewer, &mut v.state, &palette)
                         .lanes(&v.lanes)
                         .decoded(&v.decode, &mut v.decoded)
                         .panel(Place::Beside(360.0)),
                 );
+                v.plot = Graph::shown(&r).map(|s| s.layout.plot);
             },
             View {
                 viewer,
@@ -288,6 +291,7 @@ pub(super) fn view_with(
                 decode: decode_with(&ctx, bytes, sidecar, recipe),
                 decoded: DecodeState::default(),
                 lanes,
+                plot: None,
             },
         )
 }
@@ -519,6 +523,174 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
         };
         assert_eq!(status(&a), status(&b), "case {k}: the Decoders tab");
     }
+}
+
+/// Whether `v` holds what it draws for its window: the waveform's answer, every analysis
+/// finished, and no chain deriving. Unlike `settled`, the chain drawn may be another window's.
+fn quiet(v: &View) -> bool {
+    let Window::At(window) = &v.state.window else {
+        return false;
+    };
+    let answered = (v.viewer.answer()).is_some_and(|a| a.window == *window) && !v.viewer.busy();
+    let g = v.decode.lock();
+    let Phase::Running(r) = &g.phase else {
+        return false;
+    };
+    let done = (0..r.lanes.len()).all(|k| r.reached(k).finished.is_some());
+    answered && done && r.chains.iter().all(|c| c.pending.is_none())
+}
+
+/// SWCLK and SWDIO carrying `swd_bits(2000)` at 4 MHz from tick 10, a nanosecond a tick, as
+/// `web/scripts/generate.ts`'s swd-long: reads from start to end. Its length.
+fn swd_long() -> (Vec<u8>, i64) {
+    use escapement_tickwave_format::header::{
+        Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+    };
+    use escapement_tickwave_format::model::Ratio;
+    use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+    const PERIOD: i64 = 250;
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let digital = |n: &str| DeclaredChannel {
+        name: n.into(),
+        source_name: n.to_lowercase(),
+        source: 0,
+        data: DeclaredKind::Digital { initial: false },
+        shaping: Default::default(),
+        overview_shift: None,
+        codec: None,
+        requires: Vec::new(),
+    };
+    let declaration = Declaration {
+        timebase,
+        channels: ["SWCLK", "SWDIO"].map(digital).to_vec(),
+        derived: vec![],
+        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        title: None,
+        meta: Default::default(),
+        overview_shift: 6,
+        requires: Vec::new(),
+    };
+    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+    let mut file = w.take_output();
+    let (mut level, mut at) = (false, 10);
+    for b in super::decode::swd_bits(2000) {
+        if b != level {
+            w.edge(1, at).unwrap();
+            level = b;
+        }
+        w.edge(0, at + PERIOD / 2).unwrap();
+        w.edge(0, at + PERIOD).unwrap();
+        at += PERIOD;
+    }
+    let end = at + PERIOD;
+    file.extend(w.take_output());
+    file.extend(&w.finish(end, &[end; 2], Finish::default()).unwrap().tail);
+    (file, end)
+}
+
+/// Zoomed far in by Ctrl and the wheel near the start of a capture whose reads run its whole
+/// length, then back out past the whole of it, a view draws what one opened there draws. That
+/// window is crowded, so it derives nothing and the record's overview draws it, not a chain a
+/// narrower window derived, which only meets it.
+#[test]
+fn zoomed_far_in_by_the_wheel_and_back_out_a_view_draws_what_one_opened_there_draws() {
+    let (file, length) = swd_long();
+    let file = decoded(&file, SWD, SPACING);
+    let whole = 0..length;
+    let channels = ["SWCLK", "SWDIO"];
+    let mut h = view(&file, SWD, &channels, whole.clone(), 900.0);
+    stepped(&mut h, "opened", quiet);
+    // 1 ms in.
+    let plot = h.state().plot.expect("a plot laid out");
+    let x = plot.left() + plot.width() * (MS as f32 / length as f32);
+    h.event(egui::Event::PointerMoved(egui::pos2(x, plot.center().y)));
+    h.step();
+    let wheel = |h: &mut Harness<'_, View>, dy: f32| {
+        h.event_modifiers(
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, dy),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::COMMAND,
+            },
+            egui::Modifiers::COMMAND,
+        );
+        h.step();
+    };
+    for _ in 0..30 {
+        wheel(&mut h, 240.0);
+    }
+    stepped(&mut h, "zoomed in", |v| quiet(v) && drawn(v));
+    let Window::At(deep) = h.state().state.window.clone() else {
+        panic!("a window of its own");
+    };
+    assert!(deep.end - deep.start < MS, "zoomed in to {deep:?}");
+    for _ in 0..40 {
+        wheel(&mut h, -240.0);
+    }
+    h.event(egui::Event::PointerGone);
+    stepped(&mut h, "zoomed back out", quiet);
+    let Window::At(out) = h.state().state.window.clone() else {
+        panic!("a window of its own");
+    };
+    assert!(
+        out.start <= whole.start && whole.end <= out.end,
+        "zoomed out to {out:?}"
+    );
+    let mut opened = view(&file, SWD, &channels, out, 900.0);
+    stepped(&mut opened, "opened there", quiet);
+    let (back, fresh) = (shapes(&h), shapes(&opened));
+    assert!(back == fresh, "{}", differ(&back, &fresh));
+}
+
+/// Without a record, a window the pass hasn't reached and too long to derive ahead of it is left
+/// underived with nothing counted there, so the chain a narrower window derived ahead of the pass,
+/// which meets it, still draws its items in it.
+#[test]
+fn a_window_too_far_ahead_of_the_pass_draws_the_chain_that_meets_it() {
+    let (file, length) = swd_long();
+    let mut r = bound(&file, SWD);
+    let near_end = length - 2 * MS;
+    asked(&mut r, near_end..near_end + 50_000, 1_000);
+    let id = r.lanes[0].id;
+    assert!(
+        r.chains[0].drawn.as_ref().is_some_and(|c| c.provisional),
+        "a provisional chain drawn"
+    );
+    assert!(
+        r.host.consumed(id) < length - 20 * MS,
+        "the pass far behind"
+    );
+    // Fifteen ms, longer than a window derived ahead of the pass, around the one drawn.
+    let wide = near_end - 13 * MS..near_end + 2 * MS;
+    asked(&mut r, wide.clone(), 0);
+    assert!(r.skipped[0].is_some(), "left underived");
+    assert!(
+        !r.source(0, &wide).items.is_empty(),
+        "the chain's items, which nothing counted replaces"
+    );
+}
+
+/// A window the chain drawn covers draws that chain's items, whatever the last ask left to the
+/// counts: a frame drawn before its window is asked for, as one of an ease, draws what it holds.
+#[test]
+fn a_window_the_chain_drawn_covers_draws_its_items_whatever_was_asked_after() {
+    let (file, length) = swd_long();
+    let mut r = bound(&decoded(&file, SWD, SPACING), SWD);
+    let deep = MS..MS + 50_000;
+    asked(&mut r, deep.clone(), 1_000);
+    assert!(r.chains[0].drawn.is_some(), "a chain drawn");
+    asked(&mut r, 0..length, 0);
+    assert!(
+        r.chains[0].to_counts,
+        "the whole recording left to the overview"
+    );
+    assert!(
+        r.source(0, &(0..length)).items.is_empty(),
+        "drawn from the overview"
+    );
+    assert!(!r.source(0, &deep).items.is_empty(), "drawn from the chain");
 }
 
 /// Where `file`'s decode record's head frame, density frame and each checkpoint frame lie.
@@ -1474,6 +1646,7 @@ fn shots() {
                     decode: decode(&ctx, bytes, recipe),
                     decoded: DecodeState::default(),
                     lanes,
+                    plot: None,
                 },
             )
     };

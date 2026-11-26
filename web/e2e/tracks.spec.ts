@@ -133,6 +133,73 @@ test("zoomed out, a track draws how many items start where; zoomed in, each item
   expect(lines[1]).toMatch(/^377\.09/);
 });
 
+/** The SWD track's rows in `view`, as the last track before the axis: how many pixels are inked,
+ * and a hash of them all. */
+async function trackPixels(view: Locator): Promise<{ inked: number; hash: number }> {
+  const top = await laneTop(view, 0);
+  return view.evaluate(
+    (v, [top, height]) => {
+      const c = v.shadowRoot!.querySelector("canvas")!;
+      const s = c.width / c.getBoundingClientRect().width;
+      const d = c.getContext("2d")!.getImageData(0, Math.round(top * s), c.width, Math.round(height * s)).data;
+      let [inked, hash] = [0, 2166136261];
+      for (let i = 0; i < d.length; i++) {
+        if (i % 4 === 3 && d[i] > 40) inked++;
+        hash = Math.imul(hash ^ d[i], 16777619) >>> 0;
+      }
+      return { inked, hash };
+    },
+    [top, TRACK - 4] as const,
+  );
+}
+
+const windowOf = (view: Locator) => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
+const setWindow = (view: Locator, w: { start: number; end: number }) =>
+  view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), w);
+
+// swd-long's traffic runs its whole 48 ms. Zoomed in near its start, a chain derives the few
+// transfers there; zoomed out, the window is crowded and derives nothing, and the record's overview
+// draws it.
+const DEEP = { start: 963_345, end: 963_374 };
+
+test("zoomed far in by the wheel and back out, a track draws the record's overview of the whole capture again", async ({ page }) => {
+  const view = await open(page, `src=${LONG}`);
+  const whole = await windowOf(view);
+  const opened = await trackPixels(view);
+  expect(opened.inked).toBeGreaterThan(1000);
+  // As a reader turns it: 30 notches in with Ctrl held, then 40 out.
+  const box = await canvasBox(view);
+  await page.mouse.move(box.x + (await xOf(view, DEEP.start)), box.y + (await laneTop(view, 0)) - 40);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 30; i++) {
+    await page.mouse.wheel(0, -240);
+    await page.waitForTimeout(60);
+  }
+  await settled(view);
+  const deep = await windowOf(view);
+  expect(deep.end - deep.start).toBeLessThan(1000);
+  for (let i = 0; i < 40; i++) {
+    await page.mouse.wheel(0, 240);
+    await page.waitForTimeout(60);
+  }
+  await page.keyboard.up("Control");
+  await page.mouse.move(0, 0);
+  await settled(view);
+  expect(await windowOf(view)).toEqual(whole);
+  expect(await trackPixels(view)).toEqual(opened);
+});
+
+test("set far in and then to the whole capture, a track draws the record's overview of it again", async ({ page }) => {
+  const view = await open(page, `src=${LONG}`);
+  const whole = await windowOf(view);
+  const opened = await trackPixels(view);
+  await setWindow(view, DEEP);
+  await settled(view);
+  await setWindow(view, whole);
+  await settled(view);
+  expect(await trackPixels(view)).toEqual(opened);
+});
+
 /** Channel row `row`'s pixels, the 28 CSS pixels above its handle, across the canvas. */
 function rowPixels(view: Locator, row: number): Promise<number[][]> {
   return view.evaluate((v, row) => {

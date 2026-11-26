@@ -519,7 +519,7 @@ fn the_decoded_graph_paints_swdio_by_who_drives_it_unless_the_host_names_other_c
 
 /// The bits of SWD writing SELECT, CSW and TAR, then reading DRW `reads` times, idle before and
 /// after each, as `web/scripts/generate.ts`'s swd-long has them.
-fn swd_bits(reads: u32) -> Vec<bool> {
+pub(super) fn swd_bits(reads: u32) -> Vec<bool> {
     let mut bits = vec![false; 8];
     let mut put = |ap: bool, read: bool, addr: u32, data: u32| {
         let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);

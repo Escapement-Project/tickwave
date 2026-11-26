@@ -230,6 +230,9 @@ impl Lane {
 pub struct Chains {
     pub drawn: Option<Chain>,
     pub pending: Option<Chain>,
+    /// The window last asked for is left underived where the lanes' counts, the record's overview
+    /// or the pass's tally, have counted it: they draw it unless the chain drawn covers it.
+    pub to_counts: bool,
 }
 
 pub struct Chain {
@@ -746,6 +749,7 @@ impl Running {
         let wide = widened(&asked.window);
         for want in self.wanted(asked) {
             let root = want.root;
+            self.chains[root].to_counts = want.skipped.is_some() && want.counted;
             self.skipped[root] = want.skipped;
             let Some((span, recorded)) = want.derive else {
                 continue;
@@ -820,6 +824,7 @@ impl Running {
             let mut want = Want {
                 root,
                 skipped: None,
+                counted: false,
                 derive: None,
             };
             let covered = covers(&self.chains[root].drawn) || covers(&self.chains[root].pending);
@@ -836,6 +841,7 @@ impl Running {
             let counted = self.host.finished(self.lanes[root].id).is_some()
                 || self.host.consumed(self.lanes[root].id) >= span.end
                 || self.lanes[root].overview.is_some();
+            want.counted = counted;
             let estimated = self.lanes[root].estimate.is_some();
             let recorded = self.checkpoints(root).is_some();
             let skip = if recorded {
@@ -1053,7 +1059,7 @@ impl Running {
                 }
                 swapped = true;
             }
-            let Chains { drawn, pending } = &mut self.chains[root];
+            let Chains { drawn, pending, .. } = &mut self.chains[root];
             for c in [drawn, pending].into_iter().flatten() {
                 for (k, d) in c.densities.iter_mut().enumerate() {
                     let (Some(d), Some(run)) = (d, self.host.window_run(c.id, self.lanes[k].id))
@@ -1084,11 +1090,12 @@ fn planned(mut out: Vec<(u64, u32)>, failed: Option<String>) -> Result<Vec<(u64,
     Ok(out)
 }
 
-/// What `ask` does for one wire analysis lane: the window it leaves underived, and the span it
-/// derives, from the record's checkpoints or not.
+/// What `ask` does for one wire analysis lane: the window it leaves underived, whether the lanes'
+/// counts have counted it, and the span it derives, from the record's checkpoints or not.
 struct Want {
     root: usize,
     skipped: Option<Range<i64>>,
+    counted: bool,
     derive: Option<(Span, bool)>,
 }
 
@@ -1123,7 +1130,9 @@ pub fn bring(window: &Range<i64>, item: Range<i64>) -> Option<Range<i64>> {
 static NOTHING: BTreeMap<Id, Item> = BTreeMap::new();
 
 /// What a lane draws this frame: the drawn chain's items where it meets the window, else the
-/// record's summaries or none, over the record's overview or the tally's density.
+/// record's summaries or none, over the record's overview or the tally's density. A window left
+/// to the counts draws from them unless the chain covers it: no chain of its own is coming, and a
+/// chain that only meets it holds another window's items.
 pub struct Source<'a> {
     pub items: &'a BTreeMap<Id, Item>,
     pub store: &'a Store,
@@ -1150,8 +1159,12 @@ impl Running {
 
     pub fn source(&self, k: usize, window: &Range<i64>) -> Source<'_> {
         let lane = &self.lanes[k];
-        let chain = (self.chains[lane.root].drawn.as_ref())
+        let chains = &self.chains[lane.root];
+        let chain = (chains.drawn.as_ref())
             .filter(|c| c.axis.start < window.end && window.start < c.axis.end)
+            .filter(|c| {
+                !chains.to_counts || (c.axis.start <= window.start && window.end <= c.axis.end)
+            })
             .and_then(|c| {
                 Some((
                     c,
