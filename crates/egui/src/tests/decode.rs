@@ -520,28 +520,45 @@ fn the_decoded_graph_paints_swdio_by_who_drives_it_unless_the_host_names_other_c
 /// The bits of SWD writing SELECT, CSW and TAR, then reading DRW `reads` times, idle before and
 /// after each, as `web/scripts/generate.ts`'s swd-long has them.
 pub(super) fn swd_bits(reads: u32) -> Vec<bool> {
+    swd_bits_with(reads, None, None)
+}
+
+/// `swd_bits`, the read numbered `fault` answered FAULT, and the one numbered `parity` with its
+/// data's parity bit wrong.
+pub(super) fn swd_bits_with(reads: u32, fault: Option<u32>, parity: Option<u32>) -> Vec<bool> {
     let mut bits = vec![false; 8];
-    let mut put = |ap: bool, read: bool, addr: u32, data: u32| {
+    let mut put = |ap: bool, read: bool, addr: u32, data: u32, ack: u8, wrong: bool| {
         let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);
         let parity = ap ^ read ^ a2 ^ a3;
-        bits.extend([
-            true, ap, read, a2, a3, parity, false, true, true, true, false, false,
-        ]);
+        bits.extend([true, ap, read, a2, a3, parity, false, true, true]);
+        bits.extend((0..3).map(|k| ack >> k & 1 == 1));
+        if ack != 1 {
+            bits.extend([true, false, false]);
+            return;
+        }
         if !read {
             bits.push(true);
         }
         bits.extend((0..32).map(|k| data >> k & 1 == 1));
-        bits.push(data.count_ones() % 2 == 1);
+        bits.push((data.count_ones() % 2 == 1) != wrong);
         if read {
             bits.push(true);
         }
         bits.extend([false, false]);
     };
-    put(false, false, 0x8, 0);
-    put(true, false, 0x0, 0x2300_0012);
-    put(true, false, 0x4, 0x2000_0000);
+    put(false, false, 0x8, 0, 1, false);
+    put(true, false, 0x0, 0x2300_0012, 1, false);
+    put(true, false, 0x4, 0x2000_0000, 1, false);
     for k in 0..reads {
-        put(true, true, 0xC, k.wrapping_mul(2_654_435_761));
+        let ack = if fault == Some(k) { 4 } else { 1 };
+        put(
+            true,
+            true,
+            0xC,
+            k.wrapping_mul(2_654_435_761),
+            ack,
+            parity == Some(k),
+        );
     }
     bits.extend([false; 8]);
     bits

@@ -543,12 +543,20 @@ fn quiet(v: &View) -> bool {
 /// SWCLK and SWDIO carrying `swd_bits(2000)` at 4 MHz from tick 10, a nanosecond a tick, as
 /// `web/scripts/generate.ts`'s swd-long: reads from start to end. Its length.
 fn swd_long() -> (Vec<u8>, i64) {
+    swd_long_of(&super::decode::swd_bits(2000))
+}
+
+/// The SWD bit period in ticks of `swd_long_of`'s recordings.
+const SWD_PERIOD: i64 = 250;
+
+/// SWCLK and SWDIO carrying `bits` as `swd_long` carries its own. Its length.
+fn swd_long_of(bits: &[bool]) -> (Vec<u8>, i64) {
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
     };
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-    const PERIOD: i64 = 250;
+    const PERIOD: i64 = SWD_PERIOD;
     let timebase = Ratio::integer(1_000_000_000).unwrap();
     let digital = |n: &str| DeclaredChannel {
         name: n.into(),
@@ -573,7 +581,7 @@ fn swd_long() -> (Vec<u8>, i64) {
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     let mut file = w.take_output();
     let (mut level, mut at) = (false, 10);
-    for b in super::decode::swd_bits(2000) {
+    for &b in bits {
         if b != level {
             w.edge(1, at).unwrap();
             level = b;
@@ -642,6 +650,90 @@ fn zoomed_far_in_by_the_wheel_and_back_out_a_view_draws_what_one_opened_there_dr
     stepped(&mut opened, "opened there", quiet);
     let (back, fresh) = (shapes(&h), shapes(&opened));
     assert!(back == fresh, "{}", differ(&back, &fresh));
+}
+
+/// Where the filled bands in the row named `row` of the first track lie: the centre of each, in
+/// points, from the shapes of the last frame.
+fn bands_in_row(h: &Harness<'_, View>, row: &str) -> Vec<f32> {
+    let named = texts_of_view(h).into_iter().find(|(t, _)| t == row);
+    let (_, at) = named.unwrap_or_else(|| panic!("no row named {row}"));
+    let plot = h.state().plot.expect("a plot laid out");
+    let mut out: Vec<f32> = (h.output().shapes.iter())
+        .flat_map(|c| crate::track::tests::fills(&c.shape))
+        .map(|(r, _)| r)
+        .filter(|r| {
+            r.top() < at.center().y
+                && at.center().y < r.bottom()
+                && r.height() > 0.5 * crate::track::ROW
+                && plot.left() <= r.left()
+                && r.right() <= plot.right()
+        })
+        .map(|r| r.center().x)
+        .collect();
+    out.sort_by(f32::total_cmp);
+    out
+}
+
+/// Each text the last frame drew, with its rect.
+fn texts_of_view(h: &Harness<'_, View>) -> Vec<(String, egui::Rect)> {
+    (h.output().shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Zoomed out over the whole of a long SWD capture with one FAULT and one parity error, as
+/// stock-swd-reads has them, the errors row draws the two where they start, and nothing else:
+/// from the record's overview of that row, and from the pass's tally without a record. A row
+/// other than the first draws zoomed out.
+#[test]
+fn zoomed_out_the_errors_row_draws_its_fault_and_parity_error_from_the_record_and_the_pass() {
+    let (fault, parity) = (600u32, 1400u32);
+    let (file, length) = swd_long_of(&super::decode::swd_bits_with(
+        2000,
+        Some(fault),
+        Some(parity),
+    ));
+    // Three transfers of 48 bits from bit 8, then 48 a read; the FAULT's has no data, 15 bits in
+    // all, so the reads after it start 33 bits sooner. The parity error starts at its data's
+    // first bit, 12 into its transfer.
+    let read = |k: u32| {
+        let bits = 8 + 3 * 48 + 48 * i64::from(k) - if k > fault { 33 } else { 0 };
+        10 + bits * SWD_PERIOD
+    };
+    let at = [read(fault), read(parity) + 12 * SWD_PERIOD];
+    for record in [true, false] {
+        let file = match record {
+            true => decoded(&file, SWD, SPACING),
+            false => file.clone(),
+        };
+        let mut h = view(&file, SWD, &["SWCLK", "SWDIO"], 0..length, 1200.0);
+        stepped(&mut h, "zoomed out", quiet);
+        let plot = h.state().plot.expect("a plot laid out");
+        let x = |t: i64| plot.left() + plot.width() * (t as f32 / length as f32);
+        let bands = bands_in_row(&h, "errors");
+        assert!(
+            !bands.is_empty(),
+            "record {record}: nothing in the errors row"
+        );
+        // Each error's column, or the one beside it where a bucket straddles them.
+        for b in &bands {
+            assert!(
+                at.iter().any(|&t| (b - x(t)).abs() <= 1.5),
+                "record {record}: a band at {b} from errors at {:?}",
+                at.map(x)
+            );
+        }
+        for t in at {
+            assert!(
+                bands.iter().any(|b| (b - x(t)).abs() <= 1.5),
+                "record {record}: none at {} in {bands:?}",
+                x(t)
+            );
+        }
+    }
 }
 
 /// Without a record, a window the pass hasn't reached and too long to derive ahead of it is left

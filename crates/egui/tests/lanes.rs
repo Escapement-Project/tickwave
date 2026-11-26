@@ -394,17 +394,10 @@ fn a_density_over_items_either_side_of_zero_is_built_and_drawn() {
     });
     out.textures_delta.clear();
     // Zero is at x 250: bins on both sides of it.
-    let mut xs = vec![];
-    fn walk(s: &egui::Shape, out: &mut Vec<f32>) {
-        match s {
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-            egui::Shape::Rect(r) => out.push(r.rect.center().x),
-            _ => {}
-        }
-    }
-    for c in &out.shapes {
-        walk(&c.shape, &mut xs);
-    }
+    let xs: Vec<f32> = (out.shapes.iter())
+        .flat_map(|c| filled(&c.shape))
+        .map(|r| r.center().x)
+        .collect();
     assert!(
         xs.iter().any(|&x| x < 240.0) && xs.iter().any(|&x| x > 260.0),
         "{xs:?}"
@@ -549,6 +542,25 @@ fn shapes_on(
     all
 }
 
+/// The filled rectangles in `shape`: a filled rect shape's, or each of a mesh's quads, as a track
+/// draws its bins.
+fn filled(shape: &egui::Shape) -> Vec<egui::Rect> {
+    let mut out = vec![];
+    let mut walk = |s: &egui::Shape| match s {
+        egui::Shape::Rect(r) if r.stroke.width == 0.0 => out.push(r.rect),
+        egui::Shape::Mesh(m) => out.extend(
+            (m.vertices.as_chunks::<4>().0.iter())
+                .map(|q| egui::Rect::from_points(&q.iter().map(|v| v.pos).collect::<Vec<_>>())),
+        ),
+        _ => {}
+    };
+    match shape {
+        egui::Shape::Vec(v) => v.iter().for_each(&mut walk),
+        s => walk(s),
+    }
+    out
+}
+
 /// Zoomed out, the density's bins lie in the lanes' columns where the graph drew them, here a
 /// third of a point off the plot's own; without them, in the plot's points.
 #[test]
@@ -558,12 +570,7 @@ fn a_crowded_tracks_bins_lie_in_the_lanes_columns() {
     // Each bin's left edge, past the first, which the plot's edge clips.
     let lefts = |grid: Option<Grid>| -> Vec<f32> {
         let shapes = shapes_on(&items, 0..10_000, false, grid, None);
-        let mut xs: Vec<f32> = (shapes.iter())
-            .filter_map(|s| match s {
-                egui::Shape::Rect(r) if r.stroke.width == 0.0 => Some(r.rect.left()),
-                _ => None,
-            })
-            .collect();
+        let mut xs: Vec<f32> = (shapes.iter()).flat_map(filled).map(|r| r.left()).collect();
         xs.sort_by(f32::total_cmp);
         xs.split_off(1)
     };

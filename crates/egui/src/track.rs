@@ -4,8 +4,9 @@
 //! declare, each with its lanes, and where asked for, a row of their parts and bits. The gutter
 //! holds the analysis's name and the name the schema gives each row. The pointer resting on a box
 //! shows its fullest label, start and length. Zoomed out, where items would crowd, it draws where
-//! they start from a `Density` ladder instead, as a crowded lane draws its edges, so a frame's work
-//! follows the columns on screen, not the capture. Conditions (an item closed incomplete, a value
+//! each row's items start from a `Density` ladder instead, as a crowded lane draws its edges, and
+//! in the parts row where its rows' items start together, so a frame's work follows the columns on
+//! screen, not the capture. Conditions (an item closed incomplete, a value
 //! unknown, anything the host marks) show at every zoom, and so does the selected item, as an ink
 //! tick at its start while the track draws density. Lost input is shaded as the waveform's lost
 //! time is, input not decoded yet is hatched, and decoded input with nothing in it is left bare, so
@@ -305,11 +306,11 @@ impl Widget for Track<'_> {
         let crowded = self.density.crowded(w, plot.width());
         let lanes: Vec<Rect> = (0..self.lanes).map(row).collect();
         let drawn = shapes.len();
+        let parts = self.parts.then(|| row(self.lanes));
         if crowded {
             let grid = bin_columns(self.shown, &s, ui.pixels_per_point());
-            self.density_bins(&s, grid, lanes[0], &mut shapes);
+            self.density_bins(&s, grid, &lanes, parts, &mut shapes);
         } else {
-            let parts = self.parts.then(|| row(self.lanes));
             (clicked, pointed) = self.items(ui, &s, &lanes, parts, click, &mut shapes);
         }
         if self.provisional {
@@ -394,15 +395,34 @@ fn bin_columns(shown: &Shown, s: &Scale, pixels_per_point: f32) -> Grid {
 }
 
 impl Track<'_> {
-    /// Where items start in each of `grid`'s columns, as a crowded lane draws its edges: a column
-    /// where any does filled to the row's height, at the band's opacity for the rate they start at
-    /// (`shade::band`), so a steady run reads as one band and changes only at its edges. A mark at
-    /// the top where any is a condition.
-    fn density_bins(&self, s: &Scale, grid: Grid, row: Rect, shapes: &mut Vec<Shape>) {
+    /// Where each row's items start in each of `grid`'s columns, in the row's lanes, as a crowded
+    /// lane draws its edges: a column where any does filled to the row's height, at the band's
+    /// opacity for the rate they start at (`shade::band`), so a steady run reads as one band and
+    /// changes only at its edges; a mark along the row's top where any is a condition. In the parts
+    /// row, `parts`, where its rows' items start together: a part lies inside its item, so parts
+    /// are where items are.
+    fn density_bins(
+        &self,
+        s: &Scale,
+        grid: Grid,
+        lanes: &[Rect],
+        parts: Option<Rect>,
+        shapes: &mut Vec<Shape>,
+    ) {
         let p = self.palette;
-        let Some(level) = self.density.level(grid.per) else {
-            return;
-        };
+        let d = self.density;
+        // Each row's place in the density, the lanes it takes, and its levels at this scale.
+        let rows: Vec<(usize, Rect, present::RowScale)> = (d.rows().iter().enumerate())
+            .filter_map(|(r, &n)| {
+                let (_, taken) =
+                    (self.schema.kinds.iter().zip(&self.rows)).find(|(k, _)| k.row == n)?;
+                let (first, last) = (
+                    lanes.get(taken.start)?,
+                    lanes.get(taken.end.checked_sub(1)?)?,
+                );
+                Some((r, first.union(*last), d.row_scale(r, grid.per)))
+            })
+            .collect();
         let lost = |a: i64, b: i64| {
             (self.lost.iter()).any(|l| {
                 let (la, lb) = (
@@ -412,6 +432,23 @@ impl Track<'_> {
                 la < b && a < lb
             })
         };
+        // The band's ink for `c` starts a column, the last worked kept for each strip, the parts
+        // row's last: a steady run's columns count alike.
+        let opacity = |c: u64| {
+            (self.timebase).map_or(1.0, |tb| {
+                shade::band(shade::rate(c as f64, grid.per, tb)) as f32
+            })
+        };
+        let mut last: Vec<(u64, f32)> = vec![(0, 0.0); rows.len() + 1];
+        let mut ink = |strip: usize, c: u64| {
+            let l = &mut last[strip];
+            if l.0 != c {
+                *l = (c, opacity(c));
+            }
+            l.1
+        };
+        // Every strip's bands and marks in one mesh, as a lane's fills are.
+        let mut mesh = egui::Mesh::default();
         for k in 0..grid.count {
             let (x0, x1) = (
                 grid.x0 + k as f64 * grid.per,
@@ -419,35 +456,41 @@ impl Track<'_> {
             );
             let a = x0.floor() as i64;
             let b = (x1.floor() as i64).max(a + 1);
-            let (c, m) = self.density.count_at(level, a, b);
-            if c == 0 && m == 0 {
-                continue;
-            }
             let x = s.x(x0).max(s.left);
             let x1 = s.x(x1).min(s.right).max(x);
-            let opacity = (self.timebase).map_or(1.0, |tb| {
-                shade::band(shade::rate(c as f64, grid.per, tb)) as f32
-            });
-            let ink = match lost(a, b) {
-                true => p.ink.gamma_multiply(opacity * p.pale),
-                false => p.ink.gamma_multiply(opacity),
-            };
-            // A part that is a condition marks the column it starts in, which may hold no item
-            // of the top row.
-            if c > 0 {
-                shapes.push(Shape::rect_filled(
-                    Rect::from_min_max(pos2(x, row.top() + PAD), pos2(x1, row.bottom() - PAD)),
-                    0.0,
+            let mut lost_here = None;
+            let mut band = |opacity: f32, rect: Rect, mesh: &mut egui::Mesh| {
+                let ink = match *lost_here.get_or_insert_with(|| lost(a, b)) {
+                    true => p.ink.gamma_multiply(opacity * p.pale),
+                    false => p.ink.gamma_multiply(opacity),
+                };
+                mesh.add_colored_rect(
+                    Rect::from_min_max(pos2(x, rect.top() + PAD), pos2(x1, rect.bottom() - PAD)),
                     ink,
-                ));
+                );
+            };
+            let mut all = 0;
+            for (strip, &(r, rect, scale)) in rows.iter().enumerate() {
+                let (c, m) = d.row_count(r, scale, a, b);
+                all += c;
+                if c > 0 {
+                    band(ink(strip, c), rect, &mut mesh);
+                }
+                if m > 0 {
+                    mesh.add_colored_rect(
+                        Rect::from_min_max(pos2(x, rect.top()), pos2(x1, rect.top() + PAD)),
+                        p.attention_ink,
+                    );
+                }
             }
-            if m > 0 {
-                shapes.push(Shape::rect_filled(
-                    Rect::from_min_max(pos2(x, row.top()), pos2(x1, row.top() + PAD)),
-                    0.0,
-                    p.attention_ink,
-                ));
+            if let Some(prow) = parts
+                && all > 0
+            {
+                band(ink(rows.len(), all), prow, &mut mesh);
             }
+        }
+        if !mesh.is_empty() {
+            shapes.push(Shape::mesh(mesh));
         }
     }
 
@@ -717,13 +760,20 @@ fn provisional(decoded: Vec<Shape>, pale: f32, out: &mut Vec<Shape>) {
                 t.opacity_factor *= pale;
                 out.push(Shape::Text(t));
             }
+            Shape::Mesh(m) => {
+                let mut m = std::sync::Arc::unwrap_or_clone(m);
+                for v in &mut m.vertices {
+                    v.color = v.color.gamma_multiply(pale);
+                }
+                out.push(Shape::mesh(m));
+            }
             other => out.push(other),
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use escapement_tickwave_decode::{KindId, Status};
 
@@ -765,6 +815,27 @@ mod tests {
             start: Tick::MIN,
             end: Tick::MAX,
         }
+    }
+
+    /// Each filled rectangle in `shape` and its colour: a filled rect shape's, or each of a mesh's
+    /// quads, as `Mesh::add_colored_rect` adds them.
+    pub(crate) fn fills(shape: &Shape) -> Vec<(Rect, egui::Color32)> {
+        let mut out = vec![];
+        let mut walk = |s: &Shape| match s {
+            Shape::Rect(r) if r.stroke.width == 0.0 => out.push((r.rect, r.fill)),
+            Shape::Mesh(m) => {
+                for q in m.vertices.as_chunks::<4>().0 {
+                    let rect = Rect::from_points(&q.iter().map(|v| v.pos).collect::<Vec<_>>());
+                    out.push((rect, q[0].color));
+                }
+            }
+            _ => {}
+        };
+        match shape {
+            Shape::Vec(v) => v.iter().for_each(&mut walk),
+            s => walk(s),
+        }
+        out
     }
 
     /// Zoomed out, a steady run of items draws as a crowded lane draws its edges: each column it
@@ -824,19 +895,10 @@ mod tests {
             ui.add(track);
         });
         out.textures_delta.clear();
-        fn walk(s: &Shape, bars: &mut Vec<(Rect, egui::Color32)>) {
-            match s {
-                Shape::Vec(v) => v.iter().for_each(|s| walk(s, bars)),
-                Shape::Rect(r) if r.stroke.width == 0.0 && r.rect.height() > PAD => {
-                    bars.push((r.rect, r.fill))
-                }
-                _ => {}
-            }
-        }
-        let mut bars = vec![];
-        for c in &out.shapes {
-            walk(&c.shape, &mut bars);
-        }
+        let bars: Vec<(Rect, egui::Color32)> = (out.shapes.iter())
+            .flat_map(|c| fills(&c.shape))
+            .filter(|(r, _)| r.height() > PAD)
+            .collect();
         assert_eq!(bars.len(), 200, "a column each: {bars:?}");
         let heights: std::collections::BTreeSet<_> = (bars.iter())
             .map(|(r, _)| (r.top().to_bits(), r.bottom().to_bits()))
@@ -857,13 +919,20 @@ mod tests {
         );
     }
 
-    /// Zoomed out, a part that is a condition marks the column it starts in, though no item of
-    /// the top row starts there.
-    #[test]
-    fn a_parts_condition_marks_its_column_without_a_bar() {
+    /// The fills a track draws of an item of 2,000 ticks in its first row and its part in the
+    /// second, closing incomplete at 1,900, zoomed out at 1,000 ticks a column: the parts row
+    /// under them where `parts`, the window provisional where `provisional`. And its palette.
+    fn item_and_part(parts: bool, provisional: bool) -> (Vec<(Rect, egui::Color32)>, Palette) {
+        item_and_part_in(parts, provisional, 1)
+    }
+
+    /// `item_and_part`, the part's row `lanes` lanes high.
+    fn item_and_part_in(
+        parts: bool,
+        provisional: bool,
+        lanes: usize,
+    ) -> (Vec<(Rect, egui::Color32)>, Palette) {
         use escapement_tickwave_decode::{Cause, Op, Store};
-        // An item of 2,000 ticks, and its part closing incomplete at 1,900: at 1,000 ticks a
-        // column, in the columns after the item's.
         let mut store = Store::with_keep(vec![all()]);
         let (id, part) = (Id::new(KindId(0), 0), Id::new(KindId(1), 1_900));
         let ops = [
@@ -891,7 +960,9 @@ mod tests {
         store.apply_batch(&ops, 8).unwrap();
         let schema = Schema::new(vec![
             escapement_tickwave_decode::KindDecl::new("item"),
-            escapement_tickwave_decode::KindDecl::new("part").with_parents(["item"]),
+            (escapement_tickwave_decode::KindDecl::new("part").with_parents(["item"]))
+                .with_row(1)
+                .with_lanes(lanes),
         ]);
         let map = Mapping::new(
             0,
@@ -918,29 +989,104 @@ mod tests {
                 &labels,
                 &palette,
                 map,
-            );
+            )
+            .parts(parts)
+            .provisional(provisional);
             ui.add(track);
         });
         out.textures_delta.clear();
-        fn walk(s: &Shape, ink: egui::Color32, marks: &mut Vec<Rect>, bars: &mut Vec<Rect>) {
-            match s {
-                Shape::Vec(v) => v.iter().for_each(|s| walk(s, ink, marks, bars)),
-                Shape::Rect(r) if r.fill == ink => bars.push(r.rect),
-                Shape::Rect(r) if r.stroke.width == 0.0 && r.rect.height() <= PAD => {
-                    marks.push(r.rect)
-                }
-                _ => {}
-            }
-        }
+        let fills = out.shapes.iter().flat_map(|c| fills(&c.shape)).collect();
+        (fills, palette)
+    }
+
+    /// Whether `r` lies in the track's `row`th strip from its top.
+    fn in_row(r: &Rect, row: f32) -> bool {
+        r.top() >= row * ROW && r.bottom() <= (row + 1.0) * ROW
+    }
+
+    /// Zoomed out, each row draws its own items: the item in the first row, its part in the
+    /// second, where the part's condition marks the column it starts in, and no mark in the first.
+    #[test]
+    fn a_parts_condition_marks_the_column_it_starts_in_in_its_own_row() {
+        let (fills, palette) = item_and_part(false, false);
         let (mut marks, mut bars) = (vec![], vec![]);
         // Without a timebase, a column's band draws in full ink.
-        for c in &out.shapes {
-            walk(&c.shape, palette.ink, &mut marks, &mut bars);
+        for (r, fill) in fills {
+            if fill == palette.ink {
+                bars.push(r);
+            } else if r.height() <= PAD {
+                marks.push(r);
+            }
         }
+        // The first row's lane from the track's top, the second's a row below it.
+        let first: Vec<&Rect> = bars.iter().filter(|r| in_row(r, 0.0)).collect();
+        let second: Vec<&Rect> = bars.iter().filter(|r| in_row(r, 1.0)).collect();
+        assert_eq!(first.len(), 1, "the item's column: {bars:?}");
+        assert_eq!(first.len() + second.len(), bars.len(), "{bars:?}");
         // The columns whose ticks meet the bucket the part starts in, all after the item's.
-        assert_eq!(bars.len(), 1, "the item's column: {bars:?}");
+        let after = |m: &&Rect| m.left() >= first[0].right();
+        assert!(!second.is_empty() && second.iter().all(after), "{second:?}");
         assert!(!marks.is_empty(), "the part's columns");
-        let after = |m: &Rect| m.left() >= bars[0].right();
-        assert!(marks.iter().all(after), "{marks:?} after {bars:?}");
+        assert!(
+            marks.iter().all(|m| in_row(m, 1.0) && after(&m)),
+            "{marks:?} in the second row, after {first:?}"
+        );
+    }
+
+    /// Zoomed out, the parts row draws where its rows' items start together: the item's columns
+    /// and its part's, each where the rows above draw it.
+    #[test]
+    fn zoomed_out_the_parts_row_draws_where_the_rows_items_start_together() {
+        let (fills, palette) = item_and_part(true, false);
+        let bands = |row: f32| -> Vec<(f32, f32)> {
+            (fills.iter())
+                .filter(|(r, fill)| *fill == palette.ink && in_row(r, row))
+                .map(|(r, _)| (r.left(), r.right()))
+                .collect()
+        };
+        let (item, part, parts) = (bands(0.0), bands(1.0), bands(2.0));
+        assert!(!item.is_empty() && !part.is_empty(), "{fills:?}");
+        let mut both = [item, part].concat();
+        both.sort_by(|a, b| a.0.total_cmp(&b.0));
+        both.dedup();
+        assert_eq!(parts, both);
+    }
+
+    /// Zoomed out, a row of two lanes bands its columns over both, from the top of the first to
+    /// the bottom of the second, less the pad at each, as a row of one lane bands its own.
+    #[test]
+    fn zoomed_out_a_row_of_two_lanes_bands_over_both() {
+        let (fills, palette) = item_and_part_in(false, false, 2);
+        // The item's row in the track's first lane; the part's in its second and third.
+        let part: Vec<Rect> = (fills.iter())
+            .filter(|(r, fill)| *fill == palette.ink && r.top() >= ROW)
+            .map(|(r, _)| *r)
+            .collect();
+        assert!(!part.is_empty(), "{fills:?}");
+        for r in part {
+            assert_eq!((r.top(), r.bottom()), (ROW + PAD, 3.0 * ROW - PAD), "{r:?}");
+        }
+    }
+
+    /// A provisional window's bands and marks draw pale, at the palette's `pale`.
+    #[test]
+    fn a_provisional_windows_bands_draw_pale() {
+        let (exact, palette) = item_and_part(true, false);
+        let (pale, _) = item_and_part(true, true);
+        let ink = |f: &[(Rect, egui::Color32)], colour: egui::Color32| -> Vec<Rect> {
+            (f.iter())
+                .filter(|(_, c)| *c == colour)
+                .map(|(r, _)| *r)
+                .collect()
+        };
+        let bands = ink(&exact, palette.ink);
+        assert!(!bands.is_empty());
+        assert_eq!(ink(&pale, palette.ink.gamma_multiply(palette.pale)), bands);
+        let marks = ink(&exact, palette.attention_ink);
+        assert!(!marks.is_empty());
+        assert_eq!(
+            ink(&pale, palette.attention_ink.gamma_multiply(palette.pale)),
+            marks
+        );
     }
 }
