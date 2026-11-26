@@ -6,8 +6,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HttpBytes, MemoryBytes, type Bytes, type Fetch } from "../src/wasm/bytes.ts";
@@ -800,6 +800,22 @@ test("the sidecar resolves through the Rust core, and its problems come back", a
   assert.throws(() => r.resolveAnnotations(hand, ["identify-swd.swd.jsonl"], [stale], "identify-swd.tickwave"), /generated for blake3:00/);
 });
 
+/** `tickwave annotations check` on the hand-written file `toml`, beside identify-swd.tickwave and
+ * its generated annotations in a directory of its own: its exit status and what it printed. */
+function cliCheck(toml: string, jsonl: string): { status: number | null; out: string } {
+  const dir = mkdtempSync(join(tmpdir(), "tickwave-check-"));
+  try {
+    copyFileSync(at("fixtures/identify-swd.tickwave"), join(dir, "identify-swd.tickwave"));
+    writeFileSync(join(dir, "identify-swd.swd.jsonl"), jsonl);
+    writeFileSync(join(dir, "hand.toml"), toml);
+    const args = ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "annotations", "check", join(dir, "identify-swd.tickwave"), join(dir, "hand.toml")];
+    const run = spawnSync("cargo", args, { cwd: new URL("../..", import.meta.url).pathname, encoding: "utf8" });
+    return { status: run.status, out: `${run.stdout}${run.stderr}` };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 test("a TOML float where a time belongs is refused, as the CLI refuses it", async () => {
   const r = await openTickwave("fixtures/identify-swd.tickwave");
   const toml = readFileSync(at("fixtures/identify-swd.annotations.toml"), "utf8");
@@ -809,8 +825,34 @@ test("a TOML float where a time belongs is refused, as the CLI refuses it", asyn
   const resolve = (start: string) => () =>
     r.resolveAnnotations(handJson(toml.replace(site, `start = ${start}`), "hand.toml").json, ["identify-swd.swd.jsonl"], [jsonl], "identify-swd.tickwave");
   resolve("376719436")();
-  assert.throws(resolve("376719436.0"), /a whole tick count or a decimal with a unit/);
+  const why = 'invalid type: floating point `376719436.0`, expected a whole tick count or a decimal with a unit, as "1.5 us"';
+  assert.throws(resolve("376719436.0"), (e: Error) => e.message.includes(why));
+  const cli = cliCheck(toml.replace(site, "start = 376719436.0"), jsonl);
+  assert.notEqual(cli.status, 0);
+  assert.ok(cli.out.includes(why), cli.out);
   assert.throws(resolve("9007199254740993"), /cannot hold it exactly/);
+});
+
+test("a TOML float where a number belongs is taken, as the CLI takes it, and an infinite one refused as the CLI refuses it", async () => {
+  // A role's dash and weight: fractions of a line width.
+  const r = await openTickwave("fixtures/identify-swd.tickwave");
+  const toml = readFileSync(at("fixtures/roles.annotations.toml"), "utf8");
+  const jsonl = execFileSync(process.execPath, ["scripts/swd-annotations.ts", "fixtures/identify-swd.tickwave"], { encoding: "utf8" });
+  const site = "dash = [2, 1]";
+  assert.equal(toml.split(site).length, 2);
+  const with_ = (dash: string) => toml.replace(site, `dash = ${dash}\nweight = 1.5`);
+  const resolve = (dash: string) => () =>
+    JSON.parse(r.resolveAnnotations(handJson(with_(dash), "hand.toml").json, ["identify-swd.swd.jsonl"], [jsonl], "identify-swd.tickwave")) as {
+      roles: { name: string; weight: number; dash: number[] | null }[];
+    };
+  const neither = resolve("[1.33, 0.67]")().roles.find((x) => x.name === "neither")!;
+  assert.deepEqual([neither.weight, neither.dash], [1.5, [1.33, 0.67]]);
+  assert.deepEqual(cliCheck(with_("[1.33, 0.67]"), jsonl).status, 0);
+  const why = 'role "neither": dash is (dash, gap) pairs, at most 8 numbers, each from 0 to 64 line widths, together at least 1';
+  assert.throws(resolve("[inf, 1]"), (e: Error) => e.message.includes(why));
+  const cli = cliCheck(with_("[inf, 1]"), jsonl);
+  assert.notEqual(cli.status, 0);
+  assert.ok(cli.out.includes(why), cli.out);
 });
 
 test("values pass through the browser's TOML route as strings, and a number in their place is refused", async () => {
