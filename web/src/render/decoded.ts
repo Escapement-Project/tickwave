@@ -124,15 +124,21 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
   const { ctx, palette: p, plotLeft, plotRight } = d;
   const spec = row.spec;
   const laneTop = (l: number) => row.top + l * LANE_PX;
-  // The analysis's name at the names column's left, and each named row's beside the plot.
+  // The analysis's name at the names column's left, and each named row's beside the plot. The
+  // column can be narrower than they are: a row's name squeezes to it where it alone overflows it,
+  // and the analysis's name to the room left of its first lane's row name, so neither runs into
+  // the other.
   const labelFont = d.font(d.labelPx, 500);
   ctx.font = labelFont;
+  const column = plotLeft - 12;
+  const first = spec.rows.find(([lane]) => lane === 0);
+  const room = first ? column - Math.min(d.measure(first[1], labelFont), column) - NAME_GAP : plotLeft - 10;
   ctx.textAlign = "left";
   ctx.fillStyle = p.ink;
-  ctx.fillText(spec.label, 6, laneTop(0) + LANE_PX / 2 + 4, plotLeft - 10);
+  if (room > 0) ctx.fillText(spec.label, 6, laneTop(0) + LANE_PX / 2 + 4, room);
   ctx.textAlign = "right";
   ctx.fillStyle = p.ink2;
-  for (const [lane, name] of spec.rows) ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4);
+  for (const [lane, name] of spec.rows) ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4, column);
   ctx.textAlign = "left";
 
   ctx.save();

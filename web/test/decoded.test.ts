@@ -1,5 +1,6 @@
 // A zoomed-out track's band: each column where items start is filled at the opacity its rate of
-// starts gives on the channels' scale, the same at every count of columns.
+// starts gives on the channels' scale, the same at every count of columns. And a track's names in
+// a names column narrower than they are: neither runs into the other.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -17,9 +18,18 @@ interface Fill {
   readonly alpha: number;
 }
 
-/** A 2D context that keeps its fills, its state saved and restored as a canvas's is. */
-function recorder(): { ctx: CanvasRenderingContext2D; fills: Fill[] } {
+/** Each `fillText` a draw made: where, aligned how, and squeezed to how wide. */
+interface Text {
+  readonly text: string;
+  readonly x: number;
+  readonly align: string;
+  readonly maxWidth: number | undefined;
+}
+
+/** A 2D context that keeps its fills and texts, its state saved and restored as a canvas's is. */
+function recorder(): { ctx: CanvasRenderingContext2D; fills: Fill[]; texts: Text[] } {
   const fills: Fill[] = [];
+  const texts: Text[] = [];
   const state = { fillStyle: "", strokeStyle: "", globalAlpha: 1, font: "", textAlign: "left", lineWidth: 1 };
   const saved: (typeof state)[] = [];
   const ctx = new Proxy(state, {
@@ -30,6 +40,9 @@ function recorder(): { ctx: CanvasRenderingContext2D; fills: Fill[] } {
       if (key === "fillRect") {
         return (x: number, y: number, w: number, h: number) => fills.push({ x, y, w, h, style: target.fillStyle, alpha: target.globalAlpha });
       }
+      if (key === "fillText") {
+        return (text: string, x: number, _y: number, maxWidth?: number) => texts.push({ text, x, align: target.textAlign, maxWidth });
+      }
       return () => {};
     },
     set(target, key, value) {
@@ -37,7 +50,7 @@ function recorder(): { ctx: CanvasRenderingContext2D; fills: Fill[] } {
       return true;
     },
   }) as unknown as CanvasRenderingContext2D;
-  return { ctx, fills };
+  return { ctx, fills, texts };
 }
 
 const palette = { ink: "#111", ink2: "#555", hair: "#999", rule: "#ccc", page: "#fff", wash: "#eee", attention: "#a00", trace: "#111", night: false } as unknown as Palette;
@@ -146,4 +159,66 @@ test("a zoomed-out parts row's band takes the opacity of every row's starts in i
     parts.map((f) => [f.h, Number(f.alpha.toFixed(6))]),
     [[LANE_PX - 6, 0.45]],
   );
+});
+
+/** Every text 7 px a character, as a test's font measures. */
+const measure = (text: string) => 7 * text.length;
+
+/** Where each name of a track called `label`, its first lane's row `row` and another's `second`,
+ * is drawn in a names column ending at `plotLeft`: its left and right, squeezed to its maxWidth. */
+function names(label: string, row: string, second: string, plotLeft: number): Map<string, [number, number]> {
+  const { ctx, texts } = recorder();
+  const spec = { label, lanes: 2, parts: false, rows: [[0, row], [1, second]] as const, roles: [] };
+  const d: DrawTracks = {
+    ctx,
+    palette,
+    rows: [{ spec, top: 0, height: 2 * LANE_PX }],
+    answers: [null],
+    plotLeft,
+    plotRight: plotLeft + 200,
+    view: { start: 0, end: 1000 },
+    timebase: { num: 1_000_000_000, den: 1 },
+    xAt: (t) => plotLeft + t / 5,
+    measure,
+    font: () => "",
+    labelPx: 12,
+    roleColour: () => null,
+    hover: null,
+    selected: null,
+  };
+  drawTracks(d);
+  const out = new Map<string, [number, number]>();
+  for (const t of texts) {
+    const w = Math.min(measure(t.text), t.maxWidth ?? Infinity);
+    out.set(t.text, t.align === "right" ? [t.x - w, t.x] : [t.x, t.x + w]);
+  }
+  return out;
+}
+
+test("a track's name and its first row's keep apart in a names column narrower than they are", () => {
+  // "SWD sessions" is 84 px and "sessions" 56: with the 12 px between them and 14 of margin, they
+  // want a column ending at 166. A plot that caps it at 126, as a 420 px inset's 30 % does: the
+  // column runs from 6 to 120, so the name has 114 − 56 − 12 = 46 px.
+  const at = names("SWD sessions", "sessions", "groups", 126);
+  assert.deepEqual(at.get("SWD sessions"), [6, 52]);
+  assert.deepEqual(at.get("sessions"), [64, 120]);
+  // A row's name alone wider than the column squeezes to it, and leaves the track's name no room.
+  const narrow = names("SWD", "transfers", "parts", 50);
+  assert.deepEqual(narrow.get("transfers"), [6, 44]);
+  assert.equal(narrow.has("SWD"), false, "no room for the track's name");
+  // Every column from 40 px to past what the names want: the track's name ends NAME_GAP short of
+  // its first row's, both in the column, and the row under it in the column.
+  for (const [label, row] of [["SWD sessions", "sessions"], ["SWD", "transfers"]]) {
+    for (let plotLeft = 40; plotLeft <= 200; plotLeft++) {
+      const at = names(label, row, "groups", plotLeft);
+      const [left, right] = at.get(row)!;
+      assert.ok(left >= 6 && right <= plotLeft - 6, `${row} in the column at ${plotLeft}`);
+      const name = at.get(label);
+      if (name) assert.ok(name[0] >= 6 && name[1] + 12 <= left, `${label} clear of ${row} at ${plotLeft}: ${name}, ${left}`);
+      const [l2, r2] = at.get("groups")!;
+      assert.ok(l2 >= 6 && r2 <= plotLeft - 6, `groups in the column at ${plotLeft}`);
+    }
+  }
+  // Where the column holds them, the name is drawn whole.
+  assert.deepEqual(names("SWD sessions", "sessions", "groups", 166).get("SWD sessions"), [6, 90]);
 });
