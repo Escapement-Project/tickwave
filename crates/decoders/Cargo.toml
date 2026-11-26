@@ -15,6 +15,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 
 [dev-dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
 escapement-tickwave-decode = { version = "0.1.2", path = "../decode", features = ["record"] }
 escapement-tickwave-format = { version = "0.1.2", path = "../format" }
 escapement-tickwave-view = { version = "0.1.2", path = "../view" }

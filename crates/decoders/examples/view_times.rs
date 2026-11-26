@@ -5,18 +5,37 @@
 //! time against the pass alone, and how long stopping the worker blocks the thread that stops it.
 //!
 //! `cargo run --release -p escapement-tickwave-decoders --example view_times -- REC STACK
-//! [WINDOW] [FPS] [DRAW_MS]`; STACK as `step_times` takes it. Run under `taskset -c 0` for one
-//! core. With `VIEW_TIMES_TRACE` set, the worker prints its progress to stderr each second.
+//! [WINDOW] [FPS] [DRAW_MS]`. Run under `taskset -c 0` for one core. With `VIEW_TIMES_TRACE` set,
+//! the worker prints its progress to stderr each second.
 
 #[path = "times/mod.rs"]
 mod times;
 
+use clap::Parser;
 use escapement_tickwave_decode::{AnalysisId, Host, Keeping, Span, Tick, WindowId};
 use escapement_tickwave_view::{Cache, Recording};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use times::{Error, busy, quantiles, stack};
+
+#[derive(Parser)]
+struct Args {
+    rec: PathBuf,
+    /// `swd` (SWD, ADIv5 and MEM-AP), `jtag` or `cjtag` (cJTAG with JTAG on it).
+    #[arg(default_value = "swd")]
+    stack: String,
+    /// The wire decoder's window, in ticks.
+    #[arg(default_value_t = 100_000)]
+    window: Tick,
+    /// The UI's frames a second.
+    #[arg(default_value_t = 60.0)]
+    fps: f64,
+    /// How long the UI holds the host each frame, in milliseconds.
+    #[arg(default_value_t = 1.0)]
+    draw_ms: f64,
+}
 
 const QUANTILES: [f64; 3] = [0.5, 0.9, 0.99];
 
@@ -96,20 +115,19 @@ fn work(
 }
 
 fn main() -> Result<(), Error> {
-    let args: Vec<String> = std::env::args().collect();
-    let path = args.get(1).ok_or("give a recording")?;
-    let kind = args.get(2).map_or("swd", String::as_str);
-    let arg = |k: usize, d: f64| args.get(k).and_then(|a| a.parse().ok()).unwrap_or(d);
-    let window = arg(3, 100_000.0) as Tick;
-    let fps = arg(4, 60.0);
-    let draw = Duration::from_secs_f64(arg(5, 1.0) / 1e3);
+    let args = Args::parse();
+    let (kind, window, fps) = (args.stack.as_str(), args.window, args.fps);
+    let draw = Duration::from_secs_f64(args.draw_ms / 1e3);
     let frame = Duration::from_secs_f64(1.0 / fps);
-    let file = std::fs::File::open(path)?;
+    let file = std::fs::File::open(&args.rec)?;
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20))?);
     let tb = rec.timebase();
     let per_s = tb.num() as f64 / tb.den() as f64;
     let ticks = |s: f64| (s * per_s) as Tick;
-    println!("{path}: {kind}, window {window} ticks, {fps} frames a second, draw {draw:?}");
+    println!(
+        "{}: {kind}, window {window} ticks, {fps} frames a second, draw {draw:?}",
+        args.rec.display()
+    );
 
     // The pass alone, keeping nothing, as the baseline.
     let (mut h, _) = stack(&rec, kind, window, false)?;

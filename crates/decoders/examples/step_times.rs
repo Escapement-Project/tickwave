@@ -5,20 +5,39 @@
 //!
 //! `cargo run --release -p escapement-tickwave-decoders --example step_times -- REC STACK
 //! [WINDOW] [KEEP] [SLICE_MS] [DRAW_MS]`
-//!
-//! STACK is `swd` (SWD, ADIv5 and MEM-AP), `jtag` or `cjtag` (cJTAG with JTAG on it). WINDOW is
-//! the wire decoder's window in ticks. KEEP 1 keeps every item, as a view showing all of a
-//! recording would; 0 keeps none, as a forward pass with nothing on screen.
 
 #[path = "times/mod.rs"]
 mod times;
 
+use clap::Parser;
 use escapement_tickwave_decode::Tick;
 use escapement_tickwave_view::{Cache, Recording};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use times::{Error, busy, quantiles, stack};
+
+#[derive(Parser)]
+struct Args {
+    rec: PathBuf,
+    /// `swd` (SWD, ADIv5 and MEM-AP), `jtag` or `cjtag` (cJTAG with JTAG on it).
+    #[arg(default_value = "swd")]
+    stack: String,
+    /// The wire decoder's window, in ticks.
+    #[arg(default_value_t = 100_000)]
+    window: Tick,
+    /// 1 keeps every item, as a view showing all of a recording would; 0 keeps none, as a forward
+    /// pass with nothing on screen.
+    #[arg(default_value_t = 1)]
+    keep: u8,
+    /// The UI thread's slice of each frame for stepping, in milliseconds.
+    #[arg(default_value_t = 8.0)]
+    slice_ms: f64,
+    /// How long the UI holds the host each frame, in milliseconds.
+    #[arg(default_value_t = 1.0)]
+    draw_ms: f64,
+}
 
 const QUANTILES: [f64; 4] = [0.5, 0.9, 0.99, 0.999];
 
@@ -34,17 +53,16 @@ fn next_frame(next: &mut Instant) {
 }
 
 fn main() -> Result<(), Error> {
-    let args: Vec<String> = std::env::args().collect();
-    let path = args.get(1).ok_or("give a recording")?;
-    let kind = args.get(2).map_or("swd", String::as_str);
-    let arg = |k: usize, d: f64| args.get(k).and_then(|a| a.parse().ok()).unwrap_or(d);
-    let window = arg(3, 100_000.0) as Tick;
-    let keep = arg(4, 1.0) == 1.0;
-    let slice = Duration::from_secs_f64(arg(5, 8.0) / 1e3);
-    let draw = Duration::from_secs_f64(arg(6, 1.0) / 1e3);
-    let file = std::fs::File::open(path)?;
+    let args = Args::parse();
+    let (kind, window, keep) = (args.stack.as_str(), args.window, args.keep == 1);
+    let slice = Duration::from_secs_f64(args.slice_ms / 1e3);
+    let draw = Duration::from_secs_f64(args.draw_ms / 1e3);
+    let file = std::fs::File::open(&args.rec)?;
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20))?);
-    println!("{path}: {kind}, window {window} ticks, keep {keep}, slice {slice:?}, draw {draw:?}");
+    println!(
+        "{}: {kind}, window {window} ticks, keep {keep}, slice {slice:?}, draw {draw:?}",
+        args.rec.display()
+    );
 
     // Each step alone, back to back.
     let (mut h, _) = stack(&rec, kind, window, keep)?;

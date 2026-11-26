@@ -9,43 +9,52 @@
 //! sharing turns as `HostOptions::window_turns` says.
 //!
 //! `cargo run --release -p escapement-tickwave-decoders --example cjtag_window -- REC [PAUSE_S]
-//! [EVENTS] [RUNNING] [WINDOW_TURNS]`; RUNNING 2 instead asks for a window at 25 s while the
-//! forward pass is at 5 s, ahead of it.
+//! [EVENTS] [RUNNING] [WINDOW_TURNS]`
 
 #[path = "check/mod.rs"]
 mod check;
 
+use clap::Parser;
 use escapement_tickwave_decode::{
     AnalysisId, Host, HostOptions, InputSpec, Keeping, RunView, Span, Tick, WindowId, name,
     wire::WireSource,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_view::{Cache, Recording};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
+
+#[derive(Parser)]
+struct Args {
+    rec: PathBuf,
+    /// Where the forward pass stops, in seconds of input.
+    #[arg(default_value_t = 28.0)]
+    pause_s: f64,
+    /// Spaces the checkpoints by this many observations too.
+    #[arg(default_value_t = 50_000)]
+    events: u64,
+    /// 1 sets RUNNING; 2 instead asks for a window at 25 s while the forward pass is at 5 s, ahead
+    /// of it.
+    #[arg(default_value_t = 0)]
+    running: u8,
+    /// `HostOptions::window_turns`.
+    #[arg(default_value_t = 4)]
+    window_turns: usize,
+}
 
 /// Analysis `a`'s run in window chain `w`, which is live.
 fn win(h: &Host, w: WindowId, a: AnalysisId) -> RunView<'_> {
     h.window_run(w, a).expect("the chain is live")
 }
 
-fn arg(n: usize, default: f64) -> f64 {
-    std::env::args()
-        .nth(n)
-        .and_then(|a| a.parse().ok())
-        .unwrap_or(default)
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::args()
-        .nth(1)
-        .ok_or("usage: cjtag_window REC [PAUSE_S] [EVENTS]")?;
-    let (pause_s, events) = (arg(2, 28.0), arg(3, 50_000.0) as u64);
-    let running = arg(4, 0.0) == 1.0;
-    let ahead = arg(4, 0.0) == 2.0;
+    let args = Args::parse();
+    let (pause_s, events) = (args.pause_s, args.events);
+    let (running, ahead) = (args.running == 1, args.running == 2);
     let mut options = HostOptions::default();
-    options.window_turns = arg(5, 4.0) as usize;
-    let file = std::fs::File::open(&path)?;
+    options.window_turns = args.window_turns;
+    let file = std::fs::File::open(&args.rec)?;
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20))?);
     let tb = rec.timebase();
     let per_s = tb.num() as f64 / tb.den() as f64;
