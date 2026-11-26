@@ -9,7 +9,7 @@
 // decodes the recording itself, with its sidecar's own tables, never a view's changed settings,
 // and draws the item's track under its channels.
 
-import { covers, fromCore, type Annotation, type MeasureKind, type PendingAlias } from "../annotations.ts";
+import { citationAlias, citesItem, covers, fromCore, type Annotation, type MeasureKind, type PendingAlias } from "../annotations.ts";
 import type { AliasAnnotation, Columns } from "../decode/protocol.ts";
 import { decodeTarget, specOf, ViewDecode } from "../decode/tracks.ts";
 import { INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep } from "../attributes.ts";
@@ -114,6 +114,10 @@ export class TickwaveInset extends TickwaveElement {
   readonly #note: HTMLElement;
   /** The alias of a decoded item the inset shows, and its own decode of the recording. */
   #alias: PendingAlias | null = null;
+  /** A decoded item cited directly takes its caption once, as the inset first lays out, and holds
+   * it, as an alias's caption holds: the caption wraps, so another would change the inset's
+   * height. Null until then. */
+  #heldCaption: string | null = null;
   #decode: ViewDecode | null = null;
   /** The analysis the alias cites, by its place among those bound; -1 before the bind. */
   #cited = -1;
@@ -471,7 +475,11 @@ export class TickwaveInset extends TickwaveElement {
     const id = this.getAttribute("annotation");
     const own = id ? (l.annotations.byId.get(id) ?? null) : null;
     // An alias of a decoded item, which the inset decodes itself.
-    const waiting = id && !own ? l.annotations.decode.pending.find((w) => w.alias.id === id) : undefined;
+    const pending = id && !own ? l.annotations.decode.pending.find((w) => w.alias.id === id) : undefined;
+    // A decoded item cited directly, once no annotation can have the id: decoded as an alias with
+    // no fields of its own.
+    const direct = !!id && !own && !pending && !l.annotations.partial && citesItem(id, l.annotations.decode.analyses);
+    const waiting = pending ?? (direct ? { place: 0, alias: citationAlias(id) } : undefined);
     if (waiting?.alias.id !== this.#alias?.id) this.#setAlias(waiting?.alias ?? null);
     const a = own ?? (waiting ? this.#aliasAnnotation() : null);
     // One inset can show annotation after annotation, a chart's popover for one: a missing one
@@ -491,9 +499,12 @@ export class TickwaveInset extends TickwaveElement {
       this.#zoomed = null;
     }
     this.#annotation = a;
-    // An alias's caption and text are its own, in every state.
-    const alias = waiting?.alias;
-    this.#caption.textContent = alias ? alias.label || alias.id : a ? (a.label ?? a.id) : "";
+    // An alias's caption and text are its own, in every state. A decoded item cited directly has
+    // its item's label where the decode has it as the inset first lays out, else the citation, and
+    // no text.
+    const alias = pending?.alias;
+    if (direct && this.#heldCaption === null && !this.#plot.decodeHeld) this.#heldCaption = a?.label || id;
+    this.#caption.textContent = alias ? alias.label || alias.id : direct ? (this.#heldCaption ?? id) : a ? (a.label ?? a.id) : "";
     const text = this.root.querySelector(".text") as HTMLElement;
     text.textContent = (alias ? alias.text : a?.text) ?? "";
     text.hidden = !text.textContent;
@@ -530,6 +541,7 @@ export class TickwaveInset extends TickwaveElement {
     this.#decode?.close();
     this.#decode = null;
     this.#alias = alias;
+    this.#heldCaption = null;
     this.#cited = -1;
     this.#itemSpan = null;
     this.#finding = null;

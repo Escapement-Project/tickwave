@@ -20,6 +20,7 @@ import { TickwaveElement } from "./base.ts";
 import type { TickwaveInset } from "./inset.ts";
 import { ALIAS, USE_RECORDING, WATCH, type TickwaveView } from "./view.ts";
 import type { AliasState } from "../decode/protocol.ts";
+import { citesItem, type Analysis } from "../annotations.ts";
 
 const CSS = `
 :host { display: inline; font: inherit; line-height: inherit; color: inherit;
@@ -82,6 +83,12 @@ export class TickwaveRef extends TickwaveElement {
   #list: readonly { id: string; label: string | null; text: string | null }[] = [];
   /** Some of the bundled annotations are still to read: the annotation cited may be among them. */
   #partial = false;
+  /** The sidecar's `[[decode]]` tables, which say whether the reference cites a decoded item
+   * directly, and that item's label once the view or the popover's inset has resolved it. */
+  #analyses: readonly Analysis[] = [];
+  #cited: { readonly id: string; readonly label: string } | null = null;
+  /** What stops the reference following the view's decode for that label. */
+  #unfollow: (() => void) | null = null;
   /** The last pointer pressed on the reference was a finger. */
   #touch = false;
   /** That finger opened the popover, which was closed before it touched. */
@@ -191,6 +198,8 @@ export class TickwaveRef extends TickwaveElement {
     document.removeEventListener("focusin", this.#focused);
     this.#held = false;
     this.#close();
+    this.#unfollow?.();
+    this.#unfollow = null;
   }
 
   #escape = (e: KeyboardEvent) => {
@@ -268,11 +277,13 @@ export class TickwaveRef extends TickwaveElement {
     if (this.#prefetched && this.#prefetchKey() !== this.#prefetched) {
       this.#list = [];
       this.#partial = false;
+      this.#analyses = [];
       this.#pointsText = "";
       this.#prefetched = "";
       this.#prefetch();
     }
     this.#describe();
+    if (!chart) this.#follow();
     if (chart && this.#engaged) void this.#fill(chart);
   }
 
@@ -304,11 +315,16 @@ export class TickwaveRef extends TickwaveElement {
     const sidecar = annotations ? absolute(annotations) : null;
     // A recording or sidecar the reference has moved off says nothing about the one it cites now.
     prefetch(recording, sidecar)
-      .then(() => (sidecar ? annotationsFor(sidecar, recording).then((s) => ({ list: s.annotations, partial: false })) : this.#bundled(recording, BUNDLE_ONLY)))
-      .then(({ list, partial }) => {
+      .then(() =>
+        sidecar
+          ? annotationsFor(sidecar, recording).then((s) => ({ list: s.annotations, partial: false, analyses: s.analyses ?? [] }))
+          : this.#bundled(recording, BUNDLE_ONLY),
+      )
+      .then(({ list, partial, analyses }) => {
         if (this.#prefetched !== key) return;
-        [this.#list, this.#partial] = [list, partial];
+        [this.#list, this.#partial, this.#analyses] = [list, partial, analyses];
         this.#describe();
+        this.#follow();
       })
       .catch((e) => {
         if (this.#prefetched === key) this.fail(e);
@@ -335,7 +351,32 @@ export class TickwaveRef extends TickwaveElement {
 
   async #bundled(recording: URL, span: readonly [number, number] | null) {
     const read = await bundledIn(recording, span);
-    return { list: read?.annotations ?? [], partial: read !== null && !read.complete };
+    return { list: read?.annotations ?? [], partial: read !== null && !read.complete, analyses: read?.analyses ?? [] };
+  }
+
+  /** A reference on the page citing a decoded item directly, with a view: described by the item's
+   * label as the view's decode resolves it, from when the view binds its decode on. */
+  #follow(): void {
+    this.#unfollow?.();
+    this.#unfollow = null;
+    const view = this.#view;
+    if (!view || !this.#cites || !this.isConnected) return;
+    this.#unfollow = view[WATCH](() => void this.#aliasState());
+    void this.#aliasState();
+  }
+
+  /** `label` describes the reference, where it cites `id`, a decoded item cited directly. */
+  #citedAs(id: string, label: string): void {
+    if (!this.#cites || this.getAttribute("annotation") !== id || (this.#cited?.id === id && this.#cited.label === label)) return;
+    this.#cited = { id, label };
+    this.#describe();
+  }
+
+  /** Whether the annotation attribute cites a decoded item directly: not a sidecar annotation's
+   * id, and a citation of one of its `[[decode]]` tables'. */
+  get #cites(): boolean {
+    const id = this.getAttribute("annotation");
+    return id !== null && !this.#list.some((x) => x.id === id) && citesItem(id, this.#analyses);
   }
 
   /** Reads every bundled annotation where the one cited is not among those read: once the reader
@@ -363,7 +404,10 @@ export class TickwaveRef extends TickwaveElement {
     let description = this.#pointsText;
     if (!this.#chart) {
       const a = this.#list.find((x) => x.id === this.getAttribute("annotation"));
-      description = a ? [a.label, a.text].filter(Boolean).join(". ") : "";
+      // A decoded item cited directly: its label once resolved, else the citation.
+      const id = this.getAttribute("annotation");
+      const label = this.#cited?.id === id ? this.#cited.label : id;
+      description = a ? [a.label, a.text].filter(Boolean).join(". ") : this.#cites ? label! : "";
     }
     if (description) this.setAttribute("aria-description", description);
     else this.removeAttribute("aria-description");
@@ -405,16 +449,20 @@ export class TickwaveRef extends TickwaveElement {
     });
   }
 
-  /** Where the `for` view stands on the alias cited, where it is one the view has bound. */
+  /** Where the `for` view stands on the alias cited, or the decoded item cited directly, where the
+   * view has bound its decode. A cited item's label, current there, describes the reference. */
   async #aliasState(): Promise<AliasState | null> {
     const view = this.#view;
     const id = this.getAttribute("annotation");
     if (!view || !id) return null;
+    let state: AliasState | null;
     try {
-      return await view[ALIAS](id);
+      state = await view[ALIAS](id);
     } catch {
       return null;
     }
+    if (state?.label) this.#citedAs(id, state.label);
+    return state;
   }
 
   /** The line and its control, where the view's settings differ from the recording's or the view
@@ -498,6 +546,10 @@ export class TickwaveRef extends TickwaveElement {
 
   #close(): void {
     clearTimeout(this.#closing);
+    // A decoded item cited directly, which the popover's inset has resolved: its label describes
+    // the reference.
+    const shown = this.#inset?.annotation;
+    if (shown?.label) this.#citedAs(shown.id, shown.label);
     this.#inset?.clear();
     this.#unwatch?.();
     this.#unwatch = null;

@@ -77,6 +77,9 @@ export type DecodeRequest =
   /** Where alias `alias` stands in this decode, and whether its chain's settings differ from the
    * recording's: `AliasState`, or null for no alias of that id. */
   | { id: number; op: "aliasState"; key: string; alias: string }
+  /** Resolves the item a citation names as an alias with no fields of its own, drawn nowhere, for
+   * a page that cites it directly: `aliasState` and `useRecording` then take the citation. */
+  | { id: number; op: "watch"; key: string; citation: string }
   /** Takes the settings `text`'s `[[decode]]` tables give: `Analyses`, or an error saying why not,
    * the analyses left as they were. */
   | { id: number; op: "setRecipe"; key: string; text: string }
@@ -253,6 +256,8 @@ export interface AliasAnnotation {
 export interface AliasState {
   readonly look: "current" | "pending" | "missing";
   readonly line: string;
+  /** Its label while current; null otherwise. */
+  readonly label: string | null;
   readonly differs: boolean;
   readonly mine: boolean;
 }

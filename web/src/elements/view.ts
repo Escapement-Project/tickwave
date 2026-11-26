@@ -2,7 +2,7 @@
 // a channel and an annotation lane, with zoom, pan, cursors, a selection and its readouts; and where
 // its sidecar has `[[decode]]` tables, a track an analysis under the rows.
 
-import { fromCore, indexAnnotations, ofKind, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
+import { citesItem, fromCore, indexAnnotations, ofKind, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
@@ -1111,9 +1111,16 @@ export class TickwaveView extends TickwaveElement {
     }
   }
 
-  [ALIAS](id: string): Promise<AliasState | null> {
-    const alias = this.#loaded?.annotations.decode.pending.some((w) => w.alias.id === id);
-    return alias && this.#decode?.bound ? this.#decode.aliasState(id) : Promise.resolve(null);
+  async [ALIAS](id: string): Promise<AliasState | null> {
+    const l = this.#loaded;
+    const decode = this.#decode;
+    if (!l || !decode?.bound) return null;
+    if (!l.annotations.decode.pending.some((w) => w.alias.id === id)) {
+      // A decoded item cited directly: watched, as an alias with no fields of its own.
+      if (l.annotations.byId.has(id) || !citesItem(id, l.annotations.decode.analyses)) return null;
+      await decode.watch(id);
+    }
+    return decode.aliasState(id);
   }
 
   /** A reader's change, from the Decoders tab: fires `tickwave-recipe` once made. One refused
@@ -2197,22 +2204,42 @@ export class TickwaveView extends TickwaveElement {
     const loaded = this.#loaded;
     if (!loaded) return;
     const a = this.#annotationsOf(loaded).byId.get(id);
+    if (!a && citesItem(id, loaded.annotations.decode.analyses)) return this.#showCited(id, span);
     if (!a) {
       this.fail(new Error(`no annotation ${id}`));
       return;
     }
     this.#plot.focus = a.id;
     if (span) this.#plot.view = { start: span.start, end: span.end };
-    else {
-      const length = a.end === null ? 0 : a.end - a.start;
-      const pad = length > 0 ? length * 0.25 : Math.max(this.#plot.minSpan * 10, loaded.info.length / 2000);
-      this.#plot.view = { start: a.start - pad, end: (a.end ?? a.start) + pad };
-    }
+    else this.#plot.view = this.#around(a.start, a.end, loaded.info.length);
     if (a.kind !== null && this.#kind.value !== a.kind) {
       this.#kind.value = a.kind;
     }
     this.#stepIndex = this.#ofKind().findIndex((b) => b.id === a.id);
     this.#renderSteps();
+    this.#viewChanged();
+    await this.#plot.whenSettled();
+  }
+
+  /** A span about `start` to `end`, a quarter of its length either side; a point's, a few of its
+   * smallest spans. */
+  #around(start: number, end: number | null, length: number): { start: number; end: number } {
+    const long = end === null ? 0 : end - start;
+    const pad = long > 0 ? long * 0.25 : Math.max(this.#plot.minSpan * 10, length / 2000);
+    return { start: start - pad, end: (end ?? start) + pad };
+  }
+
+  /** Shows a decoded item a page cites directly: selected, as `selectedItem` selects it, and over
+   * `span`, else about it as an annotation shows. One the citation names none of stays unselected,
+   * with why in the panel. */
+  async #showCited(citation: string, span?: { start: number; end: number } | null): Promise<void> {
+    await this.#decode?.ready;
+    this.#pendingCite = citation;
+    await this.#applyCite();
+    const s = this.#selectedItem;
+    const loaded = this.#loaded;
+    if (!loaded || s?.citation !== citation) return;
+    this.#plot.view = span ? { start: span.start, end: span.end } : this.#around(s.start, s.end, loaded.info.length);
     this.#viewChanged();
     await this.#plot.whenSettled();
   }

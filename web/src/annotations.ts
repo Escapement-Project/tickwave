@@ -64,6 +64,20 @@ export interface PendingAlias {
   readonly values: Readonly<Record<string, string>> | null;
 }
 
+/** Whether `id` cites a decoded item directly, `<analysis>/<kind>/<anchor>`: three segments, the
+ * first one of `analyses`, as a `ref`'s first names the analysis (ANNOTATIONS.md, "Decoded
+ * items"). The decode checks the rest of its shape. */
+export function citesItem(id: string, analyses: readonly Analysis[]): boolean {
+  const parts = id.split("/");
+  return parts.length === 3 && analyses.some((a) => a.id === parts[0]);
+}
+
+/** A decoded item cited directly, as an alias with no fields of its own: it resolves as an alias
+ * does, to its item's span, label, measure and values. */
+export function citationAlias(citation: string): PendingAlias {
+  return { id: citation, ref: citation, label: null, kind: null, text: null, paint: null, values: null };
+}
+
 /** A pending alias and its place: the index it takes among the annotations it came with once it
  * is resolved, those before it put in first. */
 export interface Waiting {

@@ -463,3 +463,200 @@ test("a chart's point citing an alias opens its inset, which loads decoding as i
   expect(await annotation(inset)).toMatchObject({ label: LATE.label, start: LATE.start, end: LATE.end });
   expect(await decoding()).toBe(true);
 });
+
+test.describe("a decoded item cited directly", () => {
+  /** late-read's item, cited without an alias, and a citation a tick past its anchor, which no
+   * item holds. */
+  const CITED = `wire/transfer/${LATE_ANCHOR}`;
+  const NONE = `wire/transfer/${LATE_NONE}`;
+  /** The item's own label: late-read's, without the alias's. */
+  const ITEM = LATE.label.replace("A late read: ", "");
+  const note = (inset: Locator) =>
+    inset.evaluate((i) => {
+      const n = i.shadowRoot!.querySelector<HTMLElement>(".decoded-note")!;
+      return n.hidden ? null : n.textContent;
+    });
+  const selected = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string; start: number; end: number } | null }).selectedItem);
+
+  /** The captions an inset showed from its first frame on, and its heights. */
+  const watchFrames = (page: Page) =>
+    page.addInitScript(() => {
+      const w = window as unknown as { captions: string[]; heights: number[] };
+      [w.captions, w.heights] = [[], []];
+      const watch = () => {
+        const i = document.querySelector<HTMLElement>("#i0");
+        if (i?.shadowRoot?.querySelector("canvas")?.style.height) {
+          const c = i.shadowRoot.querySelector("figcaption")!.textContent!;
+          if (w.captions[w.captions.length - 1] !== c) w.captions.push(c);
+          if (w.heights[w.heights.length - 1] !== i.offsetHeight) w.heights.push(i.offsetHeight);
+        }
+        requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+    });
+  const frames = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as { captions: string[]; heights: number[] };
+      return { captions: w.captions, heights: w.heights };
+    });
+
+  test("in an inset: current from the record, its item's span, and its label for its caption from the first frame", async ({ page }) => {
+    await watchFrames(page);
+    await open(page, `inset=${CITED}`);
+    const inset = page.locator("#i0");
+    await settled(inset);
+    expect(await annotation(inset)).toMatchObject({ id: CITED, start: LATE.start, end: LATE.end, label: ITEM });
+    await expect(inset.locator("figcaption")).toHaveText(ITEM);
+    expect(await note(inset)).toBeNull();
+    expect((await frames(page)).captions).toEqual([ITEM]);
+  });
+
+  test("in an inset: without the record, pending while the pass is behind it, then current, its caption and height held", async ({ page }) => {
+    await watchFrames(page);
+    await open(page, `src=${BUNDLE}&inset=${CITED}&tag=${tag()}&after=0&until=60&stall=80`);
+    const inset = page.locator("#i0");
+    await settled(inset);
+    // From the window decoded ahead of the pass: the item's span, the citation for its caption.
+    expect(await annotation(inset)).toMatchObject({ id: CITED, start: LATE.start, end: LATE.end });
+    await expect(inset.locator("figcaption")).toHaveText(CITED);
+    await expect.poll(async () => (await annotation(inset))?.label, { timeout: 30_000 }).toBe(ITEM);
+    // Current now, its caption still the one it first laid out with, and nothing moved.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const { captions, heights } = await frames(page);
+    expect(captions).toEqual([CITED]);
+    expect(heights).toHaveLength(1);
+  });
+
+  test("in an inset: missing, the decode's words in its note, the citation for its caption", async ({ page }) => {
+    await open(page, `inset=${NONE}`);
+    const inset = page.locator("#i0");
+    await settled(inset);
+    expect(await note(inset)).toMatch(/^missing, /);
+    await expect(inset.locator("figcaption")).toHaveText(NONE);
+  });
+
+  test("in a reference with a view: the view describes it by its item's label, and where the view's settings lose it, the line and its control", async ({ page }) => {
+    await open(page, `view&window=${AROUND}&ref=${CITED}`);
+    const view = page.locator("#v");
+    await settled(view);
+    const ref = page.locator("#r");
+    await expect(ref).toHaveAttribute("aria-description", ITEM);
+    const text = (await recipe(view))!;
+    await setRecipe(view, withTurnaround(text, 2));
+    await expect.poll(() => turnaround(view)).toEqual([[2, "pass"]]);
+    await ref.evaluate((r) => (r as HTMLElement).focus());
+    const line = ref.locator('[part="differs"]');
+    await expect.poll(() => line.locator(".state").textContent()).toMatch(/^In the view: missing, /);
+    const words = line.locator("button .held > span:not(.widest)");
+    await expect(words).toHaveText("Use the recording's settings");
+    await line.locator("button").click();
+    await expect.poll(() => turnaround(view)).toEqual([[1, "record"]]);
+    await expect(words).toHaveText("Use my settings");
+    await expect.poll(() => line.locator(".state").textContent()).toBe(`In the view: current: ${ITEM}`);
+  });
+
+  test("in a reference without a view: described by the citation, then by its item's label once its popover has shown it", async ({ page }) => {
+    await open(page, `ref=${CITED}`);
+    const ref = page.locator("#r");
+    await expect(ref).toHaveAttribute("aria-description", CITED);
+    await ref.evaluate((r) => (r as HTMLElement).focus());
+    const inset = ref.locator("tickwave-inset");
+    await settled(inset);
+    await page.keyboard.press("Escape");
+    await expect(ref).toHaveAttribute("aria-description", ITEM);
+  });
+
+  test("in a reference removed before its prefetch lands: no following the view", async ({ page }) => {
+    await open(page, `view&window=${AROUND}&ref=${CITED}`);
+    const view = page.locator("#v");
+    await settled(view);
+    // The reference that stays: the view describes it by its item's label.
+    await expect(page.locator("#r")).toHaveAttribute("aria-description", ITEM);
+    // Another to it, its own recording's reads held 2 s, removed once it has asked for them.
+    const t = tag();
+    await page.evaluate(
+      async ([src, cited]) => {
+        const r = Object.assign(document.createElement("tickwave-ref"), { textContent: "gone" });
+        for (const [k, v] of [["for", "v"], ["src", src], ["annotation", cited]]) r.setAttribute(k, v);
+        document.body.append(r);
+        (window as unknown as { gone: HTMLElement }).gone = r;
+        await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
+        r.remove();
+      },
+      [`/${RECORD}?tag=${t}&after=0&stall=2000`, CITED],
+    );
+    // Its reads answered, its prefetch lands off the page: described by its citation alone, as
+    // nothing on the page follows the view for it.
+    const log = new URL(`/__log?tag=${t}`, page.url()).href;
+    await expect.poll(async () => {
+      const reads = (await (await fetch(log)).json()) as { status: number }[];
+      return reads.length > 0 && reads.every((r) => r.status !== 0);
+    }, { timeout: 15_000 }).toBe(true);
+    await page.waitForTimeout(1000);
+    expect(await page.evaluate(() => (window as unknown as { gone: HTMLElement }).gone.getAttribute("aria-description"))).toBe(CITED);
+  });
+
+  test("in a chart's popover, the inset's caption follows the point: each item cited directly takes its own", async ({ page }) => {
+    // Two points' evidence, each a decoded item cited directly: late-read's, and the DP read before it.
+    const OTHER = { citation: "wire/transfer/48003834", label: "Read DP 0x0C: OK, 0xD4F7C36E" };
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/e2e/pages/evidence.html");
+    const chart = page.locator("#c");
+    await chart.evaluate((c) => (c as unknown as { settled(): Promise<void> }).settled());
+    await chart.evaluate(
+      async (c, [src, cited, other]) => {
+        const data = await (await fetch("/fixtures/evidence.chart.json")).json();
+        data.series[0].points[0].evidence = { recording: src, annotation: cited };
+        data.series[0].points[1].evidence = { recording: src, annotation: other };
+        (c as HTMLElement & { data: unknown }).data = data;
+      },
+      [`/${RECORD}`, CITED, OTHER.citation],
+    );
+    const box = (await page.locator("#c svg.tw-plot").boundingBox())!;
+    const inset = page.locator("#c .tw-pop tickwave-inset");
+    for (const [k, label] of [[0, ITEM], [1, OTHER.label], [0, ITEM]] as const) {
+      const circle = page.locator('#c g.tw-series[data-series="a"] circle.tw-pt').nth(k);
+      await page.mouse.move(box.x + Number(await circle.getAttribute("cx")) + 3, box.y + Number(await circle.getAttribute("cy")) + 3);
+      await expect(inset.locator("figcaption")).toHaveText(label);
+      await settled(inset);
+    }
+  });
+
+  test("in a reference: its popover's inset shows the item, and Enter opens the view at it, selected", async ({ page }) => {
+    await open(page, `view=closed&ref=${CITED}`);
+    const ref = page.locator("#r");
+    await ref.evaluate((r) => (r as HTMLElement).focus());
+    await expect(ref.locator('[part="popover"]')).toBeVisible();
+    const inset = ref.locator("tickwave-inset");
+    await settled(inset);
+    await expect(inset.locator("figcaption")).toHaveText(ITEM);
+    await page.keyboard.press("Enter");
+    const view = page.locator("#v");
+    await expect(view).toHaveAttribute("open");
+    await expect.poll(() => selected(view)).toMatchObject({ citation: CITED, start: LATE.start, end: LATE.end });
+  });
+
+  test("in a view's window: opens at the item, selected, with a quarter of its span either side", async ({ page }) => {
+    await open(page, `view&window=${CITED}`);
+    const view = page.locator("#v");
+    await settled(view);
+    await expect.poll(() => selected(view)).toMatchObject({ citation: CITED, start: LATE.start, end: LATE.end });
+    const w = await viewWindow(view);
+    const quarter = (LATE.end - LATE.start) / 4;
+    expect([w.start, w.end].map(Math.round)).toEqual([LATE.start - quarter, LATE.end + quarter].map(Math.round));
+  });
+
+  test("in a view's window: missing, nothing selected, the panel saying why, and no annotation asked for", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { errors: string[] };
+      w.errors = [];
+      document.addEventListener("tickwave-error", (e) => w.errors.push((e as CustomEvent<{ message: string }>).detail.message));
+    });
+    await open(page, `view&window=${NONE}`);
+    const view = page.locator("#v");
+    await settled(view);
+    await expect(view.locator(".panel .note")).toHaveText(new RegExp(`^${NONE}: missing, `));
+    expect(await selected(view)).toBeNull();
+    expect(await page.evaluate(() => (window as unknown as { errors: string[] }).errors)).toEqual([]);
+  });
+});

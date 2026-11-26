@@ -156,6 +156,10 @@ export class Decoding {
     return call({ op: "aliasState", key: this.key, alias });
   }
 
+  watch(citation: string): Promise<null> {
+    return call({ op: "watch", key: this.key, citation });
+  }
+
   setRecipe(text: string): Promise<Analyses> {
     return call({ op: "setRecipe", key: this.key, text });
   }

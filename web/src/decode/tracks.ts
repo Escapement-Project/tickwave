@@ -237,6 +237,12 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.aliasState(alias) : Promise.resolve(null);
   }
 
+  /** Resolves the item `citation` names as an alias, drawn nowhere, for a page that cites it
+   * directly: `aliasState` and `useRecording` then take the citation. */
+  async watch(citation: string): Promise<void> {
+    await this.#decoding?.watch(citation);
+  }
+
   /** Takes what `text`'s tables give: settings, analyses added, and analyses left out or bound
    * otherwise; rejects with why not, the decode as it was. */
   async setRecipe(text: string): Promise<void> {

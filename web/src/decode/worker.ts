@@ -605,6 +605,18 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const o = await opened(m.key);
       return JSON.parse(o.session.aliasState(m.alias)) as AliasState | null;
     }
+    case "watch": {
+      const o = await opened(m.key);
+      if (!o.session.watch(m.citation)) return null;
+      // Its derive's reads ahead of the step that starts it, as a bind's aliases' are.
+      for (let round = 0; round < ROUNDS; round++) {
+        const plan = JSON.parse(o.session.citePlan()) as { ready: boolean; ranges: [number, number][] };
+        await fetchAhead(o, plan.ranges, signal);
+        if (plan.ready) break;
+      }
+      step(o);
+      return null;
+    }
     case "setRecipe":
     case "useRecording":
     case "useRecordingAll":
