@@ -1565,6 +1565,7 @@ dependencies = [
 name = "escapement-tickwave-import"
 version = "0.1.2"
 dependencies = [
+ "clap",
  "csv",
  "escapement-tickwave-format",
  "flate2",
