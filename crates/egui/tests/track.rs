@@ -92,10 +92,11 @@ fn decoded(
     parts: bool,
 ) -> Decoded {
     let store = h.store(a).clone();
-    let density = Density::of(store.items(), map, condition);
+    let schema = h.definition(a).schema.clone();
+    let density = Density::of(&schema, store.items(), map, condition);
     Decoded {
         name,
-        schema: h.definition(a).schema.clone(),
+        schema,
         store,
         density,
         labels,
@@ -1470,7 +1471,7 @@ fn text_decoded(
         store.apply_batch(&ops, 8).unwrap();
     }
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, condition);
+    let density = Density::of(&schema, store.items(), &map, condition);
     Decoded {
         name,
         schema,
@@ -1879,8 +1880,8 @@ fn the_panel_takes_in_what_a_growing_store_gains() {
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let reader = Decoded {
         name: "readers",
+        density: Density::of(&readers, store.items(), &map, condition),
         schema: readers,
-        density: Density::of(store.items(), &map, condition),
         store,
         labels: Labels::default(),
         parts: false,
@@ -1917,8 +1918,8 @@ fn a_reader_linked_in_a_later_batch_reads_the_selected_item() {
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let reader = Decoded {
         name: "readers",
+        density: Density::of(&readers, store.items(), &map, condition),
         schema: readers,
-        density: Density::of(store.items(), &map, condition),
         store,
         labels: Labels::default(),
         parts: false,

@@ -790,7 +790,7 @@ inputs = { transfers = { analysis = "swd" } }
             with_record(&case.rec, Some(&rec::record(&payload)));
         };
         let mut density = w.density.clone();
-        density[0].counts[0].buckets[0].1 += 1;
+        density[0].rows[0].counts[0].buckets[0].1 += 1;
         stamped(&w.head, &density);
         assert_eq!((check(false), check(true)), (None, Some(DIFFERS_EXIT)));
         // Stamped by another version: a decoder's major, or the host's.
@@ -810,8 +810,8 @@ inputs = { transfers = { analysis = "swd" } }
             stamped(&head, &w.density);
             assert_eq!(check(false), Some(STALE_EXIT), "host version {host}");
         }
-        // Broken, its stamps matching: a summary its schema refuses, a density count of a kind it
-        // doesn't declare, and a checkpoint whose decoder's state its decoder refuses.
+        // Broken, its stamps matching: a summary its schema refuses, a density row of no kind it
+        // declares, and a checkpoint whose decoder's state its decoder refuses.
         let mut head = w.head.clone();
         head.analyses[sessions].summaries[0]
             .fields
@@ -824,9 +824,9 @@ inputs = { transfers = { analysis = "swd" } }
         stamped(&head, &w.density);
         assert_eq!(check(false), Some(DIFFERS_EXIT), "a summary refused");
         let mut density = w.density.clone();
-        density[0].counts[0].kind = 999;
+        density[0].rows.last_mut().unwrap().row = 7;
         stamped(&w.head, &density);
-        assert_eq!(check(false), Some(DIFFERS_EXIT), "a count refused");
+        assert_eq!(check(false), Some(DIFFERS_EXIT), "a row refused");
         let mut chains = w.chains.clone();
         let (consumed, _, bytes) = &mut chains[0].checkpoints[1];
         let mut cut = rec::decode_checkpoint(bytes, *consumed).unwrap();
@@ -851,6 +851,51 @@ inputs = { transfers = { analysis = "swd" } }
         assert_eq!(check(true), None, "as written");
         with_record(&case.rec, None);
         assert_eq!(check(false), Some(STALE_EXIT), "taken out again");
+    }
+
+    /// A record of the version written before the overview went by rows, 1, is ignored, so stale:
+    /// `--check` says so, and `--record` writes it again.
+    #[test]
+    fn a_record_of_the_version_before_rows_is_stale_and_written_again() {
+        let case = Case::new();
+        let tables = Tables::Sidecar(&case.sidecar);
+        let check = |full| exit(check(&registry(), &case.rec, tables, full, options()));
+        write(&registry(), &case.rec, None, tables, options()).unwrap();
+        assert_eq!(check(false), None);
+        let (_, record, opened) = opened(&case.rec);
+        assert_eq!((rec::VERSION, opened.head.host_version), (2, 3));
+        let mut before = payload(&record).to_vec();
+        before[..2].copy_from_slice(&1u16.to_le_bytes());
+        // In the record's place, as long as it: a writer places no record it doesn't read.
+        let before = rec::record(&before);
+        let mut bytes = fs::read(&case.rec).unwrap();
+        let at = find(&bytes, &record);
+        bytes[at..at + record.len()].copy_from_slice(&before);
+        fs::write(&case.rec, &bytes).unwrap();
+        assert_eq!(opened_bytes(&case.rec), before);
+        assert_eq!(check(false), Some(STALE_EXIT));
+        write(&registry(), &case.rec, None, tables, options()).unwrap();
+        assert_eq!(opened_bytes(&case.rec), record, "written again");
+        assert_eq!(check(true), None);
+    }
+
+    /// Where `part` starts in `bytes`, once.
+    fn find(bytes: &[u8], part: &[u8]) -> usize {
+        let at: Vec<usize> = (0..=bytes.len() - part.len())
+            .filter(|&k| bytes[k..].starts_with(part))
+            .collect();
+        assert_eq!(at.len(), 1);
+        at[0]
+    }
+
+    /// The decode record `path` places, its bytes, read without opening it.
+    fn opened_bytes(path: &Path) -> Vec<u8> {
+        let bytes = fs::read(path).unwrap();
+        let f = Footer::parse(&bytes, bytes.len() as u64).unwrap();
+        let place = escapement_tickwave_format::auxiliary::decode_place(&f)
+            .unwrap()
+            .unwrap();
+        bytes[place.offset as usize..(place.offset + place.length) as usize].to_vec()
     }
 
     /// `--check` restores each checkpoint from its own frame: in a record of several, one broken

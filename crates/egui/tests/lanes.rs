@@ -18,7 +18,7 @@ fn a_tracks_height_follows_the_rows_and_lanes_its_schema_declares() {
     let shown = Shown::new(0..1000, 0.0..500.0);
     let items = BTreeMap::new();
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(&items, &map, |_| false);
+    let density = Density::default();
     let labels = Labels::default();
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let height = |schema: &Schema, parts: bool| {
@@ -95,7 +95,7 @@ fn boxes(schema: &Schema, items: &[(u16, Tick, Tick)]) -> (Vec<egui::Rect>, usiz
     }
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(schema, store.items(), &map, |_| false);
     let labels = Labels::default();
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let ctx = egui::Context::default();
@@ -215,10 +215,10 @@ fn lost_input_shades_the_spans_the_window_meets_and_no_others() {
     let items = BTreeMap::new();
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(&items, &map, |_| false);
+    let schema = Schema::new(vec![KindDecl::new("a")]);
+    let density = Density::of(&schema, &items, &map, |_| false);
     let labels = Labels::default();
     let palette = Palette::from_visuals(&egui::Visuals::default());
-    let schema = Schema::new(vec![KindDecl::new("a")]);
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -288,7 +288,7 @@ fn a_long_or_open_item_from_far_before_the_window_still_draws_beside_the_short_o
         store.apply_batch(chunk, 8).unwrap();
     }
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let labels = Labels::default();
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let input = egui::RawInput {
@@ -361,7 +361,8 @@ fn a_density_over_items_either_side_of_zero_is_built_and_drawn() {
         n += 1;
     }
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let schema = Schema::new(vec![KindDecl::new("a")]);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     assert_eq!(density.items(), n);
     // Zoomed out across zero, as density bins.
     let shown = Shown::new(-100_000..100_000, 0.0..500.0);
@@ -369,7 +370,6 @@ fn a_density_over_items_either_side_of_zero_is_built_and_drawn() {
         Labels::default(),
         Palette::from_visuals(&egui::Visuals::default()),
     );
-    let schema = Schema::new(vec![KindDecl::new("a")]);
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -449,7 +449,7 @@ fn a_wire_is_painted_by_its_parts_only_where_the_track_draws_their_items_apart()
         store.apply_batch(&ops, 8).unwrap();
     }
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let paints = |window: std::ops::Range<i64>, width: f32| {
         driver_paints(&schema, store.items(), &density, &map, &window, width)
     };
@@ -507,7 +507,7 @@ fn shapes_on(
     let mut shown = Shown::new(window, 0.0..500.0);
     shown.grid = grid;
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let (labels, palette) = (
         Labels::default(),
         Palette::from_visuals(&egui::Visuals::default()),
@@ -656,7 +656,7 @@ fn texts(labels: Labels, part: (Tick, Tick)) -> Vec<String> {
     store.apply_batch(&ops, 8).unwrap();
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -745,7 +745,7 @@ fn click(at: egui::Pos2, selected: Option<Id>) -> (Option<Id>, Vec<egui::Stroke>
     }
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let (labels, palette) = (
         Labels::default(),
         Palette::from_visuals(&egui::Visuals::default()),
@@ -878,7 +878,7 @@ fn a_lit_span_washes_the_track_between_hairlines() {
 fn gutter_texts(name: &str, schema: &Schema) -> (f32, Vec<(String, egui::Rect)>) {
     let items = BTreeMap::new();
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(&items, &map, |_| false);
+    let density = Density::of(schema, &items, &map, |_| false);
     let (labels, palette) = (
         Labels::default(),
         Palette::from_visuals(&egui::Visuals::default()),
@@ -983,7 +983,7 @@ fn a_label_naming_a_field_the_item_lacks_gives_way_to_the_next() {
     store.apply_batch(&ops, 8).unwrap();
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let labels = Labels::default();
     let input = egui::RawInput {
@@ -1089,7 +1089,7 @@ fn a_label_reads_a_linked_items_field_once_that_item_has_closed() {
         store.apply_batch(&ops, 8).unwrap();
         let shown = Shown::new(0..1000, 0.0..500.0);
         let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-        let density = Density::of(store.items(), &map, |_| false);
+        let density = Density::of(&schema, store.items(), &map, |_| false);
         let palette = Palette::from_visuals(&egui::Visuals::default());
         let labels = Labels::default();
         let input = egui::RawInput {
@@ -1203,7 +1203,7 @@ fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
     store.apply_batch(&ops, 8).unwrap();
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let labels = Labels::default();
     // A tick a microsecond.
@@ -1282,7 +1282,7 @@ fn selection_ticks(selected: Id, provisional: bool) -> Vec<(f32, egui::Color32)>
     }
     let shown = Shown::new(0..10_000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let (labels, palette) = (
         Labels::default(),
         Palette::from_visuals(&egui::Visuals::default()),
@@ -1391,7 +1391,7 @@ fn a_label_of_one_narrow_glyph_draws_where_it_fits() {
         store.apply_batch(&ops, 8).unwrap();
         let shown = Shown::new(0..1000, 0.0..500.0);
         let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-        let density = Density::of(store.items(), &map, |_| false);
+        let density = Density::of(&schema, store.items(), &map, |_| false);
         let labels = Labels::default();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(

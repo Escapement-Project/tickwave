@@ -373,8 +373,12 @@ impl Running {
         for l in self.lanes.iter_mut().filter(|l| fresh.contains(&l.root)) {
             let summaries = reading.summary_store(l.id).ok();
             let overview = match (reading.density(l.id), &summaries) {
-                (Ok(d), Some(s)) if ladders => Some(Density::overview(&d, s.items(), &l.map)),
-                (Ok(d), Some(s)) => Some(Density::overview_finest(&d, s.items(), &l.map)),
+                (Ok(d), Some(s)) if ladders => {
+                    Some(Density::overview(&l.schema, &d, s.items(), &l.map))
+                }
+                (Ok(d), Some(s)) => {
+                    Some(Density::overview_finest(&l.schema, &d, s.items(), &l.map))
+                }
                 _ => None,
             };
             match &overview {
@@ -656,9 +660,9 @@ impl Running {
             id: a.id,
             name: a.label,
             map: a.map,
+            tally: Density::new(&schema),
             schema,
             labels: Labels::default(),
-            tally: Density::default(),
             run: self.host.run_id(a.id),
             estimate: None,
             timeline: a.timeline,
@@ -761,7 +765,7 @@ impl Running {
                 }
             };
             let densities = (self.lanes.iter())
-                .map(|l| (l.root == root).then(|| Density::within(&wide)))
+                .map(|l| (l.root == root).then(|| Density::within(&l.schema, &wide)))
                 .collect();
             let chain = Chain {
                 id: derived.window,
@@ -993,7 +997,7 @@ impl Running {
         for l in &mut self.lanes {
             let run = self.host.run_id(l.id);
             if run != l.run {
-                (l.tally, l.run) = (Density::default(), run);
+                (l.tally, l.run) = (Density::new(&l.schema), run);
                 l.passed = Store::default();
             }
             let closed = self.host.closed(l.id);
@@ -1031,7 +1035,7 @@ impl Running {
                 && let Ok(d) = self.host.derive(self.lanes[root].id, span)
             {
                 let densities = (self.lanes.iter())
-                    .map(|l| (l.root == root).then(|| Density::within(&axis)))
+                    .map(|l| (l.root == root).then(|| Density::within(&l.schema, &axis)))
                     .collect();
                 self.chains[root].pending = Some(Chain {
                     id: d.window,

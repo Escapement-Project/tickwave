@@ -1,7 +1,7 @@
 //! The density ladder: how many items start where on the axis, at a ladder of bucket sizes, which a
 //! zoomed-out track draws in place of its items, and where a window finds the items it meets.
 
-use escapement_tickwave_decode::{Closed, Id, Item, KindId, Tick};
+use escapement_tickwave_decode::{Closed, Id, Item, KindId, Schema, Tick};
 use escapement_tickwave_view::format::decode_record as rec;
 use escapement_tickwave_view::format::mapping::Mapping;
 use std::collections::BTreeMap;
@@ -73,6 +73,20 @@ impl Level {
         self.set_marked(k, m);
     }
 
+    /// Adds `n` starts at axis tick `start`, and `m` conditions, to the bucket that holds it, and
+    /// nothing where no bucket of it does.
+    #[inline]
+    fn add(&mut self, start: i64, n: u32, m: u32) {
+        let k = (start >> self.shift) - self.first;
+        let Some(k) = usize::try_from(k).ok().filter(|&k| k < self.counts.len()) else {
+            return;
+        };
+        self.counts[k] = self.counts[k].saturating_add(n);
+        if m > 0 {
+            self.add_marked(k, m);
+        }
+    }
+
     /// The level above it: each bucket the sum of two of its own.
     fn above(&self) -> Self {
         let first = self.first >> 1;
@@ -138,15 +152,374 @@ enum Counted {
     All,
 }
 
+/// Levels of buckets, finest first, each a shift coarser than the one below it, a bucket the sum
+/// of the two below it once carried.
+#[derive(Clone, Debug, Default)]
+struct Ladder {
+    levels: Vec<Level>,
+}
+
+impl Ladder {
+    /// Widens it to hold starts `lo..=hi`: coarser levels on top until one holds them in two
+    /// buckets, and the finest dropped while it would hold more than `at_most`. A ladder not yet
+    /// built starts from a finest level of `2^base` axis ticks a bucket.
+    fn widen_from(&mut self, lo: i64, hi: i64, base: u8, at_most: usize) {
+        let need = |l: &Level| (hi >> l.shift) - (lo >> l.shift) + 1;
+        if self.levels.is_empty() {
+            self.levels.push(Level {
+                shift: base,
+                first: lo >> base,
+                counts: vec![0],
+                marked: vec![],
+            });
+        }
+        while let Some(top) = self.levels.last().filter(|l| need(l) > 2) {
+            let next = top.above();
+            self.levels.push(next);
+        }
+        while self.levels.len() > 1 && need(&self.levels[0]) > at_most as i64 {
+            self.levels.remove(0);
+        }
+        for l in &mut self.levels {
+            l.cover(lo >> l.shift, hi >> l.shift);
+        }
+    }
+
+    /// The finest level `widen_from` builds, alone: `2^base` axis ticks a bucket, or coarser
+    /// while that would hold more than `at_most` buckets.
+    fn finest_from(&mut self, lo: i64, hi: i64, base: u8, at_most: usize) {
+        let need = |shift: u8| (hi >> shift) - (lo >> shift) + 1;
+        let mut shift = base;
+        while shift < 63 && need(shift) > at_most as i64 {
+            shift += 1;
+        }
+        self.levels = vec![Level {
+            shift,
+            first: lo >> shift,
+            counts: vec![0; need(shift) as usize],
+            marked: vec![],
+        }];
+    }
+
+    /// Counts `n` starts at axis tick `start` at the finest level, `m` of them conditions, and
+    /// returns its bucket there; the levels above owe a `carry`.
+    #[inline]
+    fn add(&mut self, start: i64, n: u32, m: u32) -> Option<i64> {
+        let l = self.levels.first_mut()?;
+        let at = start >> l.shift;
+        let k = (at - l.first) as usize;
+        if let Some(c) = l.counts.get_mut(k) {
+            *c = c.saturating_add(n);
+            if m > 0 {
+                l.add_marked(k, m);
+            }
+        }
+        Some(at)
+    }
+
+    /// Sums the finest level's buckets `a..=b`, changed since, into the levels above.
+    fn carry(&mut self, mut a: i64, mut b: i64) {
+        for k in 1..self.levels.len() {
+            (a, b) = (a >> 1, b >> 1);
+            let (below, above) = self.levels.split_at_mut(k);
+            let (from, to) = (&below[k - 1], &mut above[0]);
+            let lo = a.max(to.first);
+            let hi = b.min(to.first + to.counts.len() as i64 - 1);
+            if lo > hi {
+                continue;
+            }
+            let range = (lo - to.first) as usize..=(hi - to.first) as usize;
+            pairs(&from.counts, from.first, &mut to.counts[range.clone()], lo);
+            // Marks go up only from a level that has them, and a level above takes them on only
+            // where the pairs it sums hold one.
+            if from.marked.is_empty() {
+                if !to.marked.is_empty() {
+                    to.marked[range].fill(0);
+                }
+                continue;
+            }
+            if to.marked.is_empty() {
+                let i = |j: i64| usize::try_from(j - from.first).unwrap_or(0);
+                let under = from
+                    .marked
+                    .get(i(2 * lo)..i(2 * hi + 2).min(from.marked.len()));
+                if under.is_none_or(|m| m.iter().all(|&x| x == 0)) {
+                    continue;
+                }
+                to.marked = vec![0; to.counts.len()];
+            }
+            pairs(&from.marked, from.first, &mut to.marked[range], lo);
+        }
+    }
+
+    /// `carry` over its whole finest level.
+    fn carry_all(&mut self) {
+        if let Some(l) = self.levels.first() {
+            let first = l.first;
+            self.carry(first, first + l.counts.len() as i64 - 1);
+        }
+    }
+
+    /// Adds `n` to every level's count at `at`, as a carry would after counting them at the
+    /// finest.
+    fn add_all(&mut self, at: i64, n: u32) {
+        for l in &mut self.levels {
+            l.add(at, n, 0);
+        }
+    }
+
+    /// Adds `marked` conditions to every level at `at`, a start already counted.
+    fn mark(&mut self, at: i64, marked: u32) {
+        for l in &mut self.levels {
+            let k = ((at >> l.shift) - l.first) as usize;
+            l.add_marked(k, marked);
+        }
+    }
+
+    fn shrink(&mut self) {
+        for l in &mut self.levels {
+            l.shrink();
+        }
+        self.levels.shrink_to_fit();
+    }
+
+    /// The coarsest level whose buckets are no wider than `per`, else the finest; none before a
+    /// level is built.
+    #[inline]
+    fn level(&self, per: f64) -> Option<usize> {
+        (0..self.levels.len())
+            .rev()
+            .find(|&k| ((1u128 << self.levels[k].shift) as f64) <= per)
+            .or((!self.levels.is_empty()).then_some(0))
+    }
+
+    /// Starts in `[from, to)` and how many are conditions, at level `at`.
+    #[inline]
+    fn count_at(&self, at: usize, from: i64, to: i64) -> (u64, u64) {
+        let shift = self.levels[at].shift;
+        // Buckets `a..b` of that level, by their index from zero. A level's bucket is the sum of
+        // two of the level below's, so each level takes the odd one at either end, and the rest
+        // the level above holds.
+        let (mut a, mut b) = (from >> shift, ((to - 1) >> shift) + 1);
+        let (mut c, mut m) = (0u64, 0u64);
+        for (k, l) in self.levels[at..].iter().enumerate() {
+            (a, b) = (a.max(l.first), b.min(l.first + l.counts.len() as i64));
+            if a >= b {
+                break;
+            }
+            let i = |j: i64| (j - l.first) as usize;
+            if at + k + 1 == self.levels.len() {
+                c += l.counts[i(a)..i(b)]
+                    .iter()
+                    .map(|&x| u64::from(x))
+                    .sum::<u64>();
+                m += l.marked_in(i(a), i(b));
+                break;
+            }
+            if a & 1 == 1 {
+                c += u64::from(l.counts[i(a)]);
+                m += u64::from(l.marked_at(i(a)));
+                a += 1;
+            }
+            if b & 1 == 1 {
+                b -= 1;
+                c += u64::from(l.counts[i(b)]);
+                m += u64::from(l.marked_at(i(b)));
+            }
+            (a, b) = (a >> 1, b >> 1);
+        }
+        (c, m)
+    }
+
+    /// Its finest level's buckets that aren't 0, each at the tick it starts at, in order: what
+    /// `Counts::Few` keeps, counted by bucket as the levels count them.
+    fn finest_starts(&self) -> Vec<(i64, u32)> {
+        let Some(l) = self.levels.first() else {
+            return vec![];
+        };
+        (l.counts.iter().enumerate())
+            .filter(|&(_, &n)| n > 0)
+            .map(|(k, &n)| ((l.first + k as i64) << l.shift, n))
+            .collect()
+    }
+
+    /// Its levels' counts, without their marks.
+    fn counts_only(&self) -> Self {
+        let levels = (self.levels.iter())
+            .map(|l| Level {
+                marked: vec![],
+                ..l.clone()
+            })
+            .collect();
+        Self { levels }
+    }
+
+    /// Levels of `like`'s shifts and spans, every bucket 0.
+    fn shaped_like(like: &Ladder) -> Self {
+        let levels = (like.levels.iter())
+            .map(|l| Level {
+                shift: l.shift,
+                first: l.first,
+                counts: vec![0; l.counts.len()],
+                marked: vec![],
+            })
+            .collect();
+        Self { levels }
+    }
+
+    /// The bytes its levels hold.
+    fn bytes(&self) -> usize {
+        use std::mem::size_of;
+        (self.levels.iter())
+            .map(|l| (l.counts.capacity() + l.marked.capacity()) * size_of::<u32>())
+            .sum::<usize>()
+            + self.levels.capacity() * size_of::<Level>()
+    }
+}
+
+/// The most starts a row keeps apart by tick, `Counts::Few`, before it counts them in levels of
+/// its own: few enough that a frame's columns walk them all at little cost.
+const FEW_AT_MOST: usize = 4096;
+
+/// How a row counts where its items start, or where its conditions do.
+#[derive(Clone, Debug, Default)]
+enum Counts {
+    #[default]
+    Empty,
+    /// The density's ladder's counts, which are the row's: every item counted there is the row's,
+    /// and the row has no other. Never a row's conditions.
+    Shared,
+    /// Each start counted, by its axis tick, in order, and how many start there.
+    Few(Vec<(i64, u32)>),
+    /// Levels of the row's own, their counts its starts, their marks unused.
+    Own(Ladder),
+}
+
+impl Counts {
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Few(v) => v.capacity() * std::mem::size_of::<(i64, u32)>(),
+            Self::Own(l) => l.bytes(),
+            Self::Empty | Self::Shared => 0,
+        }
+    }
+
+    fn shrink(&mut self) {
+        match self {
+            Self::Few(v) => v.shrink_to_fit(),
+            Self::Own(l) => l.shrink(),
+            Self::Empty | Self::Shared => {}
+        }
+    }
+
+    /// `n` more at axis tick `t`, kept apart while no more than `few` ticks hold one; past that,
+    /// in levels of their own, shaped as `like` is, that owe a `carry` over the bucket `t` lies in,
+    /// as the density's do.
+    fn add(&mut self, t: i64, n: u32, like: &Ladder, few: usize) {
+        match self {
+            Self::Empty => *self = Self::Few(vec![(t, n)]),
+            // The ladder counts it.
+            Self::Shared => {}
+            Self::Few(v) => {
+                let at = v.partition_point(|&(x, _)| x <= t);
+                match at.checked_sub(1).map(|k| &mut v[k]) {
+                    Some((x, m)) if *x == t => *m = m.saturating_add(n),
+                    _ => v.insert(at, (t, n)),
+                }
+                if v.len() > few {
+                    let mut own = Ladder::shaped_like(like);
+                    for &(x, m) in v.iter() {
+                        own.add(x, m, 0);
+                    }
+                    own.carry_all();
+                    *self = Self::Own(own);
+                }
+            }
+            Self::Own(l) => {
+                l.add(t, n, 0);
+            }
+        }
+    }
+
+    /// How many in `[from, to)`, at `level` of the ladder it counts in where it is levels; where it
+    /// keeps them apart, those in the buckets of `2^shift` ticks the range meets, as levels at that
+    /// shift count them.
+    #[inline]
+    fn count(
+        &self,
+        ladder: &Ladder,
+        level: Option<usize>,
+        shift: Option<u8>,
+        from: i64,
+        to: i64,
+    ) -> u64 {
+        match (self, level) {
+            (Self::Few(v), _) => {
+                // By bucket index, which rises with the tick: no bound overflows.
+                let s = shift.unwrap_or(0);
+                let (lo, hi) = (from >> s, (to - 1) >> s);
+                let a = v.partition_point(|&(x, _)| x >> s < lo);
+                let b = v.partition_point(|&(x, _)| x >> s <= hi);
+                v[a..b.max(a)].iter().map(|&(_, n)| u64::from(n)).sum()
+            }
+            (Self::Shared, Some(at)) => ladder.count_at(at, from, to).0,
+            (Self::Own(l), Some(at)) => l.count_at(at, from, to).0,
+            _ => 0,
+        }
+    }
+
+    /// The level a frame of columns `per` ticks wide counts it at, in `ladder` where it is shared.
+    fn level(&self, ladder: &Ladder, per: f64) -> Option<usize> {
+        match self {
+            Self::Shared => ladder.level(per),
+            Self::Own(l) => l.level(per),
+            Self::Empty | Self::Few(_) => None,
+        }
+    }
+}
+
+/// A row of an analysis's track, as a density counts it: where its items start, and where its
+/// conditions do.
+#[derive(Clone, Debug, Default)]
+struct Row {
+    starts: Counts,
+    marks: Counts,
+}
+
+/// The levels a frame reads row `r` at, from `Density::row_scale`, for `Density::row_count`: each
+/// count's own, and for starts kept apart, the shift of the ladder's level at that scale, whose
+/// buckets they are counted by.
+#[derive(Clone, Copy, Debug)]
+pub struct RowScale {
+    starts: Option<usize>,
+    marks: Option<usize>,
+    shift: Option<u8>,
+}
+
 /// How many items start where, on the axis, at a ladder of bucket sizes: what a zoomed-out
 /// track draws. It grows with its store (`grow`), counting each item once, so a frame costs
-/// nothing past the columns drawn and a snapshot only what it added. Its counts are of the items
-/// that are no part of another. A part lies within its item, so counting it would turn a
-/// decoder that emits parts to density sooner than one that doesn't. Conditions are marked
-/// wherever they are, parts included.
+/// nothing past the columns drawn and a snapshot only what it added. Its ladder counts the items
+/// that are no part of another, which decide where a track is crowded. A part lies within its
+/// item, so counting it there would turn a decoder that emits parts to density sooner than one
+/// that doesn't. Each row of the analysis's schema counts every item of its kinds, parts included,
+/// which the track draws in that row's lanes: apart while they are few, in the ladder where they
+/// are the ladder's own, else in levels of the row's own. Conditions are marked wherever they are,
+/// parts included, in the ladder and in their row.
 #[derive(Clone, Debug)]
 pub struct Density {
-    levels: Vec<Level>,
+    ladder: Ladder,
+    /// Each row's, in order of row. In a density that grows, each row's levels are those `ladder`
+    /// holds, of the same shifts and spans, so a carry over the ladder's buckets is a carry over
+    /// theirs.
+    rows: Vec<Row>,
+    /// The items with no parent the ladder's buckets count.
+    tops_counted: u64,
+    /// The most ticks a row keeps its starts apart at: `FEW_AT_MOST`.
+    few_at_most: usize,
+    /// Each row's number in the schema, by its place in `rows`.
+    row_numbers: Vec<usize>,
+    /// Each kind's row, by its place in `rows`.
+    row_of: Vec<u8>,
     /// The first and last start counted, on the axis.
     lo: i64,
     hi: i64,
@@ -189,29 +562,31 @@ const FINEST: usize = 1 << 20;
 const WINDOW_FINEST: usize = 1 << 17;
 
 impl Density {
-    /// The bytes its vectors hold, and for each level its shift, its buckets and how many of them
-    /// hold an item: what a measurement of a view's memory reads.
+    /// The bytes its vectors hold, and for each level of its ladder its shift, its buckets and how
+    /// many of them hold an item: what a measurement of a view's memory reads.
     pub fn heap(&self) -> (usize, Vec<(u8, usize, usize)>) {
         use std::mem::size_of;
-        let levels = (self.levels.iter())
+        let levels = (self.ladder.levels.iter())
             .map(|l| {
                 let filled = l.counts.iter().filter(|&&c| c > 0).count();
                 (l.shift, l.counts.len(), filled)
             })
             .collect();
-        let bytes = (self.levels.iter())
-            .map(|l| (l.counts.capacity() + l.marked.capacity()) * size_of::<u32>())
-            .sum::<usize>()
-            + self.levels.capacity() * size_of::<Level>()
+        let bytes = self.ladder.bytes()
+            + (self.rows.iter())
+                .map(|r| r.starts.bytes() + r.marks.bytes())
+                .sum::<usize>()
+            + self.rows.capacity() * size_of::<Row>()
             + self.held.capacity() * size_of::<Held>()
             + self.driving.capacity() * size_of::<Driving>();
         (bytes, levels)
     }
 
-    /// Its buckets over every level, and how many of them mark a condition.
+    /// Its ladder's buckets over every level, and how many of them mark a condition.
     pub fn marks(&self) -> (usize, usize) {
-        let buckets = self.levels.iter().map(|l| l.marked.len()).sum();
-        let marked = (self.levels.iter())
+        let levels = &self.ladder.levels;
+        let buckets = levels.iter().map(|l| l.marked.len()).sum();
+        let marked = (levels.iter())
             .map(|l| l.marked.iter().filter(|&&m| m > 0).count())
             .sum();
         (buckets, marked)
@@ -282,7 +657,12 @@ fn pick_long(classes: &[u64; 65], open: u64, span: u128) -> u32 {
 impl Default for Density {
     fn default() -> Self {
         Self {
-            levels: vec![],
+            ladder: Ladder::default(),
+            rows: vec![],
+            tops_counted: 0,
+            few_at_most: FEW_AT_MOST,
+            row_numbers: vec![],
+            row_of: vec![],
             lo: 0,
             hi: 0,
             longest: 0,
@@ -302,14 +682,29 @@ impl Default for Density {
 }
 
 impl Density {
+    /// An empty density of an analysis of `schema`: a ladder for each row its kinds take. The
+    /// default has none, and counts no row.
+    pub fn new(schema: &Schema) -> Self {
+        let mut rows: Vec<usize> = schema.kinds.iter().map(|k| k.row).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let place = |row: usize| rows.iter().position(|&r| r == row).unwrap_or(0) as u8;
+        Self {
+            row_of: schema.kinds.iter().map(|k| place(k.row)).collect(),
+            rows: vec![Row::default(); rows.len()],
+            row_numbers: rows,
+            ..Self::default()
+        }
+    }
+
     /// The density of a window chain's store, its buckets over the chain's `axis` alone: the
     /// view draws the chain only where its axis meets the window, and the chain's items can start
     /// long before it, as far back as its checkpoint.
-    pub fn within(axis: &std::ops::Range<i64>) -> Self {
+    pub fn within(schema: &Schema, axis: &std::ops::Range<i64>) -> Self {
         Self {
             within: Some((axis.start, axis.end)),
             finest_at_most: WINDOW_FINEST,
-            ..Self::default()
+            ..Self::new(schema)
         }
     }
 
@@ -318,63 +713,123 @@ impl Density {
         self.within.is_none_or(|(a, b)| a <= start && start < b)
     }
 
-    /// The ladder of `items`, placed on the axis by `map`, with `marked` saying which are
-    /// conditions. It counts every item there, so `grow` only settles those still open.
-    pub fn of(items: &BTreeMap<Id, Item>, map: &Mapping, marked: impl Fn(&Item) -> bool) -> Self {
-        let mut d = Self::default();
+    /// The place in `rows` of kind `kind`'s row.
+    #[inline]
+    fn row(&self, kind: KindId) -> Option<usize> {
+        self.row_of
+            .get(usize::from(kind.0))
+            .map(|&r| usize::from(r))
+    }
+
+    /// The ladder of `items`, of an analysis of `schema`, placed on the axis by `map`, with
+    /// `marked` saying which are conditions. It counts every item there, so `grow` only settles
+    /// those still open.
+    pub fn of(
+        schema: &Schema,
+        items: &BTreeMap<Id, Item>,
+        map: &Mapping,
+        marked: impl Fn(&Item) -> bool,
+    ) -> Self {
+        let mut d = Self::new(schema);
         d.take(items, map, &marked, std::ops::Bound::Unbounded);
         d
     }
 
-    /// The ladder of a decode record's density overview of an analysis (FORMAT.md, "Density
-    /// overview"), with `summaries`, the analysis's summary items, which the overview leaves out,
-    /// counted as `of` counts items, placed on the axis by `map`. Its finest level is the
-    /// overview's, or coarser where that would hold more than `FINEST` buckets. Its items are the
-    /// overview's starts and the summaries: it has no count of parts.
+    /// The ladder of a decode record's density overview of an analysis of `schema` (FORMAT.md,
+    /// "Density overview"), with `summaries`, the analysis's summary items, which the overview
+    /// leaves out, counted as `of` counts items, placed on the axis by `map`. Its finest level is
+    /// at the coarsest of the record's rows' shifts, or coarser where that would hold more than
+    /// `FINEST` buckets, and so is each row's.
     pub fn overview(
+        schema: &Schema,
         record: &impl rec::DensityWalk,
         summaries: &BTreeMap<Id, Item>,
         map: &Mapping,
     ) -> Self {
-        Self::overview_built(record, summaries, map, true)
+        Self::overview_built(schema, record, summaries, map, true)
     }
 
-    /// As `overview`, its finest level alone, without the ladder of coarser levels above it, and
-    /// without their memory or the building of them. It counts a window's items and decides which
-    /// windows it draws as `overview` does; a column it draws sums the finest buckets under it,
-    /// where the ladder takes a coarser level's. For a view that shows a few items, and draws a
-    /// crowded window rarely.
+    /// As `overview`, its finest levels alone, without the ladders of coarser levels above them,
+    /// and without their memory or the building of them. It counts a window's items and decides
+    /// which windows it draws as `overview` does; a column it draws sums the finest buckets under
+    /// it, where the ladder takes a coarser level's. For a view that shows a few items, and draws
+    /// a crowded window rarely.
     pub fn overview_finest(
+        schema: &Schema,
         record: &impl rec::DensityWalk,
         summaries: &BTreeMap<Id, Item>,
         map: &Mapping,
     ) -> Self {
-        Self::overview_built(record, summaries, map, false)
+        Self::overview_built(schema, record, summaries, map, false)
     }
 
     fn overview_built(
+        schema: &Schema,
         record: &impl rec::DensityWalk,
         summaries: &BTreeMap<Id, Item>,
         map: &Mapping,
         ladder: bool,
     ) -> Self {
-        let mut d = Self::default();
-        let s = record.shift();
-        // Bucket `j`'s start on the axis, `j << s`, past `i64::MAX` held there: a multiply that
-        // checks for overflow is a call into compiler-rt on wasm32, once a bucket.
-        let at = |j: u64| match i64::try_from(j) {
+        let mut d = Self::new(schema);
+        let rows = record.rows();
+        // Each of the record's rows' place in `d.rows`; the reader held each to a row of the
+        // schema.
+        let place: Vec<Option<usize>> = (rows.iter())
+            .map(|r| (d.row_numbers.iter()).position(|&n| n == usize::from(r.row)))
+            .collect();
+        // Bucket `j`'s start on the axis at shift `s`, `j << s`, past `i64::MAX` held there: a
+        // multiply that checks for overflow is a call into compiler-rt on wasm32, once a bucket.
+        let at = |j: u64, s: u8| match i64::try_from(j) {
             Ok(j) if j <= i64::MAX >> s => j << s,
             _ => i64::MAX,
         };
         let axis = |t: Tick| map.axis_saturating(t);
-        let buckets = record.span().map(|(a, b)| [at(a), at(b)]);
-        let starts = summaries.values().map(|i| axis(i.start));
-        let mut span = buckets.into_iter().flatten().chain(starts);
-        let Some(first) = span.next() else {
+        use rec::CountOf::{Children, Conditions, Tops};
+        // What each row holds, from its buckets and its summaries: its span on the axis, how many
+        // buckets or summaries hold its starts and its conditions, and whether any of its items
+        // have no parent, and any have one.
+        #[derive(Clone, Copy, Default)]
+        struct Seen {
+            span: Option<(i64, i64)>,
+            starts: u64,
+            marks: u64,
+            tops: bool,
+            children: bool,
+        }
+        let mut seen = vec![Seen::default(); d.rows.len()];
+        let widen = |s: &mut Seen, t: i64| {
+            s.span = Some(s.span.map_or((t, t), |(a, b)| (a.min(t), b.max(t))));
+        };
+        for (r, p) in rows.iter().zip(&place) {
+            let Some(s) = p.map(|p| &mut seen[p]) else {
+                continue;
+            };
+            if let Some((a, b)) = r.span {
+                widen(s, at(a, r.shift));
+                widen(s, at(b, r.shift));
+            }
+            let b = |of: rec::CountOf| r.buckets[of as usize];
+            s.starts += b(Tops) + b(Children);
+            s.marks += b(Conditions);
+            s.tops |= b(Tops) > 0;
+            s.children |= b(Children) > 0;
+        }
+        for i in summaries.values() {
+            if let Some(p) = d.row(i.id.kind) {
+                let s = &mut seen[p];
+                widen(s, axis(i.start));
+                s.starts += 1;
+                s.marks += u64::from(condition(i));
+                s.tops |= i.parent.is_none();
+                s.children |= i.parent.is_some();
+            }
+        }
+        let span =
+            (seen.iter().filter_map(|s| s.span)).reduce(|(a, b), (x, y)| (a.min(x), b.max(y)));
+        let Some((lo, hi)) = span else {
             d.counted = Counted::All;
             return d;
         };
-        let (lo, hi) = span.fold((first, first), |(lo, hi), t| (lo.min(t), hi.max(t)));
         let (mut classes, mut open) = ([0u64; 65], 0);
         for i in summaries.values() {
             match i.end {
@@ -384,39 +839,96 @@ impl Density {
         }
         d.raise_long(pick_long(&classes, open, hi.saturating_sub(lo) as u128));
         (d.lo, d.hi) = (lo, hi);
-        match ladder {
-            true => d.widen_from(s),
-            false => d.finest_from(s),
+        let base = rows.iter().map(|r| r.shift).max().unwrap_or(0);
+        let at_most = d.finest_at_most;
+        let build = |l: &mut Ladder, (a, b): (i64, i64), base: u8| match ladder {
+            true => l.widen_from(a, b, base, at_most),
+            false => l.finest_from(a, b, base, at_most),
+        };
+        build(&mut d.ladder, (lo, hi), base);
+        // Each row's starts in the ladder where they are its own, it alone holding items with no
+        // parent and holding no other; apart where few; else in levels of the row's own, of the
+        // ladder's shifts and spans, so a frame counts the row by the buckets it counts the ladder
+        // by. Its conditions likewise, never in the ladder.
+        let shift = d.ladder.levels[0].shift;
+        let with_tops = seen.iter().filter(|s| s.tops).count();
+        let counts = |n: u64, span: Option<(i64, i64)>| match (n, span) {
+            (0, _) | (_, None) => Counts::Empty,
+            (n, _) if n <= d.few_at_most as u64 => Counts::Few(Vec::with_capacity(n as usize)),
+            (_, Some(_)) => Counts::Own(Ladder::shaped_like(&d.ladder)),
+        };
+        for (row, s) in d.rows.iter_mut().zip(&seen) {
+            row.starts = match s.tops && !s.children && with_tops == 1 {
+                true => Counts::Shared,
+                false => counts(s.starts, s.span),
+            };
+            row.marks = counts(s.marks, s.span);
         }
-        let l = &mut d.levels[0];
-        let mut items = 0u64;
-        record.walk(|conditions, j, n| {
-            let k = ((at(j) >> l.shift) - l.first) as usize;
-            let n = u32::try_from(n).unwrap_or(u32::MAX);
-            if k >= l.counts.len() {
+        let (mut items, mut tops) = (0u64, 0u64);
+        let (top, by_row) = (&mut d.ladder.levels[0], &mut d.rows);
+        let into = |c: &mut Counts, t: i64, n: u32| match c {
+            Counts::Few(v) => v.push((t, n)),
+            Counts::Own(l) => l.levels[0].add(t, n, 0),
+            Counts::Empty | Counts::Shared => {}
+        };
+        record.walk(|r, of, j, n| {
+            let (Some(Some(p)), Some(s)) = (place.get(r), rows.get(r)) else {
                 return;
-            }
-            match conditions {
-                true => l.add_marked(k, n),
-                false => {
-                    l.counts[k] = l.counts[k].saturating_add(n);
+            };
+            let row = &mut by_row[*p];
+            let start = at(j, s.shift);
+            let n = u32::try_from(n).unwrap_or(u32::MAX);
+            match of {
+                Conditions => {
+                    top.add(start, 0, n);
+                    into(&mut row.marks, start, n);
+                }
+                Tops => {
+                    top.add(start, n, 0);
+                    into(&mut row.starts, start, n);
+                    items += u64::from(n);
+                    tops += u64::from(n);
+                }
+                Children => {
+                    into(&mut row.starts, start, n);
                     items += u64::from(n);
                 }
             }
         });
-        (d.items, d.top) = (d.items + items, d.top + items);
+        // A row's two counts of starts each come in order, one after the other: merged by tick.
+        for row in &mut d.rows {
+            for c in [&mut row.starts, &mut row.marks] {
+                if let Counts::Few(v) = c {
+                    v.sort_unstable_by_key(|&(t, _)| t);
+                    v.dedup_by(|(t, n), (u, m)| {
+                        let same = t == u;
+                        if same {
+                            *m = m.saturating_add(*n);
+                        }
+                        same
+                    });
+                }
+            }
+        }
+        (d.items, d.top, d.tops_counted) = (d.items + items, d.top + tops, tops);
         for i in summaries.values() {
             d.add(i, &axis, &condition);
         }
         if ladder {
-            let first = d.levels[0].first;
-            d.carry(first, first + d.levels[0].counts.len() as i64 - 1);
+            d.ladder.carry_all();
+            for r in &mut d.rows {
+                for c in [&mut r.starts, &mut r.marks] {
+                    if let Counts::Own(l) = c {
+                        l.carry_all();
+                    }
+                }
+            }
         }
         d.held.sort_unstable_by_key(|h| h.id);
         d.counted = Counted::All;
         // Its finest level, which `widen_from` makes coarser than the record's where that one
         // would hold more than `FINEST` buckets.
-        d.finest = record.has_counts().then_some(d.levels[0].shift);
+        d.finest = (!rows.is_empty()).then_some(shift);
         d
     }
 
@@ -464,7 +976,7 @@ impl Density {
         // The cut between short and long, over what is counted and what comes now.
         let (mut classes, mut open) = (self.classes, self.open());
         let (mut lo, mut hi) = (self.lo, self.hi);
-        let (mut any, mut ranged) = (self.items > 0, !self.levels.is_empty());
+        let (mut any, mut ranged) = (self.items > 0, !self.ladder.levels.is_empty());
         for i in new() {
             let start = axis(i.start);
             if self.holds(start) {
@@ -515,7 +1027,7 @@ impl Density {
         let axis = |t: Tick| map.axis_saturating(t);
         let mut classes = self.classes;
         let (mut lo, mut hi) = (self.lo, self.hi);
-        let mut ranged = !self.levels.is_empty();
+        let mut ranged = !self.ladder.levels.is_empty();
         for c in closed {
             let start = axis(c.start);
             if self.holds(start) {
@@ -604,9 +1116,9 @@ impl Density {
     }
 
     /// Counts an item starting at `start` (on the axis), closed at `end` or open, as `add` does;
-    /// in the buckets' counts only where it is `top`, no part of another, and where it `holds`
-    /// the start. `drives` says whether a closed one holds a driven field. Its bucket at the
-    /// finest level, where it counted it there.
+    /// in the ladder's counts only where it is `top`, no part of another, in its row's whatever
+    /// it is, and in either only where it `holds` the start. `drives` says whether a closed one
+    /// holds a driven field. Its bucket at the ladder's finest level, where it counted it there.
     fn add_at(
         &mut self,
         id: Id,
@@ -618,19 +1130,15 @@ impl Density {
     ) -> Option<i64> {
         self.items += 1;
         self.top += u64::from(top);
-        let at = match (self.holds(start), self.levels.first_mut()) {
-            (true, Some(l)) => {
-                let at = start >> l.shift;
-                let k = (at - l.first) as usize;
-                if let Some(c) = l.counts.get_mut(k) {
-                    *c = c.saturating_add(u32::from(top));
-                    if m {
-                        l.add_marked(k, 1);
-                    }
+        let at = match self.holds(start) {
+            true => {
+                if let Some(r) = self.row(id.kind) {
+                    self.count_row(r, start, top, m);
                 }
-                Some(at)
+                self.tops_counted += u64::from(top);
+                self.ladder.add(start, u32::from(top), u32::from(m))
             }
-            _ => None,
+            false => None,
         };
         let held = Held {
             id,
@@ -644,6 +1152,46 @@ impl Density {
             None => self.held.push(held),
         }
         at
+    }
+
+    /// Counts an item starting at `start` in row `r`, one with no parent where `top`, and a
+    /// condition where `m`, before the ladder counts it. A row shares the ladder's counts from the
+    /// first item the ladder counts, where it is the row's, while every item the ladder counts is
+    /// the row's and the row has no other. At the first item that ends that, it takes the ladder's
+    /// counts as its own: apart where few, else in levels.
+    fn count_row(&mut self, r: usize, start: i64, top: bool, m: bool) {
+        let Self {
+            rows,
+            ladder,
+            tops_counted,
+            few_at_most,
+            ..
+        } = self;
+        let (few, tops) = (*few_at_most, *tops_counted);
+        let own = |ladder: &Ladder| match tops <= few as u64 {
+            true => Counts::Few(ladder.finest_starts()),
+            false => Counts::Own(ladder.counts_only()),
+        };
+        if top {
+            for (q, row) in rows.iter_mut().enumerate() {
+                if q != r && matches!(row.starts, Counts::Shared) {
+                    row.starts = own(ladder);
+                }
+            }
+        }
+        let row = &mut rows[r];
+        match (&row.starts, top) {
+            (Counts::Shared, true) => {}
+            (Counts::Shared, false) => {
+                row.starts = own(ladder);
+                row.starts.add(start, 1, ladder, few);
+            }
+            (Counts::Empty, true) if tops == 0 => row.starts = Counts::Shared,
+            _ => row.starts.add(start, 1, ladder, few),
+        }
+        if m {
+            row.marks.add(start, 1, ladder, few);
+        }
     }
 
     /// Item `h`, counted, closed at `end`: held if long, else within reach.
@@ -692,7 +1240,7 @@ impl Density {
             self.held.retain(|x| x.id != h.id);
             let Some(i) = item else { continue };
             if !h.marked && marked(i) {
-                self.mark(h.start, 1);
+                self.mark(h.id.kind, h.start, 1);
             }
             if let Some(e) = i.end {
                 let h = Held {
@@ -705,109 +1253,62 @@ impl Density {
         self.held.sort_unstable_by_key(|h| h.id);
     }
 
-    /// Widens the ladder to the starts counted, `lo..=hi`: coarser levels on top until one holds
-    /// them in two buckets, and the finest dropped while it would hold more than `FINEST`.
+    /// Widens the ladder and every row's to the starts counted, `lo..=hi`, as `Ladder::widen_from`
+    /// does from a finest level of a tick a bucket.
     fn widen(&mut self) {
-        self.widen_from(0);
-    }
-
-    /// As `widen`, the finest level of a ladder not yet built `2^base` axis ticks a bucket.
-    fn widen_from(&mut self, base: u8) {
-        let (lo, hi) = (self.lo, self.hi);
-        let need = |l: &Level| (hi >> l.shift) - (lo >> l.shift) + 1;
-        if self.levels.is_empty() {
-            self.levels.push(Level {
-                shift: base,
-                first: lo >> base,
-                counts: vec![0],
-                marked: vec![],
-            });
-        }
-        while let Some(top) = self.levels.last().filter(|l| need(l) > 2) {
-            let next = top.above();
-            self.levels.push(next);
-        }
-        while self.levels.len() > 1 && need(&self.levels[0]) > self.finest_at_most as i64 {
-            self.levels.remove(0);
-        }
-        for l in &mut self.levels {
-            l.cover(lo >> l.shift, hi >> l.shift);
-        }
-    }
-
-    /// The finest level `widen_from` builds, alone: `2^base` axis ticks a bucket, or coarser
-    /// while that would hold more than `finest_at_most` buckets.
-    fn finest_from(&mut self, base: u8) {
-        let (lo, hi) = (self.lo, self.hi);
-        let need = |shift: u8| (hi >> shift) - (lo >> shift) + 1;
-        let mut shift = base;
-        while shift < 63 && need(shift) > self.finest_at_most as i64 {
-            shift += 1;
-        }
-        self.levels = vec![Level {
-            shift,
-            first: lo >> shift,
-            counts: vec![0; need(shift) as usize],
-            marked: vec![],
-        }];
-    }
-
-    /// Sums the finest level's buckets `a..=b`, changed since, into the levels above.
-    fn carry(&mut self, mut a: i64, mut b: i64) {
-        for k in 1..self.levels.len() {
-            (a, b) = (a >> 1, b >> 1);
-            let (below, above) = self.levels.split_at_mut(k);
-            let (from, to) = (&below[k - 1], &mut above[0]);
-            let lo = a.max(to.first);
-            let hi = b.min(to.first + to.counts.len() as i64 - 1);
-            if lo > hi {
-                continue;
+        let (lo, hi, at_most) = (self.lo, self.hi, self.finest_at_most);
+        self.ladder.widen_from(lo, hi, 0, at_most);
+        for c in self
+            .rows
+            .iter_mut()
+            .flat_map(|r| [&mut r.starts, &mut r.marks])
+        {
+            if let Counts::Own(l) = c {
+                l.widen_from(lo, hi, 0, at_most);
             }
-            let range = (lo - to.first) as usize..=(hi - to.first) as usize;
-            pairs(&from.counts, from.first, &mut to.counts[range.clone()], lo);
-            // Marks go up only from a level that has them, and a level above takes them on only
-            // where the pairs it sums hold one.
-            if from.marked.is_empty() {
-                if !to.marked.is_empty() {
-                    to.marked[range].fill(0);
-                }
-                continue;
-            }
-            if to.marked.is_empty() {
-                let i = |j: i64| usize::try_from(j - from.first).unwrap_or(0);
-                let under = from
-                    .marked
-                    .get(i(2 * lo)..i(2 * hi + 2).min(from.marked.len()));
-                if under.is_none_or(|m| m.iter().all(|&x| x == 0)) {
-                    continue;
-                }
-                to.marked = vec![0; to.counts.len()];
-            }
-            pairs(&from.marked, from.first, &mut to.marked[range], lo);
         }
     }
 
-    /// Adds `marked` conditions to every level at `at`, a start already counted.
-    fn mark(&mut self, at: i64, marked: u32) {
-        for l in &mut self.levels {
-            let k = ((at >> l.shift) - l.first) as usize;
-            l.add_marked(k, marked);
+    /// Sums the finest level's buckets `a..=b`, changed since, into the levels above, the
+    /// ladder's and every row's.
+    fn carry(&mut self, a: i64, b: i64) {
+        self.ladder.carry(a, b);
+        for c in self
+            .rows
+            .iter_mut()
+            .flat_map(|r| [&mut r.starts, &mut r.marks])
+        {
+            if let Counts::Own(l) = c {
+                l.carry(a, b);
+            }
+        }
+    }
+
+    /// Adds `marked` conditions at `at`, the start of an item of kind `kind` already counted, to
+    /// every level of the ladder and of the kind's row.
+    fn mark(&mut self, kind: KindId, at: i64, marked: u32) {
+        self.ladder.mark(at, marked);
+        if let Some(r) = self.row(kind) {
+            match &mut self.rows[r].marks {
+                Counts::Own(l) => l.add_all(at, marked),
+                c => c.add(at, marked, &self.ladder, self.few_at_most),
+            }
         }
     }
 
     /// Gives back what its vectors hold past their lengths: once it grows no more, as a forward
     /// pass's tally once the pass has finished.
     pub fn shrink(&mut self) {
-        for l in &mut self.levels {
-            l.shrink();
+        self.ladder.shrink();
+        for r in &mut self.rows {
+            r.starts.shrink();
+            r.marks.shrink();
         }
-        self.levels.shrink_to_fit();
         self.held.shrink_to_fit();
         self.driving.shrink_to_fit();
     }
 
-    /// How many items it has counted, parts included where it counted items: an overview counts
-    /// none.
+    /// How many items it has counted, parts included.
     #[inline]
     pub fn items(&self) -> u64 {
         self.items
@@ -954,7 +1455,7 @@ impl Density {
     /// counted for its share by length, its starts taken as spread evenly through it. `count`
     /// takes such a bucket whole.
     pub fn share(&self, from: i64, to: i64) -> f64 {
-        let Some(l) = self.levels.first().filter(|_| from < to) else {
+        let Some(l) = self.ladder.levels.first().filter(|_| from < to) else {
             return 0.0;
         };
         let whole = self.count_at(0, from, to).0 as f64;
@@ -975,60 +1476,59 @@ impl Density {
         (whole - out).max(0.0)
     }
 
-    /// Items starting in `[from, to)` and how many are conditions, at the coarsest level whose
-    /// buckets are no wider than `per`; with `per` 0, the finest.
+    /// Items starting in `[from, to)` that are no part of another, and how many items there are
+    /// conditions, parts included, at the coarsest level whose buckets are no wider than `per`;
+    /// with `per` 0, the finest.
     #[inline]
     pub fn count(&self, from: i64, to: i64, per: f64) -> (u64, u64) {
         self.level(per)
             .map_or((0, 0), |at| self.count_at(at, from, to))
     }
 
-    /// The coarsest level whose buckets are no wider than `per`, else the finest; none before a
-    /// level is built. It depends on the scale alone, so a frame chooses it once.
+    /// The coarsest level of its ladder whose buckets are no wider than `per`, else the finest;
+    /// none before a level is built. It depends on the scale alone, so a frame chooses it once.
     #[inline]
     pub fn level(&self, per: f64) -> Option<usize> {
-        (0..self.levels.len())
-            .rev()
-            .find(|&k| ((1u128 << self.levels[k].shift) as f64) <= per)
-            .or((!self.levels.is_empty()).then_some(0))
+        self.ladder.level(per)
     }
 
     /// As `count`, at level `at`, which `level` gave.
     #[inline]
     pub fn count_at(&self, at: usize, from: i64, to: i64) -> (u64, u64) {
-        let shift = self.levels[at].shift;
-        // Buckets `a..b` of that level, by their index from zero. A level's bucket is the sum of
-        // two of the level below's, so each level takes the odd one at either end, and the rest
-        // the level above holds.
-        let (mut a, mut b) = (from >> shift, ((to - 1) >> shift) + 1);
-        let (mut c, mut m) = (0u64, 0u64);
-        for (k, l) in self.levels[at..].iter().enumerate() {
-            (a, b) = (a.max(l.first), b.min(l.first + l.counts.len() as i64));
-            if a >= b {
-                break;
-            }
-            let i = |j: i64| (j - l.first) as usize;
-            if at + k + 1 == self.levels.len() {
-                c += l.counts[i(a)..i(b)]
-                    .iter()
-                    .map(|&x| u64::from(x))
-                    .sum::<u64>();
-                m += l.marked_in(i(a), i(b));
-                break;
-            }
-            if a & 1 == 1 {
-                c += u64::from(l.counts[i(a)]);
-                m += u64::from(l.marked_at(i(a)));
-                a += 1;
-            }
-            if b & 1 == 1 {
-                b -= 1;
-                c += u64::from(l.counts[i(b)]);
-                m += u64::from(l.marked_at(i(b)));
-            }
-            (a, b) = (a >> 1, b >> 1);
+        self.ladder.count_at(at, from, to)
+    }
+
+    /// The rows it counts, each by its row's number in the analysis's schema, in order of row:
+    /// row `r` of `row_scale` and `row_count` is the `r`th. The schema's layout stacks its rows'
+    /// lanes in the same order.
+    pub fn rows(&self) -> &[usize] {
+        &self.row_numbers
+    }
+
+    /// The levels a frame of columns `per` ticks wide reads row `r` at, for `row_count`: it
+    /// depends on the scale alone, so a frame chooses it once a row.
+    #[inline]
+    pub fn row_scale(&self, r: usize, per: f64) -> RowScale {
+        let row = self.rows.get(r);
+        RowScale {
+            starts: row.and_then(|row| row.starts.level(&self.ladder, per)),
+            marks: row.and_then(|row| row.marks.level(&self.ladder, per)),
+            shift: (self.ladder.level(per)).map(|k| self.ladder.levels[k].shift),
         }
-        (c, m)
+    }
+
+    /// Items of row `r` starting in `[from, to)`, parts included, and how many of them are
+    /// conditions, at `scale`, which `row_scale` gave: in each bucket the range meets at the
+    /// ladder's level for that scale, as `count` counts, however the row keeps them.
+    #[inline]
+    pub fn row_count(&self, r: usize, scale: RowScale, from: i64, to: i64) -> (u64, u64) {
+        let Some(row) = self.rows.get(r) else {
+            return (0, 0);
+        };
+        (
+            (row.starts).count(&self.ladder, scale.starts, scale.shift, from, to),
+            (row.marks).count(&self.ladder, scale.marks, scale.shift, from, to),
+        )
     }
 }
 
@@ -1053,7 +1553,52 @@ impl<'a, A: Iterator<Item = &'a Item>, B: Iterator<Item = &'a Item>> Iterator fo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use escapement_tickwave_decode::{Schema, Span, Status, Value};
+    use escapement_tickwave_decode::{KindDecl, Span, Status, Value};
+
+    /// A schema of `n` kinds, kind `k` in row `k`.
+    fn rows(n: usize) -> Schema {
+        Schema::new(
+            (0..n)
+                .map(|k| KindDecl::new(format!("k{k}")).with_row(k))
+                .collect(),
+        )
+    }
+
+    /// A schema of kinds in one row, enough for every kind the tests below make.
+    fn one_row() -> Schema {
+        Schema::new((0..4).map(|k| KindDecl::new(format!("k{k}"))).collect())
+    }
+
+    /// A record's row at `shift`: its items with no parent in `tops`, and its conditions.
+    fn row_of(
+        row: u8,
+        shift: u8,
+        tops: Vec<(u64, u64)>,
+        conditions: Vec<(u64, u64)>,
+    ) -> rec::RowDensity {
+        let counts = [
+            (rec::CountOf::Tops, tops),
+            (rec::CountOf::Conditions, conditions),
+        ];
+        rec::RowDensity {
+            row,
+            shift,
+            counts: (counts.into_iter())
+                .filter(|(_, b)| !b.is_empty())
+                .map(|(of, buckets)| rec::Count { of, buckets })
+                .collect(),
+        }
+    }
+
+    /// A record's overview of rows `rows`.
+    fn record_of(rows: Vec<rec::RowDensity>) -> rec::Density {
+        rec::Density { rows }
+    }
+
+    /// Row `r`'s items starting in `[from, to)` and its conditions, at the levels `per` picks.
+    fn row_count(d: &Density, r: usize, from: i64, to: i64, per: f64) -> (u64, u64) {
+        d.row_count(r, d.row_scale(r, per), from, to)
+    }
 
     /// A decode record's overview counts its starts and conditions at its finest shift, and its
     /// summaries as items: a window over columns at least a bucket wide, crowded by count, it
@@ -1061,25 +1606,16 @@ mod tests {
     /// and holds a coarse window crowded whatever its count.
     #[test]
     fn an_overview_draws_a_crowded_window_down_to_its_finest_buckets() {
-        let count = |kind, conditions, buckets: Vec<(u64, u64)>| rec::Count {
-            kind,
-            conditions,
-            buckets,
-        };
         // Buckets of 2^10 ticks: 300 starts in bucket 5, 2 conditions there, and a start at 40.
-        let record = rec::Density {
-            shift: 10,
-            counts: vec![
-                count(0, false, vec![(5, 200), (40, 1)]),
-                count(0, true, vec![(5, 2)]),
-                count(1, false, vec![(5, 100)]),
-            ],
-        };
+        let record = record_of(vec![
+            row_of(0, 10, vec![(5, 200), (40, 1)], vec![(5, 2)]),
+            row_of(1, 10, vec![(5, 100)], vec![]),
+        ]);
         let mut summary = Item::new(Id::new(KindId(2), 7_000), 7_000);
         summary.end = Some(9_000);
         summary.status = Some(Status::Complete);
         let summaries = BTreeMap::from([(summary.id, summary)]);
-        let d = Density::overview(&record, &summaries, &Mapping::IDENTITY);
+        let d = Density::overview(&rows(3), &record, &summaries, &Mapping::IDENTITY);
         assert_eq!((d.items(), d.top()), (302, 302));
         assert_eq!(d.count(5 << 10, 6 << 10, 0.0), (300, 2));
         assert_eq!(d.count(0, 41 << 10, f64::from(1u32 << 12)), (302, 2));
@@ -1100,9 +1636,160 @@ mod tests {
         assert!(!d.draws(&far, 100.0) && d.crowded(&far, 100.0));
         assert!(!d.crowded(&(30 << 10..50 << 10), 100.0));
         // A tally is never an overview.
-        let mut t = Density::default();
+        let mut t = Density::new(&rows(3));
         t.tally(&[], &Mapping::IDENTITY);
         assert!(!t.draws(&wide, 100.0));
+    }
+
+    /// An overview draws each row from the record's own counts of it, a part's start in its row
+    /// and not in the ladder that says where it is crowded, and each row's conditions in it alone,
+    /// every row's finest level at the coarsest of the record's rows' shifts; its summaries in
+    /// theirs.
+    #[test]
+    fn an_overview_counts_each_row_from_the_records_row() {
+        // Row 0 at 2^10 ticks a bucket: 10 starts in bucket 3. Row 2 at 2^8, parts: 40 in bucket
+        // 12, which lies in row 0's bucket 3, 1 condition there, and 5 in bucket 100.
+        let children = rec::RowDensity {
+            row: 2,
+            shift: 8,
+            counts: vec![
+                rec::Count {
+                    of: rec::CountOf::Children,
+                    buckets: vec![(12, 40), (100, 5)],
+                },
+                rec::Count {
+                    of: rec::CountOf::Conditions,
+                    buckets: vec![(12, 1)],
+                },
+            ],
+        };
+        let record = record_of(vec![row_of(0, 10, vec![(3, 10)], vec![]), children]);
+        let mut summary = Item::new(Id::new(KindId(1), 50_000), 50_000);
+        summary.end = Some(60_000);
+        summary.status = Some(Status::Complete);
+        let summaries = BTreeMap::from([(summary.id, summary)]);
+        let schema = rows(3);
+        let map = Mapping::IDENTITY;
+        for d in [
+            Density::overview(&schema, &record, &summaries, &map),
+            Density::overview_finest(&schema, &record, &summaries, &map),
+        ] {
+            assert_eq!(d.finest, Some(10), "the coarser row's shift");
+            // Two rows hold items with no parent, and each row few starts: each apart.
+            assert!(d.rows.iter().all(|r| matches!(r.starts, Counts::Few(_))));
+            assert_eq!((d.items(), d.top()), (56, 11));
+            let all = (0, 1 << 20);
+            assert_eq!(d.count(all.0, all.1, 0.0), (11, 1));
+            assert_eq!(row_count(&d, 0, all.0, all.1, 0.0), (10, 0));
+            assert_eq!(row_count(&d, 1, all.0, all.1, 0.0), (1, 0), "the summary");
+            assert_eq!(row_count(&d, 2, all.0, all.1, 0.0), (45, 1));
+            // Row 2's bucket 12 lies at 3,072 to 3,328, in the ladder's bucket 3; its bucket 100
+            // at 25,600, in the ladder's bucket 25.
+            let b = 1 << 10;
+            assert_eq!(row_count(&d, 2, 3 * b, 4 * b, 0.0), (40, 1));
+            assert_eq!(row_count(&d, 2, 25 * b, 26 * b, 0.0), (5, 0));
+            assert_eq!(row_count(&d, 0, 25 * b, 26 * b, 0.0), (0, 0));
+        }
+    }
+
+    /// An overview's row that alone holds items with no parent, and no other, draws from the
+    /// ladder itself; a row with more starts than a row keeps apart, from levels of its own at the
+    /// ladder's shift; the rest, and every row's conditions here, apart. Each counts what the
+    /// record says, from the ladder and from its finest levels alone.
+    #[test]
+    fn an_overview_shares_its_ladder_with_the_row_that_is_all_of_it_and_keeps_few_starts_apart() {
+        use rec::CountOf::Children;
+        let children = |row: u8, buckets: Vec<(u64, u64)>| rec::RowDensity {
+            row,
+            shift: 4,
+            counts: vec![rec::Count {
+                of: Children,
+                buckets,
+            }],
+        };
+        // Buckets of 16 ticks. Row 0: a start in every other bucket from 0, ten of them
+        // conditions. Row 1: three parts in each bucket between, too many to keep apart. Row 2:
+        // two parts in bucket 7.
+        let n = FEW_AT_MOST as u64 + 1_000;
+        let record = record_of(vec![
+            row_of(
+                0,
+                4,
+                (0..n).map(|k| (2 * k, 1)).collect(),
+                (0..10).map(|k| (200 * k, 1)).collect(),
+            ),
+            children(1, (0..n).map(|k| (2 * k + 1, 3)).collect()),
+            children(2, vec![(7, 2)]),
+        ]);
+        let (schema, map) = (rows(3), Mapping::IDENTITY);
+        for d in [
+            Density::overview(&schema, &record, &BTreeMap::new(), &map),
+            Density::overview_finest(&schema, &record, &BTreeMap::new(), &map),
+        ] {
+            assert!(matches!(d.rows[0].starts, Counts::Shared));
+            assert!(matches!(d.rows[0].marks, Counts::Few(_)));
+            assert!(matches!(&d.rows[1].starts, Counts::Own(l) if l.levels[0].shift == 4));
+            assert!(matches!(d.rows[2].starts, Counts::Few(_)));
+            let all = (0, 1 << 30);
+            for per in [0.0, 16.0, 1e6] {
+                assert_eq!(row_count(&d, 0, all.0, all.1, per), (n, 10), "at {per}");
+                assert_eq!(row_count(&d, 1, all.0, all.1, per), (3 * n, 0));
+                assert_eq!(row_count(&d, 2, all.0, all.1, per), (2, 0));
+            }
+            // Buckets 0 and 1: row 0's first start, a condition, and row 1's first parts.
+            assert_eq!(row_count(&d, 0, 0, 32, 0.0), (1, 1));
+            assert_eq!(row_count(&d, 1, 0, 32, 0.0), (3, 0));
+            // Bucket 7, 112 to 128: row 1's and row 2's parts, each by the bucket a range meets,
+            // as the ladder counts, however the row keeps them.
+            assert_eq!(row_count(&d, 1, 112, 128, 0.0), (3, 0));
+            assert_eq!(row_count(&d, 2, 112, 128, 0.0), (2, 0));
+            assert_eq!(row_count(&d, 2, 120, 121, 0.0), (2, 0));
+            assert_eq!(row_count(&d, 2, 128, 200, 0.0), (0, 0));
+            assert_eq!(d.count(all.0, all.1, 0.0), (n, 10));
+        }
+    }
+
+    /// A row that shared a pass's ladder takes the ladder's counts as its own when an item of
+    /// another row with no parent comes, or a part of its own: apart while few, else in levels of
+    /// the ladder's shifts and spans. Its counts hold either way, and the other row's start apart.
+    #[test]
+    fn a_row_that_shared_the_ladder_keeps_its_counts_when_another_rows_item_comes() {
+        let closed = |kind: u16, start: Tick, parent: bool| {
+            let mut i = Item::new(Id::new(KindId(kind), start), start);
+            i.end = Some(start + 1);
+            i.status = Some(Status::Complete);
+            i.parent = parent.then(|| Id::new(KindId(0), start));
+            Closed::of(&i).unwrap()
+        };
+        let map = Mapping::IDENTITY;
+        for (few, kept) in [(FEW_AT_MOST, "apart"), (4, "in levels")] {
+            for (other, parent) in [(1, false), (0, true)] {
+                let mut d = Density::new(&rows(2));
+                d.few_at_most = few;
+                let row0: Vec<Closed> = (0..10).map(|k| closed(0, 1_000 * k, false)).collect();
+                d.tally(&row0, &map);
+                assert!(matches!(d.rows[0].starts, Counts::Shared), "{kept}");
+                d.tally(&[closed(other, 4_500, parent)], &map);
+                let now = &d.rows[0].starts;
+                match parent {
+                    false => assert!(match few {
+                        4 => matches!(now, Counts::Own(_)),
+                        _ => matches!(now, Counts::Few(_)),
+                    }),
+                    true => assert!(!matches!(now, Counts::Shared)),
+                }
+                d.tally(&[closed(0, 20_000, false)], &map);
+                let all = (i64::MIN / 2, i64::MAX / 2);
+                let mine = 11 + u64::from(parent);
+                assert_eq!(row_count(&d, 0, all.0, all.1, 0.0), (mine, 0), "{kept}");
+                assert_eq!(
+                    row_count(&d, 0, 4_000, 5_000, 0.0),
+                    (1 + u64::from(parent), 0)
+                );
+                assert_eq!(row_count(&d, 1, all.0, all.1, 0.0), (u64::from(!parent), 0));
+                assert_eq!(d.count(all.0, all.1, 0.0).0, 11 + u64::from(!parent));
+            }
+        }
     }
 
     /// The levels above a finest one, every bucket left as `above` would make it, then cleared.
@@ -1122,16 +1809,17 @@ mod tests {
             l.marked = vec![];
         }
         Density {
-            levels,
+            ladder: Ladder { levels },
             ..Density::default()
         }
     }
 
     /// `carry` as it summed a bucket at a time.
     fn carry_by_bucket(d: &mut Density, mut a: i64, mut b: i64) {
-        for k in 1..d.levels.len() {
+        let levels = &mut d.ladder.levels;
+        for k in 1..levels.len() {
             (a, b) = (a >> 1, b >> 1);
-            let (below, above) = d.levels.split_at_mut(k);
+            let (below, above) = levels.split_at_mut(k);
             let (from, to) = (&below[k - 1], &mut above[0]);
             let at = |j: i64| {
                 let i = usize::try_from(j - from.first).ok()?;
@@ -1161,9 +1849,9 @@ mod tests {
         // Five buckets from bucket 1: above them, 1 alone, then 2 + 3 and 4 + 5.
         let mut d = ladder(1, vec![1, 2, 3, 4, 5], vec![]);
         d.carry(1, 5);
-        assert_eq!(d.levels[1].counts, [1, 5, 9]);
+        assert_eq!(d.ladder.levels[1].counts, [1, 5, 9]);
         assert_eq!(
-            (d.levels[2].first, &d.levels[2].counts[..]),
+            (d.ladder.levels[2].first, &d.ladder.levels[2].counts[..]),
             (0, &[6, 9][..])
         );
         for first in [0i64, 1, 6, 7] {
@@ -1184,7 +1872,7 @@ mod tests {
                         let mut by_bucket = ladder(first, counts.clone(), marked.clone());
                         by_slice.carry(a, b);
                         carry_by_bucket(&mut by_bucket, a, b);
-                        for (x, y) in by_slice.levels.iter().zip(&by_bucket.levels) {
+                        for (x, y) in by_slice.ladder.levels.iter().zip(&by_bucket.ladder.levels) {
                             let at = format!("{first} {len} {a}..={b} at shift {}", x.shift);
                             assert_eq!((x.first, &x.counts), (y.first, &y.counts), "{at}");
                             let marks = |l: &Level| {
@@ -1204,29 +1892,21 @@ mod tests {
     /// finds the summaries a window meets as its ladder does.
     #[test]
     fn an_overview_without_its_ladder_counts_and_draws_as_the_ladder_does() {
-        let record = rec::Density {
-            shift: 10,
-            counts: vec![
-                rec::Count {
-                    kind: 0,
-                    conditions: false,
-                    buckets: vec![(5, 200), (40, 1), (900, 7)],
-                },
-                rec::Count {
-                    kind: 0,
-                    conditions: true,
-                    buckets: vec![(5, 2)],
-                },
-            ],
-        };
+        let record = record_of(vec![row_of(
+            0,
+            10,
+            vec![(5, 200), (40, 1), (900, 7)],
+            vec![(5, 2)],
+        )]);
         let mut summary = Item::new(Id::new(KindId(2), 7_000), 7_000);
         summary.end = Some(9_000);
         summary.status = Some(Status::Complete);
         let summaries = BTreeMap::from([(summary.id, summary)]);
         let map = Mapping::IDENTITY;
+        let schema = rows(3);
         let (ladder, finest) = (
-            Density::overview(&record, &summaries, &map),
-            Density::overview_finest(&record, &summaries, &map),
+            Density::overview(&schema, &record, &summaries, &map),
+            Density::overview_finest(&schema, &record, &summaries, &map),
         );
         assert!(ladder.heap().1.len() > 1);
         assert_eq!(
@@ -1269,40 +1949,36 @@ mod tests {
         }
         assert_eq!(met(&finest, 8_000..8_001), [Id::new(KindId(2), 7_000)]);
         // A record's level past `FINEST` buckets, a level coarser, as the ladder's finest.
-        let wide = rec::Density {
-            shift: 0,
-            counts: vec![rec::Count {
-                kind: 0,
-                conditions: false,
-                buckets: vec![(0, 300), ((1 << 20) + 1, 1)],
-            }],
-        };
+        let wide = record_of(vec![row_of(
+            0,
+            0,
+            vec![(0, 300), ((1 << 20) + 1, 1)],
+            vec![],
+        )]);
         let none = BTreeMap::new();
         let (l, f) = (
-            Density::overview(&wide, &none, &map),
-            Density::overview_finest(&wide, &none, &map),
+            Density::overview(&schema, &wide, &none, &map),
+            Density::overview_finest(&schema, &wide, &none, &map),
         );
         let level = |d: &Density| {
             (
-                d.levels[0].shift,
-                d.levels[0].first,
-                d.levels[0].counts.len(),
+                d.ladder.levels[0].shift,
+                d.ladder.levels[0].first,
+                d.ladder.levels[0].counts.len(),
             )
         };
         assert_eq!(level(&f), level(&l), "a finest level unlike the ladder's");
         assert_eq!(level(&f).0, 1);
         // A record's level of `FINEST` buckets exactly, kept.
-        let full = rec::Density {
-            shift: 0,
-            counts: vec![rec::Count {
-                kind: 0,
-                conditions: false,
-                buckets: vec![(0, 1), (FINEST as u64 - 1, 1)],
-            }],
-        };
+        let full = record_of(vec![row_of(
+            0,
+            0,
+            vec![(0, 1), (FINEST as u64 - 1, 1)],
+            vec![],
+        )]);
         let (l, f) = (
-            Density::overview(&full, &none, &map),
-            Density::overview_finest(&full, &none, &map),
+            Density::overview(&schema, &full, &none, &map),
+            Density::overview_finest(&schema, &full, &none, &map),
         );
         assert_eq!(level(&f), level(&l), "a finest level unlike the ladder's");
         assert_eq!(level(&f), (0, 0, FINEST));
@@ -1314,15 +1990,8 @@ mod tests {
     #[test]
     fn a_share_counts_the_buckets_a_window_cuts_by_how_much_it_covers() {
         // Buckets of 2^10 ticks: 300 starts in bucket 5, 100 in bucket 6.
-        let record = rec::Density {
-            shift: 10,
-            counts: vec![rec::Count {
-                kind: 0,
-                conditions: false,
-                buckets: vec![(5, 300), (6, 100)],
-            }],
-        };
-        let d = Density::overview(&record, &BTreeMap::new(), &Mapping::IDENTITY);
+        let record = record_of(vec![row_of(0, 10, vec![(5, 300), (6, 100)], vec![])]);
+        let d = Density::overview(&rows(1), &record, &BTreeMap::new(), &Mapping::IDENTITY);
         let b = 1 << 10;
         // A tenth of bucket 5: count takes 300, the share 30.
         let tenth = 5 * b..5 * b + b / 10;
@@ -1344,15 +2013,13 @@ mod tests {
     /// last tick and the one bucket there holds them all.
     #[test]
     fn a_bucket_past_the_axis_lies_at_its_end() {
-        let record = rec::Density {
-            shift: 62,
-            counts: vec![rec::Count {
-                kind: 0,
-                conditions: false,
-                buckets: vec![(1, 3), (2, 4), (u64::MAX, 5)],
-            }],
-        };
-        let d = Density::overview(&record, &BTreeMap::new(), &Mapping::IDENTITY);
+        let record = record_of(vec![row_of(
+            0,
+            62,
+            vec![(1, 3), (2, 4), (u64::MAX, 5)],
+            vec![],
+        )]);
+        let d = Density::overview(&rows(1), &record, &BTreeMap::new(), &Mapping::IDENTITY);
         assert_eq!((d.lo, d.hi), (1 << 62, i64::MAX));
         assert_eq!(d.count(i64::MAX - 1, i64::MAX, 0.0).0, 12);
     }
@@ -1363,17 +2030,15 @@ mod tests {
     #[test]
     fn an_overview_coarser_than_its_records_finest_level_draws_only_its_own_buckets() {
         // 300 starts in bucket 0 and one in bucket 2^20 + 1, a tick a bucket: 2^20 + 2 buckets.
-        let record = rec::Density {
-            shift: 0,
-            counts: vec![rec::Count {
-                kind: 0,
-                conditions: false,
-                buckets: vec![(0, 300), ((1 << 20) + 1, 1)],
-            }],
-        };
-        let d = Density::overview(&record, &BTreeMap::new(), &Mapping::IDENTITY);
+        let record = record_of(vec![row_of(
+            0,
+            0,
+            vec![(0, 300), ((1 << 20) + 1, 1)],
+            vec![],
+        )]);
+        let d = Density::overview(&rows(1), &record, &BTreeMap::new(), &Mapping::IDENTITY);
         assert_eq!(
-            d.levels[0].shift, 1,
+            d.ladder.levels[0].shift, 1,
             "the record's level holds more than FINEST"
         );
         assert_eq!(d.count(0, 2, 0.0), (300, 0));
@@ -1389,10 +2054,11 @@ mod tests {
 
     /// `count` summed bucket by bucket at the level it picks.
     fn flat(d: &Density, from: i64, to: i64, per: f64) -> (u64, u64) {
-        let Some(l) = (d.levels.iter())
+        let levels = &d.ladder.levels;
+        let Some(l) = (levels.iter())
             .rev()
             .find(|l| ((1u128 << l.shift) as f64) <= per)
-            .or(d.levels.first())
+            .or(levels.first())
         else {
             return (0, 0);
         };
@@ -1408,16 +2074,19 @@ mod tests {
 
     /// Items starting in time order, some long and some closing incomplete, opened and closed in
     /// batches as a forward pass would, with a density grown after each to the start frontier.
-    /// The store keeps `keep`. Each snapshot is the density, the store's items and the frontier.
-    #[expect(clippy::type_complexity, reason = "a test's tuple")]
-    fn grown(
+    /// The store keeps `keep`.
+    fn grown(seed: u64, keep: Span) -> (escapement_tickwave_decode::Store, Density) {
+        grown_seeing(seed, keep, FEW_AT_MOST, |_, _, _| {})
+    }
+
+    /// `grown`, a row keeping no more than `few` ticks apart, `seen` handed the density, the
+    /// store's items and the frontier after each step.
+    fn grown_seeing(
         seed: u64,
         keep: Span,
-    ) -> (
-        escapement_tickwave_decode::Store,
-        Density,
-        Vec<(Density, BTreeMap<Id, Item>, Tick)>,
-    ) {
+        few: usize,
+        mut seen: impl FnMut(&Density, &BTreeMap<Id, Item>, Tick),
+    ) -> (escapement_tickwave_decode::Store, Density) {
         use escapement_tickwave_decode::{Cause, Op, Store};
         let mut rng = seed;
         let mut next = |n: u64| {
@@ -1452,8 +2121,8 @@ mod tests {
             *first = (first.0, first.0 + 1_000_000, false, first.0 + 999_000);
         }
         let mut store = Store::with_keep(vec![keep]);
-        let mut d = Density::default();
-        let mut snapshots = vec![];
+        let mut d = Density::new(&rows(3));
+        d.few_at_most = few;
         let (mut opened, mut closed) = (0, vec![false; items.len()]);
         while opened < items.len() || closed.iter().any(|c| !c) {
             // Open up to the next few starts, then close everything ending before the last.
@@ -1487,9 +2156,9 @@ mod tests {
             let lag = if next(3) == 0 { 0 } else { next(5_000) as i64 };
             let frontier = now.saturating_sub(lag);
             d.grow(store.items(), &map, condition, frontier);
-            snapshots.push((d.clone(), store.items().clone(), frontier));
+            seen(&d, store.items(), frontier);
         }
-        (store, d, snapshots)
+        (store, d)
     }
 
     fn all() -> Span {
@@ -1698,7 +2367,7 @@ mod tests {
             });
             store.apply_batch(&ops, 8).unwrap();
         }
-        let d = Density::of(store.items(), &map, condition);
+        let d = Density::of(&one_row(), store.items(), &map, condition);
         assert_eq!(d.driving.len(), 2, "both driven items are short");
         let w = 0..10;
         assert!(!d.crowded(&w, 100.0));
@@ -1717,14 +2386,14 @@ mod tests {
             0,
             escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
         );
-        let (store, _, _) = grown(0x5ea1, all());
+        let (store, _) = grown(0x5ea1, all());
         let items = store.items();
         // 600,000 ticks of the store's 2,000,000 of starts.
         let axis = -1_000_000..-400_000;
-        let mut d = Density::within(&axis);
+        let mut d = Density::within(&one_row(), &axis);
         d.grow(items, &map, condition, Tick::MAX);
         assert_eq!(
-            d.levels[0].shift, 3,
+            d.ladder.levels[0].shift, 3,
             "75,000 buckets of 8 ticks, where 2^17 buckets of 4 can't span the axis"
         );
         let top_starting = |from: i64, to: i64| {
@@ -1769,11 +2438,11 @@ mod tests {
             0,
             escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
         );
-        let (store, _, _) = grown(0x7a11, all());
-        let built = Density::of(store.items(), &map, condition);
+        let (store, _) = grown(0x7a11, all());
+        let built = Density::of(&rows(3), store.items(), &map, condition);
         let mut closed: Vec<Closed> = store.items().values().filter_map(Closed::of).collect();
         closed.sort_by_key(|c| (c.end, c.id));
-        let mut tallied = Density::default();
+        let mut tallied = Density::new(&rows(3));
         let mut rng = 0x9e37_u64;
         let mut next = |n: u64| {
             rng ^= rng << 13;
@@ -1794,6 +2463,13 @@ mod tests {
             let to = from + 1 + next(3_000_000) as i64;
             let per = [0.0, 1.0, 37.0, 4096.0, 1e9][next(5) as usize];
             assert_eq!(tallied.count(from, to, per), built.count(from, to, per));
+            for r in 0..3 {
+                assert_eq!(
+                    row_count(&tallied, r, from, to, per),
+                    row_count(&built, r, from, to, per),
+                    "row {r}"
+                );
+            }
             let w = from..to;
             assert_eq!(tallied.crowded(&w, 800.0), built.crowded(&w, 800.0));
         }
@@ -1809,8 +2485,8 @@ mod tests {
             0,
             escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
         );
-        let (store, grown, _) = grown(0x5eed, all());
-        let built = Density::of(store.items(), &map, condition);
+        let (store, grown) = grown(0x5eed, all());
+        let built = Density::of(&rows(3), store.items(), &map, condition);
         assert_eq!(grown.items(), built.items());
         assert_eq!(grown.items(), store.items().len() as u64);
         assert_eq!(grown.longest, built.longest);
@@ -1832,6 +2508,13 @@ mod tests {
             let to = from + 1 + next(3_000_000) as i64;
             let per = [0.0, 1.0, 37.0, 4096.0, 1e9][next(5) as usize];
             assert_eq!(grown.count(from, to, per), built.count(from, to, per));
+            for r in 0..3 {
+                assert_eq!(
+                    row_count(&grown, r, from, to, per),
+                    row_count(&built, r, from, to, per),
+                    "row {r}"
+                );
+            }
             let w = from..to;
             let ids = |d: &Density| -> Vec<Id> {
                 d.meeting(store.items(), &map, &w, Tick::MAX)
@@ -1844,12 +2527,19 @@ mod tests {
 
     #[test]
     fn a_growing_density_finds_every_item_and_counts_every_counted_one_at_each_snapshot() {
+        // At the default, each row's few starts kept apart; at 200, each row past them in levels
+        // of its own.
+        for few in [FEW_AT_MOST, 200] {
+            growing_at_each_snapshot(few);
+        }
+    }
+
+    fn growing_at_each_snapshot(few: usize) {
         let map = Mapping::new(
             0,
             0,
             escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
         );
-        let (_, _, snapshots) = grown(0xfeed, all());
         let mut rng = 0x77_u64;
         let mut next = |n: u64| {
             rng ^= rng << 13;
@@ -1857,18 +2547,34 @@ mod tests {
             rng ^= rng << 17;
             rng % n
         };
-        assert!(snapshots.len() > 50);
-        for (d, items, frontier) in snapshots.iter().step_by(5) {
-            let levels = &d.levels;
+        let (mut steps, mut own) = (0, 0);
+        grown_seeing(0xfeed, all(), few, |d, items, frontier| {
+            steps += 1;
+            if steps % 5 != 1 {
+                return;
+            }
+            let levels = &d.ladder.levels;
             assert!(levels[0].counts.len() <= FINEST && levels.last().unwrap().counts.len() <= 2);
             assert!(levels.windows(2).all(|l| l[1].shift == l[0].shift + 1));
             // Counted: the items anchored before the frontier, as a density built over them.
             let counted: BTreeMap<Id, Item> = (items.iter())
-                .filter(|(id, _)| id.anchor < *frontier)
+                .filter(|(id, _)| id.anchor < frontier)
                 .map(|(id, i)| (*id, i.clone()))
                 .collect();
-            let built = Density::of(&counted, &map, condition);
+            let built = Density::of(&rows(3), &counted, &map, condition);
             assert_eq!(d.items(), built.items());
+            // Each row's levels of its own are the ladder's.
+            let shape = |l: &[Level]| -> Vec<(u8, i64, usize)> {
+                l.iter()
+                    .map(|l| (l.shift, l.first, l.counts.len()))
+                    .collect()
+            };
+            for c in d.rows.iter().flat_map(|r| [&r.starts, &r.marks]) {
+                if let Counts::Own(l) = c {
+                    assert_eq!(shape(&l.levels), shape(levels));
+                    own += 1;
+                }
+            }
             for _ in 0..40 {
                 let from = -2_100_000 + next(4_500_000) as i64;
                 let w = from..from + 1 + next(400_000) as i64;
@@ -1878,14 +2584,25 @@ mod tests {
                     built.count(w.start, w.end, per)
                 );
                 // And at the finest level, against the counted items' starts bucket by bucket.
-                let s = d.levels[0].shift;
+                let s = d.ladder.levels[0].shift;
                 let (a, b) = (w.start >> s, (w.end - 1) >> s);
-                let inside = (counted.values()).filter(|i| (a..=b).contains(&(i.start >> s)));
+                let bucketed = |i: &&Item| (a..=b).contains(&(i.start >> s));
+                let inside = counted.values().filter(bucketed);
                 let marked = inside.clone().filter(|i| condition(i)).count() as u64;
                 assert_eq!(
                     d.count(w.start, w.end, 0.0),
-                    (inside.count() as u64, marked)
+                    (inside.clone().count() as u64, marked)
                 );
+                // Each row its own kind's, by bucket, however it keeps them.
+                for r in 0..3u16 {
+                    let of = inside.clone().filter(|i| i.id.kind == KindId(r));
+                    let marked = of.clone().filter(|i| condition(i)).count() as u64;
+                    assert_eq!(
+                        row_count(d, usize::from(r), w.start, w.end, 0.0),
+                        (of.count() as u64, marked),
+                        "row {r}"
+                    );
+                }
                 // Found: every item the window meets, an open one reaching past it.
                 let want: Vec<Id> = (items.values())
                     .filter(|i| i.start < w.end && i.end.unwrap_or(Tick::MAX) >= w.start)
@@ -1896,7 +2613,13 @@ mod tests {
                     .collect();
                 assert_eq!(got, want, "{w:?} at {frontier}");
             }
-        }
+        });
+        assert!(steps > 50);
+        assert_eq!(
+            own > 0,
+            few < FEW_AT_MOST,
+            "{own} rows' counts in levels at {few}"
+        );
     }
 
     #[test]
@@ -1910,7 +2633,7 @@ mod tests {
             start: -500_000,
             end: 500_000,
         };
-        let (store, d, _) = grown(0xabcd, keep);
+        let (store, d) = grown(0xabcd, keep);
         let w = -3_000_000..3_000_000;
         let found: Vec<Id> = (d.meeting(store.items(), &map, &w, Tick::MAX))
             .map(|i| i.id)
@@ -2059,7 +2782,7 @@ mod tests {
                 ];
                 store.apply_batch(&ops, 8).unwrap();
             }
-            let d = Density::of(store.items(), &map, condition);
+            let d = Density::of(&one_row(), store.items(), &map, condition);
             for _ in 0..400 {
                 let from = origin - 100_000 + next(4_200_000) as i64;
                 let to = from + 1 + next(4_000_000) as i64;
@@ -2140,12 +2863,12 @@ mod tests {
         let n = 2_000;
         let (plain, parted) = (transfers(n, false), transfers(n, true));
         assert_eq!(parted.len() as i64, 5 * n);
-        let built = Density::of(&parted, &map, condition);
-        let mut tallied = Density::default();
+        let built = Density::of(&rows(2), &parted, &map, condition);
+        let mut tallied = Density::new(&rows(2));
         let mut closed: Vec<Closed> = parted.values().filter_map(Closed::of).collect();
         closed.sort_by_key(|c| (c.end, c.id));
         tallied.tally(&closed, &map);
-        let alone = Density::of(&plain, &map, condition);
+        let alone = Density::of(&rows(2), &plain, &map, condition);
         assert_eq!((built.items(), alone.items()), (5 * n as u64, n as u64));
         // Windows of 100 to 200,000 ticks over 800 points: from 8 transfers to all of them.
         let (mut sparse, mut crowded) = (0, 0);
@@ -2179,5 +2902,43 @@ mod tests {
             tallied.count(i64::MIN / 2, i64::MAX / 2, 1e18),
             (n as u64, marked)
         );
+    }
+
+    /// Each row counts every item of its kinds where it starts, a part as well as an item of no
+    /// other, and marks its own conditions: the transfers in row 0, their parts and the parts'
+    /// conditions in row 1, from the store and from the pass's tally, at every scale. The ladder
+    /// that says where a track is crowded counts the transfers alone.
+    #[test]
+    fn each_row_counts_its_own_items_parts_included_and_its_own_conditions() {
+        let map = Mapping::new(
+            0,
+            0,
+            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
+        );
+        let n = 2_000;
+        let parted = transfers(n, true);
+        let built = Density::of(&rows(2), &parted, &map, condition);
+        let mut tallied = Density::new(&rows(2));
+        let mut closed: Vec<Closed> = parted.values().filter_map(Closed::of).collect();
+        closed.sort_by_key(|c| (c.end, c.id));
+        tallied.tally(&closed, &map);
+        let marked = (0..n).filter(|k| k % 3 == 0).count() as u64;
+        let all = (i64::MIN / 2, i64::MAX / 2);
+        for d in [&built, &tallied] {
+            assert_eq!(d.rows(), [0, 1]);
+            for per in [0.0, 1.0, 64.0, 1e18] {
+                assert_eq!(
+                    row_count(d, 0, all.0, all.1, per),
+                    (n as u64, 0),
+                    "at {per}"
+                );
+                assert_eq!(row_count(d, 1, all.0, all.1, per), (4 * n as u64, marked));
+            }
+            assert_eq!(d.count(all.0, all.1, 0.0), (n as u64, marked));
+            // The transfer at 1,000 and its parts at 1,000 to 1,060, the last a condition there.
+            assert_eq!(row_count(d, 0, 1_000, 1_100, 0.0), (1, 0));
+            assert_eq!(row_count(d, 1, 1_000, 1_100, 0.0), (4, 0));
+            assert_eq!(row_count(d, 1, 1_200, 1_300, 0.0), (4, 1), "transfer 12's");
+        }
     }
 }

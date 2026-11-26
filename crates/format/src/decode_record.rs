@@ -12,7 +12,7 @@ use std::ops::Range;
 /// The record's kind.
 pub const KIND: u8 = 192;
 /// The version of the record this module writes and reads.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 /// The most the head, the density overview, one checkpoint and one checkpoint frame decode to.
 pub const MAX_HEAD: usize = 64 << 20;
 pub const MAX_DENSITY: usize = 64 << 20;
@@ -194,19 +194,50 @@ pub struct Head {
     pub frames: Vec<Frame>,
 }
 
-/// One analysis's density overview: its finest level's shift, and its counts.
+/// One analysis's density overview: each of its rows' that counts an item, in order of row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Density {
+    pub rows: Vec<RowDensity>,
+}
+
+/// One row's density overview: the row, its finest level's shift, and its counts, in order of
+/// what they count.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowDensity {
+    pub row: u8,
     pub shift: u8,
     pub counts: Vec<Count>,
 }
 
-/// How many items of a kind start in each bucket of the finest level, starts or conditions: each
-/// bucket that isn't 0, by its index, in order.
+/// What a row's count counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CountOf {
+    /// The starts of the row's items that have no parent.
+    Tops,
+    /// The starts of those that have one.
+    Children,
+    /// The row's conditions.
+    Conditions,
+}
+
+impl CountOf {
+    /// As the record writes it.
+    pub fn byte(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_byte(b: u8) -> Option<Self> {
+        [Self::Tops, Self::Children, Self::Conditions]
+            .get(usize::from(b))
+            .copied()
+    }
+}
+
+/// How many of a row's items start in each bucket of its finest level, as `of` says: each bucket
+/// that isn't 0, by its index, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Count {
-    pub kind: u16,
-    pub conditions: bool,
+    pub of: CountOf,
     pub buckets: Vec<(u64, u64)>,
 }
 
@@ -933,50 +964,65 @@ fn write_head(head: &Head) -> Result<WHead, RecordError> {
     })
 }
 
+/// One row's density overview as a walk finds it before its buckets: the row, its finest level's
+/// shift, its first and last bucket that isn't 0 over its counts, None where none is, and how many
+/// buckets each count holds that aren't 0, by `CountOf`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowSpan {
+    pub row: u8,
+    pub shift: u8,
+    pub span: Option<(u64, u64)>,
+    pub buckets: [u64; 3],
+}
+
 /// A density overview as a reader walks it: the writer's `Density`, or one analysis's read from
 /// a record's bytes as it goes (`Opened::density`).
 pub trait DensityWalk {
-    /// Its finest level's shift.
-    fn shift(&self) -> u8;
-    /// Whether it has a count, buckets in it or none.
-    fn has_counts(&self) -> bool;
-    /// Its first and last bucket that isn't 0, over every count; None where none is.
-    fn span(&self) -> Option<(u64, u64)>;
-    /// Each count's buckets that aren't 0, in order, as `(conditions, bucket, n)`: whether the
-    /// count is of conditions, the bucket's index and how many start in it.
-    fn walk(&self, each: impl FnMut(bool, u64, u64));
+    /// Each row's, in order of row.
+    fn rows(&self) -> Vec<RowSpan>;
+    /// Each count's buckets that aren't 0, in order, as `(row, of, bucket, n)`: the row's place
+    /// in `rows`, what the count counts, the bucket's index at the row's shift and how many start
+    /// in it.
+    fn walk(&self, each: impl FnMut(usize, CountOf, u64, u64));
 }
 
 impl DensityWalk for Density {
-    fn shift(&self) -> u8 {
-        self.shift
+    fn rows(&self) -> Vec<RowSpan> {
+        (self.rows.iter())
+            .map(|r| {
+                let first = r.counts.iter().filter_map(|c| c.buckets.first()).min();
+                let last = r.counts.iter().filter_map(|c| c.buckets.last()).max();
+                let mut buckets = [0; 3];
+                for c in &r.counts {
+                    buckets[c.of as usize] += c.buckets.len() as u64;
+                }
+                RowSpan {
+                    row: r.row,
+                    shift: r.shift,
+                    span: first.zip(last).map(|(&(a, _), &(b, _))| (a, b)),
+                    buckets,
+                }
+            })
+            .collect()
     }
 
-    fn has_counts(&self) -> bool {
-        !self.counts.is_empty()
-    }
-
-    fn span(&self) -> Option<(u64, u64)> {
-        let first = self.counts.iter().filter_map(|c| c.buckets.first()).min();
-        let last = self.counts.iter().filter_map(|c| c.buckets.last()).max();
-        first.zip(last).map(|(&(a, _), &(b, _))| (a, b))
-    }
-
-    fn walk(&self, mut each: impl FnMut(bool, u64, u64)) {
-        for c in &self.counts {
-            for &(j, n) in &c.buckets {
-                each(c.conditions, j, n);
+    fn walk(&self, mut each: impl FnMut(usize, CountOf, u64, u64)) {
+        for (k, r) in self.rows.iter().enumerate() {
+            for c in &r.counts {
+                for &(j, n) in &c.buckets {
+                    each(k, c.of, j, n);
+                }
             }
         }
     }
 }
 
-/// What a walk over one analysis's encoded density sees, in order: its shift, then each count's
-/// kind and conditions followed by its buckets, each as its distance past the one before and its
-/// count, and its end.
+/// What a walk over one analysis's encoded density sees, in order: each row's row and shift, then
+/// each of its counts' byte saying what it counts followed by its buckets, each as its distance
+/// past the one before and its count; and its end.
 trait Sink {
-    fn shift(&mut self, shift: u8);
-    fn count(&mut self, kind: u16, conditions: bool);
+    fn row(&mut self, row: u8, shift: u8);
+    fn count(&mut self, of: u8);
     fn bucket(&mut self, zeros: u64, n: u64);
     fn end(&mut self);
 }
@@ -1025,10 +1071,6 @@ impl Enc<'_> {
         self.varint(10, 1)
     }
 
-    fn u16(&mut self) -> postcard::Result<u16> {
-        self.varint(3, 3).map(|v| v as u16)
-    }
-
     /// A sequence's length: a `usize` varint, as wide as the platform's.
     fn len(&mut self) -> postcard::Result<usize> {
         self.len_of(usize::BITS).map(|v| v as usize)
@@ -1042,24 +1084,18 @@ impl Enc<'_> {
         }
     }
 
-    fn bool(&mut self) -> postcard::Result<bool> {
-        match self.byte()? {
-            0 => Ok(false),
-            1 => Ok(true),
-            _ => Err(postcard::Error::DeserializeBadBool),
-        }
-    }
-
-    /// One analysis's density: its shift, then its counts, each a kind, whether it counts
-    /// conditions and its buckets. `WDensityOut` writes it.
+    /// One analysis's density: its rows, each its row, its shift and its counts, each a byte
+    /// saying what it counts and its buckets. `WRowOut` writes it.
     fn density(&mut self, sink: &mut impl Sink) -> postcard::Result<()> {
-        sink.shift(self.byte()?);
         for _ in 0..self.len()? {
-            let (kind, conditions) = (self.u16()?, self.bool()?);
-            sink.count(kind, conditions);
+            let (row, shift) = (self.byte()?, self.byte()?);
+            sink.row(row, shift);
             for _ in 0..self.len()? {
-                let zeros = self.u64()?;
-                sink.bucket(zeros, self.u64()?);
+                sink.count(self.byte()?);
+                for _ in 0..self.len()? {
+                    let zeros = self.u64()?;
+                    sink.bucket(zeros, self.u64()?);
+                }
             }
         }
         sink.end();
@@ -1067,17 +1103,27 @@ impl Enc<'_> {
     }
 }
 
+/// One row's density as a walk placed it: the row, its shift, what each of its counts counts, its
+/// span, and its counts' buckets that aren't 0, by `CountOf`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RowPlaced {
+    row: u8,
+    shift: u8,
+    counts: Vec<CountOf>,
+    span: Option<(u64, u64)>,
+    buckets: [u64; 3],
+}
+
 /// One analysis's density held to its rules as it is walked, its buckets to the `length` of the
 /// axis: what reading it whole held them to.
 struct Check {
     length: i64,
-    shift: u8,
+    /// The row's buckets at its shift.
     buckets: u64,
-    kinds: Vec<(u16, bool)>,
+    rows: Vec<RowPlaced>,
     next: u64,
-    /// The count's first bucket, and the span of those before it.
+    /// The count's first bucket.
     first: Option<u64>,
-    span: Option<(u64, u64)>,
     broke: Option<String>,
 }
 
@@ -1085,12 +1131,10 @@ impl Check {
     fn new(length: i64) -> Self {
         Self {
             length,
-            shift: 0,
             buckets: 0,
-            kinds: vec![],
+            rows: vec![],
             next: 0,
             first: None,
-            span: None,
             broke: None,
         }
     }
@@ -1099,31 +1143,50 @@ impl Check {
         self.broke.get_or_insert_with(|| why.to_owned());
     }
 
-    /// The count's buckets into the span.
+    /// The count's buckets into its row's span.
     fn ended(&mut self) {
-        if let Some(a) = self.first.take() {
+        if let Some(a) = self.first.take()
+            && let Some(r) = self.rows.last_mut()
+        {
             let b = self.next - 1;
-            self.span = Some(self.span.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
+            r.span = Some(r.span.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
         }
     }
 }
 
 impl Sink for Check {
-    fn shift(&mut self, shift: u8) {
-        self.shift = shift;
+    fn row(&mut self, row: u8, shift: u8) {
+        self.ended();
+        if self.rows.last().is_some_and(|p| p.row >= row) {
+            self.broke("density rows out of order, or one twice");
+        }
         match shift <= MAX_SHIFT {
             true => self.buckets = (self.length.max(0) as u64).div_ceil(1u64 << shift),
             false => self.broke("a density shift past 62"),
         }
+        self.rows.push(RowPlaced {
+            row,
+            shift,
+            counts: vec![],
+            span: None,
+            buckets: [0; 3],
+        });
     }
 
-    fn count(&mut self, kind: u16, conditions: bool) {
+    fn count(&mut self, of: u8) {
         self.ended();
-        if self.kinds.last().is_some_and(|&p| p >= (kind, conditions)) {
-            self.broke("density counts out of order of kind, or one twice");
-        }
-        self.kinds.push((kind, conditions));
         self.next = 0;
+        let Some(of) = CountOf::from_byte(of) else {
+            return self.broke("a density count of nothing a row counts");
+        };
+        let Some(r) = self.rows.last_mut() else {
+            return;
+        };
+        let ordered = r.counts.last().is_none_or(|&p| p < of);
+        r.counts.push(of);
+        if !ordered {
+            self.broke("density counts out of order, or one twice");
+        }
     }
 
     #[inline(always)]
@@ -1139,6 +1202,11 @@ impl Sink for Check {
         }
         self.first.get_or_insert(at);
         self.next = at + 1;
+        if let Some(r) = self.rows.last_mut()
+            && let Some(&of) = r.counts.last()
+        {
+            r.buckets[of as usize] += 1;
+        }
     }
 
     fn end(&mut self) {
@@ -1147,20 +1215,21 @@ impl Sink for Check {
 }
 
 /// Each bucket of one analysis's density, its index from the distances before it, handed on with
-/// its count's place and whether that count is of conditions.
+/// its row's place and what its count counts.
 struct Each<F> {
-    count: usize,
-    conditions: bool,
+    row: usize,
+    of: u8,
     next: u64,
     each: F,
 }
 
-impl<F: FnMut(usize, bool, u64, u64)> Sink for Each<F> {
-    fn shift(&mut self, _: u8) {}
+impl<F: FnMut(usize, u8, u64, u64)> Sink for Each<F> {
+    fn row(&mut self, _: u8, _: u8) {
+        self.row = self.row.wrapping_add(1);
+    }
 
-    fn count(&mut self, _: u16, conditions: bool) {
-        self.count = self.count.wrapping_add(1);
-        self.conditions = conditions;
+    fn count(&mut self, of: u8) {
+        self.of = of;
         self.next = 0;
     }
 
@@ -1168,19 +1237,17 @@ impl<F: FnMut(usize, bool, u64, u64)> Sink for Each<F> {
     fn bucket(&mut self, zeros: u64, n: u64) {
         let at = self.next.saturating_add(zeros);
         self.next = at.saturating_add(1);
-        (self.each)(self.count, self.conditions, at, n);
+        (self.each)(self.row, self.of, at, n);
     }
 
     fn end(&mut self) {}
 }
 
-/// One analysis's density in a record's density overview, held to its rules: its shift, its
-/// counts' kinds, its span and its place in the overview's decoded bytes.
+/// One analysis's density in a record's density overview, held to its rules: its rows and its
+/// place in the overview's decoded bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Placed {
-    shift: u8,
-    kinds: Vec<(u16, bool)>,
-    span: Option<(u64, u64)>,
+    rows: Vec<RowPlaced>,
     at: Range<usize>,
 }
 
@@ -1209,9 +1276,7 @@ impl Densities {
                     each.push(match c.broke {
                         Some(why) => Err(RecordError(why)),
                         None => Ok(Placed {
-                            shift: c.shift,
-                            kinds: c.kinds,
-                            span: c.span,
+                            rows: c.rows,
                             at: from..e.at,
                         }),
                     });
@@ -1258,18 +1323,18 @@ pub struct DensityRead<'a> {
 }
 
 impl DensityRead<'_> {
-    /// Each count's kind and whether it counts conditions, in order.
-    pub fn kinds(&self) -> &[(u16, bool)] {
-        &self.placed.kinds
-    }
-
-    /// Each bucket with its count's place in `kinds` and whether that count is of conditions.
-    fn each(&self, each: impl FnMut(usize, bool, u64, u64)) {
+    /// Each bucket with its row's place in `rows` and what its count counts.
+    fn each(&self, mut each: impl FnMut(usize, CountOf, u64, u64)) {
         let mut sink = Each {
-            count: usize::MAX,
-            conditions: false,
+            row: usize::MAX,
+            of: 0,
             next: 0,
-            each,
+            each: |row, of, at, n| {
+                // Every count's byte was held to `CountOf` as the record opened.
+                if let Some(of) = CountOf::from_byte(of) {
+                    each(row, of, at, n);
+                }
+            },
         };
         let mut e = Enc {
             bytes: self.bytes,
@@ -1281,85 +1346,99 @@ impl DensityRead<'_> {
 
     /// The overview as the writer's `Density`, its buckets in lists.
     pub fn to_density(&self) -> Density {
-        let mut counts: Vec<Count> = (self.placed.kinds.iter())
-            .map(|&(kind, conditions)| Count {
-                kind,
-                conditions,
-                buckets: vec![],
+        let mut rows: Vec<RowDensity> = (self.placed.rows.iter())
+            .map(|r| RowDensity {
+                row: r.row,
+                shift: r.shift,
+                counts: (r.counts.iter())
+                    .map(|&of| Count {
+                        of,
+                        buckets: vec![],
+                    })
+                    .collect(),
             })
             .collect();
-        self.each(|k, _, at, n| {
-            if let Some(c) = counts.get_mut(k) {
-                c.buckets.push((at, n));
+        self.each(|row, of, j, n| {
+            let count = (rows.get_mut(row)).and_then(|r| r.counts.iter_mut().find(|c| c.of == of));
+            if let Some(c) = count {
+                c.buckets.push((j, n));
             }
         });
-        Density {
-            shift: self.placed.shift,
-            counts,
-        }
+        Density { rows }
     }
 }
 
 impl DensityWalk for DensityRead<'_> {
-    fn shift(&self) -> u8 {
-        self.placed.shift
+    fn rows(&self) -> Vec<RowSpan> {
+        (self.placed.rows.iter())
+            .map(|r| RowSpan {
+                row: r.row,
+                shift: r.shift,
+                span: r.span,
+                buckets: r.buckets,
+            })
+            .collect()
     }
 
-    fn has_counts(&self) -> bool {
-        !self.placed.kinds.is_empty()
-    }
-
-    fn span(&self) -> Option<(u64, u64)> {
-        self.placed.span
-    }
-
-    fn walk(&self, mut each: impl FnMut(bool, u64, u64)) {
-        self.each(|_, conditions, at, n| each(conditions, at, n));
+    fn walk(&self, each: impl FnMut(usize, CountOf, u64, u64)) {
+        self.each(each);
     }
 }
 
 /// `d` as the record writes it, each bucket's index as its distance from the one before: what
 /// `Enc::density` reads back. Checked first, so that it writes from `d` itself.
-fn write_density(d: &Density) -> Result<WDensityOut<'_>, RecordError> {
-    for c in &d.counts {
-        let mut next = 0u64;
-        for &(at, n) in &c.buckets {
+fn write_density(d: &Density) -> Result<Vec<WRowOut<'_>>, RecordError> {
+    for (k, r) in d.rows.iter().enumerate() {
+        check(
+            r.shift <= MAX_SHIFT && (k == 0 || d.rows[k - 1].row < r.row),
+            "density rows out of order, or a shift past 62",
+        )?;
+        for (i, c) in r.counts.iter().enumerate() {
             check(
-                at >= next && n >= 1,
-                "density buckets out of order, or of 0",
+                i == 0 || r.counts[i - 1].of < c.of,
+                "density counts out of order",
             )?;
-            next = at + 1;
+            let mut next = 0u64;
+            for &(at, n) in &c.buckets {
+                check(
+                    at >= next && n >= 1,
+                    "density buckets out of order, or of 0",
+                )?;
+                next = at + 1;
+            }
         }
     }
-    let counts = (d.counts.iter())
-        .map(|c| WCountOut {
-            kind: c.kind,
-            conditions: c.conditions,
-            buckets: Deltas(&c.buckets),
+    let rows = (d.rows.iter())
+        .map(|r| WRowOut {
+            row: r.row,
+            shift: r.shift,
+            counts: (r.counts.iter())
+                .map(|c| WCountOut {
+                    of: c.of.byte(),
+                    buckets: Deltas(&c.buckets),
+                })
+                .collect(),
         })
         .collect();
-    Ok(WDensityOut {
-        shift: d.shift,
-        counts,
-    })
+    Ok(rows)
 }
 
-/// `WDensity` as written, from the density's own buckets.
+/// A row's density as written, from the density's own buckets.
 #[derive(Serialize)]
-struct WDensityOut<'a> {
+struct WRowOut<'a> {
+    row: u8,
     shift: u8,
     counts: Vec<WCountOut<'a>>,
 }
 
 #[derive(Serialize)]
 struct WCountOut<'a> {
-    kind: u16,
-    conditions: bool,
+    of: u8,
     buckets: Deltas<'a>,
 }
 
-/// Buckets in order, each written as `WCount` holds it: its index less the one after the bucket
-/// before, and its count.
+/// Buckets in order, each written as its index less the one after the bucket before, and its
+/// count.
 struct Deltas<'a>(&'a [(u64, u64)]);
 
 impl Serialize for Deltas<'_> {
@@ -1845,23 +1924,33 @@ mod tests {
     }
 
     /// A density overview reads back as it was written: each bucket's index from its distance
-    /// to the one before, its counts, its kind and whether they are conditions, at its shift. The
-    /// buckets lie far enough apart that an index written in place of its distance reads back
-    /// as another.
+    /// to the one before, its counts, what each counts, and each row's row and shift. The buckets
+    /// lie far enough apart that an index written in place of its distance reads back as another.
     #[test]
     fn a_density_overview_reads_back_as_written() {
         let d = Density {
-            shift: 3,
-            counts: vec![
-                Count {
-                    kind: 0,
-                    conditions: false,
-                    buckets: vec![(0, 2), (5, 1), (6, 7), (900, 1)],
+            rows: vec![
+                RowDensity {
+                    row: 0,
+                    shift: 3,
+                    counts: vec![Count {
+                        of: CountOf::Tops,
+                        buckets: vec![(0, 2), (5, 1), (6, 7), (900, 1)],
+                    }],
                 },
-                Count {
-                    kind: 2,
-                    conditions: true,
-                    buckets: vec![(4, 1), (40, 3)],
+                RowDensity {
+                    row: 3,
+                    shift: 5,
+                    counts: vec![
+                        Count {
+                            of: CountOf::Children,
+                            buckets: vec![(4, 1), (40, 3)],
+                        },
+                        Count {
+                            of: CountOf::Conditions,
+                            buckets: vec![(40, 1)],
+                        },
+                    ],
                 },
             ],
         };
@@ -1869,8 +1958,28 @@ mod tests {
         let read = Densities::read(raw, 1, 1 << 16);
         assert_eq!(walked(&read), [Ok(d.clone())]);
         let placed = read.each[0].as_ref().unwrap();
-        assert_eq!(placed.kinds, [(0, false), (2, true)]);
-        assert_eq!(placed.span, Some((0, 900)), "its first and last bucket");
+        let rows: Vec<_> = (placed.rows.iter())
+            .map(|r| (r.row, r.shift, r.counts.clone(), r.span, r.buckets))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (0, 3, vec![CountOf::Tops], Some((0, 900)), [4, 0, 0]),
+                (
+                    3,
+                    5,
+                    vec![CountOf::Children, CountOf::Conditions],
+                    Some((4, 40)),
+                    [0, 2, 1]
+                ),
+            ],
+            "each row's first and last bucket, and its buckets by count"
+        );
+        let walked = DensityRead {
+            placed,
+            bytes: &read.raw[placed.at.clone()],
+        };
+        assert_eq!(walked.rows(), d.rows(), "as the writer's density says");
     }
 
     /// A varint reads as postcard reads it: each width's, the 32-bit platform's lengths too
@@ -1916,39 +2025,35 @@ mod tests {
                 theirs(p32, b),
                 "a 32-bit length {b:?}"
             );
-            let p16 = postcard::take_from_bytes::<u16>(b).map(|(v, r)| (u64::from(v), r));
-            assert_eq!(
-                ours(b, |e| e.u16().map(u64::from)),
-                theirs(p16, b),
-                "u16 {b:?}"
-            );
         }
     }
 
-    /// The density overview as the record's reader read it whole before it walked it in place:
-    /// every analysis's buckets in lists, each held to its rules.
+    /// The density overview read whole by serde, as a model of the walk in place: every
+    /// analysis's buckets in lists, each held to its rules.
     #[derive(Deserialize)]
-    struct WDensity {
+    struct WRow {
+        row: u8,
         shift: u8,
         counts: Vec<WCount>,
     }
 
     #[derive(Deserialize)]
     struct WCount {
-        kind: u16,
-        conditions: bool,
+        of: u8,
         buckets: Vec<(u64, u64)>,
     }
 
     fn whole(raw: &[u8], n: usize, length: i64) -> Vec<Result<Density, RecordError>> {
-        let one = |w: WDensity| -> Result<Density, RecordError> {
+        let row = |w: WRow| -> Result<RowDensity, RecordError> {
             check(w.shift <= MAX_SHIFT, "a density shift past 62")?;
             let buckets = (length.max(0) as u64).div_ceil(1u64 << w.shift);
             let mut counts: Vec<Count> = vec![];
             for c in w.counts {
+                let of = CountOf::from_byte(c.of)
+                    .ok_or_else(|| RecordError("a density count of nothing a row counts".into()))?;
                 check(
-                    (counts.last()).is_none_or(|p| (p.kind, p.conditions) < (c.kind, c.conditions)),
-                    "density counts out of order of kind, or one twice",
+                    counts.last().is_none_or(|p| p.of < of),
+                    "density counts out of order, or one twice",
                 )?;
                 let (mut out, mut next) = (vec![], 0u64);
                 for (zeros, n) in c.buckets {
@@ -1961,18 +2066,25 @@ mod tests {
                     out.push((at, n));
                     next = at + 1;
                 }
-                counts.push(Count {
-                    kind: c.kind,
-                    conditions: c.conditions,
-                    buckets: out,
-                });
+                counts.push(Count { of, buckets: out });
             }
-            Ok(Density {
+            Ok(RowDensity {
+                row: w.row,
                 shift: w.shift,
                 counts,
             })
         };
-        match from_bytes::<Vec<WDensity>>(raw, "the density overview") {
+        let one = |ws: Vec<WRow>| -> Result<Density, RecordError> {
+            let mut rows: Vec<RowDensity> = vec![];
+            for w in ws {
+                let ordered = rows.last().is_none_or(|p| p.row < w.row);
+                let r = row(w);
+                check(ordered, "density rows out of order, or one twice")?;
+                rows.push(r?);
+            }
+            Ok(Density { rows })
+        };
+        match from_bytes::<Vec<Vec<WRow>>>(raw, "the density overview") {
             Ok(ws) if ws.len() == n => ws.into_iter().map(one).collect(),
             Ok(_) => (0..n)
                 .map(|_| bad("a density overview not of each analysis"))
@@ -2000,44 +2112,63 @@ mod tests {
     /// late, and over every cut and every changed byte of one that holds.
     #[test]
     fn a_density_overview_read_in_place_reads_as_it_did_whole() {
-        let count = |kind, conditions, buckets: Vec<(u64, u64)>| Count {
-            kind,
-            conditions,
-            buckets,
-        };
+        let count = |of, buckets: Vec<(u64, u64)>| Count { of, buckets };
+        let row = |row, shift, counts| RowDensity { row, shift, counts };
         let good = vec![
             Density {
-                shift: 3,
-                counts: vec![
-                    count(0, false, vec![(0, 2), (5, 1), (6, 7), (900, 1)]),
-                    count(0, true, vec![(5, 1)]),
-                    count(2, false, vec![(40, 3)]),
+                rows: vec![
+                    row(
+                        0,
+                        3,
+                        vec![
+                            count(CountOf::Tops, vec![(0, 2), (5, 1), (6, 7), (900, 1)]),
+                            count(CountOf::Conditions, vec![(5, 1)]),
+                        ],
+                    ),
+                    row(2, 4, vec![count(CountOf::Children, vec![(40, 3)])]),
                 ],
             },
             Density::default(),
             Density {
-                shift: 10,
-                counts: vec![count(1, false, vec![]), count(4, true, vec![(5, 300)])],
+                rows: vec![
+                    row(1, 10, vec![count(CountOf::Tops, vec![])]),
+                    row(
+                        4,
+                        10,
+                        vec![
+                            count(CountOf::Children, vec![(2, 1)]),
+                            count(CountOf::Conditions, vec![(5, 300)]),
+                        ],
+                    ),
+                ],
             },
         ];
         let raw = encode_density(&good).unwrap();
         let length = 8 * 1000;
-        // Written as the writer writes them, the reader's rules broken one at a time.
-        // A density as postcard writes it: its shift, then each count's kind, conditions and
-        // buckets, each bucket's distance past the one before and its count.
-        type Written = (u8, Vec<(u16, bool, Vec<(u64, u64)>)>);
+        // Written as the writer writes them, the reader's rules broken one at a time. A density
+        // as postcard writes it: each row's row, shift and counts, each count's byte saying what
+        // it counts and its buckets, each bucket's distance past the one before and its count.
+        type Written = Vec<(u8, u8, Vec<(u8, Vec<(u64, u64)>)>)>;
         let as_written = |ds: &[Written]| postcard::to_allocvec(&ds.to_vec()).unwrap();
         let broken = [
-            as_written(&[(63, vec![(0, false, vec![(0, 1)])])]),
-            as_written(&[(3, vec![(2, false, vec![]), (1, false, vec![])])]),
-            as_written(&[(3, vec![(2, false, vec![]), (2, false, vec![])])]),
-            as_written(&[(3, vec![(0, false, vec![(999, 1), (0, 1)])])]),
-            as_written(&[(3, vec![(0, false, vec![(1, 1), (u64::MAX, 1)])])]),
-            as_written(&[(3, vec![(0, false, vec![(1, 0)])])]),
-            as_written(&[(3, vec![(0, false, vec![(1, 1)])]), (3, vec![])]),
+            as_written(&[vec![(0, 63, vec![(0, vec![(0, 1)])])]]),
+            as_written(&[vec![(2, 3, vec![]), (1, 3, vec![])]]),
+            as_written(&[vec![(2, 3, vec![]), (2, 3, vec![])]]),
+            as_written(&[vec![(0, 3, vec![(2, vec![]), (1, vec![])])]]),
+            as_written(&[vec![(0, 3, vec![(1, vec![]), (1, vec![])])]]),
+            as_written(&[vec![(0, 3, vec![(3, vec![(0, 1)])])]]),
+            as_written(&[vec![(0, 3, vec![(0, vec![(999, 1), (0, 1)])])]]),
+            as_written(&[vec![(0, 3, vec![(0, vec![(1, 1), (u64::MAX, 1)])])]]),
+            as_written(&[vec![(0, 3, vec![(0, vec![(1, 0)])])]]),
+            // A bucket past the last at its own row's shift, inside the last at the row's before.
+            as_written(&[vec![
+                (0, 3, vec![(0, vec![(999, 1)])]),
+                (1, 4, vec![(0, vec![(999, 1)])]),
+            ]]),
+            as_written(&[vec![(0, 3, vec![(0, vec![(1, 1)])])], vec![]]),
             [&raw[..], &[0]].concat(),
             vec![],
-            vec![1, 3, 1, 0, 2, 0],
+            vec![1, 1, 0, 3, 1, 0, 2, 0],
         ];
         let mut cases: Vec<(Vec<u8>, usize)> = vec![(raw.clone(), 3), (raw.clone(), 2)];
         cases.extend(broken.into_iter().map(|b| (b, 1)));
@@ -2045,7 +2176,7 @@ mod tests {
             cases.push((raw[..cut].to_vec(), 3));
         }
         for at in 0..raw.len() {
-            for byte in [0, 1, 2, 0x7f, 0x80, 0xff] {
+            for byte in [0, 1, 2, 3, 0x7f, 0x80, 0xff] {
                 let mut b = raw.clone();
                 b[at] = byte;
                 cases.push((b, 3));

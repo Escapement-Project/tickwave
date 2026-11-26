@@ -9,8 +9,9 @@
 //! - `record_open`: the record opened from its bytes, its head and density overview decoded and
 //!   held to their rules, and its first checkpoint frame decoded.
 //! - `record_overview`: the same record with a density overview as big as a long capture's
-//!   in its shape, 720,000 buckets over its four analyses, opened, and each analysis's overview
-//!   built from it as a view binds: the ladder, or its finest level alone as an inset's.
+//!   in its shape, 720,000 buckets over its four analyses' rows, opened, and each analysis's
+//!   overview built from it as a view binds: the ladders, or their finest levels alone as an
+//!   inset's.
 //! - `record_restore`: on a host whose forward pass hasn't run, the checkpoint a reader takes for
 //!   a window in the recording's middle: its frame decoded, the checkpoint held to the host's
 //!   rules and restored as a window chain.
@@ -21,7 +22,7 @@ use std::sync::Arc;
 
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Options, Reading, Written};
-use escapement_tickwave_decode::{Derived, Host, HostOptions, Span, Tick};
+use escapement_tickwave_decode::{Derived, Host, HostOptions, KindDecl, Schema, Span, Tick};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::track::Density;
 use escapement_tickwave_format::decode_record as rec;
@@ -190,49 +191,57 @@ fn record_open((bytes, e): (Vec<u8>, rec::Expect)) -> usize {
 }
 
 /// The written record with a density overview in the shape of a long capture's in place of its
-/// own: for each analysis three kinds counted in 60,000 buckets each over 300,000 at shift 6, and
-/// a few conditions.
-fn to_overview(ladder: bool) -> (Vec<u8>, rec::Expect, bool) {
+/// own: for each analysis three rows, each its items with no parent counted in 60,000 buckets over
+/// 300,000 at shift 6, and a few conditions in the first.
+fn to_overview(ladder: bool) -> (Vec<u8>, rec::Expect, Schema, bool) {
     let (r, recipe, reg) = to_write(());
     let w = written(&r, &recipe, &reg);
-    let count = |kind, conditions, buckets| rec::Count {
-        kind,
-        conditions,
-        buckets,
-    };
+    let count = |of, buckets| rec::Count { of, buckets };
     let density: Vec<rec::Density> = (0..w.head.analyses.len() as u64)
         .map(|a| {
-            let mut counts: Vec<rec::Count> = (0..3u64)
-                .map(|c| {
-                    let buckets = (0..60_000u64).map(|k| (k * 5 + c, (k + a) % 9 + 1));
-                    count(c as u16, false, buckets.collect())
-                })
-                .collect();
-            counts.push(count(
-                0,
-                true,
-                (0..20).map(|k| (k * 15_000 + a, 1)).collect(),
-            ));
-            counts.sort_by_key(|c| (c.kind, c.conditions));
-            rec::Density { shift: 6, counts }
+            let rows = (0..3u64).map(|c| {
+                let buckets = (0..60_000u64).map(|k| (k * 5 + c, (k + a) % 9 + 1));
+                let mut counts = vec![count(rec::CountOf::Tops, buckets.collect())];
+                if c == 0 {
+                    let marked = (0..20).map(|k| (k * 15_000 + a, 1)).collect();
+                    counts.push(count(rec::CountOf::Conditions, marked));
+                }
+                rec::RowDensity {
+                    row: c as u8,
+                    shift: 6,
+                    counts,
+                }
+            });
+            rec::Density {
+                rows: rows.collect(),
+            }
         })
         .collect();
     let (payload, _) = rec::payload(&w.head, &density, &w.chains).unwrap();
-    (rec::record(&payload), expect(&r), ladder)
+    (rec::record(&payload), expect(&r), three_rows(), ladder)
+}
+
+/// The schema of an analysis of `to_overview`'s rows: a kind in each.
+fn three_rows() -> Schema {
+    Schema::new(
+        (0..3)
+            .map(|row| KindDecl::new(format!("k{row}")).with_row(row))
+            .collect(),
+    )
 }
 
 #[library_benchmark]
 #[bench::ladder(args = (true,), setup = to_overview)]
 #[bench::finest(args = (false,), setup = to_overview)]
-fn record_overview((bytes, e, ladder): (Vec<u8>, rec::Expect, bool)) -> u64 {
+fn record_overview((bytes, e, schema, ladder): (Vec<u8>, rec::Expect, Schema, bool)) -> u64 {
     let opened = rec::Opened::open_whole(&bytes, &e).unwrap();
     let none = BTreeMap::new();
     let mut items = 0;
     for k in 0..opened.densities() {
         let d = opened.density(k).unwrap().unwrap();
         let built = match ladder {
-            true => Density::overview(&d, &none, &Mapping::IDENTITY),
-            false => Density::overview_finest(&d, &none, &Mapping::IDENTITY),
+            true => Density::overview(&schema, &d, &none, &Mapping::IDENTITY),
+            false => Density::overview_finest(&schema, &d, &none, &Mapping::IDENTITY),
         };
         items += built.items();
     }

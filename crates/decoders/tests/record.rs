@@ -766,10 +766,13 @@ fn a_record_of_another_version_or_content_or_broken_is_left_never_a_panic() {
     let w = written(&rec, &recipe, &reg);
     let e = expect(&rec);
     let payload = payload_of(&w.record);
-    // Another version, another recording's content.
-    let mut v = payload.clone();
-    v[0] = 2;
-    assert!(rec::Opened::open_whole(&rec::record(&v), &e).is_err());
+    // Another version, the one before the overview went by rows or a later one, and another
+    // recording's content.
+    for version in [1, 3] {
+        let mut v = payload.clone();
+        v[0] = version;
+        assert!(rec::Opened::open_whole(&rec::record(&v), &e).is_err());
+    }
     let mut other = e;
     other.content_id[3] ^= 1;
     let err = rec::Opened::open_whole(&w.record, &other).unwrap_err();
@@ -931,7 +934,7 @@ fn a_chain_restored_from_a_record_checkpoint_has_no_reply_on_its_first_turn_and_
 }
 
 #[test]
-fn the_density_overview_counts_each_kind_the_pass_closed_where_its_items_start() {
+fn the_density_overview_counts_each_row_the_pass_closed_where_its_items_start() {
     let (rec, recipe) = swd();
     let reg = registry();
     let w = written(&rec, &recipe, &reg);
@@ -960,60 +963,65 @@ fn the_density_overview_counts_each_kind_the_pass_closed_where_its_items_start()
         }
     }
     let length = rec.length();
+    use rec::CountOf::{Children, Conditions, Tops};
+    type Counts = BTreeMap<(u8, rec::CountOf), BTreeMap<u64, u64>>;
     for (k, b) in binding.analyses.iter().enumerate() {
         let d = &w.density[k];
         let schema = &h.definition(b.id).schema;
-        let mut want: BTreeMap<(u16, bool), BTreeMap<u64, u64>> = BTreeMap::new();
+        let shift = |row: usize| {
+            (d.rows.iter())
+                .find(|r| usize::from(r.row) == row)
+                .map(|r| r.shift)
+        };
+        let mut want: Counts = BTreeMap::new();
         for c in &closed[k] {
-            if schema.kind(c.id.kind).unwrap().summary {
+            let kind = schema.kind(c.id.kind).unwrap();
+            if kind.summary {
                 continue;
             }
-            let at = (b.map.axis(c.start).unwrap().clamp(0, length - 1) as u64) >> d.shift;
+            let s = shift(kind.row).expect("a row for each kind that closed an item");
+            let at = (b.map.axis(c.start).unwrap().clamp(0, length - 1) as u64) >> s;
             let cond =
                 c.unknown || matches!(c.status, escapement_tickwave_decode::Status::Incomplete(_));
-            if c.parent.is_none() {
-                *want
-                    .entry((c.id.kind.0, false))
-                    .or_default()
+            let starts = if c.parent.is_none() { Tops } else { Children };
+            let mut add = |of| {
+                *(want.entry((kind.row as u8, of)).or_default())
                     .entry(at)
-                    .or_default() += 1;
-            }
+                    .or_default() += 1
+            };
+            add(starts);
             if cond {
-                *want
-                    .entry((c.id.kind.0, true))
-                    .or_default()
-                    .entry(at)
-                    .or_default() += 1;
+                add(Conditions);
             }
         }
-        let got: BTreeMap<(u16, bool), BTreeMap<u64, u64>> = (d.counts.iter())
-            .map(|c| ((c.kind, c.conditions), c.buckets.iter().copied().collect()))
+        let got: Counts = (d.rows.iter())
+            .flat_map(|r| {
+                (r.counts.iter()).map(|c| ((r.row, c.of), c.buckets.iter().copied().collect()))
+            })
             .collect();
         assert_eq!(got, want, "{}", recipe.analyses[k].id);
-        // Summaries have no counts, and an analysis with none states shift 0.
+        // Summaries have no counts, and a row with none is left out.
         if schema.kinds.iter().all(|k| k.summary) {
-            assert!(d.counts.is_empty());
+            assert!(d.rows.is_empty());
         }
-        if d.counts.is_empty() {
-            assert_eq!(d.shift, 0, "{}", recipe.analyses[k].id);
-        }
+        assert!(d.rows.iter().all(|r| !r.counts.is_empty()));
     }
-    // Far from 2^21 buckets, each analysis of the SWD chain counts at the chain's shift.
-    let swd = &w.density[0];
-    assert!(swd.shift > 0 && !swd.counts.is_empty());
-    for d in &w.density[1..4] {
-        assert!(d.counts.is_empty() || d.shift == swd.shift);
+    // Far from 2^21 buckets, each row of the SWD chain's analyses counts at the chain's shift.
+    let swd = w.density[0].rows[0].shift;
+    assert!(swd > 0);
+    for d in &w.density[..4] {
+        assert!(d.rows.iter().all(|r| r.shift == swd));
     }
     // At the default spacing the chain's work takes far fewer buckets: its shift is coarser than
-    // the finest the length allows, and each of its analyses counts there too.
+    // the finest the length allows, and each of its rows counts there too.
     let finest = (0..=rec::MAX_SHIFT)
         .find(|&s| (length as u64).div_ceil(1 << s) <= 1 << 24)
         .unwrap();
     let w = record::write(&rec, &recipe, &reg).unwrap();
-    let swd = &w.density[0];
-    assert!(swd.shift > finest && !swd.counts.is_empty());
-    for d in &w.density[1..4] {
-        assert!(d.counts.is_empty() || d.shift == swd.shift);
+    let swd = w.density[0].rows[0].shift;
+    assert!(swd > finest);
+    for d in &w.density[..4] {
+        assert!(d.rows.iter().all(|r| r.shift == swd));
     }
 }
 
@@ -1259,7 +1267,8 @@ fn a_summary_item_its_schema_refuses_leaves_its_analysis_without_summaries_and_t
     let swd = id("swd");
     assert_eq!(r.checkpoints(swd).unwrap().len(), w.stats.checkpoints);
 
-    // A summary item of a kind that isn't a summary kind, and a density count of a summary kind.
+    // A summary item of a kind that isn't a summary kind, and a density row of summary kinds
+    // alone.
     let schema = &h.definition(id("sessions")).schema;
     let kind = |summary: bool| {
         (schema.kinds.iter())
@@ -1275,13 +1284,21 @@ fn a_summary_item_its_schema_refuses_leaves_its_analysis_without_summaries_and_t
     head.analyses[k].summaries.push(item);
     head.analyses[k].summaries.sort_by_key(|i| i.id);
     let mut density = w.density.clone();
-    let counts = &mut density[k].counts;
-    counts.push(rec::Count {
-        kind: kind(true),
-        conditions: false,
-        buckets: vec![(0, 1)],
+    let row = schema.kinds[usize::from(kind(true))].row as u8;
+    assert!(
+        (schema.kinds.iter()).all(|k| k.row as u8 != row || k.summary),
+        "a row of summary kinds alone"
+    );
+    let rows = &mut density[k].rows;
+    rows.push(rec::RowDensity {
+        row,
+        shift: rows[0].shift,
+        counts: vec![rec::Count {
+            of: rec::CountOf::Tops,
+            buckets: vec![(0, 1)],
+        }],
     });
-    counts.sort_by_key(|c| (c.kind, c.conditions));
+    rows.sort_by_key(|r| r.row);
     let (payload, _) = rec::payload(&head, &density, &w.chains).unwrap();
     let r = Reading::new(
         rec::Opened::open_whole(&rec::record(&payload), &expect(&rec)).unwrap(),

@@ -798,7 +798,7 @@ mod tests {
         }
         let schema = Schema::new(vec![escapement_tickwave_decode::KindDecl::new("item")]);
         let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-        let density = Density::of(store.items(), &map, condition);
+        let density = Density::of(&schema, store.items(), &map, condition);
         // 1,000 ticks a point.
         let shown = Shown::new(0..200_000, 0.0..200.0);
         let (labels, palette) = (
@@ -898,7 +898,7 @@ mod tests {
             0,
             escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
         );
-        let density = Density::of(store.items(), &map, condition);
+        let density = Density::of(&schema, store.items(), &map, condition);
         let shown = Shown::new(0..100_000, 0.0..100.0);
         let (labels, palette) = (
             Labels::default(),

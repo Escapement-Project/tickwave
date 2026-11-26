@@ -462,7 +462,7 @@ fn parts(r: &Running) -> String {
         opened = reading.opened.density_bytes();
         for k in 0..reading.opened.densities() {
             if let Some(Ok(d)) = reading.opened.density(k) {
-                d.walk(|_, _, _| entries += 1);
+                d.walk(|_, _, _, _| entries += 1);
             }
         }
     }

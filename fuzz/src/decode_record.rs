@@ -223,7 +223,7 @@ fn record_of(f: &Fixture, payload: &[u8]) {
     for &a in &ids {
         let _ = r.summaries(a);
         if let Ok(d) = r.density(a) {
-            d.walk(|_, _, _| ());
+            d.walk(|_, _, _, _| ());
         }
         let _ = r.analysis(a);
     }

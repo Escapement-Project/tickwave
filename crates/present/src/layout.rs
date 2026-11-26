@@ -186,7 +186,7 @@ mod paint {
     fn a_crowded_window_paints_nothing_and_one_drawn_apart_its_driven_fields() {
         let (schema, items) = driven();
         let map = Mapping::IDENTITY;
-        let density = Density::of(&items, &map, |_| false);
+        let density = Density::of(&schema, &items, &map, |_| false);
         let window = 0..10_000;
         assert_eq!(
             driver_paint(&schema, &items, &density, &map, &window, 200.0),

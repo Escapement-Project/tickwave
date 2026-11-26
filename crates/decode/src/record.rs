@@ -17,13 +17,13 @@ use std::sync::Arc;
 /// The version of a checkpoint's host part and of where this writer takes checkpoints: the
 /// window size, the spacing, the frames' size, and how it picks the density overview's finest
 /// shifts.
-pub const HOST_VERSION: u32 = 2;
+pub const HOST_VERSION: u32 = 3;
 /// The work, in units, between a chain's checkpoints: an observation its wire analysis took, or
 /// an operation the host admitted from one of its analyses.
 pub const SPACING: u64 = 1 << 18;
-/// A density overview's finest level spans the axis in at most 2^24 buckets, and an analysis's
-/// counts take at most 2^21 buckets that aren't 0; 1,024 buckets in a row at the chain's shift take
-/// no more than `SPACING` units.
+/// A density overview's finest level spans the axis in at most 2^24 buckets, and a row's counts
+/// take at most 2^21 buckets that aren't 0; 1,024 buckets in a row at the chain's shift take no
+/// more than `SPACING` units.
 const BUCKETS_LOG: u32 = 24;
 const NONZERO_AT_MOST: usize = 1 << 21;
 const IN_A_ROW: usize = 1024;
@@ -132,10 +132,10 @@ fn coarser(buckets: &[(u64, u64)]) -> Vec<(u64, u64)> {
     out
 }
 
-/// `d` a shift coarser: each count's buckets merged in twos, as a counter coarsens.
-fn coarsen(d: &mut rec::Density) {
-    d.shift += 1;
-    for c in &mut d.counts {
+/// Row `r` a shift coarser: each count's buckets merged in twos, as a counter coarsens.
+fn coarsen(r: &mut rec::RowDensity) {
+    r.shift += 1;
+    for c in &mut r.counts {
         c.buckets = coarser(&c.buckets);
     }
 }
@@ -172,49 +172,17 @@ fn work_shift(work: &[(u64, u64)], base: u8, spacing: u64) -> u8 {
     s
 }
 
-/// An analysis's counts as its items close: at the finest shift at which they take at most 2^21
-/// buckets that aren't 0, so far.
+/// A row's counts as its analysis's items close: at the finest shift at which they take at most
+/// 2^21 buckets that aren't 0, so far.
 #[cfg_attr(test, derive(Clone))]
-struct Counter {
-    summary: Vec<bool>,
-    map: Mapping,
+struct RowCounter {
+    row: u8,
     shift: u8,
-    series: BTreeMap<(u16, bool), HashMap<u64, u64>>,
+    series: BTreeMap<rec::CountOf, HashMap<u64, u64>>,
     nonzero: usize,
-    /// The most buckets that aren't 0 it holds: `NONZERO_AT_MOST`.
-    cap: usize,
 }
 
-impl Counter {
-    fn count(&mut self, c: &Closed, length: i64) {
-        if length <= 0
-            || self
-                .summary
-                .get(usize::from(c.id.kind.0))
-                .copied()
-                .unwrap_or(true)
-        {
-            return;
-        }
-        let axis = self.map.axis_saturating(c.start).clamp(0, length - 1) as u64;
-        let bucket = axis >> self.shift;
-        let conditions = c.unknown || matches!(c.status, Status::Incomplete(_));
-        for (cond, counts) in [(false, c.parent.is_none()), (true, conditions)] {
-            if !counts {
-                continue;
-            }
-            let s = self.series.entry((c.id.kind.0, cond)).or_default();
-            let n = s.entry(bucket).or_insert(0);
-            if *n == 0 {
-                self.nonzero += 1;
-            }
-            *n += 1;
-        }
-        while self.nonzero > self.cap && self.shift < rec::MAX_SHIFT {
-            self.coarsen();
-        }
-    }
-
+impl RowCounter {
     fn coarsen(&mut self) {
         self.shift += 1;
         self.nonzero = 0;
@@ -227,25 +195,106 @@ impl Counter {
             *s = next;
         }
     }
+}
 
-    /// Its counts at its shift, each series sorted by bucket, the counter given up for them, so
-    /// that it and they are never held together.
+/// An analysis's counts as its items close, each row's apart, at a shift of its own.
+#[cfg_attr(test, derive(Clone))]
+struct Counter {
+    summary: Vec<bool>,
+    /// Each kind's row, by its place in `rows`.
+    row_of: Vec<usize>,
+    map: Mapping,
+    /// The rows of the kinds that aren't summary kinds, in order of row.
+    rows: Vec<RowCounter>,
+    /// The most buckets that aren't 0 a row holds: `NONZERO_AT_MOST`.
+    cap: usize,
+}
+
+impl Counter {
+    /// The counter of an analysis of `schema`, from `shift`.
+    fn new(schema: &crate::Schema, map: Mapping, shift: u8, cap: usize) -> Self {
+        let summary: Vec<bool> = schema.kinds.iter().map(|k| k.summary).collect();
+        let mut rows: Vec<u8> = (schema.kinds.iter())
+            .filter(|k| !k.summary)
+            .map(|k| k.row as u8)
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let row_of = (schema.kinds.iter())
+            .map(|k| {
+                rows.iter()
+                    .position(|&r| usize::from(r) == k.row)
+                    .unwrap_or(0)
+            })
+            .collect();
+        let rows = (rows.into_iter())
+            .map(|row| RowCounter {
+                row,
+                shift,
+                series: BTreeMap::new(),
+                nonzero: 0,
+            })
+            .collect();
+        Self {
+            summary,
+            row_of,
+            map,
+            rows,
+            cap,
+        }
+    }
+
+    fn count(&mut self, c: &Closed, length: i64) {
+        let kind = usize::from(c.id.kind.0);
+        if length <= 0 || self.summary.get(kind).copied().unwrap_or(true) {
+            return;
+        }
+        let Some(r) = (self.row_of.get(kind)).and_then(|&r| self.rows.get_mut(r)) else {
+            return;
+        };
+        let axis = self.map.axis_saturating(c.start).clamp(0, length - 1) as u64;
+        let bucket = axis >> r.shift;
+        let starts = match c.parent {
+            None => rec::CountOf::Tops,
+            Some(_) => rec::CountOf::Children,
+        };
+        let conditions = c.unknown || matches!(c.status, Status::Incomplete(_));
+        for (of, counts) in [(starts, true), (rec::CountOf::Conditions, conditions)] {
+            if !counts {
+                continue;
+            }
+            let n = r.series.entry(of).or_default().entry(bucket).or_insert(0);
+            if *n == 0 {
+                r.nonzero += 1;
+            }
+            *n += 1;
+        }
+        while r.nonzero > self.cap && r.shift < rec::MAX_SHIFT {
+            r.coarsen();
+        }
+    }
+
+    /// Its counts at each row's shift, each series sorted by bucket, the counter given up for
+    /// them, so that it and they are never held together. A row with none is left out.
     fn into_density(self) -> rec::Density {
-        let counts = (self.series.into_iter())
-            .map(|((kind, conditions), s)| {
-                let mut buckets: Vec<(u64, u64)> = s.into_iter().collect();
-                buckets.sort_unstable();
-                rec::Count {
-                    kind,
-                    conditions,
-                    buckets,
+        let rows = (self.rows.into_iter())
+            .filter(|r| !r.series.is_empty())
+            .map(|r| {
+                let counts = (r.series.into_iter())
+                    .map(|(of, s)| {
+                        let mut buckets: Vec<(u64, u64)> = s.into_iter().collect();
+                        buckets.sort_unstable();
+                        rec::Count { of, buckets }
+                    })
+                    .collect();
+                rec::RowDensity {
+                    row: r.row,
+                    shift: r.shift,
+                    counts,
                 }
             })
             .collect();
-        rec::Density {
-            shift: self.shift,
-            counts,
-        }
+        rec::Density { rows }
     }
 
     #[cfg(test)]
@@ -344,19 +393,12 @@ pub fn write_reporting(
     let mut summaries: Vec<Vec<rec::Item>> = vec![];
     for (k, &a) in ids.iter().enumerate() {
         h.tally(a);
-        let def = h.definition(a);
-        let summary: Vec<bool> = def.schema.kinds.iter().map(|k| k.summary).collect();
-        if summary.contains(&true) {
+        let schema = &h.definition(a).schema;
+        let counter = Counter::new(schema, bound[k].map, base, NONZERO_AT_MOST);
+        if schema.kinds.iter().any(|k| k.summary) {
             h.hand_over_summaries(a);
         }
-        counters.push(Counter {
-            summary,
-            map: bound[k].map,
-            shift: base,
-            series: BTreeMap::new(),
-            nonzero: 0,
-            cap: NONZERO_AT_MOST,
-        });
+        counters.push(counter);
         summaries.push(vec![]);
     }
     let mut chains: Vec<Followed> = vec![];
@@ -453,7 +495,7 @@ pub fn write_reporting(
             break;
         }
     }
-    // Each analysis's finest shift: the coarser of its chain's and its counts' own.
+    // Each row's finest shift: the coarser of its chain's and its counts' own.
     let shifts: Vec<u8> = (chains.iter())
         .map(|c| work_shift(&c.work, base, options.spacing))
         .collect();
@@ -461,25 +503,24 @@ pub fn write_reporting(
     for (k, counter) in counters.into_iter().enumerate() {
         let chain = (chains.iter()).position(|c| c.members.contains(&ids[k]));
         let want = chain.map_or(base, |c| shifts[c]);
-        if counter.series.is_empty() {
-            density.push(rec::Density::default());
-            continue;
-        }
         let mut d = counter.into_density();
-        while d.shift < want {
-            coarsen(&mut d);
+        for r in &mut d.rows {
+            while r.shift < want {
+                coarsen(r);
+            }
         }
         density.push(d);
     }
-    // Past its limit, the finest levels coarsen first, until the overview fits.
+    // Past its limit, the finest rows coarsen first, until the overview fits.
     while rec::encode_density(&density)?.len() > rec::MAX_DENSITY {
-        let Some(k) = (0..density.len())
-            .filter(|&k| !density[k].counts.is_empty() && density[k].shift < rec::MAX_SHIFT)
-            .min_by_key(|&k| (density[k].shift, k))
-        else {
+        let finest = (density.iter().enumerate())
+            .flat_map(|(k, d)| (d.rows.iter().enumerate()).map(move |(r, row)| (row.shift, k, r)))
+            .filter(|&(shift, ..)| shift < rec::MAX_SHIFT)
+            .min();
+        let Some((_, k, r)) = finest else {
             break;
         };
-        coarsen(&mut density[k]);
+        coarsen(&mut density[k].rows[r]);
     }
     let mut analyses = vec![];
     for (k, &a) in ids.iter().enumerate() {
@@ -639,14 +680,16 @@ impl Reading {
                         None => Err("the record holds no density overview for it".into()),
                         Some(Err(e)) => Err(e.0.clone()),
                         Some(Ok(d)) => {
+                            use rec::DensityWalk;
                             let schema = &host.definition(a).schema;
-                            let fits = (d.kinds().iter()).all(|&(kind, _)| {
-                                schema.kind(crate::KindId(kind)).is_some_and(|k| !k.summary)
-                            });
-                            if fits {
+                            let counts = |row: u8| {
+                                (schema.kinds.iter())
+                                    .any(|k| !k.summary && k.row == usize::from(row))
+                            };
+                            if d.rows().iter().all(|r| counts(r.row)) {
                                 Ok(*at)
                             } else {
-                                Err("a density count of a kind its schema doesn't count".into())
+                                Err("a density row its schema doesn't count".into())
                             }
                         }
                     };
@@ -1029,44 +1072,63 @@ mod tests {
         }
     }
 
-    /// Items count where they start, kinds with no parent as starts and those cut short as
-    /// conditions, summary kinds not at all; past the buckets it holds, it counts a level coarser.
+    /// Items count in their kind's row where they start, those with no parent apart from those
+    /// with one, and those cut short as conditions too; summary kinds not at all. A row past the
+    /// buckets it holds counts a level coarser, and the other rows stay as they were.
     #[test]
-    fn a_counter_counts_starts_and_conditions_and_coarsens_past_its_buckets() {
-        let mut c = Counter {
-            summary: vec![false, false, true],
-            map: Mapping::IDENTITY,
-            shift: 0,
-            series: BTreeMap::new(),
-            nonzero: 0,
-            cap: 4,
-        };
+    fn a_counter_counts_each_rows_starts_and_conditions_and_coarsens_a_row_alone() {
+        use crate::schema::{KindDecl, Schema};
+        let schema = Schema::new(vec![
+            KindDecl::new("a"),
+            KindDecl::new("b").with_row(2).with_parents(["a"]),
+            KindDecl::new("s").with_row(1).as_summary(),
+            KindDecl::new("c").with_row(2),
+        ]);
+        let mut c = Counter::new(&schema, Mapping::IDENTITY, 0, 4);
         let length = 100;
         c.count(&closed(0, 2, false, false), length);
         c.count(&closed(0, 3, false, false), length);
-        c.count(&closed(0, 3, true, true), length);
+        c.count(&closed(1, 3, true, true), length);
         c.count(&closed(2, 3, false, false), length);
         c.count(&closed(0, 6, false, false), length);
-        let d = c.density();
-        assert_eq!(d.shift, 0);
-        let got: Vec<_> = (d.counts.iter())
-            .map(|k| (k.kind, k.conditions, k.buckets.clone()))
-            .collect();
+        c.count(&closed(3, 9, false, false), length);
+        type Rows = Vec<(u8, u8, Vec<(rec::CountOf, Vec<(u64, u64)>)>)>;
+        let rows = |d: rec::Density| -> Rows {
+            (d.rows.into_iter())
+                .map(|r| {
+                    let counts = r.counts.into_iter().map(|c| (c.of, c.buckets)).collect();
+                    (r.row, r.shift, counts)
+                })
+                .collect()
+        };
+        use rec::CountOf::{Children, Conditions, Tops};
         assert_eq!(
-            got,
+            rows(c.density()),
             [
-                (0, false, vec![(2, 1), (3, 1), (6, 1)]),
-                (0, true, vec![(3, 1)])
+                (0, 0, vec![(Tops, vec![(2, 1), (3, 1), (6, 1)])]),
+                (
+                    2,
+                    0,
+                    vec![
+                        (Tops, vec![(9, 1)]),
+                        (Children, vec![(3, 1)]),
+                        (Conditions, vec![(3, 1)])
+                    ]
+                ),
             ]
         );
-        // A fifth bucket that isn't 0: two buckets a bucket from then on.
+        // A fifth bucket that isn't 0 in row 0: two buckets a bucket there from then on, row 2's
+        // three buckets as they were.
         c.count(&closed(0, 7, false, false), length);
-        let d = c.density();
-        assert_eq!(d.shift, 1);
-        assert_eq!(d.counts[0].buckets, [(1, 2), (3, 2)]);
-        assert_eq!(d.counts[1].buckets, [(1, 1)]);
+        c.count(&closed(0, 8, false, false), length);
+        let d = rows(c.density());
+        assert_eq!(d[0], (0, 1, vec![(Tops, vec![(1, 2), (3, 2), (4, 1)])]));
+        assert_eq!((d[1].0, d[1].1), (2, 0), "row 2 at its own shift");
         // An item past the axis counts in its last bucket.
         c.count(&closed(0, 500, false, false), length);
-        assert_eq!(c.density().counts[0].buckets, [(1, 2), (3, 2), (49, 1)]);
+        assert_eq!(
+            rows(c.density())[0].2,
+            [(Tops, vec![(1, 2), (3, 2), (4, 1), (49, 1)])]
+        );
     }
 }

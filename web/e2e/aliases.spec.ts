@@ -7,7 +7,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 
 const PAGE = "/e2e/pages/aliases.html";
 const RECORD = "fixtures/swd-long-aliases.record.tickwave";
@@ -320,7 +320,8 @@ test("a view of a recording its first read holds whole decodes it with no read o
   const log = (await (await fetch(`http://127.0.0.1:8124/__log?tag=${t}`)).json()) as { url: string; range: string | null }[];
   // The viewer's: its read of the end, which the server refuses with the file's size, then the
   // whole file. The decode worker takes that and reads nothing.
-  expect(log.filter((r) => r.url.startsWith("/fixtures/")).map((r) => r.range)).toEqual(["bytes=-32768", "bytes=0-14428"]);
+  const last = statSync("fixtures/decoding.record.tickwave").size - 1;
+  expect(log.filter((r) => r.url.startsWith("/fixtures/")).map((r) => r.range)).toEqual(["bytes=-32768", `bytes=0-${last}`]);
 });
 
 test("an alias's inset draws the track of the analysis it cites", async ({ page }) => {
