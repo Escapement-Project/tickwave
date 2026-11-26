@@ -7,6 +7,8 @@ use escapement_tickwave_decode::{
     Definition, Name, Notation, Setting, SettingDecl, SettingType, Time,
 };
 
+pub use escapement_tickwave_decode::grouped;
+
 /// A setting's whole number as its notation reads, decimal where it gives none: in hex, as
 /// many digits as `max` takes. A negative one reads in decimal whatever the notation.
 pub fn number(v: i64, notation: Option<Notation>, max: i64) -> String {
@@ -38,19 +40,6 @@ pub fn parse(text: &str) -> Option<i64> {
     }
     let v = i64::from_str_radix(digits, radix).ok()?;
     Some(if negative { v.checked_neg()? } else { v })
-}
-
-/// A count with its thousands grouped: 12,345.
-pub fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (k, c) in digits.chars().enumerate() {
-        if k > 0 && (digits.len() - k).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// The port `reader`'s input takes an analysis of definition `read` by, where it reads one: an
@@ -156,9 +145,6 @@ mod tests {
         for typed in ["", "x", "0x", "1.5", "--1", "-+1", "0x-1"] {
             assert_eq!(parse(typed), None, "{typed}");
         }
-        assert_eq!(grouped(0), "0");
-        assert_eq!(grouped(999), "999");
-        assert_eq!(grouped(1_234_567), "1,234,567");
     }
 
     /// A reader's values held to each type: taken where they fit, else refused with what the
