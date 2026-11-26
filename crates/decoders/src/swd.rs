@@ -10,7 +10,8 @@
 //! to 7), the turnaround and acknowledge (8 to the acknowledge's last), the period after the
 //! acknowledge where a read checks it or a write turns the line around (the longer of the two
 //! periods that follow the acknowledge's last rise), and the data and parity (a read's 12 to 44,
-//! a write's 13 to 45, with one turnaround cycle). Each part is anchored at its first rise.
+//! a write's 13 to 45, with one turnaround cycle). Each part is anchored at its first rise. The
+//! transfer takes SWCLK's rate over its whole span, as the sessions' transfer does.
 //!
 //! The probe drives the line until rise 7, which samples the park bit; nobody drives it through
 //! the turnaround; the target drives from then until the rise that samples its last bit (a read's
@@ -228,7 +229,8 @@ pub fn schema() -> Schema {
                 "retry of",
                 vec![LinkTo::Own(name("transfer"))],
             )])
-            .with_labels(transfer_labels()),
+            .with_labels(transfer_labels())
+            .with_measure(Measure::Rate, "SWCLK"),
         part("request", "Request", Measure::Rate, 1),
         part("ack", "Turnaround and acknowledge", Measure::Rate, 1),
         data,

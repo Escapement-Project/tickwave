@@ -142,7 +142,7 @@ fn a_transfers_parts_take_its_rises_each_anchored_at_its_first() {
     assert_eq!(measure(swd::ACK_CHECK), swclk(Measure::Period));
     assert_eq!(measure(swd::TURNAROUND_PART), swclk(Measure::Period));
     assert_eq!(measure(swd::DATA_PART), swclk(Measure::Rate));
-    assert!(schema.kind(swd::TRANSFER).unwrap().measure.is_none());
+    assert_eq!(measure(swd::TRANSFER), swclk(Measure::Rate));
 }
 
 #[test]

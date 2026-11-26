@@ -195,7 +195,6 @@ fn each_item_is_a_line_with_its_citation_label_fields_paint_and_measure() {
     );
     assert!(t["incomplete"].is_null() && t["parent"].is_null());
     assert!(t["start"].as_i64().unwrap() < FIRST);
-    assert!(t["measure"].is_null(), "a transfer declares none");
     // Who drives SWDIO: the probe to rise 7, nobody to rise 8, the target to its parity's rise
     // 44, nobody until the probe sets the turnaround bit 10 ticks before rise 45, then the probe.
     let r = |k: i64| FIRST + 20 * k;
@@ -258,6 +257,15 @@ fn each_item_is_a_line_with_its_citation_label_fields_paint_and_measure() {
         ]
     );
     assert_eq!(parts[2]["label"], "Data and parity");
+    // A transfer takes the clock over its whole span: a read's rises 0 to 45, 45 periods over 900
+    // ticks, so 50 MHz × 1 / 900 is 56 kHz and the last digit 10 kHz's. The second read's stop is
+    // fenced out of it as out of its data, leaving 44 periods in two runs over 880 ticks: 50 MHz ×
+    // 2 / 880 is 114 kHz, and the last digit 100 kHz's.
+    assert_eq!(measure(t), "SWCLK 50.00 MHz mean of 45 periods");
+    assert_eq!(
+        measure(&lines[1]),
+        "SWCLK 50.0 MHz mean of 44 of 45 periods"
+    );
     // The second read's stop is fenced out of its data, leaving 31 periods in two runs over 620
     // ticks: 50 MHz × 2 / 620 is 161 kHz, and the last digit 100 kHz's.
     let second = f.json(&["--kinds", "data", "--from", &(r(46) + PAUSE).to_string()]);
