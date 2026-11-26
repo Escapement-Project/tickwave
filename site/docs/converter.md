@@ -403,7 +403,7 @@ tickwave decode identify-swd.tickwave --recipe swd.toml --kinds dp-read --json -
 {"citation":"adi/dp-read/377536228","analysis":"adi","kind":"dp-read","start":377535728,"end":377581731,"incomplete":null,"parent":null,"label":"DP read CTRL/STAT 0x00000040","fields":{"reg":{"value":"CTRL/STAT"},"value":{"value":"0x00000040","start":377547229,"end":377579231}},"links":[{"role":"transfer","to":"swd/transfer/377536228"},{"role":"context","to":"adi/dp-write/377384480"}],"paint":[],"measure":null}
 ```
 
-A transfer's parts are items too, each citable, such as `swd/request` and `swd/data`, and each takes the measure its kind declares as an inset's does: the first data part here holds `"text":"SWCLK 999.94 kHz mean of 32 periods"`, the figure's number and unit joined by a no-break space.
+A transfer takes the clock's rate over its span, and its parts are items too, each citable, such as `swd/request` and `swd/data`. Each takes the measure its kind declares as an inset's does: the first data part here holds `"text":"SWCLK 999.94 kHz mean of 32 periods"`, the figure's number and unit joined by a no-break space.
 
 Some decoders summarise others. SWD's sessions read SWD's transfers, and give each session its transfers, its acknowledges and its clocks. A setting that is a time takes its unit:
 

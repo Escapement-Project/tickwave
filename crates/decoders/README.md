@@ -21,10 +21,11 @@ module's doc says what its decoder follows and what it leaves unknown, with the 
 ## SWD's parts, paint and errors
 
 Rise k of SWCLK samples bit k of a transfer, counted from its request's start bit, and bit k is on
-SWDIO from rise k − 1 to rise k. A transfer's parts are items of their own, each over the rises
-it takes, from the first's tick to one past the last's, and anchored at its first rise. Each
-declares a measure on SWCLK, which whatever reads the recording takes as an inset reads an
-annotation's `measure`:
+SWDIO from rise k − 1 to rise k. A transfer takes SWCLK's rate over its whole span, as the
+sessions' transfer does. Its parts are items of their own, each over the rises it takes, from the
+first's tick to one past the last's, and anchored at its first rise. Each declares a measure on
+SWCLK too. Whatever reads the recording takes a measure as an inset reads an annotation's
+`measure`:
 
 | Part | Rises (one turnaround cycle) | Measure |
 | --- | --- | --- |

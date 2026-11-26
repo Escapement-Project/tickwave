@@ -419,17 +419,19 @@ Where the sidecar has `[[decode]]` tables (ANNOTATIONS.md, "Decoding"), the view
 recording in a worker of its own (Loading, above) and draws a track for each analysis under the
 rows, in the tables' order. A track has the rows its decoder lays its items out in, with its name
 and its rows' names in the names column, and under an analysis that reads the wire, a row of its
-items' parts. Zoomed out, each row shows where its items start as a crowded channel shows its edges:
-a column where any starts is filled to the row's height, shaded by the rate they start at on the
-channels' scale, so a steady run reads as one band. A mark along the row's top shows where any is a
-condition. The parts row shows where the rows' items start together, since a part lies inside its
-item. Zoomed in, each item is a box with its fullest label that fits, and the parts row shows each
-part, in the colour of the role that drives it, with its value or, once they're wide enough, its
-bits. A channel on a port that several drivers take turns on, such as SWD's SWDIO or cJTAG's TMSC,
-is drawn in the look of the role that drives each part of its analysis's items. Input not decoded
-yet is hatched, and lost input shaded. A condition is outlined in the attention ink, and a window
-decoded ahead of the pass is pale and dashed, its paint on the wire too. After a change of settings
-the window on screen decodes so at once, and is exact once the pass has passed it.
+items' parts. Where the names column is narrower than the names, as it is on a narrow page, a row's
+name squeezes to fit it, and the track's name squeezes to the room left of its first row's name.
+Zoomed out, each row shows where its items start as a crowded channel shows its edges: a column
+where any starts is filled to the row's height, shaded by the rate they start at on the channels'
+scale, so a steady run reads as one band. A mark along the row's top shows where any is a condition.
+The parts row shows where the rows' items start together, since a part lies inside its item. Zoomed
+in, each item is a box with its fullest label that fits, and the parts row shows each part, in the
+colour of the role that drives it, with its value or, once they're wide enough, its bits. A channel
+on a port that several drivers take turns on, such as SWD's SWDIO or cJTAG's TMSC, is drawn in the
+look of the role that drives each part of its analysis's items. Input not decoded yet is hatched,
+and lost input shaded. A condition is outlined in the attention ink, and a window decoded ahead of
+the pass is pale and dashed, its paint on the wire too. After a change of settings the window on
+screen decodes so at once, and is exact once the pass has passed it.
 
 A recording whose bundle has the tables can lay its tracks out from its first frame when the page
 gives neither `annotations` nor `annotationsText`. A bundle that holds a decode record (DECODING.md,
@@ -615,8 +617,13 @@ inset's own and says whether it did. It reads the lit note from `lit` and the zo
 An inset of an alias of a decoded item decodes the recording itself, with its sidecar's own
 `[[decode]]` tables, so a view's changed settings never reach it. It shows the item's track under
 its channels, and loads the decoders the first time it shows, not before: one in a closed
-`<details>` loads nothing until the details open. Its first frame waits for the decode to bind and
-find the item, so the track has its rows from it, and the label and the foot come with that frame.
+`<details>` loads nothing until the details open. Its first frame waits for the decode to bind,
+find the item and decode the inset's span. The track then has only the rows the span holds an item
+in, each as many lanes high as its items take there, and keeps them: zoomed in within the span, the
+items there stay in those rows, and a row with none there stays empty. Where the span holds none of
+the track's items, the track keeps its first row, one lane high, for the note that says why. A
+view's track keeps every row its decoder lays out. The label and the foot come with that first
+frame.
 The caption and text are the alias's own. An inset of a decoded item cited directly decodes it the
 same way, as an alias with no fields of its own. Its caption is set as it first lays out: the
 item's label where the decode has it by then, as from a decode record, else the citation. It keeps

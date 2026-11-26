@@ -409,7 +409,11 @@ settings never reach it. It builds each of the record's density overviews as its
 alone, without the coarser levels above them: those draw a recording zoomed out, and an inset shows
 one item's span. Its first frame waits for the session to bind and for the item: from the record or
 the pass while the alias is current, or from a window derived ahead of the pass while it is pending,
-which draws pale and dashed as provisional windows do.
+which draws pale and dashed as provisional windows do. It then waits for the session's answer for
+the inset's span. The track takes only the rows that answer holds an item in, each as many lanes
+high as its items take, or a crowded row's every lane, and keeps that layout for as long as the
+inset shows the alias. A span the session skipped, too far from a checkpoint to derive, keeps every
+row.
 
 The sessions of one recording share the bytes the worker fetched for it, and the blocks and index
 pages decoded from them, up to 64 MiB: a page with a view, a reference and an inset of one
