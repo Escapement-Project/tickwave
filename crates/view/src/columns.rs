@@ -105,6 +105,28 @@ impl Grid {
         }
         k
     }
+
+    /// The columns that any tick of [from, to) falls in.
+    ///
+    /// ```
+    /// # use escapement_tickwave_view::columns::Grid;
+    /// let g = Grid { x0: 100.0, per: 2.5, count: 4 };
+    /// assert_eq!(g.columns_over(101, 103), 0..2);
+    /// assert_eq!(g.columns_over(100, 105), 0..2, "to the end, not past it");
+    /// assert_eq!(g.columns_over(105, 1000), 2..4, "no further than the grid");
+    /// assert_eq!(g.columns_over(0, 100), 0..0, "before the grid");
+    /// ```
+    #[inline]
+    pub fn columns_over(&self, from: i64, to: i64) -> Range<usize> {
+        let c0 = ((from as f64 - self.x0) / self.per).floor().max(0.0);
+        let c1 = ((to as f64 - self.x0) / self.per)
+            .ceil()
+            .min(self.count as f64);
+        if c1 <= c0 || c1.is_nan() || c0.is_nan() {
+            return 0..0;
+        }
+        c0 as usize..c1 as usize
+    }
 }
 
 /// A digital channel's edges over a span: the level at its start, before any edge there, and

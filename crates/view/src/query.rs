@@ -398,16 +398,6 @@ fn start_of(g: &Grid, k: usize) -> i64 {
     (g.x0 + k as f64 * g.per).floor() as i64
 }
 
-/// The columns of `g` that any tick of [from, to) falls in.
-fn columns_over(g: &Grid, from: i64, to: i64) -> Range<usize> {
-    let c0 = ((from as f64 - g.x0) / g.per).floor().max(0.0);
-    let c1 = ((to as f64 - g.x0) / g.per).ceil().min(g.count as f64);
-    if c1 <= c0 || c1.is_nan() || c0.is_nan() {
-        return 0..0;
-    }
-    c0 as usize..c1 as usize
-}
-
 /// The level a digital column starts at and ends at, and the edges it holds: what two pieces of
 /// one column, side by side, combine by.
 fn ends(s: State) -> Option<(bool, bool, u8)> {
@@ -836,7 +826,7 @@ impl Recording {
                 // The columns each span reaches: its trace joins nothing outside them.
                 let reach: Vec<Range<usize>> = spans
                     .iter()
-                    .map(|s| columns_over(g, s.start, s.end))
+                    .map(|s| g.columns_over(s.start, s.end))
                     .collect();
                 // A span crossing into `from` joins its range there to its own in the column
                 // before, which the held one is where no other span reaches that column: back
@@ -904,7 +894,7 @@ impl Recording {
                     .filter(|l| l.end > l.start && l.end > range.start && l.start < range.end)
                     .collect();
                 for l in &lost {
-                    for k in columns_over(g, l.start, l.end) {
+                    for k in g.columns_over(l.start, l.end) {
                         cols.pale[k] = true;
                     }
                 }
@@ -923,7 +913,8 @@ impl Recording {
                             }))
                         })
                     }
-                    None => columns_over(g, w.start, w.end)
+                    None => g
+                        .columns_over(w.start, w.end)
                         .filter(|&k| cols.min[k] <= cols.max[k])
                         .fold(None, |f, k| {
                             Some(
