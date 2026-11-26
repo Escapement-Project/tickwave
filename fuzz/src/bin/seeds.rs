@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use clap::Parser;
 use escapement_tickwave_format::decode::{Footer, Index};
 use escapement_tickwave_format::reader::{Ending, Reader};
 use escapement_tickwave_format::verify::verify;
@@ -326,9 +327,16 @@ fn export(dir: &Path, v0: bool) -> Vec<u8> {
     out
 }
 
+#[derive(Parser)]
+struct Args {
+    /// The repository, whose fixtures, testdata and local corpora the seeds are made from.
+    repo: PathBuf,
+    /// Where each target's seeds go, in a directory of its own.
+    root: PathBuf,
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let (repo, root) = (PathBuf::from(&args[1]), PathBuf::from(&args[2]));
+    let Args { repo, root } = Args::parse();
     let mut c = Corpus {
         root,
         count: BTreeMap::new(),
