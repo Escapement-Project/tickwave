@@ -10,126 +10,17 @@
 //! the wire decoder's window in ticks. KEEP 1 keeps every item, as a view showing all of a
 //! recording would; 0 keeps none, as a forward pass with nothing on screen.
 
-use escapement_tickwave_decode::{Host, InputSpec, Span, Tick, name, wire::WireSource};
-use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
+#[path = "times/mod.rs"]
+mod times;
+
+use escapement_tickwave_decode::Tick;
 use escapement_tickwave_view::{Cache, Recording};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use times::{Error, busy, quantiles, stack};
 
-type Error = Box<dyn std::error::Error + Send + Sync>;
-
-fn stack(rec: &Arc<Recording>, kind: &str, window: Tick, keep: bool) -> Result<Host, Error> {
-    let keep = || {
-        if keep {
-            vec![Span {
-                start: Tick::MIN,
-                end: Tick::MAX,
-            }]
-        } else {
-            vec![]
-        }
-    };
-    let channel = |n: &str| rec.channel(n).ok_or_else(|| format!("no {n}"));
-    let wire = |channels: Vec<Option<usize>>| -> Result<InputSpec, Error> {
-        Ok(InputSpec::Wire {
-            source: Box::new(WireSource::with_ports(rec.clone(), channels)?),
-            local: None,
-        })
-    };
-    let mut h = Host::default();
-    match kind {
-        "swd" => {
-            let ports = vec![Some(channel("SWCLK")?), Some(channel("SWDIO")?)];
-            let s = h.add(
-                name("swd"),
-                swd::definition(),
-                wire(ports)?,
-                swd::Swd::factory(window),
-                &[],
-                keep(),
-            )?;
-            let a = h.add(
-                name("adiv5"),
-                adiv5::adi_definition(),
-                InputSpec::Upstream(s),
-                adiv5::Adi::factory(),
-                &[],
-                keep(),
-            )?;
-            h.add(
-                name("mem-ap"),
-                adiv5::mem_definition(),
-                InputSpec::Upstream(a),
-                adiv5::Mem::factory(),
-                &[],
-                keep(),
-            )?;
-        }
-        "jtag" => {
-            let mut ports: Vec<_> = ["TCK", "TMS", "TDI"]
-                .iter()
-                .map(|n| channel(n).map(Some))
-                .collect::<Result<_, _>>()?;
-            ports.push(rec.channel("TDO"));
-            h.add(
-                name("jtag"),
-                jtag::definition(),
-                wire(ports)?,
-                jtag::Jtag::factory(window),
-                &[],
-                keep(),
-            )?;
-        }
-        "cjtag" => {
-            let ports = vec![Some(channel("TCKC")?), Some(channel("TMSC")?)];
-            let c = h.add(
-                name("cjtag"),
-                cjtag::definition(),
-                wire(ports)?,
-                cjtag::Cjtag::factory(window),
-                &[cjtag::assume_qualified(true)],
-                keep(),
-            )?;
-            h.add(
-                name("jtag"),
-                jtag::definition(),
-                InputSpec::Upstream(c),
-                jtag::Jtag::factory(window),
-                &[],
-                keep(),
-            )?;
-        }
-        _ => return Err(format!("no stack {kind}").into()),
-    }
-    Ok(h)
-}
-
-/// `v`'s quantiles, sorted in place: p50, p90, p99, p99.9 and the most, in milliseconds.
-fn quantiles(v: &mut [Duration]) -> String {
-    if v.is_empty() {
-        return "none".into();
-    }
-    v.sort_unstable();
-    let at = |q: f64| v[((v.len() - 1) as f64 * q) as usize].as_secs_f64() * 1e3;
-    format!(
-        "n {}  p50 {:.3}  p90 {:.3}  p99 {:.3}  p99.9 {:.3}  max {:.3} ms",
-        v.len(),
-        at(0.5),
-        at(0.9),
-        at(0.99),
-        at(0.999),
-        at(1.0)
-    )
-}
-
-/// Spends `d` on the CPU, as a draw would.
-fn busy(d: Duration) {
-    let t = Instant::now();
-    while t.elapsed() < d {
-        std::hint::spin_loop();
-    }
-}
+const QUANTILES: [f64; 4] = [0.5, 0.9, 0.99, 0.999];
 
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
@@ -156,7 +47,7 @@ fn main() -> Result<(), Error> {
     println!("{path}: {kind}, window {window} ticks, keep {keep}, slice {slice:?}, draw {draw:?}");
 
     // Each step alone, back to back.
-    let mut h = stack(&rec, kind, window, keep)?;
+    let (mut h, _) = stack(&rec, kind, window, keep)?;
     let mut steps = vec![];
     let all = Instant::now();
     loop {
@@ -172,14 +63,14 @@ fn main() -> Result<(), Error> {
     let over = |v: &[Duration], ms: u64| v.iter().filter(|d| d.as_millis() >= ms.into()).count();
     println!(
         "steps: {}; whole pass {:.3} s; steps of 4 ms or more {}, of 16 ms or more {}",
-        quantiles(&mut steps),
+        quantiles(&mut steps, &QUANTILES),
         alone.as_secs_f64(),
         over(&steps, 4),
         over(&steps, 16)
     );
 
     // On the UI thread: each frame steps until its slice is spent, then draws.
-    let mut h = stack(&rec, kind, window, keep)?;
+    let (mut h, _) = stack(&rec, kind, window, keep)?;
     let (mut work, mut next) = (vec![], Instant::now());
     let all = Instant::now();
     loop {
@@ -202,14 +93,14 @@ fn main() -> Result<(), Error> {
     drop(h);
     println!(
         "ui thread: frame work {}; pass {:.3} s ({:.2}x alone)",
-        quantiles(&mut work),
+        quantiles(&mut work, &QUANTILES),
         ui.as_secs_f64(),
         ui.as_secs_f64() / alone.as_secs_f64()
     );
 
     // On a worker: the worker steps while the UI does not want the host; each frame the UI
     // locks the host, waits for the step under way, and draws holding it.
-    let host = Arc::new(Mutex::new(stack(&rec, kind, window, keep)?));
+    let host = Arc::new(Mutex::new(stack(&rec, kind, window, keep)?.0));
     let wants = Arc::new(AtomicBool::new(false));
     let done = Arc::new(AtomicBool::new(false));
     let worker = {
@@ -242,10 +133,13 @@ fn main() -> Result<(), Error> {
     }
     worker.join().map_err(|_| "the worker panicked")??;
     let worked = all.elapsed();
-    println!("worker: the UI's wait {}", quantiles(&mut waits));
+    println!(
+        "worker: the UI's wait {}",
+        quantiles(&mut waits, &QUANTILES)
+    );
     println!(
         "worker: frame work {}; pass {:.3} s ({:.2}x alone)",
-        quantiles(&mut work),
+        quantiles(&mut work, &QUANTILES),
         worked.as_secs_f64(),
         worked.as_secs_f64() / alone.as_secs_f64()
     );
