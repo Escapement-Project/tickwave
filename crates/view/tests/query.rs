@@ -17,8 +17,7 @@ use escapement_tickwave_view::columns::{self, AnalogOverview, Grid, Samples, Sta
 use escapement_tickwave_view::runs::Runs;
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{
-    Answer, Cache, ChannelKind, Drawn, Error, MarkerCursor, MarkerQuery, Query, Recording,
-    Resolution,
+    Cache, ChannelKind, Drawn, Error, MarkerCursor, MarkerQuery, Query, Recording, Resolution,
 };
 
 mod common;
@@ -643,13 +642,9 @@ fn a_file_reads_as_its_bytes_do_and_a_small_cache_holds_little() {
     let b = from_arc.query(&q, &cancel).unwrap();
     // Each names the recording it is from.
     assert_ne!(a.revision, b.revision);
-    assert_eq!(
-        a,
-        Answer {
-            revision: a.revision,
-            ..b
-        }
-    );
+    let mut b = b;
+    b.revision = a.revision;
+    assert_eq!(a, b);
     std::fs::remove_file(&path).unwrap();
     let cache = Cache::new(1000);
     let small = Recording::open(Arc::new(file.clone()), cache.clone()).unwrap();
@@ -831,13 +826,9 @@ fn markers_outside_the_data_widen_the_extent() {
         .unwrap()
         .query(&q, &cancel);
     let want = want.unwrap();
-    assert_eq!(
-        Answer {
-            revision: want.revision,
-            ..got
-        },
-        want
-    );
+    let mut got = got;
+    got.revision = want.revision;
+    assert_eq!(got, want);
 }
 
 /// D: high at 10; not known from 50 to 100, then low, the gap's end at the second block's start;
@@ -1158,4 +1149,42 @@ fn a_verge_recorder_s_markers_write_bundle_and_open() {
     file.extend(w.finish(length, &[length], finish).unwrap().tail);
     let rec = open(&file);
     assert_eq!(rec.marker_count(), ticks.len());
+}
+
+/// What a probe reads beside a lane's columns: none for a strip, a fallback, a cut or a sketch.
+fn probes(d: &Drawn) -> bool {
+    match d {
+        Drawn::Digital { edges, crowded, .. } => edges.is_some() || !crowded.is_empty(),
+        _ => false,
+    }
+}
+
+#[test]
+fn only_a_querys_own_lanes_gather_what_a_probe_reads() {
+    let rec = open(&fixture("energy.tickwave"));
+    let cancel = AtomicBool::new(false);
+    let d = (rec.channels().iter())
+        .position(|c| matches!(c.kind, ChannelKind::Digital))
+        .unwrap();
+    // A window inside the extent, so the strip and fallback of the lane are cut at `around`'s
+    // ends, in few enough columns that the lane's own are busy.
+    let mut q = query(900_000..1_200_000, 10, vec![d]);
+    q.strip = Some((d, 100));
+    q.fallbacks = vec![(d, 100)];
+    let a = rec.query(&q, &cancel).unwrap();
+    assert!(probes(&a.channels[0]), "the query's own lane");
+    let strip = a.strip.unwrap();
+    let cuts = (strip.cut.iter()).chain(a.fallbacks.iter().flat_map(|f| &f.cut));
+    assert!(!probes(&strip.channel) && !probes(&a.fallbacks[0].channel));
+    assert!(
+        strip.cut.len() + a.fallbacks[0].cut.len() > 0,
+        "cut at `around`"
+    );
+    for cut in cuts {
+        assert!(!probes(&cut.channel), "a cut at {:?}", cut.span);
+    }
+    let sketch = open(&fixture("energy.tickwave"))
+        .sketch(&q, &cancel)
+        .unwrap();
+    assert!(!probes(&sketch.channels[0]), "the sketch's lane");
 }

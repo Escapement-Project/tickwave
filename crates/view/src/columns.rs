@@ -79,6 +79,34 @@ pub struct Grid {
     pub count: usize,
 }
 
+impl Grid {
+    /// The column tick `t` falls in, placed as the columns place a tick: at or past column `k`'s
+    /// edge `x0 + k × per`, in f64, and before the next one's. 0 before the grid, `count` past it.
+    /// The quotient `(t - x0) / per` can put a tick at an edge a column short or past.
+    ///
+    /// ```
+    /// # use escapement_tickwave_view::columns::Grid;
+    /// let g = Grid { x0: 100.0, per: 2.5, count: 4 };
+    /// assert_eq!([99, 100, 102, 103, 109, 110].map(|t| g.column(t)), [0, 0, 0, 1, 3, 4]);
+    /// // 15 × (7 / 3) is 35.0 in f64, but 35 / (7 / 3) is 14.999999999999998.
+    /// let g = Grid { x0: 0.0, per: 7.0 / 3.0, count: 30 };
+    /// assert_eq!(g.column(35), 15);
+    /// ```
+    pub fn column(&self, t: i64) -> usize {
+        let (t, edge) = (t as f64, |k: usize| self.x0 + k as f64 * self.per);
+        let mut k = ((t - self.x0) / self.per)
+            .floor()
+            .clamp(0.0, self.count as f64) as usize;
+        while k > 0 && edge(k) > t {
+            k -= 1;
+        }
+        while k < self.count && edge(k + 1) <= t {
+            k += 1;
+        }
+        k
+    }
+}
+
 /// A digital channel's edges over a span: the level at its start, before any edge there, and
 /// every edge in it, in order. Two can share a tick.
 #[derive(Clone, Copy, Debug)]

@@ -1,22 +1,44 @@
 //! What the view measures at one point: a digital channel's pulse around a tick, with its width,
-//! period, frequency and duty, and an analog channel's value or range at a pixel. A port of
+//! period, frequency and duty, or where a pixel is too crowded for a pulse, its edges and its
+//! share of time high; and an analog channel's value or range at a pixel. A port of
 //! web/src/probe.ts; `find_edge` and `complete_pulse` search a `Recording`.
 
+use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_format::model::Ratio;
 
-use crate::columns::{AnalogOverview, Edges, Samples};
+use crate::columns::{AnalogOverview, DigitalOverview, Edges, Samples};
 use crate::js;
-use crate::readouts::{format_interval, format_rate};
+use crate::readouts::{format_count, format_interval, format_rate};
 use crate::recording::{Error, Recording};
 use crate::runs::{Runs, sample_at_or_before};
+use crate::shade::{counts, duty_share};
+use crate::spans::{ChannelPlace, known_spans};
 
 /// The ticks where a channel's level is known, `start..end`: every edge lies after `start`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Known {
     pub start: i64,
     pub end: i64,
+}
+
+/// The span of channel `c`'s data around `tick`, between the gaps either side; the whole of it
+/// without a tick, or where no span holds it.
+pub fn known_span(c: &ChannelPlace, tick: Option<i64>) -> Known {
+    let held = tick.and_then(|t| {
+        (known_spans(c, i64::MIN, i64::MAX).into_iter()).find(|s| s.start <= t && t < s.end)
+    });
+    match held {
+        Some(s) => Known {
+            start: s.start,
+            end: s.end,
+        },
+        None => Known {
+            start: c.start(),
+            end: c.end(),
+        },
+    }
 }
 
 /// Where a pulse's edge is.
@@ -256,6 +278,165 @@ pub fn analog_from_overview<T: Copy + Into<f64>>(
         }
     }
     reading(min, max)
+}
+
+/// A pixel too crowded to measure a pulse in: how many edges, over how many ticks, and its known
+/// time's share high. From edges each is exact; from an overview each is the bounds its buckets'
+/// densities and duties give (FORMAT.md, "Overview"), over the buckets the pixel meets, whole.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dense {
+    /// The least and the most edges, equal where exact.
+    pub edges: (u64, u64),
+    /// The ticks the figures cover.
+    pub ticks: i64,
+    /// From edges: its ticks high, of those known.
+    pub exact: Option<(i64, i64)>,
+    /// From an overview: the least and the most share of its known time high, 0 to 1.
+    pub share: Option<(f64, f64)>,
+}
+
+/// Ticks [t0, t1) from edges whose level at their span's start is `e.level`, within `known`.
+pub fn dense_from_edges(e: &Edges, t0: f64, t1: f64, known: Known) -> Dense {
+    let a = (t0.ceil() as i64).max(known.start);
+    let b = a.max((t1.ceil() as i64).min(known.end));
+    let t = e.ticks;
+    let i = t.partition_point(|&x| x < a);
+    let j = i + t[i..].partition_point(|&x| x < b);
+    let mut level = e.level ^ (i % 2 == 1);
+    let (mut at, mut high) = (a, 0);
+    for &x in &t[i..j] {
+        if level {
+            high += x - at;
+        }
+        at = x;
+        level = !level;
+    }
+    if level {
+        high += b - at;
+    }
+    let n = (j - i) as u64;
+    Dense {
+        edges: (n, n),
+        ticks: b - a,
+        exact: Some((high, b - a)),
+        share: None,
+    }
+}
+
+/// Ticks [t0, t1) from an overview: the buckets they meet, whole, held to the recording's
+/// `length`. A bucket outside the channel's kept span, or past the duties, adds its edges and
+/// none of its time.
+pub fn dense_from_overview(o: &DigitalOverview, t0: f64, t1: f64, length: i64) -> Dense {
+    let mut b = Bounds::default();
+    b.add(o, t0, t1, length);
+    b.dense()
+}
+
+/// Each density's least and most edges, and each duty's least and most share high, worked once: a
+/// query's crowded columns read one of each for every bucket they meet.
+static EDGES: LazyLock<[Option<(u64, u64)>; 256]> =
+    LazyLock::new(|| std::array::from_fn(|d| counts(d as u8)));
+static SHARES: LazyLock<[Option<(f64, f64)>; 256]> =
+    LazyLock::new(|| std::array::from_fn(|d| duty_share(d as u8).map(|(_, a, b)| (a, b))));
+
+/// `dense_from_overview`'s sums, over one overview or several: a column whose ticks two levels
+/// read takes both, over the span of the buckets either meets.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Bounds {
+    edges: (u64, u64),
+    /// The buckets met, from the first's start to the last's end, held to the length.
+    span: Option<(i64, i64)>,
+    known: f64,
+    least: f64,
+    most: f64,
+}
+
+impl Bounds {
+    /// Adds the buckets of `o` that [t0, t1) meets, at least one.
+    pub(crate) fn add(&mut self, o: &DigitalOverview, t0: f64, t1: f64, length: i64) {
+        let (start, bucket, n) = (o.start as f64, o.bucket as f64, o.density.len());
+        let k0 = js::max(0.0, ((t0 - start) / bucket).floor()) as usize;
+        let k1 = js::min(
+            n as f64,
+            js::max(k0 as f64 + 1.0, ((t1 - start) / bucket).ceil()),
+        ) as usize;
+        let (edges, shares) = (&*EDGES, &*SHARES);
+        for k in k0..k1 {
+            if let Some((a, b)) = edges[usize::from(o.density[k])] {
+                self.edges = (
+                    self.edges.0.saturating_add(a),
+                    self.edges.1.saturating_add(b),
+                );
+            }
+            let b0 = o.start + k as i64 * o.bucket;
+            let ticks = ((b0 + o.bucket).min(length) - b0).max(0) as f64;
+            // A bucket past the duties reads as outside the kept span, as the columns read it.
+            let duty = o.duty.get(k).copied().unwrap_or(15);
+            let Some((a, b)) = shares[usize::from(duty)] else {
+                continue;
+            };
+            self.known += ticks;
+            self.least += ticks * a;
+            self.most += ticks * b;
+        }
+        let first = o.start + k0 as i64 * o.bucket;
+        let last = (o.start + k1 as i64 * o.bucket).min(length).max(first);
+        self.span = Some(match self.span {
+            None => (first, last),
+            Some((a, b)) => (a.min(first), b.max(last)),
+        });
+    }
+
+    pub(crate) fn dense(&self) -> Dense {
+        Dense {
+            edges: self.edges,
+            ticks: self.span.map_or(0, |(a, b)| b - a),
+            exact: None,
+            share: (self.known > 0.0).then(|| (self.least / self.known, self.most / self.known)),
+        }
+    }
+}
+
+/// A share from 0 to 1 as a percentage to a tenth: the bounds a duty gives are 1/28 apart, and an
+/// exact share to more would only crowd the label.
+fn percent(x: f64) -> String {
+    format!("{}\u{a0}%", js::to_fixed(100.0 * x, 1))
+}
+
+/// A crowded pixel's figures as the label's lines: its edges over its time, then its share of
+/// that time high, where any of it is known. `step` as `pulse_figures` takes it, for the time.
+pub fn dense_figures(d: &Dense, timebase: Ratio, step: Ratio) -> Vec<String> {
+    let (lo, hi) = d.edges;
+    let n = |x: u64| format_count(i64::try_from(x).unwrap_or(i64::MAX));
+    let count = match lo == hi {
+        true => n(lo),
+        false => format!("{} to {}", n(lo), n(hi)),
+    };
+    let plural = if hi == 1 { "" } else { "s" };
+    let mut lines = vec![format!(
+        "{count} edge{plural} in {}",
+        format_interval(d.ticks, timebase, step)
+    )];
+    match (d.exact, d.share) {
+        (Some((high, known)), _) if known > 0 => {
+            lines.push(format!("high {}", percent(high as f64 / known as f64)));
+        }
+        (_, Some((least, most))) => lines.push(if least == most {
+            format!("high {}", percent(least))
+        } else if least <= 0.0 {
+            format!("high under {}", percent(most))
+        } else if most >= 1.0 {
+            format!("high over {}", percent(least))
+        } else {
+            format!(
+                "high {} to {}",
+                js::to_fixed(100.0 * least, 1),
+                percent(most)
+            )
+        }),
+        _ => {}
+    }
+    lines
 }
 
 /// Below this many ticks, a search reads the span's edges rather than narrowing further.

@@ -248,10 +248,8 @@ fn query(window: Range<i64>, columns: u32) -> Query {
 
 /// `got` and `want`, made by two recordings of one file, the same but for their revisions.
 fn same(got: &Answer, want: &Answer, at: &str) {
-    let got = Answer {
-        revision: want.revision,
-        ..got.clone()
-    };
+    let mut got = got.clone();
+    got.revision = want.revision;
     assert_eq!(got.channels.len(), want.channels.len(), "{at}");
     for (i, (g, w)) in got.channels.iter().zip(&want.channels).enumerate() {
         assert_eq!(g, w, "{at}, channel {i} of the query");

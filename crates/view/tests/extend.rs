@@ -389,12 +389,14 @@ fn same(got: &Answer, held: &Answer, want: &Answer, at: &str) -> usize {
                     samples: s,
                     lost: l,
                     fit: f,
+                    ..
                 },
                 Drawn::Analog {
                     columns: b,
                     samples: t,
                     lost: m,
                     fit: g,
+                    ..
                 },
             ) => {
                 let column = |c: &escapement_tickwave_view::AnalogColumns, k: usize| {
@@ -429,10 +431,12 @@ fn same(got: &Answer, held: &Answer, want: &Answer, at: &str) -> usize {
                 Drawn::Digital {
                     columns: a,
                     gaps: g,
+                    ..
                 },
                 Drawn::Digital {
                     columns: b,
                     gaps: h,
+                    ..
                 },
             ) => {
                 assert_eq!(a.state.len(), b.state.len(), "{at}");
@@ -456,10 +460,29 @@ fn same(got: &Answer, held: &Answer, want: &Answer, at: &str) -> usize {
         (&want.extent, want.revision),
         "{at}"
     );
+    for (i, (x, y)) in got.channels.iter().zip(&want.channels).enumerate() {
+        if let (
+            Drawn::Digital {
+                edges: e,
+                crowded: c,
+                ..
+            },
+            Drawn::Digital {
+                edges: f,
+                crowded: d,
+                ..
+            },
+        ) = (x, y)
+        {
+            assert_eq!(e, f, "{at}, channel {i} of the query: its edges");
+            assert_eq!(c, d, "{at}, channel {i} of the query: its crowded columns");
+        }
+    }
     // Whatever the fields above leave out.
-    let unfallen = |a: &Answer| Answer {
-        fallbacks: Vec::new(),
-        ..a.clone()
+    let unfallen = |a: &Answer| {
+        let mut a = a.clone();
+        a.fallbacks.clear();
+        a
     };
     assert_eq!(unfallen(got), unfallen(want), "{at}");
     kept(got, held, want, at)
@@ -610,7 +633,7 @@ struct Follow {
 fn follow_every_snapshot(
     seeds: std::ops::RangeInclusive<u64>,
     run_one_in: u64,
-) -> (Vec<Follow>, Vec<u32>, Vec<u32>, usize) {
+) -> (Vec<Follow>, Vec<u32>, Vec<u32>, usize, [usize; 2]) {
     let follows = [
         // Columns of 6, 8 and 9 ticks either side of the finest bucket's 8.
         (40, 7, false, Some((I, 13)), 1),
@@ -637,6 +660,7 @@ fn follow_every_snapshot(
     let cancel = AtomicBool::new(false);
     let (mut extended, mut refused) = (vec![0u32; follows.len()], vec![0u32; follows.len()]);
     let mut kept = 0;
+    let mut probed = [0; 2];
     for seed in seeds {
         let mut rec = Recorder::new(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15), 1 << 40);
         rec.run_one_in = run_one_in;
@@ -673,10 +697,17 @@ fn follow_every_snapshot(
                     f.width, f.columns, q.window
                 );
                 let fresh = r.query(&q, &cancel).unwrap();
+                crowded_bound(&fresh, &at);
                 let next = match &held[k] {
                     Some((answer, asked)) => match r.extend(answer, asked, &q, &cancel).unwrap() {
                         Some(e) => {
                             kept += same(&e, answer, &fresh, &at);
+                            for d in &e.channels {
+                                if let Drawn::Digital { edges, crowded, .. } = d {
+                                    probed[0] += usize::from(edges.is_some());
+                                    probed[1] += usize::from(!crowded.is_empty());
+                                }
+                            }
                             extended[k] += 1;
                             e
                         }
@@ -691,14 +722,35 @@ fn follow_every_snapshot(
             }
         }
     }
-    (follows.into(), extended, refused, kept)
+    (follows.into(), extended, refused, kept, probed)
+}
+
+/// A crowded column's bounds hold its own count: the buckets it met stand for at least its
+/// columns' estimate, which a column read from edges in part would add to.
+fn crowded_bound(answer: &Answer, at: &str) {
+    for (i, d) in answer.channels.iter().enumerate() {
+        if let Drawn::Digital {
+            columns, crowded, ..
+        } = d
+        {
+            for (k, dense) in crowded {
+                assert!(
+                    columns.edges[*k] <= dense.edges.1 as f64 + 1e-9,
+                    "{at}, channel {i} of the query, column {k}: {} edges past {dense:?}",
+                    columns.edges[*k]
+                );
+            }
+        }
+    }
 }
 
 #[test]
 fn an_extended_answer_is_a_fresh_querys_after_every_snapshot() {
-    let (follows, extended, refused, kept) = follow_every_snapshot(1..=6, 12);
+    let (follows, extended, refused, kept, probed) = follow_every_snapshot(1..=6, 12);
     // A followed window's lanes keep their fallbacks while the extent grows inside `around`.
     assert!(kept > 1000, "{kept} fallbacks kept");
+    // Extended lanes held to a fresh query's with a probe's edges, and with its crowded columns.
+    assert!(probed[0] > 1000 && probed[1] > 1000, "{probed:?}");
     // Every way of following extended at least as many answers as it refused: for a width that
     // grew while the window began at the extent's, for `around`'s start moving on, or for a
     // window moved more than its width.
@@ -723,7 +775,7 @@ fn an_extended_answer_is_a_fresh_querys_after_every_snapshot() {
 /// before it, backing off past each that starts there.
 #[test]
 fn an_extended_answer_is_a_fresh_querys_with_runs_starting_every_other_batch() {
-    let (follows, extended, _, _) = follow_every_snapshot(1..=3, 2);
+    let (follows, extended, _, _, _) = follow_every_snapshot(1..=3, 2);
     for (k, f) in follows.iter().enumerate() {
         assert!(
             extended[k] > 0,
@@ -786,6 +838,7 @@ fn own_windows_every_snapshot(seeds: std::ops::RangeInclusive<u64>) -> Vec<(i64,
                     q.window
                 );
                 let fresh = r.query(q, &cancel).unwrap();
+                crowded_bound(&fresh, &at);
                 let next = match &held[k] {
                     Some((answer, asked)) => match r.extend(answer, asked, q, &cancel).unwrap() {
                         Some(e) => {
@@ -1217,6 +1270,7 @@ fn follow_lagging(v_lags: bool) {
                 let q = query(followed(&extent, width, 0), columns, Some((F, 7)));
                 let at = format!("seed {seed}, snapshot {n}, {width} ticks in {columns} columns");
                 let fresh = r.query(&q, &cancel).unwrap();
+                crowded_bound(&fresh, &at);
                 let next = match &held[k] {
                     Some((answer, asked)) => match r.extend(answer, asked, &q, &cancel).unwrap() {
                         Some(e) => {
@@ -1272,6 +1326,7 @@ fn a_fallback_is_read_again_where_the_extent_grows_outside_around() {
         for (k, w) in windows.iter().enumerate() {
             let q = query(w.clone(), 10, None);
             let fresh = r.query(&q, &cancel).unwrap();
+            crowded_bound(&fresh, &format!("snapshot {n}, window {w:?}"));
             let next = match &held[k] {
                 Some((answer, asked)) => {
                     let e = r.extend(answer, asked, &q, &cancel).unwrap();

@@ -30,6 +30,7 @@ pub struct MarkerCursor {
 
 /// An annotation and its cursor. A host reads the annotation's `kind`, `label` and `values`.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Marker {
     pub cursor: MarkerCursor,
     pub annotation: Annotation,
@@ -38,6 +39,7 @@ pub struct Marker {
 /// An annotation that paints its channels over its span in a role's look (ANNOTATIONS.md,
 /// "Roles"). Where several paint a channel at a tick, the latest in sidecar order draws it.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Paint {
     /// Its place in sidecar order, as a marker's cursor has it.
     pub arrival: u64,
@@ -66,6 +68,7 @@ impl Default for Declared {
 
 /// Markers in order from a cursor, at most a page of them.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Page {
     pub entries: Vec<Marker>,
     /// The cursor to ask from for the next page; None when this page has the last.

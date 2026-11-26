@@ -12,6 +12,7 @@ use crate::columns::{
     self, AnalogOverview, DigitalColumns, DigitalOverview, Edges, Grid, Samples, State,
 };
 use crate::markers::{Marker, MarkerCursor, Page, Paint};
+use crate::probe::{Bounds, Dense};
 use crate::read::index_in;
 use crate::recording::{Error, Place, Recording, Revision};
 use crate::runs::lost_spans_in;
@@ -84,6 +85,7 @@ pub struct MarkerQuery {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct MarkerAnswer {
     /// The markers that start in the window.
     pub window: Page,
@@ -96,6 +98,7 @@ pub struct MarkerAnswer {
 
 /// Each column's range of an analog channel, and how it draws.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct AnalogColumns {
     /// The smallest and largest value the trace passes through in each column; +∞ and −∞ where
     /// it passes through none.
@@ -110,6 +113,7 @@ pub struct AnalogColumns {
 
 /// One sample, drawn on its own once a view holds few enough.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Point {
     pub tick: i64,
     /// Where its time ends: the next sample's tick inside a run.
@@ -122,8 +126,22 @@ pub struct Point {
     pub joined: bool,
 }
 
+/// A known span of a lane and its edges, as `Drawn::Digital`'s `edges` lists them. A host reads
+/// them and builds none.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct SpanEdges {
+    pub span: Range<i64>,
+    /// The level at its start, before any edge there.
+    pub level: bool,
+    /// Every edge in it, in order. Two can share a tick.
+    pub ticks: Vec<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Drawn {
+    #[non_exhaustive]
     Analog {
         columns: AnalogColumns,
         /// Every sample `around` holds, when it holds no more than there are columns, and the one
@@ -136,10 +154,19 @@ pub enum Drawn {
         /// are any.
         fit: Option<(f64, f64)>,
     },
+    #[non_exhaustive]
     Digital {
         columns: DigitalColumns,
         /// Where the level wasn't known, shaded.
         gaps: Vec<Range<i64>>,
+        /// Each known span `around` meets and its edges, where the columns were read from the
+        /// edges themselves and they number no more than the columns: a probe measures a pulse
+        /// from them. None for a strip, a fallback, a cut and a sketch.
+        edges: Option<Vec<SpanEdges>>,
+        /// For each busy column read from an overview alone, the bounds its buckets give: a
+        /// probe reads a crowded pixel's edges and share high from them. Empty for a strip, a
+        /// fallback, a cut and a sketch.
+        crowded: Vec<(usize, Dense)>,
     },
     /// A channel this version can't read (FORMAT.md, "Unavailable channels"), shown as such in its
     /// place: `ChannelInfo::unavailable` says why.
@@ -147,6 +174,7 @@ pub enum Drawn {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct StripAnswer {
     pub extent: Range<i64>,
     /// Over the extent, the strip's columns of it.
@@ -160,12 +188,14 @@ pub struct StripAnswer {
 
 /// A part of a strip's column, and its own column.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Cut {
     pub span: Range<i64>,
     pub channel: Drawn,
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Answer {
     pub window: Range<i64>,
     /// The window and at least a width either side: what the columns cover, so a pan has
@@ -306,6 +336,47 @@ struct Keep<'a> {
     from: usize,
 }
 
+/// What a query's own lane gathers beside its columns, for a probe: the overview pieces it read,
+/// whether a piece read each column's edges, and the edges themselves while every piece reads
+/// them and they number no more than the columns.
+struct Crowding {
+    pieces: Vec<OverviewPiece>,
+    read: Vec<bool>,
+    edges: Option<Vec<SpanEdges>>,
+    count: usize,
+}
+
+/// An overview piece a lane's columns took: its buckets, the ticks it covers and the columns it
+/// reached.
+struct OverviewPiece {
+    shift: u8,
+    first: i64,
+    density: Vec<u8>,
+    duty: Vec<u8>,
+    ticks: (f64, f64),
+    reached: Range<usize>,
+}
+
+impl Crowding {
+    /// Column `k`'s bounds from the overview pieces that reached it, each over the part of the
+    /// column it covers. Worked out only for a busy column a probe reads from them.
+    fn dense(&self, g: &Grid, k: usize, length: i64) -> Dense {
+        let edge = |k: usize| g.x0 + k as f64 * g.per;
+        let mut bounds = Bounds::default();
+        for p in self.pieces.iter().filter(|p| p.reached.contains(&k)) {
+            let ov = DigitalOverview {
+                bucket: 1 << p.shift,
+                start: p.first << p.shift,
+                density: &p.density,
+                duty: &p.duty,
+            };
+            let (s, e) = (edge(k).max(p.ticks.0), edge(k + 1).min(p.ticks.1));
+            bounds.add(&ov, s, e, length);
+        }
+        bounds.dense()
+    }
+}
+
 impl Drawn {
     /// Whether each of its column lists holds `count` columns.
     fn holds(&self, count: usize) -> bool {
@@ -325,20 +396,6 @@ impl Drawn {
 /// aligned grid is a tick.
 fn start_of(g: &Grid, k: usize) -> i64 {
     (g.x0 + k as f64 * g.per).floor() as i64
-}
-
-/// The column of `g` tick `t` falls in, as the columns place a tick: at or past column `k`'s
-/// edge `x0 + k × per`, in f64, and before the next one's. 0 before the grid, `count` past it.
-fn column_of(g: &Grid, t: i64) -> usize {
-    let (t, edge) = (t as f64, |k: usize| g.x0 + k as f64 * g.per);
-    let mut k = ((t - g.x0) / g.per).floor().clamp(0.0, g.count as f64) as usize;
-    while k > 0 && edge(k) > t {
-        k -= 1;
-    }
-    while k < g.count && edge(k + 1) <= t {
-        k += 1;
-    }
-    k
 }
 
 /// The columns of `g` that any tick of [from, to) falls in.
@@ -472,7 +529,7 @@ impl Recording {
                 return Ok(None);
             }
             // The column holding the first tick that changed is worked out again, and those after.
-            let column = column_of(&now.grid, changed.from(c, now.grid.per));
+            let column = now.grid.column(changed.from(c, now.grid.per));
             keep.push(Keep {
                 held: drawn,
                 from: column.min(before.grid.count),
@@ -684,31 +741,75 @@ impl Recording {
                 let mut piece = DigitalColumns::empty(g.count);
                 let held = match keep {
                     Some(Keep {
-                        held: Drawn::Digital { columns: h, .. },
+                        held:
+                            Drawn::Digital {
+                                columns: h,
+                                crowded,
+                                ..
+                            },
                         from,
-                    }) => Some((h, from)),
+                    }) => Some((h, crowded, from)),
                     _ => None,
                 };
-                let from = held.map_or(0, |h| h.1);
+                let from = held.map_or(0, |h| h.2);
+                // A query's own lane, not a strip's, a fallback's or a cut's, gathers what a probe
+                // reads beside its columns.
+                let mut crowding = (window.is_some() && how == How::Exact).then(|| Crowding {
+                    pieces: Vec::new(),
+                    read: vec![false; g.count],
+                    edges: Some(Vec::new()),
+                    count: 0,
+                });
                 for span in &spans {
                     let span = match from {
                         0 => span.clone(),
                         k => span.start.max(start_of(g, k))..span.end,
                     };
                     if span.end > span.start {
-                        self.digital_span(c, place, g, span, level, &mut cols, &mut piece, r)?;
+                        let crowding = crowding.as_mut();
+                        let (cols, piece) = (&mut cols, &mut piece);
+                        self.digital_span(c, place, g, span, level, cols, piece, crowding, r)?;
                     }
                 }
                 // A column's state is its own ticks' alone. Copied after the spans: one that
                 // starts at a tick before a kept column's end on a grid that isn't aligned
                 // reaches into that column.
-                if let Some((h, from)) = held {
+                if let Some((h, _, from)) = held {
                     cols.state[..from].copy_from_slice(&h.state[..from]);
                     cols.at[..from].copy_from_slice(&h.at[..from]);
                     cols.edges[..from].copy_from_slice(&h.edges[..from]);
                     cols.high[..from].copy_from_slice(&h.high[..from]);
                     cols.known[..from].copy_from_slice(&h.known[..from]);
                 }
+                let (edges, crowded) = match crowding {
+                    Some(mut cr) => {
+                        // An extend reads the edges from its first changed column on. Where the
+                        // columns it keeps were read from edges too, as they were where no level
+                        // reaches past the first known span's start, the edges are read again
+                        // whole, from the blocks the columns read.
+                        if held.is_some() {
+                            let levels = self.levels.get(c).map_or(&[][..], Vec::as_slice);
+                            let first = spans.first().map_or(i64::MAX, |s| s.start);
+                            let kept =
+                                level.is_none_or(|l| levels[..=l].iter().all(|x| x.end() <= first));
+                            cr.edges = match kept && cr.edges.is_some() {
+                                true => self.span_edges(r, c, place, &spans, &cols, g.count)?,
+                                false => None,
+                            };
+                        }
+                        let held = held.map_or(&[][..], |h| &h.1[..]);
+                        let mut crowded: Vec<(usize, Dense)> =
+                            held.iter().filter(|x| x.0 < from).copied().collect();
+                        // A busy column no piece read the edges of was read from overviews alone.
+                        crowded.extend(
+                            (from..g.count)
+                                .filter(|&k| cols.state[k] == State::Busy && !cr.read[k])
+                                .map(|k| (k, cr.dense(g, k, self.length))),
+                        );
+                        (cr.edges, crowded)
+                    }
+                    None => (None, Vec::new()),
+                };
                 // The gaps `range` reaches: they lie in order and apart.
                 let first = gaps.partition_point(|x| x.to <= range.start);
                 let gaps = gaps[first..]
@@ -719,6 +820,8 @@ impl Recording {
                 Ok(Drawn::Digital {
                     columns: cols,
                     gaps,
+                    edges,
+                    crowded,
                 })
             }
             Place::Analog { .. } => {
@@ -901,7 +1004,7 @@ impl Recording {
     /// columns, as wide as `cols`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a recording's span, its grid and two buffers"
+        reason = "a recording's span, its grid, two buffers and what a probe reads"
     )]
     fn digital_span(
         &self,
@@ -912,6 +1015,7 @@ impl Recording {
         level: Option<usize>,
         cols: &mut DigitalColumns,
         piece: &mut DigitalColumns,
+        mut crowding: Option<&mut Crowding>,
         r: &Reading,
     ) -> Result<(), Error> {
         let mut at = span.start;
@@ -948,7 +1052,18 @@ impl Recording {
                         let reached = columns::digital_from_overview_into(
                             g, &ov, at as f64, to as f64, piece,
                         );
-                        put(reached, piece, cols);
+                        put(reached.clone(), piece, cols);
+                        if let Some(cr) = crowding.as_deref_mut() {
+                            cr.edges = None;
+                            cr.pieces.push(OverviewPiece {
+                                shift,
+                                first: k0,
+                                density,
+                                duty,
+                                ticks: (at as f64, to as f64),
+                                reached,
+                            });
+                        }
                         at = to;
                     }
                     level = l.checked_sub(1);
@@ -970,12 +1085,56 @@ impl Recording {
                         span.end as f64,
                         piece,
                     );
+                    if let Some(cr) = crowding.as_deref_mut() {
+                        cr.read[reached.clone()].fill(true);
+                        cr.count += ticks.len();
+                        if cr.count > g.count {
+                            cr.edges = None;
+                        }
+                        if let Some(list) = &mut cr.edges {
+                            list.push(SpanEdges {
+                                span: at..span.end,
+                                level: initial,
+                                ticks,
+                            });
+                        }
+                    }
                     put(reached, piece, cols);
                     at = span.end;
                 }
             }
         }
         Ok(())
+    }
+
+    /// Digital channel `c`'s edges over each of `spans`, with the level at its start, where its
+    /// columns `cols` count no more than `most`, nor do the edges read: None past that.
+    fn span_edges(
+        &self,
+        r: &Reading,
+        c: usize,
+        place: &Place,
+        spans: &[Range<i64>],
+        cols: &DigitalColumns,
+        most: usize,
+    ) -> Result<Option<Vec<SpanEdges>>, Error> {
+        if cols.edges.iter().sum::<f64>() > most as f64 {
+            return Ok(None);
+        }
+        let (mut out, mut count) = (Vec::with_capacity(spans.len()), 0);
+        for s in spans {
+            let (level, ticks) = self.edges_in(r, c, place, s.start, s.end)?;
+            count += ticks.len();
+            if count > most {
+                return Ok(None);
+            }
+            out.push(SpanEdges {
+                span: s.clone(),
+                level,
+                ticks,
+            });
+        }
+        Ok(Some(out))
     }
 
     /// Whether digital channel `c`'s edges in [from, to) are more than `EDGES_AT_MOST`: at most
@@ -1134,7 +1293,7 @@ mod tests {
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 
-    use super::{Query, WHOLE_COLUMNS, WHOLES, column_of};
+    use super::{Query, WHOLE_COLUMNS, WHOLES};
     use crate::cache::Cache;
     use crate::columns::Grid;
     use crate::recording::Recording;
@@ -1159,7 +1318,7 @@ mod tests {
                 edge(k) <= t as f64 && (t as f64) < edge(k + 1),
                 "{x0} + {width} / {columns}: tick {t} lies outside column {k}"
             );
-            assert_eq!(column_of(&g, t), k, "{x0} + {width} / {columns}, tick {t}");
+            assert_eq!(g.column(t), k, "{x0} + {width} / {columns}, tick {t}");
         }
         let g = Grid {
             x0: 100.0,
@@ -1167,7 +1326,7 @@ mod tests {
             count: 4,
         };
         assert_eq!(
-            [99, 100, 102, 103, 109, 110, 111].map(|t| column_of(&g, t)),
+            [99, 100, 102, 103, 109, 110, 111].map(|t| g.column(t)),
             [0, 0, 0, 1, 3, 4, 4]
         );
     }

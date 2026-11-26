@@ -6,15 +6,16 @@ use std::path::PathBuf;
 
 use escapement_tickwave_format::annotations::roles::dash_fits;
 use escapement_tickwave_format::mapping::Mapping;
-use escapement_tickwave_format::model::{Break, Ratio};
+use escapement_tickwave_format::model::{Break, Gap, Ratio};
 use escapement_tickwave_view::columns::{
     self, AnalogOverview, DigitalOverview, Edges, Grid, SampleRuns, Samples, State,
 };
-use escapement_tickwave_view::probe::{self, AnalogAt, EdgeAt, Known, Pulse};
+use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::readouts::{self, Measure, PeriodStats};
 use escapement_tickwave_view::roles::{self, Dash, LookColour};
 use escapement_tickwave_view::runs::Runs;
 use escapement_tickwave_view::scale::{self, ScaleLimits, ValueRange};
+use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{axis, shade, time};
 use serde_json::{Map, Value, json};
 
@@ -632,12 +633,47 @@ fn known(v: &Value) -> Known {
     }
 }
 
+fn dense_in(v: &Value) -> Dense {
+    Dense {
+        edges: (uint(&v["edges"][0]), uint(&v["edges"][1])),
+        ticks: int(&v["ticks"]),
+        exact: opt(&v["exact"], |e| (int(&e["high"]), int(&e["known"]))),
+        share: opt(&v["share"], |s| (f(&s[0]), f(&s[1]))),
+    }
+}
+
+fn dense_out(d: Dense) -> Value {
+    json!({
+        "edges": [d.edges.0, d.edges.1],
+        "ticks": d.ticks,
+        "exact": d.exact.map(|(high, known)| json!({"high": high, "known": known})),
+        "share": d.share.map(|(least, most)| json!([num(least), num(most)])),
+    })
+}
+
 fn analog_at(r: AnalogAt) -> Value {
     match r {
         AnalogAt::Value(v) => json!({"kind": "value", "value": num(v)}),
         AnalogAt::Range { min, max } => json!({"kind": "range", "min": num(min), "max": num(max)}),
         AnalogAt::None => json!({"kind": "none"}),
     }
+}
+
+/// A bucket past the overview's duties reads as outside the kept span, as the columns read it:
+/// its edges count and none of its time. Held here until the web's `denseFromOverview` reads it
+/// so and the case joins probe.json.
+#[test]
+fn a_crowded_pixel_reads_a_bucket_past_the_duties_as_outside() {
+    let o = DigitalOverview {
+        bucket: 8,
+        start: 0,
+        density: &[5, 9],
+        duty: &[7],
+    };
+    // Densities 5 and 9 stand for 2 and 4 edges; the first bucket's duty 7 for 13/28 to 15/28.
+    let d = probe::dense_from_overview(&o, 0.0, 16.0, 100);
+    assert_eq!((d.edges, d.ticks, d.exact), ((6, 6), 16, None));
+    assert_eq!(d.share, Some((13.0 / 28.0, 15.0 / 28.0)));
 }
 
 #[test]
@@ -695,6 +731,62 @@ fn probe() {
         "analog_from_overview" => analog_overview(&a["overview"], |ov| {
             analog_at(probe::analog_from_overview(ov, f(&a["t0"]), f(&a["t1"])))
         }),
+        "known_span" => {
+            let c = &a["channel"];
+            let gaps: Vec<Gap> = (c["gaps"].as_array().unwrap().iter())
+                .map(|g| Gap {
+                    from: int(&g[0]),
+                    to: int(&g[1]),
+                    level: false,
+                })
+                .collect();
+            let place = ChannelPlace::Digital {
+                start: int(&c["start"]),
+                end: int(&c["end"]),
+                gaps: &gaps,
+            };
+            let k = probe::known_span(&place, opt(&a["tick"], int));
+            json!({"start": k.start, "end": k.end})
+        }
+        "dense_from_edges" => {
+            let t = ticks(&a["edges"]["ticks"]);
+            let edges = Edges {
+                level: bit(&a["edges"]["level"]),
+                ticks: &t,
+            };
+            dense_out(probe::dense_from_edges(
+                &edges,
+                f(&a["t0"]),
+                f(&a["t1"]),
+                known(&a["known"]),
+            ))
+        }
+        "dense_from_overview" => {
+            let o = &a["overview"];
+            let bytes = |v: &Value| {
+                (v.as_array().unwrap().iter())
+                    .map(|x| u8::try_from(uint(x)).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let (density, duty) = (bytes(&o["density"]), bytes(&o["duty"]));
+            let ov = DigitalOverview {
+                bucket: int(&o["bucket"]),
+                start: int(&o["start"]),
+                density: &density,
+                duty: &duty,
+            };
+            dense_out(probe::dense_from_overview(
+                &ov,
+                f(&a["t0"]),
+                f(&a["t1"]),
+                int(&a["length"]),
+            ))
+        }
+        "dense_figures" => json!(probe::dense_figures(
+            &dense_in(&a["dense"]),
+            ratio(&a["timebase"]),
+            step(a)
+        )),
         other => panic!("probe has no {other}"),
     });
 }

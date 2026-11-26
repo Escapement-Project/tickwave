@@ -506,10 +506,8 @@ fn one_recording_updated_with_each_snapshot_reads_as_one_made_from_it() {
                 q.statistics = vec![window.clone()];
                 // Each names the recording it is from.
                 let want = fresh.query(&q, &cancel).unwrap();
-                let got = Answer {
-                    revision: want.revision,
-                    ..u.query(&q, &cancel).unwrap()
-                };
+                let mut got = u.query(&q, &cancel).unwrap();
+                got.revision = want.revision;
                 assert_eq!(got, want, "{at}, {window:?}");
             }
         }
@@ -695,10 +693,8 @@ fn a_long_recording_updated_with_each_snapshot_reads_as_one_made_from_it() {
         ] {
             let q = query(window.clone(), columns);
             let want = fresh.query(&q, &cancel).unwrap();
-            let got = Answer {
-                revision: want.revision,
-                ..u.query(&q, &cancel).unwrap()
-            };
+            let mut got = u.query(&q, &cancel).unwrap();
+            got.revision = want.revision;
             assert_eq!(got, want, "after pair {i}, {window:?} in {columns} columns");
         }
     }
@@ -726,10 +722,8 @@ fn as_repaired(live: &Recording, file: &[u8], q: &Query, at: &str) {
         "{at}"
     );
     let want = fixed.query(q, &cancel).unwrap();
-    let got = Answer {
-        revision: want.revision,
-        ..live.query(q, &cancel).unwrap()
-    };
+    let mut got = live.query(q, &cancel).unwrap();
+    got.revision = want.revision;
     assert_eq!(got, want, "{at}");
 }
 
@@ -774,9 +768,10 @@ fn lanes(end: i64) -> Query {
 /// `got`, extended from `held`, is `want`, a fresh query's answer, but for the fallbacks an extend
 /// keeps from the answer it extends (`Recording::extend`; tests/extend.rs holds them to its rule).
 fn extended_as(got: &Answer, held: &Answer, want: &Answer, at: &str) {
-    let unfallen = |a: &Answer| Answer {
-        fallbacks: Vec::new(),
-        ..a.clone()
+    let unfallen = |a: &Answer| {
+        let mut a = a.clone();
+        a.fallbacks.clear();
+        a
     };
     assert_eq!(unfallen(got), unfallen(want), "{at}");
     for (i, x) in got.fallbacks.iter().enumerate() {
@@ -941,13 +936,8 @@ fn a_live_recordings_columns_over_the_extent_follow_its_data_where_the_extent_st
     assert_eq!(live.extent(), before.extent);
     let want = Recording::live(s, file.clone(), Cache::new(1 << 20)).unwrap();
     let want = want.query(&q, &cancel).unwrap();
-    let got = live.query(&q, &cancel).unwrap();
+    let mut got = live.query(&q, &cancel).unwrap();
     assert_ne!(got.fallbacks, before.fallbacks, "the edge is in them");
-    assert_eq!(
-        Answer {
-            revision: want.revision,
-            ..got
-        },
-        want
-    );
+    got.revision = want.revision;
+    assert_eq!(got, want);
 }

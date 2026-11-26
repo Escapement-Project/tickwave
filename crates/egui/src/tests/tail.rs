@@ -595,10 +595,8 @@ fn assert_same(a: &Answer, want: &Answer, what: &str) {
     );
     assert!(a.markers == want.markers, "{what}: the markers differ");
     assert_eq!(a.extent, want.extent, "{what}: the extent");
-    let a = Answer {
-        revision: want.revision,
-        ..a.clone()
-    };
+    let mut a = a.clone();
+    a.revision = want.revision;
     assert!(a == *want, "{what}: the answer differs");
 }
 
@@ -849,10 +847,8 @@ fn a_small_cache_budget_holds_while_following_and_answers_as_the_default_does() 
             });
         }
         let (x, y) = (a.answer().unwrap(), b.answer().unwrap());
-        let x = Answer {
-            revision: y.revision,
-            ..Answer::clone(&x)
-        };
+        let mut x = Answer::clone(&x);
+        x.revision = y.revision;
         assert_eq!(x, *y, "snapshot {k}");
         assert!(
             a.cached() <= small.cache_bytes,

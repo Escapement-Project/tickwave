@@ -92,7 +92,7 @@ impl<'a> Trace<'a> {
                     lost,
                     cut: &s.cut,
                 }),
-                Drawn::Digital { .. } | Drawn::Unavailable => None,
+                _ => None,
             },
             _ => None,
         };
@@ -1389,14 +1389,14 @@ fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
     let Some(at) = held.request.channels.iter().position(|&x| x == c) else {
         return;
     };
-    let Some(Drawn::Digital { columns, gaps }) = held.answer.channels.get(at) else {
+    let Some(Drawn::Digital { columns, gaps, .. }) = held.answer.channels.get(at) else {
         return;
     };
     let strip = (held.request.fallbacks.iter())
         .position(|&(x, _)| x == c)
         .and_then(|i| held.answer.fallbacks.get(i));
     let fallback = strip.and_then(|s| match &s.channel {
-        Drawn::Digital { columns, gaps } => Some((&s.grid, columns, gaps)),
+        Drawn::Digital { columns, gaps, .. } => Some((&s.grid, columns, gaps)),
         _ => None,
     });
     // The parts outside `around` of the fallback's columns it cuts, read again, each a column of
