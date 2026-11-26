@@ -35,6 +35,8 @@ use gungraun::{Callgrind, FlamegraphConfig};
 
 /// A bit every 10 ticks.
 const PERIOD: Tick = 10;
+/// The axis's ticks a second a host gives a track, as swd-long's recording runs.
+const TICKS_A_SECOND: u64 = 1_000_000_000;
 const TRANSFERS: usize = 2_000;
 
 /// SWD bits for a session of SELECT, TAR and DRW reads and writes, one turnaround cycle.
@@ -603,7 +605,8 @@ fn frame(d: &mut Drawn) -> egui::FullOutput {
                 &d.palette,
                 map,
             )
-            .parts(true),
+            .parts(true)
+            .timebase(Ratio::integer(TICKS_A_SECOND).unwrap()),
         );
     })
 }
