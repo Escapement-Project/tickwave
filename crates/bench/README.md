@@ -40,3 +40,6 @@ The recordings are written once into `target/tmp/` by `src/lib.rs`, the first ti
 one (under Valgrind, so that first run takes a few seconds more); delete them to write them again.
 Each bench's Callgrind output and a flamegraph of it are under `target/gungraun/`; open the output
 with `callgrind_annotate` or KCachegrind to see where the instructions went.
+
+View's `synth` example and egui's demo write verge's layout through the same functions
+(`declaration`, `edges`, `codes` and `marker`), so a change to them changes those recordings too.

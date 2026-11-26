@@ -1531,6 +1531,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "escapement-tickwave-bench",
  "escapement-tickwave-decode",
  "escapement-tickwave-decoders",
  "escapement-tickwave-format",
@@ -1591,6 +1592,7 @@ name = "escapement-tickwave-view"
 version = "0.1.2"
 dependencies = [
  "clap",
+ "escapement-tickwave-bench",
  "escapement-tickwave-format",
  "foldhash 0.2.0",
  "indicatif",

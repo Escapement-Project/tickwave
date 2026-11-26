@@ -5,6 +5,9 @@
 //!
 //! A recording is written once into the directory a bench names (its `CARGO_TARGET_TMPDIR`) and
 //! read from there after, so only the first run pays for writing it, under Valgrind.
+//!
+//! Verge's layout here (`declaration`, `edges`, `codes`, `marker`) is also what view's `synth`
+//! example and egui's demo write.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -86,7 +89,7 @@ pub fn declaration(period: Ratio) -> Declaration {
     }
 }
 
-/// synth.rs's digital edges in second `s`, in order: (tick, channel).
+/// The digital channels' edges in second `s`, in order: (tick, channel).
 pub fn edges(s: u64) -> Vec<(i64, usize)> {
     let second = (s * CLOCK_HZ) as i64;
     let mut out = Vec::new();
@@ -98,9 +101,11 @@ pub fn edges(s: u64) -> Vec<(i64, usize)> {
             t += period;
         }
     };
+    // DIO0 a 10 Hz square wave, DIO1 1 Hz, DIO2 a 1 ms pulse every 250 ms.
     every(4, CLOCK_HZ / 10, CLOCK_HZ / 20);
     every(5, CLOCK_HZ, CLOCK_HZ / 2);
     every(6, CLOCK_HZ / 4, CLOCK_HZ / 1000);
+    // range: high for 7 s of every 13; under_range a 1 ms pulse every 3 s; DIO3 every 30 s.
     if s.is_multiple_of(13) || s % 13 == 7 {
         out.push((second, 2));
     }
@@ -108,8 +113,28 @@ pub fn edges(s: u64) -> Vec<(i64, usize)> {
         out.push((second + 1000, 3));
         out.push((second + 1000 + CLOCK_HZ as i64 / 1000, 3));
     }
+    if s % 30 == 29 {
+        out.push((second + CLOCK_HZ as i64 / 2, 7));
+    }
     out.sort();
     out
+}
+
+/// The xorshift state `codes` steps, before the first pair.
+pub const NOISE: u64 = 0x2545_f491_4f6c_dd1d;
+
+/// The V and I codes of a pair in second `s`, the xorshift `noise` stepped once: about 3.3 V with
+/// a few mV of noise, and 1 to 50 mA in steps every 5 s with a few µA of noise.
+pub fn codes(s: u64, noise: &mut u64) -> (u64, u64) {
+    let x = noise;
+    *x ^= *x << 13;
+    *x ^= *x >> 7;
+    *x ^= *x << 17;
+    let step = (s / 5) % 10;
+    (
+        3300 - step + (*x & 7),
+        1_000_000 + step * 5_000_000 + ((*x >> 8) & 0xfff),
+    )
 }
 
 /// A marker line as verge writes one, `number` from 1.
@@ -163,12 +188,12 @@ impl Synth {
             period,
             rate,
             pairs: 0,
-            noise: 0x2545_f491_4f6c_dd1d,
+            noise: NOISE,
             markers: 0,
         }
     }
 
-    /// Second `s`'s pairs, synth's edges where `with_edges`, `markers` markers spread over it,
+    /// Second `s`'s pairs, its edges where `with_edges`, `markers` markers spread over it,
     /// and the flush at its end.
     pub fn second(&mut self, s: u64, with_edges: bool, markers: u64) {
         let mut due = if with_edges { edges(s) } else { Vec::new() }
@@ -190,7 +215,7 @@ impl Synth {
         self.file.extend(w.take_output());
     }
 
-    /// The first `n` pairs of second `s`, with synth's edges up to the last of them where
+    /// The first `n` pairs of second `s`, with its edges up to the last of them where
     /// `with_edges`, as a recorder's batch: no flush.
     pub fn batch(&mut self, s: u64, n: u64, with_edges: bool) {
         let mut due = if with_edges { edges(s) } else { Vec::new() }
@@ -213,14 +238,9 @@ impl Synth {
             w.edge(c, t).unwrap();
             due.next();
         }
-        let x = &mut self.noise;
-        *x ^= *x << 13;
-        *x ^= *x >> 7;
-        *x ^= *x << 17;
-        let step = (s / 5) % 10;
-        w.sample(0, 3300 - step + (*x & 7)).unwrap();
-        w.sample(1, 1_000_000 + step * 5_000_000 + ((*x >> 8) & 0xfff))
-            .unwrap();
+        let (mv, na) = codes(s, &mut self.noise);
+        w.sample(0, mv).unwrap();
+        w.sample(1, na).unwrap();
         self.pairs += 1;
     }
 
@@ -278,7 +298,7 @@ fn painted(id: &str) -> String {
 /// The recordings the benches read.
 #[derive(Clone, Copy, Debug)]
 pub enum Capture {
-    /// Verge's layout, 10 s at 100k pairs a second, synth's edges, a marker a second.
+    /// Verge's layout, 10 s at 100k pairs a second, `edges`'s edges, a marker a second.
     Verge,
     /// The same, 2 s, with V and I a pair every 937.5 ticks, 102,400 a second: a grid of half
     /// ticks, so a window's statistics sum each sample one by one rather than taking the
