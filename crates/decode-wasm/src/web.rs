@@ -219,6 +219,12 @@ impl DecodeSession {
         self.s.alias_state(id).to_string()
     }
 
+    /// Resolves a citation a page cites directly as an alias, drawn nowhere (`Session::watch`).
+    /// Whether it was new.
+    pub fn watch(&mut self, citation: &str) -> bool {
+        self.s.watch(citation)
+    }
+
     /// Takes the settings `text`'s `[[decode]]` tables give (`Session::set_recipe`).
     #[wasm_bindgen(js_name = setRecipe)]
     pub fn set_recipe(&mut self, text: &str) -> Result<(), JsError> {

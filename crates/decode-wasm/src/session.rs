@@ -477,8 +477,10 @@ impl Session {
     }
 
     /// The analyses `recipe` gives, bound afresh in place of those running, as a removal binds
-    /// what is left: every chain's pass starts again, or the record gives it.
+    /// what is left: every chain's pass starts again, or the record gives it. The citations
+    /// `watch` was given are watched again.
     fn afresh(&mut self, recipe: Recipe) -> Result<(), String> {
+        let watched = self.running.watched();
         self.running = bound(
             &self.held,
             &self.with,
@@ -487,6 +489,9 @@ impl Session {
             &self.aliases,
             true,
         )?;
+        for citation in &watched {
+            self.running.watch(citation);
+        }
         self.recipe = recipe;
         self.refused = None;
         self.indexes.clear();
@@ -553,15 +558,23 @@ impl Session {
         self.switch(on, &to)
     }
 
-    /// Where alias `id` stands in this view, as a reference's line says it, and whether the
-    /// analysis it cites, or one it reads, takes other settings than the recording's; null for no
-    /// alias of that id.
+    /// Where alias `id` stands in this view, as a reference's line says it, its label while
+    /// current, and whether the analysis it cites, or one it reads, takes other settings than the
+    /// recording's; null for no alias of that id. A citation `watch` was given is one.
     pub fn alias_state(&self, id: &str) -> Json {
         let Some((look, line, k)) = self.running.alias_state(id) else {
             return Json::Null;
         };
         let differs = k.is_some_and(|k| self.running.differs(k, &self.bound_recipe, &self.recipe));
-        json!({"look": look_name(look), "line": line, "differs": differs, "mine": self.mine.is_some()})
+        let label = self.running.alias_label(id);
+        json!({"look": look_name(look), "line": line, "label": label, "differs": differs, "mine": self.mine.is_some()})
+    }
+
+    /// Resolves the decoded item `citation` names as an alias with no fields of its own, for a
+    /// page that cites it directly (`Running::watch`): `alias_state` and `use_recording` then take
+    /// the citation. Its derives start at the next step. Whether it was new.
+    pub fn watch(&mut self, citation: &str) -> bool {
+        self.running.watch(citation)
     }
 
     /// The sidecar's aliases of decoded items as markers, and each one's state as a line.

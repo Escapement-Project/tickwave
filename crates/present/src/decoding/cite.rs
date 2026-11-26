@@ -23,6 +23,9 @@ pub struct Cite {
     /// The window chain deriving its item from a checkpoint of the record, and the span it asks
     /// for.
     deriving: Option<(WindowId, Span)>,
+    /// A citation a page watches (`Running::watch`) rather than an alias of the sidecar: resolved
+    /// as one, and drawn nowhere.
+    watched: bool,
 }
 
 impl Cite {
@@ -120,9 +123,38 @@ impl Running {
                 at: Err(String::new()),
                 state: Cited::Pending("not resolved yet".into()),
                 deriving: None,
+                watched: false,
             })
             .collect();
         self.link_cites();
+    }
+
+    /// Resolves the decoded item `citation` names as an alias with no fields of its own resolves,
+    /// for a page that cites it directly, as a reference to it asks: its state comes from
+    /// `alias_state` under the citation, and it joins no lane, marker or line. Whether it was new.
+    pub fn watch(&mut self, citation: &str) -> bool {
+        if self.cites.iter().any(|c| c.alias.id == citation) {
+            return false;
+        }
+        let alias = Pending {
+            id: citation.to_owned(),
+            citation: citation.to_owned(),
+            label: None,
+            kind: None,
+            text: None,
+            paint: None,
+            values: None,
+        };
+        self.cites.push(Cite {
+            place: self.cites.len(),
+            alias,
+            at: Err(String::new()),
+            state: Cited::Pending("not resolved yet".into()),
+            deriving: None,
+            watched: true,
+        });
+        self.link_cites();
+        true
     }
 
     /// Links each alias to the lane of the analysis it cites, and has each such analysis's forward
@@ -411,6 +443,7 @@ impl Running {
     /// current, and its label in either case, so it keeps its row.
     pub fn cited_markers(&self) -> Vec<Marker> {
         (self.cites.iter())
+            .filter(|c| !c.watched)
             .map(|c| {
                 let anchor = self.anchor_of(c);
                 let own = (c.alias.label.as_deref())
@@ -458,6 +491,7 @@ impl Running {
     /// Each alias as a view's annotation lane draws it.
     pub fn aliased(&self) -> Vec<Aliased> {
         (self.cites.iter())
+            .filter(|c| !c.watched)
             .map(|c| {
                 let anchor = self.anchor_of(c);
                 let (look, annotation) = match &c.state {
@@ -501,6 +535,23 @@ impl Running {
             .collect()
     }
 
+    /// The citations `watch` was given, for a decode bound afresh to watch again.
+    pub fn watched(&self) -> Vec<String> {
+        (self.cites.iter())
+            .filter(|c| c.watched)
+            .map(|c| c.alias.citation.clone())
+            .collect()
+    }
+
+    /// The label alias `id`'s item gives it while current, its own before the item's; None for
+    /// any other state, or no alias of that id.
+    pub fn alias_label(&self, id: &str) -> Option<String> {
+        match &self.cites.iter().find(|c| c.alias.id == id)?.state {
+            Cited::Current { marker, .. } => marker.label.clone(),
+            _ => None,
+        }
+    }
+
     /// Where alias `id` stands in this view, as a reference's line says it: current with its
     /// label, or pending or missing and why; and the lane of the analysis it cites. None for an id
     /// no alias has.
@@ -529,6 +580,7 @@ impl Running {
     /// Each alias's id and where it stands, as the Decoders tab says it.
     pub fn cited_lines(&self) -> Vec<(String, String)> {
         (self.cites.iter())
+            .filter(|c| !c.watched)
             .map(|c| (c.alias.citation.clone(), state_of(&c.state)))
             .collect()
     }

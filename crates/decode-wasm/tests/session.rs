@@ -1986,3 +1986,55 @@ fn the_tab_is_told_what_it_can_add_and_a_recipe_adds_in_the_order_they_read() {
         .collect();
     assert_eq!(ids, ["wire", "adi", "adi2", "mem"]);
 }
+
+/// A citation a page cites directly, watched: resolved as an alias with no fields of its own, so a
+/// reference to it has its line, its label and its control, and drawn in no lane, marker or line.
+#[test]
+fn a_watched_citation_resolves_as_an_alias_drawn_nowhere() {
+    let cited = first_read();
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    assert_eq!(s.alias_state(&cited), Value::Null);
+    assert!(s.watch(&cited));
+    assert!(!s.watch(&cited), "once");
+    settle(&mut s, |s| s.alias_state(&cited)["look"] == "current");
+    let state = s.alias_state(&cited);
+    // Its own label is none: the item's alone.
+    let label = state["label"].as_str().unwrap().to_owned();
+    assert!(!label.is_empty() && !label.starts_with("cited"), "{state}");
+    assert_eq!(state["line"], format!("current: {label}"));
+    assert_eq!(state["differs"], false);
+    let aliases = s.aliases();
+    for list in ["markers", "lines", "annotations"] {
+        assert_eq!(aliases[list], json!([]), "{list}");
+    }
+    // The reader's settings lose nothing here, but differ; the control puts them back.
+    s.set_recipe(&turnaround(2)).unwrap();
+    assert_eq!(s.alias_state(&cited)["differs"], true);
+    s.use_recording(&cited, true).unwrap();
+    let state = s.alias_state(&cited);
+    assert_eq!(
+        (state["differs"].clone(), state["mine"].clone()),
+        (json!(false), json!(true))
+    );
+    assert!(!s.recipe_text().contains("turnaround"));
+    // A recipe that leaves ADIv5 out binds the rest afresh: the citation is still watched, and
+    // still drawn nowhere.
+    let left_out = SWD
+        .split("\n[[decode]]\nid = \"adi\"")
+        .next()
+        .unwrap()
+        .to_owned();
+    s.set_recipe(&left_out).unwrap();
+    assert_ne!(
+        s.alias_state(&cited),
+        Value::Null,
+        "watched through the rebind"
+    );
+    settle(&mut s, |s| s.alias_state(&cited)["look"] == "current");
+    assert_eq!(s.alias_state(&cited)["label"], label.as_str());
+    let aliases = s.aliases();
+    for list in ["markers", "lines", "annotations"] {
+        assert_eq!(aliases[list], json!([]), "{list}");
+    }
+}
