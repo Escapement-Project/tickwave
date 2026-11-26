@@ -232,6 +232,10 @@ changes only what you change: the file keeps its comments, its order and its lay
 A view that decodes the recording has a Decoders tab in its panel. On the Open page, a change you
 make there goes into the sidecar's `[[decode]]` tables too, so saving the sidecar keeps it.
 
+A page can cite an item the sidecar's `[[decode]]` tables decode, such as one SWD transfer, by the
+citation the panel shows for it, without an annotation of its own. Its inset shows the item under
+the item's own label, decoded with the sidecar's settings.
+
 On this site, Download the sidecar saves the file to your downloads. When
 [`tickwave open`](converter.html#opening-a-recording) shows the recording, Save the sidecar writes
 it back beside the recording instead.

@@ -309,7 +309,7 @@ tell a match from a view whose footer never came.
 | `src` | the recording's URL |
 | `annotations` | its sidecar's TOML file. Without it, a recording with a bundled sidecar shows that |
 | `channels` | the channels to show, by name, in order. Without it, those the sidecar's stored view names (ANNOTATIONS.md, "The stored view"), or else all of them. The view then goes as far as the furthest of them ends |
-| `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), or an annotation's id. Without it, the stored view's span, or else the whole capture |
+| `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), an annotation's id, or a decoded item's citation. Without it, the stored view's span, or else the whole capture |
 | `open` | open the view |
 | `series` | a series name, such as `verge`: the traces take `--series-verge`. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
 | `download` | a link in the summary that downloads the recording and, with `annotations`, a button that lists its sidecar's files to download (below) |
@@ -491,6 +491,12 @@ reached it, its note is pale and dashed. Where the decode holds no item at its a
 dashed in the attention ink. `show()` and `window` frame the alias as it stands: the item with a
 quarter of its length either side, or the alias's anchor while it waits.
 
+`show()`, `reveal()` and `window` take a decoded item's citation too, `<analysis>/<kind>/<anchor>`
+as ANNOTATIONS.md gives it, without an alias. The view finds the item as `selectedItem` does,
+selects it and frames it as an alias's. Where the decode holds no item at the citation, nothing is
+selected and the panel says why. Where the sidecar has an annotation with that id, the id names the
+annotation.
+
 An annotation's `paint` draws its channels over its span in its role's look (ANNOTATIONS.md,
 "Roles"). Between the zoom buttons and the menu, a key lists every role the sidecar declares, in
 its order: each its label and a short line drawn as the role's lines are. It is the recording's
@@ -499,7 +505,7 @@ It keeps to one line, cut where the toolbar runs out of room.
 
 | Method or property | Does |
 |---|---|
-| `show(id, span?)` | opens the view at an annotation, over `span` (`{start, end}` in ticks) if one is given. Resolves once it has drawn |
+| `show(id, span?)` | opens the view at an annotation or a decoded item's citation, over `span` (`{start, end}` in ticks) if one is given. Resolves once it has drawn |
 | `reveal(id, span?)` | `show(id, span)`, then brings the view into sight and, once it has drawn, puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
@@ -545,7 +551,7 @@ sweep again. A reader who prefers reduced motion sees it drawn at once.
 | Attribute | Means |
 |---|---|
 | `src`, `annotations`, `channels`, `series` | as for `<tickwave-view>` |
-| `annotation` | the annotation to show, by id. Set it to switch |
+| `annotation` | the annotation to show, by id, or a decoded item's citation. Set it to switch |
 | `pad` | room either side of the span: a share of it (`"10%"`, `6%` by default) or a time |
 | `scale` | a fixed time scale, such as `"50 ns/px"`, so insets side by side compare |
 | `sweep` | `off` to draw at once |
@@ -609,7 +615,11 @@ An inset of an alias of a decoded item decodes the recording itself, with its si
 its channels, and loads the decoders the first time it shows, not before: one in a closed
 `<details>` loads nothing until the details open. Its first frame waits for the decode to bind and
 find the item, so the track has its rows from it, and the label and the foot come with that frame.
-The caption and text are the alias's own. While it is current, the inset shows the item. While the
+The caption and text are the alias's own. An inset of a decoded item cited directly decodes it the
+same way, as an alias with no fields of its own. Its caption is set as it first lays out: the
+item's label where the decode has it by then, as from a decode record, else the citation. It keeps
+that caption, as an alias keeps its own, so a caption that wraps differently never changes the
+inset's height. It has no text. While it is current, the inset shows the item. While the
 pass hasn't reached it, it shows the item as a window decoded ahead of the pass gives it, pale and
 dashed, and that becomes current at the same span once the pass resolves it. Where no window holds
 the item yet, or the decode holds none at the anchor, a note over the track says why, in the
@@ -645,7 +655,7 @@ reference itself.
 
 | Attribute | Means |
 |---|---|
-| `annotation` | the annotation it cites |
+| `annotation` | the annotation it cites, by id, or a decoded item's citation |
 | `for` | the id of a `<tickwave-view>` to share a recording with. The reference takes its `src`, `annotations`, `channels` and `series`. Or the id of a `<tickwave-chart>` whose points it cites |
 | `src`, `annotations`, `series` | the recording, sidecar and series, for a reference without a view |
 | `points` | the chart's points it cites, as `series@x`, apart by spaces: `"clang@50 stock@20"` |
@@ -653,18 +663,20 @@ reference itself.
 A reference fetches nothing until it scrolls into view. Then it fetches the recording's footer and
 the sidecar, and the inset fetches the data when it opens.
 
-A reference to an alias of a decoded item shows it as the recording gives it, as its inset does.
-The item comes from its analysis and the analyses that one reads, down to the wire: an SWD
-transfer from SWD, an ADIv5 access from ADIv5 and SWD. Where the `for` view's settings for those
-differ from the recording's, the popover opens with a line above the inset: where the item stands
-in the view, as "In the view: missing, …", and a button. "Use the recording's settings" puts those
-analyses back on the recording's settings, keeping the reader's, and the button then reads "Use my
-settings", which puts the reader's back. A setting changed on an analysis stacked on the item's,
-such as ADIv5's for an SWD transfer, changes nothing of the item: no line, and the button leaves it.
-Each fires `tickwave-recipe` on the view. The button comes next in the focus order after the
-reference, and stays where the reader pressed it: the line keeps two lines' room, and the button
-the room of its longer words. The line is a live region, so a screen reader says the change. Where
-the settings match, or the view is closed, there is no line.
+A reference to an alias of a decoded item, or to a decoded item cited directly, shows it as the
+recording gives it, as its inset does. The item comes from its analysis and the analyses that one
+reads, down to the wire: an SWD transfer from SWD, an ADIv5 access from ADIv5 and SWD. Where the
+`for` view's settings for those differ from the recording's, the popover opens with a line above the
+inset: where the item stands in the view, as "In the view: missing, …", and a button. "Use the
+recording's settings" puts those analyses back on the recording's settings, keeping the reader's,
+and the button then reads "Use my settings", which puts the reader's back. A setting changed on an
+analysis stacked on the item's, such as ADIv5's for an SWD transfer, changes nothing of the item: no
+line, and the button leaves it. Each fires `tickwave-recipe` on the view. The button comes next in
+the focus order after the reference, and stays where the reader pressed it: the line keeps two
+lines' room, and the button the room of its longer words. The line is a live region, so a screen
+reader says the change. Where the settings match, or the view is closed, there is no line. A
+reference to a citation describes itself to a screen reader by the item's label, once its view's
+decode or its popover's inset has resolved it, and until then by the citation.
 
 A reference whose `for` names a chart cites the chart's points instead:
 

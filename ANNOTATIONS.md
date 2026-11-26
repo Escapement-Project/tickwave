@@ -243,7 +243,10 @@ The anchor is written in digits, with a `-` before them where it is negative and
 and lies within 2^53 of 0. The discriminator is a whole number from 1, in digits with no leading
 zero. The kind is not empty and holds no whitespace.
 
-A page may cite a decoded item directly, as it cites an annotation by its id, without an alias.
+A page may cite a decoded item directly, as it cites an annotation by its id, without an alias. A
+citation resolves as an alias with no fields of its own does: to its item's span, channels, measure,
+label and values. Where the file has an annotation whose id is the citation, the page cites that
+annotation.
 
 A citation, or an alias's `ref`, resolves to the item at it that holds its anchor: one that starts
 at or before the anchor and ends after it, or, of no length, lies at it. A decoder may anchor an
