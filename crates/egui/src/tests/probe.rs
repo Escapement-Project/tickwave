@@ -381,6 +381,37 @@ fn a_pulse_at_a_gap_of_lost_edges_reads_at_least_up_to_it_and_the_gap_reads_edge
     assert_eq!(l, ["low at least 3.500 ms", "edges lost after"]);
 }
 
+#[test]
+fn a_pulse_measured_to_a_gap_of_lost_edges_doesnt_read_past_the_gap() {
+    // DIO3's edges lost from 4,025.5 to 4,045.5 ms: the low from 4,022 ms runs into the gap, and
+    // past it DIO3 is low again, from the gap's end to 4,050 ms.
+    let mut cap = Capture::new(1000, 20_000, noisy);
+    cap.dio = true;
+    cap.dio_gaps = std::iter::once(4_025_500..4_045_500).collect();
+    let window = 4_023_000..4_023_100;
+    let (mut h, _gate) = energy(cap, window);
+    assert!(at(&mut h, 4_023_050, 3).is_some_and(|r| r.measuring));
+    let l = until_read(&mut h, "measured", |l| {
+        l.first().is_some_and(|l| l != "low")
+    });
+    assert_eq!(l, ["low at least 3.500 ms", "edges lost after"]);
+    let window = 4_047_000..4_047_100;
+    h.state_mut().state.window = Window::At(window.clone());
+    answered(&mut h, window);
+    let r = at(&mut h, 4_047_050, 3).expect("a reading");
+    assert!(r.measuring, "not the pulse before the gap: {:?}", r.lines);
+    let l = until_read(&mut h, "measured", |l| {
+        l.first().is_some_and(|l| l != "low")
+    });
+    assert_eq!(l, ["low at least 4.500 ms", "edges lost before"]);
+    // Back before the gap: not the pulse past it.
+    let window = 4_023_000..4_023_100;
+    h.state_mut().state.window = Window::At(window.clone());
+    answered(&mut h, window);
+    let r = at(&mut h, 4_023_050, 3).expect("a reading");
+    assert!(r.measuring, "not the pulse past the gap: {:?}", r.lines);
+}
+
 /// The line segments of `colour` a frame painted inside `clip`.
 fn segments_of(h: &Harness<'_, Host>, clip: Rect, colour: egui::Color32) -> Vec<[Pos2; 2]> {
     shapes(h)

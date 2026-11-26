@@ -356,12 +356,15 @@ pub(crate) fn read(
             };
             // A measured pulse reads wherever it holds the tick, but not over a level the answer
             // is certain of and it isn't: an Open end holds every later tick, past edges written
-            // since.
+            // since. Nor past a gap of lost edges that bounds it: past that is another pulse,
+            // where a recording still being written only moves its known end on.
             let (pulse, known) = match measured {
                 Some(m)
                     if !probe::complete(&pulse)
                         && m.channel == channel
                         && within(&m.pulse, tick)
+                        && !(m.lost.0 && tick < m.known.start)
+                        && !(m.lost.1 && tick >= m.known.end)
                         && (!certain || m.pulse.level == pulse.level) =>
                 {
                     lost = m.lost;
