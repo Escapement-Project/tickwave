@@ -38,16 +38,6 @@ const SWATCH: f32 = 18.0;
 const SWATCH_GAP: f32 = 5.0;
 const KEY_GAP: f32 = 12.0;
 
-/// The columns of `g` that any tick of [from, to) falls in, as the view core picks a window's.
-pub(crate) fn columns_over(g: &Grid, from: i64, to: i64) -> Range<usize> {
-    let c0 = ((from as f64 - g.x0) / g.per).floor().max(0.0);
-    let c1 = ((to as f64 - g.x0) / g.per).ceil().min(g.count as f64);
-    if c1 <= c0 || c1.is_nan() || c0.is_nan() {
-        return 0..0;
-    }
-    c0 as usize..c1 as usize
-}
-
 /// One column of a trace, or the part of one, in ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Piece {
@@ -219,7 +209,7 @@ fn part(c: &Columns, from: i64, to: i64, clip: bool, out: &mut Vec<Piece>) {
         return;
     }
     let (g, cols) = (c.grid, c.columns);
-    let ks = columns_over(g, from, to);
+    let ks = g.columns_over(from, to);
     let first = ks.start;
     for k in ks {
         let (mut s, mut e) = (g.x0 + k as f64 * g.per, g.x0 + (k + 1) as f64 * g.per);
@@ -1514,7 +1504,7 @@ fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
             .zip(cuts.iter().find(|x| x.2 == before))
     };
     if let Some((fg, fc, _)) = fallback {
-        let mut ks = columns_over(fg, w.start, w.end.min(a.start));
+        let mut ks = fg.columns_over(w.start, w.end.min(a.start));
         let cut = cut_at(fg, a.start, true).filter(|(k, _)| ks.contains(k));
         if let Some((k, _)) = cut {
             ks.end = k;
@@ -1533,12 +1523,12 @@ fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
     runs.push(Run {
         grid: g,
         columns,
-        ks: columns_over(g, w.start.max(a.start), w.end.min(a.end)),
+        ks: g.columns_over(w.start.max(a.start), w.end.min(a.end)),
         from: f64::NEG_INFINITY,
         to: f64::INFINITY,
     });
     if let Some((fg, fc, _)) = fallback {
-        let mut ks = columns_over(fg, w.start.max(a.end), w.end);
+        let mut ks = fg.columns_over(w.start.max(a.end), w.end);
         let cut = cut_at(fg, a.end, false).filter(|(k, _)| ks.contains(k));
         if let Some((k, (cg, cc, _))) = cut {
             ks.start = k + 1;
