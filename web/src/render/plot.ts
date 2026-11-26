@@ -900,6 +900,7 @@ export class Plot {
             plotLeft: l.plotLeft,
             plotRight: l.plotRight,
             view: this.view,
+            timebase: this.info!.timebase,
             xAt: (t) => this.xAt(t),
             measure: (text, font) => this.measure(text, font),
             font: (px, weight, family) => this.#font(px, weight, family),

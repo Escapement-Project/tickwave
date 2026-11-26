@@ -1,13 +1,15 @@
 // A decode's tracks on the plot: one per analysis, under the channel rows, on the plot's time axis.
 // Each takes the rows its analysis's layout gives, with a parts row under a wire analysis's, from
-// the first frame on. Zoomed out, a track draws how many items start in each column, with the
-// conditions marked along its top; zoomed in, each item as a box with the fullest label that fits,
-// and its parts and bits in the parts row. Input not decoded yet is hatched, lost input shaded.
-// What a track draws comes from the decode worker as it is (decode/protocol.ts): this module fits
-// text and paints.
+// the first frame on. Zoomed out, a track draws where items start as a crowded channel draws its
+// edges, with the conditions marked along its top; zoomed in, each item as a box with the fullest
+// label that fits, and its parts and bits in the parts row. Input not decoded yet is hatched, lost
+// input shaded. What a track draws comes from the decode worker as it is (decode/protocol.ts): this
+// module fits text and paints.
 
 import type { Palette } from "../palette.ts";
 import type { Columns, ItemKey, LaneAnswer } from "../decode/protocol.ts";
+import type { Ratio } from "../source.ts";
+import { band, rate } from "./shade.ts";
 
 /** A lane's height, as egui's track's. */
 export const LANE_PX = 24;
@@ -99,6 +101,8 @@ export interface DrawTracks {
   readonly plotLeft: number;
   readonly plotRight: number;
   readonly view: { readonly start: number; readonly end: number };
+  /** The axis's ticks a second. */
+  readonly timebase: Ratio;
   readonly xAt: (tick: number) => number;
   readonly measure: (text: string, font: string) => number;
   readonly font: (px: number, weight?: number, family?: string) => string;
@@ -180,16 +184,17 @@ function hatch(d: DrawTracks, row: TrackRow, x0: number): void {
   ctx.stroke();
 }
 
-/** How many items start in each column, as bars in the first lane whose height grows with the
- * count's logarithm, and a mark along the top where any is a condition. */
+/** Where items start, in the first lane as a crowded channel draws its edges: each column where any
+ * does filled to the lane's height, at the band's opacity for the rate they start at (shade.ts
+ * `band`), so a steady run reads as one band and changes only at its edges. A mark along the top
+ * where any is a condition. */
 function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
   const { ctx, palette: p } = d;
   const { counts, marked } = answer.lane.density!;
   const c = answer.columns;
-  const most = counts.reduce((m, n) => Math.max(m, n), 1);
-  const scale = Math.log2(most + 1);
   const bottom = row.top + LANE_PX - PAD;
   const room = LANE_PX - 2 * PAD;
+  const alpha = ctx.globalAlpha;
   for (let i = 0; i < counts.length; i++) {
     const n = counts[i];
     const m = marked[i] ?? 0;
@@ -198,9 +203,10 @@ function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
     const x1 = Math.max(x0 + 1, d.xAt(c.x0 + (i + 1) * c.per));
     if (x1 < d.plotLeft || x0 > d.plotRight) continue;
     if (n > 0) {
-      const h = Math.max(1, (Math.log2(n + 1) / scale) * room);
-      ctx.fillStyle = p.ink2;
-      ctx.fillRect(x0, bottom - h, x1 - x0, h);
+      ctx.globalAlpha = alpha * band(rate(n, c.per, d.timebase));
+      ctx.fillStyle = p.ink;
+      ctx.fillRect(x0, bottom - room, x1 - x0, room);
+      ctx.globalAlpha = alpha;
     }
     if (m > 0) {
       ctx.fillStyle = p.attention;

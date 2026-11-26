@@ -133,6 +133,36 @@ test("zoomed out, a track draws how many items start where; zoomed in, each item
   expect(lines[1]).toMatch(/^377\.09/);
 });
 
+test("zoomed out, a steady run of items draws one band the lane's height, as a crowded channel draws", async ({ page }) => {
+  // swd-long's reads run at one rate from 1 to 47 ms, about one to a column at this zoom.
+  const view = await open(page, `src=${LONG}`);
+  const top = await laneTop(view, 0);
+  const [x1, x47] = await Promise.all([1_000_000, 47_000_000].map((t) => xOf(view, t)));
+  // Each device column's topmost and bottommost inked row in the lane, counted from its top.
+  const extents = await view.evaluate(
+    (v, [x0, x1, top]) => {
+      const c = v.shadowRoot!.querySelector("canvas")!;
+      const s = c.width / c.getBoundingClientRect().width;
+      const [left, right, y0, h] = [Math.round(x0 * s), Math.round(x1 * s), Math.round(top * s), Math.round(24 * s)];
+      const d = c.getContext("2d")!.getImageData(left, y0, right - left, h).data;
+      const out: string[] = [];
+      for (let x = 0; x < right - left; x++) {
+        let [first, last] = [-1, -1];
+        for (let y = 0; y < h; y++) {
+          if (d[(y * (right - left) + x) * 4 + 3] <= 40) continue;
+          if (first < 0) first = y;
+          last = y;
+        }
+        if (first >= 0) out.push(`${first}-${last}`);
+      }
+      return out;
+    },
+    [x1, x47, top] as const,
+  );
+  expect(extents.length).toBeGreaterThan(100);
+  expect(new Set(extents)).toEqual(new Set([extents[0]]));
+});
+
 /** The SWD track's rows in `view`, as the last track before the axis: how many pixels are inked,
  * and a hash of them all. */
 async function trackPixels(view: Locator): Promise<{ inked: number; hash: number }> {
