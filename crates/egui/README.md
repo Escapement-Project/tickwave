@@ -178,6 +178,8 @@ frame waits on a query.
   `Graph::flag_word`, "under range" say. A reading over samples the `flag` channel is high at
   then carries that word as a second line, and a range carries it where any of its samples is
   flagged. Nothing in a recording says what a flag means, so without the word there is no line.
+  The point read is marked on the trace at the pointer's x in `ink`: a dot on one value, a bar
+  over a range. "Unmeasured" marks nothing.
 - **A lane.** The pulse under the pointer reads its level and width, then its period, duty,
   frequency and the width's inverse: "low 627 ns", "period 1.274 µs", "duty 50.78 %",
   "784.9 kHz", "1/width 1.595 MHz". Its width and its period are marked on the lane as spans
@@ -193,7 +195,8 @@ frame waits on a query.
   the pointer has rested within it for 150 ms, the viewer's query thread finds the missing edges.
   It runs this ahead of a snapshot waiting to be applied, among the other queries. Moving within
   the pulse doesn't restart the rest. A measured pulse then reads at once anywhere within it,
-  except where the answer says for certain the tick is at the other level. A measurement that
+  except where the answer says for certain the tick is at the other level, and not past a gap of
+  lost edges that bounds it. A measurement that
   fails reads the level alone, and the pulse isn't asked again until the rest ends. While a
   recording is being written, a measured pulse that runs to the end of what is known is
   measured again after each rest, its end searched for from where it was known to, and its
@@ -201,17 +204,23 @@ frame waits on a query.
   old one measured.
 - **Where it sits.** The reading sits beside the row it reads, on the side toward the middle of
   the rows, under the pulse it measures or under the pointer. It never covers the row it reads,
-  but may cover a neighbour. In a row at least three readings tall, it sits inside the row at the
-  pointer's height, beside the pointer, moved up or down to clear the trace there. Where no side
-  of the row has room inside the graph, it goes on one line beside the row, or over the time
-  axis clear of the Live toggle. It is painted over everything else and clipped to the graph's
-  rect within the `Ui`'s clip, so it takes no room and a graph in a scroll area keeps it on
-  screen. Its ground is the palette's `surface` with a `hair` edge. Its first line is in `ink`
-  and the rest in `ink_2`, its figures tabular, and a level word as wide as "high".
-- **Around it.** The row read is washed across the plot in `wash`, and a lane's name is drawn in
-  `ink`. The marker within reach of the pointer is washed too. Where markers sit closer than the
-  pointer's reach, that is the first of them, and its tooltip is the only one asked for, so the
-  tooltip showing names the marker washed.
+  but may cover a neighbour. A row is tall when it is at least three times as tall as the
+  tallest reading it gives: on the trace a value, and the flag word's line where the host names
+  one; on a lane a measured pulse's six lines. In a tall row, whatever it reads, the reading sits
+  inside the row at the pointer's height, beside the pointer on the side on screen, moved up or
+  down to clear the trace there. Where the trace leaves no clear place on either side, it sits
+  beside the row as in a short one. Where no side of the row has room inside the graph, it goes
+  on one line beside the row, or over the time axis clear of the Live toggle: in a graph of the
+  trace alone, that is where a reading the trace leaves no room for goes. It is painted over
+  everything else and clipped to the graph's rect within the `Ui`'s clip, so it takes no room and
+  a graph in a scroll area keeps it on screen. Its ground is the palette's `surface` with a
+  `hair` edge. Its first line is in `ink` and the rest in `ink_2`, its figures tabular, and a
+  level word as wide as "high".
+- **Around it.** A lane read is washed across the plot in `wash`, and its name is drawn in `ink`.
+  A tall row isn't washed, wherever the reading sits; in a graph that is the trace, which has no
+  name drawn. The marker within reach of the pointer is washed too. Where markers sit closer than
+  the pointer's reach, that is the first of them, and its tooltip is the only one asked for, so
+  the tooltip showing names the marker washed.
 - **When it hides.** The reading hides while a drag holds the graph: a pan, a select drag or a
   value-axis drag. It comes back when the drag ends. An ease, a scroll and a zoom step read again
   every frame instead. A drag, a move of the window by the reader, or a zoom step's ease ends a
@@ -220,7 +229,7 @@ frame waits on a query.
 `Graph::shown` gives the reading drawn in each frame. AccessKit gets one label node for it: the
 row's name, then the lines, "SWCLK: low 627 ns, period 1.274 µs, ...", which a kittest's
 `get_by_label_contains` finds. `Graph::probe(false)` turns the probe off: no reading, no marks,
-no wash and no node. Nothing the probe does resizes the graph.
+no spot, no wash and no node. Nothing the probe does resizes the graph.
 
 ## Gestures
 

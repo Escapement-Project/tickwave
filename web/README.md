@@ -371,7 +371,8 @@ preview whose recording's ticks don't fall on whole merged ticks, shows its name
 scale, until the view has read all of it; its range then widens the names column.
 
 A mouse over a row reads it at the pointer. An analog channel gives the value of the sample
-there in a label, or the smallest and largest value where one pixel covers several samples. On a
+there in a label, or the smallest and largest value where one pixel covers several samples; the
+point read is marked on the trace in ink, a dot on the sample or a bar over the range. On a
 digital channel, two spans mark the pulse there: one between its edges for its width, and one over
 its period to the next edge the same way. A label under the pulse gives its duty, its frequency
 and 1/width, the width's reciprocal as a rate (one UART bit's gives the
@@ -380,8 +381,13 @@ Until then the label gives them too, with the pulse's level. A pulse's edges can
 the row has read, as on a quiet line zoomed in close. Once the pointer rests, the view finds them
 through the overview and reads just those. Moving within the pulse lets the search go on, and once
 found, the pulse reads at once anywhere in it. Where one pixel holds several edges, the label asks for
-a closer look. The label keeps to the edge of the rows away from the row it reads, so it never
-covers the wave there. In a plot too short for it, it runs past the plot's edge.
+a closer look. The label sits beside the row it reads, toward the middle of the rows, so it never
+covers the wave there; the row is washed and its name drawn in ink. A row at least three times
+as tall as the longest label it can show (six lines for a digital channel, one for an analog one)
+isn't washed, and the label sits inside it beside the pointer, clear of what the row draws, or
+beside the row where nothing is clear. Where there is no room for its lines, it goes on one
+line, or over the time axis. It stays on the part of the view on screen, and hides when the page
+or a box the view sits in scrolls.
 
 Each row's lower edge, in the names column, is a handle that sets the row's height. Drag it, or
 focus it and press the up and down arrows (Shift for bigger steps). Home and End give the row its
@@ -789,10 +795,11 @@ Nothing moves under the reader. A readout's figures are tabular, and an inset's 
 pulse's level as wide as "high" either way, so what follows it holds still as the pointer crosses
 edges. A line of a readout, or of an inset's foot, is as tall from the first as once its figures
 come: a selection's counts and periods show "…" in the figures' font, and the periods' menu, while
-they are worked out. The label at a view's pointer keeps off the row it reads. An inset takes its
-final height once its footer and sidecar are in, so the data arriving moves nothing below it. A
-control stays where the reader pressed it. One that opens or switches something undoes it when
-pressed again: a view's Open button reads Close while the view is open, and is as wide either way.
+they are worked out. The label at a view's pointer keeps off the row it reads, and stays beside
+it, on screen. An inset takes its final height once its footer and sidecar are in, so the data
+arriving moves nothing below it. A control stays where the reader pressed it. One that opens or
+switches something undoes it when pressed again: a view's Open button reads Close while the view
+is open, and is as wide either way.
 
 ### From the module
 

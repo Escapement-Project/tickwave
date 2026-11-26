@@ -81,15 +81,25 @@ back or forward.
 ## Reading a channel
 
 Point at a row to read it there. An analog channel gives the sample's value, or the smallest and
-largest value where one pixel covers several samples.
+largest value where one pixel covers several samples. Where those two read the same to the
+channel's digits, it gives the one value. The point read is marked on the trace: a dot on the
+sample, or a bar from the smallest value to the largest.
 
 On a digital channel, two spans mark the pulse under the pointer: its width, between its edges, and
 its period, to the next edge the same way. A label gives the pulse's duty, its frequency and
 1/width. That is the width as a rate: one UART bit's gives the baud rate. Once the row is tall
 enough, the width and the period sit on their spans; until then the label gives them too.
 
-The label sits on the edge of the rows away from the row you point at, so it never covers the wave
-you are reading.
+The label sits next to the row you point at, on the side toward the middle of the rows, under the
+pulse it measures. It never covers that row, though it can cover the one next to it. The row you
+point at is shaded, and its name is drawn darker. A row at least three times as tall as the
+longest label it can show isn't shaded. For a digital channel that label has six lines; for an
+analog one, a single line. The label sits inside such a row instead, beside the pointer, clear of
+the trace and the pulse's marks. Where the trace leaves no room inside the row on either side of the
+pointer, the label sits next to the row as it does for a short one. Where there is no room for
+its lines, it goes on one line, or over the time axis. It always stays on the part of the view you
+can see. It hides when the page scrolls, or a box the view sits in, until you move the pointer
+again.
 
 Where one pixel holds several edges, the label gives how many there are in the time the pixel
 covers, and how much of that time the channel was high, then asks you to zoom in. Zoomed far out,
@@ -100,12 +110,15 @@ edges and almost no time high reads "high under 3.6 %": the edges show the chann
 
 A long pulse can end far past what the view has read, as on a quiet line seen close up. The label
 then says it is measuring. Keep the pointer within the pulse and it goes on; once measured, the
-pulse reads at once anywhere along it.
+pulse reads at once anywhere along it. If the measurement fails, the label gives the level alone.
+Move off the pulse and back to try again.
 
 Where the instrument lost data, the row is shaded: where a digital channel's level was not known,
 and where an analog channel lost samples, between two runs of samples, before its first or after
 its last. The trace breaks there. Where the instrument only paused, the trace breaks and nothing
-is shaded.
+is shaded. Over lost samples the label says "unmeasured", and where a digital channel's edges were
+lost it says "edges lost". A pulse that runs into such a gap reads "at least" its width, and the
+label adds "edges lost before" or "edges lost after".
 
 ## Where edges crowd
 
