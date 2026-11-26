@@ -69,8 +69,11 @@ pub struct Capture {
     pub under: fn(u64) -> bool,
     /// (tick, number, label)
     pub markers: Vec<(i64, u64, String)>,
-    /// Each item promises every channel to its tick, as verge's Recorder writes. Without it, a
-    /// channel is known to its own items and the flushes, so a lane with no edge lags the pairs.
+    /// Each item promises every channel to its tick (`WriteOptions::promise_with_items`); verge
+    /// writes with it off. Without it items move no promise: a channel's is the later of the
+    /// writer's, which `Writer::promise` and a flush move, and its own `promise_channel`. This
+    /// capture flushes at each second and calls neither, so its channels are known to the last
+    /// flush.
     pub promise_with_items: bool,
 }
 

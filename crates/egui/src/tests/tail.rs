@@ -632,8 +632,8 @@ fn a_window_reaching_past_the_samples_but_not_a_marker_ahead_of_them_gains_the_s
 
 /// The second: the extent ends with the analog channels, and a lane behind them takes an edge
 /// inside `around` after the pairs have passed it. Where each item promises every channel to its
-/// tick, as verge's Recorder writes, no channel can take one behind the pairs; this capture
-/// promises with its flushes alone.
+/// tick, no channel can take one behind the pairs; this capture promises with its flushes alone,
+/// so its lanes lag the pairs by up to a second, as verge's lag by up to a message.
 #[test]
 fn a_lane_behind_the_analog_channels_fills_in_a_window_before_their_end() {
     let mut cap = Capture::new(1000, 10_000, noisy);
