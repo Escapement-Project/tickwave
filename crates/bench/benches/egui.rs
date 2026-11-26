@@ -1,9 +1,11 @@
 //! A frame of egui's graph, as instructions and estimated cycles under Callgrind: the trace of I
 //! and DIO0 to DIO3 in lanes, in a window 2,000 points wide, its answer landed and nothing
 //! asked, so the query thread idles and the count is the frame's alone, egui's own work
-//! included. Three frames: verge's layout plain; the same with four painted spans, two of them
-//! dashed; and the plain one moved past what its answer covers, the viewer let go of its file so
-//! nothing is asked, its lanes drawn from their columns over the extent.
+//! included. Seven frames: verge's layout plain; the same with four painted spans, two of them
+//! dashed; the plain one moved past what its answer covers, the viewer let go of its file so
+//! nothing is asked, its lanes drawn from their columns over the extent; and the plain one with
+//! the pointer resting in the trace's row, and on DIO0, where the probe reads, and moved a point
+//! in each.
 //!
 //! And `decoded_frame`, a frame of the graph with its decode on the bench's swd-long capture
 //! (`Capture::SwdLong`), drawn as egui's `frame_times` test draws a decode: SWCLK and SWDIO in
@@ -30,12 +32,15 @@ use gungraun::{Callgrind, FlamegraphConfig};
 const DIR: &str = env!("CARGO_TARGET_TMPDIR");
 const SECOND: i64 = CLOCK_HZ as i64;
 
-/// What a host keeps for its graph.
+/// What a host keeps for its graph, the graph's rect from the last frame, and where the pointer
+/// rests, if it does.
 struct Host {
     ctx: egui::Context,
     viewer: Viewer,
     state: ViewState,
     palette: Palette,
+    rect: Rect,
+    pointer: Option<Pos2>,
 }
 
 fn frame(host: &mut Host) -> egui::FullOutput {
@@ -44,17 +49,25 @@ fn frame(host: &mut Host) -> egui::FullOutput {
         viewer,
         state,
         palette,
+        rect,
+        pointer,
     } = host;
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 900.0))),
+        events: pointer
+            .iter()
+            .map(|&p| egui::Event::PointerMoved(p))
+            .collect(),
         ..RawInput::default()
     };
     ctx.run_ui(input, |ui| {
-        ui.add(
-            Graph::new(viewer, state, palette, 1)
-                .lanes(&[4, 5, 6, 7])
-                .motion(false),
-        );
+        *rect = ui
+            .add(
+                Graph::new(viewer, state, palette, 1)
+                    .lanes(&[4, 5, 6, 7])
+                    .motion(false),
+            )
+            .rect;
     })
 }
 
@@ -87,8 +100,29 @@ fn landed(capture: Capture) -> Host {
         ctx,
         viewer,
         state,
+        rect: Rect::NOTHING,
+        pointer: None,
     };
     settle(&mut host);
+    host
+}
+
+/// `landed`'s, the pointer resting `(across, up)` of the graph's width from its left, and points
+/// up from its foot: in the trace's row, or on a lane, the time axis 24 points and each lane 24.
+fn pointed((capture, across, up): (Capture, f32, f32)) -> Host {
+    let mut host = landed(capture);
+    let r = host.rect;
+    host.pointer = Some(Pos2::new(r.left() + across * r.width(), r.bottom() - up));
+    for _ in 0..5 {
+        frame(&mut host);
+    }
+    host
+}
+
+/// `pointed`'s, the pointer moved a point right in the frame counted.
+fn moved(at: (Capture, f32, f32)) -> Host {
+    let mut host = pointed(at);
+    host.pointer = host.pointer.map(|p| p + vec2(1.0, 0.0));
     host
 }
 
@@ -109,6 +143,10 @@ fn past_around(capture: Capture) -> Host {
 #[bench::plain(args = (Capture::Verge,), setup = landed)]
 #[bench::painted(args = (Capture::Painted,), setup = landed)]
 #[bench::past_around(args = (Capture::Verge,), setup = past_around)]
+#[bench::pointed_trace(args = ((Capture::Verge, 0.5, 400.0),), setup = pointed)]
+#[bench::pointed_lane(args = ((Capture::Verge, 0.5, 108.0),), setup = pointed)]
+#[bench::moved_trace(args = ((Capture::Verge, 0.5, 400.0),), setup = moved)]
+#[bench::moved_lane(args = ((Capture::Verge, 0.5, 108.0),), setup = moved)]
 fn graph_frame(mut host: Host) -> Host {
     black_box(frame(&mut host));
     host
@@ -229,6 +267,8 @@ fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
             ctx,
             viewer,
             state,
+            rect: Rect::NOTHING,
+            pointer: None,
         },
         decode,
         state: DecodeState::default(),
