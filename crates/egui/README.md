@@ -92,8 +92,9 @@ a place of its own, and setting it to follow again resumes following. A zoom whi
 recording being written keeps following, at the new span, about the end; a selection drag stops
 following, so the span marked stays where it was drawn.
 
-`Graph::shown` reads, from the graph's response, the window and the value range it drew last. A
-host fixes Y where it is on screen by setting `Y::Fixed` from that range.
+`Graph::shown` reads, from the graph's response, the window and the value range it drew last,
+and what the probe read. A host fixes Y where it is on screen by setting `Y::Fixed` from that
+range.
 
 A host builds a `ViewState` from `ViewState::default()`, the whole recording followed, and sets
 the fields it wants on that value; the `Extras` a graph adds to its query for a host's own panel
@@ -164,6 +165,62 @@ held. Past that, the trace comes from the strip's columns and each lane from its
 the extent, which the graph asks for with every query, so no column goes blank. A column of those
 that the answer's span cuts draws the levels of its part outside the span, read again, not the
 whole column's. A drag never waits for a query.
+
+## The probe
+
+The probe reads the row under the pointer. It reads the answer the graph holds, so nothing in a
+frame waits on a query.
+
+- **The trace.** A pixel holding one sample reads that sample's value. One holding several reads
+  the range it draws, "1.21 mA to 1.36 mA". Values carry the digits one code step supports, and
+  a range whose ends read alike in them reads as one value. Over samples the instrument lost,
+  the reading is "unmeasured". A host can give a word with
+  `Graph::flag_word`, "under range" say. A reading over samples the `flag` channel is high at
+  then carries that word as a second line, and a range carries it where any of its samples is
+  flagged. Nothing in a recording says what a flag means, so without the word there is no line.
+- **A lane.** The pulse under the pointer reads its level and width, then its period, duty,
+  frequency and the width's inverse: "low 627 ns", "period 1.274 µs", "duty 50.78 %",
+  "784.9 kHz", "1/width 1.595 MHz". Its width and its period are marked on the lane as spans
+  with arrowheads. A pulse that runs from the channel's start, or to the end of what is known,
+  reads "at least" its width. A gap of lost edges bounds a pulse's width too, and a line says
+  "edges lost before" or "edges lost after"; in the gap itself the reading is "edges lost". A
+  channel known only from part way through reads nothing before that point.
+- **A crowded pixel.** A pixel holding several edges reads their count over its time, its share
+  of time high, and "zoom in to measure". Where the answer holds the edges these are exact.
+  Where the pixel was read from an overview, they are the bounds its buckets give,
+  "3 to 5 edges in 1.250 µs" and "high 37.5 to 62.5 %".
+- **Measuring.** A pulse with an edge outside the answer reads its level and "measuring…". Once
+  the pointer has rested within it for 150 ms, the viewer's query thread finds the missing edges.
+  It runs this ahead of a snapshot waiting to be applied, among the other queries. Moving within
+  the pulse doesn't restart the rest. A measured pulse then reads at once anywhere within it,
+  except where the answer says for certain the tick is at the other level. A measurement that
+  fails reads the level alone, and the pulse isn't asked again until the rest ends. While a
+  recording is being written, a measured pulse that runs to the end of what is known is
+  measured again after each rest, its end searched for from where it was known to, and its
+  figures read meanwhile. A graph handed another `Viewer` under the same id reads nothing the
+  old one measured.
+- **Where it sits.** The reading sits beside the row it reads, on the side toward the middle of
+  the rows, under the pulse it measures or under the pointer. It never covers the row it reads,
+  but may cover a neighbour. In a row at least three readings tall, it sits inside the row at the
+  pointer's height, beside the pointer, moved up or down to clear the trace there. Where no side
+  of the row has room inside the graph, it goes on one line beside the row, or over the time
+  axis clear of the Live toggle. It is painted over everything else and clipped to the graph's
+  rect within the `Ui`'s clip, so it takes no room and a graph in a scroll area keeps it on
+  screen. Its ground is the palette's `surface` with a `hair` edge. Its first line is in `ink`
+  and the rest in `ink_2`, its figures tabular, and a level word as wide as "high".
+- **Around it.** The row read is washed across the plot in `wash`, and a lane's name is drawn in
+  `ink`. The marker within reach of the pointer is washed too. Where markers sit closer than the
+  pointer's reach, that is the first of them, and its tooltip is the only one asked for, so the
+  tooltip showing names the marker washed.
+- **When it hides.** The reading hides while a drag holds the graph: a pan, a select drag or a
+  value-axis drag. It comes back when the drag ends. An ease, a scroll and a zoom step read again
+  every frame instead. A drag, a move of the window by the reader, or a zoom step's ease ends a
+  rest and cancels its measurement, so nothing lands from it.
+
+`Graph::shown` gives the reading drawn in each frame. AccessKit gets one label node for it: the
+row's name, then the lines, "SWCLK: low 627 ns, period 1.274 µs, ...", which a kittest's
+`get_by_label_contains` finds. `Graph::probe(false)` turns the probe off: no reading, no marks,
+no wash and no node. Nothing the probe does resizes the graph.
 
 ## Gestures
 
@@ -299,6 +356,7 @@ cargo run --release -p escapement-tickwave-egui --features decode --example demo
 ```
 
 A recording opens as its stored view says (above), its trace in its stored colour, else ink.
+The probe reads the row under the pointer, a flagged sample with the word "under range".
 `--live N` records a synthetic capture at N pairs a second, laid out as verge's energy captures
 are, and shows it as it is written. It writes a batch of pairs every 10 ms, as an instrument's
 messages arrive, and hands the viewer a snapshot at most once a 16 ms frame. The now it passes
@@ -321,3 +379,8 @@ cargo run --release -p escapement-tickwave-egui --features decode --example demo
 
 `tests/shots.rs` renders the graph and the strip to PNG files through egui_kittest's wgpu
 renderer, in both faces: set `TICKWAVE_SHOTS` to a folder and run it with `--ignored`.
+`tests/probe_shots.rs` renders the probe's readings the same way, at the window sizes verge's
+tests use, over the 600 s recording the view core's `synth` example writes at 100,000 pairs a
+second, named by `TICKWAVE_SYNTH`. `tests/probe_frames.rs` prints the probe's frame times and
+its rest's measurement on that recording and live: run it with `--release`, `--ignored` and
+`--nocapture`, held to one core.

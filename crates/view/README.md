@@ -73,6 +73,14 @@ across a break. A column that touches a span the instrument lost is pale: the sa
 break, and those lost before a channel's first sample and after its last. The extent reaches over
 those, so statistics count them as time no sample measured.
 
+For a probe, a digital channel the query draws also comes with two things. One is its edges, one
+`SpanEdges` for each known span `around` meets, where its columns were read from the edges
+themselves and there are no more of them than columns: a pulse is measured from them. The other
+is, for each busy column read from an overview alone, the bounds its buckets give: a crowded
+pixel's edges and its share of time high. A strip, a fallback, a cut and a sketch come with
+neither. The answer and the types in it are `non_exhaustive`: a host reads them and builds none,
+so a later version can add a field.
+
 A window that follows a recording as it is written asks for `Query::aligned` columns: each a
 whole number of ticks, ⌈width / columns⌉, from tick 0, so every window as wide shares them. The
 window's end moves on to the end of its column, and `around` starts on a multiple of a window's
@@ -130,7 +138,7 @@ reports only what is settled: nothing the writer can still add comes before what
 | `axis` | `web/src/render/axis.ts` | the time axis's labelled ticks |
 | `columns` | `web/src/render/columns.ts` | what each pixel column of a row shows, from edges, samples or overview buckets, and a digital column's edges and time high |
 | `shade` | `web/src/render/shade.ts` | how a digital column with edges reads: the edges a density stands for, the band's opacity from the edge rate on one fixed scale, a lone edge's stroke, each level's rail from its share of the time, and each column's look: a stroke, or a run's band and rails |
-| `probe` | `web/src/probe.ts` | the pulse around a tick, its figures, an analog channel at a pixel, and the searches for a pulse's edges |
+| `probe` | `web/src/probe.ts` | the pulse around a tick, its figures, a crowded pixel's edges and share high with their figures, a channel's known span around a tick, an analog channel at a pixel, and the searches for a pulse's edges |
 | `runs` | `web/src/source.ts` | which sample sits at or around a tick, where a sample's time ends, and a break's lost samples |
 | `spans` | `web/src/source.ts` | where a channel's data lies, between its gaps or across its runs |
 | `roles` | `web/src/roles.ts` | a paint role's look, field by field from the host's setting, held to a declaration's bounds, then its declaration, and for its colour its place; which role draws each stretch of a row; and where a dash's phase starts |
