@@ -17,11 +17,13 @@
 //   it with a sidecar of an SWD `[[decode]]` table bundled; and fixtures/swd-long-aliases.bundle.tickwave,
 //   that sidecar with aliases of decoded items added: one a turnaround of 2 loses, and two no
 //   decode holds, at the recording's start and near its end.
+// - fixtures/sessions.bundle.tickwave: the SWD recording with a 1.1 sidecar of SWD and its
+//   sessions' `[[decode]]` tables and an alias of a session's transfer.
 // - fixtures/decoding.record.tickwave, fixtures/swd-long.record.tickwave, fixtures/swd-long-aliases.record.tickwave,
-//   fixtures/jtag-dap.record.tickwave and fixtures/cjtag.record.tickwave: decode records written
-//   in by `tickwave decode --record`, of the bundles' own tables, and of the decoders' synthetic
-//   JTAG and cJTAG fixtures with the recipes beside them (fixtures/<name>.recipe.toml), where the
-//   converter has been built.
+//   fixtures/sessions.record.tickwave, fixtures/jtag-dap.record.tickwave and
+//   fixtures/cjtag.record.tickwave: decode records written in by `tickwave decode --record`, of
+//   the bundles' own tables, and of the decoders' synthetic JTAG and cJTAG fixtures with the recipes
+//   beside them (fixtures/<name>.recipe.toml), where the converter has been built.
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -36,8 +38,8 @@ run(process.execPath, ["scripts/swd-annotations.ts", "fixtures/identify-swd.tick
 console.log("fixtures/identify-swd.swd.jsonl");
 
 const cli = resolve(web, "../target/release/tickwave");
-for (const f of ["identify-swd", "roles", "later", "later-lines", "decoding", "swd-long", "swd-long-aliases"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
-for (const f of ["decoding", "swd-long", "swd-long-aliases", "jtag-dap", "cjtag"]) rmSync(resolve(web, `fixtures/${f}.record.tickwave`), { force: true });
+for (const f of ["identify-swd", "roles", "later", "later-lines", "decoding", "swd-long", "swd-long-aliases", "sessions"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
+for (const f of ["decoding", "swd-long", "swd-long-aliases", "sessions", "jtag-dap", "cjtag"]) rmSync(resolve(web, `fixtures/${f}.record.tickwave`), { force: true });
 rmSync(resolve(web, "fixtures/swd-long.tickwave"), { force: true });
 if (!existsSync(cli)) console.log(`no ${cli}: the bundle test will skip`);
 else {
@@ -118,6 +120,21 @@ else {
     console.log("fixtures/swd-long-aliases.record.tickwave");
     run(cli, ["decode", "fixtures/decoding.bundle.tickwave", "--record", "-o", "fixtures/decoding.record.tickwave"]);
     console.log("fixtures/decoding.record.tickwave");
+    // SWD and its sessions, one chain the record holds whole, and a transfer of the session.
+    const sessions = mkdtempSync(resolve(tmpdir(), "tickwave-sessions-"));
+    const swdId = /blake3:[0-9a-f]{64}/.exec(execFileSync(cli, ["info", "fixtures/identify-swd.tickwave"], { cwd: web, encoding: "utf8" }))![0];
+    writeFileSync(
+      resolve(sessions, "identify-swd.annotations.toml"),
+      `format = "tickwave-annotations/1.1"\nrecording = "identify-swd.tickwave"\nrecording_id = "${swdId}"\n\n` +
+        '[[decode]]\nid = "swd"\ndecoder = "swd"\nversion = 1\nlabel = "SWD"\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n' +
+        '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "swd" } }\n\n' +
+        '[[annotation]]\nid = "member"\nref = "sessions/transfer/377278181"\nlabel = "A transfer of the session"\n',
+    );
+    run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(sessions, "identify-swd.annotations.toml"), "-o", "fixtures/sessions.bundle.tickwave"]);
+    rmSync(sessions, { recursive: true });
+    console.log("fixtures/sessions.bundle.tickwave");
+    run(cli, ["decode", "fixtures/sessions.bundle.tickwave", "--record", "-o", "fixtures/sessions.record.tickwave"]);
+    console.log("fixtures/sessions.record.tickwave");
     for (const name of ["jtag-dap", "cjtag"]) {
       run(cli, ["decode", `../testdata/decoders/${name}.tickwave`, "--recipe", `fixtures/${name}.recipe.toml`, "--record", "-o", `fixtures/${name}.record.tickwave`]);
       console.log(`fixtures/${name}.record.tickwave`);

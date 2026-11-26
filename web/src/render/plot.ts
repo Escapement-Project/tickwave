@@ -245,6 +245,14 @@ function notLoaded(e: unknown): Error {
   return out;
 }
 
+/** The columns a track counts `window` in across `width` CSS pixels of plot: a pixel's width
+ * each, on a grid of that width from tick 0, so a pan keeps its bins. */
+export function trackColumns(window: { start: number; end: number }, width: number): Columns {
+  const per = (window.end - window.start) / Math.max(1, width);
+  const x0 = Math.floor(window.start / per) * per;
+  return { x0, per, count: Math.ceil((window.end - x0) / per) };
+}
+
 /** Where channel `c` lost data, as `layers` draw it: a digital channel's gaps, an analog channel's
  * lost samples. A channel whose list is in pages has each layer's, inside the layer's span, and
  * the samples lost before its first from its header. */
@@ -809,11 +817,8 @@ export class Plot {
     const to = this.target;
     for (const t of this.tracks) t.need(to.start, to.end, (to.end - to.start) / ncols);
     if (this.onTracksNeed && this.tracksShown.length > 0) {
-      // A track counts in CSS-pixel columns on a grid of their width, so a pan keeps its bins.
       const width = l.plotRight - l.plotLeft;
-      const per = (to.end - to.start) / Math.max(1, width);
-      const x0 = Math.floor(to.start / per) * per;
-      this.onTracksNeed(to, width, { x0, per, count: Math.ceil((to.end - x0) / per) });
+      this.onTracksNeed(to, width, trackColumns(to, width));
     }
   }
 

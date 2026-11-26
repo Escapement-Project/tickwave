@@ -1,11 +1,12 @@
 // A zoomed-out track's band: each column where items start is filled at the opacity its rate of
-// starts gives on the channels' scale, the same at every count of columns. And a track's names in
-// a names column narrower than they are: neither runs into the other.
+// starts gives on the channels' scale, the same at every count of columns. A track's names in a
+// names column narrower than they are: neither runs into the other. And a track laid out from one
+// window, as an inset lays out its track: only the rows that window holds.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { drawTracks, LANE_PX, PALE, type DrawTracks, type TrackRow } from "../src/render/decoded.ts";
-import type { DensityRow, LaneAnswer } from "../src/decode/protocol.ts";
+import { drawTracks, laidOut, LANE_PX, PALE, windowLayout, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
+import type { DensityRow, ItemAnswer, LaneAnswer } from "../src/decode/protocol.ts";
 import type { Palette } from "../src/palette.ts";
 
 /** Each `fillRect` a draw made, with the fill and the opacity it was made at. */
@@ -221,4 +222,73 @@ test("a track's name and its first row's keep apart in a names column narrower t
   }
   // Where the column holds them, the name is drawn whole.
   assert.deepEqual(names("SWD sessions", "sessions", "groups", 166).get("SWD sessions"), [6, 90]);
+});
+
+/** SWD's track: one lane a row, and its parts row. */
+const SWD: TrackSpec = { label: "SWD", lanes: 4, parts: true, rows: [[0, "transfers"], [1, "parts"], [2, "after ack"], [3, "errors"]], roles: [] };
+/** SWD's sessions: groups and data three lanes each. */
+const SESSIONS: TrackSpec = { label: "SWD sessions", lanes: 8, parts: false, rows: [[0, "sessions"], [1, "groups"], [4, "transfers"], [5, "data"]], roles: [] };
+
+/** An item of row `row` (its first lane) on lane `lane`, from `start` to `end`. */
+const item = (row: number, lane: number | null, start = 0, end = 10): ItemAnswer => ({
+  key: { anchor: start, kind: row, disc: 0 },
+  start,
+  end,
+  open: false,
+  lane,
+  row,
+  condition: false,
+  labels: [],
+  hover: "",
+  parts: [],
+});
+const answer = (items: ItemAnswer[] | null, rows: DensityRow[] | null = null): LaneAnswer => ({
+  analysis: 0,
+  settled: null,
+  lost: [],
+  provisional: false,
+  deriving: false,
+  skipped: false,
+  ...(items && { items }),
+  ...(rows && { density: { rows } }),
+});
+
+test("a track laid out from a window keeps only the rows it holds an item in, each as many lanes high as its items take", () => {
+  // An SWD request's window: its transfer and the request, none after the acknowledge, no error.
+  const swd = windowLayout(SWD, answer([item(0, 0), item(1, 1)]));
+  assert.deepEqual(swd.spec, { ...SWD, lanes: 2, rows: [[0, "transfers"], [1, "parts"]] });
+  // A session's transfer: the session, two of the groups' three lanes, the transfer; no data.
+  const sessions = windowLayout(SESSIONS, answer([item(0, 0), item(1, 1), item(1, 2, 5, 20), item(4, 4)]));
+  assert.deepEqual(sessions.spec, { ...SESSIONS, lanes: 4, rows: [[0, "sessions"], [1, "groups"], [3, "transfers"]] });
+  assert.deepEqual(sessions.rows, [[0, 0, 1], [1, 1, 2], [4, 3, 1]]);
+  // Crowded: a row the answer counts in keeps its every lane.
+  const crowded = windowLayout(SESSIONS, answer(null, [{ lane: 5, lanes: 3, counts: [1], marked: [0] }]));
+  assert.deepEqual(crowded.spec, { ...SESSIONS, lanes: 3, rows: [[0, "data"]] });
+  // Nothing in the window: the first row, one lane, where a note says why.
+  assert.deepEqual(windowLayout(SESSIONS, answer([])).spec, { ...SESSIONS, lanes: 1, rows: [[0, "sessions"]] });
+  // An answer comes in order of start, not of row: a span that opens on an earlier transfer's
+  // acknowledge check, then the transfer and its request. The rows keep their order.
+  const late = windowLayout(SWD, answer([item(2, 2, 0, 5), item(0, 0, 10, 60), item(1, 1, 10, 20)]));
+  assert.deepEqual(late.spec, { ...SWD, lanes: 3, rows: [[0, "transfers"], [1, "parts"], [2, "after ack"]] });
+  assert.deepEqual(late.rows, [[0, 0, 1], [1, 1, 1], [2, 2, 1]]);
+});
+
+test("a window's answer drawn on another window's layout: its items on the rows kept, past them as overflow, the rest left out", () => {
+  const layout = windowLayout(SESSIONS, answer([item(0, 0), item(1, 1), item(1, 2, 5, 20), item(4, 4)]));
+  // A zoom's answer: the transfer, the group on the groups' second lane, one on a third lane the
+  // layout doesn't have, and a data item.
+  const zoomed = laidOut(answer([item(4, 4), item(1, 2), item(1, 3), item(5, 5)]), layout);
+  assert.deepEqual(
+    zoomed.items!.map((i) => [i.row, i.lane]),
+    [
+      [3, 3],
+      [1, 2],
+      [1, null],
+    ],
+  );
+  const counted = laidOut(answer(null, [{ lane: 1, lanes: 3, counts: [1], marked: [0] }, { lane: 5, lanes: 3, counts: [1], marked: [0] }]), layout);
+  assert.deepEqual(
+    counted.density!.rows.map((r) => [r.lane, r.lanes]),
+    [[1, 2]],
+  );
 });

@@ -85,6 +85,55 @@ export function trackHeight(spec: TrackSpec): number {
   return (spec.lanes + (spec.parts ? 1 : 0)) * LANE_PX;
 }
 
+/** A track laid out from one window's answer, as an inset lays out its track once: its spec, and
+ * each row it keeps by its first lane in the full layout, its first lane here and its lanes. */
+export interface WindowLayout {
+  readonly spec: TrackSpec;
+  readonly rows: readonly (readonly [from: number, at: number, lanes: number])[];
+}
+
+/** `spec` cut to the rows `lane`'s answer holds an item in, in their order, each as many lanes high
+ * as its items take: as many as the answer laid them on, or a crowded row's every lane. Where it
+ * holds none, the first row, one lane high. The parts row stays where `spec` has it. */
+export function windowLayout(spec: TrackSpec, lane: LaneAnswer): WindowLayout {
+  const used = new Map<number, number>();
+  const take = (from: number, lanes: number) => used.set(from, Math.max(used.get(from) ?? 0, lanes));
+  for (const item of lane.items ?? []) take(item.row, item.lane === null ? 1 : item.lane - item.row + 1);
+  for (const r of lane.density?.rows ?? []) take(r.lane, r.lanes);
+  if (used.size === 0) used.set(0, 1);
+  const rows: (readonly [number, number, number])[] = [];
+  let at = 0;
+  for (const [from, lanes] of [...used].sort((a, b) => a[0] - b[0])) {
+    rows.push([from, at, lanes]);
+    at += lanes;
+  }
+  const named = spec.rows.flatMap(([from, name]) => {
+    const row = rows.find((r) => r[0] === from);
+    return row ? [[row[1], name] as const] : [];
+  });
+  return { spec: { ...spec, lanes: at, rows: named }, rows };
+}
+
+/** `lane`'s answer on `layout`'s lanes: each item and crowded row in a row it keeps moved to that
+ * row's lanes there, an item past them marked as overflow, as one in a full row is; the rest left
+ * out. */
+export function laidOut(lane: LaneAnswer, layout: WindowLayout): LaneAnswer {
+  const row = (from: number) => layout.rows.find((r) => r[0] === from);
+  const items = lane.items?.flatMap((item) => {
+    const r = row(item.row);
+    if (!r) return [];
+    const k = item.lane === null ? null : item.lane - item.row;
+    return [{ ...item, row: r[1], lane: k !== null && k < r[2] ? r[1] + k : null }];
+  });
+  const density = lane.density && {
+    rows: lane.density.rows.flatMap((d) => {
+      const r = row(d.lane);
+      return r ? [{ ...d, lane: r[1], lanes: r[2] }] : [];
+    }),
+  };
+  return { ...lane, ...(items && { items }), ...(density && { density }) };
+}
+
 /** The names column a track needs: its name, then its rows' names. */
 export function trackGutter(spec: TrackSpec, measure: (text: string) => number): number {
   const rows = spec.rows.reduce((w, [, name]) => Math.max(w, measure(name) + NAME_GAP), 0);

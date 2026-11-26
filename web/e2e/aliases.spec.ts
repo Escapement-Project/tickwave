@@ -12,6 +12,9 @@ import { existsSync, statSync } from "node:fs";
 const PAGE = "/e2e/pages/aliases.html";
 const RECORD = "fixtures/swd-long-aliases.record.tickwave";
 const BUNDLE = "fixtures/swd-long-aliases.bundle.tickwave";
+/** identify-swd with SWD and its sessions, a decode record of both, and an alias of a transfer of
+ * the session, `member`. */
+const SESSIONS = "fixtures/sessions.record.tickwave";
 const CLI = "../target/release/tickwave";
 
 test.skip(![RECORD, BUNDLE, CLI].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
@@ -350,6 +353,137 @@ test("an alias's inset draws the track of the analysis it cites", async ({ page 
   expect(shown.map((s) => s.label)).toEqual(["The transfer: Read DP 0x00: OK, 0x6BA02477", "The access: DP read DPIDR 0x6BA02477"]);
   // SWD's track and ADIv5's lay out their own rows.
   expect(shown[0].height).not.toBe(shown[1].height);
+});
+
+test("an alias's inset lays out only the rows and lanes its span holds, and keeps them as it zooms", async ({ page }) => {
+  // identify-swd's SWD and its sessions: a write's request, as a reference's popover shows it on
+  // Escapement's pages; the write; a transfer of the session, as an inset there shows it; one at
+  // 100 ms, where nothing is decoded; and a plain span, which draws no track.
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", "fixtures/identify-swd.tickwave"], { encoding: "utf8" }))![0];
+  const sidecar = [
+    'format = "tickwave-annotations/1.1"',
+    `recording_id = "${id}"`,
+    "",
+    '[[decode]]\nid = "swd"\ndecoder = "swd"\nversion = 1\nlabel = "SWD"\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }',
+    "",
+    '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "swd" } }',
+    "",
+    '[[annotation]]\nid = "request"\nref = "swd/request/377230978"\nlabel = "The write\'s request"',
+    "",
+    '[[annotation]]\nid = "write"\nref = "swd/transfer/377230978"\nlabel = "The write"',
+    "",
+    '[[annotation]]\nid = "member"\nref = "sessions/transfer/377278181"\nlabel = "A transfer of the session"',
+    "",
+    '[[annotation]]\nid = "none"\nref = "swd/transfer/100000000"\nlabel = "Nothing"',
+    "",
+    '[[annotation]]\nid = "plain"\nstart = "200 ms"\nend = "201 ms"\nchannels = ["SWCLK", "SWDIO"]\nlabel = "A plain span"',
+  ].join("\n");
+  await page.route("**/fixtures/c11-rows.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  const height = (e: Locator) => e.evaluate((i) => parseFloat(i.shadowRoot!.querySelector("canvas")!.style.height));
+  const heights: Record<string, number> = {};
+  for (const cited of ["plain", "request", "write", "member", "none"]) {
+    await page.goto(`/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/c11-rows.annotations.toml&annotation=${cited}`);
+    const inset = page.locator("#i");
+    await settled(inset);
+    heights[cited] = await height(inset);
+  }
+  // The reference's popover holds an inset of the request.
+  await open(page, "");
+  await page.evaluate(() => {
+    const r = document.createElement("tickwave-ref");
+    r.id = "r";
+    r.setAttribute("src", "../../fixtures/identify-swd.tickwave");
+    r.setAttribute("annotations", "../../fixtures/c11-rows.annotations.toml");
+    r.setAttribute("annotation", "request");
+    r.textContent = "the request";
+    document.body.append(r);
+  });
+  await page.locator("#r").hover();
+  const popped = page.locator("#r").locator("tickwave-inset");
+  await expect(popped).toBeVisible();
+  await settled(popped);
+  heights.popover = await height(popped);
+  // Under the same channels as the plain span: a 4 px gap, then the track's lanes, 24 px each.
+  const lanes = Object.fromEntries(["request", "popover", "write", "member", "none"].map((a) => [a, (heights[a] - heights.plain - 4) / 24]));
+  expect(lanes, JSON.stringify(heights)).toEqual({
+    // Transfers and parts, then the parts row: no "after ack", no "errors".
+    request: 3,
+    popover: 3,
+    // The write's acknowledge check too.
+    write: 4,
+    // The session, two of the groups' three lanes and the transfer: no third groups lane, no
+    // "data", and the sessions draw no parts row.
+    member: 4,
+    // Nothing decoded there: the first row, for the note saying why, and the parts row.
+    none: 2,
+  });
+  // Each item drawn on that layout: the session's transfer in the track's last lane, where the
+  // full layout has the groups' third. The inset draws no axis, so the track ends 4 px above the
+  // canvas's foot.
+  await page.goto("/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/c11-rows.annotations.toml&annotation=member");
+  const member = page.locator("#i");
+  await settled(member);
+  const inked = await member.evaluate((i) => {
+    const c = i.shadowRoot!.querySelector("canvas")!;
+    const s = c.width / c.getBoundingClientRect().width;
+    const [x0, top] = [Math.round(c.width * 0.5), c.height - Math.round(28 * s)];
+    const d = c.getContext("2d")!.getImageData(x0, top, c.width - x0, Math.round(24 * s)).data;
+    let n = 0;
+    for (let k = 3; k < d.length; k += 4) if (d[k] > 100) n++;
+    return n;
+  });
+  expect(inked, "the transfer's box in the last lane").toBeGreaterThan(0);
+  // Zoomed in within its span, the write's inset keeps its rows.
+  await page.goto("/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/c11-rows.annotations.toml&annotation=write");
+  const inset = page.locator("#i");
+  await settled(inset);
+  const b = (await inset.locator("canvas").boundingBox())!;
+  await page.mouse.move(b.x + b.width * 0.6, b.y + 40);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -300);
+  await page.keyboard.up("Control");
+  await expect.poll(() => inset.evaluate((i) => (i as unknown as { zoomed: unknown }).zoomed)).not.toBeNull();
+  await settled(inset);
+  expect(await height(inset)).toBe(heights.write);
+});
+
+test("an alias's inset over a decode record that holds its chain draws its first frame on its layout, with no later answer", async ({ page }) => {
+  // SESSIONS' record holds SWD and its sessions whole, so no pass runs and no answer comes after
+  // the one the layout is made from. The transfer's span leaves out "data", narrower than
+  // "transfers", so the names column and the window asked for stay as they were.
+  test.skip(!existsSync(SESSIONS), "needs target/release/tickwave: scripts/generate.ts writes the fixture with it");
+  await page.goto(`/e2e/pages/inset.html?src=${SESSIONS}&annotation=member`);
+  const inset = page.locator("#i");
+  await settled(inset);
+  // The transfer's box in the track's last lane: the sessions, two lanes of groups, then it. The
+  // inset draws no axis, so the track ends 4 px above the canvas's foot.
+  const inked = await inset.evaluate((i) => {
+    const c = i.shadowRoot!.querySelector("canvas")!;
+    const s = c.width / c.getBoundingClientRect().width;
+    const [x0, top] = [Math.round(c.width * 0.5), c.height - Math.round(28 * s)];
+    const d = c.getContext("2d")!.getImageData(x0, top, c.width - x0, Math.round(24 * s)).data;
+    let n = 0;
+    for (let k = 3; k < d.length; k += 4) if (d[k] > 100) n++;
+    return n;
+  });
+  expect(inked, "the transfer's box in the last lane").toBeGreaterThan(0);
+});
+
+test("an alias's inset whose span the decode skips keeps every row", async ({ page }) => {
+  // late-read's inset over the record lays out from its span: transfers, parts and after ack, and
+  // the parts row. Without the record, with the pass held back and 5 ms either side, its span is
+  // more than a window derives ahead of the pass (present's AHEAD_AT_MOST, 10 ms, after widening),
+  // so the decode skips it and its answer says nothing of the items there: the track keeps its
+  // every row, errors too.
+  const height = (e: Locator) => e.evaluate((i) => parseFloat(i.shadowRoot!.querySelector("canvas")!.style.height));
+  await page.goto(`/e2e/pages/inset.html?src=${RECORD}&annotation=late-read`);
+  const laid = page.locator("#i");
+  await settled(laid);
+  const fitted = await height(laid);
+  await page.goto(`/e2e/pages/inset.html?src=${BUNDLE}&annotation=late-read&pad=5%20ms&tag=${tag()}&after=0&until=60&stall=80`);
+  const skipped = page.locator("#i");
+  await expect.poll(() => skipped.evaluate((i) => i.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 30_000 }).not.toBe("");
+  expect((await height(skipped)) - fitted, "the errors row too").toBe(24);
 });
 
 test("an alias's inset whose decode fails to load says so, and lays out its rows", async ({ page }) => {

@@ -7,7 +7,7 @@
 //
 // Its annotation may be an alias of a decoded item (ANNOTATIONS.md, "Decoded items"): it then
 // decodes the recording itself, with its sidecar's own tables, never a view's changed settings,
-// and draws the item's track under its channels.
+// and draws the item's track under its channels, laid out once from what its span holds.
 
 import { citationAlias, citesItem, covers, fromCore, type Annotation, type MeasureKind, type PendingAlias } from "../annotations.ts";
 import type { AliasAnnotation, Columns } from "../decode/protocol.ts";
@@ -17,7 +17,8 @@ import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
 import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
 import { formatInterval, measureReading } from "../readouts.ts";
-import { channelIndices, EASE_MS, Plot } from "../render/plot.ts";
+import { laidOut, windowLayout, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
+import { channelIndices, EASE_MS, Plot, trackColumns } from "../render/plot.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
 import { isAbort, named, readingStep, type RecordingInfo } from "../source.ts";
 import { secondsValue, toTicks } from "../time.ts";
@@ -124,8 +125,11 @@ export class TickwaveInset extends TickwaveElement {
   /** The item's span once a window holds it, and the search for it under way. */
   #itemSpan: { start: number; end: number } | null = null;
   #finding: Promise<void> | null = null;
-  /** Called as the decode's answers change, by what waits on them. */
-  #onAnswers = new Set<() => void>();
+  /** The track's rows and lanes, from what the inset's span held as it first laid out; null where
+   * it keeps every row its analysis declares. */
+  #laid: WindowLayout | null = null;
+  /** Called as the decode's answers change, or with true as it fails, by what waits on them. */
+  #onAnswers = new Set<(failed?: boolean) => void>();
   readonly #prober: Prober;
   /** Whether a reader can point at it: a chart's popover, for one, lets the pointer through. */
   #readable = false;
@@ -545,6 +549,7 @@ export class TickwaveInset extends TickwaveElement {
     this.#cited = -1;
     this.#itemSpan = null;
     this.#finding = null;
+    this.#laid = null;
     this.#onAnswers.clear();
     const plot = this.#plot;
     plot.tracksShown = [];
@@ -585,7 +590,9 @@ export class TickwaveInset extends TickwaveElement {
           if (this.#decode === decode) this.#show();
         },
         failed: (e) => {
-          if (this.#decode === decode) this.fail(e);
+          if (this.#decode !== decode) return;
+          this.fail(e);
+          for (const f of [...this.#onAnswers]) f(true);
         },
       },
       { ladders: false },
@@ -601,6 +608,7 @@ export class TickwaveInset extends TickwaveElement {
         // A current alias has its item's span, and a missing one its anchor; a pending one's item
         // may be in a window decoded ahead of the pass.
         if (decode.aliases?.annotations[0]?.look === "pending") await this.#find(decode, alias);
+        if (info) await this.#fit(decode, specOf(info));
       })
       .catch((e: unknown) => {
         if (this.#decode === decode && !isAbort(e)) this.fail(e);
@@ -631,11 +639,35 @@ export class TickwaveInset extends TickwaveElement {
     this.#itemSpan = found && { start: found.start, end: found.end };
   }
 
-  /** Resolves once `decode` holds its answer for `window`, or has gone. */
+  /** Lays the track out from what the inset's span holds, before its first frame: only the rows
+   * the decode's answer for the span holds an item in, each as many lanes high as its items take
+   * (`windowLayout`), asked for as the plot asks once it draws. The layout holds from then on, so
+   * nothing moves as the inset zooms within its span. A span the decode skipped says nothing of
+   * its items: the track keeps every row. */
+  async #fit(decode: ViewDecode, spec: TrackSpec): Promise<void> {
+    // Laid out again with the track's every row, so the span is asked for at the width the first
+    // frame asks for it, where the rows kept leave the names column as wide.
+    this.#layoutKey = "";
+    this.#layout();
+    const l = this.#loaded;
+    const layout = this.#plot.layout;
+    const w = l && layout ? this.#window(l.info, this.#aliasAnnotation(false)) : null;
+    if (!w || !layout) return;
+    const width = layout.plotRight - layout.plotLeft;
+    decode.ask(w, width, trackColumns(w, width));
+    await this.#answered(decode, w);
+    const lane = this.#decode === decode ? decode.answers[this.#cited]?.lane : undefined;
+    if (!lane || lane.skipped) return;
+    this.#laid = windowLayout(spec, lane);
+    this.#plot.tracksShown = [this.#laid.spec];
+    this.#answers();
+  }
+
+  /** Resolves once `decode` holds its answer for `window`, has failed, or has gone. */
   #answered(decode: ViewDecode, window: { start: number; end: number }): Promise<void> {
     return new Promise((resolve) => {
-      const check = () => {
-        if (this.#decode === decode && !decode.settled(window)) return;
+      const check = (failed = false) => {
+        if (!failed && this.#decode === decode && !decode.settled(window)) return;
         this.#onAnswers.delete(check);
         resolve();
       };
@@ -648,7 +680,9 @@ export class TickwaveInset extends TickwaveElement {
   #answers(): void {
     const d = this.#decode;
     if (!d) return;
-    this.#plot.trackAnswers = this.#cited >= 0 ? [d.answers[this.#cited]] : [];
+    const laid = this.#laid;
+    const onLayout = (a: TrackAnswer | null) => (a && laid ? { ...a, lane: laidOut(a.lane, laid) } : a);
+    this.#plot.trackAnswers = this.#cited >= 0 ? [onLayout(d.answers[this.#cited])] : [];
     this.#plot.decodedPaint = d.paint;
     this.#plot.invalidate();
     for (const f of [...this.#onAnswers]) f();
@@ -657,9 +691,9 @@ export class TickwaveInset extends TickwaveElement {
   /** The alias as the inset shows it: resolved, while current; else its own fields over its item's
    * span where a window holds it, pale until the pass reaches it, or at its anchor. Null until
    * its item is looked for. */
-  #aliasAnnotation(): Annotation | null {
+  #aliasAnnotation(held = this.#plot.decodeHeld): Annotation | null {
     const state = this.#state();
-    if (!state || this.#plot.decodeHeld) return null;
+    if (!state || held) return null;
     const a = fromCore(state.annotation);
     if (state.look === "current") return a;
     const span = this.#itemSpan;
@@ -728,8 +762,9 @@ export class TickwaveInset extends TickwaveElement {
     return ids;
   }
 
-  #window(info: RecordingInfo): { start: number; end: number } | null {
-    const a = this.#annotation;
+  /** The span the inset shows for annotation `a`, its pad either side, or its scale's from its
+   * start. */
+  #window(info: RecordingInfo, a = this.#annotation): { start: number; end: number } | null {
     const layout = this.#plot.layout;
     if (!a || !layout) return null;
     const span = (a.end ?? a.start) - a.start;
