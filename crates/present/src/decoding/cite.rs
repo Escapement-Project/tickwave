@@ -211,39 +211,44 @@ impl Running {
     }
 
     /// The bytes the derives `cite` would start now read, for a host that fetches them ahead of
-    /// its first step, as `plan` gives a window's: each alias's item derived from the record's
-    /// latest checkpoint before its anchor, over the span `derived` asks for. Err where an index
-    /// page isn't held, with every other range still planned.
+    /// its first step, as `plan` gives a window's: each alias's that `derive_due` gives. Err where
+    /// an index page isn't held, with every other range still planned.
     pub fn plan_cites(&self) -> Result<Vec<(u64, u32)>, String> {
         let (mut out, mut failed) = (vec![], None);
-        let Record::Read { reading, .. } = &self.record else {
-            return Ok(out);
-        };
         for c in &self.cites {
-            let Ok((k, id)) = c.at else { continue };
-            // What `resolve` takes without a derive, or a derive already under way.
-            let settled = matches!(c.state, Cited::Current { record: true, .. })
-                || matches!(c.state, Cited::Missing(_));
-            let lane = &self.lanes[k];
-            let summary = lane.schema.kind(id.kind).is_some_and(|d| d.summary);
-            if settled || c.deriving.is_some() || (summary && lane.summaries.is_some()) {
-                continue;
+            if let Some((root, span)) = self.derive_due(c) {
+                self.plan_derive(root, span, true, &mut out, &mut failed);
             }
-            if !self.checkpoints_of(k) {
-                continue;
-            }
-            // Before the record's first checkpoint, only a chain held at its start derives.
-            let root = self.lanes[lane.root].id;
-            if reading.latest_at(root, id.anchor).is_none() && !self.host.held(root) {
-                continue;
-            }
-            let span = Span {
-                start: id.anchor,
-                end: id.anchor.saturating_add(self.window.max(1)),
-            };
-            self.plan_derive(lane.root, span, true, &mut out, &mut failed);
         }
         super::planned(out, failed)
+    }
+
+    /// The derive `resolve` starts for alias `c` now: the wire analysis lane of its chain, and the
+    /// span it derives from the record's latest checkpoint before the alias's anchor, or from the
+    /// chain's start where the chain is held there. None where `resolve` takes the alias without
+    /// one, or its derive is under way.
+    fn derive_due(&self, c: &Cite) -> Option<(usize, Span)> {
+        let (k, id) = *c.at.as_ref().ok()?;
+        let lane = &self.lanes[k];
+        let settled = matches!(
+            c.state,
+            Cited::Current { record: true, .. } | Cited::Missing(_)
+        );
+        let summary = lane.schema.kind(id.kind).is_some_and(|d| d.summary);
+        if settled || (summary && lane.summaries.is_some()) || c.deriving.is_some() {
+            return None;
+        }
+        let reading = self.checkpoints(lane.root)?;
+        // Before the record's first checkpoint, only a chain held at its start derives.
+        let root = self.lanes[lane.root].id;
+        if reading.latest_at(root, id.anchor).is_none() && !self.host.held(root) {
+            return None;
+        }
+        let span = Span {
+            start: id.anchor,
+            end: id.anchor.saturating_add(self.window.max(1)),
+        };
+        Some((lane.root, span))
     }
 
     /// Where alias `c` stands now, a derive started or carried on where it needs one.
@@ -289,10 +294,7 @@ impl Running {
         let a = self.lanes[k].id;
         let pending = || Cited::Pending("deriving it from the decode record's checkpoint".into());
         let Some((w, span)) = self.cites[c].deriving else {
-            let span = Span {
-                start: id.anchor,
-                end: id.anchor.saturating_add(self.window.max(1)),
-            };
+            let (_, span) = self.derive_due(&self.cites[c])?;
             return match self.derive_cited(k, span) {
                 Ok(Some(w)) => {
                     self.cites[c].deriving = Some((w, span));

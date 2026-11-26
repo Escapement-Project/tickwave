@@ -598,6 +598,112 @@ fn a_cited_item_longer_than_the_derive_window_is_current_from_the_record() {
     );
 }
 
+/// `plan_cites` plans bytes for an alias exactly where the next step's `cite` starts its derive:
+/// past the record's first checkpoint, for an alias or a watched citation, the chain held or its
+/// pass running; before it, on a chain held at its start, for an item or an anchor no item has.
+/// Neither before it on a chain whose pass runs, for a summary the record holds, an alias of an
+/// analysis the view doesn't decode or on a chain the record doesn't hold, one deriving, or one
+/// resolved.
+#[test]
+fn an_aliass_bytes_are_planned_exactly_where_its_derive_starts() {
+    use crate::decode::Record;
+    let swd = fixture("identify-swd.tickwave");
+    // Checkpoints twice as far apart as `SPACING`'s: the first comes after the first transfer.
+    let with = decoded(&swd, TABLES, 2 * SPACING);
+    let of = first_of(&swd, TABLES);
+    let (past, early) = (of("swd", "transfer", 388_800_000), of("swd", "transfer", 0));
+    let summary = of("sessions", "session", 0);
+    // A sidecar's table the view doesn't decode, and an item of it.
+    let with_clock = format!("{TABLES}{CLOCK}");
+    let clock = first_of(&swd, CLOCK)("clock", "session", 0);
+    let turnaround = TABLES.replace(
+        "SWDIO = \"SWDIO\" }\n",
+        "SWDIO = \"SWDIO\" }\nsettings = { turnaround = 2 }\n",
+    );
+    // As a host that fetches what the derives read first binds: no alias resolved yet.
+    let options = DecodeOptions {
+        cite_on_bind: false,
+        ..DecodeOptions::default()
+    };
+    let bind_as = |tables: &str, decoded: &str, cite: Option<&str>| {
+        let aliases: Vec<_> = cite.map(|c| ("cited", c, "cited")).into_iter().collect();
+        let hand = sidecar(&swd, tables, &aliases);
+        let open: Opening = opening_with(Arc::new(with.clone()), Some(hand));
+        let recipe = Recipe::parse(decoded).unwrap();
+        Running::bind(&*open, &registry(), &recipe, &options).unwrap()
+    };
+    let bind = |tables: &str, cite: Option<&str>| bind_as(tables, tables, cite);
+    // Whether `plan_cites` plans any bytes, and whether the next step's `cite` starts a derive
+    // for the last alias: a window chain it wasn't deriving in before.
+    let planned_started = |r: &mut Running| {
+        let planned = !r.plan_cites().unwrap().is_empty();
+        let before = r.cites.last().unwrap().deriving_window();
+        r.host.step().unwrap();
+        r.after_step();
+        let after = r.cites.last().unwrap().deriving_window();
+        (planned, after.is_some() && after != before)
+    };
+    let mut rows = vec![];
+    let mut r = bind(TABLES, Some(&past));
+    rows.push(("past the first checkpoint", true, planned_started(&mut r)));
+    rows.push(("deriving", false, planned_started(&mut r)));
+    settle(&mut r, false, 100_000);
+    assert!(
+        matches!(current(&states(&r)[0]), Some((_, true))),
+        "{:?}",
+        states(&r)
+    );
+    rows.push(("current from the record", false, planned_started(&mut r)));
+    let mut r = bind(TABLES, None);
+    assert!(r.watch(&past));
+    rows.push(("watched, past it", true, planned_started(&mut r)));
+    let mut r = bind(TABLES, Some(&past));
+    r.host.hold(r.lanes[0].id, false).unwrap();
+    rows.push(("past it, the pass running", true, planned_started(&mut r)));
+    let mut r = bind(TABLES, Some(&early));
+    let Record::Read { reading, .. } = &r.record else {
+        panic!("the record reads")
+    };
+    let first = reading.checkpoints(r.lanes[0].id).unwrap()[0]
+        .entry
+        .consumed;
+    let anchor = r.find(&early).unwrap().1.anchor;
+    assert!(
+        anchor < first,
+        "{early} before the first checkpoint, at {first}"
+    );
+    rows.push(("before it, the chain held", true, planned_started(&mut r)));
+    let mut r = bind(TABLES, Some(&early));
+    r.host.hold(r.lanes[0].id, false).unwrap();
+    rows.push((
+        "before it, the pass running",
+        false,
+        planned_started(&mut r),
+    ));
+    let mut r = bind(TABLES, Some("swd/transfer/123"));
+    rows.push(("before it, no item there", true, planned_started(&mut r)));
+    settle(&mut r, false, 100_000);
+    assert!(
+        matches!(states(&r)[0], Cited::Missing(_)),
+        "{:?}",
+        states(&r)
+    );
+    rows.push(("missing", false, planned_started(&mut r)));
+    let mut r = bind(TABLES, Some(&summary));
+    rows.push(("a summary the record holds", false, planned_started(&mut r)));
+    let mut r = bind_as(&with_clock, TABLES, Some(&clock));
+    rows.push(("an analysis not decoded", false, planned_started(&mut r)));
+    let mut r = bind(&turnaround, Some(&past));
+    rows.push((
+        "a chain the record doesn't hold",
+        false,
+        planned_started(&mut r),
+    ));
+    let got: Vec<_> = rows.iter().map(|&(case, _, got)| (case, got)).collect();
+    let want: Vec<_> = rows.iter().map(|&(case, d, _)| (case, (d, d))).collect();
+    assert_eq!(got, want, "(planned, started)");
+}
+
 /// A summary that doesn't hold its anchor is missing, from the record, saying so, as `annotations
 /// check` has it; a tick beside it, which does, is current. From a pass, which keeps only an item
 /// that holds a cited anchor, the mark is missing too.
