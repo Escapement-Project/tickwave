@@ -1,9 +1,9 @@
 // A decode's tracks in <tickwave-view>, on e2e/pages/view.html: the SWD capture with its sidecar's
 // `[[decode]]` table bundled, with a decode record (decoding.record.tickwave, which
 // scripts/generate.ts writes with the CLI) and without (decoding.bundle.tickwave). Their rows from
-// the first frame, density zoomed out, boxes zoomed in, the pointer's wash and hover text, and a
-// selection; SWDIO painted by who drives it, on swd-long, whose sidecar paints nothing itself;
-// and a view without tables, which loads nothing of decoding.
+// the first frame, each row's density zoomed out, boxes zoomed in, the pointer's wash and hover
+// text, and a selection; SWDIO painted by who drives it, on swd-long, whose sidecar paints nothing
+// itself; and a view without tables, which loads nothing of decoding.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -131,6 +131,22 @@ test("zoomed out, a track draws how many items start where; zoomed in, each item
   const lines = await reading.locator("div").allTextContents();
   expect(lines[0]).toBe(READ_LABEL);
   expect(lines[1]).toMatch(/^377\.09/);
+});
+
+test("zoomed out, each row draws where its own items start, and the parts row where they start together, from the record and from the pass", async ({ page }) => {
+  for (const src of [RECORD, BUNDLE]) {
+    await page.goto("about:blank");
+    const view = await open(page, `src=${src}`);
+    const [x376, x390, x100, x500] = await Promise.all([376_000_000, 390_000_000, 100_000_000, 500_000_000].map((t) => xOf(view, t)));
+    // The transfers, their request and acknowledge, what follows the acknowledge, and the parts row
+    // under the errors row.
+    for (const lane of [0, 1, 2, 4]) {
+      const top = await laneTop(view, lane);
+      expect(inked(await pixels(view, x376, top, x390 - x376, 24)), `${src}, lane ${lane}`).toBeGreaterThan(20);
+      expect(inked(await pixels(view, x100 - 20, top, 40, 24)), `${src}, lane ${lane}`).toBe(0);
+      expect(inked(await pixels(view, x500 - 20, top, 40, 24)), `${src}, lane ${lane}`).toBe(0);
+    }
+  }
 });
 
 test("zoomed out, a steady run of items draws one band the lane's height, as a crowded channel draws", async ({ page }) => {

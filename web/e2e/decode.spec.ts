@@ -121,13 +121,17 @@ test("a recording with a decode record binds from its tail and the record's head
   expect(fetched.ahead.bytes).toBeLessThan(381_708 / 2 + 32_768);
 });
 
-test("a crowded window answers how many items start in each column, a narrow one its items with their labels, parts and paint", async ({ page }) => {
+test("a crowded window answers how many of each row's items start in each column, a narrow one its items with their labels, parts and paint", async ({ page }) => {
   await open(page);
   await bind(page, "a", SWD, WIRE);
   const whole = await ask<LaneAnswer[]>(page, "a", "window", { start: 0, end: 523_583_100, width: 400, columns: { x0: 0, per: 523_583_100 / 400, count: 400 } });
   expect(whole[0].items).toBeUndefined();
-  expect(whole[0].density!.counts).toHaveLength(400);
-  expect(whole[0].density!.counts.reduce((a, b) => a + b, 0)).toBeGreaterThan(100);
+  const [transfers, parts] = whole[0].density!.rows;
+  expect([transfers.lane, parts.lane]).toEqual([0, 1]);
+  expect(transfers.counts).toHaveLength(400);
+  const sum = (counts: readonly number[]) => counts.reduce((a, b) => a + b, 0);
+  expect(sum(transfers.counts)).toBeGreaterThan(100);
+  expect(sum(parts.counts)).toBeGreaterThan(sum(transfers.counts));
   const lanes = await ask<LaneAnswer[]>(page, "a", "window", READ);
   const items = lanes[0].items!;
   for (const i of items) expect(i.start < READ.end && i.end >= READ.start).toBe(true);
@@ -374,7 +378,7 @@ async function counted(page: Page, name: string, length: number, pieces: number)
     for (const lane of await ask<LaneAnswer[]>(page, name, "window", { start: from, end: to, width: 2000 })) {
       expect([lane.skipped, lane.provisional]).toEqual([false, false]);
       const n = lane.items ? lane.items.filter((i) => from <= i.start && i.start < to).length : 0;
-      if (!lane.items) expect(lane.density!.counts.every((c) => c === 0)).toBe(true);
+      if (!lane.items) expect(lane.density!.rows).toEqual([]);
       counts[lane.analysis] = (counts[lane.analysis] ?? 0) + n;
     }
   }

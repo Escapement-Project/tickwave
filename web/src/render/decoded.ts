@@ -1,10 +1,10 @@
 // A decode's tracks on the plot: one per analysis, under the channel rows, on the plot's time axis.
 // Each takes the rows its analysis's layout gives, with a parts row under a wire analysis's, from
-// the first frame on. Zoomed out, a track draws where items start as a crowded channel draws its
-// edges, with the conditions marked along its top; zoomed in, each item as a box with the fullest
-// label that fits, and its parts and bits in the parts row. Input not decoded yet is hatched, lost
-// input shaded. What a track draws comes from the decode worker as it is (decode/protocol.ts): this
-// module fits text and paints.
+// the first frame on. Zoomed out, each row draws where its items start as a crowded channel draws
+// its edges, with its conditions marked along its top, and the parts row where its rows' items
+// start together; zoomed in, each item as a box with the fullest label that fits, and its parts and
+// bits in the parts row. Input not decoded yet is hatched, lost input shaded. What a track draws
+// comes from the decode worker as it is (decode/protocol.ts): this module fits text and paints.
 
 import type { Palette } from "../palette.ts";
 import type { Columns, ItemKey, LaneAnswer } from "../decode/protocol.ts";
@@ -184,41 +184,57 @@ function hatch(d: DrawTracks, row: TrackRow, x0: number): void {
   ctx.stroke();
 }
 
-/** Where items start, in the first lane as a crowded channel draws its edges: each column where any
- * does filled to the lane's height, at the band's opacity for the rate they start at (shade.ts
- * `band`), so a steady run reads as one band and changes only at its edges. A mark along the top
- * where any is a condition. */
+/** Where each row's items start, in its lanes, as a crowded channel draws its edges: each column
+ * where any does filled to the row's height, at the band's opacity for the rate they start at
+ * (shade.ts `band`), so a steady run reads as one band and changes only at its edges; a mark along
+ * the row's top where any is a condition. In the parts row, where its rows' items start together:
+ * a part lies inside its item, so parts are where items are. */
 function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
   const { ctx, palette: p } = d;
-  const { counts, marked } = answer.lane.density!;
   const c = answer.columns;
-  const bottom = row.top + LANE_PX - PAD;
-  const room = LANE_PX - 2 * PAD;
   const alpha = ctx.globalAlpha;
-  for (let i = 0; i < counts.length; i++) {
-    const n = counts[i];
-    const m = marked[i] ?? 0;
-    if (n === 0 && m === 0) continue;
+  const parts = row.spec.parts ? new Float64Array(c.count) : null;
+  const span = (i: number): [number, number] | null => {
     const x0 = d.xAt(c.x0 + i * c.per);
     const x1 = Math.max(x0 + 1, d.xAt(c.x0 + (i + 1) * c.per));
-    if (x1 < d.plotLeft || x0 > d.plotRight) continue;
-    if (n > 0) {
-      ctx.globalAlpha = alpha * band(rate(n, c.per, d.timebase));
-      ctx.fillStyle = p.ink;
-      ctx.fillRect(x0, bottom - room, x1 - x0, room);
-      ctx.globalAlpha = alpha;
+    return x1 < d.plotLeft || x0 > d.plotRight ? null : [x0, x1];
+  };
+  const fill = (n: number, [x0, x1]: [number, number], top: number, height: number) => {
+    ctx.globalAlpha = alpha * band(rate(n, c.per, d.timebase));
+    ctx.fillStyle = p.ink;
+    ctx.fillRect(x0, top + PAD, x1 - x0, height - 2 * PAD);
+    ctx.globalAlpha = alpha;
+  };
+  for (const r of answer.lane.density!.rows) {
+    const top = row.top + r.lane * LANE_PX;
+    for (let i = 0; i < r.counts.length; i++) {
+      const n = r.counts[i];
+      const m = r.marked[i] ?? 0;
+      if (parts && i < parts.length) parts[i] += n;
+      if (n === 0 && m === 0) continue;
+      const x = span(i);
+      if (x === null) continue;
+      if (n > 0) fill(n, x, top, r.lanes * LANE_PX);
+      if (m > 0) {
+        ctx.fillStyle = p.attention;
+        ctx.fillRect(x[0], top, x[1] - x[0], PAD);
+      }
     }
-    if (m > 0) {
-      ctx.fillStyle = p.attention;
-      ctx.fillRect(x0, row.top, x1 - x0, PAD);
+  }
+  if (parts) {
+    const top = row.top + row.spec.lanes * LANE_PX;
+    for (let i = 0; i < parts.length; i++) {
+      const x = parts[i] > 0 ? span(i) : null;
+      if (x !== null) fill(parts[i], x, top, LANE_PX);
     }
   }
   if (answer.lane.provisional) {
+    const y = row.top + LANE_PX - PAD / 2;
     ctx.strokeStyle = p.ink2;
     ctx.setLineDash([...DASH]);
     ctx.beginPath();
-    ctx.moveTo(d.plotLeft, bottom + PAD / 2);
-    ctx.lineTo(d.plotRight, bottom + PAD / 2);
+    ctx.moveTo(d.plotLeft, y);
+    ctx.lineTo(d.plotRight, y);
     ctx.stroke();
     ctx.setLineDash([]);
   }

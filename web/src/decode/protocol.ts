@@ -298,8 +298,17 @@ export interface ItemAnswer {
   readonly parts: readonly PartAnswer[];
 }
 
-/** What one analysis draws over the window: how many items start in each column, where they
- * would crowd, else its items and who drives the wire. */
+/** One row's columns where its analysis's items crowd: the lanes it takes, from the first, how many
+ * of its items start in each column, parts included, and how many of those are conditions. */
+export interface DensityRow {
+  readonly lane: number;
+  readonly lanes: number;
+  readonly counts: readonly number[];
+  readonly marked: readonly number[];
+}
+
+/** What one analysis draws over the window: how many of each row's items start in each column,
+ * where they would crowd, a row with none there left out; else its items and who drives the wire. */
 export interface LaneAnswer {
   readonly analysis: number;
   readonly settled: number | null;
@@ -309,7 +318,7 @@ export interface LaneAnswer {
   readonly deriving: boolean;
   /** The window was too far from a checkpoint to derive. */
   readonly skipped: boolean;
-  readonly density?: { readonly counts: readonly number[]; readonly marked: readonly number[] };
+  readonly density?: { readonly rows: readonly DensityRow[] };
   readonly items?: readonly ItemAnswer[];
   /** [role, start, end] */
   readonly paint?: readonly (readonly [number, number, number])[];

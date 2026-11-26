@@ -350,6 +350,49 @@ fn a_session_binds_a_sidecars_tables_and_says_what_each_analysis_is() {
     assert_eq!(a["painted"], serde_json::json!([["SWDIO", 0]]));
 }
 
+/// A crowded window over ADIv5's accesses, from a record, answers each of its rows by the lanes
+/// `Schema::layout` gives the row: its first lane and how many it takes, two for ADIv5's one row,
+/// as its AP reads declare.
+#[test]
+fn a_crowded_window_answers_each_row_by_its_lanes_in_the_layout() {
+    let file = synthetic(2000, false);
+    let length = Recording::open(Arc::new(file.clone()), Cache::new(64 << 20))
+        .unwrap()
+        .length();
+    let (_, held) = served(recorded(&file, SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&Window {
+        start: 0,
+        end: length,
+        width: 400.0,
+        columns: Some(Columns {
+            x0: 0.0,
+            per: length as f64 / 400.0,
+            count: 400,
+        }),
+    })
+    .unwrap();
+    let a = settled_answer(&mut s);
+    assert_eq!(a[1]["analysis"], 1, "ADIv5's");
+    let schema = &escapement_tickwave_decoders::adiv5::adi_definition().schema;
+    let (_, by_kind) = schema.layout();
+    let laid: std::collections::BTreeSet<(u64, u64)> = (by_kind.iter())
+        .map(|r| (r.start as u64, r.len() as u64))
+        .collect();
+    let rows = a[1]["density"]["rows"].as_array().unwrap();
+    let answered: Vec<(u64, u64)> = (rows.iter())
+        .map(|r| (r["lane"].as_u64().unwrap(), r["lanes"].as_u64().unwrap()))
+        .collect();
+    assert!(
+        answered.iter().all(|r| laid.contains(r)),
+        "{answered:?} of {laid:?}"
+    );
+    assert!(
+        answered.iter().any(|&(_, n)| n >= 2),
+        "a row of several lanes: {answered:?} of {laid:?}"
+    );
+}
+
 #[test]
 fn a_crowded_window_answers_density_in_its_columns_and_a_narrow_one_its_items() {
     let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
@@ -366,10 +409,19 @@ fn a_crowded_window_answers_density_in_its_columns_and_a_narrow_one_its_items() 
     };
     s.window(&whole).unwrap();
     let a = settled_answer(&mut s);
-    let counts = a[0]["density"]["counts"].as_array().unwrap();
-    assert_eq!(counts.len(), 400);
+    // SWD's rows: the transfers, their parts, what follows the acknowledge, and the errors, each
+    // by its lane; the first row's columns count the transfers.
+    let rows = a[0]["density"]["rows"].as_array().unwrap();
+    let lanes: Vec<u64> = rows.iter().map(|r| r["lane"].as_u64().unwrap()).collect();
+    assert!(lanes.len() >= 3 && lanes.is_sorted(), "{lanes:?}");
+    let counts = rows[0]["counts"].as_array().unwrap();
+    assert_eq!((rows[0]["lane"].as_u64(), counts.len()), (Some(0), 400));
     let total: u64 = counts.iter().map(|c| c.as_u64().unwrap()).sum();
     assert!(total > 100, "the transfers counted: {total}");
+    let parts: u64 = (rows[1]["counts"].as_array().unwrap().iter())
+        .map(|c| c.as_u64().unwrap())
+        .sum();
+    assert!(parts > total, "each transfer's parts: {parts}");
     assert!(a[0].get("items").is_none());
 
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
@@ -560,8 +612,8 @@ fn windows_across_a_recording_derive_from_its_record_what_a_pass_decodes() {
                 assert_eq!(lane["provisional"], false, "{case} {k} at {from}");
                 // The record's overview answers a piece only where nothing starts in it.
                 let Some(items) = lane["items"].as_array() else {
-                    let counts = lane["density"]["counts"].as_array().unwrap();
-                    assert!(counts.iter().all(|c| c == 0), "{case} {k} at {from}");
+                    let rows = lane["density"]["rows"].as_array().unwrap();
+                    assert!(rows.is_empty(), "{case} {k} at {from}");
                     continue;
                 };
                 let starts = (items.iter())

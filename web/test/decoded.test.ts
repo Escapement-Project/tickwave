@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { drawTracks, LANE_PX, PALE, type DrawTracks, type TrackRow } from "../src/render/decoded.ts";
-import type { LaneAnswer } from "../src/decode/protocol.ts";
+import type { DensityRow, LaneAnswer } from "../src/decode/protocol.ts";
 import type { Palette } from "../src/palette.ts";
 
 /** Each `fillRect` a draw made, with the fill and the opacity it was made at. */
@@ -45,8 +45,15 @@ const palette = { ink: "#111", ink2: "#555", hair: "#999", rule: "#ccc", page: "
 /** One track of one lane drawn zoomed out, its columns `per` ticks wide from tick 0 holding
  * `counts`, on a 1 GHz axis; the band's fills, by column. */
 function bands(counts: number[], per: number, provisional = false): Fill[] {
+  return drawn([{ lane: 0, lanes: 1, counts, marked: counts.map(() => 0) }], 1, false, per, provisional);
+}
+
+/** A track of `lanes` lanes, and a parts row under them where `parts`, drawn zoomed out from
+ * `rows`, its columns `per` ticks wide from tick 0, on a 1 GHz axis; the bands' fills. */
+function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, provisional = false): Fill[] {
   const { ctx, fills } = recorder();
-  const row: TrackRow = { spec: { label: "SWD", lanes: 1, parts: false, rows: [], roles: [] }, top: 0, height: LANE_PX };
+  const count = rows[0].counts.length;
+  const row: TrackRow = { spec: { label: "SWD", lanes, parts, rows: [], roles: [] }, top: 0, height: (lanes + Number(parts)) * LANE_PX };
   const lane: LaneAnswer = {
     analysis: 0,
     settled: null,
@@ -54,16 +61,16 @@ function bands(counts: number[], per: number, provisional = false): Fill[] {
     provisional,
     deriving: false,
     skipped: false,
-    density: { counts, marked: counts.map(() => 0) },
+    density: { rows },
   };
   const d: DrawTracks = {
     ctx,
     palette,
     rows: [row],
-    answers: [{ lane, columns: { x0: 0, per, count: counts.length } }],
+    answers: [{ lane, columns: { x0: 0, per, count } }],
     plotLeft: 0,
-    plotRight: counts.length,
-    view: { start: 0, end: counts.length * per },
+    plotRight: count,
+    view: { start: 0, end: count * per },
     timebase: { num: 1_000_000_000, den: 1 },
     xAt: (t) => t / per,
     measure: () => 0,
@@ -106,4 +113,37 @@ test("a zoomed-out column's rate is of its own width: the same starts over twice
 test("a provisional window's band is pale over the band's own opacity", () => {
   const [f] = bands([10], 1_000_000, true);
   assert.equal(Number(f.alpha.toFixed(6)), Number((PALE * 0.4).toFixed(6)));
+});
+
+test("a zoomed-out row of two lanes fills both lanes' height", () => {
+  // A row of one lane, then one of two under it: its band from the second lane's top to the
+  // third's bottom, less the room at each.
+  const rows: DensityRow[] = [
+    { lane: 0, lanes: 1, counts: [10], marked: [0] },
+    { lane: 1, lanes: 2, counts: [10], marked: [0] },
+  ];
+  const fills = drawn(rows, 3, false, 1_000_000);
+  assert.deepEqual(
+    fills.map((f) => [f.y, f.h]),
+    [
+      [3, LANE_PX - 6],
+      [LANE_PX + 3, 2 * LANE_PX - 6],
+    ],
+  );
+});
+
+test("a zoomed-out parts row's band takes the opacity of every row's starts in its column together", () => {
+  // 90 starts in one row and 10 in the other over a millisecond: the parts row's column counts
+  // 100, 1e5 a second, which the scale puts at 0.2 + 0.4 × 5 / 8 = 0.45; the rows' at 0.448 and
+  // 0.4.
+  const rows: DensityRow[] = [
+    { lane: 0, lanes: 1, counts: [90], marked: [0] },
+    { lane: 1, lanes: 1, counts: [10], marked: [0] },
+  ];
+  const fills = drawn(rows, 2, true, 1_000_000);
+  const parts = fills.filter((f) => f.y === 2 * LANE_PX + 3);
+  assert.deepEqual(
+    parts.map((f) => [f.h, Number(f.alpha.toFixed(6))]),
+    [[LANE_PX - 6, 0.45]],
+  );
 });

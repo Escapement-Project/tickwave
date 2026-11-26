@@ -732,9 +732,9 @@ impl Session {
         }
     }
 
-    /// What each analysis draws over the window last asked for: how many items start in each
-    /// column where they would crowd, else each item that meets it, on its lane, with the
-    /// labels it tries, its parts, and the paint of who drives the wire.
+    /// What each analysis draws over the window last asked for: how many of each row's items
+    /// start in each column where they would crowd, else each item that meets it, on its lane,
+    /// with the labels it tries, its parts, and the paint of who drives the wire.
     pub fn answer(&self) -> Json {
         let Some((asked, columns)) = &self.asked else {
             return json!([]);
@@ -761,24 +761,39 @@ impl Session {
                     "skipped": r.skipped.get(lane.root).is_some_and(Option::is_some),
                 });
                 let o = out.as_object_mut().expect("an object");
+                let (n_lanes, rows) = lane.schema.layout();
                 if src.density.crowded(w, asked.width) {
-                    let level = src.density.level(columns.per);
-                    let (mut counts, mut marked) = (vec![], vec![]);
-                    for c in 0..columns.count {
-                        let x0 = columns.x0 + c as f64 * columns.per;
-                        let a = x0.floor() as i64;
-                        let b = ((x0 + columns.per).floor() as i64).max(a + 1);
-                        let (n, m) = level.map_or((0, 0), |l| src.density.count_at(l, a, b));
-                        counts.push(n);
-                        marked.push(m);
+                    let d = src.density;
+                    let mut answered = vec![];
+                    for (r, &n) in d.rows().iter().enumerate() {
+                        let scale = d.row_scale(r, columns.per);
+                        let Some((_, lanes)) =
+                            (lane.schema.kinds.iter().zip(&rows)).find(|(k, _)| k.row == n)
+                        else {
+                            continue;
+                        };
+                        let (mut counts, mut marked) = (vec![], vec![]);
+                        for c in 0..columns.count {
+                            let x0 = columns.x0 + c as f64 * columns.per;
+                            let a = x0.floor() as i64;
+                            let b = ((x0 + columns.per).floor() as i64).max(a + 1);
+                            let (n, m) = d.row_count(r, scale, a, b);
+                            counts.push(n);
+                            marked.push(m);
+                        }
+                        // A row with nothing in the window is left out.
+                        if counts.iter().chain(&marked).any(|&n| n > 0) {
+                            answered.push(json!({
+                                "lane": lanes.start,
+                                "lanes": lanes.len(),
+                                "counts": counts,
+                                "marked": marked,
+                            }));
+                        }
                     }
-                    o.insert(
-                        "density".into(),
-                        json!({"counts": counts, "marked": marked}),
-                    );
+                    o.insert("density".into(), json!({ "rows": answered }));
                     return out;
                 }
-                let (n_lanes, rows) = lane.schema.layout();
                 let mut laid = Lanes::new(n_lanes, &rows);
                 let mut items = vec![];
                 for item in src.density.meeting(src.items, &map, w, src.settled) {
