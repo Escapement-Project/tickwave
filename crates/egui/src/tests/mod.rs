@@ -676,6 +676,26 @@ pub fn followed(h: &mut Harness<'_, Host>, end: i64) -> Arc<Answer> {
     );
 }
 
+/// A notch of the wheel out with Ctrl or Cmd held, the pointer on the plot's middle, and the frames
+/// it takes to settle.
+pub fn notch_out(h: &mut Harness<'_, Host>) {
+    h.event(egui::Event::PointerMoved(plot(h).center()));
+    h.step();
+    h.event_modifiers(
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -40.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+        egui::Modifiers::COMMAND,
+    );
+    for _ in 0..30 {
+        h.step();
+    }
+}
+
 /// Steps, ten seconds at most, until `done`.
 pub fn stepped(h: &mut Harness<'_, Host>, what: &str, done: impl Fn(&Harness<'_, Host>) -> bool) {
     let t = Instant::now();

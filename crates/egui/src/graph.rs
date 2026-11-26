@@ -621,21 +621,46 @@ impl Graph<'_> {
 
     /// Zooms the window the view goes to, `target`, by `factor` about the tick under `at` there. A
     /// followed window of a recording being written keeps following, its span zoomed about its
-    /// end.
-    fn zoom(&mut self, target: &View, at: f32, factor: f32, live: bool) {
+    /// end. A zoom out never narrows the window, and grows it no wider than `extent`, the
+    /// recording's, or the window where that is wider already: a host's window wider than the
+    /// recording stays as the host set it. A window it widens is held inside the extent where it
+    /// fits there.
+    fn zoom(
+        &mut self,
+        target: &View,
+        at: f32,
+        factor: f32,
+        live: bool,
+        extent: Option<&Range<i64>>,
+    ) {
         let w = &target.window;
         let width = (w.end - w.start) as f64;
         let min = (f64::from(target.width) / MAX_POINTS_PER_TICK)
             .ceil()
             .max(1.0);
-        let new = (width / f64::from(factor)).clamp(min, MAX_TICKS).round();
+        let mut new = (width / f64::from(factor)).clamp(min, MAX_TICKS).round();
+        let whole = extent.map(|e| (e.end - e.start) as f64);
+        if new > width
+            && let Some(whole) = whole
+        {
+            new = new.min(width.max(whole));
+            if new <= width {
+                return;
+            }
+        }
         self.zoomed = true;
         if live && let Window::Follow { .. } = self.state.window {
             self.state.window = Window::Follow { span: new as i64 };
             return;
         }
         let tick = target.tick(at);
-        let start = (tick - (tick - w.start as f64) / width * new).round();
+        let mut start = (tick - (tick - w.start as f64) / width * new).round();
+        if new > width
+            && let Some(e) = extent
+            && new <= (e.end - e.start) as f64
+        {
+            start = start.clamp(e.start as f64, e.end as f64 - new);
+        }
         self.moved(start as i64..(start + new) as i64);
     }
 
@@ -699,6 +724,7 @@ impl Graph<'_> {
         y: (f64, f64),
         fit: Option<(f64, f64)>,
         facts: &Facts,
+        extent: Option<&Range<i64>>,
         memory: &mut Memory,
     ) {
         let whole = fit.unwrap_or(y);
@@ -711,7 +737,7 @@ impl Graph<'_> {
         if over && let Some(p) = pointer {
             let factor = ui.input(|i| i.zoom_delta_2d().x);
             if factor != 1.0 {
-                self.zoom(target, p.x, factor, facts.live);
+                self.zoom(target, p.x, factor, facts.live, extent);
             }
         }
         let scroll = if over {
@@ -921,6 +947,7 @@ impl Widget for Graph<'_> {
             y,
             fit,
             &facts,
+            extent.as_ref(),
             &mut memory,
         );
         if self.state.window != before.0 {

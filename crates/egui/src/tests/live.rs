@@ -529,6 +529,20 @@ fn a_zoom_step_while_following_keeps_following_and_eases_the_span_at_the_end() {
     assert_eq!(*spans.last().unwrap(), 500 * MS, "{spans:?}");
 }
 
+/// Following a live recording 3 s long over a span of 10 s, as a host set it, the wheel zooming
+/// out keeps the span: a zoom out never narrows, and grows no wider than the larger of the span
+/// and the data so far.
+#[test]
+fn a_notch_out_of_a_follow_wider_than_the_data_so_far_keeps_its_span() {
+    let mut live = Live::new(Capture::new(1000, 10_000, noisy));
+    let snapshot = live.write(3000);
+    let mut h = harness(follow(10 * SECOND));
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    stepped(&mut h, "an answer", |h| viewer(h).answer().is_some());
+    notch_out(&mut h);
+    assert_eq!(h.state().state.window, Window::Follow { span: 10 * SECOND });
+}
+
 #[test]
 fn a_selection_drag_while_following_stops_at_the_window_drawn() {
     let mut live = Live::new(Capture::new(1000, 10_000, noisy));

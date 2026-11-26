@@ -923,6 +923,42 @@ fn ctrl_and_the_wheel_zoom_time_about_the_pointer() {
     assert_eq!(h.state().state.y, Y::Fit);
 }
 
+/// A host's window wider than a finished recording, a minute over its 10 s, stays as the host set
+/// it when the wheel zooms out: a zoom out never narrows, and grows no wider than the larger of
+/// the window and the recording.
+#[test]
+fn a_notch_out_of_a_window_wider_than_the_recording_keeps_it() {
+    let file = Capture::new(1000, 10_000, noisy).write();
+    let wide = 10 * SECOND - 60 * SECOND..10 * SECOND;
+    let (mut h, _gate) = showing(file, at(wide.clone()), true);
+    wait(&mut h);
+    notch_out(&mut h);
+    assert_eq!(h.state().state.window, Window::At(wide));
+}
+
+/// Zoomed out from inside a recording, the window widens a notch at a time, inside the recording,
+/// and stops at the whole of it.
+#[test]
+fn zoomed_out_from_inside_the_recording_the_window_stops_at_its_whole_extent() {
+    let file = Capture::new(1000, 10_000, noisy).write();
+    let (mut h, _gate) = showing(file, at(4 * SECOND..5 * SECOND), true);
+    let extent = wait(&mut h).extent.clone().expect("the recording's extent");
+    let mut width = SECOND;
+    for _ in 0..40 {
+        notch_out(&mut h);
+        let Window::At(w) = h.state().state.window.clone() else {
+            panic!("a window of its own");
+        };
+        assert!(w.end - w.start >= width, "narrowed to {w:?}");
+        assert!(
+            extent.start <= w.start && w.end <= extent.end,
+            "{w:?} outside {extent:?}"
+        );
+        width = w.end - w.start;
+    }
+    assert_eq!(h.state().state.window, Window::At(extent));
+}
+
 #[test]
 fn a_flick_up_the_value_axis_zooms_out_by_its_points_and_stays_finite() {
     let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
