@@ -1073,8 +1073,18 @@ impl Widget for Graph<'_> {
                     .collect()
             };
             let trace_row = self.trace.is_some();
+            // The marker's tooltip as the last frame showed it, which the reading keeps clear of.
+            let tooltip = marker.and_then(|i| {
+                let w = id.with(("marker", i));
+                (egui::Tooltip::was_tooltip_open_last_frame(ui.ctx(), w))
+                    .then(|| {
+                        ui.ctx()
+                            .memory(|m| m.area_rect(egui::Tooltip::tooltip_id(w, 0)))
+                    })
+                    .flatten()
+            });
             let (rect, on_one) = probe::place(
-                size, one_size, probed, tall, p, &layout, trace_row, visible, live, band,
+                size, one_size, probed, tall, p, &layout, trace_row, visible, live, tooltip, band,
             );
             let galleys = if on_one { one } else { many };
             probe::paint(ui, id, probed, galleys, rect, visible, self.palette);

@@ -92,7 +92,8 @@ pub(crate) struct Probed {
     pub reading: Reading,
     pub mark: Option<Mark>,
     pub spot: Option<Spot>,
-    /// The x the reading goes under: the middle of the pulse it measures, or the pointer's.
+    /// The middle of the pulse it measures, where it is marked, which its reading goes under;
+    /// else the pointer's x, which the reading sits beside.
     pub under: f32,
     /// A pulse whose edges lie past the answer, to measure once the pointer rests in it.
     pub wants: Option<Measure>,
@@ -571,7 +572,9 @@ pub(crate) fn tallest(ui: &Ui, row: Row, flag_word: Option<&str>, palette: &Pale
 /// other row, beside the row, on the side toward the rows' middle, never over the row. Where no
 /// side of the row holds it inside `visible`, it goes on one line beside the row, or else over
 /// the time axis, clear of the Live toggle, as it does in a graph of one row with no room above
-/// or below it. Whether it is on one line.
+/// or below it. Across, a marked pulse's reading is centred under the pulse; any other sits beside
+/// the pointer's x, on the side away from the marker's `tooltip` where one shows, else to its
+/// left, the right where the left has no room on screen. Whether it is on one line.
 #[expect(
     clippy::too_many_arguments,
     reason = "a reading's sizes, the row it reads and where the graph's parts are"
@@ -586,6 +589,7 @@ pub(crate) fn place(
     trace: bool,
     visible: Rect,
     live: Option<Rect>,
+    tooltip: Option<Rect>,
     trace_y: impl Fn(f32, f32) -> Vec<(f32, f32)>,
 ) -> (Rect, bool) {
     let row = probed.rect;
@@ -636,10 +640,24 @@ pub(crate) fn place(
     let top = rows.first().map_or(row.top(), |r| r.top());
     let bottom = rows.last().map_or(row.bottom(), |r| r.bottom());
     let below = row.center().y <= (top + bottom) / 2.0;
+    // Across, `w` wide, short of `right`.
+    let across = |w: f32, right: f32| {
+        if probed.mark.is_some() {
+            return (probed.under - w / 2.0).clamp(plot.left(), (right - w).max(plot.left()));
+        }
+        let (lo, hi) = (plot.left().max(visible.left()), right.min(visible.right()));
+        let (left, right) = (p.x - GAP - w, p.x + CURSOR + GAP);
+        let sides = match tooltip {
+            Some(t) if t.center().x < p.x => [right, left],
+            _ => [left, right],
+        };
+        (sides.into_iter())
+            .find(|&x| x >= lo && x + w <= hi)
+            .unwrap_or_else(|| sides[0].clamp(lo, (hi - w).max(lo)))
+    };
     // Beside the row on the side toward the middle, or the other where only it is on screen.
     let beside = |size: Vec2| {
-        let x = (probed.under - size.x / 2.0)
-            .clamp(plot.left(), (plot.right() - size.x).max(plot.left()));
+        let x = across(size.x, plot.right());
         let (b, a) = (row.bottom() + GAP, row.top() - GAP - size.y);
         let fits = |y: f32| y >= visible.top() && y + size.y <= visible.bottom();
         let y = match (below, fits(b), fits(a)) {
@@ -660,10 +678,7 @@ pub(crate) fn place(
         }
     }
     let axis = layout.axis;
-    let right = live.map_or(plot.right(), |l| l.left() - GAP);
-    let x = (probed.under - one.x / 2.0)
-        .min(right - one.x)
-        .max(plot.left());
+    let x = across(one.x, live.map_or(plot.right(), |l| l.left() - GAP));
     (
         Rect::from_min_size(pos2(x, axis.center().y - one.y / 2.0), one),
         true,

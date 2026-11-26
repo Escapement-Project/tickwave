@@ -2050,3 +2050,93 @@ fn a_range_whose_ends_read_alike_is_marked_with_a_dot() {
     assert_eq!(circles_of(&h, plot, palette().ink).len(), 1, "a dot");
     assert!(rects_of(&h, plot, palette().ink).is_empty(), "no bar");
 }
+
+#[test]
+fn under_a_short_trace_an_analog_reading_sits_beside_the_pointer_clear_of_the_lane_at_its_x() {
+    // The trace short, its reading under it over DIO0: beside the pointer's x, to its left, so
+    // the lane's columns at that x stay uncovered.
+    let mut h = short_trace(true);
+    let plot = drawn(&h).layout.plot;
+    let p = Pos2::new(x_of(&h, 4025 * MS), plot.bottom() - 0.5 * plot.height());
+    point(&mut h, p).expect("a reading");
+    let r = drawn(&h).placed.unwrap();
+    assert!(r.top() >= plot.bottom(), "{r:?} under the trace {plot:?}");
+    assert!(r.right() < p.x, "{r:?} left of the pointer at {p:?}");
+}
+
+#[test]
+fn a_reading_beside_the_pointer_takes_the_side_away_from_a_markers_tooltip() {
+    let (h, _gate) = energy(
+        Capture::new(1000, 20_000, noisy),
+        4 * SECOND..4 * SECOND + 50 * MS,
+    );
+    let layout = drawn(&h).layout;
+    let (plot, lane) = (layout.plot, layout.lanes[0]);
+    let p = Pos2::new(plot.center().x, lane.center().y);
+    let mut probed = crate::probe::Probed {
+        row: crate::probe::Row::Lane(0),
+        rect: lane,
+        name: "DIO0".into(),
+        reading: Reading {
+            channel: 3,
+            tick: 0,
+            lines: vec!["high".into(), "measuring…".into()],
+            measuring: true,
+        },
+        mark: None,
+        spot: None,
+        under: p.x,
+        wants: None,
+        stale: None,
+    };
+    let place = |probed: &crate::probe::Probed, p: Pos2, tooltip: Option<Rect>| {
+        let (size, one) = (egui::vec2(100.0, 40.0), egui::vec2(200.0, 20.0));
+        let none = |_: f32, _: f32| Vec::new();
+        crate::probe::place(
+            size,
+            one,
+            probed,
+            false,
+            p,
+            &layout,
+            true,
+            layout.rect,
+            None,
+            tooltip,
+            none,
+        )
+        .0
+    };
+    // No tooltip: to the left. A tooltip to the pointer's right: still left; to its left: right.
+    let tip =
+        |x: f32| Rect::from_min_size(Pos2::new(x, layout.axis.top()), egui::vec2(150.0, 20.0));
+    for (tooltip, left) in [
+        (None, true),
+        (Some(tip(p.x + 4.0)), true),
+        (Some(tip(p.x - 200.0)), false),
+    ] {
+        let r = place(&probed, p, tooltip);
+        match left {
+            true => assert!(r.right() < p.x, "{r:?} left of {p:?} with {tooltip:?}"),
+            false => assert!(r.left() > p.x, "{r:?} right of {p:?} with {tooltip:?}"),
+        }
+    }
+    // Near the plot's left edge, no room to the left: to the right.
+    let near = Pos2::new(plot.left() + 20.0, p.y);
+    probed.under = near.x;
+    assert!(place(&probed, near, None).left() > near.x);
+    // A marked pulse's reading, centred under the pulse, tooltip or not.
+    probed.mark = Some(crate::probe::Mark {
+        level: true,
+        start: 4_010 * MS,
+        end: 4_020 * MS,
+        next: None,
+    });
+    probed.under = plot.center().x - 100.0;
+    let r = place(&probed, p, Some(tip(p.x - 200.0)));
+    assert!(
+        (r.center().x - probed.under).abs() < 0.5,
+        "{r:?} under {}",
+        probed.under
+    );
+}
