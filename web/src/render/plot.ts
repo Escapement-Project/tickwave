@@ -29,7 +29,10 @@ import {
   analogFromSamples,
   digitalFromEdges,
   digitalFromLevels,
+  HIGH,
   lineSamples,
+  LOW,
+  NONE,
   type AnalogColumns,
   type DigitalColumns,
   type Grid,
@@ -277,6 +280,19 @@ export interface PulseMark {
   readonly period: string | null;
 }
 
+/** The point an analog reading reads, marked over the trace in ink at `tick`: a dot where `lo` is
+ * `hi`, else a bar from one to the other. */
+export interface PointMark {
+  readonly row: number;
+  readonly tick: number;
+  readonly lo: number;
+  readonly hi: number;
+}
+
+/** A point mark's dot's radius, a bar's width and its least half height. Under placement.ts's GAP,
+ * which a reading keeps from the trace the mark sits on. */
+const POINT = 3;
+
 /** The closest zoom: this many CSS pixels a tick. */
 const MAX_PX_PER_TICK = 40;
 
@@ -334,8 +350,13 @@ export class Plot {
   cursors: { a: number | null; b: number | null } = { a: null, b: null };
   selection: { start: number; end: number } | null = null;
   hoverRow: number | null = null;
+  /** A row tall enough for the reading inside it, which the pointer doesn't wash. */
+  tallRow: number | null = null;
   hoverNote: string | null = null;
   pulseMark: PulseMark | null = null;
+  #pointMark: PointMark | null = null;
+  /** The point mark, an element beside the canvas, so a pointer's move redraws nothing. */
+  #pointEl: HTMLElement | null = null;
   /** A decode's tracks, one an analysis, as it bound them: their rows are laid out under the
    * channel rows. */
   tracksShown: readonly TrackSpec[] = [];
@@ -847,8 +868,8 @@ export class Plot {
       ? layoutNotes(noteIns, (t) => this.xAt(t), l.plotLeft, l.plotRight, this.config.lanes, (s) => this.measure(s, noteFont))
       : [];
 
-    // The row under the pointer.
-    if (this.hoverRow !== null && l.rows[this.hoverRow]) {
+    // The row under the pointer, but one tall enough for the reading inside it.
+    if (this.hoverRow !== null && this.hoverRow !== this.tallRow && l.rows[this.hoverRow]) {
       const r = l.rows[this.hoverRow];
       ctx.fillStyle = p.wash;
       ctx.fillRect(0, r.top, l.width, r.height);
@@ -890,6 +911,7 @@ export class Plot {
         : [];
 
     this.#drawPulseMark();
+    this.#placePointMark();
     this.#drawLane(revealX);
     if (this.config.axis) this.#drawAxis();
     this.#drawMarks();
@@ -1431,6 +1453,121 @@ export class Plot {
         ? null
         : { x0: x(m.start), x1: x(m.next), y: far, figure: figure(m.period, visible(x(m.end), x(m.next)), far) };
     return { width, period, font };
+  }
+
+  /**
+   * What row `row` draws over x0..x1 that a reading inside it keeps clear of, as y spans in CSS
+   * pixels, as the drawing places it: an analog row's line through its samples, or each column's
+   * least to greatest value; a digital row's levels, edges and crowded columns; and the pulse's
+   * marks and their figures. The point mark sits on the trace, inside the gap a reading keeps.
+   */
+  traceSpans(row: number, x0: number, x1: number): [number, number][] {
+    const l = this.layout;
+    const r = l?.rows[row];
+    if (!l || !r) return [];
+    const spans: [number, number][] = [];
+    const lo = Math.max(l.plotLeft, x0);
+    const hi = Math.min(l.plotRight, x1);
+    const meets = (a: number, b: number) => a <= hi && b >= lo;
+    if (hi > lo) {
+      const from = Math.floor(lo);
+      const grid: Grid = { x0: this.tickAt(from), per: this.perPx, count: Math.max(1, Math.ceil(hi) - from) };
+      const [t0, t1] = [this.tickAt(lo), this.tickAt(hi)];
+      const [yH, yL] = [r.top + 6, r.top + r.height - 6];
+      for (const { tile, start, end } of r.track.layers()) {
+        const c = spanned(r.track.channel, tile.data.listed);
+        for (const [a, b] of knownSpans(c, start, end)) {
+          if (b <= t0 || a >= t1) continue;
+          if (c.kind === "analog" && r.range) {
+            const y = (v: number) => this.valueY(r, v);
+            if (tile.kind === "samples" && this.perPx / this.#dpr < axisPeriod(c)) {
+              // A line through the samples: each segment's part over lo..hi.
+              const s = tile.data;
+              const tickOf = sampleTicks(c);
+              const [k0, k1] = lineSamples(grid, s, c, a, b, 0);
+              let last: [number, number] | null = null;
+              for (let k = k0; k < k1; k++) {
+                if (Number.isNaN(s.values[k])) continue;
+                const p: [number, number] = [this.xAt(tickOf(s.first + k)), y(s.values[k])];
+                if (last && meets(last[0], p[0])) {
+                  const at = (x: number) => (p[0] === last![0] ? p[1] : last![1] + ((p[1] - last![1]) * (x - last![0])) / (p[0] - last![0]));
+                  const [ya, yb] = [at(Math.max(lo, last[0])), at(Math.min(hi, p[0]))];
+                  spans.push([Math.min(ya, yb), Math.max(ya, yb)]);
+                } else if (meets(p[0], p[0])) spans.push([p[1], p[1]]);
+                last = p;
+              }
+            } else {
+              const cols =
+                tile.kind === "samples" ? analogFromSamples(grid, tile.data, c, a, b) : tile.kind === "analog-overview" ? analogFromOverview(grid, tile.data, a, b) : null;
+              if (cols) for (let k = 0; k < grid.count; k++) if (cols.min[k] <= cols.max[k]) spans.push([y(cols.max[k]), y(cols.min[k])]);
+            }
+          } else if (c.kind === "digital") {
+            // Past a gap in the tile the level is the gap's, as the drawing has it.
+            let t: Tile = tile;
+            if (tile.kind === "edges") {
+              const at = rebased(c, tile.start, tile.data, a);
+              t = { ...tile, start: at.start, data: at.edges };
+            }
+            const cols = t.kind === "edges" ? digitalFromEdges(grid, t.data, a, b) : t.kind === "digital-overview" ? digitalFromLevels(grid, t.data, a, b) : null;
+            if (cols) {
+              for (let k = 0; k < grid.count; k++) {
+                const st = cols.state[k];
+                if (st === LOW) spans.push([yL, yL]);
+                else if (st === HIGH) spans.push([yH, yH]);
+                else if (st !== NONE) spans.push([yH, yL]);
+              }
+            }
+          }
+        }
+      }
+    }
+    const m = this.pulseMark?.row === row ? this.#markGeometry(this.pulseMark) : null;
+    for (const span of m ? [m.width, m.period] : []) {
+      if (!span) continue;
+      if (meets(span.x0, span.x1)) spans.push([span.y - 3, span.y + 3]);
+      const f = span.figure;
+      if (f && meets(f.x - f.w / 2, f.x + f.w / 2)) spans.push([f.y - FIGURE_BOX / 2, f.y + FIGURE_BOX / 2]);
+    }
+    return spans;
+  }
+
+  get pointMark(): PointMark | null {
+    return this.#pointMark;
+  }
+
+  /** Marks the point read, or none, at once: it moves with the window at each draw. */
+  set pointMark(m: PointMark | null) {
+    this.#pointMark = m;
+    this.#placePointMark();
+  }
+
+  #placePointMark(): void {
+    const m = this.#pointMark;
+    const l = this.layout;
+    const r = m && l?.rows[m.row];
+    const x = r ? this.xAt(m.tick) : NaN;
+    if (!m || !l || !r?.range || !this.palette || !(x >= l.plotLeft && x <= l.plotRight)) {
+      if (this.#pointEl) this.#pointEl.hidden = true;
+      return;
+    }
+    if (!this.#pointEl) {
+      this.#pointEl = Object.assign(document.createElement("div"), { className: "point" });
+      this.#pointEl.setAttribute("aria-hidden", "true");
+      // A layer of its own, moved by its transform: a move repaints nothing under it.
+      this.#pointEl.style.cssText = "position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform";
+      this.canvas.after(this.#pointEl);
+    }
+    const [top, bottom] = [this.valueY(r, m.hi), this.valueY(r, m.lo)];
+    const dot = m.lo === m.hi;
+    const [w, h] = dot ? [2 * POINT, 2 * POINT] : [POINT, Math.max(2 * POINT, bottom - top)];
+    Object.assign(this.#pointEl.style, {
+      transform: `translate(${this.canvas.offsetLeft + x - w / 2}px, ${this.canvas.offsetTop + (top + bottom) / 2 - h / 2}px)`,
+      width: `${w}px`,
+      height: `${h}px`,
+      borderRadius: dot ? "50%" : "0",
+      background: this.palette.ink,
+    });
+    this.#pointEl.hidden = false;
   }
 
   /** Which of a mark's figures sit on their spans: the others are the caller's to show. */

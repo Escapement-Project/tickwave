@@ -659,23 +659,6 @@ fn analog_at(r: AnalogAt) -> Value {
     }
 }
 
-/// A bucket past the overview's duties reads as outside the kept span, as the columns read it:
-/// its edges count and none of its time. Held here until the web's `denseFromOverview` reads it
-/// so and the case joins probe.json.
-#[test]
-fn a_crowded_pixel_reads_a_bucket_past_the_duties_as_outside() {
-    let o = DigitalOverview {
-        bucket: 8,
-        start: 0,
-        density: &[5, 9],
-        duty: &[7],
-    };
-    // Densities 5 and 9 stand for 2 and 4 edges; the first bucket's duty 7 for 13/28 to 15/28.
-    let d = probe::dense_from_overview(&o, 0.0, 16.0, 100);
-    assert_eq!((d.edges, d.ticks, d.exact), ((6, 6), 16, None));
-    assert_eq!(d.share, Some((13.0 / 28.0, 15.0 / 28.0)));
-}
-
 #[test]
 fn probe() {
     run("probe", |name, a, _| match name {

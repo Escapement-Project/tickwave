@@ -1113,6 +1113,8 @@ export class TickwaveInset extends TickwaveElement {
     if (f.frequency) items.push([["figures", f.frequency]]);
     if (f.duty) items.push([["", "duty "], ["figures", f.duty]]);
     if (f.inverseWidth) items.push([["", "1/width "], ["figures", f.inverseWidth]]);
+    if (r.lost.before) items.push([["what", "edges lost before"]]);
+    if (r.lost.after) items.push([["what", "edges lost after"]]);
     this.#read(items);
   }
 

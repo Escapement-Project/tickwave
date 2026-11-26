@@ -14,20 +14,35 @@ import {
   knownSpan,
   pulseFigures,
   pulseFromEdges,
+  type Known,
   type Pulse,
   type PulseFigures,
 } from "./probe.ts";
 import { formatValue } from "./readouts.ts";
-import type { Plot, PulseMark } from "./render/plot.ts";
+import { lostIn, type Plot, type PointMark, type PulseMark } from "./render/plot.ts";
 import type { Tile } from "./render/track.ts";
 import { lowerBound } from "./search.ts";
-import { inChannel, readingStep, rebased, spanned, type DigitalOverview, type RecordingInfo, type Source } from "./source.ts";
+import {
+  channelSampleTick,
+  inChannel,
+  readingStep,
+  rebased,
+  sampleAtOrBefore,
+  spanned,
+  type DigitalOverview,
+  type RecordingInfo,
+  type Source,
+} from "./source.ts";
 
 /** A pulse whose edges lie past the data drawn is measured once the pointer rests this long. */
 const REST_MS = 150;
 
 /** The reading where one pixel holds several edges, after its edges and its share of time high. */
 export const ZOOM_IN = "zoom in to measure";
+/** The reading over samples an analog channel's instrument lost. */
+export const UNMEASURED = "unmeasured";
+/** The reading in a gap of a digital channel's lost edges. */
+export const EDGES_LOST = "edges lost";
 
 /** Bucket `k`'s level where it holds one throughout, as far as its duty says: 0 or 1, or null for
  * one that holds an edge, changes level, or lies outside the channel's kept span. */
@@ -37,9 +52,11 @@ function quietLevel(o: DigitalOverview, k: number): 0 | 1 | null {
 }
 
 export type Probed =
-  /** An analog value or range, a level while its pulse is measured, or a request to zoom in. */
-  | { readonly kind: "text"; readonly row: number; readonly lines: readonly string[] }
-  /** A whole pulse, marked on the trace; `on` says which of its figures sit on their spans. */
+  /** An analog value or range, marked at the point read, a level while its pulse is measured, or a
+   * request to zoom in. */
+  | { readonly kind: "text"; readonly row: number; readonly lines: readonly string[]; readonly point?: PointMark }
+  /** A whole pulse, marked on the trace; `on` says which of its figures sit on their spans, and
+   * `lost` whether a gap of lost edges bounds it where it has no edge, before it and after it. */
   | {
       readonly kind: "pulse";
       readonly row: number;
@@ -47,6 +64,7 @@ export type Probed =
       readonly figures: PulseFigures;
       readonly mark: PulseMark | null;
       readonly on: { readonly width: boolean; readonly period: boolean };
+      readonly lost: { readonly before: boolean; readonly after: boolean };
     };
 
 /** Whether a measured pulse holds `tick`. */
@@ -84,10 +102,12 @@ export class Prober {
   readonly #held: () => boolean;
   #timer = 0;
   #abort: AbortController | null = null;
-  /** The pulse being measured: it goes on while the pointer moves within it. */
-  #measuring: { source: Source; index: number; tick: number; level: 0 | 1 } | null = null;
-  /** The last pulse measured: it reads at once anywhere within it. */
-  #measured: { source: Source; index: number; pulse: Pulse } | null = null;
+  /** The pulse being measured: it goes on while the pointer moves within it. Once its measurement
+   * has failed, it reads its level alone and isn't measured again until the pointer leaves it. */
+  #measuring: { source: Source; index: number; tick: number; level: 0 | 1; failed?: boolean } | null = null;
+  /** The last pulse measured and the span its channel was known over around it: it reads at once
+   * anywhere within both, and not across a gap of lost edges. */
+  #measured: { source: Source; index: number; pulse: Pulse; known: Known } | null = null;
   /** What it last read from: a draw that changes none of it leaves the reading be. */
   #from: { x: number; y: number; start: number; end: number; tile: unknown } | null = null;
 
@@ -149,6 +169,7 @@ export class Prober {
       this.#plot.pulseMark = m;
       this.#plot.invalidate();
     }
+    this.#plot.pointMark = (r?.kind === "text" && r.point) || null;
     this.#show(r);
   }
 
@@ -173,30 +194,54 @@ export class Prober {
     const tick = Math.floor(this.#plot.tickAt(p.x));
     // A channel whose list is in pages, as the tile's span sees it.
     const c = spanned(track.channel, tile?.data.listed);
-    if (!tile || tick < tile.start || tick >= tile.end || !inChannel(c, tick)) {
+    const text = (lines: string[]) => this.#set({ kind: "text", row, lines });
+    if (!tile || tick < tile.start || tick >= tile.end) {
       this.#set(null);
       return false;
     }
-    const text = (lines: string[]) => this.#set({ kind: "text", row, lines });
+    // Where the instrument lost what the row would read, it says so, as the row shades it.
+    if (c.kind !== "unavailable" && lostIn(track.channel, track.layers()).some((g) => g.from <= tick && tick < g.to)) {
+      text([c.kind === "analog" ? UNMEASURED : EDGES_LOST]);
+      return false;
+    }
+    if (!inChannel(c, tick)) {
+      this.#set(null);
+      return false;
+    }
     if (c.kind === "analog") {
       const at = tile.kind === "samples" ? analogFromSamples(c, tile.data, t0, t1, tick) : tile.kind === "analog-overview" ? analogFromOverview(tile.data, t0, t1) : null;
       const v = (x: number) => formatValue(x, c.resolution, c.unit, c.significant);
-      if (at?.kind === "value") text([v(at.value)]);
-      else if (at?.kind === "range") text([`${v(at.min)} to ${v(at.max)}`]);
-      else this.#set(null);
+      // Marked at the pointer's column, or on a sample's value on the sample itself, where the line
+      // through the samples runs.
+      const middle = this.#plot.tickAt(col + 0.5);
+      const marked = (line: string, lo: number, hi: number, on = middle) => this.#set({ kind: "text", row, lines: [line], point: { row, tick: on, lo, hi } });
+      if (at?.kind === "value") {
+        const i = tile.kind === "samples" ? sampleAtOrBefore(c, Math.floor(tick)) : null;
+        marked(v(at.value), at.value, at.value, i === null ? middle : channelSampleTick(c, i));
+      } else if (at?.kind === "range") {
+        // Ends that read alike to the channel's digits read as one value: the digits can't tell
+        // them apart.
+        const [lo, hi] = [v(at.min), v(at.max)];
+        const mid = (at.min + at.max) / 2;
+        if (lo === hi) marked(lo, mid, mid);
+        else marked(`${lo} to ${hi}`, at.min, at.max);
+      } else this.#set(null);
       return false;
     }
     let pulse: Pulse | null = null;
     const step = readingStep(loaded.info, [track.index]);
+    const span = knownSpan(c, tick);
     if (tile.kind === "edges") {
       const from = rebased(c, tile.start, tile.data, tick);
       const t = tile.data.ticks;
       // Two edges in the pixel: no one pulse is under the pointer.
       if (lowerBound(t, Math.ceil(t1)) - lowerBound(t, Math.ceil(t0)) > 1) {
-        text([...denseFigures(denseFromEdges(from.edges, t0, t1, knownSpan(c, tick)), loaded.info.timebase, step), ZOOM_IN]);
+        text([...denseFigures(denseFromEdges(from.edges, t0, t1, span), loaded.info.timebase, step), ZOOM_IN]);
         return false;
       }
-      pulse = pulseFromEdges(from.edges, from.start, tile.end, knownSpan(c, tick), tick);
+      // The edges past a gap of lost edges after the tick are another pulse's: the span ends there.
+      const e = { level: from.edges.level, ticks: from.edges.ticks.subarray(0, lowerBound(from.edges.ticks, span.end)) };
+      pulse = pulseFromEdges(e, from.start, Math.min(tile.end, span.end), span, tick);
     } else if (tile.kind === "digital-overview") {
       const o = tile.data;
       const k0 = Math.max(0, Math.floor((t0 - o.start) / o.bucket));
@@ -215,15 +260,28 @@ export class Prober {
       return false;
     }
     const known = this.#measured;
-    if (!complete(pulse) && known?.source === loaded.source && known.index === track.index && within(known.pulse, tick)) pulse = known.pulse;
+    if (
+      !complete(pulse) &&
+      known?.source === loaded.source &&
+      known.index === track.index &&
+      within(known.pulse, tick) &&
+      known.known.start <= tick &&
+      tick < known.known.end
+    )
+      pulse = known.pulse;
     if (complete(pulse)) {
-      const figures = pulseFigures(pulse, loaded.info.timebase, knownSpan(c, tick), step);
+      const figures = pulseFigures(pulse, loaded.info.timebase, span, step);
       const { start, end } = pulse;
       const mark: PulseMark | null =
         typeof start === "number" && typeof end === "number"
           ? { row, level: pulse.level, start, end, next: pulse.next ?? null, width: figures.width, period: figures.period }
           : null;
-      this.#set({ kind: "pulse", row, pulse, figures, mark, on: mark ? this.#plot.markFits(mark) : { width: false, period: false } });
+      const gaps = c.kind === "digital" ? (c.gaps ?? []) : [];
+      const lost = {
+        before: start === null && gaps.some((g) => g.to === span.start),
+        after: end === null && gaps.some((g) => g.from === span.end),
+      };
+      this.#set({ kind: "pulse", row, pulse, figures, mark, on: mark ? this.#plot.markFits(mark) : { width: false, period: false }, lost });
       return false;
     }
     // A row whose last read failed waits before it reads again, and so does the reading: the level only.
@@ -233,6 +291,10 @@ export class Prober {
     }
     const m = this.#measuring;
     const same = m?.source === loaded.source && m.index === track.index && m.level === pulse.level && onePulse(tile, m.tick, tick);
+    if (same && m.failed) {
+      text([pulse.level ? "high" : "low"]);
+      return true;
+    }
     if (!same) {
       this.#stop();
       const asked = pulse;
@@ -240,18 +302,21 @@ export class Prober {
       this.#abort = abort;
       this.#measuring = { source: loaded.source, index: track.index, tick, level: pulse.level };
       this.#timer = window.setTimeout(() => {
-        completePulse(loaded.source, track.index, asked, tick, knownSpan(c, tick), abort.signal).then(
+        completePulse(loaded.source, track.index, asked, tick, span, abort.signal).then(
           (done) => {
             if (abort.signal.aborted) return;
             this.#measuring = null;
             this.#abort = null;
-            this.#measured = { source: loaded.source, index: track.index, pulse: done };
+            this.#measured = { source: loaded.source, index: track.index, pulse: done, known: span };
             // Wherever the pointer has moved to since, within the pulse or not.
             this.probe();
           },
-          // A measurement that fails says nothing: the row's own read reports the trouble.
+          // A measurement that fails reads the level alone: the row's own read reports the trouble.
           () => {
-            if (!abort.signal.aborted) this.#show(null);
+            if (abort.signal.aborted) return;
+            this.#abort = null;
+            if (this.#measuring) this.#measuring = { ...this.#measuring, failed: true };
+            this.probe();
           },
         );
       }, REST_MS);

@@ -1,0 +1,157 @@
+// The prober's reading where its view can't show the case on the fixtures: a measurement that fails,
+// and a pulse measured to a gap of lost edges with the pointer past the gap and back. A plot of one
+// digital row, a tick a pixel, over a source whose edges the test lists; the row's tile holds the
+// edges of a narrow window, so a pulse past it is measured.
+
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import type { Probed } from "../src/prober.ts";
+import type { Tile } from "../src/render/track.ts";
+import type { DigitalChannel, Edges, RecordingInfo, Source } from "../src/source.ts";
+
+// The prober waits for a rest on the page's timers.
+(globalThis as { window?: unknown }).window = globalThis;
+const { Prober } = await import("../src/prober.ts");
+
+/** D: low to 1,000, high to 3,000, low to a gap from 4,000 to 5,000, low after it to 7,000, high
+ * to the end, 10,000. */
+const EDGES = [1000, 3000, 7000];
+const channel: DigitalChannel = { kind: "digital", name: "D", end: 10_000, gaps: [{ from: 4000, to: 5000, level: 0 }] };
+const info = { timebase: { num: 1_000_000_000, den: 1 }, length: 10_000, channels: [channel] } as unknown as RecordingInfo;
+
+/** A source of D whose reads fail while `failing` says so. */
+function source(failing: { now: boolean }): Source {
+  const edges = async (_c: number, start: number, end: number): Promise<Edges> => {
+    if (failing.now) throw new Error("unreadable");
+    const ticks = EDGES.filter((t) => t >= start && t < end);
+    return { level: (EDGES.filter((t) => t < start).length % 2) as 0 | 1, ticks: Float64Array.from(ticks) };
+  };
+  return { info: async () => info, edges, overview: async () => null, samples: async () => { throw new Error("digital"); } } as unknown as Source;
+}
+
+/** A plot of D's row, 0 to 10,000, a tick a pixel, its tile the edges of `window`. */
+function plot(window: [number, number], src: Source) {
+  const [start, end] = window;
+  let tile: Tile | null = null;
+  void src.edges(0, start, end).then((data) => (tile = { kind: "edges", start, end, data }));
+  const track = { channel, index: 0, failed: false, get tile() { return tile; }, layers: () => (tile ? [{ tile, start, end }] : []) };
+  return {
+    layout: { plotLeft: 0, plotRight: 10_000, rows: [{ top: 0, height: 20 }] },
+    view: { start: 0, end: 10_000 },
+    tracks: [track],
+    pulseMark: null,
+    hit: () => ({ area: "row", row: 0 }),
+    tickAt: (x: number) => x,
+    markFits: () => ({ width: false, period: false }),
+    invalidate: () => {},
+  };
+}
+
+/** A prober over `p`, and the readings it has given, in order. */
+function prober(p: ReturnType<typeof plot>, src: Source) {
+  const shown: (Probed | null)[] = [];
+  const probe = new Prober(p as never, () => ({ source: src, info }), (r) => shown.push(r));
+  return { probe, shown };
+}
+
+/** A reading's lines as the view's label begins them, with plain spaces. */
+const lines = (r: Probed | null | undefined): string[] =>
+  (!r ? [] : r.kind === "text" ? [...r.lines] : [`${r.figures.level} ${r.figures.width}`, ...(r.lost.before ? ["edges lost before"] : []), ...(r.lost.after ? ["edges lost after"] : [])]).map((l) =>
+    l.replace(/\u00a0/g, " "),
+  );
+
+/** Lets the source's reads land, and what they start: promises, on no clock. */
+const flush = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+};
+
+/** The pointer's 150 ms rest on the test's mocked clock, and the measurement it starts landing. */
+const rest = async (t: TestContext) => {
+  t.mock.timers.tick(150);
+  await flush();
+};
+
+test("a measurement that fails reads the level alone, and isn't asked again until the pointer leaves the pulse", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const failing = { now: false };
+  const src = source(failing);
+  // 2,000 to 2,010 of the high from 1,000 to 3,000: its edges past the tile.
+  const p = plot([2000, 2010], src);
+  await flush();
+  const { probe, shown } = prober(p, src);
+  failing.now = true;
+  probe.pointer = { x: 2005, y: 10 };
+  probe.probe();
+  assert.deepEqual(lines(shown.at(-1)), ["high", "measuring…"]);
+  await rest(t);
+  assert.deepEqual(lines(shown.at(-1)), ["high"], "the level alone");
+  // Still within the pulse: no measurement again, so the reads, readable now, change nothing.
+  failing.now = false;
+  probe.pointer = { x: 2008, y: 10 };
+  probe.probe();
+  await rest(t);
+  assert.deepEqual(lines(shown.at(-1)), ["high"]);
+  // Out of the row and back: measured.
+  probe.pointer = null;
+  probe.probe();
+  probe.pointer = { x: 2005, y: 10 };
+  probe.probe();
+  await rest(t);
+  assert.deepEqual(lines(shown.at(-1)), ["high 2.000 µs"]);
+});
+
+test("after a measurement fails, another pulse of the row is measured", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const failing = { now: false };
+  const src = source(failing);
+  // The high from 1,000 to 3,000 at 2,005: its measurement fails.
+  const p = plot([2000, 2010], src);
+  await flush();
+  const { probe, shown } = prober(p, src);
+  failing.now = true;
+  probe.pointer = { x: 2005, y: 10 };
+  probe.probe();
+  await rest(t);
+  assert.deepEqual(lines(shown.at(-1)), ["high"], "the level alone");
+  // Straight on to the low from the start to 1,000, at 505, its reads readable now: measured.
+  failing.now = false;
+  const other = plot([500, 510], src);
+  await flush();
+  Object.assign(p, { tracks: other.tracks });
+  probe.pointer = { x: 505, y: 10 };
+  probe.probe();
+  assert.deepEqual(lines(shown.at(-1)), ["low", "measuring…"], "not the failed pulse's level alone");
+  await rest(t);
+  assert.deepEqual(lines(shown.at(-1)), ["low at least 1.000 µs"]);
+});
+
+test("a pulse measured to a gap of lost edges doesn't read past the gap", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const src = source({ now: false });
+  // 3,500 of the low from 3,000 to the gap at 4,000: measured, the gap bounding it after.
+  const before = plot([3500, 3510], src);
+  await flush();
+  const { probe, shown } = prober(before, src);
+  probe.pointer = { x: 3505, y: 10 };
+  probe.probe();
+  await rest(t);
+  assert.deepEqual(lines(shown.at(-1)), ["low at least 1.000 µs", "edges lost after"]);
+  // 6,000, in the low after the gap: another pulse, from the gap's end to 7,000, measured afresh.
+  const after = plot([6000, 6010], src);
+  await flush();
+  Object.assign(before, { tracks: after.tracks });
+  probe.pointer = { x: 6005, y: 10 };
+  probe.probe();
+  assert.deepEqual(lines(shown.at(-1)), ["low", "measuring…"], "not the pulse before the gap");
+  await rest(t);
+  assert.deepEqual(lines(shown.at(-1)), ["low at least 2.000 µs", "edges lost before"]);
+  // Back at 3,505: the pulse before the gap, measured afresh, not the one past it.
+  const back = plot([3500, 3510], src);
+  await flush();
+  Object.assign(before, { tracks: back.tracks });
+  probe.pointer = { x: 3505, y: 10 };
+  probe.probe();
+  assert.deepEqual(lines(shown.at(-1)), ["low", "measuring…"], "not the pulse past the gap");
+  await rest(t);
+  assert.deepEqual(lines(shown.at(-1)), ["low at least 1.000 µs", "edges lost after"]);
+});

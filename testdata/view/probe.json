@@ -70,7 +70,8 @@
         {"fn":"dense_from_overview","args":{"overview":{"bucket":8,"start":0,"density":[5,9],"duty":[0,14]},"t0":2,"t1":14,"length":12},"expect":{"edges":[6,6],"ticks":12,"share":[0.32142857142857145,0.35714285714285715]},"close":1e-15,"note":"The same, the first bucket low and the second high: 8 ticks at 0 to 1/28 and 4 at 27/28 to 1. Least 4 × 27/28 of 12 ticks, 9/28; most (8/28 + 4) / 12, 5/14."},
         {"fn":"dense_from_overview","args":{"overview":{"bucket":8,"start":0,"density":[0,13,0],"duty":[0,7,14]},"t0":8,"t1":8,"length":100},"expect":{"edges":[8,9],"ticks":8,"share":[0.4642857142857143,0.5357142857142857]},"close":1e-15,"note":"No ticks wide, at the second bucket's start: it meets that bucket still."},
         {"fn":"dense_from_overview","args":{"overview":{"bucket":8,"start":0,"density":[5,1],"duty":[14,15]},"t0":0,"t1":16,"length":100},"expect":{"edges":[3,3],"ticks":16,"share":[0.9642857142857143,1]},"close":1e-15,"note":"A bucket outside the kept span, duty 15, adds its edge and none of its time: the share is the first bucket's."},
-        {"fn":"dense_from_overview","args":{"overview":{"bucket":8,"start":0,"density":[1],"duty":[15]},"t0":0,"t1":8,"length":100},"expect":{"edges":[1,1],"ticks":8,"share":null},"note":"No time known: no share."}
+        {"fn":"dense_from_overview","args":{"overview":{"bucket":8,"start":0,"density":[1],"duty":[15]},"t0":0,"t1":8,"length":100},"expect":{"edges":[1,1],"ticks":8,"share":null},"note":"No time known: no share."},
+        {"fn":"dense_from_overview","args":{"overview":{"bucket":8,"start":0,"density":[5,9],"duty":[7]},"t0":0,"t1":16,"length":100},"expect":{"edges":[6,6],"ticks":16,"share":[0.4642857142857143,0.5357142857142857]},"close":1e-15,"note":"A bucket past the duties reads as outside the kept span, as the columns read it: its 4 edges count and none of its time, so the share is the first bucket's, 13/28 to 15/28."}
       ]
     },
     {
