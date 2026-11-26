@@ -202,20 +202,22 @@ frame waits on a query.
   measured again after each rest, its end searched for from where it was known to, and its
   figures read meanwhile. A graph handed another `Viewer` under the same id reads nothing the
   old one measured.
-- **Where it sits.** The reading sits beside the row it reads, on the side toward the middle of
-  the rows, under the pulse it measures or under the pointer. It never covers the row it reads,
-  but may cover a neighbour. A row is tall when it is at least three times as tall as the
-  tallest reading it gives: on the trace a value, and the flag word's line where the host names
-  one; on a lane a measured pulse's six lines. In a tall row, whatever it reads, the reading sits
-  inside the row at the pointer's height, beside the pointer on the side on screen, moved up or
+- **Where it sits.** The reading sits beside the row it reads, on the side toward the middle of the
+  rows. A measured pulse's is centred under the pulse. Any other sits beside the pointer's x, on the
+  side away from a marker's tooltip where one shows, else to its left, and to its right where the
+  left has no room on screen; the neighbour it covers stays in view at the pointer. It never covers
+  the row it reads, but may cover a neighbour. A row is tall when it is at least three times as tall
+  as the tallest reading it gives: on the trace a value, and the flag word's line where the host
+  names one; on a lane a measured pulse's six lines. In a tall row, whatever it reads, the reading
+  sits inside the row at the pointer's height, beside the pointer on the side on screen, moved up or
   down to clear the trace there. Where the trace leaves no clear place on either side, it sits
-  beside the row as in a short one. Where no side of the row has room inside the graph, it goes
-  on one line beside the row, or over the time axis clear of the Live toggle: in a graph of the
-  trace alone, that is where a reading the trace leaves no room for goes. It is painted over
-  everything else and clipped to the graph's rect within the `Ui`'s clip, so it takes no room and
-  a graph in a scroll area keeps it on screen. Its ground is the palette's `surface` with a
-  `hair` edge. Its first line is in `ink` and the rest in `ink_2`, its figures tabular, and a
-  level word as wide as "high".
+  beside the row as in a short one. Where no side of the row has room inside the graph, it goes on
+  one line beside the row, or over the time axis clear of the Live toggle: in a graph of the trace
+  alone, that is where a reading the trace leaves no room for goes. It is painted over everything
+  else and clipped to the graph's rect within the `Ui`'s clip, so it takes no room and a graph in a
+  scroll area keeps it on screen. Its ground is the palette's `surface` with a `hair` edge. Its
+  first line is in `ink` and the rest in `ink_2`, its figures tabular, and a level word as wide as
+  "high".
 - **Around it.** A lane read is washed across the plot in `wash`, and its name is drawn in `ink`.
   A tall row isn't washed, wherever the reading sits; in a graph that is the trace, which has no
   name drawn. The marker within reach of the pointer is washed too. Where markers sit closer than

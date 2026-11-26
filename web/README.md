@@ -382,12 +382,13 @@ the row has read, as on a quiet line zoomed in close. Once the pointer rests, th
 through the overview and reads just those. Moving within the pulse lets the search go on, and once
 found, the pulse reads at once anywhere in it. Where one pixel holds several edges, the label asks for
 a closer look. The label sits beside the row it reads, toward the middle of the rows, so it never
-covers the wave there; the row is washed and its name drawn in ink. A row at least three times
-as tall as the longest label it can show (six lines for a digital channel, one for an analog one)
-isn't washed, and the label sits inside it beside the pointer, clear of what the row draws, or
-beside the row where nothing is clear. Where there is no room for its lines, it goes on one
-line, or over the time axis. It stays on the part of the view on screen, and hides when the page
-or a box the view sits in scrolls.
+covers the wave there; the row is washed and its name drawn in ink. A measured pulse's label is
+centred under the pulse; any other sits beside the pointer, to its left where there is room. A row
+at least three times as tall as the longest label it can show (six lines for a digital channel,
+one for an analog one) isn't washed, and the label sits inside it beside the pointer, clear of
+what the row draws, or beside the row where nothing is clear. Where there is no room for its
+lines, it goes on one line, or over the time axis. It stays on the part of the view on screen, and
+hides when the page or a box the view sits in scrolls.
 
 Each row's lower edge, in the names column, is a handle that sets the row's height. Drag it, or
 focus it and press the up and down arrows (Shift for bigger steps). Home and End give the row its

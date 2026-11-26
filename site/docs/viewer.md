@@ -90,16 +90,17 @@ its period, to the next edge the same way. A label gives the pulse's duty, its f
 1/width. That is the width as a rate: one UART bit's gives the baud rate. Once the row is tall
 enough, the width and the period sit on their spans; until then the label gives them too.
 
-The label sits next to the row you point at, on the side toward the middle of the rows, under the
-pulse it measures. It never covers that row, though it can cover the one next to it. The row you
-point at is shaded, and its name is drawn darker. A row at least three times as tall as the
-longest label it can show isn't shaded. For a digital channel that label has six lines; for an
-analog one, a single line. The label sits inside such a row instead, beside the pointer, clear of
-the trace and the pulse's marks. Where the trace leaves no room inside the row on either side of the
-pointer, the label sits next to the row as it does for a short one. Where there is no room for
-its lines, it goes on one line, or over the time axis. It always stays on the part of the view you
-can see. It hides when the page scrolls, or a box the view sits in, until you move the pointer
-again.
+The label sits next to the row you point at, on the side toward the middle of the rows. A measured
+pulse's label is centred under the pulse. Any other label sits beside the pointer, to its left
+where there is room, so the row next to it stays in view where you point. It never covers the row
+you point at, though it can cover the one next to it. The row you point at is shaded, and its name
+is drawn darker. A row at least three times as tall as the longest label it can show isn't shaded.
+For a digital channel that label has six lines; for an analog one, a single line. The label sits
+inside such a row instead, beside the pointer, clear of the trace and the pulse's marks. Where the
+trace leaves no room inside the row on either side of the pointer, the label sits next to the row
+as it does for a short one. Where there is no room for its lines, it goes on one line, or over the
+time axis. It always stays on the part of the view you can see. It hides when the page scrolls, or
+a box the view sits in, until you move the pointer again.
 
 Where one pixel holds several edges, the label gives how many there are in the time the pixel
 covers, and how much of that time the channel was high, then asks you to zoom in. Zoomed far out,
