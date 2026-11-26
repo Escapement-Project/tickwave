@@ -113,6 +113,10 @@ A spanned field may name the role that drives the line through it. A sequence ho
 item is made of, such as the bits of a scan, each with the observation it came from. A part that a
 citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent.
 
+A kind names the row of its analysis's track that its items draw in, and how many of them may
+overlap there, each in a lane of its own. A track stacks its rows in order, and a part's kind goes
+in a row under its parent's.
+
 A decoder says what it cannot know. A field whose value depends on input the decoder has not seen is
 unknown, with a reason from the schema, such as SELECT not having been written yet. An item cut
 short closes incomplete, with a cause, such as a gap in the recording.
@@ -221,13 +225,14 @@ and settings, reading the same input. Changing an analysis's settings (`rebind`)
 chain again from the start, since a stacked analysis takes its upstream's output only as it comes.
 
 A recording can carry checkpoints of its own, in its decode record (FORMAT.md, "Decode record"),
-with the summaries and a density overview: how many items start where, which a track draws zoomed
-out as it would draw a forward pass's tally. `tickwave decode --record` takes them in a forward pass
-before the recording is published. A host restores a chain from one of them as from a checkpoint of
-its own, where the record's recipe and versions are the ones it runs, so a view derives any window
-exactly at once, with no forward pass. Each one is taken between steps, where everything stacked
-on the wire analysis has taken what was delivered to it. It holds the items open there without
-their elements, as a forward pass that keeps no items holds them.
+with the summaries and a density overview of each row: how many of its items start where, which a
+track draws in that row zoomed out as it would draw a forward pass's tally.
+`tickwave decode --record` takes them in a forward pass before the recording is published. A host
+restores a chain from one of them as from a checkpoint of its own, where the record's recipe and
+versions are the ones it runs, so a view derives any window exactly at once, with no forward pass.
+Each one is taken between steps, where everything stacked on the wire analysis has taken what was
+delivered to it. It holds the items open there without their elements, as a forward pass that keeps
+no items holds them.
 
 ## Summaries
 
@@ -291,11 +296,14 @@ has an output and a state version of 0, writes no state and marks no summary kin
 ## In the native renderer
 
 `crates/egui`'s `Decode` runs a chain's forward pass on a worker thread. The pass keeps no items. It
-tallies them, and a track draws that tally zoomed out, as how many items start in each column.
-Zoomed in, the decode derives the window on screen and a width either side, and the tracks and the
-side panel read the window chain's items. A label that names a linked item's field reads it from
-the same store, once it has closed there. The UI locks the host briefly each frame, waiting at most
-for the decoder step under way.
+tallies them, each in its kind's row, and a track draws that tally zoomed out, each row where its
+own items start and the parts row where they start together, as a crowded channel draws its edges.
+The items with no parent, every row's together, decide where a track is crowded and draws so: a part
+lies within its item, so counting parts there would turn a decoder that emits them to density
+sooner. Zoomed in, the decode derives the window on screen and a width either side, and the tracks
+and the side panel read the window chain's items. A label that names a linked item's field reads it
+from the same store, once it has closed there. The UI locks the host briefly each frame, waiting at
+most for the decoder step under way.
 
 A chain whose analyses decode summary kinds alone, as a clock does, derives no window and keeps no
 checkpoints: a summary can span the whole recording, so a window would wait for it to close. Its
@@ -303,7 +311,7 @@ lane draws the record's summaries, or without them the items its pass hands over
 and is hatched as not decoded yet past where the pass has reached.
 
 Where the recording holds a decode record current for the recipe, the decode reads its head at
-open and draws from it at once: each analysis's density overview zoomed out, and its summaries
+open and draws from it at once: each row's density overview zoomed out, and its summaries
 wherever no window is derived. It builds each overview from the record's decoded bytes as it reads
 them, an analysis at a time, holds none of their buckets in lists, and lets the bytes go once every
 overview is built. A chain the record gives whole runs no forward pass. Its windows
@@ -331,15 +339,15 @@ label, and the label its row, in every state.
 
 ## In the browser
 
-`crates/decode-wasm` is the same decoding compiled to WASM, `tickwave-decode.wasm`, run by a
-worker of its own, `tickwave-decode-worker.js`. Its sessions hold a recording's analyses as the
-native renderer's `Decode` does, through `crates/present`: the decode record, the window chains,
-the cited items and the Decoders tab's changes. A session takes the sidecar's `[[decode]]` tables
-and aliases as the viewer reads them. Each answer is what a page draws as it is. For a window,
-that is how many items start in each column where they would crowd, else each item on its lane,
-with its labels fullest first, its parts, and who drives the wire. For the side panel, it is the
-selected item in full, the List's rows and the Text's lines. The page fits text to its widths and
-paints; it decodes nothing itself.
+`crates/decode-wasm` is the same decoding compiled to WASM, `tickwave-decode.wasm`, run by a worker
+of its own, `tickwave-decode-worker.js`. Its sessions hold a recording's analyses as the native
+renderer's `Decode` does, through `crates/present`: the decode record, the window chains, the cited
+items and the Decoders tab's changes. A session takes the sidecar's `[[decode]]` tables and aliases
+as the viewer reads them. Each answer is what a page draws as it is. For a window, that is how many
+of each row's items start in each column where they would crowd, else each item on its lane, with
+its labels fullest first, its parts, and who drives the wire. For the side panel, it is the selected
+item in full, the List's rows and the Text's lines. The page fits text to its widths and paints; it
+decodes nothing itself.
 
 The worker reads a recording by byte range. Opening takes two rounds of requests: the magic and
 the file's last 32 KiB together, then the decode record's head where those 32 KiB don't hold it,
@@ -397,11 +405,11 @@ drawn in the lane's secondary ink, as the lane's other notes are, where egui dra
 in ink.
 
 An inset of an alias binds a session of its own, with the sidecar's tables, so a view's changed
-settings never reach it. It builds each of the record's density overviews as its finest level
-alone, without the coarser levels above it: those draw a recording zoomed out, and an inset shows
-one item's span. Its first frame waits for the session to bind and for the item: from the record
-or the pass while the alias is current, or from a window derived ahead of the pass while it is
-pending, which draws pale and dashed as provisional windows do.
+settings never reach it. It builds each of the record's density overviews as its rows' finest levels
+alone, without the coarser levels above them: those draw a recording zoomed out, and an inset shows
+one item's span. Its first frame waits for the session to bind and for the item: from the record or
+the pass while the alias is current, or from a window derived ahead of the pass while it is pending,
+which draws pale and dashed as provisional windows do.
 
 The sessions of one recording share the bytes the worker fetched for it, and the blocks and index
 pages decoded from them, up to 64 MiB: a page with a view, a reference and an inset of one

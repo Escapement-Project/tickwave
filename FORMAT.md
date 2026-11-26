@@ -852,12 +852,12 @@ once it has read every part.
 
 A decode record holds what decoding the recording gives, so a reader shows it without decoding the
 recording first. For each analysis of a recipe (DECODING.md, "The parts") it holds the summaries:
-every item of its decoder's summary kinds (DECODING.md, "Summaries"), and a density overview: how
-many of its other items start where, which a track draws zoomed out. For each chain it holds
-checkpoints, from which a reader decodes a span exactly without decoding what comes before it
-(DECODING.md, "Checkpoints and windows"). It is an auxiliary record: everything in it follows from
-the recording and the recipe it states, no content id covers it, and a full check doesn't check it.
-`tickwave decode --record` writes it.
+every item of its decoder's summary kinds (DECODING.md, "Summaries"), and a density overview of each
+row its other items take: how many of them start where, which a track draws in that row zoomed out.
+For each chain it holds checkpoints, from which a reader decodes a span exactly without decoding
+what comes before it (DECODING.md, "Checkpoints and windows"). It is an auxiliary record: everything
+in it follows from the recording and the recipe it states, no content id covers it, and a full check
+doesn't check it. `tickwave decode --record` writes it.
 
 A file holds at most one. The header's `auxiliary` places it, as `decode`: an object of three
 integers, `offset`, the record's offset in the file, `length`, its length, framing included, and
@@ -888,7 +888,7 @@ record (see Preamble). So a recording is bundled, re-cut or repaired first, and 
 
 | Offset | Type | Field |
 | --- | --- | --- |
-| 0 | u16 | version, 1 |
+| 0 | u16 | version, 2 |
 | 2 | u32 | `f`, the number of checkpoint frames |
 | 6 | u32 | the head's decoded length |
 | 10 | u32 | `h`, the head frame's length |
@@ -1020,33 +1020,42 @@ analyses. A frame names a wire analysis, one with no input from another analysis
 ### Density overview
 
 The density frame holds, for each analysis, how many of its items start where along the recording's
-axis, so a view draws the analysis's track zoomed out before anything is decoded. Zoomed in past the
-overview's finest buckets, a view derives the window it shows from a checkpoint instead.
+axis, a row at a time, so a view draws each row of the analysis's track zoomed out before anything
+is decoded. A row is one its schema puts kinds in (DECODING.md, "Items"), and a track draws its
+items in that row's lanes. Zoomed in past the overview's finest buckets, a view derives the window
+it shows from a checkpoint instead.
 
-It counts each kind of the analysis that is not a summary kind twice. Its starts are the items of
-the kind with no parent, which a track draws on their own. Its conditions are the items of the kind
-that closed incomplete or hold a value not known, parts included. An item counts in the bucket that
-holds the axis tick its start maps to: the first bucket for a start before tick 0, and the last for
-one at or past the length. A level of shift `s` has a bucket for every `2^s` of the
-axis's ticks from tick 0, `ceil(length / 2^s)` buckets in all. Bucket `j` of the level of shift
-`s + 1` holds buckets `2j` and `2j + 1` of the level of shift `s`. The overview stores each count at
-its analysis's finest level alone, and a reader adds pairs of buckets to make each coarser level.
-An analysis's starts, its kinds' added together, and its conditions likewise, are what its track
-draws as density. Each entry states its finest shift, so a reader builds its levels from the record,
-never the other way round. These levels are the record's: a change to them is a new version of it.
+Each row counts the items of its kinds that are not summary kinds three ways: the starts of those
+with no parent, the starts of those with one, and its conditions, the items that closed incomplete
+or hold a value not known. An item counts in the bucket that holds the axis tick its start maps to:
+the first bucket for a start before tick 0, and the last for one at or past the length. A level of
+shift `s` has a bucket for every `2^s` of the axis's ticks from tick 0, `ceil(length / 2^s)`
+buckets in all. Bucket `j` of the level of shift `s + 1` holds buckets `2j` and `2j + 1` of the
+level of shift `s`. The overview stores each count at its row's finest level alone, and a reader
+adds pairs of buckets to make each coarser level. Each row states its finest shift, so a reader
+builds its levels from the record, never the other way round. These levels are the record's: a
+change to them is a new version of it.
 
-It is a list of one entry for each analysis, in the head's order, each:
+A row's starts, both counts together, are what its track draws in that row, and its conditions
+what it marks there. The starts of items with no parent, every row's together, are what tells a
+view where items would crowd: a part lies within its item, so counting parts there would turn a
+decoder that emits them to density sooner than one that doesn't.
 
+It is a list of one entry for each analysis, in the head's order, each a list of its rows'
+overviews, in order of row, each:
+
+- u8, the row, as its schema numbers it;
 - u8, the finest level's shift, from 0 to 62;
-- a list of its counts, in order of kind, a kind's starts before its conditions, each: u16, the
-  kind; bool, false for starts and true for conditions; then a list of the level's buckets that
-  aren't 0, in order, each a u64, how many buckets of 0 come before it since the one before, or
-  since bucket 0, and a u64, its count.
+- a list of its counts, in the order above, each: u8, what it counts, 0 for the starts of items
+  with no parent, 1 for the starts of items with one and 2 for conditions; then a list of the
+  level's buckets that aren't 0, in order, each a u64, how many buckets of 0 come before it since
+  the one before, or since bucket 0, and a u64, its count.
 
-A count with no item is left out, so an analysis whose kinds are all summary kinds has none: a view
-draws it from its summaries. An entry with a bucket past the level's last, a bucket's count of 0, or
-a kind its schema doesn't declare or declares a summary kind, leaves its analysis without a density
-overview.
+A count with no item is left out, and so is a row with no count, so an analysis whose kinds are all
+summary kinds has none: a view draws it from its summaries. An entry with rows out of order or a
+row twice, counts out of order or one twice, a count of anything but the three, a shift past 62, a
+bucket past its row's level's last or a bucket's count of 0 leaves its analysis without a density
+overview, and so does a row its schema puts no kind in that isn't a summary kind.
 
 ### Checkpoints
 
@@ -1093,10 +1102,10 @@ decoders' state versions as well, and where the head's host version is its own. 
 checkpoints it doesn't use, it decodes as it would without a record: a window at once, provisional,
 with the forward pass behind it (DECODING.md, "Checkpoints and windows"). It says which, and why.
 
-A view draws an analysis's track zoomed out from its density overview, and derives a window of a
-chain from the latest of its checkpoints whose `consumed` is at or before the window's start. It
-holds the summaries as items of their analyses whatever window it derives, so a label that reads a
-summary item through a link reads it at once.
+A view draws each row of an analysis's track zoomed out from that row's density overview, and
+derives a window of a chain from the latest of its checkpoints whose `consumed` is at or before the
+window's start. It holds the summaries as items of their analyses whatever window it derives, so a
+label that reads a summary item through a link reads it at once.
 
 `tickwave decode --check` takes a record as current for a recipe where a reader with tickwave's
 decoders would use all of it: the record holds the recipe's analyses, each by its id, no more and no
@@ -1111,16 +1120,17 @@ one that is not current, fails the check.
 keeping no items, with the host's default bounds, and with each wire decoder reading windows of 100
 µs of the recording's axis. It keeps every item of a summary kind as the item closes.
 
-It counts every item the pass closes in the density overview. An analysis's finest shift is the
-coarser of two. The first is its chain's: the coarsest shift at which no 1,024 buckets in a row take
-more than 2^18 units of the chain's work (below), the spacing of its checkpoints, so a view zoomed
-in past it, a screen of columns each narrower than a bucket, derives its window at about the cost of
-a checkpoint's replay. A unit counts in the bucket that holds the axis tick the chain's wire
-analysis had taken its input to when the host admitted it, and the shift is never finer than the one
-at which the length takes 2^24 buckets. The second is the finest shift at which the analysis's
-counts, together, have at most 2^21 buckets that aren't 0, which bounds what a reader decodes. An
-analysis with no counts states shift 0. Where the overview would decode past its limit, it coarsens
-the analyses' finest levels, the finest first, until the overview fits.
+It counts every item the pass closes in the density overview, in its kind's row. A row's finest
+shift is the coarser of two. The first is its chain's: the coarsest shift at which no 1,024 buckets
+in a row take more than 2^18 units of the chain's work (below), the spacing of its checkpoints, so a
+view zoomed in past it, a screen of columns each narrower than a bucket, derives its window at
+about the cost of a checkpoint's replay. A unit counts in the bucket that holds the axis tick the
+chain's wire analysis had taken its input to when the host admitted it, and the shift is never finer
+than the one at which the length takes 2^24 buckets. The second is the finest shift at which the
+row's counts, together, have at most 2^21 buckets that aren't 0, which bounds what a reader decodes.
+Each row has a budget of its own, so a busy row never makes a quiet one coarser. Where the overview
+would decode past its limit, it coarsens the rows' finest levels, the finest first, until the
+overview fits.
 
 It takes checkpoints of each chain whose decoders all write their state, and one of whose kinds
 is not a summary kind: a chain whose items are all summaries, as a clock's are, needs none. It

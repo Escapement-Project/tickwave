@@ -419,15 +419,17 @@ Where the sidecar has `[[decode]]` tables (ANNOTATIONS.md, "Decoding"), the view
 recording in a worker of its own (Loading, above) and draws a track for each analysis under the
 rows, in the tables' order. A track has the rows its decoder lays its items out in, with its name
 and its rows' names in the names column, and under an analysis that reads the wire, a row of its
-items' parts. Zoomed out, it shows how many items start in each column, with a mark along its top
-where any is a condition. Zoomed in, each item is a box with its fullest label that fits, and the
-parts row shows each part, in the colour of the role that drives it, with its value or, once they're
-wide enough, its bits. A channel on a port that several drivers take turns on, such as SWD's SWDIO
-or cJTAG's TMSC, is drawn in the look of the role that drives each part of its analysis's items.
-Input not decoded yet is hatched, and lost input shaded. A condition is outlined in the attention
-ink, and a window decoded ahead of the pass is pale and dashed, its paint on the wire too. After a
-change of settings the window on screen decodes so at once, and is exact once the pass has passed
-it.
+items' parts. Zoomed out, each row shows where its items start as a crowded channel shows its edges:
+a column where any starts is filled to the row's height, shaded by the rate they start at on the
+channels' scale, so a steady run reads as one band. A mark along the row's top shows where any is a
+condition. The parts row shows where the rows' items start together, since a part lies inside its
+item. Zoomed in, each item is a box with its fullest label that fits, and the parts row shows each
+part, in the colour of the role that drives it, with its value or, once they're wide enough, its
+bits. A channel on a port that several drivers take turns on, such as SWD's SWDIO or cJTAG's TMSC,
+is drawn in the look of the role that drives each part of its analysis's items. Input not decoded
+yet is hatched, and lost input shaded. A condition is outlined in the attention ink, and a window
+decoded ahead of the pass is pale and dashed, its paint on the wire too. After a change of settings
+the window on screen decodes so at once, and is exact once the pass has passed it.
 
 A recording whose bundle has the tables can lay its tracks out from its first frame when the page
 gives neither `annotations` nor `annotationsText`. A bundle that holds a decode record (DECODING.md,

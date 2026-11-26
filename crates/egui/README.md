@@ -235,10 +235,11 @@ no spot, no wash and no node. Nothing the probe does resizes the graph.
 
 ## Gestures
 
-Drag or scroll to move along time; ctrl-scroll or pinch to zoom it. A vertical drag or scroll
-past 12 points takes the value range off the fit and moves it; a drag along the value axis zooms
-it; a double click fits it again. A graph of lanes alone has no value range to move. With
-`select_mode`, a drag selects.
+Drag or scroll to move along time; ctrl-scroll or pinch to zoom it. Zooming out stops at the whole
+recording, and never narrows a window the host set wider than it. A vertical drag or scroll past 12
+points takes the value range off the fit and moves it; a drag along the value axis zooms it; a
+double click fits it again. A graph of lanes alone has no value range to move. With `select_mode`, a
+drag selects.
 
 A zoom step sets the host's window to where the view is going at once, so the response is
 `changed()` once a step, and the graph eases the window it draws there over 150 ms, quick at
@@ -301,17 +302,19 @@ and builds for wasm32.
 `Decode::start` takes a recipe, the registry to bind it through, and a function that opens the
 recording. It returns at once: a worker opens the recording, binds the recipe and runs the forward
 pass. `Decode::progress` says where that stands, or why the recipe didn't bind. The pass keeps no
-items. It tallies each analysis's items as they close, and a track draws that tally zoomed out,
-as how many items start in each column. Zoomed in, the window on screen and a width either side
-are decoded again from the nearest checkpoint before them, and the tracks and the panel read
-those items. A window the pass hasn't reached yet is decoded from its own start, and draws pale
-with dashed outlines until the pass gets there, its analysis's paint on the wire too: each
-`DecodedPaint` says whether its window is provisional. Checkpoints take at most 64 MiB, unless
-`DecodeOptions` says otherwise.
+items. It tallies each analysis's items as they close, each in its kind's row, and a track draws
+that tally zoomed out as a crowded lane draws its edges: in each row, a column where its items start
+is filled to the row's height, shaded by the rate they start at on the lanes' scale, so a steady run
+reads as one band. The parts row shows where the rows' items start together, since a part lies
+inside its item. Zoomed in, the window on screen and a width either side are decoded again from the
+nearest checkpoint before them, and the tracks and the panel read those items. A window the pass
+hasn't reached yet is decoded from its own start, and draws pale with dashed outlines until the pass
+gets there, its analysis's paint on the wire too: each `DecodedPaint` says whether its window is
+provisional. Checkpoints take at most 64 MiB, unless `DecodeOptions` says otherwise.
 
 A recording that holds a decode record current for the recipe (`tickwave decode --record`) draws
-from it at once: zoomed out its density overview, and its summaries, such as SWD's sessions and
-groups. A chain the record gives whole runs no forward pass, and `Decode::progress` says it has
+from it at once: zoomed out each row's density overview, and its summaries, such as SWD's sessions
+and groups. A chain the record gives whole runs no forward pass, and `Decode::progress` says it has
 finished. Its windows are decoded from the record's checkpoints, each fetched from the file as a
 window needs it, and are never provisional. A chain the record doesn't give, stale or broken,
 decodes as without one.
