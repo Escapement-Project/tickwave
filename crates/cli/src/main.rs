@@ -332,10 +332,11 @@ enum AnnotationsCommand {
         /// status 3 for a missing or stale record and 4 for a broken one.
         #[arg(long)]
         decode: bool,
-        /// Check that each decoded item a page cites directly exists and is of the kind its
-        /// citation names, as `<analysis>/<kind>/<anchor>`. Decodes as --decode does. With
-        /// --json, prints an object of the annotations and each citation's kind and span.
-        #[arg(long, num_args = 1.., value_name = "CITATION")]
+        /// Check that the decoded item a page cites directly exists and is of the kind its
+        /// citation names, as `<analysis>/<kind>/<anchor>`. Give it once for each citation. Decodes
+        /// as --decode does. With --json, prints an object of the annotations and each citation's
+        /// kind and span.
+        #[arg(long, value_name = "CITATION")]
         cite: Vec<String>,
         /// Decode as --decode does, then resolve each alias and citation again by a pass from the
         /// start of the recording, and compare the two items whole: span, parent, status, fields,
@@ -3451,6 +3452,48 @@ mod tests {
         let text = lines(info(false, false));
         assert!(text.iter().any(|l| l.contains("74101 blocks")), "{text:?}");
         assert_eq!(text, lines(info(true, false)));
+    }
+
+    #[test]
+    fn each_cite_takes_one_citation_so_the_paths_may_follow_it() {
+        let parsed = |args: &[&str]| {
+            let all = [&["tickwave", "annotations", "check"], args].concat();
+            match Cli::try_parse_from(all).map(|c| c.command) {
+                Ok(Command::Annotations {
+                    command:
+                        AnnotationsCommand::Check {
+                            recording,
+                            sidecar,
+                            cite,
+                            ..
+                        },
+                }) => Some((recording, sidecar, cite)),
+                _ => None,
+            }
+        };
+        let want = |cite: &[&str]| {
+            Some((
+                PathBuf::from("r.tickwave"),
+                PathBuf::from("r.annotations.toml"),
+                cite.iter().map(|c| c.to_string()).collect::<Vec<_>>(),
+            ))
+        };
+        let (one, two) = ("swd/transfer/100", "adi/dp-read/100");
+        assert_eq!(
+            parsed(&["--cite", one, "r.tickwave", "r.annotations.toml"]),
+            want(&[one])
+        );
+        assert_eq!(
+            parsed(&[
+                "r.tickwave",
+                "--cite",
+                one,
+                "r.annotations.toml",
+                "--cite",
+                two
+            ]),
+            want(&[one, two])
+        );
     }
 
     /// Runs `tickwave` as a user would, with `args`.
