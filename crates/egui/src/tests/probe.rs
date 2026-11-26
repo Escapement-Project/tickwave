@@ -448,6 +448,22 @@ fn a_measured_pulse_is_marked_on_its_lane_from_edge_to_edge_and_over_its_period(
     let width = span(start, end).expect("the width's span");
     let period = span(start, next).expect("the period's span");
     assert!(width[0].y > period[0].y, "{width:?} under {period:?}");
+    // Each 3 points inside its level, as drawn: the width's over the low line, the period's under
+    // the high one, as the web's sit.
+    let levels = vertices_of(&h, lane, palette().trace.unwrap());
+    let mean = |upper: bool| {
+        let ys: Vec<f32> = (levels.iter().map(|v| v.y))
+            .filter(|&y| (y < lane.center().y) == upper)
+            .collect();
+        ys.iter().sum::<f32>() / ys.len() as f32
+    };
+    let (high, low) = (mean(true), mean(false));
+    assert!(
+        (width[0].y - (low - 3.0)).abs() < 0.5 && (period[0].y - (high + 3.0)).abs() < 0.5,
+        "the width's span at {}, the low line at {low}; the period's at {}, the high line at {high}",
+        width[0].y,
+        period[0].y
+    );
     // Gone with the pointer.
     h.event(egui::Event::PointerGone);
     h.step();

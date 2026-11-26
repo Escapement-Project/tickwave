@@ -21,6 +21,13 @@ use crate::viewer::{Facts, Held};
 /// A lane's high level sits this far under its top, its low level `LANE_SWING` under that.
 const LANE_PAD: f32 = 3.0;
 const LANE_SWING: f32 = 14.0;
+
+/// The heights of a lane's high and low levels in `rect`: what its lines are drawn at, and what a
+/// pulse's marks sit inside.
+pub(crate) fn lane_levels(rect: Rect) -> (f32, f32) {
+    let high = rect.top() + LANE_PAD;
+    (high, high + LANE_SWING)
+}
 const DOT_RADIUS: f32 = 2.5;
 /// Single samples get a dot each once they stand this many points apart.
 const DOT_SPACING: f32 = 6.0;
@@ -1344,10 +1351,10 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
             let read = matches!(f.probed, Some((crate::probe::Row::Lane(k), _)) if k == i);
             labels.push((
                 info.name.clone(),
-                pos2(
-                    l.gutter.right() - 6.0,
-                    rect.top() + LANE_PAD + LANE_SWING / 2.0,
-                ),
+                pos2(l.gutter.right() - 6.0, {
+                    let (high, low) = lane_levels(*rect);
+                    (high + low) / 2.0
+                }),
                 Align2::RIGHT_CENTER,
                 p.labels.clone(),
                 if read { p.ink } else { p.ink_2 },
@@ -1464,8 +1471,7 @@ fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
         })
         .collect();
     let painter = ui.painter().with_clip_rect(rect);
-    let high = rect.top() + LANE_PAD;
-    let low = high + LANE_SWING;
+    let (high, low) = lane_levels(rect);
     let w = &f.view.window;
     let a = &held.answer.around;
     // The answer's gaps inside `around`, the fallback's past it, so none is shaded twice.
@@ -1600,8 +1606,7 @@ struct Col {
 /// A lane's levels as lines and its crowded columns as fills, for a line `weight` points wide,
 /// from its `runs` in order.
 fn lane_ink(f: &Frame, runs: &[Run], rect: Rect, px: f32, weight: f32) -> Ink {
-    let high = rect.top() + LANE_PAD;
-    let low = high + LANE_SWING;
+    let (high, low) = lane_levels(rect);
     let width = f64::from(weight / px);
     let mut cols: Vec<Col> = Vec::with_capacity(runs.iter().map(|r| r.ks.len()).sum());
     for (i, r) in runs.iter().enumerate() {

@@ -31,8 +31,8 @@ const GAP: f32 = 4.0;
 const PAD: f32 = 4.0;
 /// The pointer's arrow, as wide as a reading to its right keeps clear of, in points.
 const CURSOR: f32 = 12.0;
-/// A pulse's span marks: how far inside its lane, and their heads' length.
-const MARK_INSET: f32 = 6.0;
+/// A pulse's span marks: how far inside the lane's levels, as the web's sit, and their heads'
+/// length.
 const MARK_OFF: f32 = 3.0;
 const ARROW: f32 = 5.0;
 
@@ -720,10 +720,8 @@ pub(crate) fn paint_mark(ui: &Ui, mark: &Mark, lane: Rect, view: &View, palette:
         pos2(view.left + view.width, lane.bottom()),
     );
     let painter = ui.painter().with_clip_rect(clip);
-    let (high, low) = (
-        lane.top() + MARK_INSET + MARK_OFF,
-        lane.bottom() - MARK_INSET - MARK_OFF,
-    );
+    let (high, low) = crate::draw::lane_levels(lane);
+    let (high, low) = (high + MARK_OFF, low - MARK_OFF);
     let (near, far) = if mark.level { (high, low) } else { (low, high) };
     let x = |t: i64| view.x(t as f64);
     let stroke = Stroke::new(1.0, palette.ink);
