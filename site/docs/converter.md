@@ -315,10 +315,10 @@ Each of these is a problem:
 
 The check resolves aliases from the recording's decode record, which `tickwave decode --record` writes ([Writing the decode into the recording](#writing-the-decode-into-the-recording)). It takes a summary, such as a session, a group or a clock example, straight from the record, and decodes any other item from the record's nearest checkpoint, so it doesn't decode the whole recording. Where the recording has no record, one that is stale for this tickwave's decoders or the sidecar's tables, or one that is broken, `--decode` decodes the whole recording instead and reports the record as a problem. Where that is the only problem, it exits with status 3 for a missing or stale record and 4 for a broken one; any other problem exits with status 1. A page's build can accept status 3 and still stop on the rest.
 
-`--cite` checks citations a page makes directly, with or without an alias. Each must name an item of the kind it gives:
+`--cite` checks a citation a page makes directly, with or without an alias, and is given once for each citation. Each must name an item of the kind it gives:
 
 ```sh
-tickwave annotations check identify-swd.tickwave identify-swd.annotations.toml --cite swd/transfer/377536228 adi/dp-write/377536228
+tickwave annotations check identify-swd.tickwave identify-swd.annotations.toml --cite swd/transfer/377536228 --cite adi/dp-write/377536228
 ```
 
 ```text

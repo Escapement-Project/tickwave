@@ -385,9 +385,9 @@ the prose cites breaks the build instead of the page. It checks that:
   settings fit), each decoded item a `ref` names exists and is of its kind, and the recording's
   decode record is present and up to date. Anything else exits non-zero.
 
-`--cite <citation>...` checks citations a page makes directly, as `--decode` checks a `ref`: each
-decoded item exists and is of the kind its citation names. With `--json`, it prints each one's kind
-and span.
+`--cite <citation>` checks a citation a page makes directly, as `--decode` checks a `ref`: the
+decoded item exists and is of the kind the citation names. Give it once for each citation. With
+`--json`, it prints each one's kind and span.
 
 `--full` decodes as `--decode` does, then resolves each alias and citation again by a pass from the
 recording's start, and compares the two items whole: span, parent, status, fields, links and parts.
