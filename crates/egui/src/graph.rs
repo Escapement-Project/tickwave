@@ -997,6 +997,24 @@ impl Widget for Graph<'_> {
             }
             Cow::Owned(roles)
         };
+        // The reading laid out before the frame, which washes the row it reads where it is short.
+        let laid = probed.as_ref().map(|probed| {
+            let lines = &probed.reading.lines;
+            let (many, one) = (
+                probe::lay_out(ui, lines, self.palette, false),
+                probe::lay_out(ui, lines, self.palette, true),
+            );
+            let (size, one_size) = (probe::size_of(&many), probe::size_of(&one));
+            (many, one, size, one_size)
+        });
+        let word = self.flag_word.filter(|_| self.flag.is_some());
+        let tall = (probed.as_ref()).is_some_and(|probed| {
+            probe::tall(
+                probed.rect,
+                probe::tallest(ui, probed.row, word, self.palette),
+            )
+        });
+        let wash = probed.is_some() && !tall;
         draw::graph(
             ui,
             &draw::Frame {
@@ -1018,6 +1036,8 @@ impl Widget for Graph<'_> {
                 pixels_per_point: ui.pixels_per_point(),
                 live,
                 probed: probed.as_ref().map(|x| (x.row, x.rect)),
+                wash,
+                spot: (probed.as_ref()).and_then(|x| x.spot.map(|s| (x.under, s))),
                 mark: (probed.as_ref())
                     .and_then(|x| x.mark.map(|m| (x.rect, m)))
                     .filter(|_| {
@@ -1035,7 +1055,8 @@ impl Widget for Graph<'_> {
         hover_cited(ui, id, self.decoded.cited, &view, &layout);
         #[cfg(test)]
         let mut placed = None;
-        if let (Some(probed), Some(p)) = (&probed, pointer) {
+        if let (Some(probed), Some(p), Some((many, one, size, one_size))) = (&probed, pointer, laid)
+        {
             let _span = tracing::debug_span!("reading").entered();
             let visible = layout.rect.intersect(ui.clip_rect());
             // The trace's ranges under a reading across [x0, x1], as y spans.
@@ -1051,15 +1072,9 @@ impl Widget for Graph<'_> {
                     .map(|(lo, hi)| (at(hi), at(lo)))
                     .collect()
             };
-            let lines = &probed.reading.lines;
-            let (many, one) = (
-                probe::lay_out(ui, lines, self.palette, false),
-                probe::lay_out(ui, lines, self.palette, true),
-            );
-            let (size, one_size) = (probe::size_of(&many), probe::size_of(&one));
             let trace_row = self.trace.is_some();
             let (rect, on_one) = probe::place(
-                size, one_size, probed, p, &layout, trace_row, visible, live, band,
+                size, one_size, probed, tall, p, &layout, trace_row, visible, live, band,
             );
             let galleys = if on_one { one } else { many };
             probe::paint(ui, id, probed, galleys, rect, visible, self.palette);

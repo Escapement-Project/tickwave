@@ -35,6 +35,10 @@ const CURSOR: f32 = 12.0;
 /// length.
 const MARK_OFF: f32 = 3.0;
 const ARROW: f32 = 5.0;
+/// The spot's radius, a bar's width and its least half height. Under `GAP`, so a reading beside
+/// the pointer keeps clear of the spot at the pointer's x.
+const SPOT: f32 = 3.0;
+const _: () = assert!(SPOT < GAP);
 
 /// What the probe read under the pointer in the frame drawn, as `Graph::shown` gives it. A host
 /// builds none.
@@ -59,6 +63,14 @@ pub(crate) enum Row {
     Lane(usize),
 }
 
+/// The point an analog reading reads, marked on the trace at the pointer's x: one value, a dot;
+/// a column's least and greatest, a bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Spot {
+    Value(f64),
+    Range(f64, f64),
+}
+
 /// A pulse the reading measures, marked on its lane: a span along its level between its edges,
 /// and one along the other level over its period.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +91,7 @@ pub(crate) struct Probed {
     pub name: String,
     pub reading: Reading,
     pub mark: Option<Mark>,
+    pub spot: Option<Spot>,
     /// The x the reading goes under: the middle of the pulse it measures, or the pointer's.
     pub under: f32,
     /// A pulse whose edges lie past the answer, to measure once the pointer rests in it.
@@ -225,6 +238,7 @@ pub(crate) fn read(
             measuring: false,
         },
         mark: None,
+        spot: None,
         under: p.x,
         wants: None,
         stale: None,
@@ -255,16 +269,17 @@ pub(crate) fn read(
                     info.significant.map(u32::from),
                 )
             };
-            probed.reading.lines = match value {
-                AnalogAt::Value(x) => vec![v(x)?],
+            let (lines, spot) = match value {
+                AnalogAt::Value(x) => (vec![v(x)?], Spot::Value(x)),
                 // Ends that read alike to the channel's digits read as one value: the digits
                 // can't tell them apart.
                 AnalogAt::Range { min, max } => match (v(min)?, v(max)?) {
-                    (a, b) if a == b => vec![a],
-                    (a, b) => vec![format!("{a} to {b}")],
+                    (a, b) if a == b => (vec![a], Spot::Value((min + max) / 2.0)),
+                    (a, b) => (vec![format!("{a} to {b}")], Spot::Range(min, max)),
                 },
                 AnalogAt::None => return None,
             };
+            (probed.reading.lines, probed.spot) = (lines, Some(spot));
             if flagged && let Some(word) = flag_word {
                 probed.reading.lines.push(word.into());
             }
@@ -529,12 +544,34 @@ fn level_in(columns: &DigitalColumns, g: &Grid, k: usize, t: i64) -> Option<bool
     }
 }
 
+/// Whether row `row` takes its readings inside it: at least three times as tall as the tallest
+/// reading it gives, `tallest` points, whatever reading it shows. A tall row isn't washed while it
+/// is read.
+pub(crate) fn tall(row: Rect, tallest: f32) -> bool {
+    row.height() >= 3.0 * tallest
+}
+
+/// The height of the tallest reading `row` gives: on the trace a value, with the host's word for a
+/// flagged sample where it names one; on a lane a measured pulse's six lines, its edges lost on
+/// one side.
+pub(crate) fn tallest(ui: &Ui, row: Row, flag_word: Option<&str>, palette: &Palette) -> f32 {
+    let lines: Vec<String> = match row {
+        Row::Trace => std::iter::once("0")
+            .chain(flag_word)
+            .map(str::to_owned)
+            .collect(),
+        Row::Lane(_) => vec!["0".to_owned(); 6],
+    };
+    size_of(&lay_out(ui, &lines, palette, false)).y
+}
+
 /// Where the reading goes, `size` points on its lines or `one` on one line, for the row `probed`
-/// read at `p`: beside the row, on the side toward the rows' middle, never over the row; inside a
-/// row at least three readings tall, at the pointer's height and to its left, clear of the trace
-/// there. Where no side of the row holds it inside `visible`, it goes on one line beside the row,
-/// or else over the time axis, clear of the Live toggle, as it does in a graph of one row with no
-/// room above or below it. Whether it is on one line.
+/// read at `p`: inside a `tall` row, at the pointer's height and to its left, clear of the trace
+/// there; where a tall row has no place clear of it on either side of the pointer, and in every
+/// other row, beside the row, on the side toward the rows' middle, never over the row. Where no
+/// side of the row holds it inside `visible`, it goes on one line beside the row, or else over
+/// the time axis, clear of the Live toggle, as it does in a graph of one row with no room above
+/// or below it. Whether it is on one line.
 #[expect(
     clippy::too_many_arguments,
     reason = "a reading's sizes, the row it reads and where the graph's parts are"
@@ -543,6 +580,7 @@ pub(crate) fn place(
     size: Vec2,
     one: Vec2,
     probed: &Probed,
+    tall: bool,
     p: Pos2,
     layout: &Layout,
     trace: bool,
@@ -557,10 +595,10 @@ pub(crate) fn place(
         let dy = (visible.top() - r.top()).max(0.0) + (visible.bottom() - r.bottom()).min(0.0);
         r.translate(vec2(dx, dy))
     };
-    if row.height() >= 3.0 * size.y {
+    if tall {
         // Beside the pointer, at its height where the trace under it leaves room, else moved up
         // or down to the nearest place clear of it: to the pointer's left, or to its right where
-        // that is nearer its height or the left has no room.
+        // that is nearer its height or the left has no room on screen.
         let clear = |x: f32| {
             let ranges = trace_y(x, x + size.x);
             let free = |y: f32| {
@@ -577,7 +615,9 @@ pub(crate) fn place(
                 .find(|&y| (lo..=hi).contains(&y) && free(y))
         };
         let (left, right) = (p.x - GAP - size.x, p.x + CURSOR + GAP);
-        let room = |x: f32| x >= plot.left() && x + size.x <= plot.right();
+        let room = |x: f32| {
+            x >= plot.left().max(visible.left()) && x + size.x <= plot.right().min(visible.right())
+        };
         let pick = [left, right]
             .into_iter()
             .filter(|&x| room(x))
@@ -586,12 +626,9 @@ pub(crate) fn place(
                 let off = |y: f32| (y + size.y / 2.0 - p.y).abs();
                 off(a.1).total_cmp(&off(b.1))
             });
-        let (x, y) = pick.unwrap_or_else(|| {
-            let x = if room(left) { left } else { right };
-            let (lo, hi) = (row.top() + GAP, row.bottom() - GAP - size.y);
-            (x, (p.y - size.y / 2.0).clamp(lo, hi.max(lo)))
-        });
-        return (keep(Rect::from_min_size(pos2(x, y), size)), false);
+        if let Some((x, y)) = pick {
+            return (keep(Rect::from_min_size(pos2(x, y), size)), false);
+        }
     }
     let rows: Vec<Rect> = (trace.then_some(plot).into_iter())
         .chain(layout.lanes.iter().copied())
@@ -748,5 +785,35 @@ pub(crate) fn paint_mark(ui: &Ui, mark: &Mark, lane: Rect, view: &View, palette:
     span(x(mark.start), x(mark.end), near);
     if let Some(next) = mark.next {
         span(x(mark.start), x(next), far);
+    }
+}
+
+/// Paints the spot an analog reading reads at `x`, in ink, clipped to `plot`: a dot on one value,
+/// a bar over a column's least to greatest.
+pub(crate) fn paint_spot(
+    ui: &Ui,
+    spot: Spot,
+    x: f32,
+    y_at: impl Fn(f64) -> f32,
+    plot: Rect,
+    palette: &Palette,
+) {
+    let painter = ui.painter().with_clip_rect(plot);
+    match spot {
+        Spot::Value(v) => {
+            painter.circle_filled(pos2(x, y_at(v)), SPOT, palette.ink);
+        }
+        Spot::Range(lo, hi) => {
+            let (top, bottom) = (y_at(hi), y_at(lo));
+            let (mid, half) = ((top + bottom) / 2.0, ((bottom - top) / 2.0).max(SPOT));
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(x - SPOT / 2.0, mid - half),
+                    pos2(x + SPOT / 2.0, mid + half),
+                ),
+                0.0,
+                palette.ink,
+            );
+        }
     }
 }

@@ -7,7 +7,9 @@
 //! `TICKWAVE_SYNTH` is crates/view/examples/synth.rs's recording at 100,000 pairs a second over
 //! 600 s, laid out as verge's energy captures are, a marker every minute. Each picture shows a
 //! reading: in the I row, a tall row; over a marker in it; over a DIO lane; crowded; and over the
-//! time axis in a recording of one digital lane, identify-swd's SWCLK.
+//! time axis in a recording of one digital lane, identify-swd's SWCLK. At 1080x700 alone, a
+//! spiky I trace zoomed out, its columns spanning the row: the reading beside the row, under it
+//! with the DIO lanes, over the time axis with the I row alone.
 
 #[path = "../examples/demo/tokens.rs"]
 mod tokens;
@@ -19,6 +21,12 @@ use std::time::Duration;
 use egui::{Pos2, Rect};
 use egui_kittest::Harness;
 use escapement_tickwave_egui::{Graph, Shown, Strip, ViewState, Viewer, Window};
+use escapement_tickwave_format::header::{
+    AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
+    SourceHeader,
+};
+use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 
 /// A lane's height and the time axis's, as the graph lays them out, in points.
 const LANE: f32 = 24.0;
@@ -120,6 +128,86 @@ fn harness(path: &Path, size: (f32, f32), window: Window) -> Harness<'static, Ho
     h
 }
 
+/// 20 s of I at 1,000 pairs a second in nA, about 2 mA with a 40 mA spike every seventh pair, as a
+/// radio's bursts draw; DIO0 a 5 Hz square wave and DIO1 to DIO3 low; at 1 MHz.
+fn spiky(path: &Path) {
+    let int = |den| {
+        AnalogCoding::Int(IntCoding {
+            scale: Exact::new(1, den),
+            ..IntCoding::new(32, false)
+        })
+    };
+    let channel = |name: &str, data| DeclaredChannel {
+        name: name.into(),
+        source_name: name.to_lowercase(),
+        source: 0,
+        data,
+        shaping: Default::default(),
+        overview_shift: None,
+        codec: None,
+        requires: Vec::new(),
+    };
+    let analog = |unit: &str, den| DeclaredKind::Analog {
+        unit: unit.into(),
+        period: Ratio::integer(1000).unwrap(),
+        coding: int(den),
+        significant: Some(4),
+        phase: None,
+    };
+    let digital = || DeclaredKind::Digital { initial: false };
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let declaration = Declaration {
+        timebase,
+        channels: vec![
+            channel("V", analog("V", 1000)),
+            channel("I", analog("A", 1_000_000_000)),
+            channel("under_range", digital()),
+            channel("DIO0", digital()),
+            channel("DIO1", digital()),
+            channel("DIO2", digital()),
+            channel("DIO3", digital()),
+        ],
+        derived: Vec::new(),
+        sources: vec![SourceHeader::new(
+            SourceFormat::Other("verge-energy".into()),
+            timebase,
+        )],
+        title: None,
+        meta: Default::default(),
+        overview_shift: 20,
+        requires: Vec::new(),
+    };
+    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+    let mut out = w.take_output();
+    w.run(0, 0, 0).unwrap();
+    w.run(1, 0, 0).unwrap();
+    for i in 0..20_000u64 {
+        let tick = i as i64 * 1000;
+        if i > 0 && i.is_multiple_of(1000) {
+            w.flush(tick).unwrap();
+        }
+        if i > 0 && i.is_multiple_of(100) {
+            w.edge(3, tick).unwrap();
+        }
+        let noise = ((i * 2_654_435_761) >> 20) & 0x3ffff;
+        let code = if i.is_multiple_of(7) {
+            40_000_000
+        } else {
+            2_000_000
+        } + noise;
+        w.sample(0, 3300u64).unwrap();
+        w.sample(1, code).unwrap();
+    }
+    out.extend(w.take_output());
+    let length = 20_000_000;
+    out.extend(
+        w.finish(length, &[length; 5], Finish::default())
+            .unwrap()
+            .tail,
+    );
+    std::fs::write(path, out).unwrap();
+}
+
 /// Steps until the answer is for the window on screen, then draws it.
 fn settle(h: &mut Harness<'_, Host>) {
     for _ in 0..4000 {
@@ -217,4 +305,20 @@ fn probe_shots() {
         let p = Pos2::new(x_of(&h, 376_719_700), lane_y(&h, 0));
         shoot(&mut h, &dir, "one-lane-axis", p);
     }
+    // A spiky I zoomed out over its 20 s: no place in the row is clear of it.
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("spiky.tickwave");
+    spiky(&path);
+    let mut h = harness(&path, SIZES[0], Window::At(0..20_000_000));
+    settle(&mut h);
+    let top = h.state().rect.top();
+    let p = Pos2::new(
+        x_of(&h, 10_000_000),
+        top + (lane_y(&h, 0) - LANE / 2.0 - top) * 0.5,
+    );
+    shoot(&mut h, &dir, "spiky-i-row-dio", p);
+    h.state_mut().lanes.clear();
+    settle(&mut h);
+    let p = Pos2::new(x_of(&h, 10_000_000), h.state().rect.center().y);
+    shoot(&mut h, &dir, "spiky-i-row-alone", p);
 }

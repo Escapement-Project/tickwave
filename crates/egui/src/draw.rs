@@ -285,8 +285,12 @@ pub(crate) struct Frame<'a> {
     pub pixels_per_point: f32,
     /// Where the Live toggle sits, which the axis's labels keep clear of.
     pub live: Option<Rect>,
-    /// The row the probe reads, washed across the plot, a lane's name drawn in ink.
+    /// The row the probe reads, a lane's name drawn in ink, washed across the plot where `wash`.
     pub probed: Option<(crate::probe::Row, Rect)>,
+    /// Whether the row read is washed: not where the reading sits inside it.
+    pub wash: bool,
+    /// The spot an analog reading reads, at its x.
+    pub spot: Option<(f32, crate::probe::Spot)>,
     /// The pulse the probe measures, marked in the lane it is in.
     pub mark: Option<(Rect, crate::probe::Mark)>,
     /// The marker under the pointer, by its place in the window's page: its label washed, as
@@ -1216,11 +1220,14 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
             );
         }
     }
-    if let Some((_, rect)) = f.probed {
+    if let Some((_, rect)) = f.probed.filter(|_| f.wash) {
         painter.rect_filled(rect, 0.0, p.wash);
     }
     if let Some((lane, mark)) = &f.mark {
         crate::probe::paint_mark(ui, mark, *lane, f.view, p);
+    }
+    if let Some((x, spot)) = f.spot {
+        crate::probe::paint_spot(ui, spot, x, |v| f.y_at(v), l.plot, p);
     }
     {
         let _span = tracing::debug_span!("markers").entered();

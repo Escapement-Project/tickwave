@@ -1754,3 +1754,299 @@ fn a_rest_starts_again_across_a_pulse_whose_edges_fall_in_neighbouring_columns()
     }
     panic!("no start put the rise and the fall in neighbouring columns");
 }
+
+/// The filled circles of `colour` clipped to `clip`: their centres and radii.
+fn circles_of(h: &Harness<'_, Host>, clip: Rect, colour: egui::Color32) -> Vec<(Pos2, f32)> {
+    shapes(h)
+        .iter()
+        .filter(|s| s.clip_rect == clip)
+        .filter_map(|s| match &s.shape {
+            Shape::Circle(c) if c.fill == colour => Some((c.center, c.radius)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The y of value `v` in the trace's row as drawn.
+fn value_y(h: &Harness<'_, Host>, v: f64) -> f32 {
+    let s = drawn(h);
+    let (plot, (lo, hi)) = (s.layout.plot, s.y);
+    plot.bottom() - ((v - lo) / (hi - lo)) as f32 * plot.height()
+}
+
+#[test]
+fn a_tall_row_isnt_washed_while_it_is_read_and_a_lane_is() {
+    let (mut h, _gate) = energy(
+        Capture::new(1000, 20_000, noisy),
+        4 * SECOND..4 * SECOND + 50 * MS,
+    );
+    let (plot, rect) = (drawn(&h).layout.plot, drawn(&h).layout.rect);
+    assert!(trace_at(&mut h, 4025 * MS, 0.5).is_some());
+    let washed = |h: &Harness<'_, Host>, row: Rect| {
+        (rects_of(h, rect, palette().wash).into_iter()).any(|r| r == row)
+    };
+    assert!(
+        !washed(&h, plot),
+        "the trace's row washed while the reading sits in it"
+    );
+    let lane = drawn(&h).layout.lanes[0];
+    let x = x_of(&h, 4025 * MS);
+    assert!(point(&mut h, Pos2::new(x, lane.center().y)).is_some());
+    assert!(washed(&h, lane), "the lane read is washed");
+}
+
+#[test]
+fn an_analog_reading_marks_its_spot_a_dot_on_one_value_a_bar_over_a_range_and_nothing_unmeasured() {
+    let mut cap = Capture::new(1000, 20_000, noisy);
+    cap.lost = std::iter::once(4040..4045).collect();
+    let (mut h, _gate) = energy(cap, 4 * SECOND..4 * SECOND + 50 * MS);
+    let plot = drawn(&h).layout.plot;
+    let ink = palette().ink;
+    // Pair 4,025, one sample a column: a dot on its value at the pointer's x.
+    let r = trace_at(&mut h, 4025 * MS, 0.5).expect("a reading");
+    let x = x_of(&h, 4025 * MS);
+    let y = value_y(&h, noisy(4025) as f64 / 1e9);
+    let dots = circles_of(&h, plot, ink);
+    assert_eq!(dots.len(), 1, "{dots:?} for {:?}", r.lines);
+    assert!(
+        (dots[0].0.x - x).abs() < 0.5 && (dots[0].0.y - y).abs() < 0.5,
+        "the dot at {:?}, the value at ({x}, {y})",
+        dots[0].0
+    );
+    assert!(rects_of(&h, plot, ink).is_empty(), "no bar on one value");
+    // Over lost samples, nothing.
+    assert_eq!(lines(&trace_at(&mut h, 4042 * MS, 0.5)), ["unmeasured"]);
+    assert!(circles_of(&h, plot, ink).is_empty() && rects_of(&h, plot, ink).is_empty());
+    // Gone with the pointer.
+    trace_at(&mut h, 4025 * MS, 0.5);
+    h.event(egui::Event::PointerGone);
+    h.step();
+    assert!(circles_of(&h, plot, ink).is_empty());
+    // The whole 20 s: a pixel's range, a bar over both levels at the pointer's x.
+    h.state_mut().state.window = Window::At(0..20 * SECOND);
+    answered(&mut h, 0..20 * SECOND);
+    let r = trace_at(&mut h, 10 * SECOND, 0.5).expect("a reading");
+    assert!(r.lines[0].contains(" to "), "{:?}", r.lines);
+    let bars = rects_of(&h, plot, ink);
+    let x = x_of(&h, 10 * SECOND);
+    assert_eq!(bars.len(), 1, "{bars:?}");
+    assert!(
+        (bars[0].center().x - x).abs() < 1.0 && bars[0].height() > 20.0,
+        "a bar at {x} over the range: {:?}",
+        bars[0]
+    );
+    assert!(circles_of(&h, plot, ink).is_empty(), "no dot on a range");
+}
+
+/// Every other pair at 3 mA, the rest at nothing: zoomed out, every column spans the row.
+fn spiky(i: u64) -> u64 {
+    if i.is_multiple_of(2) { 0 } else { 3_000_000 }
+}
+
+#[test]
+fn in_a_tall_row_with_no_place_clear_of_the_trace_the_reading_goes_beside_the_row() {
+    let (mut h, _gate) = energy(Capture::new(1000, 20_000, spiky), 0..20 * SECOND);
+    let (plot, rect) = (drawn(&h).layout.plot, drawn(&h).layout.rect);
+    trace_at(&mut h, 10 * SECOND, 0.5).expect("a reading");
+    let r = reading_rect(&h, "I");
+    assert!(
+        r.top() >= plot.bottom(),
+        "{r:?} under the trace's row {plot:?}"
+    );
+    assert!(
+        !(rects_of(&h, rect, palette().wash).into_iter()).any(|r| r == plot),
+        "a tall row is washed with its reading beside it"
+    );
+}
+
+#[test]
+fn a_graph_of_one_tall_row_with_no_place_clear_of_the_trace_reads_over_the_time_axis_clear_of_live()
+{
+    let mut live = super::live::Live::new(Capture::new(1000, 60_000, spiky));
+    let snapshot = live.write(10_000);
+    let mut h = harness(ViewState {
+        window: Window::Follow { span: 5 * SECOND },
+        ..ViewState::default()
+    });
+    (h.state_mut().flag, h.state_mut().lanes) = (None, Vec::new());
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    stepped(&mut h, "the first answer", |h| {
+        viewer(h).answer().is_some() && !viewer(h).busy()
+    });
+    let layout = drawn(&h).layout;
+    // Near the right end, where the reading would reach the toggle.
+    let p = Pos2::new(layout.plot.right() - 20.0, layout.plot.center().y);
+    let r = point(&mut h, p).expect("a reading");
+    assert!(r.lines[0].contains(" to "), "{:?}", r.lines);
+    let rect = reading_rect(&h, "I");
+    use egui_kittest::kittest::Queryable;
+    let toggle = h.get_by_label("Live").rect();
+    assert!(
+        rect.top() >= layout.plot.bottom() && layout.rect.contains_rect(rect),
+        "{rect:?} over the axis under {:?}",
+        layout.plot
+    );
+    assert!(!rect.intersects(toggle), "{rect:?} clear of {toggle:?}");
+}
+
+/// A host whose graph sits in a horizontal scroll area narrower than it, scrolled right.
+struct Sideways {
+    viewer: Option<Viewer>,
+    state: ViewState,
+    reading: Option<Reading>,
+    placed: Option<Rect>,
+    clip: Rect,
+}
+
+#[test]
+fn in_a_tall_row_clipped_sideways_the_reading_beside_the_pointer_takes_the_side_on_screen() {
+    let cap = Capture::new(1000, 20_000, noisy);
+    let window = 4 * SECOND..4 * SECOND + 50 * MS;
+    let host = Sideways {
+        viewer: None,
+        state: ViewState {
+            window: Window::At(window.clone()),
+            ..ViewState::default()
+        },
+        reading: None,
+        placed: None,
+        clip: Rect::NOTHING,
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1080.0, 700.0))
+        .build_ui_state(
+            |ui, host: &mut Sideways| {
+                let Some(viewer) = &host.viewer else { return };
+                egui::ScrollArea::horizontal()
+                    .max_width(600.0)
+                    .horizontal_scroll_offset(500.0)
+                    .show(ui, |ui| {
+                        host.clip = ui.clip_rect();
+                        ui.set_width(1400.0);
+                        let p = palette();
+                        let response = ui.add(
+                            Graph::new(viewer, &mut host.state, &p, I)
+                                .lanes(&LANES)
+                                .motion(false),
+                        );
+                        let shown = Graph::shown(&response);
+                        host.placed = shown.as_ref().and_then(|s| s.placed);
+                        host.reading = shown.and_then(|s| s.reading);
+                    });
+            },
+            host,
+        );
+    h.state_mut().viewer = Some(gated(&h.ctx, cap.write(), &Arc::new(Gate::default()), true));
+    let t = Instant::now();
+    loop {
+        h.step();
+        let a = h.state().viewer.as_ref().unwrap().answer();
+        if a.is_some_and(|a| a.window == window) {
+            h.step();
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(10), "no answer");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // Near the left edge of what shows, low in the trace's row, clear of its pulses: the plot
+    // runs on to the left, off screen, where the reading would sit.
+    let clip = h.state().clip;
+    let p = Pos2::new(clip.left() + 40.0, clip.center().y);
+    h.event(egui::Event::PointerMoved(p));
+    h.step();
+    h.step();
+    assert!(h.state().reading.is_some());
+    let r = h.state().placed.unwrap();
+    assert!(clip.contains_rect(r), "{r:?} in {clip:?}");
+    assert!(r.left() >= p.x, "{r:?} right of the pointer at {p:?}");
+}
+
+/// The energy capture, every tenth pair from the fourth under range, in a window 226 points high:
+/// its trace between three 1-line readings and three 2-line ones. The host names the word for a
+/// flagged sample; `flag` says whether it gives the graph the flag channel too.
+fn short_trace(flag: bool) -> Harness<'static, Host> {
+    let mut cap = Capture::new(1000, 20_000, noisy);
+    cap.under = |i| i % 10 == 3;
+    let window = 4 * SECOND..4 * SECOND + 50 * MS;
+    let mut h = harness_sized(
+        ViewState {
+            window: Window::At(window.clone()),
+            ..ViewState::default()
+        },
+        egui::vec2(1080.0, 226.0),
+        1.0,
+        false,
+    );
+    h.state_mut().viewer = Some(gated(&h.ctx, cap.write(), &Arc::new(Gate::default()), true));
+    h.state_mut().flag_word = Some("under range");
+    if !flag {
+        h.state_mut().flag = None;
+    }
+    answered(&mut h, window);
+    h
+}
+
+#[test]
+fn a_trace_between_its_readings_heights_keeps_its_wash_and_its_readings_side_as_the_lines_change() {
+    // Its tallest reading, a value and the host's word, is 2 lines: a trace shorter than three of
+    // those is short for every reading, the 1-line ones too.
+    let mut h = short_trace(true);
+    let (plot, rect) = (drawn(&h).layout.plot, drawn(&h).layout.rect);
+    let washed =
+        |h: &Harness<'_, Host>| (rects_of(h, rect, palette().wash).into_iter()).any(|r| r == plot);
+    // Pair 4,025, a value; pair 4,023, under range, a value and the word.
+    let one = trace_at(&mut h, 4025 * MS, 0.5).expect("a reading");
+    let (one_rect, one_washed) = (drawn(&h).placed.unwrap(), washed(&h));
+    let two = trace_at(&mut h, 4023 * MS, 0.5).expect("a reading");
+    let (two_rect, two_washed) = (drawn(&h).placed.unwrap(), washed(&h));
+    assert_eq!(
+        (one.lines.len(), two.lines.len()),
+        (1, 2),
+        "{one:?} {two:?}"
+    );
+    // Between the two: three of the 1-line readings fit, three of the 2-line ones don't.
+    assert!(
+        plot.height() >= 3.0 * one_rect.height() && plot.height() < 3.0 * two_rect.height(),
+        "{} against {} and {}",
+        plot.height(),
+        one_rect.height(),
+        two_rect.height()
+    );
+    assert!(
+        one_washed && two_washed,
+        "washed: {one_washed}, {two_washed}"
+    );
+    for r in [one_rect, two_rect] {
+        assert!(r.top() >= plot.bottom(), "{r:?} beside {plot:?}");
+    }
+}
+
+#[test]
+fn a_hosts_word_for_a_flag_without_the_flag_channel_leaves_the_trace_tall_for_one_line() {
+    // No reading carries the word without the channel, so the tallest is a value alone: the trace,
+    // three 1-line readings tall, is tall, unwashed and read inside.
+    let mut h = short_trace(false);
+    let (plot, rect) = (drawn(&h).layout.plot, drawn(&h).layout.rect);
+    let r = trace_at(&mut h, 4023 * MS, 0.5).expect("a reading");
+    assert_eq!(r.lines.len(), 1, "{r:?}");
+    let placed = drawn(&h).placed.unwrap();
+    assert!(
+        plot.height() >= 3.0 * placed.height(),
+        "{plot:?} for {placed:?}"
+    );
+    assert!(
+        !(rects_of(&h, rect, palette().wash).into_iter()).any(|w| w == plot),
+        "the trace washed"
+    );
+    assert!(plot.contains_rect(placed), "{placed:?} inside {plot:?}");
+}
+
+#[test]
+fn a_range_whose_ends_read_alike_is_marked_with_a_dot() {
+    // The whole 20 s, about twenty pairs a pixel, 340.000 and 340.010 µA: one value to four digits.
+    let (mut h, _gate) = energy(Capture::new(1000, 20_000, alike), 0..20 * SECOND);
+    let plot = drawn(&h).layout.plot;
+    assert_eq!(lines(&trace_at(&mut h, 10 * SECOND, 0.5)), ["340.0 µA"]);
+    assert_eq!(circles_of(&h, plot, palette().ink).len(), 1, "a dot");
+    assert!(rects_of(&h, plot, palette().ink).is_empty(), "no bar");
+}
