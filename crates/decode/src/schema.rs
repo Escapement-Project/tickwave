@@ -1235,9 +1235,12 @@ fn at_most(len: usize, most: usize, what: &'static str) -> Result<(), SchemaErro
 pub(crate) struct Resolved {
     /// Each kind's allowed parents.
     parents: Vec<Vec<KindId>>,
-    /// Each kind's link roles, each with the kinds it may point to: (upstream, kind).
-    links: Vec<Vec<Vec<(bool, KindId)>>>,
+    /// Each kind's link roles, each with the kinds it may point to.
+    links: Vec<Vec<Targets>>,
 }
+
+/// The kinds a link role may point to: (upstream, kind).
+type Targets = Vec<(bool, KindId)>;
 
 impl Schema {
     pub fn kind(&self, k: KindId) -> Option<&KindDecl> {
@@ -1503,137 +1506,167 @@ impl Schema {
         }
         let mut out = Resolved::default();
         for k in self.kinds.iter() {
-            let dup = |name: &Name| SchemaError::Duplicate {
-                kind: k.name.clone(),
-                name: name.clone(),
-            };
-            let over = |name: &Name| SchemaError::OverBound {
-                kind: k.name.clone(),
-                name: name.clone(),
-            };
-            at_most(k.fields.len(), crate::MAX_FIELDS, "fields")?;
-            at_most(k.sequences.len(), MAX_SEQUENCES, "sequences")?;
-            at_most(k.links.len(), MAX_LINK_ROLES, "link roles")?;
-            at_most(k.parents.len(), MAX_KINDS, "parents")?;
-            let mut names = HashSet::new();
-            for f in k.fields.iter() {
-                named(&f.name)?;
-                if let Some(short) = &f.short {
-                    named(short)?;
-                }
-                if !names.insert(&f.name) {
-                    return Err(dup(&f.name));
-                }
-                let written = match (f.notation, &f.ty) {
-                    (None, _) => true,
-                    (Some(Notation::Decimal), ty) => matches!(ty, FieldType::Word { .. }),
-                    (Some(_), ty) => matches!(ty, FieldType::Word { .. } | FieldType::Bits { .. }),
-                };
-                if !written {
-                    return Err(SchemaError::Notation {
-                        kind: k.name.clone(),
-                        field: f.name.clone(),
-                    });
-                }
-                match &f.ty {
-                    FieldType::Name(list) => name_list(list, MAX_FIELD_NAMES, &k.name, &f.name)?,
-                    FieldType::Word { bits } if *bits == 0 || *bits > 64 => {
-                        return Err(over(&f.name));
-                    }
-                    FieldType::Text { max } if *max > crate::MAX_TEXT => {
-                        return Err(over(&f.name));
-                    }
-                    FieldType::Bits { max } if *max > crate::MAX_BITS => {
-                        return Err(over(&f.name));
-                    }
-                    _ => {}
-                }
-            }
-            at_most(k.labels.len(), MAX_LABELS, "labels")?;
-            for l in &k.labels {
-                at_most(l.0.len(), MAX_LABEL_PIECES, "label pieces")?;
-                for piece in &l.0 {
-                    match piece {
-                        LabelPiece::Text(t) => named(t)?,
-                        LabelPiece::Field(f) if usize::from(f.0) >= k.fields.len() => {
-                            return Err(SchemaError::LabelField(k.name.clone()));
-                        }
-                        LabelPiece::Field(_) => {}
-                        &LabelPiece::Linked { link, field } => {
-                            // A link to one kind of this analysis's, holding the field.
-                            let to = k.links.get(usize::from(link.0)).map(|l| &l.to[..]);
-                            let fits = match to {
-                                Some([LinkTo::Own(n)]) => (self.kind_id(n))
-                                    .and_then(|t| self.kinds.get(usize::from(t.0)))
-                                    .is_some_and(|t| usize::from(field.0) < t.fields.len()),
-                                _ => false,
-                            };
-                            if !fits {
-                                return Err(SchemaError::LabelField(k.name.clone()));
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(f) = k.text {
-                match k.fields.get(usize::from(f.0)).map(|d| &d.ty) {
-                    Some(FieldType::Word { bits: 8 } | FieldType::Bits { .. }) => {}
-                    _ => return Err(SchemaError::TextField(k.name.clone())),
-                }
-            }
-            // A sequence may share its name with a field: a part and its bits.
-            let mut seqs = HashSet::new();
-            for s in k.sequences.iter() {
-                named(&s.name)?;
-                if !seqs.insert(&s.name) {
-                    return Err(dup(&s.name));
-                }
-                if let ElementType::Name(list) = &s.element {
-                    name_list(list, MAX_LIST, &k.name, &s.name)?;
-                }
-            }
-            let mut parents = vec![];
-            for p in k.parents.iter() {
-                let id = self.kind_id(p).ok_or_else(|| SchemaError::UnknownParent {
-                    kind: k.name.clone(),
-                    parent: p.clone(),
-                })?;
-                // A decode record keeps a summary item's parent with it.
-                if k.summary && !self.kind(id).is_some_and(|parent| parent.summary) {
-                    return Err(SchemaError::SummaryParent {
-                        kind: k.name.clone(),
-                        parent: p.clone(),
-                    });
-                }
-                parents.push(id);
-            }
-            let mut roles = HashSet::new();
-            let mut links = vec![];
-            for l in k.links.iter() {
-                named(&l.role)?;
-                if !roles.insert(&l.role) {
-                    return Err(dup(&l.role));
-                }
-                at_most(l.to.len(), MAX_LINK_TARGETS, "link targets")?;
-                let mut to = vec![];
-                for t in l.to.iter() {
-                    let (up, kind) = match t {
-                        LinkTo::Own(n) => (false, self.kind_id(n).ok_or(n)),
-                        LinkTo::Upstream(n) => (true, upstream.and_then(|u| u.kind_id(n)).ok_or(n)),
-                    };
-                    let kind = kind.map_err(|n| SchemaError::UnknownLinkTarget {
-                        kind: k.name.clone(),
-                        role: l.role.clone(),
-                        to: n.clone(),
-                    })?;
-                    to.push((up, kind));
-                }
-                links.push(to);
-            }
+            let (parents, links) = self.check_kind(k, upstream)?;
             out.parents.push(parents);
             out.links.push(links);
         }
         Ok(out)
+    }
+
+    /// Checks kind `k` on its own: its bounds, fields, labels, text field and sequences, and its
+    /// parents and links resolved, a link to `upstream`'s kinds through it. Its parents, and each
+    /// link's targets with whether each is upstream.
+    fn check_kind(
+        &self,
+        k: &KindDecl,
+        upstream: Option<&Schema>,
+    ) -> Result<(Vec<KindId>, Vec<Targets>), SchemaError> {
+        let dup = |name: &Name| SchemaError::Duplicate {
+            kind: k.name.clone(),
+            name: name.clone(),
+        };
+        at_most(k.fields.len(), crate::MAX_FIELDS, "fields")?;
+        at_most(k.sequences.len(), MAX_SEQUENCES, "sequences")?;
+        at_most(k.links.len(), MAX_LINK_ROLES, "link roles")?;
+        at_most(k.parents.len(), MAX_KINDS, "parents")?;
+        Self::check_fields(k)?;
+        self.check_labels(k)?;
+        if let Some(f) = k.text {
+            match k.fields.get(usize::from(f.0)).map(|d| &d.ty) {
+                Some(FieldType::Word { bits: 8 } | FieldType::Bits { .. }) => {}
+                _ => return Err(SchemaError::TextField(k.name.clone())),
+            }
+        }
+        // A sequence may share its name with a field: a part and its bits.
+        let mut seqs = HashSet::new();
+        for s in k.sequences.iter() {
+            named(&s.name)?;
+            if !seqs.insert(&s.name) {
+                return Err(dup(&s.name));
+            }
+            if let ElementType::Name(list) = &s.element {
+                name_list(list, MAX_LIST, &k.name, &s.name)?;
+            }
+        }
+        let mut parents = vec![];
+        for p in k.parents.iter() {
+            let id = self.kind_id(p).ok_or_else(|| SchemaError::UnknownParent {
+                kind: k.name.clone(),
+                parent: p.clone(),
+            })?;
+            // A decode record keeps a summary item's parent with it.
+            if k.summary && !self.kind(id).is_some_and(|parent| parent.summary) {
+                return Err(SchemaError::SummaryParent {
+                    kind: k.name.clone(),
+                    parent: p.clone(),
+                });
+            }
+            parents.push(id);
+        }
+        let mut roles = HashSet::new();
+        let mut links = vec![];
+        for l in k.links.iter() {
+            named(&l.role)?;
+            if !roles.insert(&l.role) {
+                return Err(dup(&l.role));
+            }
+            at_most(l.to.len(), MAX_LINK_TARGETS, "link targets")?;
+            let mut to = vec![];
+            for t in l.to.iter() {
+                let (up, kind) = match t {
+                    LinkTo::Own(n) => (false, self.kind_id(n).ok_or(n)),
+                    LinkTo::Upstream(n) => (true, upstream.and_then(|u| u.kind_id(n)).ok_or(n)),
+                };
+                let kind = kind.map_err(|n| SchemaError::UnknownLinkTarget {
+                    kind: k.name.clone(),
+                    role: l.role.clone(),
+                    to: n.clone(),
+                })?;
+                to.push((up, kind));
+            }
+            links.push(to);
+        }
+        Ok((parents, links))
+    }
+
+    /// Kind `k`'s labels: no more than the host holds, each piece text that is named, a field of
+    /// `k`'s, or a field of the one kind of this analysis's that a link of `k`'s goes to.
+    fn check_labels(&self, k: &KindDecl) -> Result<(), SchemaError> {
+        at_most(k.labels.len(), MAX_LABELS, "labels")?;
+        for l in &k.labels {
+            at_most(l.0.len(), MAX_LABEL_PIECES, "label pieces")?;
+            for piece in &l.0 {
+                match piece {
+                    LabelPiece::Text(t) => named(t)?,
+                    LabelPiece::Field(f) if usize::from(f.0) >= k.fields.len() => {
+                        return Err(SchemaError::LabelField(k.name.clone()));
+                    }
+                    LabelPiece::Field(_) => {}
+                    &LabelPiece::Linked { link, field } => {
+                        // A link to one kind of this analysis's, holding the field.
+                        let to = k.links.get(usize::from(link.0)).map(|l| &l.to[..]);
+                        let fits = match to {
+                            Some([LinkTo::Own(n)]) => (self.kind_id(n))
+                                .and_then(|t| self.kinds.get(usize::from(t.0)))
+                                .is_some_and(|t| usize::from(field.0) < t.fields.len()),
+                            _ => false,
+                        };
+                        if !fits {
+                            return Err(SchemaError::LabelField(k.name.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Kind `k`'s fields: each named and its name its own, a notation only on a type it writes, and
+    /// its type within the host's bounds.
+    fn check_fields(k: &KindDecl) -> Result<(), SchemaError> {
+        let dup = |name: &Name| SchemaError::Duplicate {
+            kind: k.name.clone(),
+            name: name.clone(),
+        };
+        let over = |name: &Name| SchemaError::OverBound {
+            kind: k.name.clone(),
+            name: name.clone(),
+        };
+        let mut names = HashSet::new();
+        for f in k.fields.iter() {
+            named(&f.name)?;
+            if let Some(short) = &f.short {
+                named(short)?;
+            }
+            if !names.insert(&f.name) {
+                return Err(dup(&f.name));
+            }
+            let written = match (f.notation, &f.ty) {
+                (None, _) => true,
+                (Some(Notation::Decimal), ty) => matches!(ty, FieldType::Word { .. }),
+                (Some(_), ty) => matches!(ty, FieldType::Word { .. } | FieldType::Bits { .. }),
+            };
+            if !written {
+                return Err(SchemaError::Notation {
+                    kind: k.name.clone(),
+                    field: f.name.clone(),
+                });
+            }
+            match &f.ty {
+                FieldType::Name(list) => name_list(list, MAX_FIELD_NAMES, &k.name, &f.name)?,
+                FieldType::Word { bits } if *bits == 0 || *bits > 64 => {
+                    return Err(over(&f.name));
+                }
+                FieldType::Text { max } if *max > crate::MAX_TEXT => {
+                    return Err(over(&f.name));
+                }
+                FieldType::Bits { max } if *max > crate::MAX_BITS => {
+                    return Err(over(&f.name));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn check_value(kind: &KindDecl, field: u16, value: &Value) -> bool {
