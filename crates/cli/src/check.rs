@@ -1317,6 +1317,29 @@ mod tests {
         assert_eq!(held.cited, whole.cited);
     }
 
+    /// A member named alone, whose label reads a group still open when the member closes: from
+    /// the record, the pass keeps on past the member until the group closes, and the label reads
+    /// the group as a whole decode's does.
+    #[test]
+    fn the_pass_waits_for_the_group_a_member_found_links_to() {
+        let tables = "[[decode]]\nid = \"linked\"\ndecoder = \"linked\"\nversion = 1\ninputs = { line = \"line\" }\n";
+        let alias = "[[annotation]]\nid = \"a\"\nref = \"linked/member/1100\"\n";
+        let case = Case::new("tickwave-annotations/1.1", &format!("{tables}{alias}"));
+        let by = crate::record::Tables::Sidecar(&case.sidecar);
+        let decoded = case.rec.with_file_name("d.tickwave");
+        let options = crate::record::tests::options();
+        crate::record::write(&registry(), &case.rec, Some(&decoded), by, options).unwrap();
+        let whole = case.decoded(&[]);
+        assert_eq!(resolved(&whole, "a")["label"], "a member of 4");
+        let held = Case {
+            rec: decoded,
+            ..case
+        }
+        .decoded(&[]);
+        assert!(held.from_record);
+        assert_eq!(held.annotations, whole.annotations);
+    }
+
     /// Two analyses by `Groups`: `groups` on `line`, whose source starts 1000 ticks into the
     /// axis, and `others` on `other`, whose source starts at its tick 0.
     const TABLES: &str = r#"
@@ -1503,6 +1526,31 @@ values = {{ count = "2", asked = "2" }}
             ]
         );
         assert_eq!(resolved(&d, "fine")["start"], 1400);
+    }
+
+    /// An alias that doesn't resolve stays among the annotations in its sidecar place, with a
+    /// null source as a resolved one has: one naming no item of an analysis that binds, and one
+    /// of an analysis that doesn't, where nothing binds.
+    #[test]
+    fn an_alias_that_does_not_resolve_keeps_its_place_with_a_null_source() {
+        let nope = "[[decode]]\nid = \"gone\"\ndecoder = \"nope\"\nversion = 1\ninputs = { line = \"line\" }\n";
+        for (tables, to) in [(TABLES, "groups/member/250"), (nope, "gone/group/100")] {
+            let body = format!(
+                "{tables}[[annotation]]\nid = \"a\"\nref = \"{to}\"\n\n\
+                 [[annotation]]\nid = \"by-hand\"\nstart = 10\nend = 20\n"
+            );
+            let d = Case::new("tickwave-annotations/1.1", &body).decoded(&[]);
+            let ids: Vec<_> = d.annotations.iter().map(|a| a["id"].clone()).collect();
+            assert_eq!(ids, ["a", "by-hand"], "{to}: in sidecar order");
+            assert_eq!(
+                resolved(&d, "a"),
+                &json!({
+                    "id": "a", "source": null, "ref": to, "label": null, "kind": null,
+                    "text": null, "paint": null, "values": null,
+                }),
+                "{to}"
+            );
+        }
     }
 
     #[test]
