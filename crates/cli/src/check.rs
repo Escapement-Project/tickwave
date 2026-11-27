@@ -437,30 +437,18 @@ fn root_of(host: &Host, mut a: AnalysisId) -> AnalysisId {
     a
 }
 
-/// Decodes `recording`, whose footer is `footer`, through the sidecar's analyses, `hand` its
-/// hand-written file and `included` the files it includes, to resolve `checked`'s aliases of
-/// decoded items and check each of `cite`. Where the recording's decode record is current for the
-/// tables, a summary comes from it, and the pass decodes each other named item from the record's
-/// latest checkpoint before it, stopping once every one is found or known to be missing; and with
-/// `how.parts`, once each found is whole. With `how.record` false, or without a current record,
-/// it decodes the recording from the start.
-#[expect(clippy::too_many_arguments, reason = "each is the check's own")]
-pub fn decode(
-    registry: &Registry,
-    recording: &Path,
-    footer: &Footer,
-    hand: &str,
-    included: &[Included<'_>],
-    checked: &Checked,
-    cite: &[String],
-    how: How,
-) -> Result<Decoded> {
-    let header = &footer.header;
-    let mut problems = Vec::new();
-    let (tables, _) = annotations::analyses(hand, included, header);
+/// The recipe the sidecar's `tables` give, and the items named: each alias's, then each of `cite`
+/// whose analysis a table declares. A table that won't read, and a citation that won't or names
+/// no table, is a problem.
+fn recipe_and_named<'a>(
+    tables: &[annotations::Analysis],
+    checked: &'a Checked,
+    cite: &'a [String],
+    problems: &mut Vec<String>,
+) -> (Recipe, Vec<Named<'a>>) {
     let declared: HashSet<&str> = tables.iter().map(|t| t.id.as_str()).collect();
     let mut kept_tables = vec![];
-    for t in &tables {
+    for t in tables {
         match recipe::Analysis::from_table(t) {
             Ok(a) => kept_tables.push(a),
             Err(e) => problems.push(format!("decode {:?}: {e}", t.id)),
@@ -469,7 +457,6 @@ pub fn decode(
     let recipe = Recipe {
         analyses: kept_tables,
     };
-    // What is named: each alias's item, then each citation.
     let mut named: Vec<Named<'_>> = vec![];
     for (_, alias) in &checked.pending {
         if let Ok(c) = Citation::parse(&alias.citation) {
@@ -489,33 +476,42 @@ pub fn decode(
             Err(why) => problems.push(format!("--cite {text}: {why}")),
         }
     }
-    let file = std::fs::File::open(recording)?;
-    let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(CACHE))?);
-    let (recipe, binding) = bind(&recipe, registry, &rec, &mut problems);
-    // The record, current for every analysis bound, or the problem it is.
-    let mut record_problem = None;
-    let mut record = None;
-    if !tables.is_empty() && how.record {
-        match &binding {
-            Some(b) => match held(recording, footer, &b.host, &recipe)? {
-                Ok(h) => record = Some(h),
-                Err(p) => record_problem = Some(p),
-            },
-            None => {
-                let mut file = std::fs::File::open(recording)?;
-                record_problem = Some(match crate::record::placed(&mut file, footer)? {
-                    None => NO_RECORD.to_owned(),
-                    Some(_) => stale_record("none of the sidecar's [[decode]] tables binds"),
-                });
-            }
-        }
+    (recipe, named)
+}
+
+/// The recording's decode record where it is current for every analysis of `recipe`, which
+/// `binding` bound, or the problem a check reports of it.
+fn record_of(
+    recording: &Path,
+    footer: &Footer,
+    binding: Option<&recipe::Binding>,
+    recipe: &Recipe,
+) -> Result<Result<Held, String>> {
+    if let Some(b) = binding {
+        return held(recording, footer, &b.host, recipe);
     }
-    // Every analysis bound is checked; the pass runs only those a named item needs, and whole
-    // chains where a record's checkpoints restore them.
-    let named_analyses: Vec<&str> = named.iter().map(|n| n.citation.analysis).collect();
-    let pruned = match &record {
-        Some(_) => chains_of(&recipe, &named_analyses),
-        None => needed_by(&recipe, &named_analyses),
+    let mut file = std::fs::File::open(recording)?;
+    Ok(Err(match crate::record::placed(&mut file, footer)? {
+        None => NO_RECORD.to_owned(),
+        Some(_) => stale_record("none of the sidecar's [[decode]] tables binds"),
+    }))
+}
+
+/// What the pass runs of `recipe`, which `binding` bound: the analyses a named item needs, and
+/// with `whole` their whole chains, as a record's checkpoints restore them; bound again where
+/// that leaves some out. No binding where nothing is named or needed.
+fn pruned(
+    registry: &Registry,
+    rec: &Arc<Recording>,
+    recipe: &Recipe,
+    binding: Option<recipe::Binding>,
+    named: &[Named<'_>],
+    whole: bool,
+) -> Result<(Recipe, Option<recipe::Binding>)> {
+    let names: Vec<&str> = named.iter().map(|n| n.citation.analysis).collect();
+    let pruned = match whole {
+        true => chains_of(recipe, &names),
+        false => needed_by(recipe, &names),
     };
     let binding = match binding {
         Some(_) if named.is_empty() => None,
@@ -526,61 +522,85 @@ pub fn decode(
                 Some(b)
             } else {
                 drop(b);
-                let window = recipe::window(&rec);
-                Some(pruned.bind(registry, &rec, window, &[], HostOptions::default())?)
+                let window = recipe::window(rec);
+                Some(pruned.bind(registry, rec, window, &[], HostOptions::default())?)
             }
         }
         None => None,
     };
-    let mut found: HashMap<String, Item> = HashMap::new();
-    // The kind of the item at each named anchor, where one of another kind is there.
-    let mut at_anchor: HashMap<(String, i64, u32), String> = HashMap::new();
-    let mut runs: Vec<Run> = vec![];
-    let mut steps = 0u64;
-    if let Some(mut bound) = binding {
-        let host = &mut bound.host;
-        let reading = (record.as_mut()).and_then(|h| h.opened.take()).map(|o| {
-            // Its checkpoints are all the pass takes of it.
-            let mut r = Reading::new(o, host, &pruned);
-            r.forget_densities();
-            r
-        });
-        for b in &bound.analyses {
-            let name = host.name(b.id).to_owned();
-            let mine: Vec<&Named<'_>> = named
-                .iter()
-                .filter(|n| n.citation.analysis == name)
-                .collect();
-            if mine.is_empty() {
-                continue;
-            }
-            let schema = host.definition(b.id).schema.clone();
-            let kinds: BTreeSet<&str> = mine.iter().map(|n| n.citation.kind).collect();
-            let mut anchors: Vec<i64> = mine.iter().map(|n| n.citation.anchor).collect();
-            anchors.sort_unstable();
-            host.hand_over(b.id);
-            runs.push(Run {
-                id: b.id,
-                targets: targets(&schema, &kinds),
-                name,
-                schema,
-                map: b.map,
-                anchors,
-            });
-        }
-        let wanted: HashSet<&str> = named.iter().map(|n| n.text).collect();
-        let disc = |n: &Named<'_>| {
-            n.citation
-                .discriminator
-                .and_then(|d| d.parse::<u32>().ok())
-                .unwrap_or(0)
-        };
-        let places: HashSet<(&str, i64, u32)> = named
+    Ok((pruned, binding))
+}
+
+/// A run of each analysis `analyses` holds that an item of `named` names, its items handed over.
+fn runs(host: &mut Host, analyses: &[recipe::Bound], named: &[Named<'_>]) -> Vec<Run> {
+    let mut runs = vec![];
+    for b in analyses {
+        let name = host.name(b.id).to_owned();
+        let mine: Vec<&Named<'_>> = named
             .iter()
-            .map(|n| (n.citation.analysis, n.citation.anchor, disc(n)))
+            .filter(|n| n.citation.analysis == name)
             .collect();
-        // Each named item's id and its run, for keeping its parts.
-        let named_ids: HashSet<(usize, Id)> = match how.parts {
+        if mine.is_empty() {
+            continue;
+        }
+        let schema = host.definition(b.id).schema.clone();
+        let kinds: BTreeSet<&str> = mine.iter().map(|n| n.citation.kind).collect();
+        let mut anchors: Vec<i64> = mine.iter().map(|n| n.citation.anchor).collect();
+        anchors.sort_unstable();
+        host.hand_over(b.id);
+        runs.push(Run {
+            id: b.id,
+            targets: targets(&schema, &kinds),
+            name,
+            schema,
+            map: b.map,
+            anchors,
+        });
+    }
+    runs
+}
+
+/// A named item's discriminator, 0 where its citation gives none.
+fn disc(n: &Named<'_>) -> u32 {
+    n.citation
+        .discriminator
+        .and_then(|d| d.parse::<u32>().ok())
+        .unwrap_or(0)
+}
+
+/// The pass over `runs`: what it has of the named items, from the record's summaries and the
+/// items the runs hand over, and what it still waits for.
+struct Pass<'a> {
+    named: &'a [Named<'a>],
+    runs: Vec<Run>,
+    /// `How::parts`: each named item's parts are kept, and the pass waits for each found to be
+    /// whole.
+    whole: bool,
+    /// The named items' citations, and their places.
+    wanted: HashSet<&'a str>,
+    places: HashSet<(&'a str, i64, u32)>,
+    /// Each named item's id and its run, for keeping its parts.
+    named_ids: HashSet<(usize, Id)>,
+    /// Each run's summaries, from the record: what a label reads through a link, and the named
+    /// summary items, which no pass needs to find.
+    summaries: Vec<HashMap<Id, Item>>,
+    found: HashMap<String, Item>,
+    /// The kind of the item at each named anchor, where one of another kind is there.
+    at_anchor: HashMap<(String, i64, u32), String>,
+    /// Each named item's parts, by run and the item's id.
+    parts: Vec<HashMap<Id, BTreeMap<Id, Item>>>,
+    /// The targets named items link to, of the kinds their labels read, by run, and the targets
+    /// kept.
+    needed: HashSet<(usize, Id)>,
+    kept: Vec<HashMap<Id, Item>>,
+    /// With a record: each named item not found yet, and its run.
+    unresolved: Vec<(usize, usize)>,
+}
+
+impl<'a> Pass<'a> {
+    /// The pass over `runs` for `named`, holding what `reading`'s summaries give of them.
+    fn new(named: &'a [Named<'a>], runs: Vec<Run>, whole: bool, reading: Option<&Reading>) -> Self {
+        let named_ids = match whole {
             false => HashSet::new(),
             true => (named.iter())
                 .filter_map(|n| {
@@ -592,75 +612,235 @@ pub fn decode(
                 })
                 .collect(),
         };
-        // Each named item's parts, by run and the item's id.
-        let mut parts: Vec<HashMap<Id, BTreeMap<Id, Item>>> = vec![HashMap::new(); runs.len()];
-        // Each run's summaries, from the record: what a label reads through a link, and the
-        // named summary items, which no pass needs to find.
-        let summaries: Vec<HashMap<Id, Item>> = (runs.iter())
+        let summaries = (runs.iter())
             .map(|r| {
-                let held = reading.as_ref().and_then(|g| g.summaries(r.id).ok());
+                let held = reading.and_then(|g| g.summaries(r.id).ok());
                 (held.into_iter().flatten())
                     .map(|i| (i.id, i.clone()))
                     .collect()
             })
             .collect();
-        for (k, run) in runs.iter().enumerate() {
-            for item in summaries[k].values() {
+        let mut pass = Self {
+            named,
+            whole,
+            wanted: named.iter().map(|n| n.text).collect(),
+            places: (named.iter())
+                .map(|n| (n.citation.analysis, n.citation.anchor, disc(n)))
+                .collect(),
+            named_ids,
+            summaries,
+            found: HashMap::new(),
+            at_anchor: HashMap::new(),
+            parts: vec![HashMap::new(); runs.len()],
+            needed: HashSet::new(),
+            kept: vec![HashMap::new(); runs.len()],
+            unresolved: vec![],
+            runs,
+        };
+        pass.summarised();
+        if reading.is_some() {
+            for (i, n) in pass.named.iter().enumerate() {
+                if pass.found.contains_key(n.text) {
+                    continue;
+                }
+                if let Some(k) = pass.run_of(n.citation.analysis) {
+                    pass.unresolved.push((i, k));
+                }
+            }
+        }
+        pass
+    }
+
+    /// Takes the named items that are summaries, and the summaries that are a named item's parts.
+    fn summarised(&mut self) {
+        for (k, run) in self.runs.iter().enumerate() {
+            for item in self.summaries[k].values() {
                 let place = (run.name.as_str(), item.id.anchor, item.id.disc);
-                if !places.contains(&place) {
+                if !self.places.contains(&place) {
                     continue;
                 }
                 let kind = (run.schema.kind(item.id.kind)).map_or("?", |k| k.name.as_ref());
-                at_anchor.insert(
+                self.at_anchor.insert(
                     (run.name.clone(), item.id.anchor, item.id.disc),
                     kind.to_owned(),
                 );
                 let cit = citation(&run.name, &run.schema, &item.id);
-                if wanted.contains(cit.as_str()) {
-                    found.insert(cit, item.clone());
+                if self.wanted.contains(cit.as_str()) {
+                    self.found.insert(cit, item.clone());
                 }
             }
         }
-        // A named item's parts that are summaries come from the record; the rest from the pass,
-        // which a named item found holds from the checkpoint before its start to past its end.
-        for (k, held) in summaries.iter().enumerate() {
+        // The rest of a named item's parts come from the pass, which a named item found holds
+        // from the checkpoint before its start to past its end.
+        for (k, held) in self.summaries.iter().enumerate() {
             for item in held.values() {
-                if let Some(p) = item.parent.filter(|p| named_ids.contains(&(k, *p))) {
-                    parts[k].entry(p).or_default().insert(item.id, item.clone());
+                if let Some(p) = item.parent.filter(|p| self.named_ids.contains(&(k, *p))) {
+                    self.parts[k]
+                        .entry(p)
+                        .or_default()
+                        .insert(item.id, item.clone());
                 }
             }
         }
-        // With `how.parts`, each named item found whose analysis isn't past its end: its run,
-        // start and end.
-        let open_wholes = |host: &Host, found: &HashMap<String, Item>| -> Vec<(usize, i64)> {
-            (named.iter())
-                .filter(|_| how.parts)
-                .filter_map(|n| {
-                    let k = runs.iter().position(|r| r.name == n.citation.analysis)?;
-                    let item = found.get(n.text)?;
-                    let end = item.end.unwrap_or(i64::MAX).saturating_add(1);
-                    (!past(host, runs[k].id, end)).then_some((k, item.start))
+    }
+
+    /// Takes `item`, which run `k` handed over: as a named item's part, as a named item, and as
+    /// a target that a named item's label reads or whose span holds a named anchor.
+    fn take(&mut self, k: usize, item: Item) {
+        let run = &self.runs[k];
+        if let Some(p) = item.parent.filter(|p| self.named_ids.contains(&(k, *p)))
+            && !self.summaries[k].contains_key(&item.id)
+        {
+            self.parts[k]
+                .entry(p)
+                .or_default()
+                .insert(item.id, item.clone());
+        }
+        // Most items are at no named place: the sorted anchors turn them away before a citation
+        // is written for one.
+        let place = (run.name.as_str(), item.id.anchor, item.id.disc);
+        if run.anchors.binary_search(&item.id.anchor).is_ok() && self.places.contains(&place) {
+            // A wanted item too: a citation of another kind may name its place.
+            let kind = run
+                .schema
+                .kind(item.id.kind)
+                .map_or("?", |k| k.name.as_ref());
+            self.at_anchor.insert(
+                (run.name.clone(), item.id.anchor, item.id.disc),
+                kind.to_owned(),
+            );
+            let cit = citation(&run.name, &run.schema, &item.id);
+            if self.wanted.contains(cit.as_str()) {
+                for (_, to) in &item.links {
+                    if let Ref::Own(id) = to
+                        && run.targets.contains(&id.kind)
+                        && !self.summaries[k].contains_key(id)
+                    {
+                        self.needed.insert((k, *id));
+                    }
+                }
+                self.found.entry(cit).or_insert(item);
+                return;
+            }
+        }
+        if run.targets.contains(&item.id.kind) {
+            let end = item.end.unwrap_or(item.start);
+            let from = run.anchors.partition_point(|&a| a < item.start);
+            let holds = run
+                .anchors
+                .get(from)
+                .is_some_and(|&a| a < end.max(item.start + 1));
+            if holds || self.needed.contains(&(k, item.id)) {
+                self.kept[k].insert(item.id, item);
+            }
+        }
+    }
+
+    /// Whether the pass holds all it waits for, as far as `host` has decoded: each named item
+    /// found or past coming, each target a found one links to kept or past coming, and with
+    /// `whole` each found item whole. Those found or past coming leave `unresolved`.
+    fn done(&mut self, host: &Host) -> bool {
+        let named = self.named;
+        self.unresolved.retain(|&(i, k)| {
+            let n = &named[i];
+            !self.found.contains_key(n.text)
+                && !past(host, self.runs[k].id, n.citation.anchor.saturating_add(1))
+        });
+        let linked = (self.needed.iter()).all(|&(k, id)| {
+            self.kept[k].contains_key(&id)
+                || past(host, self.runs[k].id, id.anchor.saturating_add(1))
+        });
+        self.unresolved.is_empty() && linked && self.open_wholes(host).is_empty()
+    }
+
+    /// With `whole`, each named item found whose analysis isn't past its end: its run and start.
+    fn open_wholes(&self, host: &Host) -> Vec<(usize, i64)> {
+        (self.named.iter())
+            .filter(|_| self.whole)
+            .filter_map(|n| {
+                let k = self.run_of(n.citation.analysis)?;
+                let item = self.found.get(n.text)?;
+                let end = item.end.unwrap_or(i64::MAX).saturating_add(1);
+                (!past(host, self.runs[k].id, end)).then_some((k, item.start))
+            })
+            .collect()
+    }
+
+    /// Each chain to `reading`'s latest checkpoint before the first item it still waits for,
+    /// named or a target a label of a named item reads, where the pass is behind it. A chain whose
+    /// checkpoint doesn't restore joins `failed` and decodes on from where it is; the first is the
+    /// record's `problem`.
+    fn restore(
+        &self,
+        host: &mut Host,
+        (reading, held): (&Reading, &Held),
+        failed: &mut HashSet<AnalysisId>,
+        problem: &mut Option<String>,
+    ) {
+        let mut first: BTreeMap<AnalysisId, i64> = BTreeMap::new();
+        // A target its analysis is past without the pass keeping it can't come any more, so it
+        // holds no restore back.
+        let waits = (self.unresolved.iter())
+            .map(|&(i, k)| (k, self.named[i].citation.anchor))
+            .chain(self.open_wholes(host))
+            .chain(
+                (self.needed.iter())
+                    .filter(|&&(k, id)| {
+                        !self.kept[k].contains_key(&id)
+                            && !past(host, self.runs[k].id, id.anchor.saturating_add(1))
+                    })
+                    .map(|&(k, id)| (k, id.anchor)),
+            );
+        for (k, anchor) in waits {
+            let root = root_of(host, self.runs[k].id);
+            let at = first.entry(root).or_insert(anchor);
+            *at = (*at).min(anchor);
+        }
+        for (root, anchor) in first {
+            if failed.contains(&root) {
+                continue;
+            }
+            let Some(at) = reading.latest_at(root, anchor.saturating_sub(1)) else {
+                continue;
+            };
+            if at.entry.consumed <= host.consumed(root) {
+                continue;
+            }
+            let frame = (reading.opened.frame_at(at.frame))
+                .and_then(|(offset, len)| {
+                    held.bytes
+                        .get(offset as usize..(offset + u64::from(len)) as usize)
                 })
-                .collect()
-        };
-        // With a record: each named item not found yet, and its run.
-        let mut unresolved: Vec<(usize, usize)> = vec![];
-        if reading.is_some() {
-            for (i, n) in named.iter().enumerate() {
-                if found.contains_key(n.text) {
-                    continue;
-                }
-                if let Some(k) = runs.iter().position(|r| r.name == n.citation.analysis) {
-                    unresolved.push((i, k));
-                }
+                .ok_or_else(|| format!("its head lists frame {}, which it lacks", at.frame));
+            let restored = frame.and_then(|frame| {
+                (reading.checkpoint(host, root, at, frame))
+                    .and_then(|cut| host.restore(&cut))
+                    .map_err(|e| e.to_string())
+            });
+            if let Err(e) = restored {
+                failed.insert(root);
+                problem.get_or_insert_with(|| {
+                    broken_record(&format!(
+                        "its checkpoint at {} of {:?} doesn't restore: {e}",
+                        at.entry.consumed,
+                        host.name(root)
+                    ))
+                });
             }
         }
-        // The targets named items link to, of the kinds their labels read, by run, and the
-        // targets kept.
-        let mut needed: HashSet<(usize, Id)> = HashSet::new();
-        // The chains a checkpoint of didn't restore, which the pass decodes on from there.
-        let mut failed: HashSet<AnalysisId> = HashSet::new();
-        let mut kept: Vec<HashMap<Id, Item>> = vec![HashMap::new(); runs.len()];
+    }
+
+    /// Steps `host` over `rec`, taking what each run hands over, to its end; or, with a record,
+    /// once the pass is `done`, restoring chains from the record's checkpoints as it goes. The
+    /// steps taken.
+    fn run(
+        &mut self,
+        host: &mut Host,
+        rec: &Recording,
+        record: Option<(&Reading, &Held)>,
+        problem: &mut Option<String>,
+    ) -> Result<u64> {
+        let mut failed = HashSet::new();
         let span = info_span!("decode");
         span.pb_set_style(
             &indicatif::ProgressStyle::with_template("{span_name} {wide_bar} {percent}% {eta}")
@@ -668,134 +848,27 @@ pub fn decode(
         );
         let length = rec.length().max(1);
         span.pb_set_length(length as u64);
-        let entered = span.enter();
+        let _entered = span.enter();
+        let mut steps = 0u64;
         loop {
-            // Each chain to the record's latest checkpoint before the first item it still waits
-            // for, named or a target a label of a named item reads, where the pass is behind it.
-            if let (Some(reading), Some(held)) = (&reading, &record) {
-                let mut first: BTreeMap<AnalysisId, i64> = BTreeMap::new();
-                // A target its analysis is past without the pass keeping it can't come any more,
-                // so it holds no restore back.
-                let waits = (unresolved.iter())
-                    .map(|&(i, k)| (k, named[i].citation.anchor))
-                    .chain(open_wholes(host, &found))
-                    .chain(
-                        (needed.iter())
-                            .filter(|&&(k, id)| {
-                                !kept[k].contains_key(&id)
-                                    && !past(host, runs[k].id, id.anchor.saturating_add(1))
-                            })
-                            .map(|&(k, id)| (k, id.anchor)),
-                    );
-                for (k, anchor) in waits {
-                    let root = root_of(host, runs[k].id);
-                    let at = first.entry(root).or_insert(anchor);
-                    *at = (*at).min(anchor);
-                }
-                for (root, anchor) in first {
-                    if failed.contains(&root) {
-                        continue;
-                    }
-                    let Some(at) = reading.latest_at(root, anchor.saturating_sub(1)) else {
-                        continue;
-                    };
-                    if at.entry.consumed <= host.consumed(root) {
-                        continue;
-                    }
-                    let frame = (reading.opened.frame_at(at.frame))
-                        .and_then(|(offset, len)| {
-                            held.bytes
-                                .get(offset as usize..(offset + u64::from(len)) as usize)
-                        })
-                        .ok_or_else(|| {
-                            format!("its head lists frame {}, which it lacks", at.frame)
-                        });
-                    let restored = frame.and_then(|frame| {
-                        (reading.checkpoint(host, root, at, frame))
-                            .and_then(|cut| host.restore(&cut))
-                            .map_err(|e| e.to_string())
-                    });
-                    // A chain whose checkpoint doesn't restore decodes on from where it is.
-                    if let Err(e) = restored {
-                        failed.insert(root);
-                        record_problem.get_or_insert_with(|| {
-                            broken_record(&format!(
-                                "its checkpoint at {} of {:?} doesn't restore: {e}",
-                                at.entry.consumed,
-                                host.name(root)
-                            ))
-                        });
-                    }
-                }
+            if let Some(record) = record {
+                self.restore(host, record, &mut failed, problem);
             }
             let more = host.step()?;
-            for (k, run) in runs.iter().enumerate() {
-                for item in host.handed(run.id) {
-                    if let Some(p) = item.parent.filter(|p| named_ids.contains(&(k, *p)))
-                        && !summaries[k].contains_key(&item.id)
-                    {
-                        parts[k].entry(p).or_default().insert(item.id, item.clone());
-                    }
-                    // Most items are at no named place: the sorted anchors turn them away before
-                    // a citation is written for one.
-                    let place = (run.name.as_str(), item.id.anchor, item.id.disc);
-                    if run.anchors.binary_search(&item.id.anchor).is_ok() && places.contains(&place)
-                    {
-                        // A wanted item too: a citation of another kind may name its place.
-                        let kind = run
-                            .schema
-                            .kind(item.id.kind)
-                            .map_or("?", |k| k.name.as_ref());
-                        at_anchor.insert(
-                            (run.name.clone(), item.id.anchor, item.id.disc),
-                            kind.to_owned(),
-                        );
-                        let cit = citation(&run.name, &run.schema, &item.id);
-                        if wanted.contains(cit.as_str()) {
-                            for (_, to) in &item.links {
-                                if let Ref::Own(id) = to
-                                    && run.targets.contains(&id.kind)
-                                    && !summaries[k].contains_key(id)
-                                {
-                                    needed.insert((k, *id));
-                                }
-                            }
-                            found.entry(cit).or_insert(item);
-                            continue;
-                        }
-                    }
-                    if run.targets.contains(&item.id.kind) {
-                        let end = item.end.unwrap_or(item.start);
-                        let from = run.anchors.partition_point(|&a| a < item.start);
-                        let holds = run
-                            .anchors
-                            .get(from)
-                            .is_some_and(|&a| a < end.max(item.start + 1));
-                        if holds || needed.contains(&(k, item.id)) {
-                            kept[k].insert(item.id, item);
-                        }
-                    }
+            for k in 0..self.runs.len() {
+                for item in host.handed(self.runs[k].id) {
+                    self.take(k, item);
                 }
             }
             steps += 1;
             if !more {
                 break;
             }
-            if reading.is_some() {
-                unresolved.retain(|&(i, k)| {
-                    let n = &named[i];
-                    !found.contains_key(n.text)
-                        && !past(host, runs[k].id, n.citation.anchor.saturating_add(1))
-                });
-                let linked = (needed.iter()).all(|&(k, id)| {
-                    kept[k].contains_key(&id) || past(host, runs[k].id, id.anchor.saturating_add(1))
-                });
-                if unresolved.is_empty() && linked && open_wholes(host, &found).is_empty() {
-                    break;
-                }
+            if record.is_some() && self.done(host) {
+                break;
             }
             if steps.is_multiple_of(STEPS_A_BAR) {
-                let reached = (runs.iter())
+                let reached = (self.runs.iter())
                     .filter(|r| host.bound(r.id).is_none())
                     .map(|r| r.map.axis_saturating(host.consumed(r.id)))
                     .min()
@@ -803,47 +876,63 @@ pub fn decode(
                 span.pb_set_position(reached.clamp(0, length) as u64);
             }
         }
-        drop(entered);
-        // Resolve each named item.
-        let run_of = |name: &str| runs.iter().position(|r| r.name == name);
-        let item_of = |n: &Named<'_>| -> Result<(usize, &Item), String> {
-            let Some(k) = run_of(n.citation.analysis) else {
-                return Err(format!(
-                    "its analysis {:?} is left out",
-                    n.citation.analysis
-                ));
-            };
-            let run = &runs[k];
-            if run.schema.kind_id(n.citation.kind).is_none() {
-                return Err(format!(
-                    "{} has no kind {:?}",
-                    n.citation.analysis, n.citation.kind
-                ));
-            }
-            if let Some(item) = found.get(n.text) {
-                return match item.holds_anchor() {
-                    true => Ok((k, item)),
-                    false => Err(item.off_anchor()),
-                };
-            }
-            let place = (run.name.clone(), n.citation.anchor, disc(n));
-            Err(match at_anchor.get(&place) {
-                Some(other) => format!("names a {other}, not a {}", n.citation.kind),
-                None => "names no item".to_owned(),
-            })
+        Ok(steps)
+    }
+
+    fn run_of(&self, name: &str) -> Option<usize> {
+        self.runs.iter().position(|r| r.name == name)
+    }
+
+    /// The item `n` names, and its run; or why there is none.
+    fn item_of(&self, n: &Named<'_>) -> Result<(usize, &Item), String> {
+        let Some(k) = self.run_of(n.citation.analysis) else {
+            return Err(format!(
+                "its analysis {:?} is left out",
+                n.citation.analysis
+            ));
         };
+        let run = &self.runs[k];
+        if run.schema.kind_id(n.citation.kind).is_none() {
+            return Err(format!(
+                "{} has no kind {:?}",
+                n.citation.analysis, n.citation.kind
+            ));
+        }
+        if let Some(item) = self.found.get(n.text) {
+            return match item.holds_anchor() {
+                true => Ok((k, item)),
+                false => Err(item.off_anchor()),
+            };
+        }
+        let place = (run.name.clone(), n.citation.anchor, disc(n));
+        Err(match self.at_anchor.get(&place) {
+            Some(other) => format!("names a {other}, not a {}", n.citation.kind),
+            None => "names no item".to_owned(),
+        })
+    }
+
+    /// Each alias of `checked` resolved with its item, in its place among the annotations, and
+    /// each of `cite` checked; each that doesn't resolve a problem.
+    fn resolve(
+        &self,
+        registry: &Registry,
+        recipe: &Recipe,
+        checked: &Checked,
+        cite: &[String],
+        problems: &mut Vec<String>,
+    ) -> Result<(Vec<serde_json::Value>, Vec<Cited>)> {
         let mut resolved: Vec<serde_json::Value> = (checked.annotations.iter())
             .map(serde_json::to_value)
             .collect::<serde_json::Result<_>>()?;
         for (at, alias) in &checked.pending {
-            let n = named.iter().find(|n| n.text == alias.citation);
-            let outcome = match n.map(item_of) {
+            let n = self.named.iter().find(|n| n.text == alias.citation);
+            let outcome = match n.map(|n| self.item_of(n)) {
                 Some(Ok((k, item))) => {
-                    let run = &runs[k];
+                    let run = &self.runs[k];
                     let closed = |id: &Id| {
-                        (kept[k].get(id))
-                            .or_else(|| found.get(&citation(&run.name, &run.schema, id)))
-                            .or_else(|| summaries[k].get(id))
+                        (self.kept[k].get(id))
+                            .or_else(|| self.found.get(&citation(&run.name, &run.schema, id)))
+                            .or_else(|| self.summaries[k].get(id))
                             .filter(|i| i.status.is_some())
                     };
                     let decoded = recipe.alias_item(
@@ -869,57 +958,74 @@ pub fn decode(
                 ),
                 Err(why) => {
                     problems.push(format!("annotation {:?}: {why}", alias.id));
-                    let mut left = serde_json::to_value(alias)?;
-                    left["source"] = serde_json::Value::Null;
-                    resolved.insert((*at).min(resolved.len()), left);
+                    left_out(alias, *at, &mut resolved)?;
                 }
             }
         }
         let mut cited = vec![];
         for text in cite {
-            let Some(n) = named.iter().find(|n| n.text == text.as_str()) else {
+            let Some(n) = self.named.iter().find(|n| n.text == text.as_str()) else {
                 continue;
             };
-            match item_of(n) {
+            match self.item_of(n) {
                 Ok((k, item)) => cited.push(Cited {
                     citation: text.clone(),
                     kind: n.citation.kind.to_owned(),
-                    start: runs[k].map.axis_saturating(item.start),
-                    end: runs[k].map.axis_saturating(item.end.unwrap_or(item.start)),
+                    start: self.runs[k].map.axis_saturating(item.start),
+                    end: self.runs[k]
+                        .map
+                        .axis_saturating(item.end.unwrap_or(item.start)),
                 }),
                 Err(why) => problems.push(format!("--cite {text}: {why}")),
             }
         }
-        problems.extend(record_problem);
-        let mut items = BTreeMap::new();
-        if how.parts {
-            for n in &named {
-                let (Some(k), Some(item)) = (run_of(n.citation.analysis), found.get(n.text)) else {
-                    continue;
-                };
-                let whole = Whole {
-                    analysis: runs[k].name.clone(),
-                    item: item.clone(),
-                    parts: parts[k].get(&item.id).cloned().unwrap_or_default(),
-                };
-                items.insert(n.text.to_owned(), whole);
-            }
-        }
-        let schemas = (runs.iter())
-            .map(|r| (r.name.clone(), r.schema.clone()))
-            .collect();
-        return Ok(Decoded {
-            annotations: resolved,
-            cited,
-            problems,
-            held: found.len() + kept.iter().map(HashMap::len).sum::<usize>(),
-            steps,
-            from_record: record.is_some(),
-            items,
-            schemas,
-        });
+        Ok((resolved, cited))
     }
-    // Nothing bound: every alias and citation is left unresolved.
+
+    /// With `whole`, each named item found with its parts, by its citation.
+    fn wholes(&self) -> BTreeMap<String, Whole> {
+        let mut items = BTreeMap::new();
+        if !self.whole {
+            return items;
+        }
+        for n in self.named {
+            let (Some(k), Some(item)) = (self.run_of(n.citation.analysis), self.found.get(n.text))
+            else {
+                continue;
+            };
+            let whole = Whole {
+                analysis: self.runs[k].name.clone(),
+                item: item.clone(),
+                parts: self.parts[k].get(&item.id).cloned().unwrap_or_default(),
+            };
+            items.insert(n.text.to_owned(), whole);
+        }
+        items
+    }
+}
+
+/// `alias` put back among the annotations `resolved` unresolved, at `at`, with no source.
+fn left_out(
+    alias: &annotations::Pending,
+    at: usize,
+    resolved: &mut Vec<serde_json::Value>,
+) -> Result<()> {
+    let mut left = serde_json::to_value(alias)?;
+    left["source"] = serde_json::Value::Null;
+    resolved.insert(at.min(resolved.len()), left);
+    Ok(())
+}
+
+/// The check where nothing is bound to run: every alias and citation left unresolved, after
+/// `problems`, then the record's `problem`.
+fn unbound(
+    checked: &Checked,
+    cite: &[String],
+    named: &[Named<'_>],
+    mut problems: Vec<String>,
+    problem: Option<String>,
+    from_record: bool,
+) -> Result<Decoded> {
     let mut resolved: Vec<serde_json::Value> = (checked.annotations.iter())
         .map(serde_json::to_value)
         .collect::<serde_json::Result<_>>()?;
@@ -932,9 +1038,7 @@ pub fn decode(
             "annotation {:?}: ref {}: {why}",
             alias.id, alias.citation
         ));
-        let mut left = serde_json::to_value(alias)?;
-        left["source"] = serde_json::Value::Null;
-        resolved.insert((*at).min(resolved.len()), left);
+        left_out(alias, *at, &mut resolved)?;
     }
     for n in named.iter().filter(|n| cite.iter().any(|c| c == n.text)) {
         problems.push(format!(
@@ -942,16 +1046,80 @@ pub fn decode(
             n.text, n.citation.analysis
         ));
     }
-    problems.extend(record_problem);
+    problems.extend(problem);
     Ok(Decoded {
         annotations: resolved,
         cited: vec![],
         problems,
         held: 0,
-        steps,
-        from_record: record.is_some(),
+        steps: 0,
+        from_record,
         items: BTreeMap::new(),
         schemas: BTreeMap::new(),
+    })
+}
+
+/// Decodes `recording`, whose footer is `footer`, through the sidecar's analyses, `hand` its
+/// hand-written file and `included` the files it includes, to resolve `checked`'s aliases of
+/// decoded items and check each of `cite`. Where the recording's decode record is current for the
+/// tables, a summary comes from it, and the pass decodes each other named item from the record's
+/// latest checkpoint before it, stopping once every one is found or known to be missing; and with
+/// `how.parts`, once each found is whole. With `how.record` false, or without a current record,
+/// it decodes the recording from the start.
+#[expect(clippy::too_many_arguments, reason = "each is the check's own")]
+pub fn decode(
+    registry: &Registry,
+    recording: &Path,
+    footer: &Footer,
+    hand: &str,
+    included: &[Included<'_>],
+    checked: &Checked,
+    cite: &[String],
+    how: How,
+) -> Result<Decoded> {
+    let mut problems = Vec::new();
+    let (tables, _) = annotations::analyses(hand, included, &footer.header);
+    let (recipe, named) = recipe_and_named(&tables, checked, cite, &mut problems);
+    let file = std::fs::File::open(recording)?;
+    let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(CACHE))?);
+    let (recipe, binding) = bind(&recipe, registry, &rec, &mut problems);
+    // The record, current for every analysis bound, or the problem it is.
+    let (mut record, mut problem) = (None, None);
+    if !tables.is_empty() && how.record {
+        match record_of(recording, footer, binding.as_ref(), &recipe)? {
+            Ok(h) => record = Some(h),
+            Err(p) => problem = Some(p),
+        }
+    }
+    // Every analysis bound is checked; the pass runs only those a named item needs.
+    let (pruned, binding) = pruned(registry, &rec, &recipe, binding, &named, record.is_some())?;
+    let Some(mut bound) = binding else {
+        return unbound(checked, cite, &named, problems, problem, record.is_some());
+    };
+    let host = &mut bound.host;
+    let reading = (record.as_mut()).and_then(|h| h.opened.take()).map(|o| {
+        // Its checkpoints are all the pass takes of it.
+        let mut r = Reading::new(o, host, &pruned);
+        r.forget_densities();
+        r
+    });
+    let runs = runs(host, &bound.analyses, &named);
+    let mut pass = Pass::new(&named, runs, how.parts, reading.as_ref());
+    let restoring = reading.as_ref().zip(record.as_ref());
+    let steps = pass.run(host, &rec, restoring, &mut problem)?;
+    let (annotations, cited) = pass.resolve(registry, &recipe, checked, cite, &mut problems)?;
+    problems.extend(problem);
+    Ok(Decoded {
+        annotations,
+        cited,
+        problems,
+        held: pass.found.len() + pass.kept.iter().map(HashMap::len).sum::<usize>(),
+        steps,
+        from_record: record.is_some(),
+        items: pass.wholes(),
+        schemas: (pass.runs.iter())
+            .map(|r| (r.name.clone(), r.schema.clone()))
+            .collect(),
     })
 }
 
