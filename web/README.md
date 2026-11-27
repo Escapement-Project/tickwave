@@ -369,8 +369,9 @@ scales' labels widen, is in place from the first frame. When the channels shown 
 last frame until the new rows' overviews are in. A channel with no overview, as in a merge preview
 whose recording's ticks don't fall on whole merged ticks, shows its name alone, with no scale, until
 the view has read all of it; its range then widens the names column. A channel's name the names
-column can't hold squeezes to fit it, to no less than 60 % of its width. Past that it is cut with an
-ellipsis, and left off where fewer than six characters would show.
+column can't hold squeezes to fit it, to no less than 55 % of its width. Past that it is cut with an
+ellipsis, and left off where fewer than six characters would show. A name of six characters or
+fewer, which no cut can shorten, squeezes to 45 % of its width before it is left off.
 
 A mouse over a row reads it at the pointer. An analog channel gives the value of the sample
 there in a label, or the smallest and largest value where one pixel covers several samples; the
@@ -508,7 +509,8 @@ An annotation's `paint` draws its channels over its span in its role's look (ANN
 its order: each its label and a short line drawn as the role's lines are. It is the recording's
 key, not the window's: it changes when the roles or the page's colours do, not as the reader moves.
 It keeps to one line. Where the toolbar has no room for every role, the last roles are left off
-whole, and they come back as the room does.
+whole, and they come back as the room does. Where it has no room for even the first, the key takes
+a line of its own under the buttons.
 
 | Method or property | Does |
 |---|---|
