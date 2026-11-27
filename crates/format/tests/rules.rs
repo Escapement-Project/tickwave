@@ -2354,9 +2354,8 @@ fn verify_names_each_way_a_file_and_its_recording_differ() {
         redeclared(&b, |d| d["derived"][0]["params"] = json!({"k": "1"})),
         recording_with(params),
     ));
-    // A recording of no channels: no block ends it, so its length is checked against the
-    // file's, and then its strips are missing. Against itself it is refused so too, which is
-    // wrong: verify refuses a recording of no channels that matches.
+    // A recording of no channels, which no block ends: its length is checked against the file's,
+    // and against itself it passes.
     let empty = |length| Recording {
         timebase: Ratio::integer(1_000_000).unwrap(),
         length,
@@ -2366,12 +2365,12 @@ fn verify_names_each_way_a_file_and_its_recording_differ() {
     };
     let none = encode(empty(1_000), &Options::default()).unwrap();
     cases.push(("the length differs".into(), none.clone(), empty(2_000)));
-    cases.push((
-        "the blocks don't reach the length".into(),
-        none,
-        empty(1_000),
-    ));
     let mut wrong = Vec::new();
+    if let Err(e) = verify(&none[..], empty(1_000)) {
+        wrong.push(format!(
+            "a recording of no channels against itself\n    got {e:?}"
+        ));
+    }
     for (want, file, source) in cases {
         match verify(&file[..], source) {
             Err(VerifyError::Mismatch(got)) if got == want => {}
@@ -2412,6 +2411,9 @@ fn verify_names_each_way_a_file_and_its_recording_differ() {
     //   ladders settle, and the reader refuses one cut out ("a page record that no table's entries
     //   give"). A file that also lacks its index rows and footer counts was not built.
     // - "channel ...: the kind differs": the declaration's check holds every channel's kind first.
+    // - "the blocks don't reach the length": a channel's last block would have to end short of
+    //   the length, where Index has it run to `length`. Not built, and so not established whether
+    //   the reader refuses such a file first.
 }
 
 /// Writes the bases, the cases kept as vectors and their listing into the empty directory

@@ -441,7 +441,7 @@ impl Verify {
                 operand_of[b].push(k);
             }
         }
-        self.ov = Some(Overview {
+        let mut ov = Overview {
             ladders,
             columns,
             pairs: Pair::of(&d.channels, &d.derived),
@@ -451,7 +451,12 @@ impl Verify {
             asked: VecDeque::new(),
             ending: false,
             strips: None,
-        });
+        };
+        // The ladders end once every channel's blocks reach the length: with no channel, at once.
+        if d.channels.is_empty() {
+            ov.end(self.length);
+        }
+        self.ov = Some(ov);
         Ok(())
     }
 
