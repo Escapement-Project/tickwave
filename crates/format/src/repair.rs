@@ -981,15 +981,40 @@ impl Repairer {
 
     /// No more bytes come: the footer for what was read.
     pub fn finish(mut self) -> Result<Repaired, RepairError> {
+        let (mut state, keep, again) = self.after_cut()?;
+        let d = state.declaration.clone();
+        let kept_records = self.take_again(&mut state, &again);
+        let length = self.length(&state, &again)?;
+        let mut bundling = self.bundling(&d, &again)?;
+        let ends = Self::ends(&state, &d, &kept_records, length)?;
+        let mut tail = Appended {
+            keep,
+            bytes: Vec::new(),
+        };
+        self.write_again(&mut state, &d, again, &ends, length, &mut tail)?;
+        self.close_at(&mut state, &ends, length, &mut tail)?;
+        let (strips, ladders) = Self::last_overview(&mut state, length, &mut tail)?;
+        self.last_parts(&mut bundling, &mut tail)?;
+        let header = self.header(&mut state, &d, length, &ends, &ladders, &mut tail)?;
+        self.bundle_and_footer(header, bundling, &state, &strips, &ladders, tail)
+    }
+
+    /// Refuses a file that isn't cut off, or whose state the repair can't finish; else the state
+    /// read, where the cut falls, and the records after it that stand, to write again.
+    fn after_cut(&mut self) -> Result<(State, u64, Vec<Again>), RepairError> {
         let Ending::CutOff { at: end_at } = self.reader.end()? else {
             return Err(RepairError::Finished);
         };
         if self.tail.finished() {
             return Err(RepairError::Damaged { at: end_at });
         }
-        let mut state = self.state.take().ok_or(RepairError::NoDeclaration)?;
-        let d = state.declaration.clone();
-        if let Some(c) = d.channels.iter().find(|c| !c.shaping.is_whole()) {
+        let state = self.state.take().ok_or(RepairError::NoDeclaration)?;
+        if let Some(c) = state
+            .declaration
+            .channels
+            .iter()
+            .find(|c| !c.shaping.is_whole())
+        {
             return Err(RepairError::Shaped(c.name.clone()));
         }
         if let Some((at, kind)) = self.auxiliary {
@@ -1043,7 +1068,13 @@ impl Repairer {
                 _ => {}
             }
         }
-        // Each digital channel's gap records in the bytes kept, before those after the cut join.
+        Ok((state, keep, again))
+    }
+
+    /// Takes in what is written again: each gap after the cut onto its channel, and the latest
+    /// annotation's start. Gives each digital channel's count of gap records in the bytes kept,
+    /// from before those joined.
+    fn take_again(&mut self, state: &mut State, again: &[Again]) -> Vec<usize> {
         let kept_records: Vec<usize> = state
             .chans
             .iter()
@@ -1052,7 +1083,7 @@ impl Repairer {
                 Data::Analog { .. } => 0,
             })
             .collect();
-        for a in &again {
+        for a in again {
             match a {
                 Again::Annotation(a) => {
                     self.latest_annotation = latest_start(self.latest_annotation, &a.line)
@@ -1072,6 +1103,11 @@ impl Repairer {
                 }
             }
         }
+        kept_records
+    }
+
+    /// The length the file is repaired to; refused where nothing gives one.
+    fn length(&self, state: &State, again: &[Again]) -> Result<i64, RepairError> {
         let any_block = state.chans.iter().any(|c| c.blocks_count > 0);
         let any_annotation = self.annotated
             || again
@@ -1087,9 +1123,13 @@ impl Repairer {
         if length < 1 {
             return Err(RepairError::NoBlock);
         }
+        Ok(length)
+    }
+
+    fn bundling(&mut self, d: &Declaration, again: &[Again]) -> Result<Bundling, RepairError> {
         // The generators kept, those after the cut among them, which the bundle names.
         let mut generators = self.generators.clone();
-        for a in &again {
+        for a in again {
             let source = match a {
                 Again::Annotation(a) => &a.source,
                 Again::Part(p) => &p.source,
@@ -1100,7 +1140,22 @@ impl Repairer {
             }
         }
         let records = !generators.is_empty();
-        let bundling = Bundling::of(self.bundle.take(), &generators, records, d.timebase)?;
+        Ok(Bundling::of(
+            self.bundle.take(),
+            &generators,
+            records,
+            d.timebase,
+        )?)
+    }
+
+    /// Where each channel ends and the gaps it keeps; refused where a gap record the bytes kept
+    /// hold would have to go.
+    fn ends(
+        state: &State,
+        d: &Declaration,
+        kept_records: &[usize],
+        length: i64,
+    ) -> Result<Ends, RepairError> {
         // Each digital channel is known to the source tick at the latest known-through tick, or,
         // with none, at its own last block's end, or its start with no block.
         let known_to: Vec<i64> = state
@@ -1147,39 +1202,76 @@ impl Repairer {
                 });
             }
         }
-        let mut tail = Vec::new();
-        // What the content settled and the file lacks, as a writer's queue would hold it.
-        state.write_expected(&mut tail, keep)?;
+        Ok(Ends {
+            known_to,
+            kept_gaps,
+        })
+    }
+
+    /// What the content settled and the file lacks, as a writer's queue would hold it; then each
+    /// record after the cut that stands.
+    fn write_again(
+        &mut self,
+        state: &mut State,
+        d: &Declaration,
+        again: Vec<Again>,
+        ends: &Ends,
+        length: i64,
+        tail: &mut Appended,
+    ) -> Result<(), RepairError> {
+        state.write_expected(&mut tail.bytes, tail.keep)?;
         for a in again {
             match a {
                 Again::Annotation(a) => {
-                    record::write(&mut tail, Kind::Annotation, &[&a.to_payload()]);
+                    record::write(&mut tail.bytes, Kind::Annotation, &[&a.to_payload()]);
                     self.annotation(a)?;
                 }
                 Again::Part(part) => {
                     // The generator's records since its last part go in a part of their own
                     // first, so this one still covers none.
-                    self.write_pending(&part.source, &mut tail, keep)?;
+                    self.write_pending(&part.source, &mut tail.bytes, tail.keep)?;
                     let span = part
                         .span(d.timebase)
                         .map_err(|e| corrupt(format!("an annotation part: {e}")))?;
-                    let row = write_part_record(&mut tail, keep, &part.to_raw(), span, self.level)?;
+                    let row = write_part_record(
+                        &mut tail.bytes,
+                        tail.keep,
+                        &part.to_raw(),
+                        span,
+                        self.level,
+                    )?;
                     self.part(&part, row, 0);
-                    self.parts.finish_due(&mut tail, keep);
+                    self.parts.finish_due(&mut tail.bytes, tail.keep);
                 }
                 Again::Gap(c, gap) => {
                     // A gap that reaches the channel's end ends it at its `from` either way, and
                     // its record stays only where its `to` maps at or past the length (FORMAT.md,
                     // "Gap and run records").
-                    let inside = gap.to >= known_to[c]
+                    let inside = gap.to >= ends.known_to[c]
                         && state.chans[c].map.axis(gap.to).is_some_and(|t| t < length);
                     if !inside {
-                        record::write(&mut tail, Kind::Gap, &[&record::gap_bytes(c as u32, gap)]);
+                        record::write(
+                            &mut tail.bytes,
+                            Kind::Gap,
+                            &[&record::gap_bytes(c as u32, gap)],
+                        );
                     }
                 }
             }
         }
-        for (c, &kept) in kept_gaps.iter().enumerate() {
+        Ok(())
+    }
+
+    /// Each channel's gaps to the end, its last block to the length and the overview blocks it
+    /// settles, then the known-through record a writer's finish writes there.
+    fn close_at(
+        &self,
+        state: &mut State,
+        ends: &Ends,
+        length: i64,
+        tail: &mut Appended,
+    ) -> Result<(), RepairError> {
+        for (c, &kept) in ends.kept_gaps.iter().enumerate() {
             if let Data::Digital { listed, gaps, .. } = &state.chans[c].data
                 && *listed > kept
             {
@@ -1216,8 +1308,8 @@ impl Repairer {
                 word,
                 decoded_length: 0,
             };
-            let at = keep + tail.len() as u64;
-            record::write(&mut tail, Kind::Block, &[&head.to_bytes(), &frame]);
+            let at = tail.at();
+            record::write(&mut tail.bytes, Kind::Block, &[&head.to_bytes(), &frame]);
             ch.blocks.due = ch.blocks.table.push(BlockRow {
                 start: head.start,
                 offset: at + (record::PAYLOAD_AT + BlockHead::LEN) as u64,
@@ -1225,31 +1317,40 @@ impl Repairer {
                 decoded_length: 0,
                 word,
             });
-            ch.blocks.finish_due(&mut tail, keep);
+            ch.blocks.finish_due(&mut tail.bytes, tail.keep);
             ch.blocks_count += 1;
             ch.next_start = length;
             if let Data::Digital {
                 gaps, listed, list, ..
             } = &mut ch.data
             {
-                list.finish_due(&mut tail, keep);
-                while *listed < kept_gaps[c] {
+                list.finish_due(&mut tail.bytes, tail.keep);
+                while *listed < ends.kept_gaps[c] {
                     list.push(gaps[*listed]);
                     *listed += 1;
-                    list.finish_due(&mut tail, keep);
+                    list.finish_due(&mut tail.bytes, tail.keep);
                 }
             }
             state.settle_channel(c);
-            state.write_expected(&mut tail, keep)?;
+            state.write_expected(&mut tail.bytes, tail.keep)?;
         }
         // The known-through record a writer's finish writes at the length, after the closes.
         if state.known.is_some_and(|k| length > k) {
             record::write(
-                &mut tail,
+                &mut tail.bytes,
                 Kind::KnownThrough,
                 &[&record::known_through_bytes(length)],
             );
         }
+        Ok(())
+    }
+
+    /// Each ladder's strip and its levels in overview blocks.
+    fn last_overview(
+        state: &mut State,
+        length: i64,
+        tail: &mut Appended,
+    ) -> Result<(Vec<Level>, Vec<Vec<u8>>), RepairError> {
         // Each ladder to the length, its last overview blocks and its strip, unless the file
         // holds the finish that ended them.
         let (strips, ladders) = match state.ended.take() {
@@ -1273,26 +1374,46 @@ impl Repairer {
                 (strips, ladders)
             }
         };
-        state.write_expected(&mut tail, keep)?;
+        state.write_expected(&mut tail.bytes, tail.keep)?;
+        Ok((strips, ladders))
+    }
+
+    fn last_parts(
+        &mut self,
+        bundling: &mut Bundling,
+        tail: &mut Appended,
+    ) -> Result<(), RepairError> {
         // Each generator's records since its last part, in parts, in the order of its first
         // annotation; then the parts a bundle of given files holds.
         for g in 0..self.generators.len() {
             let source = self.generators[g].source.clone();
-            self.write_pending(&source, &mut tail, keep)?;
+            self.write_pending(&source, &mut tail.bytes, tail.keep)?;
         }
-        let mut bundling = bundling;
-        if let Bundling::Files { parts, .. } = &mut bundling {
+        if let Bundling::Files { parts, .. } = bundling {
             for (raw, span) in std::mem::take(parts) {
-                let row = write_part_record(&mut tail, keep, &raw, span, self.level)?;
+                let row = write_part_record(&mut tail.bytes, tail.keep, &raw, span, self.level)?;
                 self.parts.push(row);
-                self.parts.finish_due(&mut tail, keep);
+                self.parts.finish_due(&mut tail.bytes, tail.keep);
             }
         }
+        Ok(())
+    }
+
+    /// The footer's header, each table's last pages written as each channel's entry is built.
+    fn header(
+        &mut self,
+        state: &mut State,
+        d: &Declaration,
+        length: i64,
+        ends: &Ends,
+        ladders: &[Vec<u8>],
+        tail: &mut Appended,
+    ) -> Result<Header, RepairError> {
         // Each channel's end, gaps and runs; each table's last pages.
         let mut digests = Vec::with_capacity(state.chans.len());
         let mut channels = Vec::with_capacity(state.chans.len());
         for (c, (ch, declared)) in state.chans.iter_mut().zip(&d.channels).enumerate() {
-            ch.blocks.finish(0, &mut tail, keep);
+            ch.blocks.finish(0, &mut tail.bytes, tail.keep);
             let ended = match (&mut ch.data, &declared.data) {
                 (
                     Data::Digital {
@@ -1307,10 +1428,10 @@ impl Repairer {
                     // A gap that reaches the end ends what is known at its `from`, unless that
                     // lies past the end too: a recorder can learn of a loss before it writes the
                     // block the loss starts in.
-                    let last = known_to[c];
-                    let kept = kept_gaps[c];
+                    let last = ends.known_to[c];
+                    let kept = ends.kept_gaps[c];
                     let end = gaps.get(kept).map_or(last, |g| g.from.min(last));
-                    list.finish(INLINE_LIST as u64, &mut tail, keep);
+                    list.finish(INLINE_LIST as u64, &mut tail.bytes, tail.keep);
                     let gaps = gaps[..kept].to_vec();
                     Ended::Digital {
                         initial: *initial,
@@ -1321,7 +1442,7 @@ impl Repairer {
                     }
                 }
                 (Data::Analog { count, runs, list }, DeclaredKind::Analog { coding, .. }) => {
-                    list.finish(INLINE_LIST as u64, &mut tail, keep);
+                    list.finish(INLINE_LIST as u64, &mut tail.bytes, tail.keep);
                     let runs: Vec<Break> =
                         runs.iter().copied().filter(|r| r.index < *count).collect();
                     let breaks = runs.get(1..).unwrap_or_default().to_vec();
@@ -1345,10 +1466,10 @@ impl Repairer {
         digests.extend(d.derived.iter().map(hash::derived_digest));
         for oc in &mut state.ochans {
             for follow in oc.levels.iter_mut().flatten() {
-                follow.finish(0, &mut tail, keep);
+                follow.finish(0, &mut tail.bytes, tail.keep);
             }
         }
-        self.parts.finish(0, &mut tail, keep);
+        self.parts.finish(0, &mut tail.bytes, tail.keep);
         let stored = state.chans.len();
         let derived = d
             .derived
@@ -1387,6 +1508,19 @@ impl Repairer {
             auxiliary: None,
         };
         check_header(&header)?;
+        Ok(header)
+    }
+
+    /// The annotation bundle where there is one, then the footer and the trailer.
+    fn bundle_and_footer(
+        self,
+        header: Header,
+        bundling: Bundling,
+        state: &State,
+        strips: &[Level],
+        ladders: &[Vec<u8>],
+        mut tail: Appended,
+    ) -> Result<Repaired, RepairError> {
         let files = match bundling {
             Bundling::None => None,
             Bundling::Generated { stem } => (!self.generators.is_empty()).then(|| {
@@ -1405,10 +1539,10 @@ impl Repairer {
         let bundle = match files {
             None => (0, 0),
             Some(files) => {
-                let at = keep + tail.len() as u64;
+                let at = tail.at();
                 let payload = bundle_payload(&files, self.level)?;
-                record::write(&mut tail, Kind::Bundle, &[&payload]);
-                (at, (keep + tail.len() as u64 - at) as u32)
+                record::write(&mut tail.bytes, Kind::Bundle, &[&payload]);
+                (at, (tail.at() - at) as u32)
             }
         };
         let tops: Vec<ChannelTops> = (0..state.ochans.len())
@@ -1432,22 +1566,43 @@ impl Repairer {
             bundle,
             self.parts.table.top(),
             &tops,
-            &strips,
+            strips,
             &columns,
             self.level,
         )?;
-        let at = keep + tail.len() as u64;
+        let at = tail.at();
         let mut end = Vec::new();
         record::write_footer(&mut end, at, &footer);
-        tail.extend_from_slice(&end);
+        tail.bytes.extend_from_slice(&end);
         Ok(Repaired {
-            keep,
-            tail,
+            keep: tail.keep,
+            tail: tail.bytes,
             header,
             left_out: self.left_out,
             carried: carried_notes(&self.carried),
         })
     }
+}
+
+/// What a repair writes after the bytes it keeps.
+struct Appended {
+    /// How many bytes it keeps: where the first of these lies in the file.
+    keep: u64,
+    bytes: Vec<u8>,
+}
+
+impl Appended {
+    /// Where the next record goes in the file.
+    fn at(&self) -> u64 {
+        self.keep + self.bytes.len() as u64
+    }
+}
+
+/// Each channel's end as a repair settles it: the source tick its data is known to, and how many
+/// of its gaps the header keeps.
+struct Ends {
+    known_to: Vec<i64>,
+    kept_gaps: Vec<usize>,
 }
 
 /// A record after the cut that stands, to write again.
