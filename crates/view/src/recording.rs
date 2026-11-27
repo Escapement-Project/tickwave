@@ -452,7 +452,28 @@ impl Changed {
     }
 }
 
-/// A channel's open block as `advance` takes it: decoded whole, or the one the snapshot before
+/// A snapshot, and what an update reads of it past what the tables hold: everything it does that
+/// can fail, so that bringing the tables up to the snapshot cannot.
+#[cfg(feature = "live")]
+struct Fresh {
+    snapshot: Snapshot,
+    /// Each channel's refs: how many of those the tables hold it keeps, and the refs after them.
+    refs: Vec<(usize, Vec<BlockRef>)>,
+    /// Each channel's closed blocks not yet written, and its open block.
+    unwritten: Vec<Vec<Arc<Block>>>,
+    opens: Vec<Open>,
+    /// Each channel's gaps and runs since.
+    gaps: Vec<Vec<Gap>>,
+    runs: Vec<Vec<Break>>,
+    /// Each ladder's level rows, and its overview blocks not yet written, as `Live` holds them.
+    rows: Vec<Vec<Vec<LevelRef>>>,
+    overview: Vec<Vec<Vec<Arc<OverviewBlock>>>>,
+    /// The annotation parts written since, and those not yet written.
+    written_parts: Vec<escapement_tickwave_format::parts::Part>,
+    unwritten_parts: Vec<escapement_tickwave_format::parts::Part>,
+}
+
+/// A channel's open block as an update takes it: decoded whole, or the one the snapshot before
 /// held and the samples it gained since, joined once nothing can fail.
 #[cfg(feature = "live")]
 enum Open {
@@ -1233,7 +1254,8 @@ impl Recording {
             sketch_extent: OnceLock::new(),
             wholes: Default::default(),
             store: Store::Live(Box::new(Live {
-                snapshot,
+                // Until the first snapshot is applied: the tables are brought up to none yet.
+                snapshot: snapshot.clone(),
                 refs: vec![Vec::new(); n],
                 unwritten: vec![Vec::new(); n],
                 rows: vec![Vec::new(); overviews],
@@ -1249,7 +1271,8 @@ impl Recording {
             })),
             revision: Revision::new(),
         };
-        rec.advance(None)?;
+        let fresh = rec.read_since(snapshot)?;
+        rec.apply(fresh);
         Ok(rec)
     }
 
@@ -1260,58 +1283,36 @@ impl Recording {
     #[cfg(feature = "live")]
     #[tracing::instrument(level = "debug", name = "update", skip_all)]
     pub fn update(&mut self, snapshot: Snapshot) -> Result<(), Error> {
-        let Store::Live(live) = &mut self.store else {
+        if !matches!(self.store, Store::Live(_)) {
             return Err(Error::NotLive);
-        };
-        let previous = std::mem::replace(&mut live.snapshot, snapshot);
-        let advanced = self.advance(Some(&previous));
-        if advanced.is_err()
-            && let Store::Live(live) = &mut self.store
-        {
-            live.snapshot = previous;
         }
-        advanced
+        let fresh = self.read_since(snapshot)?;
+        self.apply(fresh);
+        Ok(())
     }
 
-    /// Brings the tables up to the live snapshot, reading only past what `seen` counts.
-    /// `previous` is the snapshot the tables were brought up to before: a block not yet written
-    /// that it held too is decoded already.
+    /// Reads what `snapshot` holds past what `seen` counts: each channel's pages past those it
+    /// has, the blocks and overview blocks not yet written that the snapshot the tables were
+    /// last brought up to didn't hold, and the annotation parts since.
     #[cfg(feature = "live")]
-    fn advance(&mut self, previous: Option<&Snapshot>) -> Result<(), Error> {
-        let Self {
-            bytes,
-            store,
-            places,
-            blocks,
-            levels,
-            markers,
-            products,
-            length,
-            revision,
-            ..
-        } = self;
-        let Store::Live(live) = store else {
-            unreachable!("advance is for a live recording");
+    fn read_since(&self, snapshot: Snapshot) -> Result<Fresh, Error> {
+        let Store::Live(live) = &self.store else {
+            unreachable!("an update is for a live recording");
         };
         let Live {
-            snapshot,
             refs,
             unwritten,
             rows,
             unwritten_overview,
             seen,
-            changes,
-            promises,
-        } = &mut **live;
-        let d = snapshot.declaration();
-        let stored = d.channels.len();
+            ..
+        } = &**live;
+        // The tables hold the snapshots they took; a recording just made live has taken none.
+        let previous = (self.revision.snapshots > 0).then_some(&live.snapshot);
+        let stored = snapshot.declaration().channels.len();
         let mut fetch = |offset: u64, len: u32| -> Result<Vec<u8>, Error> {
-            Ok(read(&**bytes, offset, len as usize)?)
+            Ok(read(&*self.bytes, offset, len as usize)?)
         };
-
-        // What can fail goes first, so an error leaves the tables as they were: each channel's
-        // pages past those it has, and the blocks and overview blocks not yet written that the
-        // previous snapshot didn't hold.
         let mut fresh_refs = Vec::with_capacity(stored);
         let mut fresh = Vec::with_capacity(stored);
         let mut opens = Vec::with_capacity(stored);
@@ -1358,8 +1359,8 @@ impl Recording {
                 _ => Open::Whole(snapshot.unwritten_block(c, closed)?),
             });
         }
-        let mut fresh_rows = Vec::with_capacity(places.len());
-        let mut fresh_overview = Vec::with_capacity(places.len());
+        let mut fresh_rows = Vec::with_capacity(self.places.len());
+        let mut fresh_overview = Vec::with_capacity(self.places.len());
         for (o, known_rows) in rows.iter().enumerate() {
             let ladder = snapshot.overview(o).expect("an overview for every channel");
             let (mut level_rows, mut level_blocks) = (Vec::new(), Vec::new());
@@ -1404,7 +1405,62 @@ impl Recording {
             written_parts.push(snapshot.decode_part(&row, &frame)?);
         }
         let unwritten_parts = snapshot.unwritten_parts()?;
+        Ok(Fresh {
+            snapshot,
+            refs: fresh_refs,
+            unwritten: fresh,
+            opens,
+            gaps: new_gaps,
+            runs: new_runs,
+            rows: fresh_rows,
+            overview: fresh_overview,
+            written_parts,
+            unwritten_parts,
+        })
+    }
 
+    /// Brings the tables up to the snapshot `read_since` read, and holds it.
+    #[cfg(feature = "live")]
+    fn apply(&mut self, read: Fresh) {
+        let Fresh {
+            snapshot: taken,
+            refs: fresh_refs,
+            unwritten: mut fresh,
+            opens,
+            gaps: new_gaps,
+            runs: new_runs,
+            rows: fresh_rows,
+            overview: fresh_overview,
+            written_parts,
+            unwritten_parts,
+        } = read;
+        let Self {
+            store,
+            places,
+            blocks,
+            levels,
+            markers,
+            products,
+            length,
+            revision,
+            ..
+        } = self;
+        let Store::Live(live) = store else {
+            unreachable!("an update is for a live recording");
+        };
+        let Live {
+            snapshot,
+            refs,
+            unwritten,
+            rows,
+            unwritten_overview,
+            seen,
+            changes,
+            promises,
+        } = &mut **live;
+        *snapshot = taken;
+        let d = snapshot.declaration();
+        let stored = d.channels.len();
         // The gaps and runs since the last snapshot, each channel's count, and the length. A
         // channel's items since then are at or after its promise then, and it was known only to
         // the length, so it changes from the earlier of the two, and from each new gap's start:
@@ -1763,7 +1819,6 @@ impl Recording {
         seen.parts = snapshot.part_count();
         self.extent = OnceLock::new();
         self.sketch_extent = OnceLock::new();
-        Ok(())
     }
 
     /// Ticks a second.
