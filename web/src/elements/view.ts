@@ -8,8 +8,7 @@ import { reducedMotion } from "../face.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
 import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatMarks, formatRate, formatValue, periodStats } from "../readouts.ts";
 import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type Pulse } from "../probe.ts";
-import { Prober, type Probed } from "../prober.ts";
-import { place, tall, type Rect } from "../placement.ts";
+import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
 import { channelIndices, EASE_MS, Plot } from "../render/plot.ts";
 import { clampRange, fitRange, moveRange, scaleLimits, zoomRange, type ScaleLimits, type ValueRange } from "../render/scale.ts";
@@ -25,6 +24,7 @@ import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import type { AliasAnnotation, AliasState, AnalysisInfo, ItemAt, Selected } from "../decode/protocol.ts";
 import { DecodePanel, PANEL_CSS } from "./panel.ts";
+import { PointerLabel } from "./label.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
 import type { Palette } from "../palette.ts";
@@ -143,15 +143,10 @@ const HTML = `
 </div>
 <div class="notice" part="notice" role="status" hidden></div>`;
 
-/** Between the hover label and the row it reads, in CSS pixels. */
-const LABEL_GAP = 6;
 
 /** What a kept annotation lane says once its annotations are in and none falls on a shown channel. */
 const EMPTY_LANE = "No annotations on the channels shown";
 
-/** The lines of a digital row's tallest reading: a measured pulse's level and width, period, duty,
- * frequency and 1/width, and its edges lost on one side. An analog row's is its one value. */
-const TALLEST_DIGITAL = 6;
 /** The heights a reader can give a row, in CSS pixels. */
 const ROW_LIMITS = { digital: [24, 400], analog: [40, 600], unavailable: [24, 400] } as const;
 /** A handle's arrow keys move it this far, or the second with Shift. */
@@ -244,6 +239,8 @@ export class TickwaveView extends TickwaveElement {
   readonly #viewer: HTMLElement;
   readonly #plotBox: HTMLElement;
   readonly #editor: ShapingEditor;
+  readonly #prober: Prober;
+  readonly #label: PointerLabel;
   readonly #readout: HTMLElement;
   readonly #steps: HTMLElement;
   readonly #kind: HTMLSelectElement;
@@ -374,10 +371,19 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.onTracksNeed = (w, width, columns) => this.#decode?.ask(w, width, columns);
     // The tracks for the window, and no alias's item still deriving from a record's checkpoint.
     this.#plot.tracksSettled = () => (this.#decode?.settled(this.#plot.view) ?? true) && !(this.#decode?.aliases?.annotations ?? []).some((a) => a.deriving);
+    this.#label = new PointerLabel({
+      plot: this.#plot,
+      plotBox: this.#plotBox,
+      root: this.root,
+      pointer: () => this.#prober.pointer,
+      forgetPointer: () => (this.#prober.pointer = null),
+      hideProbe: () => this.#prober.hide(),
+      hoverBox: () => this.#hoverBox,
+    });
     this.#prober = new Prober(
       this.#plot,
       () => this.#loaded,
-      (r) => this.#shown(r),
+      (r) => this.#label.shown(r),
       () => !!this.#drag?.moved || !!this.#pinch,
     );
     this.#editor = new ShapingEditor({
@@ -424,9 +430,8 @@ export class TickwaveView extends TickwaveElement {
     this.#keyRoom.observe(this.#key);
     this.#seen.observe(this);
     registryEvents.addEventListener("tickwave-head", this.#onHead);
-    this.#clippers = null;
-    this.#tallestOf.clear();
-    addEventListener("scroll", this.#onScroll, { capture: true, passive: true });
+    this.#label.forget();
+    addEventListener("scroll", this.#label.onScroll, { capture: true, passive: true });
   }
 
   override disconnectedCallback(): void {
@@ -435,7 +440,7 @@ export class TickwaveView extends TickwaveElement {
     this.#keyRoom.disconnect();
     this.#seen.disconnect();
     registryEvents.removeEventListener("tickwave-head", this.#onHead);
-    removeEventListener("scroll", this.#onScroll, { capture: true });
+    removeEventListener("scroll", this.#label.onScroll, { capture: true });
     this.#files.close(false);
   }
 
@@ -1314,8 +1319,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   #sized(): void {
-    this.#clippers = null;
-    this.#tallestOf.clear();
+    this.#label.forget();
     const width = this.#plotBox.clientWidth;
     const height = this.#plotBox.clientHeight;
     if (width === this.#size.width && Math.abs(height - this.#size.height) < 1) return;
@@ -2170,163 +2174,6 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.invalidate();
     void this.#renderReadout(true);
   }
-
-  // The label at the pointer ----------------------------------------------------------------------
-
-  readonly #prober: Prober;
-
-  #probeBox(): HTMLElement {
-    return this.root.querySelector(".reading") as HTMLElement;
-  }
-
-  /**
-   * What the prober reads: the label, under the pulse it measures or the pointer, with the figures
-   * that do not sit on the pulse's spans.
-   */
-  #shown(r: Probed | null): void {
-    const box = this.#probeBox();
-    const p = this.#prober.pointer;
-    const l = this.#plot.layout;
-    const item = this.#hoverBox;
-    if (!r && item && p && l) {
-      this.#showItem(item.hover.split("\n"), p, { top: item.y0, height: item.y1 - item.y0 });
-      return;
-    }
-    if (!r || !p || !l) {
-      box.hidden = true;
-      return;
-    }
-    if (r.kind === "text") {
-      this.#showProbe(r.lines, p, r.row);
-      return;
-    }
-    const { figures: f, mark, on } = r;
-    const lines: string[] = [];
-    if (!on.width) lines.push(`${f.level} ${f.width}`);
-    if (f.period) {
-      if (!on.period) lines.push(`period ${f.period}`);
-      lines.push(`duty ${f.duty}`, f.frequency ?? "–");
-    }
-    if (f.inverseWidth) lines.push(`1/width ${f.inverseWidth}`);
-    if (r.lost.before) lines.push("edges lost before");
-    if (r.lost.after) lines.push("edges lost after");
-    const span = mark && { x0: this.#plot.xAt(mark.start), x1: this.#plot.xAt(mark.next ?? mark.end) };
-    this.#showProbe(lines, p, r.row, span);
-  }
-
-  /** The label's lines in the box, or on one line, joined. */
-  #fill(box: HTMLElement, lines: readonly string[], one: boolean): void {
-    const texts = one ? [lines.join(", ")] : lines;
-    box.replaceChildren(...texts.map((text, i) => Object.assign(document.createElement("div"), { textContent: text, className: i > 0 ? "more" : "" })));
-  }
-
-  /** A decoded box's label and its time, above its box at the pointer, inside the plot's width. */
-  #showItem(lines: readonly string[], p: { x: number; y: number }, item: { top: number; height: number }): void {
-    const box = this.#probeBox();
-    this.#fill(box, lines, false);
-    box.hidden = false;
-    const l = this.#plot.layout!;
-    const x = Math.max(l.plotLeft, Math.min(l.plotRight - box.offsetWidth, p.x - box.offsetWidth / 2));
-    box.style.left = `${x}px`;
-    box.style.top = `${item.top - LABEL_GAP - box.offsetHeight}px`;
-  }
-
-  /** The reading of row `row`, placed by placement.ts's rule under the pulse it measures (`span`)
-   * or the pointer. */
-  #showProbe(lines: readonly string[], p: { x: number; y: number }, row: number, span: { x0: number; x1: number } | null = null): void {
-    const box = this.#probeBox();
-    const l = this.#plot.layout!;
-    const r = l.rows[row];
-    box.hidden = false;
-    const isTall = tall(r.height, this.#tallest(box, r.track.channel.kind === "digital" ? TALLEST_DIGITAL : 1));
-    this.#fill(box, lines, false);
-    const size = { w: box.offsetWidth, h: box.offsetHeight };
-    let measured: { w: number; h: number } | null = null;
-    const one = () => {
-      if (!measured) {
-        this.#fill(box, lines, true);
-        measured = { w: box.offsetWidth, h: box.offsetHeight };
-        this.#fill(box, lines, false);
-      }
-      return measured;
-    };
-    const last = l.rows[l.rows.length - 1];
-    if (this.#plot.tallRow !== (isTall ? row : null)) {
-      this.#plot.tallRow = isTall ? row : null;
-      this.#plot.invalidate();
-    }
-    const where = place({
-      size,
-      one,
-      pointer: p,
-      row: r,
-      tall: isTall,
-      rows: { top: l.rows[0].top, bottom: last.top + last.height, count: l.rows.length },
-      plot: { left: l.plotLeft, right: l.plotRight, height: l.height },
-      axis: l.height > l.axisTop ? { top: l.axisTop, bottom: l.height } : null,
-      visible: this.#visible(),
-      under: span ? (span.x0 + span.x1) / 2 : null,
-      trace: (x0, x1) => this.#plot.traceSpans(row, x0, x1),
-    });
-    if (where.one) this.#fill(box, lines, true);
-    box.style.left = `${where.x}px`;
-    box.style.top = `${where.y}px`;
-  }
-
-  /** The height of a reading of n lines, by n, as the reading's box lays them out: reset with the
-   * view's size. */
-  #tallestOf = new Map<number, number>();
-
-  /** The height of a reading `lines` lines tall in `box`, which it leaves holding them. */
-  #tallest(box: HTMLElement, lines: number): number {
-    let h = this.#tallestOf.get(lines);
-    if (h === undefined) {
-      this.#fill(box, Array.from({ length: lines }, () => "0"), false);
-      h = box.offsetHeight;
-      this.#tallestOf.set(lines, h);
-    }
-    return h;
-  }
-
-  /** The ancestors that clip the plot, through the shadow roots it sits in: null until asked. */
-  #clippers: Element[] | null = null;
-
-  /** The part of the plot on screen, in its own pixels: its box within the viewport and every
-   * ancestor that clips. */
-  #visible(): Rect {
-    const plot = this.#plotBox.getBoundingClientRect();
-    let [left, top, right, bottom] = [plot.left, plot.top, plot.right, plot.bottom];
-    const cut = (r: { left: number; top: number; right: number; bottom: number }) => {
-      [left, top, right, bottom] = [Math.max(left, r.left), Math.max(top, r.top), Math.min(right, r.right), Math.min(bottom, r.bottom)];
-    };
-    cut({ left: 0, top: 0, right: document.documentElement.clientWidth, bottom: document.documentElement.clientHeight });
-    for (const e of this.#clipping()) cut(e.getBoundingClientRect());
-    return { left: left - plot.left, top: top - plot.top, right: right - plot.left, bottom: bottom - plot.top };
-  }
-
-  /** The ancestors that clip the plot: they and the page are what scroll it. */
-  #clipping(): Element[] {
-    if (!this.#clippers) {
-      this.#clippers = [];
-      const up = (e: Element): Element | null => e.parentElement ?? ((e.getRootNode() as ShadowRoot).host || null);
-      for (let e = up(this.#plotBox); e && e !== document.documentElement; e = up(e)) {
-        const s = getComputedStyle(e);
-        if (s.overflowX !== "visible" || s.overflowY !== "visible") this.#clippers.push(e);
-      }
-    }
-    return this.#clippers;
-  }
-
-  /** A scroll of the page, or of an ancestor that clips the plot, moves the plot under a still
-   * pointer: the reading hides, as a drag hides it, until the pointer moves. Other scrolls, as
-   * the view's own panel's, leave it. */
-  readonly #onScroll = (e: Event): void => {
-    if (this.#probeBox().hidden) return;
-    const t = e.target;
-    if (t !== document && t !== document.documentElement && !this.#clipping().includes(t as Element)) return;
-    this.#prober.pointer = null;
-    this.#prober.hide();
-  };
 
   // Readouts --------------------------------------------------------------------------------------
 
