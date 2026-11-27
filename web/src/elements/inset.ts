@@ -18,6 +18,7 @@ import { reducedMotion } from "../face.ts";
 import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
 import { formatInterval, measureReading } from "../readouts.ts";
 import { laidOut, windowLayout, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
+import { fitParts } from "../render/fit.ts";
 import { channelIndices, EASE_MS, Plot, trackColumns } from "../render/plot.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
 import { isAbort, named, readingStep, type RecordingInfo } from "../source.ts";
@@ -48,10 +49,11 @@ canvas { display: block; }
 .foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 14px;
   margin: 2px 4px 0; font-size: 12px; color: var(--ink-2, GrayText); }
 .foot:empty { display: none; }
-/* The first line: the measure, or while the reader points at a part, its reading, whole items only.
-   It is held once the annotation asks for a measure or the inset can be pointed at, and the key has
-   a line of its own: the inset's height is set when its sidecar arrives, and neither its data nor
-   the pointer moves anything. */
+/* The first line: the measure, or while the reader points at a part, its reading, each in whole
+   parts: the measure's note is left off where the line can't hold it, as the reading's last items
+   are. It is held once the annotation asks for a measure or the inset can be pointed at, and the
+   key has a line of its own: the inset's height is set when its sidecar arrives, and neither its
+   data nor the pointer moves anything. */
 .line { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; }
 /* The line's box holds the text's font and the figures' at all times, so a measure or a reading
    that brings figures in, in a font of its own, grows nothing. */
@@ -171,6 +173,8 @@ export class TickwaveInset extends TickwaveElement {
   #missing: string | null = null;
   #measureSeq = 0;
   #resize: ResizeObserver;
+  /** Fits the measure again as the line's room changes. */
+  #lineRoom = new ResizeObserver(() => this.#fitMeasure());
   #intersect: IntersectionObserver;
 
   constructor() {
@@ -272,6 +276,7 @@ export class TickwaveInset extends TickwaveElement {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#resize.observe(this);
+    this.#lineRoom.observe(this.#line);
     this.#intersect.observe(this);
     addEventListener("beforeprint", this.#print);
   }
@@ -279,6 +284,7 @@ export class TickwaveInset extends TickwaveElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#resize.disconnect();
+    this.#lineRoom.disconnect();
     this.#intersect.disconnect();
     removeEventListener("beforeprint", this.#print);
     this.#becameHidden();
@@ -334,6 +340,8 @@ export class TickwaveInset extends TickwaveElement {
     this.#layoutKey = "";
     this.#layout();
     this.#renderKey();
+    // Fonts that arrived come here too.
+    this.#fitMeasure();
   }
 
   protected update(): void {
@@ -957,6 +965,7 @@ export class TickwaveInset extends TickwaveElement {
       const edges = await l.source.edges(ch, a.start, a.end);
       if (seq !== this.#measureSeq) return;
       this.#measure.innerHTML = measureText(a.measure.what, a.measure.channel, edges.level, edges.ticks, l.info);
+      this.#fitMeasure();
     } catch (e) {
       if (!isAbort(e)) this.fail(e);
     }
@@ -1165,12 +1174,19 @@ export class TickwaveInset extends TickwaveElement {
     this.#read(items);
   }
 
+  /** Shows the measure's parts the line holds whole, the figure always. Not while the line reads:
+   * the measure is hidden then, and #read(null) fits it as it comes back. */
+  #fitMeasure(): void {
+    if (!this.#line.classList.contains("reads")) fitParts(this.#line, this.#measure.children as HTMLCollectionOf<HTMLElement>, 1);
+  }
+
   /** The reading in the line, in place of the measure, as many whole items as fit; null for none. */
   #read(items: readonly Item[] | null): void {
     const r = this.#reading;
     if (!items) {
       this.#line.classList.remove("reads");
       r.replaceChildren();
+      this.#fitMeasure();
       return;
     }
     r.replaceChildren(
@@ -1304,11 +1320,12 @@ export class TickwaveInset extends TickwaveElement {
   }
 }
 
-/** The `measure` readout as HTML: empty when the span says nothing. */
+/** The `measure` readout as HTML, in two parts, the figure and its note: empty when the span says
+ * nothing. */
 export function measureText(what: MeasureKind, channel: string, level: 0 | 1, ticks: Float64Array, info: RecordingInfo): string {
   // To the digit of the channel's own source's tick.
   const step = readingStep(info, [info.channels.findIndex((c) => c.name === channel)].filter((i) => i >= 0));
   const r = measureReading(what, level, ticks, info.timebase, step);
   if (r === null) return "";
-  return `<span class="what">${esc(channel)}</span> ${esc(r.value)} <span class="what">${esc(r.note)}</span>`;
+  return `<span><span class="what">${esc(channel)}</span> ${esc(r.value)}</span><span> <span class="what">${esc(r.note)}</span></span>`;
 }

@@ -22,6 +22,7 @@ import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.ts";
 import { decodeTarget, ViewDecode } from "../decode/tracks.ts";
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
+import { fitParts } from "../render/fit.ts";
 import type { AliasAnnotation, AliasState, AnalysisInfo, ItemAt, Selected } from "../decode/protocol.ts";
 import { DecodePanel, PANEL_CSS } from "./panel.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
@@ -41,10 +42,9 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
   padding: 0 10px 6px 14px; }
 .toolbar .group { display: flex; gap: 4px; align-items: center; }
-/* The roles the sidecar declares, on the toolbar's line between its groups: one line, cut where it
-   runs out of room, so roles arriving with the sidecar move nothing else. It sits at the line's end
-   while it fits; the first entry's margin takes only room to spare, so a key too wide is cut at its
-   end and its first roles stay in view. */
+/* The roles the sidecar declares, on the toolbar's line between its groups: one line, so roles
+   arriving with the sidecar move nothing else. The roles past its room are left off whole from its
+   end (#fitKey), and the rest sit at the line's end. */
 .key { display: flex; flex: 1 1 0; min-width: 0; gap: 12px; overflow: hidden;
   white-space: nowrap; font-size: 13px; color: var(--ink-2, GrayText); }
 .key > :first-child { margin-left: auto; }
@@ -320,6 +320,8 @@ export class TickwaveView extends TickwaveElement {
   #key!: HTMLElement;
   /** What the key shows: the roles it was built from, and the palette. */
   #keyShown: { roles: string; palette: Palette } | null = null;
+  /** Fits the key again as its room changes: the page's width, or the steps beside it. */
+  #keyRoom = new ResizeObserver(() => this.#fitKey());
   /** Counts the texts handed in: one handed in later makes an earlier one's annotations stale. */
   #textSeq = 0;
   /** The sidecar's problems and notes last reported, forgotten when another sidecar replaces it. */
@@ -438,6 +440,7 @@ export class TickwaveView extends TickwaveElement {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#resize.observe(this.#plotBox);
+    this.#keyRoom.observe(this.#key);
     this.#seen.observe(this);
     registryEvents.addEventListener("tickwave-head", this.#onHead);
     this.#clippers = null;
@@ -448,6 +451,7 @@ export class TickwaveView extends TickwaveElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#resize.disconnect();
+    this.#keyRoom.disconnect();
     this.#seen.disconnect();
     registryEvents.removeEventListener("tickwave-head", this.#onHead);
     removeEventListener("scroll", this.#onScroll, { capture: true });
@@ -2312,16 +2316,25 @@ export class TickwaveView extends TickwaveElement {
     if (!p) return;
     const key = { roles: JSON.stringify(roles), palette: p };
     const k = this.#keyShown;
-    if (k && k.roles === key.roles && k.palette === key.palette) return;
-    this.#keyShown = key;
-    this.#key.replaceChildren(
-      ...roles.map((r) => {
-        const look = roleLook(p, roles, r.name)!;
-        const item = document.createElement("span");
-        item.append(swatch(look, p.lineWeight), look.label);
-        return item;
-      }),
-    );
+    if (!k || k.roles !== key.roles || k.palette !== key.palette) {
+      this.#keyShown = key;
+      this.#key.replaceChildren(
+        ...roles.map((r) => {
+          const look = roleLook(p, roles, r.name)!;
+          const item = document.createElement("span");
+          item.append(swatch(look, p.lineWeight), look.label);
+          return item;
+        }),
+      );
+    }
+    // Fonts that arrived come here too, with the same roles and palette.
+    this.#fitKey();
+  }
+
+  /** Shows the key's entries its line holds whole, from the first, and leaves off the rest, the
+   * first too where it doesn't fit. */
+  #fitKey(): void {
+    fitParts(this.#key, this.#key.children as HTMLCollectionOf<HTMLElement>);
   }
 
   #viewChanged(): void {

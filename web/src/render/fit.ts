@@ -1,5 +1,6 @@
-// Text fitted to the room it is drawn in: a note's label cut with an ellipsis, and a name squeezed
-// by fillText's maxWidth, no further than SQUEEZE of its width, then cut as a label is.
+// Text fitted to the room it is drawn in: a note's label cut with an ellipsis, a name squeezed by
+// fillText's maxWidth, no further than SQUEEZE of its width, then cut as a label is, and a line of
+// parts shown as far as it holds them whole.
 
 const ELLIPSIS = "…";
 
@@ -24,4 +25,11 @@ export function elide(text: string, room: number, measure: (s: string) => number
  * six characters would show. */
 export function fitName(name: string, room: number, measure: (s: string) => number): string | null {
   return room > 0 ? elide(name, room / SQUEEZE, measure) : null;
+}
+
+/** Shows as many of `parts`, from the first, as `line` holds whole, and hides the rest. The first
+ * `keep` are shown even where they don't fit. `line` clips what overflows it, on one line. */
+export function fitParts(line: HTMLElement, parts: ArrayLike<HTMLElement>, keep = 0): void {
+  for (let i = 0; i < parts.length; i++) parts[i].hidden = false;
+  for (let n = parts.length; n > keep && line.scrollWidth > line.clientWidth; n--) parts[n - 1].hidden = true;
 }
