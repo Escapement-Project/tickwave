@@ -365,10 +365,12 @@ well as along the capture.
 An analog row's whole range is the least and greatest value in its channel's coarsest overview,
 which are those of all its samples; the row reads that overview first. The plot draws nothing until
 every analog row's overview has landed, come back empty or failed, so the names column, which the
-scales' labels widen, is in place from the first frame. When the channels shown change, it keeps
-its last frame until the new rows' overviews are in. A channel with no overview, as in a merge
-preview whose recording's ticks don't fall on whole merged ticks, shows its name alone, with no
-scale, until the view has read all of it; its range then widens the names column.
+scales' labels widen, is in place from the first frame. When the channels shown change, it keeps its
+last frame until the new rows' overviews are in. A channel with no overview, as in a merge preview
+whose recording's ticks don't fall on whole merged ticks, shows its name alone, with no scale, until
+the view has read all of it; its range then widens the names column. A channel's name the names
+column can't hold squeezes to fit it, to no less than 60 % of its width. Past that it is cut with an
+ellipsis, and left off where fewer than six characters would show.
 
 A mouse over a row reads it at the pointer. An analog channel gives the value of the sample
 there in a label, or the smallest and largest value where one pixel covers several samples; the
@@ -420,18 +422,18 @@ recording in a worker of its own (Loading, above) and draws a track for each ana
 rows, in the tables' order. A track has the rows its decoder lays its items out in, with its name
 and its rows' names in the names column, and under an analysis that reads the wire, a row of its
 items' parts. Where the names column is narrower than the names, as it is on a narrow page, a row's
-name squeezes to fit it, and the track's name squeezes to the room left of its first row's name.
-Zoomed out, each row shows where its items start as a crowded channel shows its edges: a column
-where any starts is filled to the row's height, shaded by the rate they start at on the channels'
-scale, so a steady run reads as one band. A mark along the row's top shows where any is a condition.
-The parts row shows where the rows' items start together, since a part lies inside its item. Zoomed
-in, each item is a box with its fullest label that fits, and the parts row shows each part, in the
-colour of the role that drives it, with its value or, once they're wide enough, its bits. A channel
-on a port that several drivers take turns on, such as SWD's SWDIO or cJTAG's TMSC, is drawn in the
-look of the role that drives each part of its analysis's items. Input not decoded yet is hatched,
-and lost input shaded. A condition is outlined in the attention ink, and a window decoded ahead of
-the pass is pale and dashed, its paint on the wire too. After a change of settings the window on
-screen decodes so at once, and is exact once the pass has passed it.
+name fits the column and the track's name the room left of its first row's name, as a channel's name
+fits the column (above). Zoomed out, each row shows where its items start as a crowded channel shows
+its edges: a column where any starts is filled to the row's height, shaded by the rate they start at
+on the channels' scale, so a steady run reads as one band. A mark along the row's top shows where
+any is a condition. The parts row shows where the rows' items start together, since a part lies
+inside its item. Zoomed in, each item is a box with its fullest label that fits, and the parts row
+shows each part, in the colour of the role that drives it, with its value or, once they're wide
+enough, its bits. A channel on a port that several drivers take turns on, such as SWD's SWDIO or
+cJTAG's TMSC, is drawn in the look of the role that drives each part of its analysis's items. Input
+not decoded yet is hatched, and lost input shaded. A condition is outlined in the attention ink, and
+a window decoded ahead of the pass is pale and dashed, its paint on the wire too. After a change of
+settings the window on screen decodes so at once, and is exact once the pass has passed it.
 
 A recording whose bundle has the tables can lay its tracks out from its first frame when the page
 gives neither `annotations` nor `annotationsText`. A bundle that holds a decode record (DECODING.md,
@@ -505,7 +507,8 @@ An annotation's `paint` draws its channels over its span in its role's look (ANN
 "Roles"). Between the zoom buttons and the menu, a key lists every role the sidecar declares, in
 its order: each its label and a short line drawn as the role's lines are. It is the recording's
 key, not the window's: it changes when the roles or the page's colours do, not as the reader moves.
-It keeps to one line, cut where the toolbar runs out of room.
+It keeps to one line. Where the toolbar has no room for every role, the last roles are left off
+whole, and they come back as the room does.
 
 | Method or property | Does |
 |---|---|
@@ -567,6 +570,8 @@ An annotation's `measure` puts a reading under the trace, taken from the channel
 - `rate` or `period`: the running clock over the span. The note says how many periods it used,
   such as "mean of 31 of 32 periods".
 - `duration`: the time from the channel's first edge in the span to its last.
+
+Where the line has no room for the note, the note is left off whole and the figure stays.
 
 A reading shows only the digits its ticks support. The key to the roles' lines sits on a line of
 its own, under the reading: the roles painted within the annotation's span on the inset's
