@@ -1388,6 +1388,45 @@ fn find<'a>(
     elsewhere: Option<Targets<'_>>,
 ) -> Found<'a> {
     let mut problems: Vec<(Owner<'a>, String)> = Vec::new();
+    let tables = check_head(&file, included, header, recording_file, &mut problems);
+    let heads: Vec<Vec<serde_json::Value>> =
+        included.iter().map(|i| generator_roles(i.text)).collect();
+    let declared: BTreeSet<&str> =
+        roles::names(std::iter::once(&file.role[..]).chain(heads.iter().map(Vec::as_slice)));
+    let item_refs = minor(&file.format).is_some_and(|m| m >= 1);
+    let entries = gather_entries(
+        file.annotation,
+        &file.include,
+        included,
+        header,
+        &mut problems,
+    );
+    let Taken {
+        mut plain,
+        refs,
+        pending,
+    } = take_entries(entries, header, &tables.declared, &declared, &mut problems);
+    let followed = follow_refs(refs, &plain, elsewhere, item_refs, &mut problems);
+    plain.extend(followed);
+    check_places(&plain, header, &mut problems);
+    plain.sort_by_key(|(position, ..)| *position);
+    Found {
+        annotations: plain,
+        pending,
+        analyses_left_out: tables.left_out,
+        problems,
+    }
+}
+
+/// The sidecar's own problems: its format, the recording it names, what it includes, its view and
+/// its analyses, which a reader keeps but for those that break a rule.
+fn check_head<'a>(
+    file: &HandFile,
+    included: &[Included<'a>],
+    header: &Header,
+    recording_file: Option<&str>,
+    problems: &mut Vec<(Owner<'a>, String)>,
+) -> analyses::Read {
     if minor(&file.format).is_none() {
         problems.push((
             Owner::Sidecar,
@@ -1423,25 +1462,17 @@ fn find<'a>(
         }
     }
     problems.extend(
-        declared_in(&file, included)
+        declared_in(file, included)
             .1
             .into_iter()
             .map(|p| (Owner::Sidecar, p)),
     );
-    let heads: Vec<Vec<serde_json::Value>> =
-        included.iter().map(|i| generator_roles(i.text)).collect();
-    let declared: BTreeSet<&str> =
-        roles::names(std::iter::once(&file.role[..]).chain(heads.iter().map(Vec::as_slice)));
-    // Each undeclared name once, where it is first used: a generator that leaves one out paints
-    // with it on line after line.
-    let mut undeclared: BTreeSet<String> = BTreeSet::new();
     if let Some(Err(view_problems)) = file.view.as_ref().map(|v| view::view(v, header)) {
         problems.extend(view_problems.into_iter().map(|p| (Owner::Sidecar, p)));
     }
     // A reader leaves out an analysis that breaks a rule, and keeps the rest of the file.
-    let mut tables = analyses_in(&file, included, header);
+    let mut tables = analyses_in(file, included, header);
     problems.extend(tables.problems.drain(..).map(|p| (Owner::Sidecar, p)));
-    let item_refs = minor(&file.format).is_some_and(|m| m >= 1);
     let listed: BTreeSet<&str> = file.include.iter().map(String::as_str).collect();
     let given: BTreeSet<&str> = included.iter().map(|i| i.name).collect();
     for name in listed.difference(&given) {
@@ -1450,14 +1481,25 @@ fn find<'a>(
     for name in given.difference(&listed) {
         problems.push((Owner::Sidecar, format!("{name}: provided but not included")));
     }
+    tables
+}
 
+/// The entries in sidecar order, with where each comes from: the TOML file's annotations, then
+/// each included file's lines in `include` order, each file's head checked.
+fn gather_entries<'a>(
+    annotation: Vec<Entry>,
+    include: &[String],
+    included: &[Included<'a>],
+    header: &Header,
+    problems: &mut Vec<(Owner<'a>, String)>,
+) -> Vec<(Option<String>, Entry, At<'a>)> {
     // (source, entry, where it came from)
     let mut entries: Vec<(Option<String>, Entry, At<'a>)> = Vec::new();
-    for (i, entry) in file.annotation.into_iter().enumerate() {
+    for (i, entry) in annotation.into_iter().enumerate() {
         entries.push((None, entry, At::Hand(i + 1)));
     }
     // Sidecar order: the TOML file's annotations, then each included file's in `include` order.
-    for inc in in_include_order(&file.include, included) {
+    for inc in in_include_order(include, included) {
         let mut lines = inc
             .text
             .lines()
@@ -1508,7 +1550,30 @@ fn find<'a>(
         }
     }
 
-    let channels = edges_of(header);
+    entries
+}
+
+/// The entries checked one by one, as plain annotations, refs to follow and aliases of decoded
+/// items, each with its position in sidecar order.
+struct Taken<'a> {
+    plain: Vec<(usize, At<'a>, Annotation)>,
+    refs: Vec<(usize, String, String, Entry, At<'a>)>,
+    pending: Vec<(usize, At<'a>, Pending)>,
+}
+
+/// Each entry checked, and taken as a plain annotation, a ref to follow, or an alias of a decoded
+/// item where its ref's first segment names an analysis of `analyses`; `declared` are the roles the
+/// sidecar declares.
+fn take_entries<'a>(
+    entries: Vec<(Option<String>, Entry, At<'a>)>,
+    header: &Header,
+    analyses: &BTreeSet<String>,
+    declared: &BTreeSet<&str>,
+    problems: &mut Vec<(Owner<'a>, String)>,
+) -> Taken<'a> {
+    // Each undeclared name once, where it is first used: a generator that leaves one out paints
+    // with it on line after line.
+    let mut undeclared: BTreeSet<String> = BTreeSet::new();
     let mut seen = BTreeSet::new();
     // (position in sidecar order, where it came from, annotation)
     let mut plain = Vec::with_capacity(entries.len());
@@ -1551,7 +1616,7 @@ fn find<'a>(
             // No analysis takes a generator's name, so a first segment that names an analysis
             // makes the ref a citation.
             let analysis = target.split('/').next().unwrap_or_default();
-            if source.is_none() && tables.declared.contains(analysis) {
+            if source.is_none() && analyses.contains(analysis) {
                 if let Err(why) = Citation::parse(&target) {
                     problems.push((own, format!("{at}: ref {target:?}: {why}")));
                 }
@@ -1630,6 +1695,22 @@ fn find<'a>(
             },
         ));
     }
+    Taken {
+        plain,
+        refs,
+        pending,
+    }
+}
+
+/// Each ref followed to the generated annotation it names, among `plain` or `elsewhere`; one that
+/// names none is a problem.
+fn follow_refs<'a>(
+    refs: Vec<(usize, String, String, Entry, At<'a>)>,
+    plain: &[(usize, At<'a>, Annotation)],
+    elsewhere: Option<Targets<'_>>,
+    item_refs: bool,
+    problems: &mut Vec<(Owner<'a>, String)>,
+) -> Vec<(usize, At<'a>, Annotation)> {
     // A ref names a generated annotation (ANNOTATIONS.md): a name for a decoder's find, not a
     // second name for a hand-written one.
     let by_id: BTreeMap<&str, &Annotation> = if refs.is_empty() {
@@ -1684,9 +1765,17 @@ fn find<'a>(
             },
         ));
     }
-    plain.extend(followed);
+    followed
+}
 
-    for (position, at, a) in &plain {
+/// Where each annotation lies, against the recording's length and channels.
+fn check_places<'a>(
+    plain: &[(usize, At<'a>, Annotation)],
+    header: &Header,
+    problems: &mut Vec<(Owner<'a>, String)>,
+) {
+    let channels = edges_of(header);
+    for (position, at, a) in plain {
         let place = place_problems(
             a.start,
             a.end,
@@ -1700,13 +1789,6 @@ fn find<'a>(
                 .into_iter()
                 .map(|p| (Owner::Entry(*position), format!("{at}: {p}"))),
         );
-    }
-    plain.sort_by_key(|(position, ..)| *position);
-    Found {
-        annotations: plain,
-        pending,
-        analyses_left_out: tables.left_out,
-        problems,
     }
 }
 
