@@ -1031,6 +1031,13 @@ fn cases(b: &[u8]) -> Vec<Case> {
         reheadered(b, |h| data(h, "A")["edges"] = json!(1u64 << 53)),
     ));
     out.push(case(
+        "HD06-source-timebase-2-53",
+        Footer,
+        "source 0's timebase has a term past 2^53",
+        "Header: the terms of every `timebase` are below 2^53",
+        reheadered(b, |h| h["sources"][0]["timebase"] = json!([1u64 << 53, 1])),
+    ));
+    out.push(case(
         "HD07-origin-magnitude",
         Footer,
         "",
