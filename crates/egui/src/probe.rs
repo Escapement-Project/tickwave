@@ -4,6 +4,8 @@
 //! a crowded pixel's edges and share high. A pulse whose edges lie past the answer is measured on
 //! the viewer's query thread once the pointer has rested within it.
 
+use std::ops::Range;
+
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use escapement_tickwave_view::columns::{DigitalColumns, Edges, Grid, State};
@@ -12,7 +14,7 @@ use escapement_tickwave_view::probe::{
     self, AnalogAt, Dense, EdgeAt, Known, Pulse, dense_figures, pulse_figures,
 };
 use escapement_tickwave_view::readouts::format_value;
-use escapement_tickwave_view::{Drawn, Point, Resolution, SpanEdges};
+use escapement_tickwave_view::{AnalogColumns, ChannelInfo, Drawn, Point, Resolution, SpanEdges};
 
 use crate::graph::{Layout, View};
 use crate::palette::Palette;
@@ -191,6 +193,21 @@ fn dense_lines(d: Option<&Dense>, timebase: Ratio, step: Ratio) -> Vec<String> {
     lines
 }
 
+/// What a row's reading reads from, as `read` finds it under the pointer: the frame's view, the
+/// answer held and the recording's facts; the channel's facts and its step; and the tick, with the
+/// column `k` of the answer's grid that holds it, over the ticks [c0, c1).
+struct Head<'a> {
+    view: &'a View,
+    held: &'a Held,
+    facts: &'a Facts,
+    info: &'a ChannelInfo,
+    step: Ratio,
+    tick: i64,
+    k: usize,
+    c0: f64,
+    c1: f64,
+}
+
 /// What the probe reads at `p`: the row there, from the answer `held` holds, drawn over `view`.
 /// `measured` is the last pulse measured, which reads at once anywhere within it.
 #[expect(
@@ -205,7 +222,7 @@ pub(crate) fn read(
     trace: Option<usize>,
     lanes: &[usize],
     facts: &Facts,
-    (flag, flag_word): (Option<usize>, Option<&str>),
+    flag: (Option<usize>, Option<&str>),
     measured: Option<&Measured>,
 ) -> Option<Probed> {
     let (row, rect) = row_at(p, layout, trace.is_some())?;
@@ -223,12 +240,18 @@ pub(crate) fn read(
         return None;
     }
     let k = column_of(&grid, tick)?;
-    let (c0, c1) = (
-        grid.x0 + k as f64 * grid.per,
-        grid.x0 + (k + 1) as f64 * grid.per,
-    );
-    let timebase = facts.timebase;
-    let mut probed = Probed {
+    let head = Head {
+        view,
+        held,
+        facts,
+        info,
+        step,
+        tick,
+        k,
+        c0: grid.x0 + k as f64 * grid.per,
+        c1: grid.x0 + (k + 1) as f64 * grid.per,
+    };
+    let probed = Probed {
         row,
         rect,
         name: info.name.clone(),
@@ -250,195 +273,249 @@ pub(crate) fn read(
             samples,
             lost,
             ..
-        } => {
-            if lost.iter().any(|l| l.start <= tick && tick < l.end) {
-                probed.reading.lines = vec![UNMEASURED.into()];
-                return Some(probed);
-            }
-            let (value, flagged) = match samples {
-                Some(points) => from_points(points, c0, c1, tick),
-                None => (
-                    column_at(columns.min[k], columns.max[k]),
-                    flag_at(held, flag, k),
-                ),
-            };
-            let v = |x: f64| {
-                format_value(
-                    x,
-                    resolution(info.resolution),
-                    &info.unit,
-                    info.significant.map(u32::from),
-                )
-            };
-            let (lines, spot) = match value {
-                AnalogAt::Value(x) => (vec![v(x)?], Spot::Value(x)),
-                // Ends that read alike to the channel's digits read as one value: the digits
-                // can't tell them apart.
-                AnalogAt::Range { min, max } => match (v(min)?, v(max)?) {
-                    (a, b) if a == b => (vec![a], Spot::Value((min + max) / 2.0)),
-                    (a, b) => (vec![format!("{a} to {b}")], Spot::Range(min, max)),
-                },
-                AnalogAt::None => return None,
-            };
-            (probed.reading.lines, probed.spot) = (lines, Some(spot));
-            if flagged && let Some(word) = flag_word {
-                probed.reading.lines.push(word.into());
-            }
-            Some(probed)
-        }
+        } => read_trace(probed, &head, columns, samples.as_deref(), lost, flag),
         Drawn::Digital {
             columns,
             gaps,
             edges,
             crowded,
             ..
-        } => {
-            if gaps.iter().any(|g| g.start <= tick && tick < g.end) {
-                probed.reading.lines = vec![EDGES_LOST.into()];
-                return Some(probed);
-            }
-            let state = columns.state[k];
-            if state == State::None {
-                return None;
-            }
-            let mut lost = (false, false);
-            // Whether the answer says for certain which level the tick is at: from its edges, or
-            // from a column wholly low or high.
-            let certain = edges.is_some() || matches!(state, State::Low | State::High);
-            let (pulse, known) = match edges {
-                Some(spans) => {
-                    let SpanEdges {
-                        span, level, ticks, ..
-                    } = spans.iter().find(|s| s.span.contains(&tick))?;
-                    let e = Edges {
-                        level: *level,
-                        ticks,
-                    };
-                    let (a, b) = (c0.ceil() as i64, c1.ceil() as i64);
-                    let n = ticks.partition_point(|&t| t < b) - ticks.partition_point(|&t| t < a);
-                    if n > 1 {
-                        let whole = Known {
-                            start: span.start,
-                            end: span.end,
-                        };
-                        let d = probe::dense_from_edges(&e, c0, c1, whole);
-                        probed.reading.lines = dense_lines(Some(&d), timebase, step);
-                        return Some(probed);
-                    }
-                    // Where `around` cuts the span, its edges past `around` aren't in hand.
-                    let known = Known {
-                        start: if span.start > around.start {
-                            span.start
-                        } else {
-                            i64::MIN / 2
-                        },
-                        end: if span.end < around.end {
-                            span.end
-                        } else {
-                            i64::MAX / 2
-                        },
-                    };
-                    lost = (
-                        gaps.iter().any(|g| g.end == known.start),
-                        gaps.iter().any(|g| g.start == known.end),
-                    );
-                    let p = probe::pulse_from_edges(&e, span.start, span.end, known, tick);
-                    (p, known)
-                }
-                None => {
-                    let level = match state {
-                        State::Low => false,
-                        State::High => true,
-                        State::Rise | State::Fall => level_in(columns, &grid, k, tick)?,
-                        State::Busy | State::None => {
-                            let d = (crowded.iter().find(|x| x.0 == k).map(|x| x.1))
-                                .or_else(|| exact_column(columns, k));
-                            probed.reading.lines = dense_lines(d.as_ref(), timebase, step);
-                            return Some(probed);
-                        }
-                    };
-                    let unread = Pulse {
-                        level,
-                        start: EdgeAt::Unread,
-                        end: EdgeAt::Unread,
-                        next: EdgeAt::Unread,
-                    };
-                    let whole = Known {
-                        start: i64::MIN / 2,
-                        end: i64::MAX / 2,
-                    };
-                    (unread, whole)
-                }
-            };
-            // A measured pulse reads wherever it holds the tick, but not over a level the answer
-            // is certain of and it isn't: an Open end holds every later tick, past edges written
-            // since. Nor past a gap of lost edges that bounds it: past that is another pulse,
-            // where a recording still being written only moves its known end on.
-            let (pulse, known) = match measured {
-                Some(m)
-                    if !probe::complete(&pulse)
-                        && m.channel == channel
-                        && within(&m.pulse, tick)
-                        && !(m.lost.0 && tick < m.known.start)
-                        && !(m.lost.1 && tick >= m.known.end)
-                        && (!certain || m.pulse.level == pulse.level) =>
-                {
-                    lost = m.lost;
-                    let open = [m.pulse.start, m.pulse.end, m.pulse.next].contains(&EdgeAt::Open);
-                    if open && m.length != facts.length {
-                        probed.stale = Some(Measure {
-                            channel,
-                            pulse: Pulse {
-                                end: if m.pulse.end == EdgeAt::Open {
-                                    EdgeAt::Unread
-                                } else {
-                                    m.pulse.end
-                                },
-                                next: if m.pulse.next == EdgeAt::Open {
-                                    EdgeAt::Unread
-                                } else {
-                                    m.pulse.next
-                                },
-                                ..m.pulse
-                            },
-                            tick,
-                            // Searched to the end of what was known then: the pointer may be
-                            // past an edge written since.
-                            after: m.known.end - 1,
-                        });
-                    }
-                    (m.pulse, m.known)
-                }
-                _ => (pulse, known),
-            };
-            if !probe::complete(&pulse) {
-                let level = if pulse.level { "high" } else { "low" };
-                probed.reading.lines = vec![level.into(), MEASURING.into()];
-                probed.reading.measuring = true;
-                probed.wants = Some(Measure {
-                    channel,
-                    pulse,
-                    tick,
-                    after: tick,
-                });
-                return Some(probed);
-            }
-            probed.reading.lines = pulse_lines(&pulse, timebase, known, step, lost);
-            if let (EdgeAt::Tick(start), EdgeAt::Tick(end)) = (pulse.start, pulse.end) {
-                let next = pulse.next.tick();
-                probed.mark = Some(Mark {
-                    level: pulse.level,
-                    start,
-                    end,
-                    next,
-                });
-                let last = next.unwrap_or(end);
-                probed.under = (view.x(start as f64) + view.x(last as f64)) / 2.0;
-            }
-            Some(probed)
-        }
+        } => read_lane(
+            probed,
+            &head,
+            columns,
+            gaps,
+            edges.as_deref(),
+            crowded,
+            measured,
+        ),
         _ => None,
     }
+}
+
+/// An analog channel's reading, as the trace's: the value or the range its column draws at the
+/// tick, marked by a spot, and `flag`'s word where the flag is high there.
+fn read_trace(
+    mut probed: Probed,
+    head: &Head,
+    columns: &AnalogColumns,
+    samples: Option<&[Point]>,
+    lost: &[Range<i64>],
+    (flag, flag_word): (Option<usize>, Option<&str>),
+) -> Option<Probed> {
+    let Head {
+        held,
+        info,
+        tick,
+        k,
+        c0,
+        c1,
+        ..
+    } = *head;
+    if lost.iter().any(|l| l.start <= tick && tick < l.end) {
+        probed.reading.lines = vec![UNMEASURED.into()];
+        return Some(probed);
+    }
+    let (value, flagged) = match samples {
+        Some(points) => from_points(points, c0, c1, tick),
+        None => (
+            column_at(columns.min[k], columns.max[k]),
+            flag_at(held, flag, k),
+        ),
+    };
+    let v = |x: f64| {
+        format_value(
+            x,
+            resolution(info.resolution),
+            &info.unit,
+            info.significant.map(u32::from),
+        )
+    };
+    let (lines, spot) = match value {
+        AnalogAt::Value(x) => (vec![v(x)?], Spot::Value(x)),
+        // Ends that read alike to the channel's digits read as one value: the digits
+        // can't tell them apart.
+        AnalogAt::Range { min, max } => match (v(min)?, v(max)?) {
+            (a, b) if a == b => (vec![a], Spot::Value((min + max) / 2.0)),
+            (a, b) => (vec![format!("{a} to {b}")], Spot::Range(min, max)),
+        },
+        AnalogAt::None => return None,
+    };
+    (probed.reading.lines, probed.spot) = (lines, Some(spot));
+    if flagged && let Some(word) = flag_word {
+        probed.reading.lines.push(word.into());
+    }
+    Some(probed)
+}
+
+/// A digital channel's reading, as a lane's: the pulse at the tick, from the answer's edges or
+/// the pulse `measured`, marked on the lane, else asked to be measured; or a crowded pixel's
+/// figures.
+fn read_lane(
+    mut probed: Probed,
+    head: &Head,
+    columns: &DigitalColumns,
+    gaps: &[Range<i64>],
+    edges: Option<&[SpanEdges]>,
+    crowded: &[(usize, Dense)],
+    measured: Option<&Measured>,
+) -> Option<Probed> {
+    let Head {
+        view,
+        held,
+        facts,
+        step,
+        tick,
+        k,
+        c0,
+        c1,
+        ..
+    } = *head;
+    let (grid, around) = (held.answer.grid, &held.answer.around);
+    let (timebase, channel) = (facts.timebase, probed.reading.channel);
+    if gaps.iter().any(|g| g.start <= tick && tick < g.end) {
+        probed.reading.lines = vec![EDGES_LOST.into()];
+        return Some(probed);
+    }
+    let state = columns.state[k];
+    if state == State::None {
+        return None;
+    }
+    let mut lost = (false, false);
+    // Whether the answer says for certain which level the tick is at: from its edges, or
+    // from a column wholly low or high.
+    let certain = edges.is_some() || matches!(state, State::Low | State::High);
+    let (pulse, known) = match edges {
+        Some(spans) => {
+            let SpanEdges {
+                span, level, ticks, ..
+            } = spans.iter().find(|s| s.span.contains(&tick))?;
+            let e = Edges {
+                level: *level,
+                ticks,
+            };
+            let (a, b) = (c0.ceil() as i64, c1.ceil() as i64);
+            let n = ticks.partition_point(|&t| t < b) - ticks.partition_point(|&t| t < a);
+            if n > 1 {
+                let whole = Known {
+                    start: span.start,
+                    end: span.end,
+                };
+                let d = probe::dense_from_edges(&e, c0, c1, whole);
+                probed.reading.lines = dense_lines(Some(&d), timebase, step);
+                return Some(probed);
+            }
+            // Where `around` cuts the span, its edges past `around` aren't in hand.
+            let known = Known {
+                start: if span.start > around.start {
+                    span.start
+                } else {
+                    i64::MIN / 2
+                },
+                end: if span.end < around.end {
+                    span.end
+                } else {
+                    i64::MAX / 2
+                },
+            };
+            lost = (
+                gaps.iter().any(|g| g.end == known.start),
+                gaps.iter().any(|g| g.start == known.end),
+            );
+            let p = probe::pulse_from_edges(&e, span.start, span.end, known, tick);
+            (p, known)
+        }
+        None => {
+            let level = match state {
+                State::Low => false,
+                State::High => true,
+                State::Rise | State::Fall => level_in(columns, &grid, k, tick)?,
+                State::Busy | State::None => {
+                    let d = (crowded.iter().find(|x| x.0 == k).map(|x| x.1))
+                        .or_else(|| exact_column(columns, k));
+                    probed.reading.lines = dense_lines(d.as_ref(), timebase, step);
+                    return Some(probed);
+                }
+            };
+            let unread = Pulse {
+                level,
+                start: EdgeAt::Unread,
+                end: EdgeAt::Unread,
+                next: EdgeAt::Unread,
+            };
+            let whole = Known {
+                start: i64::MIN / 2,
+                end: i64::MAX / 2,
+            };
+            (unread, whole)
+        }
+    };
+    // A measured pulse reads wherever it holds the tick, but not over a level the answer
+    // is certain of and it isn't: an Open end holds every later tick, past edges written
+    // since. Nor past a gap of lost edges that bounds it: past that is another pulse,
+    // where a recording still being written only moves its known end on.
+    let (pulse, known) = match measured {
+        Some(m)
+            if !probe::complete(&pulse)
+                && m.channel == channel
+                && within(&m.pulse, tick)
+                && !(m.lost.0 && tick < m.known.start)
+                && !(m.lost.1 && tick >= m.known.end)
+                && (!certain || m.pulse.level == pulse.level) =>
+        {
+            lost = m.lost;
+            let open = [m.pulse.start, m.pulse.end, m.pulse.next].contains(&EdgeAt::Open);
+            if open && m.length != facts.length {
+                probed.stale = Some(Measure {
+                    channel,
+                    pulse: Pulse {
+                        end: if m.pulse.end == EdgeAt::Open {
+                            EdgeAt::Unread
+                        } else {
+                            m.pulse.end
+                        },
+                        next: if m.pulse.next == EdgeAt::Open {
+                            EdgeAt::Unread
+                        } else {
+                            m.pulse.next
+                        },
+                        ..m.pulse
+                    },
+                    tick,
+                    // Searched to the end of what was known then: the pointer may be
+                    // past an edge written since.
+                    after: m.known.end - 1,
+                });
+            }
+            (m.pulse, m.known)
+        }
+        _ => (pulse, known),
+    };
+    if !probe::complete(&pulse) {
+        let level = if pulse.level { "high" } else { "low" };
+        probed.reading.lines = vec![level.into(), MEASURING.into()];
+        probed.reading.measuring = true;
+        probed.wants = Some(Measure {
+            channel,
+            pulse,
+            tick,
+            after: tick,
+        });
+        return Some(probed);
+    }
+    probed.reading.lines = pulse_lines(&pulse, timebase, known, step, lost);
+    if let (EdgeAt::Tick(start), EdgeAt::Tick(end)) = (pulse.start, pulse.end) {
+        let next = pulse.next.tick();
+        probed.mark = Some(Mark {
+            level: pulse.level,
+            start,
+            end,
+            next,
+        });
+        let last = next.unwrap_or(end);
+        probed.under = (view.x(start as f64) + view.x(last as f64)) / 2.0;
+    }
+    Some(probed)
 }
 
 /// Whether the flag channel `flag` is high anywhere in column `k`, where the answer holds its
