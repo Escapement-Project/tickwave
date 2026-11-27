@@ -38,6 +38,7 @@ import {
   type Grid,
 } from "./columns.ts";
 import { boxAt, DASH, drawTracks, PALE, trackGutter, trackHeight, type Box, type DecodedPaint, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
+import { fitName } from "./fit.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
 import { looks } from "./shade.ts";
@@ -986,9 +987,12 @@ export class Plot {
 
     // The name, and an analog row's scale.
     ctx.fillStyle = this.hoverRow !== null && l.rows[this.hoverRow] === r ? p.ink : p.ink2;
-    ctx.font = this.#font(this.config.labelPx, 500);
+    const nameFont = this.#font(this.config.labelPx, 500);
+    const room = l.plotLeft - 10 - this.grip;
+    const name = fitName(c.name, room, (s) => this.measure(s, nameFont));
+    ctx.font = nameFont;
     ctx.textAlign = "left";
-    ctx.fillText(c.name, 6 + this.grip, r.top + r.height / 2 + 4, l.plotLeft - 10 - this.grip);
+    if (name) ctx.fillText(name, 6 + this.grip, r.top + r.height / 2 + 4, room);
     if (r.range && c.kind === "analog") {
       // Each label sits on its rule, the top one under it and the bottom one over it.
       const m = r.range.marks;

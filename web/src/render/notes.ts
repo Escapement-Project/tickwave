@@ -3,6 +3,8 @@
 // Then each label goes in the room its lane leaves around its bracket: whole if it fits, cut with
 // an ellipsis if not, and left off when fewer than six characters would show. A bracket with no free lane is not drawn.
 
+import { elide } from "./fit.ts";
+
 export interface NoteIn {
   readonly id: string;
   readonly start: number;
@@ -27,21 +29,6 @@ export interface NoteOut {
   /** The extent the note takes in its lane: bracket and label. */
   readonly left: number;
   readonly right: number;
-}
-
-const ELLIPSIS = "…";
-
-/** The longest prefix of `text` that, with an ellipsis, fits `room`; null below `least` characters. */
-export function elide(text: string, room: number, measure: (s: string) => number, least = 6): string | null {
-  if (measure(text) <= room) return text;
-  let lo = 0;
-  let hi = text.length;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (measure(text.slice(0, mid).trimEnd() + ELLIPSIS) <= room) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo >= least ? text.slice(0, lo).trimEnd() + ELLIPSIS : null;
 }
 
 export function layoutNotes(

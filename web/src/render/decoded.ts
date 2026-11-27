@@ -9,6 +9,7 @@
 import type { Palette } from "../palette.ts";
 import type { Columns, ItemKey, LaneAnswer } from "../decode/protocol.ts";
 import type { Ratio } from "../source.ts";
+import { fitName } from "./fit.ts";
 import { band, rate } from "./shade.ts";
 
 /** A lane's height, as egui's track's. */
@@ -174,20 +175,23 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
   const spec = row.spec;
   const laneTop = (l: number) => row.top + l * LANE_PX;
   // The analysis's name at the names column's left, and each named row's beside the plot. The
-  // column can be narrower than they are: a row's name squeezes to it where it alone overflows it,
-  // and the analysis's name to the room left of its first lane's row name, so neither runs into
-  // the other.
+  // column can be narrower than they are: a row's name fits the column (fitName) where it alone
+  // overflows it, and the analysis's name the room left of its first lane's row name, so neither
+  // runs into the other.
   const labelFont = d.font(d.labelPx, 500);
   ctx.font = labelFont;
+  const measure = (s: string) => d.measure(s, labelFont);
   const column = plotLeft - 12;
-  const first = spec.rows.find(([lane]) => lane === 0);
-  const room = first ? column - Math.min(d.measure(first[1], labelFont), column) - NAME_GAP : plotLeft - 10;
+  const rows = spec.rows.map(([lane, name]) => [lane, fitName(name, column, measure)] as const);
+  const first = rows.find(([lane]) => lane === 0)?.[1];
+  const room = first ? column - Math.min(measure(first), column) - NAME_GAP : column;
+  const label = fitName(spec.label, room, measure);
   ctx.textAlign = "left";
   ctx.fillStyle = p.ink;
-  if (room > 0) ctx.fillText(spec.label, 6, laneTop(0) + LANE_PX / 2 + 4, room);
+  if (label) ctx.fillText(label, 6, laneTop(0) + LANE_PX / 2 + 4, room);
   ctx.textAlign = "right";
   ctx.fillStyle = p.ink2;
-  for (const [lane, name] of spec.rows) ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4, column);
+  for (const [lane, name] of rows) if (name) ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4, column);
   ctx.textAlign = "left";
 
   ctx.save();

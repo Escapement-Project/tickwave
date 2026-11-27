@@ -8,6 +8,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
+import { SQUEEZE } from "../src/render/fit.ts";
 
 const PAGE = "/e2e/pages/aliases.html";
 const RECORD = "fixtures/swd-long-aliases.record.tickwave";
@@ -484,6 +485,45 @@ test("an alias's inset whose span the decode skips keeps every row", async ({ pa
   const skipped = page.locator("#i");
   await expect.poll(() => skipped.evaluate((i) => i.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 30_000 }).not.toBe("");
   expect((await height(skipped)) - fitted, "the errors row too").toBe(24);
+});
+
+test("no name in a names column is squeezed past SQUEEZE of its width, down to a 100 px page", async ({ page }) => {
+  // Each text drawn with a maxWidth, checked against its own width in its own font: a name squeezed
+  // further is cut or left off (fitName). The sessions' inset holds a track's name and its rows';
+  // energy's view a channel's, under_range, that a narrow column can't hold.
+  test.skip(!existsSync(SESSIONS), "needs target/release/tickwave: scripts/generate.ts writes the fixture with it");
+  await page.addInitScript(() => {
+    const drawn: [string, number, string][] = [];
+    (window as unknown as { drawn: typeof drawn }).drawn = drawn;
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text: string, x: number, y: number, maxWidth?: number) {
+      if (maxWidth === undefined) return fill.call(this, text, x, y);
+      drawn.push([text, maxWidth, this.font]);
+      return fill.call(this, text, x, y, maxWidth);
+    };
+  });
+  const pages = [
+    { url: `/e2e/pages/inset.html?src=${SESSIONS}&annotation=member`, id: "#i", wide: ["SWCLK", "SWDIO", "sessions"] },
+    { url: "/e2e/pages/view.html?open&src=fixtures/energy.tickwave", id: "#v", wide: ["under_range"] },
+  ];
+  for (const { url, id, wide } of pages) {
+    for (const width of [100, 160, 288]) {
+      await page.setViewportSize({ width, height: 600 });
+      await page.goto(url);
+      await settled(page.locator(id));
+      const { names, squeezed } = await page.evaluate((least) => {
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        const drawn = (window as unknown as { drawn: [string, number, string][] }).drawn;
+        const squeezed = drawn.flatMap(([text, room, font]) => {
+          ctx.font = font;
+          return room < least * ctx.measureText(text).width - 0.5 ? [`${text} in ${room.toFixed(1)} px`] : [];
+        });
+        return { names: drawn.map(([text]) => text), squeezed };
+      }, SQUEEZE);
+      expect(squeezed, `${url} at ${width} px`).toEqual([]);
+      if (width === 288) expect(names, `${url}: the names drawn whole`).toEqual(expect.arrayContaining(wide));
+    }
+  }
 });
 
 test("an alias's inset whose decode fails to load says so, and lays out its rows", async ({ page }) => {

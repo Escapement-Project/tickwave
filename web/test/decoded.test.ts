@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { drawTracks, laidOut, LANE_PX, PALE, windowLayout, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
+import { SQUEEZE } from "../src/render/fit.ts";
 import type { DensityRow, ItemAnswer, LaneAnswer } from "../src/decode/protocol.ts";
 import type { Palette } from "../src/palette.ts";
 
@@ -165,9 +166,17 @@ test("a zoomed-out parts row's band takes the opacity of every row's starts in i
 /** Every text 7 px a character, as a test's font measures. */
 const measure = (text: string) => 7 * text.length;
 
-/** Where each name of a track called `label`, its first lane's row `row` and another's `second`,
- * is drawn in a names column ending at `plotLeft`: its left and right, squeezed to its maxWidth. */
-function names(label: string, row: string, second: string, plotLeft: number): Map<string, [number, number]> {
+/** A name as it is drawn: its text, whole or cut, its left and right, and the share of its width
+ * fillText squeezed it to. */
+interface Drawn {
+  readonly text: string;
+  readonly at: readonly [number, number];
+  readonly squeeze: number;
+}
+
+/** How each name of a track called `label`, its first lane's row `row` and another's `second`, is
+ * drawn in a names column ending at `plotLeft`, by the name; a name left off is missing. */
+function names(label: string, row: string, second: string, plotLeft: number): Map<string, Drawn> {
   const { ctx, texts } = recorder();
   const spec = { label, lanes: 2, parts: false, rows: [[0, row], [1, second]] as const, roles: [] };
   const d: DrawTracks = {
@@ -188,10 +197,14 @@ function names(label: string, row: string, second: string, plotLeft: number): Ma
     selected: null,
   };
   drawTracks(d);
-  const out = new Map<string, [number, number]>();
+  const out = new Map<string, Drawn>();
   for (const t of texts) {
     const w = Math.min(measure(t.text), t.maxWidth ?? Infinity);
-    out.set(t.text, t.align === "right" ? [t.x - w, t.x] : [t.x, t.x + w]);
+    // The track's name is drawn on the left, its rows' names on the right.
+    const of = [label, row, second].find(
+      (n) => (t.align === "right") === (n !== label) && (t.text === n || (t.text.endsWith("…") && n.startsWith(t.text.slice(0, -1)))),
+    );
+    if (of !== undefined) out.set(of, { text: t.text, at: t.align === "right" ? [t.x - w, t.x] : [t.x, t.x + w], squeeze: w / measure(t.text) });
   }
   return out;
 }
@@ -199,29 +212,38 @@ function names(label: string, row: string, second: string, plotLeft: number): Ma
 test("a track's name and its first row's keep apart in a names column narrower than they are", () => {
   // "SWD sessions" is 84 px and "sessions" 56: with the 12 px between them and 14 of margin, they
   // want a column ending at 166. A plot that caps it at 126, as a 420 px inset's 30 % does: the
-  // column runs from 6 to 120, so the name has 114 − 56 − 12 = 46 px.
+  // column runs from 6 to 120, so the name has 114 − 56 − 12 = 46 px. Whole it would squeeze to
+  // 55 %, under SQUEEZE: cut to the ten characters 46 px holds at that squeeze.
   const at = names("SWD sessions", "sessions", "groups", 126);
-  assert.deepEqual(at.get("SWD sessions"), [6, 52]);
-  assert.deepEqual(at.get("sessions"), [64, 120]);
+  assert.deepEqual([at.get("SWD sessions")?.text, at.get("SWD sessions")?.at], ["SWD sessi…", [6, 52]]);
+  assert.deepEqual(at.get("sessions")?.at, [64, 120]);
   // A row's name alone wider than the column squeezes to it, and leaves the track's name no room.
   const narrow = names("SWD", "transfers", "parts", 50);
-  assert.deepEqual(narrow.get("transfers"), [6, 44]);
+  assert.deepEqual([narrow.get("transfers")?.text, narrow.get("transfers")?.at], ["transfers", [6, 44]]);
   assert.equal(narrow.has("SWD"), false, "no room for the track's name");
-  // Every column from 40 px to past what the names want: the track's name ends NAME_GAP short of
-  // its first row's, both in the column, and the row under it in the column.
+  // Past SQUEEZE a row's name is cut too.
+  assert.equal(names("SWD", "transfers", "parts", 44).get("transfers")?.text, "transf…");
+  // Escapement's landing at a 288 px figure: 6 px left for the track's name, which is left off
+  // rather than squashed.
+  assert.equal(names("SWD sessions", "sessions", "groups", 86).has("SWD sessions"), false);
+  // Every column from 40 px to past what the names want: each name drawn is squeezed no further
+  // than SQUEEZE, whole or cut to six characters or more, inside the column; the track's name ends
+  // NAME_GAP short of its first row's.
   for (const [label, row] of [["SWD sessions", "sessions"], ["SWD", "transfers"]]) {
     for (let plotLeft = 40; plotLeft <= 200; plotLeft++) {
       const at = names(label, row, "groups", plotLeft);
-      const [left, right] = at.get(row)!;
-      assert.ok(left >= 6 && right <= plotLeft - 6, `${row} in the column at ${plotLeft}`);
+      for (const [n, drawn] of at) {
+        assert.ok(drawn.squeeze >= SQUEEZE - 1e-9, `${n} squeezed to ${drawn.squeeze} at ${plotLeft}`);
+        assert.ok(drawn.text === n || drawn.text.length >= 7, `${n} cut to ${drawn.text} at ${plotLeft}`);
+        assert.ok(drawn.at[0] >= 6 && drawn.at[1] <= plotLeft - 6, `${n} in the column at ${plotLeft}`);
+      }
       const name = at.get(label);
-      if (name) assert.ok(name[0] >= 6 && name[1] + 12 <= left, `${label} clear of ${row} at ${plotLeft}: ${name}, ${left}`);
-      const [l2, r2] = at.get("groups")!;
-      assert.ok(l2 >= 6 && r2 <= plotLeft - 6, `groups in the column at ${plotLeft}`);
+      const first = at.get(row);
+      if (name && first) assert.ok(name.at[1] + 12 <= first.at[0], `${label} clear of ${row} at ${plotLeft}: ${name.at}, ${first.at}`);
     }
   }
   // Where the column holds them, the name is drawn whole.
-  assert.deepEqual(names("SWD sessions", "sessions", "groups", 166).get("SWD sessions"), [6, 90]);
+  assert.deepEqual(names("SWD sessions", "sessions", "groups", 166).get("SWD sessions"), { text: "SWD sessions", at: [6, 90], squeeze: 1 });
 });
 
 /** SWD's track: one lane a row, and its parts row. */
