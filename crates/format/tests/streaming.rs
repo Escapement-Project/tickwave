@@ -662,6 +662,49 @@ fn a_finish_that_contradicts_the_items_is_refused() {
     ));
 }
 
+/// What a finish is told besides the length must fit the recording: extras for no more sources
+/// than it has, none of a key its source states already, and losses after the last sample only
+/// for an analog channel.
+#[test]
+fn a_finish_whose_extras_or_losses_dont_fit_the_recording_is_refused() {
+    let finish = |d: Declaration, f: Finish| {
+        let w = Writer::new(d, options()).unwrap();
+        w.finish(100, &[100], f)
+    };
+    let extra = |key: &str| BTreeMap::from([(key.to_owned(), "1".to_owned())]);
+    let extras = Finish {
+        extra: vec![extra("a"), extra("b")],
+        ..Finish::default()
+    };
+    assert!(matches!(
+        finish(declaration(), extras),
+        Err(WriteError::Extras {
+            given: 2,
+            sources: 1
+        })
+    ));
+    let mut stated = declaration();
+    stated.sources[0].extra = extra("probe");
+    let again = Finish {
+        extra: vec![extra("probe")],
+        ..Finish::default()
+    };
+    assert!(matches!(
+        finish(stated, again),
+        Err(WriteError::Extra { index: 0, key }) if key == "probe"
+    ));
+    for c in [0, 2] {
+        let lost = Finish {
+            lost_after: BTreeMap::from([(c, 3)]),
+            ..Finish::default()
+        };
+        assert!(
+            matches!(finish(declaration(), lost), Err(WriteError::LostAfterChannel(n)) if n == c),
+            "channel {c}"
+        );
+    }
+}
+
 /// A gap from 30 to 100, learned before the flush at 100 that its end starts: A is high from 10,
 /// low from the gap's end, then high and low again at 150 and 160, high at 170, and the
 /// recording is finished at `end` or repaired there.
