@@ -1040,7 +1040,7 @@ fn cases(b: &[u8]) -> Vec<Case> {
     out.push(case(
         "HD07-origin-magnitude",
         Footer,
-        "",
+        "origin or align is past 2^53",
         "Header: every `origin` has a magnitude below 2^53",
         reheadered(b, |h| h["sources"][0]["origin"] = json!(-(1i64 << 53))),
     ));
@@ -1061,7 +1061,7 @@ fn cases(b: &[u8]) -> Vec<Case> {
     out.push(case(
         "HD10-stretch-past-2",
         Footer,
-        "",
+        "stretch lies outside 1/2 to 2",
         "Header: a `stretch` lies in 1/2..=2",
         reheadered(b, |h| h["sources"][0]["stretch"] = json!([3, 1])),
     ));
@@ -1516,14 +1516,14 @@ fn cases(b: &[u8]) -> Vec<Case> {
     out.push(case(
         "HD16-m-below-half",
         Footer,
-        "",
+        "is below 1/2",
         "Times: a reader refuses a source whose `m_s` is below 1/2",
         two_sources(Value::Null, json!([4_000_000, 1])),
     ));
     out.push(case(
         "HD17-m-terms-past-2-53",
         Footer,
-        "",
+        "has a term past 2^53 in lowest terms",
         "Times: a reader refuses a source whose `a` or `b` reaches 2^53",
         two_sources(json!([(1u64 << 52) + 1, 1u64 << 52]), json!([3, 1])),
     ));
