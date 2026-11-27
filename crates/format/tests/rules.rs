@@ -2153,6 +2153,267 @@ fn each_rule_is_refused_where_the_spec_puts_it() {
     );
 }
 
+// --- What verify says ---------------------------------------------------------------------------
+
+/// Channel `name`'s digital data in `r`.
+fn digital_in<'a>(r: &'a mut Recording, name: &str) -> &'a mut Digital {
+    let c = r.channels.iter_mut().find(|c| c.name == name).unwrap();
+    let ChannelData::Digital(d) = &mut c.data else {
+        panic!("{name} is digital")
+    };
+    d
+}
+
+/// Channel `name`'s analog data in `r`.
+fn analog_in<'a>(r: &'a mut Recording, name: &str) -> &'a mut Analog {
+    let c = r.channels.iter_mut().find(|c| c.name == name).unwrap();
+    let ChannelData::Analog(a) = &mut c.data else {
+        panic!("{name} is analog")
+    };
+    a
+}
+
+/// The base recording with `edit` made to it.
+fn recording_with(edit: impl FnOnce(&mut Recording)) -> Recording {
+    let mut r = base_recording();
+    edit(&mut r);
+    r
+}
+
+/// Channel `c`'s overview block record `n`.
+fn overview_block_of(file: &[u8], c: u32, n: usize) -> Rec {
+    of_channel(file, Kind::OverviewBlock, c)[n]
+}
+
+/// What `verify` says of `base()`, or of it edited, against `base_recording()`, or it changed: one
+/// case for each mismatch it names, with the message it gives. The rest it can't give of a file a
+/// reader takes whole, listed under the table.
+#[test]
+fn verify_names_each_way_a_file_and_its_recording_differ() {
+    use escapement_tickwave_format::header::{Kept, Offset};
+    use escapement_tickwave_format::verify::VerifyError;
+    let b = base();
+    let base_file = || b.clone();
+    let mut cases: Vec<(String, Vec<u8>, Recording)> = vec![
+        (
+            "the timebase differs".into(),
+            base_file(),
+            recording_with(|r| r.timebase = Ratio::integer(2_000_000).unwrap()),
+        ),
+        (
+            "the channel count differs".into(),
+            base_file(),
+            recording_with(|r| {
+                r.channels.remove(1);
+            }),
+        ),
+        (
+            "the derived channels differ".into(),
+            base_file(),
+            recording_with(|r| r.derived[0].unit = "mW".into()),
+        ),
+        (
+            "the number of sources differs".into(),
+            base_file(),
+            recording_with(|r| {
+                let again = r.sources[0].clone();
+                r.sources.push(again);
+            }),
+        ),
+        (
+            "source 0: the format, timebase, origin, align or stretch differs".into(),
+            base_file(),
+            recording_with(|r| r.sources[0].format = SourceFormat::Other("else".into())),
+        ),
+        (
+            "channel A: the names differ".into(),
+            base_file(),
+            recording_with(|r| r.channels[0].source_name = "b".into()),
+        ),
+        (
+            "channel A: the source differs".into(),
+            base_file(),
+            recording_with(|r| r.channels[0].source = 1),
+        ),
+        (
+            "channel A: the offset or the kept span differs".into(),
+            base_file(),
+            recording_with(|r| {
+                r.channels[0].shaping.offset = Some(Offset {
+                    ticks: 5,
+                    kind: "delay".into(),
+                });
+                r.channels[0].shaping.kept = Some(Kept {
+                    from: 0,
+                    to: LENGTH,
+                });
+            }),
+        ),
+        (
+            "channel A: the kind, initial level, sampling or coding differs".into(),
+            base_file(),
+            recording_with(|r| digital_in(r, "A").initial = true),
+        ),
+        (
+            "channel A: a gap differs".into(),
+            base_file(),
+            recording_with(|r| digital_in(r, "A").gaps[0].level = false),
+        ),
+        (
+            "channel V: a run differs".into(),
+            base_file(),
+            recording_with(|r| analog_in(r, "V").breaks[0].lost = 4),
+        ),
+        // V's block holding tick 1,000 is the first to end past it.
+        (
+            "channel V: a block ends at tick 1060, past the source's length, 1000".into(),
+            base_file(),
+            recording_with(|r| r.length = 1_000),
+        ),
+        (
+            "channel A: edge at source tick 34 differs".into(),
+            base_file(),
+            recording_with(|r| {
+                let mut edges = edges_a();
+                edges[3] = 35;
+                digital_in(r, "A").edges = Box::new(edges.into_iter());
+            }),
+        ),
+        (
+            "channel V: sample 10 differs".into(),
+            base_file(),
+            recording_with(|r| {
+                analog_in(r, "V").samples = Samples::I64(
+                    coding(),
+                    Box::new((0..COUNT).map(|i| (i % 4000) as i64 - 2000 + i64::from(i == 10))),
+                )
+            }),
+        ),
+        (
+            "channel A: the end, count or gaps differ".into(),
+            base_file(),
+            recording_with(|r| digital_in(r, "A").end = LENGTH - 1),
+        ),
+        (
+            "channel V: the first tick, count, breaks or losses differ".into(),
+            base_file(),
+            recording_with(|r| analog_in(r, "V").lost_after = 1),
+        ),
+        (
+            "channel A: the source holds more than the file".into(),
+            base_file(),
+            recording_with(|r| {
+                let mut edges = edges_a();
+                edges.push(900);
+                digital_in(r, "A").edges = Box::new(edges.into_iter());
+            }),
+        ),
+        (
+            "the content id does not match the content".into(),
+            reheadered(&b, |h| {
+                let id = h["content_id"].as_str().unwrap().to_owned();
+                let last = if id.ends_with('0') { "1" } else { "0" };
+                h["content_id"] = json!(format!("{}{last}", &id[..id.len() - 1]));
+            }),
+            base_recording(),
+        ),
+        // A recording longer than the file: its blocks never reach its length, so the content
+        // ends no ladder, and settles none of the blocks the file writes at its end.
+        (
+            "channel 0: overview block 0 of level 2^4 is out of place: the content settles no \
+             such block there"
+                .into(),
+            base_file(),
+            recording_with(|r| r.length = LENGTH + 1_000),
+        ),
+    ];
+    // An overview block whose frame holds other numbers, of the same length decoded.
+    let r = overview_block_of(&b, 0, 0);
+    let (head, frame) =
+        escapement_tickwave_format::record::OverviewHead::parse(&b[r.payload()]).unwrap();
+    let mut raw = zstd::bulk::decompress(frame, 1 << 22).unwrap();
+    raw[0] ^= 1;
+    let edited = repayloaded(&b, r, |p| {
+        p.truncate(escapement_tickwave_format::record::OverviewHead::LEN);
+        p.extend_from_slice(&escapement_tickwave_format::compress::compress(&raw, 3).unwrap());
+    });
+    cases.push((
+        format!(
+            "channel 0: overview level 2^{}, block {}: differs from the content",
+            head.shift, head.k
+        ),
+        edited,
+        base_recording(),
+    ));
+    // A derived channel this version can't compute, in the file and the recording alike.
+    let params = |r: &mut Recording| {
+        r.derived[0].params.insert("k".into(), "1".into());
+    };
+    cases.push((
+        "channel P is unavailable to this version, which can't check it".into(),
+        redeclared(&b, |d| d["derived"][0]["params"] = json!({"k": "1"})),
+        recording_with(params),
+    ));
+    // A recording of no channels: no block ends it, so its length is checked against the
+    // file's, and then its strips are missing. Against itself it is refused so too, which is
+    // wrong: verify refuses a recording of no channels that matches.
+    let empty = |length| Recording {
+        timebase: Ratio::integer(1_000_000).unwrap(),
+        length,
+        channels: Vec::new(),
+        derived: Vec::new(),
+        sources: Vec::new(),
+    };
+    let none = encode(empty(1_000), &Options::default()).unwrap();
+    cases.push(("the length differs".into(), none.clone(), empty(2_000)));
+    cases.push((
+        "the blocks don't reach the length".into(),
+        none,
+        empty(1_000),
+    ));
+    let mut wrong = Vec::new();
+    for (want, file, source) in cases {
+        match verify(&file[..], source) {
+            Err(VerifyError::Mismatch(got)) if got == want => {}
+            got => wrong.push(format!("{want}\n    got {got:?}")),
+        }
+    }
+    // A file cut off: the one decode error verify makes itself.
+    let footer = nth(&b, Kind::Footer, 0);
+    match verify(&b[..b.len() - 8], base_recording()) {
+        Err(VerifyError::Decode(DecodeError::Corrupt(why)))
+            if why
+                == format!(
+                    "the file stops being whole at byte {}: the record there is cut off or does \
+                     not check",
+                    footer.at
+                ) => {}
+        got => wrong.push(format!("the file stops being whole\n    got {got:?}")),
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // What verify can't say of a file a reader takes whole:
+    // - "the overview blocks come in an order that holds back ...": the file's overview blocks of one
+    //   level would have to come after more than `HOLD` bytes of the others' (4 × MAX_DECODED); the
+    //   writer writes each as it settles. Not built: a file of that size.
+    // - "channel ...: a gap has no place", "... sample ... has no place": the reader holds every gap
+    //   and run inside its channel's span, which maps inside the axis.
+    // - "channel ...: a gap after the block that ends the recording": the writer writes no gap
+    //   record after the block that ends its channel, and one that runs past the length is left
+    //   out of the header, which verify passes over first. A's last gap moved after the last block
+    //   is refused by the reader first: "the block starts at the wrong level".
+    // - the derived channels' pairing (`Pair::unpaired`): the writer refuses a derived channel whose
+    //   operands don't pair ("derived channel P: V has sample 99 that I lacks"); a file edited to
+    //   unpair them needs a block, its index rows and its header rewritten. Not built.
+    // - "a block of a channel this version can't read": the reader gives such blocks only for a
+    //   channel this version can't read, which verify refuses at the declaration (above).
+    // - "the file has no footer": the reader ends whole only after the footer and the trailer, and a
+    //   file without them ends cut off, which verify says first (above).
+    // - "the file lacks overview blocks the content settles": the writer writes each block its
+    //   ladders settle, and the reader refuses one cut out ("a page record that no table's entries
+    //   give"). A file that also lacks its index rows and footer counts was not built.
+    // - "channel ...: the kind differs": the declaration's check holds every channel's kind first.
+}
+
 /// Writes the bases, the cases kept as vectors and their listing into the empty directory
 /// `TICKWAVE_INVALID_VECTORS` names.
 #[test]
