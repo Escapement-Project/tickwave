@@ -761,6 +761,43 @@ fn a_header_holds_64_gaps_or_breaks_inline_and_65_in_pages() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Repair refuses a file that gives it no length: known through tick 0, with no block or
+/// annotation.
+#[test]
+fn repair_refuses_a_file_known_only_through_tick_0() {
+    let mut w = Writer::new(declaration(), options()).unwrap();
+    let mut file = w.take_output();
+    record::write(
+        &mut file,
+        Kind::KnownThrough,
+        &[&record::known_through_bytes(0)],
+    );
+    assert!(matches!(
+        repair(&file, 3),
+        Err(escapement_tickwave_format::repair::RepairError::NoBlock)
+    ));
+}
+
+/// Repair asked to bundle the annotations of a file that holds none writes no bundle, as a
+/// writer's finish writes none.
+#[test]
+fn repair_asked_to_bundle_a_file_with_no_annotations_writes_no_bundle() {
+    let mut w = Writer::new(declaration(), options()).unwrap();
+    w.edge(0, 10).unwrap();
+    w.run(1, 0, 0).unwrap();
+    w.sample(1, 1.0f32).unwrap();
+    w.flush(20).unwrap();
+    w.edge(0, 30).unwrap();
+    let cut = w.take_output();
+    let mut r = escapement_tickwave_format::repair::Repairer::new(3);
+    r.bundle(escapement_tickwave_format::writer::Bundle::Generated { stem: "s".into() });
+    r.feed(&cut).unwrap();
+    let repaired = r.finish().unwrap();
+    let mut fixed = cut[..repaired.keep as usize].to_vec();
+    fixed.extend_from_slice(&repaired.tail);
+    assert_eq!(Footer::parse_file(&fixed).unwrap().bundle, None);
+}
+
 /// A gap from 30 to 100, learned before the flush at 100 that its end starts: A is high from 10,
 /// low from the gap's end, then high and low again at 150 and 160, high at 170, and the
 /// recording is finished at `end` or repaired there.
