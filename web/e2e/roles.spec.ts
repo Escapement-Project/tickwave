@@ -83,6 +83,30 @@ test("a key too wide for the toolbar leaves off whole roles from its end, the re
   await expect.poll(() => keyShown(key)).toEqual(narrow);
 });
 
+test("a key whose place beside the steps holds not even its first role takes a line of its own, and widened goes back", async ({ page }) => {
+  // At 420 px the zoom buttons and the steps share the toolbar's line and leave the key about 30 px.
+  await page.setViewportSize({ width: 420, height: 800 });
+  await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
+  const view = page.locator("#v");
+  await ready(view);
+  const key = view.locator(".key");
+  await expect.poll(async () => (await swatches(key)).length).toBe(3);
+  const placed = () =>
+    key.evaluate((k) => {
+      const box = k.getBoundingClientRect();
+      const bar = k.parentElement!.getBoundingClientRect();
+      const buttons = k.parentElement!.querySelector(".group")!.getBoundingClientRect();
+      return { alone: k.classList.contains("alone"), below: box.top >= buttons.bottom - 0.5, full: box.width > bar.width * 0.8 };
+    });
+  await expect.poll(placed).toEqual({ alone: true, below: true, full: true });
+  expect(await keyShown(key)).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await expect.poll(placed).toEqual({ alone: false, below: false, full: false });
+  await expect.poll(() => keyShown(key)).toEqual({ labels: ALL_ROLES, first: true, whole: true, atEnd: true, besideButtons: true });
+  await page.setViewportSize({ width: 420, height: 800 });
+  await expect.poll(placed).toEqual({ alone: true, below: true, full: true });
+});
+
 test("a font that arrives wider fits the key again, though the key's box keeps its size", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);

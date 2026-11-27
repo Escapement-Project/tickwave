@@ -43,9 +43,11 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
 .toolbar .group { display: flex; gap: 4px; align-items: center; }
 /* The roles the sidecar declares, on the toolbar's line between its groups: one line, so roles
    arriving with the sidecar move nothing else. The roles past its room are left off whole from its
-   end (#fitKey), and the rest sit at the line's end. */
+   end (#fitKey), and the rest sit at the line's end. Where that place holds not even the first, the
+   key takes a line of its own after the toolbar's groups. */
 .key { display: flex; flex: 1 1 0; min-width: 0; gap: 12px; overflow: hidden;
   white-space: nowrap; font-size: 13px; color: var(--ink-2, GrayText); }
+.key.alone { flex-basis: 100%; order: 1; }
 .key > :first-child { margin-left: auto; }
 .key svg { vertical-align: middle; margin-right: 5px; }
 .plot { position: relative; flex: 1 1 auto; min-height: 0; touch-action: pan-y; cursor: crosshair; }
@@ -1813,10 +1815,17 @@ export class TickwaveView extends TickwaveElement {
     this.#fitKey();
   }
 
-  /** Shows the key's entries its line holds whole, from the first, and leaves off the rest, the
-   * first too where it doesn't fit. */
+  /** Shows the key's entries its line holds whole, from the first, and leaves off the rest. Where
+   * its place on the toolbar's line holds not even the first, it takes a line of its own and fits
+   * there, the first too left off only where that line can't hold it. */
   #fitKey(): void {
-    fitParts(this.#key, this.#key.children as HTMLCollectionOf<HTMLElement>);
+    const key = this.#key;
+    const roles = key.children as HTMLCollectionOf<HTMLElement>;
+    key.classList.remove("alone");
+    fitParts(key, roles);
+    if (roles.length === 0 || !roles[0].hidden) return;
+    key.classList.add("alone");
+    fitParts(key, roles);
   }
 
   #viewChanged(): void {
