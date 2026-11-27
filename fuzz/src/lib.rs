@@ -48,6 +48,7 @@ use escapement_tickwave_format::header::{
     Trailer,
 };
 use escapement_tickwave_format::index::{Entry, PAGE_HEAD, PageHead, Table};
+use escapement_tickwave_format::parts::PartRow;
 use escapement_tickwave_format::record::{self, BlockHead, Kind, Next, OverviewHead};
 
 /// Flags: a trailer after the last footer record, made for it.
@@ -197,11 +198,14 @@ impl Written {
                 .enumerate()
             {
                 if let Some((head, p)) = blocks.and_then(|b| b.get(first.saturating_add(i))) {
-                    r[..8].copy_from_slice(&head.start.to_le_bytes());
-                    r[8..16].copy_from_slice(&p.offset.to_le_bytes());
-                    r[16..20].copy_from_slice(&p.length.to_le_bytes());
-                    r[20..24].copy_from_slice(&head.decoded_length.to_le_bytes());
-                    r[24..28].copy_from_slice(&head.word.to_le_bytes());
+                    let row = BlockRow {
+                        start: head.start,
+                        offset: p.offset,
+                        length: p.length,
+                        decoded_length: head.decoded_length,
+                        word: head.word,
+                    };
+                    put_row(r, |out| row.write(out));
                 }
             }
         } else if h.table == Table::Level(h.shift).code() {
@@ -213,27 +217,31 @@ impl Written {
                 .enumerate()
             {
                 if let Some((head, p)) = level.and_then(|l| l.get(first.saturating_add(i))) {
-                    r[..8].copy_from_slice(&p.offset.to_le_bytes());
-                    r[8..12].copy_from_slice(&p.length.to_le_bytes());
-                    if let Some(d) = p.decoded {
-                        r[12..16].copy_from_slice(&d.to_le_bytes());
-                    }
-                    r[16..20].copy_from_slice(&head.n.to_le_bytes());
+                    let row = OverviewRow {
+                        offset: p.offset,
+                        length: p.length,
+                        decoded_length: p.decoded.unwrap_or(OverviewRow::parse(r).decoded_length),
+                        n: head.n,
+                    };
+                    put_row(r, |out| row.write(out));
                 }
             }
         } else if h.table == Table::Parts.code() {
             for (i, r) in body
-                .as_chunks_mut::<{ escapement_tickwave_format::parts::PartRow::SIZE }>()
+                .as_chunks_mut::<{ PartRow::SIZE }>()
                 .0
                 .iter_mut()
                 .enumerate()
             {
                 if let Some(p) = self.parts.get(first.saturating_add(i)) {
-                    r[..8].copy_from_slice(&p.offset.to_le_bytes());
-                    r[8..12].copy_from_slice(&p.length.to_le_bytes());
-                    if let Some(d) = p.decoded {
-                        r[12..16].copy_from_slice(&d.to_le_bytes());
-                    }
+                    let was = PartRow::parse(r);
+                    let row = PartRow {
+                        offset: p.offset,
+                        length: p.length,
+                        decoded_length: p.decoded.unwrap_or(was.decoded_length),
+                        ..was
+                    };
+                    put_row(r, |out| row.write(out));
                 }
             }
         }
@@ -264,6 +272,13 @@ impl Written {
             }
         }
     }
+}
+
+/// `write`'s bytes over row `r` of a page, as long as it.
+fn put_row(r: &mut [u8], write: impl FnOnce(&mut Vec<u8>)) {
+    let mut out = Vec::with_capacity(r.len());
+    write(&mut out);
+    r.copy_from_slice(&out);
 }
 
 /// A page record's offset and length, into a directory or top-index entry.
