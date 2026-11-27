@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { drawTracks, laidOut, LANE_PX, PALE, windowLayout, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
-import { SQUEEZE } from "../src/render/fit.ts";
+import { squeezeFor } from "../src/render/fit.ts";
 import type { DensityRow, ItemAnswer, LaneAnswer } from "../src/decode/protocol.ts";
 import type { Palette } from "../src/palette.ts";
 
@@ -213,27 +213,27 @@ test("a track's name and its first row's keep apart in a names column narrower t
   // "SWD sessions" is 84 px and "sessions" 56: with the 12 px between them and 14 of margin, they
   // want a column ending at 166. A plot that caps it at 126, as a 420 px inset's 30 % does: the
   // column runs from 6 to 120, so the name has 114 − 56 − 12 = 46 px. Whole it would squeeze to
-  // 55 %, under SQUEEZE: cut to the ten characters 46 px holds at that squeeze.
+  // 46/84, under SQUEEZE: cut to the eleven characters 46 px holds at that squeeze.
   const at = names("SWD sessions", "sessions", "groups", 126);
-  assert.deepEqual([at.get("SWD sessions")?.text, at.get("SWD sessions")?.at], ["SWD sessi…", [6, 52]]);
+  assert.deepEqual([at.get("SWD sessions")?.text, at.get("SWD sessions")?.at], ["SWD sessio…", [6, 52]]);
   assert.deepEqual(at.get("sessions")?.at, [64, 120]);
   // A row's name alone wider than the column squeezes to it, and leaves the track's name no room.
   const narrow = names("SWD", "transfers", "parts", 50);
   assert.deepEqual([narrow.get("transfers")?.text, narrow.get("transfers")?.at], ["transfers", [6, 44]]);
   assert.equal(narrow.has("SWD"), false, "no room for the track's name");
   // Past SQUEEZE a row's name is cut too.
-  assert.equal(names("SWD", "transfers", "parts", 44).get("transfers")?.text, "transf…");
+  assert.equal(names("SWD", "transfers", "parts", 44).get("transfers")?.text, "transfe…");
   // Escapement's landing at a 288 px figure: 6 px left for the track's name, which is left off
   // rather than squashed.
   assert.equal(names("SWD sessions", "sessions", "groups", 86).has("SWD sessions"), false);
   // Every column from 40 px to past what the names want: each name drawn is squeezed no further
-  // than SQUEEZE, whole or cut to six characters or more, inside the column; the track's name ends
+  // than its share, whole or cut to six characters or more, inside the column; the track's name ends
   // NAME_GAP short of its first row's.
   for (const [label, row] of [["SWD sessions", "sessions"], ["SWD", "transfers"]]) {
     for (let plotLeft = 40; plotLeft <= 200; plotLeft++) {
       const at = names(label, row, "groups", plotLeft);
       for (const [n, drawn] of at) {
-        assert.ok(drawn.squeeze >= SQUEEZE - 1e-9, `${n} squeezed to ${drawn.squeeze} at ${plotLeft}`);
+        assert.ok(drawn.squeeze >= squeezeFor(n) - 1e-9, `${n} squeezed to ${drawn.squeeze} at ${plotLeft}`);
         assert.ok(drawn.text === n || drawn.text.length >= 7, `${n} cut to ${drawn.text} at ${plotLeft}`);
         assert.ok(drawn.at[0] >= 6 && drawn.at[1] <= plotLeft - 6, `${n} in the column at ${plotLeft}`);
       }

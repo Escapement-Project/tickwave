@@ -90,17 +90,23 @@ test("elide: at least six characters, or nothing", () => {
   assert.equal(elide("ack", 18, measure), "ack");
 });
 
-test("fitName: whole down to SQUEEZE of its width, then cut, and nothing below six characters", () => {
+test("fitName: whole down to its share of its width, then cut, and nothing below six characters", () => {
   // "SWD sessions" is 72 px at 6 a character. 48 px squeezes it to 2/3: whole.
   assert.equal(fitName("SWD sessions", 48, measure), "SWD sessions");
-  // 36 px would squeeze it to half: cut to what fits 60 px whole, nine and the ellipsis.
+  // 36 px would squeeze it to half: cut to what fits 65 px whole, nine and the ellipsis.
   assert.equal(fitName("SWD sessions", 36, measure), "SWD sessi…");
-  // 18 px holds four and the ellipsis at that squeeze (30 px whole), short of six; no room holds none.
+  // 18 px holds four and the ellipsis at that squeeze (32 px whole), short of six; no room holds none.
   assert.equal(fitName("SWD sessions", 18, measure), null);
   assert.equal(fitName("SWD", 0, measure), null);
-  // A short name is whole wherever SQUEEZE of it fits, and left off, not cut, where it doesn't.
-  assert.equal(fitName("SWD", 11, measure), "SWD");
-  assert.equal(fitName("SWD", 10, measure), null);
+  // A name of six characters or fewer, which no cut can shorten, squeezes to SQUEEZE_SHORT and is
+  // left off past it: "SWD" is 18 px, "abcdef" 36.
+  assert.equal(fitName("SWD", 9, measure), "SWD");
+  assert.equal(fitName("SWD", 8, measure), null);
+  assert.equal(fitName("abcdef", 17, measure), "abcdef");
+  // Seven characters can be cut, so SQUEEZE holds: "abcdefg" is 42 px, whole in 24, and in 23 it
+  // would need a cut shorter than six.
+  assert.equal(fitName("abcdefg", 24, measure), "abcdefg");
+  assert.equal(fitName("abcdefg", 23, measure), null);
 });
 
 // The time axis, from testdata/view/axis.json, which the Rust view core's tests read too.

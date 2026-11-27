@@ -4,11 +4,23 @@
 
 const ELLIPSIS = "…";
 
+/** The fewest characters a cut keeps. */
+const LEAST = 6;
+
 /** The least share of its width a name is squeezed to; a name that needs more is cut. */
-export const SQUEEZE = 0.6;
+export const SQUEEZE = 0.55;
+
+/** The least share of its width a name of `LEAST` characters or fewer is squeezed to. No cut can
+ * shorten it, so past this it is not drawn at all. */
+export const SQUEEZE_SHORT = 0.45;
+
+/** The share of its width `name` may be squeezed to before it is cut or left off. */
+export function squeezeFor(name: string): number {
+  return name.length <= LEAST ? SQUEEZE_SHORT : SQUEEZE;
+}
 
 /** The longest prefix of `text` that, with an ellipsis, fits `room`; null below `least` characters. */
-export function elide(text: string, room: number, measure: (s: string) => number, least = 6): string | null {
+export function elide(text: string, room: number, measure: (s: string) => number, least = LEAST): string | null {
   if (measure(text) <= room) return text;
   let lo = 0;
   let hi = text.length;
@@ -21,10 +33,10 @@ export function elide(text: string, room: number, measure: (s: string) => number
 }
 
 /** `name` as it is drawn with `room` as fillText's maxWidth: whole where that squeezes it to no less
- * than SQUEEZE of its width, else cut with an ellipsis to fit at that squeeze; null where fewer than
- * six characters would show. */
+ * than its share (`squeezeFor`), else cut with an ellipsis to fit at that squeeze; null where fewer
+ * than six characters would show. */
 export function fitName(name: string, room: number, measure: (s: string) => number): string | null {
-  return room > 0 ? elide(name, room / SQUEEZE, measure) : null;
+  return room > 0 ? elide(name, room / squeezeFor(name), measure) : null;
 }
 
 /** Shows as many of `parts`, from the first, as `line` holds whole, and hides the rest. The first
