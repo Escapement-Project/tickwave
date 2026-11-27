@@ -13,7 +13,13 @@
 //! finished, over 440 reads in the middle, about as crowded as the tracks still draw boxes in.
 //! Its wires painted by who drives them (the default), with the pointer away or resting on a
 //! read's box; and unpainted.
+//!
+//! And `decoded_roles`, the painted frame with SWD's three driver roles each in a colour of the
+//! host's own, as a host with role tokens draws them, so a row's stretches differ: over the 440
+//! reads (`coloured`), where the lanes draw solid, and over 40 of them (`zoomed_40`), where SWDIO
+//! draws its lines.
 use std::hint::black_box;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -194,8 +200,8 @@ struct Decoded {
 }
 
 /// The decoded graph's frame, the pointer moved where it rests; with the plot's ends and the
-/// top of its first track, and whether a box's hover text shows.
-fn decoded(d: &mut Decoded) -> (egui::FullOutput, (f32, f32, f32), bool) {
+/// top of its first track, whether a box's hover text shows, and the window it drew.
+fn decoded(d: &mut Decoded) -> (egui::FullOutput, (f32, f32, f32), bool, Option<Range<i64>>) {
     let Decoded {
         host,
         decode,
@@ -215,6 +221,7 @@ fn decoded(d: &mut Decoded) -> (egui::FullOutput, (f32, f32, f32), bool) {
         ..RawInput::default()
     };
     let mut drawn = (0.0, 0.0, 0.0);
+    let mut window = None;
     let out = host.ctx.run_ui(input, |ui| {
         let graph = Graph::lanes_only(&host.viewer, &mut host.state, &host.palette)
             .lanes(&[0, 1])
@@ -230,13 +237,14 @@ fn decoded(d: &mut Decoded) -> (egui::FullOutput, (f32, f32, f32), bool) {
                 s.plot.end,
                 r.rect.bottom() + ui.spacing().item_spacing.y,
             );
+            window = Some(s.window);
         }
     });
     let hover = (out.shapes.iter()).any(|c| match &c.shape {
         egui::Shape::Text(t) => t.galley.text().contains(" for "),
         _ => false,
     });
-    (out, drawn, hover)
+    (out, drawn, hover, window)
 }
 
 fn finished(d: &Decode) -> bool {
@@ -320,7 +328,59 @@ fn decoded_frame(mut d: Decoded) -> Decoded {
     d
 }
 
-library_benchmark_group!(name = egui_graph, benchmarks = [graph_frame, decoded_frame]);
+/// `decoded_landed((true, false))` with SWD's driver roles each in a colour of the host's.
+fn coloured(_: ()) -> Decoded {
+    let mut d = decoded_landed((true, false));
+    for (role, c) in [
+        ("probe", egui::Color32::from_rgb(220, 120, 40)),
+        ("target", egui::Color32::from_rgb(40, 160, 220)),
+        ("neither", egui::Color32::from_rgb(150, 150, 150)),
+    ] {
+        let h = escapement_tickwave_view::roles::Host {
+            colour: Some(c),
+            ..Default::default()
+        };
+        d.host.palette.roles.insert(role.to_owned(), h);
+    }
+    for _ in 0..3 {
+        decoded(&mut d);
+    }
+    d
+}
+
+/// `coloured` zoomed to `reads` reads around the middle one. The pass has finished, and the
+/// window lies inside the one `decoded_landed` drew, whose chain holds it final: so it is drawn
+/// final once the graph shows it and the viewer has its lanes' answer.
+fn zoomed(reads: i64) -> Decoded {
+    let mut d = coloured(());
+    let start = 10 + (SWD_BEFORE + MIDDLE_READ * 48) * SWD_PERIOD - reads / 2 * READ;
+    let window = start..start + reads * READ;
+    d.host.state.window = Window::At(window.clone());
+    let landed = (0..200_000).any(|_| {
+        let shown = decoded(&mut d).3;
+        let idle = d.host.viewer.answer().is_some() && !d.host.viewer.busy();
+        if idle && finished(&d.decode) && shown.as_ref() == Some(&window) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        false
+    });
+    assert!(landed, "the zoomed window never landed");
+    d
+}
+
+#[library_benchmark]
+#[bench::coloured(args = ((),), setup = coloured)]
+#[bench::zoomed_40(args = (40,), setup = zoomed)]
+fn decoded_roles(mut d: Decoded) -> Decoded {
+    black_box(decoded(&mut d));
+    d
+}
+
+library_benchmark_group!(
+    name = egui_graph,
+    benchmarks = [graph_frame, decoded_frame, decoded_roles]
+);
 
 main!(
     config = LibraryBenchmarkConfig::default()
