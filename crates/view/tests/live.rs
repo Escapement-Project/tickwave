@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, IntCoding,
@@ -11,6 +11,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::repair::repair;
+use escapement_tickwave_format::snapshot::Snapshot;
 use escapement_tickwave_format::writer::{Bundle, Compression, Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Answer, Cache, Drawn, Query, Recording};
 
@@ -512,6 +513,121 @@ fn one_recording_updated_with_each_snapshot_reads_as_one_made_from_it() {
             }
         }
     }
+}
+
+/// `Growing`, whose reads fail while `fail` is set, as a file on a drive that went away does.
+struct Failing {
+    file: Growing,
+    fail: AtomicBool,
+}
+
+impl escapement_tickwave_view::Bytes for Failing {
+    fn size(&self) -> std::io::Result<u64> {
+        self.file.size()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        match self.fail.load(Ordering::Relaxed) {
+            true => Err(std::io::Error::other("the drive went away")),
+            false => self.file.read_at(offset, buf),
+        }
+    }
+}
+
+/// `got` reads as `want`: its length, extent, channels, losses, gaps and markers, and its answers
+/// over the whole and part of it.
+fn reads_as(got: &Recording, want: &Recording, at: &str) {
+    assert_eq!(
+        (got.length(), got.extent(), got.channels()),
+        (want.length(), want.extent(), want.channels()),
+        "{at}"
+    );
+    for c in 0..got.channels().len() {
+        assert_eq!(
+            (got.lost(c), got.gaps(c)),
+            (want.lost(c), want.gaps(c)),
+            "{at}, channel {c}"
+        );
+    }
+    let all = |r: &Recording| r.markers(i64::MIN..i64::MAX, None, usize::MAX);
+    assert_eq!(all(got), all(want), "{at}");
+    let cancel = AtomicBool::new(false);
+    let length = want.length();
+    for window in [0..length, length / 3..length, -5..length + 5] {
+        let mut q = query(window.clone(), 16);
+        q.statistics = vec![window.clone()];
+        let w = want.query(&q, &cancel).unwrap();
+        let mut g = got.query(&q, &cancel).unwrap();
+        g.revision = w.revision;
+        assert_eq!(g, w, "{at}, {window:?}");
+    }
+}
+
+/// A failed update leaves the recording as it was, and the next update reads as a recording
+/// made from its snapshot. Each snapshot holds a closed block not yet written, which an update
+/// takes from the tables where the snapshot before held it too; the update reads the parts
+/// written since, after all else it reads, and fails there.
+#[test]
+fn an_update_whose_reads_fail_leaves_the_recording_as_it_was() {
+    let (d, ops) = session();
+    // 12 KiB blocks take two calls each to compress, so a snapshot can hold one closed.
+    let options = WriteOptions {
+        level: 3,
+        block_bytes: 12 << 10,
+        compression: Compression::Spread,
+        promise_with_items: true,
+    };
+    let mut w = Writer::new(d, options).unwrap();
+    let file = Arc::new(Failing {
+        file: Growing(std::sync::Mutex::new(w.take_output())),
+        fail: AtomicBool::new(false),
+    });
+    let grow = |w: &mut Writer| file.file.0.lock().unwrap().extend(w.take_output());
+    let closed = |s: &Snapshot| (0..2).find(|&c| s.channel(c).unwrap().unwritten.len() > 1);
+    // Pairs to the next snapshot holding a closed block not yet written, other than `but`'s.
+    let waiting = |w: &mut Writer, but: Option<&Snapshot>| {
+        for _ in 0..100_000 {
+            apply(w, &Op::Pair(3300, 1_000_000));
+            let s = w.snapshot();
+            let first = |s: &Snapshot| closed(s).map(|c| s.channel(c).unwrap().unwritten[0].head);
+            if closed(&s).is_some() && but.is_none_or(|b| first(b) != first(&s)) {
+                return s;
+            }
+        }
+        panic!("no block closed");
+    };
+    // The session to its second flush, past its gap, runs and a marker.
+    let flushes: Vec<usize> = (ops.iter().enumerate())
+        .filter(|(_, op)| matches!(op, Op::Flush(_)))
+        .map(|(i, _)| i)
+        .collect();
+    ops[..=flushes[1]].iter().for_each(|op| apply(&mut w, op));
+    let before = waiting(&mut w, None);
+    grow(&mut w);
+    // Markers 4 KB each, so 64 KiB parts of them are written.
+    let label = "x".repeat(4000);
+    for i in 0..40 {
+        let serde_json::Value::Object(m) = serde_json::json!({
+            "id": format!("long/{i}"), "start": 600 + i, "kind": "marker", "label": label
+        }) else {
+            unreachable!()
+        };
+        w.annotation("verge", m).unwrap();
+    }
+    let after = waiting(&mut w, Some(&before));
+    grow(&mut w);
+    assert!(after.part_count() > before.part_count(), "parts written");
+    let cache = || Cache::new(1 << 20);
+    let mut live = Recording::live(before.clone(), file.clone(), cache()).unwrap();
+    file.fail.store(true, Ordering::Relaxed);
+    assert!(live.update(after.clone()).is_err(), "a read fails");
+    file.fail.store(false, Ordering::Relaxed);
+    let was = Recording::live(before, file.clone(), cache()).unwrap();
+    reads_as(&live, &was, "after the update that failed");
+    live.update(after.clone()).unwrap();
+    let now = Recording::live(after, file.clone(), cache()).unwrap();
+    assert!(now.length() > was.length());
+    reads_as(&live, &now, "after the next");
 }
 
 #[test]
