@@ -6,11 +6,12 @@ round of measurement on full-size captures: the per-item path, a block whose edg
 a flush after a long idle span, a snapshot with marker lines pending, one compression slice of each
 kind of data, repair of a cut file, warm and cold queries, statistics that sum each sample, markers
 by range, a decoder's input merged from a running clock's channels, and a frame of egui's graph,
-a decode's tracks and the paint of who drives each wire included, and the probe's reading with the
-pointer resting or moved. All of them run in about a
-minute, and a count moves by at most a few hundredths of a percent from run to run, so a change of a
-percent shows. Confirm a change on full-size captures before you trust it: counts don't model the
-page cache, the other threads or the 2 ms bound on a writer's call.
+a decode's tracks and the paint of who drives each wire included, that paint also in the host's
+colour for each driver, zoomed out and in, and the probe's reading with the pointer resting or
+moved. All of them run in about five minutes. From run to run a count moves by up to 0.2 % in egui's
+frames and 0.1 % in repair, and by a few hundredths of a percent or less in the rest, so a change of
+a percent shows in every one. Confirm a change on full-size captures before you trust it: counts
+don't model the page cache, the other threads or the 2 ms bound on a writer's call.
 
 The browser's benchmark is a separate thing, in `bench/` at the repository's root.
 
