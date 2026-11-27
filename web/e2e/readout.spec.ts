@@ -44,8 +44,29 @@ async function watch(view: Locator): Promise<void> {
 
 const seen = (view: Locator) => view.evaluate((v) => (v as unknown as { e2eSeen: { readout: number[]; lines: number[][]; waited: boolean } }).e2eSeen);
 
-async function ready(page: Page): Promise<Locator> {
-  await page.goto(`/e2e/pages/view.html?open&style=${encodeURIComponent(FONTS)}`);
+/** Holds the first message to the worker from here on that asks one of `ops`, by `ms`: the
+ * readout that asked it is overtaken by the next one asked. */
+async function holdFirst(page: Page, ops: string[], ms: number): Promise<void> {
+  await page.evaluate(
+    ([ops, ms]) => {
+      const post = Worker.prototype.postMessage;
+      let held = false;
+      Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+        const msg = m as { op?: string; requests?: { op?: string }[] };
+        const asked = msg?.op === "batch" ? (msg.requests ?? []).map((r) => r?.op) : [msg?.op];
+        const send = () => (post as (...a: unknown[]) => void).call(this, m, ...rest);
+        if (!held && asked.some((op) => op !== undefined && ops.includes(op))) {
+          held = true;
+          setTimeout(send, ms);
+        } else send();
+      };
+    },
+    [ops, ms] as const,
+  );
+}
+
+async function ready(page: Page, src?: string): Promise<Locator> {
+  await page.goto(`/e2e/pages/view.html?open&style=${encodeURIComponent(FONTS)}${src ? `&src=${src}` : ""}`);
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
@@ -129,4 +150,65 @@ test("Clear makes the readout's first line no taller", async ({ page }) => {
     return [h, line.getBoundingClientRect().height];
   });
   expect(withClear).toBe(without);
+});
+
+/** A readout overtaken while it waits for a cursor's reading says nothing once its reading comes:
+ * a selection's readout waits, cursor A is placed, then B with the reading B's line waits for
+ * held, then A again, which clears B. The readout stays A's alone. */
+async function overtaken(page: Page, src: string | undefined, ops: string[]): Promise<void> {
+  const view = await ready(page, src);
+  const readout = view.locator(".readout");
+  await select(page, view, 0.45, 0.8);
+  await expect(readout).toContainText("Selection", { timeout: 10_000 });
+  const box = (await view.locator(".plot").boundingBox())!;
+  // The first row's middle, from the handle at its lower edge.
+  const handle = (await view.locator('[part="row-handle"]').first().boundingBox())!;
+  const y = (box.y + handle.y + handle.height / 2) / 2;
+  const click = (share: number) => page.mouse.click(box.x + box.width * share, y);
+  await click(0.5);
+  await expect(readout).toContainText("A ");
+  await holdFirst(page, ops, 1500);
+  await click(0.6);
+  await click(0.55);
+  await expect.poll(() => readout.textContent(), { timeout: 10_000 }).not.toContain("B ");
+  await page.waitForTimeout(300);
+  const shown = await readout.textContent();
+  // Past the hold: B's readout has its reading, and goes no further.
+  await page.waitForTimeout(2000);
+  expect(await readout.textContent()).toBe(shown);
+}
+
+test("a readout overtaken while an analog channel's value at a cursor is read leaves the next one's lines", async ({ page }) => {
+  // Its analog rows alone: no digital row's read after the value's would stop it.
+  await overtaken(page, "fixtures/energy.tickwave&channels=V%20I", ["samples"]);
+});
+
+test("a readout overtaken while a digital channel's pulse at a cursor is read leaves the next one's lines", async ({ page }) => {
+  await overtaken(page, undefined, ["edges"]);
+});
+
+test("a readout overtaken while a selection's edges are counted leaves the next one's lines", async ({ page }) => {
+  const view = await ready(page);
+  const readout = view.locator(".readout");
+  await holdFirst(page, ["edgeCount", "periods", "edges"], 1500);
+  await select(page, view, 0.2, 0.4);
+  await select(page, view, 0.5, 0.9);
+  await expect(readout).toContainText("median", { timeout: 10_000 });
+  const shown = await readout.textContent();
+  // Past the hold: the first selection's readout has its counts, and goes no further.
+  await page.waitForTimeout(2000);
+  expect(await readout.textContent()).toBe(shown);
+});
+
+test("the channel chosen for periods stays chosen as the readout shows its periods", async ({ page }) => {
+  const view = await ready(page);
+  const readout = view.locator(".readout");
+  await select(page, view, 0.45, 0.8);
+  await expect(readout).toContainText("median", { timeout: 10_000 });
+  const menu = readout.locator("select");
+  const first = await readout.textContent();
+  await menu.selectOption({ label: "SWDIO" });
+  await expect.poll(() => readout.textContent(), { timeout: 10_000 }).not.toBe(first);
+  await expect(readout).toContainText("median");
+  await expect(readout.locator("select")).toHaveValue(await menu.locator("option", { hasText: "SWDIO" }).getAttribute("value") ?? "");
 });
