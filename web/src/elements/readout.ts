@@ -1,0 +1,241 @@
+// A view's readout under the plot: the cursors' times and each channel's value or pulse at them,
+// and the selection's span, edge counts and the periods of the channel it measures. Each line is
+// read from the recording; one overtaken by the next says nothing more.
+
+import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatRate, formatValue, periodStats } from "../readouts.ts";
+import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type Pulse } from "../probe.ts";
+import type { Plot } from "../render/plot.ts";
+import { channelSampleTick, inChannel, isAbort, readingStep, sampleAtOrBefore, spanned } from "../source.ts";
+import type { Loaded } from "./base.ts";
+
+/** What the readout needs of the view it reads. */
+export interface ReadoutHost {
+  readonly plot: Plot;
+  loaded(): Loaded | null;
+  /** Removes both cursors and the selection. */
+  clearMarks(): void;
+  /** Gives the focus back to the plot. */
+  back(): void;
+  emit(name: string, detail: unknown): void;
+  fail(e: unknown): void;
+}
+
+export class Readout {
+  readonly el: HTMLElement;
+  readonly #host: ReadoutHost;
+  /** The track whose periods the selection's readout gives; -1 for none. */
+  #periodChannel = -1;
+  /** The latest readout's number: one overtaken by a later one says nothing more. */
+  #seq = 0;
+
+  constructor(el: HTMLElement, host: ReadoutHost) {
+    this.el = el;
+    this.#host = host;
+  }
+
+  /** The periods are the first digital row's, as a recording's rows are first laid out. */
+  measureFirstDigital(): void {
+    this.#periodChannel = this.#host.plot.tracks.findIndex((t) => t.channel.kind === "digital");
+  }
+
+  /** Empties it, and stops any readout under way. */
+  clear(): void {
+    this.#seq++;
+    this.#set([]);
+  }
+
+  /** The lines for the cursors and the selection, read from the recording; with `announce`,
+   * `tickwave-select` once the selection's figures are in. */
+  async render(announce = false): Promise<void> {
+    const seq = ++this.#seq;
+    const l = this.#host.loaded();
+    if (!l) return;
+    // A readout another has replaced says nothing of its failures: they may be the last recording's.
+    const failed = (e: unknown) => {
+      if (seq === this.#seq && !isAbort(e)) this.#host.fail(e);
+    };
+    const tb = l.info.timebase;
+    // Cursors and the selection are tied to no channel: the finest source's tick.
+    const free = readingStep(l.info);
+    const lines: HTMLElement[] = [];
+    const line = (...parts: (string | Node)[]) => {
+      const div = document.createElement("div");
+      div.className = "line";
+      // A space between items, which the flex gap draws: without it, the live region reads them run together.
+      div.append(...parts.flatMap((part, i) => (i > 0 ? [" ", part] : [part])));
+      lines.push(div);
+      return div;
+    };
+    const fig = (text: string | Node) => {
+      const s = Object.assign(document.createElement("span"), { className: "figures" });
+      s.append(text);
+      return s;
+    };
+    const item = (name: string, value: string | Node) => {
+      const s = document.createElement("span");
+      s.append(`${name} `, fig(value));
+      return s;
+    };
+    /** `text` in the place `widest` would take, which isn't read out. */
+    const held = (text: string, widest: string) => {
+      const s = Object.assign(document.createElement("span"), { className: "held" });
+      const w = Object.assign(document.createElement("span"), { className: "widest", textContent: widest });
+      w.setAttribute("aria-hidden", "true");
+      s.append(Object.assign(document.createElement("span"), { textContent: text }), w);
+      return s;
+    };
+    const { a, b } = this.#host.plot.cursors;
+    if (a !== null) {
+      const parts = [item("A", formatInterval(a, tb, free))];
+      if (b !== null) {
+        parts.push(item("B", formatInterval(b, tb, free)));
+        const dt = b - a;
+        const rate = formatRate(1, Math.abs(dt), tb, 1, free);
+        parts.push(item("Δt", formatInterval(dt, tb, free) + (rate ? ` (${rate})` : "")));
+      }
+      line(...parts);
+      // Each analog channel's value at the cursors, to the digit of one code step.
+      for (const t of this.#host.plot.tracks) {
+        const c = t.channel;
+        if (c.kind !== "analog") continue;
+        const at = async (tick: number) => {
+          // A channel whose breaks are in pages is placed by those an answer at the tick carries.
+          const cc = c.paged ? spanned(c, (await l.source.samples(t.index, tick, tick + 1)).listed) : c;
+          if (cc.kind !== "analog") return null;
+          const i = sampleAtOrBefore(cc, tick);
+          if (i === null) return null;
+          const from = channelSampleTick(cc, i);
+          const s = await l.source.samples(t.index, from, from + 1);
+          return s.values.length > 0 ? s.values[0] : null;
+        };
+        let values: (number | null)[];
+        try {
+          values = await Promise.all([at(a), b !== null ? at(b) : null]);
+        } catch (e) {
+          failed(e);
+          return;
+        }
+        if (seq !== this.#seq) return;
+        const parts: (string | Node)[] = [c.name];
+        // A recording stores NaN samples as the source had them; no figure says that better than "–".
+        const figure = (v: number | null) => (v === null || !Number.isFinite(v) ? "–" : formatValue(v, c.resolution, c.unit, c.significant));
+        parts.push(item("A", figure(values[0])));
+        if (b !== null) {
+          parts.push(item("B", figure(values[1])));
+          if (values[0] !== null && values[1] !== null) parts.push(item("Δ", figure(values[1] - values[0])));
+        }
+        line(...parts);
+      }
+      // Each digital channel's pulse at cursor A, as the label at the pointer gives it.
+      for (const t of this.#host.plot.tracks) {
+        let c = t.channel;
+        if (c.kind !== "digital" || (!c.paged && !inChannel(c, a))) continue;
+        let pulse: Pulse;
+        try {
+          const e = await l.source.edges(t.index, a, a + 1);
+          // A channel whose gaps are in pages knows them around the cursor from the answer.
+          c = spanned(c, e.listed);
+          if (!inChannel(c, a)) continue;
+          pulse = await completePulse(l.source, t.index, pulseFromEdges(e, a, a + 1, knownSpan(c, a), a), a, knownSpan(c, a));
+        } catch (e) {
+          failed(e);
+          return;
+        }
+        if (seq !== this.#seq) return;
+        const f = pulseFigures(pulse, tb, knownSpan(c, a), readingStep(l.info, [t.index]));
+        const parts: (string | Node)[] = [c.name, item(f.level, f.width)];
+        if (f.inverseWidth) parts.push(item("1/width", f.inverseWidth));
+        if (f.period) parts.push(item("period", f.period), fig(f.frequency ?? "–"), item("duty", f.duty ?? "–"));
+        line(...parts);
+      }
+    }
+    const sel = this.#host.plot.selection;
+    let detail: Record<string, unknown> | null = null;
+    if (sel) {
+      line(item("Selection", `${formatInterval(sel.start, tb, free)} to ${formatInterval(sel.end, tb, free)}`), item("Δt", formatInterval(sel.end - sel.start, tb, free)));
+      const digital = this.#host.plot.tracks.filter((t) => t.channel.kind === "digital");
+      const chosen = Math.max(0, digital.indexOf(this.#host.plot.tracks[this.#periodChannel]));
+      // Each line as it will be, a "…" in the figures' font where a figure goes, so neither grows
+      // as the figures come: the counts by channel, and the periods with their menu.
+      const counts = digital.length > 0 ? line(...digital.map((t) => item(t.channel.name, "…"))) : null;
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "Channel for periods");
+      for (const t of digital) select.append(new Option(t.channel.name, String(t.index)));
+      select.selectedIndex = chosen;
+      select.addEventListener("change", () => {
+        this.#periodChannel = this.#host.plot.tracks.findIndex((t) => t.index === Number(select.value));
+        void this.render();
+      });
+      const label = document.createElement("label");
+      label.append("Periods of", select);
+      const waiting = fig("…");
+      const periods = digital.length > 0 ? line(label, waiting) : null;
+      this.#set(lines);
+      try {
+        // Each channel's count from the source's index where it keeps one, and the periods of
+        // the channel the readout measures worked out where its edges are read, where the source
+        // can: no edge comes to the page then.
+        const measured = digital[chosen]?.index;
+        const [ns, stats] = await Promise.all([
+          Promise.all(
+            digital.map((t) =>
+              l.source.edgeCount ? l.source.edgeCount(t.index, sel.start, sel.end) : l.source.edges(t.index, sel.start, sel.end).then((e) => countEdges(e.ticks, sel.start, sel.end)),
+            ),
+          ),
+          measured === undefined
+            ? Promise.resolve(null)
+            : l.source.periods
+              ? l.source.periods(measured, sel.start, sel.end)
+              : l.source.edges(measured, sel.start, sel.end).then((r) => periodStats(r.level, r.ticks)),
+        ]);
+        if (seq !== this.#seq) return;
+        const edgeCounts: Record<string, number> = {};
+        counts?.replaceChildren();
+        digital.forEach((t, i) => {
+          const n = ns[i];
+          edgeCounts[t.channel.name] = n;
+          if (i > 0) counts!.append(" ");
+          counts!.append(item(t.channel.name, `${formatCount(n)} edge${n === 1 ? "" : "s"}`));
+        });
+        waiting.remove();
+        let periodDetail: Record<string, unknown> | null = null;
+        if (stats) {
+          const step = readingStep(l.info, [digital[chosen].index]);
+          const rate = formatClockRate(stats, tb, step);
+          const period = formatClockPeriod(stats, tb, step);
+          periods!.append(
+            item("count", formatCount(stats.count)),
+            item("min", formatInterval(stats.min, tb, step)),
+            item("median", stats.median === null ? held("\u2013", formatInterval(stats.max, tb, step)) : formatInterval(stats.median, tb, step)),
+            item("max", formatInterval(stats.max, tb, step)),
+            item("clock", rate),
+            clockNote(stats),
+          );
+          periodDetail = { channel: digital[chosen].channel.name, ...stats, rate, period };
+        } else periods?.append("fewer than two rising edges");
+        detail = { start: sel.start, end: sel.end, duration: formatInterval(sel.end - sel.start, tb, free), edges: edgeCounts, periods: periodDetail };
+      } catch (e) {
+        failed(e);
+        return;
+      }
+    }
+    if (seq !== this.#seq) return;
+    if (a !== null || sel) {
+      const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });
+      clear.setAttribute("part", "clear-button");
+      clear.setAttribute("aria-label", "Clear the cursors and the selection");
+      clear.addEventListener("click", () => {
+        this.#host.clearMarks();
+        // The button goes with what it cleared.
+        this.#host.back();
+      });
+      lines[0].append(" ", clear);
+    }
+    this.#set(lines);
+    if (announce && detail) this.#host.emit("tickwave-select", detail);
+  }
+
+  #set(lines: HTMLElement[]): void {
+    this.el.replaceChildren(...lines);
+  }
+}

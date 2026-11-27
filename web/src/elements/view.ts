@@ -6,13 +6,12 @@ import { citesItem, fromCore, indexAnnotations, ofKind, type Annotation, type Re
 import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
-import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatMarks, formatRate, formatValue, periodStats } from "../readouts.ts";
-import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type Pulse } from "../probe.ts";
+import { formatCount, formatInterval, formatMarks } from "../readouts.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
 import { channelIndices, EASE_MS, Plot } from "../render/plot.ts";
 import { clampRange, fitRange, moveRange, scaleLimits, zoomRange, type ScaleLimits, type ValueRange } from "../render/scale.ts";
-import { channelSampleTick, inChannel, isAbort, named, readingStep, sampleAtOrBefore, spanned, type RecordingInfo } from "../source.ts";
+import { isAbort, named, readingStep, type RecordingInfo } from "../source.ts";
 import { parseTime, toTicks, type TimeSpec } from "../time.ts";
 import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { browserKey } from "../keys.ts";
@@ -25,6 +24,7 @@ import { fitParts } from "../render/fit.ts";
 import type { AliasAnnotation, AliasState, AnalysisInfo, ItemAt, Selected } from "../decode/protocol.ts";
 import { DecodePanel, PANEL_CSS } from "./panel.ts";
 import { PointerLabel } from "./label.ts";
+import { Readout } from "./readout.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
 import type { Palette } from "../palette.ts";
@@ -241,7 +241,7 @@ export class TickwaveView extends TickwaveElement {
   readonly #editor: ShapingEditor;
   readonly #prober: Prober;
   readonly #label: PointerLabel;
-  readonly #readout: HTMLElement;
+  readonly #readout: Readout;
   readonly #steps: HTMLElement;
   readonly #kind: HTMLSelectElement;
   #loaded: Loaded | null = null;
@@ -268,8 +268,6 @@ export class TickwaveView extends TickwaveElement {
   #drag: Drag | null = null;
   #pinch: { distance: number; mid: number; view: { start: number; end: number } } | null = null;
   #nextCursor: "a" | "b" = "a";
-  #periodChannel = -1;
-  #readoutSeq = 0;
   #stepIndex = -1;
   #windowEventQueued = false;
   #readyFired = false;
@@ -339,7 +337,6 @@ export class TickwaveView extends TickwaveElement {
     this.#files = new FilesMenu(this.root.querySelector(".download.annotations")!, this.root.querySelector(".files")!);
     this.#viewer = this.root.querySelector(".viewer")!;
     this.#plotBox = this.root.querySelector(".plot")!;
-    this.#readout = this.root.querySelector(".readout")!;
     this.#steps = this.root.querySelector(".steps")!;
     this.#key = this.root.querySelector(".key")!;
     this.#kind = this.root.querySelector(".kind")!;
@@ -355,7 +352,7 @@ export class TickwaveView extends TickwaveElement {
       change: (c) => this.#readerChange((d) => d.change(c)),
       useRecordingAll: (on) => this.#readerChange((d) => d.useRecordingAll(on)),
     });
-    this.#readout.before(this.#panel.el);
+    this.root.querySelector(".readout")!.before(this.#panel.el);
     this.#plot = new Plot(this.root.querySelector("canvas")!, {
       axis: true,
       lanes: 3,
@@ -398,6 +395,14 @@ export class TickwaveView extends TickwaveElement {
       layout: () => this.#layout(true),
       channels: () => this.getAttribute("channels"),
       setChannels: (names) => this.setAttribute("channels", names),
+      emit: (name, detail) => this.emit(name, detail),
+      fail: (e) => this.fail(e),
+    });
+    this.#readout = new Readout(this.root.querySelector(".readout")!, {
+      plot: this.#plot,
+      loaded: () => this.#loaded,
+      clearMarks: () => this.#clearMarks(),
+      back: () => this.#plotBox.focus(),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
@@ -862,7 +867,7 @@ export class TickwaveView extends TickwaveElement {
       // The same rows in another order, as a move up or down makes: the view keeps its place.
       if (rows !== this.#rowSet) this.#plot.view = { start: this.#start(), end: this.#extent() };
       this.#rowSet = rows;
-      this.#periodChannel = this.#plot.tracks.findIndex((t) => t.channel.kind === "digital");
+      this.#readout.measureFirstDigital();
       if (l.src.href !== this.#shownSrc) {
         this.#shownSrc = l.src.href;
         this.#forget();
@@ -1314,8 +1319,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.ranges.clear();
     this.#nextCursor = "a";
     this.#stepIndex = -1;
-    this.#readoutSeq++;
-    this.#setReadout([]);
+    this.#readout.clear();
   }
 
   #sized(): void {
@@ -2137,7 +2141,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.selection = null;
     this.#nextCursor = "a";
     this.#plot.invalidate();
-    void this.#renderReadout();
+    void this.#readout.render();
   }
 
   /** Places cursor A, or B after it, at `tick`. */
@@ -2150,7 +2154,7 @@ export class TickwaveView extends TickwaveElement {
       this.#nextCursor = "a";
     }
     this.#plot.invalidate();
-    void this.#renderReadout();
+    void this.#readout.render();
   }
 
   /** Moves the cursors, and tells the page with `tickwave-cursor` when they change: each cursor's
@@ -2172,202 +2176,7 @@ export class TickwaveView extends TickwaveElement {
     const end = Math.round(Math.max(s.start, s.end));
     this.#plot.selection = end > start ? { start, end } : null;
     this.#plot.invalidate();
-    void this.#renderReadout(true);
-  }
-
-  // Readouts --------------------------------------------------------------------------------------
-
-  async #renderReadout(announce = false): Promise<void> {
-    const seq = ++this.#readoutSeq;
-    const l = this.#loaded;
-    if (!l) return;
-    // A readout another has replaced says nothing of its failures: they may be the last recording's.
-    const failed = (e: unknown) => {
-      if (seq === this.#readoutSeq && !isAbort(e)) this.fail(e);
-    };
-    const tb = l.info.timebase;
-    // Cursors and the selection are tied to no channel: the finest source's tick.
-    const free = readingStep(l.info);
-    const lines: HTMLElement[] = [];
-    const line = (...parts: (string | Node)[]) => {
-      const div = document.createElement("div");
-      div.className = "line";
-      // A space between items, which the flex gap draws: without it, the live region reads them run together.
-      div.append(...parts.flatMap((part, i) => (i > 0 ? [" ", part] : [part])));
-      lines.push(div);
-      return div;
-    };
-    const fig = (text: string | Node) => {
-      const s = Object.assign(document.createElement("span"), { className: "figures" });
-      s.append(text);
-      return s;
-    };
-    const item = (name: string, value: string | Node) => {
-      const s = document.createElement("span");
-      s.append(`${name} `, fig(value));
-      return s;
-    };
-    /** `text` in the place `widest` would take, which isn't read out. */
-    const held = (text: string, widest: string) => {
-      const s = Object.assign(document.createElement("span"), { className: "held" });
-      const w = Object.assign(document.createElement("span"), { className: "widest", textContent: widest });
-      w.setAttribute("aria-hidden", "true");
-      s.append(Object.assign(document.createElement("span"), { textContent: text }), w);
-      return s;
-    };
-    const { a, b } = this.#plot.cursors;
-    if (a !== null) {
-      const parts = [item("A", formatInterval(a, tb, free))];
-      if (b !== null) {
-        parts.push(item("B", formatInterval(b, tb, free)));
-        const dt = b - a;
-        const rate = formatRate(1, Math.abs(dt), tb, 1, free);
-        parts.push(item("Δt", formatInterval(dt, tb, free) + (rate ? ` (${rate})` : "")));
-      }
-      line(...parts);
-      // Each analog channel's value at the cursors, to the digit of one code step.
-      for (const t of this.#plot.tracks) {
-        const c = t.channel;
-        if (c.kind !== "analog") continue;
-        const at = async (tick: number) => {
-          // A channel whose breaks are in pages is placed by those an answer at the tick carries.
-          const cc = c.paged ? spanned(c, (await l.source.samples(t.index, tick, tick + 1)).listed) : c;
-          if (cc.kind !== "analog") return null;
-          const i = sampleAtOrBefore(cc, tick);
-          if (i === null) return null;
-          const from = channelSampleTick(cc, i);
-          const s = await l.source.samples(t.index, from, from + 1);
-          return s.values.length > 0 ? s.values[0] : null;
-        };
-        let values: (number | null)[];
-        try {
-          values = await Promise.all([at(a), b !== null ? at(b) : null]);
-        } catch (e) {
-          failed(e);
-          return;
-        }
-        if (seq !== this.#readoutSeq) return;
-        const parts: (string | Node)[] = [c.name];
-        // A recording stores NaN samples as the source had them; no figure says that better than "–".
-        const figure = (v: number | null) => (v === null || !Number.isFinite(v) ? "–" : formatValue(v, c.resolution, c.unit, c.significant));
-        parts.push(item("A", figure(values[0])));
-        if (b !== null) {
-          parts.push(item("B", figure(values[1])));
-          if (values[0] !== null && values[1] !== null) parts.push(item("Δ", figure(values[1] - values[0])));
-        }
-        line(...parts);
-      }
-      // Each digital channel's pulse at cursor A, as the label at the pointer gives it.
-      for (const t of this.#plot.tracks) {
-        let c = t.channel;
-        if (c.kind !== "digital" || (!c.paged && !inChannel(c, a))) continue;
-        let pulse: Pulse;
-        try {
-          const e = await l.source.edges(t.index, a, a + 1);
-          // A channel whose gaps are in pages knows them around the cursor from the answer.
-          c = spanned(c, e.listed);
-          if (!inChannel(c, a)) continue;
-          pulse = await completePulse(l.source, t.index, pulseFromEdges(e, a, a + 1, knownSpan(c, a), a), a, knownSpan(c, a));
-        } catch (e) {
-          failed(e);
-          return;
-        }
-        if (seq !== this.#readoutSeq) return;
-        const f = pulseFigures(pulse, tb, knownSpan(c, a), readingStep(l.info, [t.index]));
-        const parts: (string | Node)[] = [c.name, item(f.level, f.width)];
-        if (f.inverseWidth) parts.push(item("1/width", f.inverseWidth));
-        if (f.period) parts.push(item("period", f.period), fig(f.frequency ?? "–"), item("duty", f.duty ?? "–"));
-        line(...parts);
-      }
-    }
-    const sel = this.#plot.selection;
-    let detail: Record<string, unknown> | null = null;
-    if (sel) {
-      line(item("Selection", `${formatInterval(sel.start, tb, free)} to ${formatInterval(sel.end, tb, free)}`), item("Δt", formatInterval(sel.end - sel.start, tb, free)));
-      const digital = this.#plot.tracks.filter((t) => t.channel.kind === "digital");
-      const chosen = Math.max(0, digital.indexOf(this.#plot.tracks[this.#periodChannel]));
-      // Each line as it will be, a "…" in the figures' font where a figure goes, so neither grows
-      // as the figures come: the counts by channel, and the periods with their menu.
-      const counts = digital.length > 0 ? line(...digital.map((t) => item(t.channel.name, "…"))) : null;
-      const select = document.createElement("select");
-      select.setAttribute("aria-label", "Channel for periods");
-      for (const t of digital) select.append(new Option(t.channel.name, String(t.index)));
-      select.selectedIndex = chosen;
-      select.addEventListener("change", () => {
-        this.#periodChannel = this.#plot.tracks.findIndex((t) => t.index === Number(select.value));
-        void this.#renderReadout();
-      });
-      const label = document.createElement("label");
-      label.append("Periods of", select);
-      const waiting = fig("…");
-      const periods = digital.length > 0 ? line(label, waiting) : null;
-      this.#setReadout(lines);
-      try {
-        // Each channel's count from the source's index where it keeps one, and the periods of
-        // the channel the readout measures worked out where its edges are read, where the source
-        // can: no edge comes to the page then.
-        const measured = digital[chosen]?.index;
-        const [ns, stats] = await Promise.all([
-          Promise.all(
-            digital.map((t) =>
-              l.source.edgeCount ? l.source.edgeCount(t.index, sel.start, sel.end) : l.source.edges(t.index, sel.start, sel.end).then((e) => countEdges(e.ticks, sel.start, sel.end)),
-            ),
-          ),
-          measured === undefined
-            ? Promise.resolve(null)
-            : l.source.periods
-              ? l.source.periods(measured, sel.start, sel.end)
-              : l.source.edges(measured, sel.start, sel.end).then((r) => periodStats(r.level, r.ticks)),
-        ]);
-        if (seq !== this.#readoutSeq) return;
-        const edgeCounts: Record<string, number> = {};
-        counts?.replaceChildren();
-        digital.forEach((t, i) => {
-          const n = ns[i];
-          edgeCounts[t.channel.name] = n;
-          if (i > 0) counts!.append(" ");
-          counts!.append(item(t.channel.name, `${formatCount(n)} edge${n === 1 ? "" : "s"}`));
-        });
-        waiting.remove();
-        let periodDetail: Record<string, unknown> | null = null;
-        if (stats) {
-          const step = readingStep(l.info, [digital[chosen].index]);
-          const rate = formatClockRate(stats, tb, step);
-          const period = formatClockPeriod(stats, tb, step);
-          periods!.append(
-            item("count", formatCount(stats.count)),
-            item("min", formatInterval(stats.min, tb, step)),
-            item("median", stats.median === null ? held("\u2013", formatInterval(stats.max, tb, step)) : formatInterval(stats.median, tb, step)),
-            item("max", formatInterval(stats.max, tb, step)),
-            item("clock", rate),
-            clockNote(stats),
-          );
-          periodDetail = { channel: digital[chosen].channel.name, ...stats, rate, period };
-        } else periods?.append("fewer than two rising edges");
-        detail = { start: sel.start, end: sel.end, duration: formatInterval(sel.end - sel.start, tb, free), edges: edgeCounts, periods: periodDetail };
-      } catch (e) {
-        failed(e);
-        return;
-      }
-    }
-    if (seq !== this.#readoutSeq) return;
-    if (a !== null || sel) {
-      const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });
-      clear.setAttribute("part", "clear-button");
-      clear.setAttribute("aria-label", "Clear the cursors and the selection");
-      clear.addEventListener("click", () => {
-        this.#clearMarks();
-        // The button goes with what it cleared.
-        this.#plotBox.focus();
-      });
-      lines[0].append(" ", clear);
-    }
-    this.#setReadout(lines);
-    if (announce && detail) this.emit("tickwave-select", detail);
-  }
-
-  #setReadout(lines: HTMLElement[]): void {
-    this.#readout.replaceChildren(...lines);
+    void this.#readout.render(true);
   }
 
   // Stepping through one kind ----------------------------------------------------------------------
