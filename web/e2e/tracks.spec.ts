@@ -133,6 +133,22 @@ test("zoomed out, a track draws how many items start where; zoomed in, each item
   expect(lines[1]).toMatch(/^377\.09/);
 });
 
+test("a box's label at the plot's edge stays inside the plot", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}`);
+  // The read's box starts just inside the window: its label, centred on the pointer, would run
+  // past the plot's left edge.
+  const start = 377_100_000;
+  await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), { start, end: start + 150_000 });
+  await settled(view);
+  const box = await canvasBox(view);
+  await page.mouse.move(box.x + (await xOf(view, start + 4_000)), box.y + (await laneTop(view, 0)) + 12);
+  const reading = view.locator(".reading");
+  await expect(reading).toBeVisible();
+  await expect(reading.locator("div").first()).toHaveText(READ_LABEL);
+  const left = (await reading.boundingBox())!.x;
+  expect(left).toBeGreaterThanOrEqual(box.x + (await xOf(view, start)) - 1);
+});
+
 test("zoomed out, each row draws where its own items start, and the parts row where they start together, from the record and from the pass", async ({ page }) => {
   for (const src of [RECORD, BUNDLE]) {
     await page.goto("about:blank");
