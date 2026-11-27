@@ -705,6 +705,62 @@ fn a_finish_whose_extras_or_losses_dont_fit_the_recording_is_refused() {
     }
 }
 
+/// A channel's gaps or breaks are inline in the header up to 64 of them and in pages past that,
+/// whether a writer's finish or repair writes the header: A's `n` gaps and V's `n` breaks, the
+/// file finished, and cut before its finish and repaired.
+#[test]
+fn a_header_holds_64_gaps_or_breaks_inline_and_65_in_pages() {
+    let mut wrong = Vec::new();
+    for n in [64usize, 65] {
+        let mut w = Writer::new(declaration(), options()).unwrap();
+        for k in 0..=n as i64 {
+            w.run(1, 1000 * k, 0).unwrap();
+            w.sample(1, 1.0f32).unwrap();
+            w.sample(1, 2.0f32).unwrap();
+            if k < n as i64 {
+                let from = 1000 * k + 100;
+                let gap = Gap {
+                    from,
+                    to: from + 10,
+                    level: false,
+                };
+                w.gap(0, gap).unwrap();
+            }
+            w.flush(1000 * k + 500).unwrap();
+        }
+        let length = 1000 * (n as i64 + 1);
+        let cut = w.take_output();
+        let finished = w.finish(length, &[length], Finish::default()).unwrap();
+        let repaired = repair(&cut, 3).unwrap();
+        for (by, header) in [("finish", &finished.header), ("repair", &repaired.header)] {
+            let ChannelKind::Digital {
+                gap_count, gaps, ..
+            } = &header.channels[0].data
+            else {
+                unreachable!()
+            };
+            let ChannelKind::Analog {
+                break_count,
+                breaks,
+                ..
+            } = &header.channels[1].data
+            else {
+                unreachable!()
+            };
+            let want = ((n > 64).then_some(n as u64), if n > 64 { 0 } else { n });
+            for (what, got) in [
+                ("gaps", (*gap_count, gaps.len())),
+                ("breaks", (*break_count, breaks.len())),
+            ] {
+                if got != want {
+                    wrong.push(format!("{by}, {n} {what}: {got:?}, not {want:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A gap from 30 to 100, learned before the flush at 100 that its end starts: A is high from 10,
 /// low from the gap's end, then high and low again at 150 and 160, high at 170, and the
 /// recording is finished at `end` or repaired there.
