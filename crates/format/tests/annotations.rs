@@ -321,6 +321,56 @@ fn includes_must_match() {
     );
 }
 
+/// Each of a sidecar's parts is held to its rules one way each: a file given that the TOML file
+/// doesn't include, an included file with nothing in it or of another format, a generated line
+/// that names a ref, and a hand-written annotation with no start or an end that isn't a time.
+#[test]
+fn each_part_of_a_sidecar_is_held_to_its_rules() {
+    let not_listed = HAND.replace("include = [\"rec.wire_swd.jsonl\"]\n", "");
+    let found = resolve(&not_listed, &included(GENERATED), &header(), None).unwrap_err();
+    assert_problem(&found, "rec.wire_swd.jsonl: provided but not included");
+    assert_problem(&problems(HAND, "\n\n"), "rec.wire_swd.jsonl: empty");
+    let other = GENERATED.replace(
+        "\"format\": \"tickwave-annotations/1\"",
+        "\"format\": \"tickwave-annotations/2\"",
+    );
+    assert_problem(
+        &problems(HAND, &other),
+        "rec.wire_swd.jsonl: format \"tickwave-annotations/2\", not",
+    );
+    let referring = format!(
+        "{GENERATED}{{\"id\": \"again/1\", \"ref\": \"misread/412000\", \"start\": 1000}}\n"
+    );
+    assert_problem(
+        &problems(HAND, &referring),
+        "only hand-written annotations take a ref",
+    );
+    let unstarted = HAND.replace("start = \"317.858 us\"\n", "");
+    assert_problem(&problems(&unstarted, GENERATED), "no start");
+    let untimed = HAND.replace("end = \"317.95 us\"", "end = \"317.95 parsecs\"");
+    assert_problem(&problems(&untimed, GENERATED), "end: ");
+}
+
+/// A ref's own fields stand over its target's: a channel list given, a label given.
+#[test]
+fn a_refs_own_fields_stand_over_its_targets() {
+    let hand = HAND.replace(
+        "label = \"Misreads at 25 MHz\"\n",
+        "label = \"Misreads at 25 MHz\"\nchannels = [\"SWCLK\"]\n",
+    );
+    let checked = resolve(&hand, &included(GENERATED), &header(), Some("rec.tickwave")).unwrap();
+    let a = (checked.annotations.iter())
+        .find(|a| a.id == "first-misread")
+        .unwrap();
+    assert_eq!(a.channels, ["SWCLK"], "not the target's SWDIO");
+    assert_eq!(a.label.as_deref(), Some("Misreads at 25 MHz"));
+    assert_eq!(
+        (a.start, a.end),
+        (412_000, Some(412_900)),
+        "the target's span"
+    );
+}
+
 #[test]
 fn the_file_name_must_match_when_known() {
     let found = resolve(
