@@ -19,9 +19,9 @@ use crate::compress::{SLICE, Slicer, Slot, compress};
 use crate::decode::{check_declaration, level_after, lost_after_end, lost_before_start};
 use crate::hash::{self, ChannelHasher, ListHasher};
 use crate::header::{
-    AnalogCoding, BlockRow, ChannelHeader, ChannelKind, ContentId, Declaration, DeclaredKind,
-    DerivedHeader, Header, INLINE_LIST, JSON_SAFE, LEVEL_BIT, OverviewLevel, OverviewRow, Preamble,
-    code_value,
+    AnalogCoding, BlockRow, ChannelHeader, ChannelKind, ContentId, Declaration, DeclaredChannel,
+    DeclaredKind, DerivedHeader, Header, INLINE_LIST, JSON_SAFE, LEVEL_BIT, OverviewLevel,
+    OverviewRow, Preamble, code_value,
 };
 use crate::index::{Due, Entry, Row, Table, TableIndex, TableWriter};
 use crate::mapping::Mapping;
@@ -3126,70 +3126,38 @@ impl Writer {
             .zip(&self.declaration.channels)
             .enumerate()
         {
-            let data = match &ch.data {
+            let ended = match &ch.data {
                 Data::Digital(d) => {
                     let (end, kept) = settled[c].expect("a digital channel's end");
                     debug_assert_eq!(d.listed.count(), kept as u64, "the gaps hashed");
-                    let paged = kept > INLINE_LIST;
-                    digests.push(ch.hasher.clone().finish_digital(end, d.listed.finish()));
-                    ChannelKind::Digital {
+                    Ended::Digital {
                         initial: d.initial,
                         end,
                         edges: d.edges,
-                        gap_count: paged.then_some(kept as u64),
-                        gaps: if paged { Vec::new() } else { d.list.inline() },
+                        listed: d.listed.finish(),
+                        inline: d.list.inline(),
                     }
                 }
                 Data::Analog(a) => {
-                    let first = a.first_run.map_or(0, |r| r.tick);
-                    let lost_before = a.first_run.map_or(0, |r| r.lost);
-                    let lost_after = finish.lost_after.get(&c).copied().unwrap_or(0);
-                    let breaks = a.listed.count();
-                    debug_assert_eq!(breaks, a.run_count.saturating_sub(1));
-                    digests.push(ch.hasher.clone().finish_analog(
-                        first,
-                        a.count,
-                        a.listed.finish(),
-                        (lost_before, lost_after),
-                    ));
-                    let DeclaredKind::Analog {
-                        unit,
-                        significant,
-                        period,
-                        phase,
-                        ..
-                    } = &declared.data
-                    else {
-                        unreachable!("states follow the declaration")
-                    };
-                    let paged = breaks > INLINE_LIST as u64;
-                    ChannelKind::Analog {
-                        unit: unit.clone(),
-                        first,
-                        period: *period,
-                        phase: *phase,
+                    debug_assert_eq!(a.listed.count(), a.run_count.saturating_sub(1));
+                    Ended::Analog {
+                        first: a.first_run.map_or(0, |r| r.tick),
                         count: a.count,
-                        break_count: paged.then_some(breaks),
-                        breaks: if paged { Vec::new() } else { a.list.inline() },
+                        lost: (
+                            a.first_run.map_or(0, |r| r.lost),
+                            finish.lost_after.get(&c).copied().unwrap_or(0),
+                        ),
                         coding: a.coding,
-                        significant: *significant,
-                        lost_before,
-                        lost_after,
+                        listed: a.listed.finish(),
+                        inline: a.list.inline(),
                     }
                 }
             };
-            channels.push(ChannelHeader {
-                name: declared.name.clone(),
-                source_name: declared.source_name.clone(),
-                source: declared.source,
-                data,
-                shaping: declared.shaping.clone(),
-                overview_shift: declared.overview_shift,
-                blocks: ch.blocks_closed,
-                overview_blocks: levels_of(&self.ochans[c], &ladders[c], length),
-                requires: Vec::new(),
-                codec: None,
-            });
+            let levels = levels_of(&self.ochans[c], &ladders[c], length);
+            let (entry, digest) =
+                channel_entry(declared, ch.hasher.clone(), ended, ch.blocks_closed, levels);
+            channels.push(entry);
+            digests.push(digest);
         }
         let stored = self.chans.len();
         digests.extend(self.declaration.derived.iter().map(hash::derived_digest));
@@ -3316,6 +3284,106 @@ impl Writer {
     fn ochans_columns(&self) -> Vec<Column> {
         self.ochans.iter().map(|o| o.column).collect()
     }
+}
+
+/// How a stored channel ends, for its footer entry: a digital channel's level at its start, its
+/// end and its edges, or an analog channel's first tick, its samples, losses and coding; with its
+/// gaps or breaks counted and hashed, and as the header lists them inline.
+pub(crate) enum Ended {
+    Digital {
+        initial: bool,
+        end: i64,
+        edges: u64,
+        listed: hash::Listed,
+        inline: Vec<Gap>,
+    },
+    Analog {
+        first: i64,
+        count: u64,
+        lost: (u64, u64),
+        coding: AnalogCoding,
+        listed: hash::Listed,
+        inline: Vec<Break>,
+    },
+}
+
+/// A stored channel's footer entry and its digest, from how it ends: its gaps or breaks in the
+/// header where there are at most `INLINE_LIST` of them, else in list pages and counted
+/// (FORMAT.md, "Gaps").
+pub(crate) fn channel_entry(
+    declared: &DeclaredChannel,
+    hasher: ChannelHasher,
+    ended: Ended,
+    blocks: u64,
+    overview_blocks: Vec<OverviewLevel>,
+) -> (ChannelHeader, blake3::Hash) {
+    let paged = |listed: &hash::Listed| listed.count > INLINE_LIST as u64;
+    let (data, digest) = match ended {
+        Ended::Digital {
+            initial,
+            end,
+            edges,
+            listed,
+            inline,
+        } => {
+            let paged = paged(&listed);
+            let data = ChannelKind::Digital {
+                initial,
+                end,
+                edges,
+                gap_count: paged.then_some(listed.count),
+                gaps: if paged { Vec::new() } else { inline },
+            };
+            (data, hasher.finish_digital(end, listed))
+        }
+        Ended::Analog {
+            first,
+            count,
+            lost,
+            coding,
+            listed,
+            inline,
+        } => {
+            let DeclaredKind::Analog {
+                unit,
+                significant,
+                period,
+                phase,
+                ..
+            } = &declared.data
+            else {
+                unreachable!("states follow the declaration")
+            };
+            let paged = paged(&listed);
+            let data = ChannelKind::Analog {
+                unit: unit.clone(),
+                first,
+                period: *period,
+                phase: *phase,
+                count,
+                break_count: paged.then_some(listed.count),
+                breaks: if paged { Vec::new() } else { inline },
+                coding,
+                significant: *significant,
+                lost_before: lost.0,
+                lost_after: lost.1,
+            };
+            (data, hasher.finish_analog(first, count, listed, lost))
+        }
+    };
+    let entry = ChannelHeader {
+        name: declared.name.clone(),
+        source_name: declared.source_name.clone(),
+        source: declared.source,
+        data,
+        shaping: declared.shaping.clone(),
+        overview_shift: declared.overview_shift,
+        blocks,
+        overview_blocks,
+        requires: Vec::new(),
+        codec: None,
+    };
+    (entry, digest)
 }
 
 /// A channel's levels in overview blocks, as its header states them.

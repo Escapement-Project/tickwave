@@ -14,8 +14,8 @@ use crate::decode::{
 };
 use crate::hash::{self, ChannelHasher};
 use crate::header::{
-    BlockRow, ChannelHeader, ChannelKind, Declaration, DeclaredKind, DerivedHeader, Header,
-    INLINE_LIST, LEVEL_BIT, MAJOR, OverviewLevel, OverviewRow, TRAILER_LEN, Trailer,
+    BlockRow, Declaration, DeclaredKind, DerivedHeader, Header, INLINE_LIST, LEVEL_BIT, MAJOR,
+    OverviewLevel, OverviewRow, TRAILER_LEN, Trailer,
 };
 use crate::index::{Due, Row, Table, TableWriter};
 use crate::mapping::Mapping;
@@ -25,8 +25,9 @@ use crate::parts::{Part, PartRow, placed_span};
 use crate::reader::{Ending, Event, Reader};
 use crate::record::{self, BlockHead, Kind, OverviewHead, Rewrite};
 use crate::writer::{
-    Bundle, Bundling, ChannelTops, OVERVIEW_BLOCK_LEVEL, Pending, WriteError, bundle_payload,
-    bundled_files, footer_payload, generator_head, write_part_record,
+    Bundle, Bundling, ChannelTops, Ended, OVERVIEW_BLOCK_LEVEL, Pending, WriteError,
+    bundle_payload, bundled_files, channel_entry, footer_payload, generator_head,
+    write_part_record,
 };
 
 /// A cut-off file's length: the later of `end`, the latest known-through tick or, with none,
@@ -1292,7 +1293,7 @@ impl Repairer {
         let mut channels = Vec::with_capacity(state.chans.len());
         for (c, (ch, declared)) in state.chans.iter_mut().zip(&d.channels).enumerate() {
             ch.blocks.finish(0, &mut tail, keep);
-            let data = match (&mut ch.data, &declared.data) {
+            let ended = match (&mut ch.data, &declared.data) {
                 (
                     Data::Digital {
                         initial,
@@ -1311,72 +1312,35 @@ impl Repairer {
                     let end = gaps.get(kept).map_or(last, |g| g.from.min(last));
                     list.finish(INLINE_LIST as u64, &mut tail, keep);
                     let gaps = gaps[..kept].to_vec();
-                    digests.push(
-                        ch.hasher
-                            .clone()
-                            .finish_digital(end, hash::gaps_listed(&gaps)),
-                    );
-                    let paged = gaps.len() > INLINE_LIST;
-                    ChannelKind::Digital {
+                    Ended::Digital {
                         initial: *initial,
                         end,
                         edges: *edges,
-                        gap_count: paged.then_some(gaps.len() as u64),
-                        gaps: if paged { Vec::new() } else { gaps },
+                        listed: hash::gaps_listed(&gaps),
+                        inline: gaps,
                     }
                 }
-                (
-                    Data::Analog { count, runs, list },
-                    DeclaredKind::Analog {
-                        unit,
-                        period,
-                        coding,
-                        significant,
-                        phase,
-                    },
-                ) => {
+                (Data::Analog { count, runs, list }, DeclaredKind::Analog { coding, .. }) => {
                     list.finish(INLINE_LIST as u64, &mut tail, keep);
                     let runs: Vec<Break> =
                         runs.iter().copied().filter(|r| r.index < *count).collect();
-                    let first = runs.first().map_or(0, |r| r.tick);
-                    let lost_before = runs.first().map_or(0, |r| r.lost);
                     let breaks = runs.get(1..).unwrap_or_default().to_vec();
-                    digests.push(ch.hasher.clone().finish_analog(
-                        first,
-                        *count,
-                        hash::breaks_listed(&breaks),
-                        (lost_before, 0),
-                    ));
-                    let paged = breaks.len() > INLINE_LIST;
-                    ChannelKind::Analog {
-                        unit: unit.clone(),
-                        first,
-                        period: *period,
-                        phase: *phase,
+                    Ended::Analog {
+                        first: runs.first().map_or(0, |r| r.tick),
                         count: *count,
-                        break_count: paged.then_some(breaks.len() as u64),
-                        breaks: if paged { Vec::new() } else { breaks },
+                        lost: (runs.first().map_or(0, |r| r.lost), 0),
                         coding: *coding,
-                        significant: *significant,
-                        lost_before,
-                        lost_after: 0,
+                        listed: hash::breaks_listed(&breaks),
+                        inline: breaks,
                     }
                 }
                 _ => unreachable!("channels follow the declaration"),
             };
-            let levels = &state.ochans[c].levels;
-            channels.push(ChannelHeader {
-                name: declared.name.clone(),
-                source_name: declared.source_name.clone(),
-                source: declared.source,
-                data,
-                shaping: declared.shaping.clone(),
-                overview_shift: declared.overview_shift,
-                blocks: ch.blocks_count,
-                overview_blocks: level_list(levels, &ladders[c], length),
-                requires: Vec::new(),
-                codec: None,
-            });
+            let levels = level_list(&state.ochans[c].levels, &ladders[c], length);
+            let (entry, digest) =
+                channel_entry(declared, ch.hasher.clone(), ended, ch.blocks_count, levels);
+            channels.push(entry);
+            digests.push(digest);
         }
         digests.extend(d.derived.iter().map(hash::derived_digest));
         for oc in &mut state.ochans {
