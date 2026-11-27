@@ -232,6 +232,21 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
             SchemaError::DuplicateRole(name("probe")),
         ),
         (
+            schema(vec![kind(
+                "k",
+                vec![],
+                vec![],
+                vec![
+                    LinkDecl::new("l", vec![LinkTo::Own(name("k"))]),
+                    LinkDecl::new("l", vec![LinkTo::Own(name("k"))]),
+                ],
+            )]),
+            SchemaError::Duplicate {
+                kind: name("k"),
+                name: name("l"),
+            },
+        ),
+        (
             Schema::new(vec![
                 KindDecl::new("a"),
                 KindDecl::new("b").with_row(escapement_tickwave_decode::MAX_LANES),
