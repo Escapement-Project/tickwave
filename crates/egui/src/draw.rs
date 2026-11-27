@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use egui::epaint::{CircleShape, PathShape, Tessellator, Vertex};
+use egui::epaint::{CircleShape, PathShape, Tessellator};
 use egui::{Align2, Color32, Mesh, Pos2, Rect, Shape, Stroke, Ui, pos2};
 use escapement_tickwave_view::axis::time_axis;
 use escapement_tickwave_view::columns::{DigitalColumns, Grid, State};
@@ -593,45 +593,98 @@ fn within(line: &[Pos2], lo: f32, hi: f32, out: &mut Vec<Pos2>) -> Option<(usize
     (out.len() >= 2).then_some((first, cut))
 }
 
-/// Draws `ink` in `pen`, clipped to `clip`: its fills, then its lines and dots. Where `whole`,
-/// `clip` is the row's own and every part is drawn; else only the parts that reach into it, and of
-/// a line only its part in reach of the clip, so a row's stretches together tessellate it about
-/// once.
-fn paint(ui: &Ui, ink: &Ink, measured: &Measured, pen: &Pen, clip: Rect, whole: bool) {
-    // The places of the parts meeting the clip, of `spans` of `count`.
-    let meeting = |spans: &Spans, count: usize| {
-        let mut at = Vec::new();
-        match whole {
-            true => at.extend(0..count as u32),
-            false => spans.meeting(clip.left(), clip.right(), &mut at),
+/// What `paint` keeps from one stretch to the next: a tessellator, a path and its parts, the places
+/// of the parts meeting a stretch, and the meshes a stretch is drawn into before each is handed to
+/// the painter at its own size.
+struct Scratch {
+    t: Tessellator,
+    path: PathShape,
+    part: Vec<Pos2>,
+    at: Vec<u32>,
+    origins: std::collections::HashMap<u32, f64>,
+    fills: Mesh,
+    mesh: Mesh,
+}
+
+impl Scratch {
+    fn new(ui: &Ui) -> Self {
+        Self {
+            t: tessellator(ui),
+            path: PathShape::line(Vec::new(), Stroke::NONE),
+            part: Vec::new(),
+            at: Vec::new(),
+            origins: std::collections::HashMap::new(),
+            fills: Mesh::default(),
+            mesh: Mesh::default(),
         }
-        at
+    }
+}
+
+/// What `paint` draws of an ink in its clip.
+#[derive(Clone, Copy, PartialEq)]
+enum Draw {
+    /// The clip is the row's own: every part.
+    Whole,
+    /// The parts that reach into the clip, and of a line only its part in reach of it, so a row's
+    /// stretches together tessellate it about once.
+    Reaching,
+    /// As `Reaching`, but no fills: they are drawn cut to the stretches (`fills_cut`).
+    Lines,
+}
+
+/// Draws `ink` in `pen`, clipped to `clip`, as `draw` says: its fills, then its lines and dots.
+fn paint(
+    ui: &Ui,
+    s: &mut Scratch,
+    ink: &Ink,
+    measured: &Measured,
+    pen: &Pen,
+    clip: Rect,
+    draw: Draw,
+) {
+    let whole = draw == Draw::Whole;
+    // The places of the parts meeting the clip, of `spans` of `count`.
+    let meeting = |spans: &Spans, count: usize, at: &mut Vec<u32>| match whole {
+        true => {
+            at.clear();
+            at.extend(0..count as u32);
+        }
+        false => spans.meeting(clip.left(), clip.right(), at),
     };
     let (lo, hi) = (
         clip.left() - reach(pen.width),
         clip.right() + reach(pen.width),
     );
-    let mut fills = Mesh::default();
-    for i in meeting(&measured.fills, ink.fills.len()) {
-        let (r, t) = &ink.fills[i as usize];
-        fills.add_colored_rect(*r, t.of(pen.colour));
+    let Scratch {
+        t,
+        path,
+        part,
+        at,
+        origins,
+        fills,
+        mesh,
+    } = s;
+    fills.clear();
+    mesh.clear();
+    origins.clear();
+    if draw != Draw::Lines {
+        meeting(&measured.fills, ink.fills.len(), at);
+        for &i in at.iter() {
+            let (r, tint) = &ink.fills[i as usize];
+            fills.add_colored_rect(*r, tint.of(pen.colour));
+        }
     }
-    let mut t = tessellator(ui);
     t.set_clip_rect(clip);
-    let mut mesh = Mesh::default();
-    // One path's points, kept from line to line and dash to dash.
-    let mut path = PathShape::line(Vec::new(), Stroke::new(pen.width, pen.colour));
-    let mut part = Vec::new();
-    let mut origins: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
-    for i in meeting(&measured.lines, ink.lines.len()) {
+    meeting(&measured.lines, ink.lines.len(), at);
+    for &i in at.iter() {
         let i = i as usize;
         let (points, tint, chain) = &ink.lines[i];
         // The line, or the part of it in reach of the clip and where that starts (`within`).
         let (shown, start): (&[Pos2], (usize, f32)) = if whole {
             (points, (0, 0.0))
         } else {
-            match within(points, lo, hi, &mut part) {
-                Some(start) => (&part, start),
+            match within(points, lo, hi, part) {
+                Some(start) => (part, start),
                 None => continue,
             }
         };
@@ -640,7 +693,7 @@ fn paint(ui: &Ui, ink: &Ink, measured: &Measured, pen: &Pen, clip: Rect, whole: 
             None => {
                 path.points.clear();
                 path.points.extend_from_slice(shown);
-                t.tessellate_path(&path, &mut mesh);
+                t.tessellate_path(path, mesh);
             }
             Some(pattern) => {
                 // One phase along each chain from where the stretch starts, or the chain does.
@@ -661,23 +714,27 @@ fn paint(ui: &Ui, ink: &Ink, measured: &Measured, pen: &Pen, clip: Rect, whole: 
                 let mut dash = std::mem::take(&mut path.points);
                 dashes(shown, pattern, phase, &mut dash, |d| {
                     std::mem::swap(&mut path.points, d);
-                    t.tessellate_path(&path, &mut mesh);
+                    t.tessellate_path(path, mesh);
                     std::mem::swap(&mut path.points, d);
                 });
                 path.points = dash;
             }
         }
     }
-    for i in meeting(&measured.dots, ink.dots.len()) {
+    meeting(&measured.dots, ink.dots.len(), at);
+    for &i in at.iter() {
         let (q, tint) = ink.dots[i as usize];
         t.tessellate_shape(
             Shape::Circle(CircleShape::filled(q, DOT_RADIUS, tint.of(pen.colour))),
-            &mut mesh,
+            mesh,
         );
     }
     let painter = ui.painter().with_clip_rect(clip);
-    painter.add(Shape::mesh(fills));
-    painter.add(Shape::mesh(mesh));
+    for m in [fills, mesh] {
+        if !m.is_empty() {
+            painter.add(Shape::mesh(std::mem::take(m)));
+        }
+    }
 }
 
 /// A tessellator for `ui`'s frame, as its painter's shapes are tessellated.
@@ -687,9 +744,10 @@ fn tessellator(ui: &Ui) -> Tessellator {
     Tessellator::new(ui.ctx().pixels_per_point(), options, size, Vec::new())
 }
 
-/// Draws a row's stretches `cut` in `rect`, each from the ink of `inks` that `ink` picks for its
-/// pen: a row in one stretch whole, a dashed stretch alone from its own start (`paint`), and the
-/// solid stretches of one pen together (`paint_look`).
+/// Draws a row's stretches `cut`, each from the ink of `inks` that `ink` picks for its pen: a row
+/// in one stretch whole, a dashed stretch alone (`paint`), and each solid pen's stretches with
+/// their fills in one mesh cut to them (`fills_cut`) and their lines and dots each alone,
+/// neighbours in one pen as one, so no part's edge shows where nothing changes.
 fn paint_row(
     ui: &Ui,
     rect: Rect,
@@ -697,18 +755,17 @@ fn paint_row(
     inks: &[(Ink, Measured)],
     ink: impl Fn(&Pen) -> usize,
 ) {
+    let mut s = Scratch::new(ui);
     if let [(clip, pen)] = cut {
         let (i, m) = &inks[ink(pen)];
-        paint(ui, i, m, pen, *clip, true);
+        paint(ui, &mut s, i, m, pen, *clip, Draw::Whole);
         return;
     }
-    // Each solid pen's stretches, their x spans left to right, neighbours one: no part's edge
-    // shows where nothing changes.
     let mut looks: Vec<(&Pen, Vec<(f32, f32)>)> = Vec::new();
     for &(clip, pen) in cut {
         if pen.dash.is_some() {
             let (i, m) = &inks[ink(pen)];
-            paint(ui, i, m, pen, clip, false);
+            paint(ui, &mut s, i, m, pen, clip, Draw::Reaching);
             continue;
         }
         let band = (clip.left(), clip.right());
@@ -722,223 +779,44 @@ fn paint_row(
     }
     for (pen, bands) in &looks {
         let (i, m) = &inks[ink(pen)];
-        paint_look(ui, i, m, pen, bands, rect);
+        // A pen in one band draws in its clip, fills and all.
+        if let [(a, b)] = bands[..] {
+            let clip = Rect::from_x_y_ranges(a..=b, rect.y_range());
+            paint(ui, &mut s, i, m, pen, clip, Draw::Reaching);
+            continue;
+        }
+        fills_cut(ui, i, m, pen, bands, rect);
+        for &(a, b) in bands {
+            let clip = Rect::from_x_y_ranges(a..=b, rect.y_range());
+            paint(ui, &mut s, i, m, pen, clip, Draw::Lines);
+        }
     }
 }
 
-/// Draws solid `pen`'s stretches of row `rect`, `bands` their x spans left to right, as `paint`
-/// draws each alone. A band further than twice the line's reach from the others draws
-/// alone (`paint`). The rest share a mesh of fills and one of lines and dots: a part is tessellated
-/// once over the bands it meets, and its triangles cut to each one's edges on the device pixel a
-/// clip rect's would round to.
-fn paint_look(
-    ui: &Ui,
-    ink: &Ink,
-    measured: &Measured,
-    pen: &Pen,
-    bands: &[(f32, f32)],
-    rect: Rect,
-) {
-    let reach = reach(pen.width);
-    // Runs of bands nearer each other than twice the reach.
-    let mut runs: Vec<Range<usize>> = Vec::new();
-    let mut start = 0;
-    while start < bands.len() {
-        let mut end = start + 1;
-        while end < bands.len() && bands[end].0 - bands[end - 1].1 <= 2.0 * reach {
-            end += 1;
-        }
-        match end - start {
-            1 => {
-                let (a, b) = bands[start];
-                let clip = Rect::from_x_y_ranges(a..=b, rect.y_range());
-                paint(ui, ink, measured, pen, clip, false);
-            }
-            _ => runs.push(start..end),
-        }
-        start = end;
-    }
-    if runs.is_empty() {
-        return;
-    }
+/// Solid `pen`'s fills of a row, `row` its rect, in one mesh: those meeting each of `bands`, x
+/// spans left to right, cut to it at the device pixel a clip rect's edge would round to.
+fn fills_cut(ui: &Ui, ink: &Ink, measured: &Measured, pen: &Pen, bands: &[(f32, f32)], row: Rect) {
     let ppp = ui.ctx().pixels_per_point();
     let pixel = |x: f32| (x * ppp).round() / ppp;
-    let edges: Vec<(f32, f32)> = bands.iter().map(|&(a, b)| (pixel(a), pixel(b))).collect();
-    // The bands, of `run`, meeting `lo` to `hi`.
-    let meeting = |run: &Range<usize>, lo: f32, hi: f32| {
-        let some = &bands[run.clone()];
-        let a = run.start + some.partition_point(|b| b.1 < lo);
-        let b = run.start + some.partition_point(|b| b.0 <= hi);
-        a..b.max(a)
-    };
-    let hull = |k: &Range<usize>| {
-        Rect::from_x_y_ranges(bands[k.start].0..=bands[k.end - 1].1, rect.y_range())
-    };
-    let mut t = tessellator(ui);
-    let mut fills = Mesh::default();
-    let mut mesh = Mesh::default();
-    let mut path = PathShape::line(Vec::new(), Stroke::new(pen.width, pen.colour));
-    let mut part = Vec::new();
-    let mut cutter = Cutter::default();
     let mut at = Vec::new();
-    for run in &runs {
-        let (lo, hi) = (bands[run.start].0, bands[run.end - 1].1);
-        measured.fills.meeting(lo, hi, &mut at);
+    let mut fills = Mesh::default();
+    for &(a, b) in bands {
+        let (lo, hi) = (pixel(a), pixel(b));
+        measured.fills.meeting(a, b, &mut at);
         for &i in &at {
             let (r, t) = &ink.fills[i as usize];
-            for k in meeting(run, r.left(), r.right()) {
-                let (a, b) = (r.left().max(edges[k].0), r.right().min(edges[k].1));
-                if a < b {
-                    let r = Rect::from_x_y_ranges(a..=b, r.y_range());
-                    fills.add_colored_rect(r, t.of(pen.colour));
-                }
+            let (x0, x1) = (r.left().max(lo), r.right().min(hi));
+            if x0 < x1 {
+                fills.add_colored_rect(
+                    Rect::from_x_y_ranges(x0..=x1, r.y_range()),
+                    t.of(pen.colour),
+                );
             }
-        }
-        measured.lines.meeting(lo, hi, &mut at);
-        for &i in &at {
-            let (points, tint, _) = &ink.lines[i as usize];
-            let (a, b) = measured.lines.spans[i as usize];
-            let k = meeting(run, a, b);
-            if k.is_empty() {
-                continue;
-            }
-            let (lo, hi) = (bands[k.start].0 - reach, bands[k.end - 1].1 + reach);
-            if within(points, lo, hi, &mut part).is_none() {
-                continue;
-            }
-            t.set_clip_rect(hull(&k));
-            path.stroke = Stroke::new(pen.width, tint.of(pen.colour)).into();
-            std::mem::swap(&mut path.points, &mut part);
-            let from = mesh.indices.len();
-            t.tessellate_path(&path, &mut mesh);
-            std::mem::swap(&mut path.points, &mut part);
-            cutter.cut(&mut mesh, from, &edges[k]);
-        }
-        measured.dots.meeting(lo, hi, &mut at);
-        for &i in &at {
-            let (q, tint) = ink.dots[i as usize];
-            let (a, b) = measured.dots.spans[i as usize];
-            let k = meeting(run, a, b);
-            if k.is_empty() {
-                continue;
-            }
-            t.set_clip_rect(hull(&k));
-            let from = mesh.indices.len();
-            let dot = CircleShape::filled(q, DOT_RADIUS, tint.of(pen.colour));
-            t.tessellate_shape(Shape::Circle(dot), &mut mesh);
-            cutter.cut(&mut mesh, from, &edges[k]);
         }
     }
-    let painter = ui.painter().with_clip_rect(rect);
-    painter.add(Shape::mesh(fills));
-    painter.add(Shape::mesh(mesh));
-}
-
-/// A triangle's corner as `Cutter` cuts it: its vertex, and its place in the mesh, or `u32::MAX`
-/// for one the cut makes.
-#[derive(Clone, Copy)]
-struct Corner(Vertex, u32);
-
-/// Cuts the triangles a mesh ends in to bands of x, in their order: one wholly inside a band stays
-/// as it is, one across a band's edge is cut there, and one outside them all goes. The corners of
-/// those that go stay in the mesh, unused.
-#[derive(Default)]
-struct Cutter {
-    kept: Vec<u32>,
-}
-
-impl Cutter {
-    /// `mesh`'s triangles from index `from` on cut to each of `bands`, x spans left to right, that
-    /// they reach into.
-    fn cut(&mut self, mesh: &mut Mesh, from: usize, bands: &[(f32, f32)]) {
-        self.kept.clear();
-        let Mesh {
-            indices, vertices, ..
-        } = mesh;
-        let mut polygon = [Corner(Vertex::default(), u32::MAX); 5];
-        let mut half = polygon;
-        // The band holding a triangle's left, from the last one's: a part's mesh runs about left
-        // to right.
-        let mut j = 0;
-        for t in indices[from.min(indices.len())..].as_chunks::<3>().0 {
-            let xs = t.map(|i| vertices.get(i as usize).map_or(f32::NAN, |v| v.pos.x));
-            let lo = xs.iter().copied().fold(f32::INFINITY, f32::min);
-            let hi = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            while j > 0 && lo < bands[j].0 {
-                j -= 1;
-            }
-            while j + 1 < bands.len() && lo > bands[j].1 {
-                j += 1;
-            }
-            if lo >= bands[j].0 && hi <= bands[j].1 {
-                self.kept.extend(t);
-                continue;
-            }
-            let [Some(a), Some(b), Some(c)] =
-                t.map(|i| vertices.get(i as usize).map(|v| Corner(*v, i)))
-            else {
-                continue;
-            };
-            let corners = [a, b, c];
-            let first = bands.partition_point(|b| b.1 <= lo);
-            for &(a, b) in bands[first..].iter().take_while(|b| b.0 < hi) {
-                polygon[..3].copy_from_slice(&corners);
-                let mut n = 3;
-                if lo < a {
-                    n = clip(&polygon[..n], a, true, &mut half);
-                    polygon[..n].copy_from_slice(&half[..n]);
-                }
-                if hi > b {
-                    n = clip(&polygon[..n], b, false, &mut half);
-                    polygon[..n].copy_from_slice(&half[..n]);
-                }
-                if n < 3 {
-                    continue;
-                }
-                let placed: [u32; 5] = std::array::from_fn(|k| match polygon[k] {
-                    _ if k >= n => 0,
-                    Corner(_, i) if i != u32::MAX => i,
-                    Corner(v, _) => {
-                        vertices.push(v);
-                        (vertices.len() - 1) as u32
-                    }
-                });
-                for k in 1..n - 1 {
-                    self.kept.extend([placed[0], placed[k], placed[k + 1]]);
-                }
-            }
-        }
-        indices.truncate(from);
-        indices.extend_from_slice(&self.kept);
+    if !fills.is_empty() {
+        ui.painter().with_clip_rect(row).add(Shape::mesh(fills));
     }
-}
-
-/// The part of convex `polygon` on the side of x `edge` that `right` names, the edge's own points
-/// included, into `out`; its corners there in order. A corner the edge makes takes its place
-/// along the side it cuts.
-fn clip(polygon: &[Corner], edge: f32, right: bool, out: &mut [Corner; 5]) -> usize {
-    let inside = |c: &Corner| match right {
-        true => c.0.pos.x >= edge,
-        false => c.0.pos.x <= edge,
-    };
-    let mut n = 0;
-    for (k, a) in polygon.iter().enumerate() {
-        let b = &polygon[(k + 1) % polygon.len()];
-        if inside(a) {
-            out[n] = *a;
-            n += 1;
-        }
-        if inside(a) != inside(b) {
-            let t = (edge - a.0.pos.x) / (b.0.pos.x - a.0.pos.x);
-            let mut v = a.0;
-            v.pos = pos2(edge, a.0.pos.y + (b.0.pos.y - a.0.pos.y) * t);
-            v.uv = a.0.uv + (b.0.uv - a.0.uv) * t;
-            v.color = a.0.color.lerp_to_gamma(b.0.color, t);
-            out[n] = Corner(v, u32::MAX);
-            n += 1;
-        }
-    }
-    n
 }
 
 /// Role `name`'s pen: its look (`roles::look`), the host's over the declaration's, in the trace's
@@ -1895,7 +1773,15 @@ pub(crate) fn strip(
                 dash: None,
             };
             let _span = tracing::debug_span!("tessellate").entered();
-            paint(ui, &ink, &Measured::of(&ink, 1, false), &pen, rect, true);
+            paint(
+                ui,
+                &mut Scratch::new(ui),
+                &ink,
+                &Measured::of(&ink, 1, false),
+                &pen,
+                rect,
+                Draw::Whole,
+            );
         }
     }
     if let Some((a, b)) = across(&view, rect, window.start as f64, window.end as f64, px) {
@@ -1946,7 +1832,8 @@ mod tests {
     use escapement_tickwave_view::roles::{self, Stretch};
 
     use super::{
-        Ink, Measured, PROVISIONAL_DASH, Pen, Tint, over, paint, paint_row, reach, within,
+        Draw, Ink, Measured, PROVISIONAL_DASH, Pen, Scratch, Tint, over, paint, paint_row, reach,
+        within,
     };
 
     /// A provisional window's look is the web's: its opacity and its dash, as
@@ -2195,10 +2082,11 @@ mod tests {
         out.shapes
     }
 
-    /// A row's solid stretches drawn a pen at a time, a mesh of fills and one of lines and dots a
-    /// pen, show as each stretch drawn alone in its clip, neighbours in one solid pen as one: a
-    /// digital level crowded past a pixel an edge, a zigzag sharper than a right angle, a slope,
-    /// fills and dots, in three pens, a fourth alike the first, and a dashed one drawn alone.
+    /// A row's solid stretches drawn a pen at a time, a mesh of fills a pen cut to its stretches
+    /// and each stretch's lines and dots alone, show as each stretch drawn alone in its clip,
+    /// neighbours in one solid pen as one: a digital level crowded past a pixel an edge, a zigzag
+    /// sharper than a right angle, a slope, fills and dots, in three pens, a fourth alike the
+    /// first, and a dashed one drawn alone.
     #[test]
     fn a_rows_solid_stretches_drawn_a_pen_at_a_time_show_as_each_alone_in_its_clip() {
         let mut rng = 0x5eed_u64;
@@ -2291,16 +2179,25 @@ mod tests {
                 }
             }
             let alone = frame(ppp, size, |ui| {
+                let mut s = Scratch::new(ui);
                 for &(clip, pen) in &stretches {
-                    paint(ui, &inks[0].0, &inks[0].1, pen, clip, false);
+                    paint(
+                        ui,
+                        &mut s,
+                        &inks[0].0,
+                        &inks[0].1,
+                        pen,
+                        clip,
+                        Draw::Reaching,
+                    );
                 }
             });
             let together = frame(ppp, size, |ui| paint_row(ui, rect, &cut, &inks, |_| 0));
             [ink] = inks.map(|(i, _)| i);
-            // A mesh of fills and one of the rest a solid look, clipped to the row.
+            // A mesh of fills a solid look, clipped to the row.
             let looks = 3;
             let row = together.iter().filter(|s| s.clip_rect == rect).count();
-            assert_eq!(row, 2 * looks, "at {ppp} a point");
+            assert_eq!(row, looks, "at {ppp} a point");
             let pixels = [(size[0] * ppp) as usize, (size[1] * ppp) as usize];
             let (a, b) = (raster(&alone, ppp, pixels), raster(&together, ppp, pixels));
             assert!(
@@ -2408,8 +2305,9 @@ mod tests {
             assert_eq!(of.len(), n, "a tint a part");
             let measured = Measured::of(&ink, cut.len(), false);
             let shapes = frame(1.0, [300.0, 60.0], |ui| {
+                let mut s = Scratch::new(ui);
                 for clip in &cut {
-                    paint(ui, &ink, &measured, &pen, *clip, false);
+                    paint(ui, &mut s, &ink, &measured, &pen, *clip, Draw::Reaching);
                 }
             });
             let (mut drawn, mut across) = (0, 0);
