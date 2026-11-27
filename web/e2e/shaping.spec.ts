@@ -37,9 +37,12 @@ async function ready(page: Page, query = ""): Promise<Locator> {
   return view;
 }
 
+/** Once `view` has its recording and has drawn it: a shape read before then is the empty one. */
+const settled = (view: Locator) => view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+
 async function show(view: Locator, start: number, end: number): Promise<void> {
   await view.evaluate((v, [s, e]) => (v as HTMLElement & { setWindow(s: number, e: number): void }).setWindow(s, e), [start, end]);
-  await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+  await settled(view);
 }
 
 /** The viewport x of a tick, from the view's own tickAt. */
@@ -148,6 +151,33 @@ test("the trim handles keep part of a channel, snapping to its edges, and Home a
   await end.focus();
   await page.keyboard.press("End");
   expect((await shape(view)).SWCLK.keep).toBeNull();
+});
+
+test("a shape's kept span is held inside its channel and a tick long at least, and one that keeps all of it is none", async ({ page }) => {
+  const view = await ready(page);
+  await settled(view);
+  const keep = async (from: number, to: number) => {
+    await setShape(view, { SWDIO: { offset: 0, keep: { from, to } } });
+    return (await shape(view)).SWDIO.keep;
+  };
+  expect(await keep(-1e12, 1e15)).toBeNull();
+  // From inside SWDIO's data to past its end: kept to its end.
+  const end = (await keep(376_800_000, 1e15))!.to;
+  expect(end).toBeLessThan(1e15);
+  expect(await keep(376_800_000, 376_800_000)).toEqual({ from: 376_800_000, to: 376_800_001 });
+  // Starting past its end: its last tick.
+  expect(await keep(1e15, 1e15 + 5)).toEqual({ from: end - 1, to: end });
+});
+
+test("a group aligned moves a channel derived inside it once, with its operand", async ({ page }) => {
+  // energy's P is derived from I and V, and sits on I's samples.
+  const view = await ready(page, "&src=fixtures/energy.tickwave");
+  await settled(view);
+  await view.evaluate((v) => ((v as unknown as { groups: { name: string; channels: string[] }[] }).groups = [{ name: "probe", channels: ["V", "I", "P"] }]));
+  await view.evaluate((v) => ((v as unknown as { aligns: Record<string, number> }).aligns = { probe: 1000 }));
+  const s = await shape(view);
+  expect([s.V.offset, s.I.offset, s.P.offset]).toEqual([0, 0, 0]);
+  expect(await view.evaluate((v) => (v as unknown as { aligns: Record<string, number> }).aligns)).toEqual({ probe: 1000 });
 });
 
 test("a grip dragged over the row above trades places with it, and the view keeps its place", async ({ page }) => {
