@@ -2785,6 +2785,26 @@ impl Writer {
         ends: &[i64],
         mut finish: Finish,
     ) -> Result<Finished, WriteError> {
+        self.check_finish(length, ends, &finish)?;
+        let view = finish.view.take();
+        let mut bundling = self.bundling(finish.bundle.take(), view.as_ref())?;
+        // Every channel's end, before anything is closed, so a refusal leaves no half-written
+        // footer.
+        let settled = self.settle_ends(length, ends)?;
+        self.leave_out_gaps(&settled);
+        self.close_all(length)?;
+        let (strips, ladders) = self.last_overview(length);
+        self.last_parts(&mut bundling)?;
+        self.last_pages(&settled);
+        let header = self.header(length, &settled, &ladders, finish)?;
+        self.bundle_and_footer(header, bundling, view, &strips, &ladders)
+    }
+
+    /// `finish`'s refusals of what it is told: a length its items reach past, ends for other than
+    /// the digital channels, extras that don't fit the sources, a derived channel's operands that
+    /// don't pair, and losses after the last sample that aren't an analog channel's or don't fit
+    /// before the length.
+    fn check_finish(&self, length: i64, ends: &[i64], finish: &Finish) -> Result<(), WriteError> {
         self.check_failed()?;
         let last = self
             .chans
@@ -2857,8 +2877,13 @@ impl Writer {
                 });
             }
         }
-        let view = finish.view.take();
-        let asked = match (finish.bundle.take(), &view) {
+        Ok(())
+    }
+
+    /// How the annotations are bundled: as `asked`, or as generated files where only a view is
+    /// given; refused for a view with given files, whose hand-written file holds its own.
+    fn bundling(&self, asked: Option<Bundle>, view: Option<&View>) -> Result<Bundling, WriteError> {
+        let asked = match (asked, view) {
             (Some(Bundle::Files(_)), Some(_)) => {
                 return Err(WriteError::Bundle(
                     "a view given with files to bundle, whose hand-written file holds its own"
@@ -2870,19 +2895,27 @@ impl Writer {
             }),
             (asked, _) => asked,
         };
-        let mut bundling = Bundling::of(
+        Bundling::of(
             asked,
             &self.generators,
             self.took_records,
             self.declaration.timebase,
-        )?;
-        // Every channel's end, before anything is closed, so a refusal leaves no half-written
-        // footer.
-        let mut settled_ends = Vec::with_capacity(self.chans.len());
+        )
+    }
+
+    /// Each digital channel's end, settled from `ends`, and the gaps it keeps; None for an analog
+    /// channel. Refused where an end lies outside the channel or the length, or leaves out what
+    /// the file holds already.
+    fn settle_ends(
+        &self,
+        length: i64,
+        ends: &[i64],
+    ) -> Result<Vec<Option<(i64, usize)>>, WriteError> {
+        let mut settled = Vec::with_capacity(self.chans.len());
         let mut ends = ends.iter();
         for (c, ch) in self.chans.iter().enumerate() {
             let Data::Digital(d) = &ch.data else {
-                settled_ends.push(None);
+                settled.push(None);
                 continue;
             };
             let name = self.declaration.channels[c].name.clone();
@@ -2938,15 +2971,19 @@ impl Writer {
                 });
             }
             check_safe("edge count", d.edges)?;
-            settled_ends.push(Some((end, kept)));
+            settled.push(Some((end, kept)));
         }
         for ch in &self.chans {
             if let Data::Analog(a) = &ch.data {
                 check_safe("analog sample count", a.count)?;
             }
         }
-        // The gaps the ends leave out: out of what the last blocks list, and out of the overview.
-        for (c, end) in settled_ends.iter().enumerate() {
+        Ok(settled)
+    }
+
+    /// The gaps the ends leave out: out of what the last blocks list, and out of the overview.
+    fn leave_out_gaps(&mut self, settled: &[Option<(i64, usize)>]) {
+        for (c, end) in settled.iter().enumerate() {
             if let (Some((_, kept)), Data::Digital(d)) = (end, &mut self.chans[c].data) {
                 let out = d.gap_count as usize - kept;
                 let first_out = d.pending.len() - out;
@@ -2960,6 +2997,10 @@ impl Writer {
                 }
             }
         }
+    }
+
+    /// Closes each channel's last block at the length.
+    fn close_all(&mut self, length: i64) -> Result<(), WriteError> {
         for c in 0..self.chans.len() {
             if self.chans[c].start < length {
                 self.close(c, length)?;
@@ -2977,7 +3018,12 @@ impl Writer {
             );
             self.put(bytes, Placed::Nothing);
         }
-        // The overview to the length, each ladder's last blocks and its strip.
+        Ok(())
+    }
+
+    /// The overview to the length: each ladder's last blocks, and its strip and its levels in
+    /// overview blocks.
+    fn last_overview(&mut self, length: i64) -> (Vec<overview::Level>, Vec<Vec<u8>>) {
         let mut strips = Vec::with_capacity(self.ochans.len());
         let mut ladders = Vec::with_capacity(self.ochans.len());
         for o in 0..self.ochans.len() {
@@ -2992,19 +3038,26 @@ impl Writer {
             strips.push(end.strip);
             ladders.push(end.levels);
         }
-        // Each generator's last part, in the order of its first annotation, then the parts a
-        // bundle of given files holds.
+        (strips, ladders)
+    }
+
+    /// Each generator's last part, in the order of its first annotation, then the parts a bundle
+    /// of given files holds.
+    fn last_parts(&mut self, bundling: &mut Bundling) -> Result<(), WriteError> {
         for g in 0..self.generators.len() {
             self.write_part(g);
         }
-        if let Bundling::Files { parts, .. } = &mut bundling {
+        if let Bundling::Files { parts, .. } = bundling {
             for (raw, span) in parts.drain(..) {
                 self.queue_frame(FrameOf::Part { span }, Arc::new(raw), self.options.level);
             }
         }
         self.drain_all()?;
+        Ok(())
+    }
 
-        // Each table's last pages.
+    /// Each table's last pages.
+    fn last_pages(&mut self, settled: &[Option<(i64, usize)>]) {
         let taken = self.taken;
         for c in 0..self.chans.len() {
             let ch = &mut self.chans[c];
@@ -3015,7 +3068,7 @@ impl Writer {
                 }
                 place_dues(&mut ch.blocks, due, &mut self.out, taken);
             }
-            match (&mut ch.data, settled_ends[c]) {
+            match (&mut ch.data, settled[c]) {
                 (Data::Digital(d), Some((_, kept))) => {
                     debug_assert_eq!(d.list.count(), kept as u64, "the gaps the header lists");
                     loop {
@@ -3054,7 +3107,17 @@ impl Writer {
             }
             place_dues(&mut self.parts, due, &mut self.out, taken);
         }
+    }
 
+    /// The footer's header: each channel's end, list and counts, the derived channels, the
+    /// sources with `finish`'s extras, and the content id; held to the reader's rules.
+    fn header(
+        &self,
+        length: i64,
+        settled: &[Option<(i64, usize)>],
+        ladders: &[Vec<u8>],
+        finish: Finish,
+    ) -> Result<Header, WriteError> {
         let mut digests = Vec::with_capacity(self.chans.len());
         let mut channels = Vec::with_capacity(self.chans.len());
         for (c, (ch, declared)) in self
@@ -3065,7 +3128,7 @@ impl Writer {
         {
             let data = match &ch.data {
                 Data::Digital(d) => {
-                    let (end, kept) = settled_ends[c].expect("a digital channel's end");
+                    let (end, kept) = settled[c].expect("a digital channel's end");
                     debug_assert_eq!(d.listed.count(), kept as u64, "the gaps hashed");
                     let paged = kept > INLINE_LIST;
                     digests.push(ch.hasher.clone().finish_digital(end, d.listed.finish()));
@@ -3166,6 +3229,18 @@ impl Writer {
         };
         // The reader's own rules, so the writer never writes a header the reader refuses.
         crate::decode::check_header(&header).map_err(|e| WriteError::Header(e.to_string()))?;
+        Ok(header)
+    }
+
+    /// The annotation bundle where there is one, then the footer and the trailer.
+    fn bundle_and_footer(
+        mut self,
+        header: Header,
+        bundling: Bundling,
+        view: Option<View>,
+        strips: &[overview::Level],
+        ladders: &[Vec<u8>],
+    ) -> Result<Finished, WriteError> {
         let files = match bundling {
             Bundling::None => None,
             Bundling::Generated { .. } if self.generators.is_empty() && view.is_none() => None,
@@ -3226,7 +3301,7 @@ impl Writer {
             bundle,
             self.parts.top(),
             &tops,
-            &strips,
+            strips,
             &self.ochans_columns(),
             self.options.level,
         )?;
