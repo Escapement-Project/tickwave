@@ -855,6 +855,17 @@ impl Running {
                     .sum();
                 let drawn = self.lanes[root].counting(true).draws(window, width);
                 items > WINDOW_ITEMS_AT_MOST || (drawn && items > 0)
+            } else if counted && self.lanes[root].overview.is_some() {
+                // The record's overview without its checkpoints, as where the record holds the
+                // chain with other analyses: its buckets can be far wider than a window zoomed in,
+                // so each counts its share of the window, as an estimate's do (A5).
+                let items: f64 = lanes()
+                    .map(|l| l.counting(true).share(wide.start, wide.end))
+                    .sum();
+                let crowded = self.lanes[root]
+                    .counting(true)
+                    .crowded_by_share(window, width);
+                items > WINDOW_ITEMS_AT_MOST as f64 || (crowded && items > 0.0)
             } else if counted {
                 let items: u64 = lanes()
                     .map(|l| l.counting(true).count(wide.start, wide.end, 0.0).0)

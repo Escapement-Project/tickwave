@@ -1797,3 +1797,63 @@ fn shots() {
     h.state_mut().decoded.panel.selected = Some((1, id));
     shoot(&mut h, "5-sessions-closed-from-the-record.png");
 }
+
+/// SWD alone, its chain's record as `tickwave decode --record` writes it: at its default spacing
+/// the record's overview of this sparse capture is one bucket, holding all 175 transfers.
+const WIRE: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+label = "SWD"
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+"#;
+
+/// ADIv5 added at run time leaves the record's checkpoints not SWD's chain's, and its overview
+/// counts a window: each of its buckets the window cuts for its share. A window of the first read,
+/// at a plot 257 points wide, derives, as egui's worker asks it, and each lane draws its items.
+#[test]
+fn after_an_analysis_is_added_a_narrow_window_derives_from_the_records_overview() {
+    use escapement_tickwave_present::decoding::Change;
+    let file = decoded(
+        &fixture("identify-swd.tickwave"),
+        WIRE,
+        Options::default().spacing,
+    );
+    let mut r = bound(&file, WIRE);
+    let ask = |r: &mut Running, window: Range<i64>| {
+        let asked = crate::decode::Asked {
+            window: window.clone(),
+            width: 257.0,
+            per_second: 1e9,
+        };
+        r.ask(&asked).unwrap();
+        for _ in 0..10_000 {
+            let ran = r.host.step().unwrap();
+            r.after_step();
+            if !ran {
+                break;
+            }
+        }
+        r.ask(&asked).unwrap();
+    };
+    ask(&mut r, 377_000_000..377_150_000);
+    assert_eq!(r.skipped[0], None, "derived from the record's checkpoints");
+    let mut recipe = Recipe::parse(WIRE).unwrap();
+    let mut refused = None;
+    let added = Recipe::parse(&format!(
+        "{WIRE}\n[[decode]]\nid = \"adi\"\ndecoder = \"adiv5\"\nversion = 1\ninputs = {{ transfers = {{ analysis = \"swd\" }} }}\n"
+    ))
+    .unwrap();
+    let adi = Recipe {
+        analyses: added.analyses[1..].to_vec(),
+    };
+    r.apply(Change::Add(adi), &mut recipe, &mut refused, &registry());
+    assert_eq!(refused, None);
+    for window in [377_090_000..377_110_000, 377_000_000..377_150_000] {
+        ask(&mut r, window.clone());
+        assert_eq!(r.skipped[0], None, "{window:?}");
+        let items: Vec<usize> = (0..2).map(|k| r.source(k, &window).items.len()).collect();
+        assert!(items.iter().all(|&n| n > 0), "{window:?}: {items:?}");
+    }
+}

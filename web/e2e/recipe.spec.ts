@@ -145,17 +145,15 @@ test("a selection kept across a decoder change is read again once the change has
 test.describe("about 257 px wide", () => {
   test.use({ viewport: { width: 390, height: 900 } });
 
-  test("where a decoder change leaves the window counted rather than decoded, the selection stays as it was", async ({ page }) => {
+  test("once ADIv5 joins SWD's chain, whose record then gives its overview alone, the window still decodes and the selection is read again", async ({ page }) => {
     const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
     const panel = view.locator(".panel");
     const text = await recipe(view);
     await select(view, TRANSFER);
     await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
-    // At this width the record's overview draws the window once ADIv5 joins SWD's chain.
     await setRecipe(view, text + ADI);
     await expect.poll(() => decoders(view)).toHaveLength(2);
-    await settled(view);
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await expect(panel.locator("details.reader")).toHaveCount(1);
     expect(await selected(view)).toBe(TRANSFER);
     await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
   });

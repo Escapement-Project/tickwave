@@ -626,6 +626,47 @@ fn an_analysis_added_draws_each_lanes_rows_zoomed_out() {
     assert!(each.len() == 2 && each.iter().all(|&n| n > 0), "{each:?}");
 }
 
+/// The SWD capture with a record of SWD's chain alone, as web/fixtures/decoding.record.tickwave
+/// has it. ADIv5 added on SWD at a narrow plot makes the record's checkpoints not the chain's; a
+/// window narrow enough to draw items apart, as at the read before the change, still derives, each
+/// lane answering its items rather than counts.
+#[test]
+fn a_window_after_an_analysis_is_added_derives_at_a_narrow_width() {
+    let spacing = Options::default().spacing;
+    let bytes = recorded_every(
+        &file("web/fixtures/identify-swd.tickwave"),
+        SYNTHETIC,
+        spacing,
+    );
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(READ.start, 377_150_000, 257.0)).unwrap();
+    let before = settled_answer(&mut s);
+    assert!(
+        before[0]["skipped"] == false && !before[0]["items"].as_array().unwrap().is_empty(),
+        "{}",
+        before[0]
+    );
+    s.change(&json!({"add": [{"id": "adi", "decoder": "adiv5", "version": 1, "label": null, "inputs": {"transfers": {"analysis": "wire"}}, "settings": {}}]}))
+        .unwrap();
+    settled_answer(&mut s);
+    for (start, end) in [(377_090_000, 377_110_000), (READ.start, 377_150_000)] {
+        s.window(&window(start, end, 257.0)).unwrap();
+        let a = settled_answer(&mut s);
+        for (k, lane) in a.iter().enumerate() {
+            assert!(
+                lane["skipped"] == false && lane["items"].is_array(),
+                "{start}..{end}, lane {k}: {}",
+                serde_json::json!({"skipped": lane["skipped"], "items": lane["items"].as_array().map(|i| i.len())})
+            );
+        }
+        assert!(
+            !a[0]["items"].as_array().unwrap().is_empty(),
+            "{start}..{end}: SWD's transfers"
+        );
+    }
+}
+
 /// SWD's analyses with the ids the decoders' expected output gives them.
 const SWD_AS_EXPECTED: &str = r#"
 [[decode]]
