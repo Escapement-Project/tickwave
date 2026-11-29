@@ -517,6 +517,13 @@ function openPage(): void {
     td.append(...els);
     return td;
   };
+  /** A field's cell, with its column's name, which a phone shows over the field as the row
+   * stacks. */
+  const labelledCell = (label: string, el: HTMLElement) => {
+    const td = cell(el);
+    td.dataset.label = label;
+    return td;
+  };
 
   /** A channel's row, `key` the view's name for it and `own` its source's: whether to take it, its
    * name and unit, and its move and kept span. */
@@ -529,7 +536,13 @@ function openPage(): void {
     const where = cell(own, " ", Object.assign(document.createElement("span"), { className: "quiet", textContent: about }));
     const shape = [field("offset", `Move ${key} by`, "", 9), field("from", `Keep ${key} from`, "", 11), field("to", `Keep ${key} to`, "", 11)];
     for (const f of shape) f.addEventListener("change", () => shapeRow(tr));
-    tr.append(cell(take), where, cell(field("name", `Name for ${key}`, key)), cell(...(analog ? [field("unit", `Unit for ${key}`, unit ?? "", 4)] : [])), ...shape.map((f) => cell(f)));
+    tr.append(
+      cell(take),
+      where,
+      labelledCell("Name", field("name", `Name for ${key}`, key)),
+      analog ? labelledCell("Unit", field("unit", `Unit for ${key}`, unit ?? "", 4)) : cell(),
+      ...shape.map((f, i) => labelledCell(["Moved by", "Keep from", "Keep to"][i], f)),
+    );
     return tr;
   }
 

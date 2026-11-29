@@ -108,11 +108,18 @@ tickwave-view { margin: 12px 0; }
 .channels td { vertical-align: middle; }
 .channels td:nth-child(3) input { width: 14em; }
 .channels td:nth-child(4) input { width: 4.5em; }
-/* On a phone the name takes the room the row leaves, so the table fits without scrolling. */
+/* On a phone each channel's row stacks: its take box and where it comes from on a line, then its
+   fields, each under its column's name, wrapping as the width allows. The table is never wider
+   than the page. */
 @media (max-width: 520px) {
-  .channels { width: 100%; }
-  .channels td:nth-child(3) { width: 100%; }
+  .channels thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .channels tr[data-source] { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+  .channels td { padding: 0; }
+  .channels td:empty { display: none; }
+  .channels td:nth-child(2) { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .channels td:nth-child(3) { flex: 1 1 100%; }
   .channels td:nth-child(3) input { width: 100%; min-width: 5em; }
+  .channels td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; color: var(--ink-2); }
 }
 .channels td:first-child, .channels th:first-child { text-align: center; }
 /* A merge's recording heads its rows: its name, its alignment and Remove, across the table. */

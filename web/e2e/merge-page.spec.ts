@@ -182,3 +182,28 @@ test("a merged recording's lost span moves with it, by its alignment field and b
   expect(by).toBeGreaterThan(-18_000_000 + 3_000_000);
   expect([await lost(141_000_000 + by), await lost(123_000_000)]).toEqual([true, false]);
 });
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("the merge's table stacks each channel's fields and wraps each head, so the page doesn't scroll sideways", async ({ page }) => {
+    const dir = scratch("tickwave-narrow-");
+    const analyser = join(dir, "analyser.tickwave");
+    tickwave(["merge", join(FIXTURES, "energy.tickwave"), join(FIXTURES, "identify-swd.tickwave"), "--channel", "1:DIO0", "--channel", "2:SWCLK", "--channel", "2:SWDIO", "--align", "1=1.5ms", "--title", "analyser", "-o", analyser]);
+    await page.goto("/dist/site/open.html");
+    await page.locator("#files").setInputFiles(join(FIXTURES, "energy.tickwave"));
+    await expect(page.locator("#adding")).toBeVisible();
+    await page.locator("#add-files").setInputFiles(analyser);
+    await expect(page.locator("#channels tr.input")).toHaveCount(2);
+    await drawn(page.locator("tickwave-view"));
+    const widths = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, page: innerWidth }));
+    expect(widths.scroll).toBeLessThanOrEqual(widths.page);
+    // Every field and button in the table is on the page, each field under its column's name.
+    const rights = await page.locator("#channels input, #channels button").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
+    expect(rights.length).toBeGreaterThan(0);
+    expect(Math.max(...rights)).toBeLessThanOrEqual(widths.page);
+    await expect(page.getByLabel("Move analyser/DIO0 by")).toBeVisible();
+    const said = await page.getByLabel("Move analyser/DIO0 by").evaluate((f) => getComputedStyle(f.parentElement!, "::before").content);
+    expect(said).toBe('"Moved by"');
+  });
+});
