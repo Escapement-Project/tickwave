@@ -60,6 +60,15 @@ there:
 To serve them from the page's own host instead, copy the whole directory. `web/README.md` covers
 the elements themselves, and what a page with a Content-Security-Policy allows.
 
+### The converter
+
+Each release on GitHub attaches the `tickwave` command-line program, with the viewer that
+`tickwave open` shows a recording in, for Linux on x86_64, macOS on Apple silicon and Windows on
+x86_64. Each comes as `tickwave-vX.Y.Z-<target>.tar.gz`, or `.zip` for Windows, and the release's
+`SHA256SUMS` lists each archive's SHA-256 digest. The Linux program is linked statically, so it
+doesn't depend on the system's C library. Building it from source is in "Building and testing",
+below.
+
 ### The Rust crates
 
 The crates aren't on crates.io. Depend on them by git, at a release's tag:

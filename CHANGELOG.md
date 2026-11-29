@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
+macOS on Apple silicon and Windows on x86_64.
+
 ## v0.1.2
 
 Protocol decoding, in the native renderer. Decoders for SWD, JTAG and cJTAG, with JTAG-DP, ADIv5

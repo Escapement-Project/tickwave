@@ -8,9 +8,10 @@ fixtures.
 
 ## Running it
 
-The web build copies the WASM decoder from `crates/wasm/pkg` and the converter from
-`crates/convert-wasm/pkg`, so build those first, from the repository root: `crates/wasm/build.sh`
-and `crates/convert-wasm/build.sh`. Then, from `web/`:
+The web build copies the WASM decoder from `crates/wasm/pkg`, the converter from
+`crates/convert-wasm/pkg` and the protocol decoders from `crates/decode-wasm/pkg`, so build those
+first, from the repository root: `crates/wasm/build.sh`, `crates/convert-wasm/build.sh` and
+`crates/decode-wasm/build.sh`. Then, from `web/`:
 
 ```sh
 npm install

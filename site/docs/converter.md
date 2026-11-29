@@ -2,6 +2,10 @@
 
 `tickwave` is a command-line program. It converts captures into tickwave recordings, describes a recording, opens one in your browser, checks one against the capture it came from, checks and bundles a recording's sidecar of annotations, finishes a recording that was cut off before its end, and re-cuts a recording that a recorder flushed often into blocks of the usual size. [The Open page](../open.html) runs the same conversion in a browser.
 
+## Getting it
+
+Each [release](https://github.com/Escapement-Project/tickwave/releases) attaches the program, with its viewer, for Linux on x86_64, macOS on Apple silicon and Windows on x86_64: `tickwave-vX.Y.Z-<target>.tar.gz`, or `.zip` for Windows. Unpack it and put `tickwave` (`tickwave.exe` on Windows) somewhere on your `PATH`. The release's `SHA256SUMS` lists each archive's SHA-256 digest, to check the one you downloaded.
+
 ## Building it
 
 You need a current Rust toolchain, a C compiler and a checkout of tickwave's repository. From the repository's root:
