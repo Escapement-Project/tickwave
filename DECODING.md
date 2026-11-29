@@ -433,7 +433,10 @@ they were. A recipe that leaves an analysis out, or gives an id another decoder,
 is bound afresh, as a removal binds what is left: every chain's pass starts again, or the record
 gives it, and an alias of an analysis replaced resolves against the new one or goes missing. The
 Decoders tab's add is checked the same way, so a preset refused at its second analysis adds nothing
-of its first.
+of its first. An analysis the tab adds that one bound stands for already, the same decoder and
+version on the same inputs whatever its settings, isn't added again (`decoding::tab_added`): the
+rest of what is added reads the one bound, and an add that leaves nothing is refused, saying what
+is there. A recipe adds every table it gives.
 
 After a change the window on screen decodes at once, ahead of the pass. The pass has counted
 nothing yet, so the lane's estimate (the overview the record gave, or what the pass before counted)
@@ -457,7 +460,10 @@ setting that decodes otherwise, so one set back to its default, written out or n
 The view's Decoders tab shows what the session's `analyses` answer gives: each analysis with its
 settings, their values in their notation and the bounds a whole number's value is set as wide as,
 and what can be added (`add`): each wire decoder and each preset's tables on the recording's
-channels, as its form starts, and each decoder that reads an analysis here. Its words for a decoder
+channels, as its form starts, and each decoder that reads an analysis here, a preset and a decoder
+on an analysis only while not all of it is there already (`Running::fits`). The analyses' `order`
+is the one their tracks and the tab show them in: each right under the one it reads, those on one
+analysis in the order they were added (`Running::stack_order`). Its words for a decoder
 are the session's; the tab's own are its controls'. A change goes to the session as `change`, and a
 refusal comes back in `refused`, which the tab shows on a line of its own.
 

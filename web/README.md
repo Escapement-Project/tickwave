@@ -415,7 +415,9 @@ place), and the running clock is the mean of every period, the pauses included. 
 `tickwave-select`'s `periods` carries the same figures.
 
 A menu beside the zoom buttons steps through one kind of annotation, "3 of 16". It starts with the
-kind of the annotation the view opened at, else the kind of the sidecar's first annotation.
+kind of the annotation the view opened at, else the kind of the sidecar's first annotation. From
+no place among them, next goes to the first that starts in the view or after it, and previous to
+the last that starts in it or before it: from the whole recording, the first and the last.
 Clicking an annotation's label shows its span.
 
 Where the sidecar has `[[decode]]` tables (ANNOTATIONS.md, "Decoding"), the view decodes the
@@ -465,8 +467,12 @@ number by − and +, a list's rows and a time by typing, taken on Enter or as th
 value the decoder doesn't take is refused, with what it takes, and the typed text stays to be put
 right. Under them are the sidecar's aliases of decoded items, with where each stands, and what can
 be added: a decoder reading the recording's channels or a preset stack, each with a form that gives
-its ports channels, or a decoder that reads an analysis already there, added at once. Remove takes
-an analysis out, and every analysis reading it. "Use the recording's settings" puts the tables back
+its ports channels, or a decoder that reads an analysis already there, added at once. A decoder on
+an analysis is offered while it doesn't read it already, and a stack while not all of it is there;
+one added that is there already, the same decoder on the same inputs, is refused, saying so, and a
+stack's analyses that are there are the ones the rest of it reads. A track added later lies right
+under the one it reads, as the tab lists it. Remove takes an analysis out, and every analysis
+reading it. "Use the recording's settings" puts the tables back
 as the view bound them, and reads "Use my settings" until pressed again, which puts the reader's
 back; it shares what it keeps with a reference's control (below). The window on screen decodes at
 once after a change, pale and dashed until the pass behind it reaches it. Each control holds its
@@ -508,9 +514,9 @@ An annotation's `paint` draws its channels over its span in its role's look (ANN
 "Roles"). Between the zoom buttons and the menu, a key lists every role the sidecar declares, in
 its order: each its label and a short line drawn as the role's lines are. It is the recording's
 key, not the window's: it changes when the roles or the page's colours do, not as the reader moves.
-It keeps to one line. Where the toolbar has no room for every role, the last roles are left off
-whole, and they come back as the room does. Where it has no room for even the first, the key takes
-a line of its own under the buttons.
+Where the toolbar's line has room for every role, it sits there. Where it hasn't, the key takes a
+line of its own under the buttons, and a second where that one can't hold them all; it goes back
+beside the buttons as the room does.
 
 | Method or property | Does |
 |---|---|
@@ -530,8 +536,8 @@ a line of its own under the buttons.
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
 | `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads. The view redraws the annotations and keeps its place, cursors and selection. While it is set, the annotation lane shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page slotted matches them. Null until the footer is in, and any stored view the facts wait on (above) |
-| `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its span in ticks and its fullest label; or null. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a panel action does, first to a window narrow enough for the decode to hold it where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the panel says why. Set before the decode binds, it applies once it has. Null clears the selection |
-| `recipe` | the view's `[[decode]]` tables as TOML, with the reader's changes, or null where the view decodes nothing. Setting it takes what the tables given say: each analysis's settings, analyses added, and analyses left out or given another decoder, version or inputs under the same id; the tracks are laid out for them, and the selection goes. Every table is checked before any of it is taken, so tables with any the decoders refuse, such as a decoder this tickwave hasn't, a channel the recording hasn't, or a setting out of its range, leave the decode as it was: the view's notice says why, as a `tickwave-error`. Setting it fires no `tickwave-recipe`. Set before the decode binds, it applies once it has |
+| `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its span in ticks and its fullest label; or null. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a panel action does, first to a window narrow enough for the decode to hold it at the view's width where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the panel says why. Set before the decode binds, it applies once it has. Null clears the selection |
+| `recipe` | the view's `[[decode]]` tables as TOML, with the reader's changes, or null where the view decodes nothing. Setting it takes what the tables given say: each analysis's settings, analyses added, and analyses left out or given another decoder, version or inputs under the same id; the tracks are laid out for them, and the selection stays unless its analysis is left out. Every table is checked before any of it is taken, so tables with any the decoders refuse, such as a decoder this tickwave hasn't, a channel the recording hasn't, or a setting out of its range, leave the decode as it was: the view's notice says why, as a `tickwave-error`. Setting it fires no `tickwave-recipe`. Set before the decode binds, it applies once it has |
 | `decoders` | each analysis, `{id, decoder, settings, from, why}`: its id and decoder, its settings by name, and where its result comes from: `"record"` where the decode record gives it whole, else `"pass"`, with why not the record in `why`. Empty where the view decodes nothing |
 
 | Event | When, and its `detail` |

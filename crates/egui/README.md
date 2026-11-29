@@ -357,8 +357,10 @@ The side panel has four tabs:
   reaches it; changed back to what the record holds, the chain takes the record again. Then each
   decoded item the sidecar cites, and whether it is current, pending or missing, and why. Below
   them, a decoder can be added: one reading the recording's channels, bound to a channel per
-  port, one reading an analysis already there, or a preset stack. An analysis can be removed,
-  with what reads it.
+  port, one reading an analysis already there, or a preset stack. A decoder on an analysis is
+  offered while it doesn't read it already, and a stack while not all of it is there; one added
+  that is there already is refused, saying so. A track added later lies right under the one it
+  reads. An analysis can be removed, with what reads it.
 
 `Decode::recipe` gives the recipe as the reader has changed it, for a host that saves it.
 

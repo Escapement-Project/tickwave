@@ -199,7 +199,9 @@ channels. Click an annotation's label to show its span.
 
 The menu beside the zoom buttons steps through one kind of annotation, such as every WAIT a target
 answered. It starts at the kind of the annotation the view opened at, or else the kind of the
-sidecar's first one.
+sidecar's first one. From the whole recording, next goes to the first and previous to the last.
+Zoomed in, next goes to the first that starts in view or after it, and previous to the last that
+starts in view or before it.
 
 An annotation can paint its channels in a role, such as who drives a line: the probe, the target,
 or neither. The line takes the role's colour, weight and dash over the annotation's span. The
