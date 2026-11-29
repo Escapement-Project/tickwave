@@ -1825,6 +1825,69 @@ inputs = { SWCLK = "SWDIO", SWDIO = "SWCLK" }
     assert_eq!(r.lanes.len(), 3);
 }
 
+/// What each track draws over `window`, by lane: its items there as boxes, and the items its
+/// rows' density counts there.
+fn drawn(d: &Decode, window: &Range<i64>) -> Vec<(usize, u64)> {
+    match &d.lock().phase {
+        Phase::Running(r) => (0..r.lanes.len())
+            .map(|k| {
+                let src = r.source(k, window);
+                let per = (window.end - window.start) as f64 / 1000.0;
+                let rows = (0..src.density.rows().len()).map(|row| {
+                    let scale = src.density.row_scale(row, per);
+                    src.density
+                        .row_count(row, scale, window.start, window.end)
+                        .0
+                });
+                (src.items.len(), rows.sum())
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// A decoder added at run time, from nothing decoded: SWD's track draws, and once ADIv5 is added
+/// on it, both tracks draw, as a recipe given at the start draws them: over a window of the
+/// capture's first reads, their items, and over the whole recording, their rows' density.
+#[test]
+fn a_decoder_added_at_run_time_draws_and_the_one_it_reads_still_does() {
+    for window in [376_700_000..377_700_000, 0..523_583_100] {
+        added_at_run_time(window);
+    }
+}
+
+fn added_at_run_time(window: Range<i64>) {
+    let mut h = configuring("", window.clone());
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    h.get_by_label("SWD").click();
+    h.run_steps(2);
+    h.get_by_label("add").click();
+    h.run_steps(2);
+    // Boxes in the narrow window, density over the whole recording.
+    let narrow = window.end - window.start < 10_000_000;
+    let shows = |d: &Decode, lanes: usize| {
+        let n = drawn(d, &window);
+        n.len() == lanes
+            && (n.iter()).all(|&(items, rows)| if narrow { items > 0 } else { rows > 0 })
+    };
+    stepped(&mut h, "SWD draws", |d| finished(d) && shows(d, 1));
+    h.get_by_label("ADIv5 on SWD").click();
+    h.run_steps(2);
+    let t = Instant::now();
+    while !(finished(&h.state().decode) && shows(&h.state().decode, 2)) {
+        h.step();
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "both draw over {window:?}: {:?}",
+            drawn(&h.state().decode, &window)
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// One table, as a Decoders tab adds one: `inputs` a channel each, or `@` and the analysis it
 /// reads.
 fn table(id: &str, decoder: &str, inputs: &[(&str, &str)]) -> Recipe {

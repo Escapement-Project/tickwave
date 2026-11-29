@@ -730,7 +730,8 @@ impl Running {
     /// reached, so an estimate from an earlier finished pass stays.
     fn restarted(&mut self, root: usize, whole: bool) {
         for l in self.lanes.iter_mut().filter(|l| l.root == root) {
-            let counted = std::mem::take(&mut l.tally);
+            // A fresh tally knows the schema's rows: one that doesn't counts items but draws none.
+            let counted = std::mem::replace(&mut l.tally, Density::new(&l.schema));
             if whole {
                 l.estimate = Some(counted);
             }

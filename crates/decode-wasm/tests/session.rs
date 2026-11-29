@@ -600,6 +600,32 @@ fn the_add_list_offers_what_can_be_added_and_the_order_follows_the_stack() {
     assert_eq!(order(&s), json!([0, 1, 3, 2]), "MEM-AP right under ADIv5");
 }
 
+/// Without a record, over the whole recording, where the tracks draw their rows' density: an
+/// analysis added on SWD once its pass has finished decodes the chain again, and each lane's rows
+/// count their items as the pass goes, the one it reads as well as the one added.
+#[test]
+fn an_analysis_added_draws_each_lanes_rows_zoomed_out() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(0, 523_583_100, 400.0)).unwrap();
+    settle(&mut s, |s| s.progress()[0]["finished"] != Value::Null);
+    let counted = |a: &Value| -> u64 {
+        (a["density"]["rows"].as_array().unwrap().iter())
+            .flat_map(|r| r["counts"].as_array().unwrap().iter())
+            .map(|c| c.as_u64().unwrap())
+            .sum()
+    };
+    assert!(counted(&settled_answer(&mut s)[0]) > 0);
+    s.change(&json!({"add": [{"id": "adi", "decoder": "adiv5", "version": 1, "label": null, "inputs": {"transfers": {"analysis": "wire"}}, "settings": {}}]}))
+        .unwrap();
+    settle(&mut s, |s| {
+        (s.progress().as_array().unwrap().iter()).all(|p| p["finished"] != Value::Null)
+    });
+    let a = settled_answer(&mut s);
+    let each: Vec<u64> = a.iter().map(counted).collect();
+    assert!(each.len() == 2 && each.iter().all(|&n| n > 0), "{each:?}");
+}
+
 /// SWD's analyses with the ids the decoders' expected output gives them.
 const SWD_AS_EXPECTED: &str = r#"
 [[decode]]
