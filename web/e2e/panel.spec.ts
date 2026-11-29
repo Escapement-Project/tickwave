@@ -384,6 +384,93 @@ test("selectedItem set from the whole recording, without a record, selects a tra
   await expect(view.locator(".panel .note")).toHaveText(/^wire\/transfer\/2: missing, /);
 });
 
+/** `citation` set as the view's selectedItem as the page loads, before the decode binds. Every
+ * window the view asks of the decode worker waits until the first citation asked is answered, as
+ * where the citation reaches the worker first; each citation asked is recorded with the width it
+ * carried. With `strip`, the first goes without the view's window, as a worker would answer it
+ * for 1000 points. */
+async function citeFirst(page: Page, citation: string, strip: boolean): Promise<void> {
+  await page.addInitScript(
+    ([citation, strip]) => {
+      const w = window as unknown as { cites: (number | null)[] };
+      w.cites = [];
+      const post = Worker.prototype.postMessage;
+      let first: number | null = null;
+      let answered = false;
+      const held: (() => void)[] = [];
+      Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+        const msg = m as { op?: string; id?: number; window?: { width: number } };
+        const send = (x: unknown) => (post as (...a: unknown[]) => void).call(this, x, ...rest);
+        if (msg?.op === "window" && !answered) {
+          held.push(() => send(m));
+          return;
+        }
+        if (msg?.op === "cite") {
+          w.cites.push(strip && first === null ? null : (msg.window?.width ?? null));
+          if (first === null) {
+            first = msg.id!;
+            const done = (e: MessageEvent) => {
+              if ((e.data as { id?: number } | null)?.id !== first) return;
+              this.removeEventListener("message", done);
+              answered = true;
+              for (const f of held.splice(0)) f();
+            };
+            this.addEventListener("message", done);
+            if (strip) {
+              const { window: _, ...without } = msg;
+              send(without);
+              return;
+            }
+          }
+        }
+        send(m);
+      };
+      document.addEventListener("DOMContentLoaded", () => void ((document.querySelector("#v") as unknown as { selectedItem: string }).selectedItem = citation));
+    },
+    [citation, strip] as const,
+  );
+}
+
+/** The item selected once the citation settles, or the panel's note on why none is. */
+const citedOrWhy = async (view: Locator) => (await item(view))?.citation ?? (await view.locator(".panel .note").textContent());
+
+// swd-long's record draws a window of 12 ms, which a citation from the whole recording answers for
+// 1000 points, at the plot's 257 points: the decode derives none of it.
+test.describe("a citation on a view about 240 px wide", () => {
+  test.use({ viewport: { width: 390, height: 900 } });
+  const CITATION = "wire/transfer/20020917";
+
+  test("set as the view opens, and reaching the decode before the view's window, selects its item, asked with the view's width", async ({ page }) => {
+    await citeFirst(page, CITATION, false);
+    const view = await open(page, "src=fixtures/swd-long.record.tickwave");
+    await expect.poll(() => citedOrWhy(view), { timeout: 20_000 }).toBe(CITATION);
+    const cites = await page.evaluate(() => (window as unknown as { cites: (number | null)[] }).cites);
+    // The plot's width, a little under the view's 374 px less its names column.
+    expect(cites[0]).toBeGreaterThan(200);
+    expect(cites[0]).toBeLessThan(300);
+    // Answered for that width at once: the item is in the first window the view shows for it.
+    expect(cites).toHaveLength(2);
+  });
+
+  test("answered first for 1000 points, the view follows the narrower window the decode answers then, and selects the item", async ({ page }) => {
+    await citeFirst(page, CITATION, true);
+    const view = await open(page, "src=fixtures/swd-long.record.tickwave");
+    await expect.poll(() => citedOrWhy(view), { timeout: 20_000 }).toBe(CITATION);
+    const cites = await page.evaluate(() => (window as unknown as { cites: (number | null)[] }).cites);
+    expect(cites[0]).toBeNull();
+    expect(cites).toHaveLength(3);
+  });
+
+  test("an anchor with no item is missing once the window the decode answers stops changing", async ({ page }) => {
+    await citeFirst(page, "wire/transfer/2", false);
+    const view = await open(page, "src=fixtures/swd-long.record.tickwave");
+    await expect(view.locator(".panel .note")).toHaveText(/^wire\/transfer\/2: missing, /, { timeout: 20_000 });
+    await settled(view);
+    // The first answer's window, shown and decoded, then the same window again: no third.
+    expect(await page.evaluate(() => (window as unknown as { cites: unknown[] }).cites)).toHaveLength(2);
+  });
+});
+
 test("selectedItem takes another view's selectedItem, and keeps its value while a set is under way", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);

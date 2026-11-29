@@ -605,15 +605,20 @@ impl Session {
         json!({"markers": markers, "lines": self.running.cited_lines(), "annotations": annotations})
     }
 
-    /// Takes in the window a view shows: each chain derives it where it should, as egui's
-    /// worker has a chain derive the window its graph shows.
-    pub fn window(&mut self, w: &Window) -> Result<(), String> {
+    /// `w` as the decode asks for a window.
+    fn asked_of(&self, w: &Window) -> Asked {
         let tb = self.running.recording.timebase();
-        let asked = Asked {
+        Asked {
             window: w.start..w.end.max(w.start.saturating_add(1)),
             width: w.width.max(1.0),
             per_second: tb.num() as f64 / tb.den() as f64,
-        };
+        }
+    }
+
+    /// Takes in the window a view shows: each chain derives it where it should, as egui's
+    /// worker has a chain derive the window its graph shows.
+    pub fn window(&mut self, w: &Window) -> Result<(), String> {
+        let asked = self.asked_of(w);
         let columns = w.columns.unwrap_or_else(|| {
             let span = (asked.window.end - asked.window.start) as f64;
             Columns {
@@ -631,12 +636,7 @@ impl Session {
     /// ahead: [offset, length] pairs. Where a plan needs an index page it doesn't hold, the
     /// pages it needs instead, `ready` false, for the worker to fetch before it plans again.
     pub fn plan(&self, w: &Window) -> Result<Json, String> {
-        let tb = self.running.recording.timebase();
-        let asked = Asked {
-            window: w.start..w.end.max(w.start.saturating_add(1)),
-            width: w.width.max(1.0),
-            per_second: tb.num() as f64 / tb.den() as f64,
-        };
+        let asked = self.asked_of(w);
         self.held.planning();
         let planned = self.running.plan(&asked);
         let missed = self.held.planned();
@@ -953,8 +953,10 @@ impl Session {
     /// The item `citation` names, for a view setting its selection: the analysis's place, the
     /// item's key and its anchor on the axis, and the item in full where the store the window last
     /// asked for holds it. Where it doesn't, why not, and the window to show for the decode to
-    /// hold it there (`Running::window_for`); where it names none of the analyses bound, why.
-    pub fn cite(&self, citation: &str) -> Json {
+    /// hold it there (`Running::window_for`), narrowed from `shown`, the window and width the view
+    /// shows, where it gives them, else from the window last asked for, else from the whole
+    /// recording at 1000 points; where it names none of the analyses bound, why.
+    pub fn cite(&self, citation: &str, shown: Option<&Window>) -> Json {
         let r = &self.running;
         let (k, id) = match r.find(citation) {
             Ok(at) => at,
@@ -965,9 +967,10 @@ impl Session {
         let (why, window) = match selected.is_null() {
             false => (None, None),
             true => {
-                let asked = match &self.asked {
-                    Some((asked, _)) => asked.clone(),
-                    None => {
+                let asked = match (shown, &self.asked) {
+                    (Some(w), _) => self.asked_of(w),
+                    (None, Some((asked, _))) => asked.clone(),
+                    (None, None) => {
                         let tb = r.recording.timebase();
                         Asked {
                             window: 0..r.recording.length().max(1),

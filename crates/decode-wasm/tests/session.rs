@@ -900,7 +900,7 @@ fn a_session_without_ladders_builds_the_finest_level_alone_and_answers_as_one_wi
             );
         }
         // The window to decode the item in, which the counts narrow from the whole recording.
-        let found = s.cite(&cited)["window"].clone();
+        let found = s.cite(&cited, None)["window"].clone();
         s.window(&w).unwrap();
         (levels, given, found, settled_answer(&mut s))
     };
@@ -1182,14 +1182,14 @@ fn a_citation_finds_its_item_with_its_span_or_says_why_not() {
     assert!(sel["previous"]["end"].as_f64() <= sel["start"].as_f64());
     assert!(sel["next"]["start"].as_f64() >= sel["end"].as_f64());
 
-    let found = s.cite(&citation);
+    let found = s.cite(&citation, None);
     assert_eq!(found["analysis"], 0);
     assert_eq!(found["key"], sel["key"]);
     assert_eq!(found["anchor"].as_f64(), Some(key.anchor as f64));
     assert_eq!(found["selected"]["citation"], citation.as_str());
     assert_eq!(found["why"], Value::Null);
 
-    let unbound = s.cite("nowire/transfer/1");
+    let unbound = s.cite("nowire/transfer/1", None);
     assert_eq!(unbound["analysis"], Value::Null);
     let why = unbound["why"].as_str().unwrap();
     assert!(
@@ -1197,12 +1197,12 @@ fn a_citation_finds_its_item_with_its_span_or_says_why_not() {
         "{why}"
     );
     assert!(
-        s.cite("wire/nokind/1")["why"]
+        s.cite("wire/nokind/1", None)["why"]
             .as_str()
             .unwrap()
             .contains("has no kind")
     );
-    let missing = s.cite("wire/transfer/1");
+    let missing = s.cite("wire/transfer/1", None);
     assert_eq!(missing["analysis"], 0);
     assert_eq!(missing["selected"], Value::Null);
     assert!(
@@ -1246,7 +1246,7 @@ fn a_citation_the_window_doesnt_decode_answers_the_window_that_does() {
         let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
         s.window(&window(0, length, 1000.0)).unwrap();
         settle(&mut s, |s| s.progress()[1]["finished"] != Value::Null);
-        let c = s.cite(citation);
+        let c = s.cite(citation, None);
         assert_eq!(
             c["selected"],
             Value::Null,
@@ -1263,7 +1263,7 @@ fn a_citation_the_window_doesnt_decode_answers_the_window_that_does() {
         );
         s.window(&window(a, b, 1000.0)).unwrap();
         settled_answer(&mut s);
-        let again = s.cite(citation);
+        let again = s.cite(citation, None);
         if citation == "wire/transfer/2" {
             assert_eq!(again["selected"], Value::Null);
             assert!(
@@ -1274,6 +1274,69 @@ fn a_citation_the_window_doesnt_decode_answers_the_window_that_does() {
             assert_eq!(again["selected"]["citation"], citation, "{again}");
             assert_eq!(again["window"], Value::Null);
         }
+    }
+}
+
+/// With a record, from the whole recording at a narrow view's width: the window a citation
+/// answers for 1000 points is one the record's overview draws at 240, so a view that narrow
+/// derives nothing there and misses the item; asked with the view's own window and width, it
+/// answers one the view derives, and the item is there.
+#[test]
+fn a_citation_asked_with_the_views_width_answers_a_window_that_view_derives() {
+    let length = 523_583_100;
+    let (transfer, part) = read_citations();
+    let bytes = recorded(&file("web/fixtures/identify-swd.tickwave"), SWD);
+    let whole = window(0, length, 240.0);
+    let span = |c: &Value| {
+        let w = c["window"].as_array().unwrap();
+        (w[0].as_f64().unwrap() as i64, w[1].as_f64().unwrap() as i64)
+    };
+    for citation in [transfer.as_str(), part.as_str()] {
+        let fresh = || {
+            let (_, held) = served(bytes.clone());
+            Session::bind(held, &tables(SWD), vec![]).unwrap()
+        };
+        // Asked before any window, at no width of the view's own.
+        let mut s = fresh();
+        let (a, b) = span(&s.cite(citation, None));
+        s.window(&window(a, b, 240.0)).unwrap();
+        settled_answer(&mut s);
+        assert!(
+            s.running().skipped[0].is_some(),
+            "{citation}: {a}..{b} derived at 240"
+        );
+        assert_eq!(
+            s.cite(citation, None)["selected"],
+            Value::Null,
+            "{citation}"
+        );
+        // Asked with the view's.
+        let mut s = fresh();
+        let c = s.cite(citation, Some(&whole));
+        assert_eq!(
+            c["selected"],
+            Value::Null,
+            "{citation}: decoded before any window"
+        );
+        let (a, b) = span(&c);
+        s.window(&window(a, b, 240.0)).unwrap();
+        settled_answer(&mut s);
+        let again = s.cite(citation, Some(&window(a, b, 240.0)));
+        assert_eq!(
+            again["selected"]["citation"], citation,
+            "{citation}: {a}..{b}: {again}"
+        );
+        // The view's window and width over the window asked last, elsewhere and wider, as where
+        // the view's hasn't reached the worker yet.
+        let mut s = fresh();
+        s.window(&window(0, 1_000_000, 1000.0)).unwrap();
+        settled_answer(&mut s);
+        let c = s.cite(citation, Some(&whole));
+        assert_eq!(
+            span(&c),
+            (a, b),
+            "{citation}: the window asked last over the view's"
+        );
     }
 }
 

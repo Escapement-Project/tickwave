@@ -208,8 +208,14 @@ impl DecodeSession {
         Ok(self.s.select(analysis, key).to_string())
     }
 
-    pub fn cite(&self, citation: &str) -> String {
-        self.s.cite(citation).to_string()
+    /// The item `citation` names (`Session::cite`), its window narrowed from `shown`, the
+    /// window the view shows as `window` takes one, where given.
+    pub fn cite(&self, citation: &str, shown: Option<String>) -> Result<String, JsError> {
+        let shown: Option<Window> = match shown {
+            Some(w) => Some(serde_json::from_str(&w).map_err(err)?),
+            None => None,
+        };
+        Ok(self.s.cite(citation, shown.as_ref()).to_string())
     }
 
     /// Where alias `id` stands in this view, and whether its chain's settings differ from the

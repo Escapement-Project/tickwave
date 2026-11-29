@@ -140,8 +140,10 @@ export class Decoding {
     return call({ op: "select", key: this.key, analysis, item }, signal);
   }
 
-  cite(citation: string, signal?: AbortSignal): Promise<Cited> {
-    return call({ op: "cite", key: this.key, citation }, signal);
+  /** The item `citation` names, and where the window last asked for doesn't hold it, the window
+   * to show for it, narrowed from `window`, the one the view shows, where given. */
+  cite(citation: string, window?: DecodeWindow, signal?: AbortSignal): Promise<Cited> {
+    return call({ op: "cite", key: this.key, citation, ...(window && { window }) }, signal);
   }
 
   list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null = null, signal?: AbortSignal): Promise<ListPage> {

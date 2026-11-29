@@ -285,8 +285,11 @@ export class ViewDecode {
     this.#analyses = a;
   }
 
-  cite(citation: string): Promise<Cited | null> {
-    return this.#decoding ? this.#decoding.cite(citation) : Promise.resolve(null);
+  /** The item `citation` names (`Decoding.cite`), its window narrowed from `shown`, the window
+   * and width the view shows, where given. */
+  cite(citation: string, shown?: { start: number; end: number; width: number }): Promise<Cited | null> {
+    if (!this.#decoding) return Promise.resolve(null);
+    return this.#decoding.cite(citation, shown && { start: Math.floor(shown.start), end: Math.ceil(shown.end), width: shown.width });
   }
 
   list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<ListPage | null> {

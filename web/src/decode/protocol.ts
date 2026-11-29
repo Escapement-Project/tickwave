@@ -67,8 +67,8 @@ export type DecodeRequest =
    * the window last asked for holds no such item. */
   | { id: number; op: "select"; key: string; analysis: number; item: ItemKey }
   /** The item a citation names, and the item in full where the window last asked for holds it:
-   * `Cited`. */
-  | { id: number; op: "cite"; key: string; citation: string }
+   * `Cited`, its window narrowed from `window`, the one the view shows, where given. */
+  | { id: number; op: "cite"; key: string; citation: string; window?: DecodeWindow }
   /** Rows [a, b) of an analysis's List, its kinds `hidden` left out, or only the items holding a
    * condition, and the row of `item` where it lists it: `ListPage`. */
   | { id: number; op: "list"; key: string; analysis: number; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number]; item: ItemKey | null }

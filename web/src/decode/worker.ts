@@ -589,7 +589,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     case "cite": {
       const o = await opened(m.key);
       await until(o, () => !o.reading, signal);
-      return JSON.parse(o.session.cite(m.citation)) as Cited;
+      return JSON.parse(o.session.cite(m.citation, m.window ? JSON.stringify(m.window) : undefined)) as Cited;
     }
     case "list": {
       const o = await opened(m.key);
