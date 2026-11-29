@@ -11,7 +11,7 @@
 
 import { citationAlias, citesItem, covers, fromCore, type Annotation, type MeasureKind, type PendingAlias } from "../annotations.ts";
 import type { AliasAnnotation, Columns } from "../decode/protocol.ts";
-import { decodeTarget, specOf, ViewDecode } from "../decode/tracks.ts";
+import { decodeTarget, specOf, ViewDecode, type Shown } from "../decode/tracks.ts";
 import { INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep } from "../attributes.ts";
 import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
@@ -630,19 +630,26 @@ export class TickwaveInset extends TickwaveElement {
       });
   }
 
-  /** The alias's item, where a window holds it: from the window the decode answers for it where
-   * the one it holds doesn't, as a view's `selectedItem` finds one. */
+  /** The alias's item, where a window holds it: asked with the span the inset shows the alias over
+   * at its anchor and the plot's width, then from each window the decode answers for it, as a
+   * view's `selectedItem` finds one (`ViewDecode.follow`). */
   async #find(decode: ViewDecode, alias: PendingAlias): Promise<void> {
-    let c = await decode.cite(alias.ref);
-    if (c && c.analysis !== undefined && !c.selected && c.window) {
-      const [start, end] = c.window;
-      const width = Math.max(1, this.#width);
-      const columns: Columns = { x0: start, per: (end - start) / width, count: Math.ceil(width) };
-      decode.ask({ start, end }, width, columns);
-      await this.#answered(decode, { start, end });
-      if (this.#decode !== decode) return;
-      c = await decode.cite(alias.ref);
-    }
+    const layout = this.#plot.layout;
+    const l = this.#loaded;
+    const own = l && layout ? this.#window(l.info, this.#aliasAnnotation(false)) : null;
+    const width = layout ? layout.plotRight - layout.plotLeft : Math.max(1, this.#width);
+    const shown: Shown | undefined = own ? { ...own, width } : undefined;
+    const c = await decode.follow(
+      alias.ref,
+      () => shown,
+      async (start, end) => {
+        const columns: Columns = { x0: start, per: (end - start) / width, count: Math.ceil(width) };
+        decode.ask({ start, end }, width, columns);
+        await this.#answered(decode, { start, end });
+        return this.#decode === decode;
+      },
+    );
+    if (this.#decode !== decode) return;
     const found = c && c.analysis !== undefined ? c.selected : null;
     this.#itemSpan = found && { start: found.start, end: found.end };
   }

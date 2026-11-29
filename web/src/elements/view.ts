@@ -18,7 +18,7 @@ import { browserKey } from "../keys.ts";
 import { GRIP_PX, SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape } from "./shaping.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.ts";
-import { decodeTarget, ViewDecode } from "../decode/tracks.ts";
+import { decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import type { AliasAnnotation, AliasState, AnalysisInfo, ItemAt, Selected } from "../decode/protocol.ts";
@@ -150,8 +150,6 @@ const HTML = `
 const EMPTY_LANE = "No annotations on the channels shown";
 /** Why nothing is selected where a decoder change left the selected item undecoded. */
 const GONE = "The decoders' change leaves no such item here.";
-/** The most windows a citation's item is looked for in, each the decode's answer to the last. */
-const CITE_ROUNDS = 3;
 
 /** The heights a reader can give a row, in CSS pixels. */
 const ROW_LIMITS = { digital: [24, 400], analog: [40, 600], unavailable: [24, 400] } as const;
@@ -1289,8 +1287,8 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** Selects the item the citation set last names, once the decode has bound: from the window as
-   * it is, else from the window the decode answers for it at the view's width, shown and decoded,
-   * and so on while the decode answers another, at most `CITE_ROUNDS` windows. Missing only then. */
+   * it is, else from the windows the decode answers for it at the view's width, shown and decoded
+   * in turn (`ViewDecode.follow`). Missing only then. */
   async #applyCite(): Promise<void> {
     const citation = this.#pendingCite;
     const decode = this.#decode;
@@ -1299,20 +1297,17 @@ export class TickwaveView extends TickwaveElement {
     const seq = ++this.#selectSeq;
     this.#panel.open();
     try {
-      let c = await decode.cite(citation, this.#shownForCite());
+      const c = await decode.follow(
+        citation,
+        () => this.#shownForCite(),
+        async (start, end) => {
+          this.#plot.view = { start, end };
+          this.#viewChanged();
+          await this.#plot.whenSettled();
+          return seq === this.#selectSeq;
+        },
+      );
       if (seq !== this.#selectSeq) return;
-      let shown: readonly [number, number] | null = null;
-      for (let round = 0; round < CITE_ROUNDS && c?.analysis !== undefined && !c.selected && c.window; round++) {
-        const [start, end] = c.window;
-        if (shown && shown[0] === start && shown[1] === end) break;
-        shown = c.window;
-        this.#plot.view = { start, end };
-        this.#viewChanged();
-        await this.#plot.whenSettled();
-        if (seq !== this.#selectSeq) return;
-        c = await decode.cite(citation, this.#shownForCite());
-        if (seq !== this.#selectSeq) return;
-      }
       if (!c || c.analysis === undefined || !c.selected) {
         this.#none(c?.why ?? null, true);
         return;
@@ -1327,7 +1322,7 @@ export class TickwaveView extends TickwaveElement {
 
   /** The window the view is going to and the plot's width, as the decode asks for windows: what a
    * citation's window narrows from. None before the first layout. */
-  #shownForCite(): { start: number; end: number; width: number } | undefined {
+  #shownForCite(): Shown | undefined {
     const l = this.#plot.layout;
     const t = this.#plot.target;
     return l ? { start: t.start, end: t.end, width: l.plotRight - l.plotLeft } : undefined;

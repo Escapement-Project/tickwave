@@ -11,6 +11,16 @@ import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm
 import { Decoding, type BindOptions } from "./client.ts";
 import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Change, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, Selected, TextPage } from "./protocol.ts";
 
+/** The most windows a citation's item is looked for in, each the decode's answer to the last. */
+export const CITE_ROUNDS = 3;
+
+/** A window an element shows, in ticks, over a plot `width` points wide. */
+export interface Shown {
+  readonly start: number;
+  readonly end: number;
+  readonly width: number;
+}
+
 interface Asked {
   readonly window: { readonly start: number; readonly end: number };
   readonly width: number;
@@ -313,10 +323,28 @@ export class ViewDecode {
   }
 
   /** The item `citation` names (`Decoding.cite`), its window narrowed from `shown`, the window
-   * and width the view shows, where given. */
-  cite(citation: string, shown?: { start: number; end: number; width: number }): Promise<Cited | null> {
+   * and width the element shows, where given. */
+  cite(citation: string, shown?: Shown): Promise<Cited | null> {
     if (!this.#decoding) return Promise.resolve(null);
     return this.#decoding.cite(citation, shown && { start: Math.floor(shown.start), end: Math.ceil(shown.end), width: shown.width });
+  }
+
+  /** The item `citation` names, looked for as an element finds it: asked with the window and width
+   * `shown` gives, and where the decode holds no such item there, in the window it answers for
+   * it, which `show` shows and has decoded, then asked again; so on while it answers another
+   * window, `CITE_ROUNDS` at most. The last answer, or null where `show` says the element has
+   * moved on. */
+  async follow(citation: string, shown: () => Shown | undefined, show: (start: number, end: number) => Promise<boolean>): Promise<Cited | null> {
+    let c = await this.cite(citation, shown());
+    let last: readonly [number, number] | null = null;
+    for (let round = 0; round < CITE_ROUNDS && c?.analysis !== undefined && !c.selected && c.window; round++) {
+      const [start, end] = c.window;
+      if (last && last[0] === start && last[1] === end) break;
+      last = c.window;
+      if (!(await show(start, end))) return null;
+      c = await this.cite(citation, shown());
+    }
+    return c;
   }
 
   list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<ListPage | null> {

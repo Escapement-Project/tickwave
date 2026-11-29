@@ -836,3 +836,65 @@ test.describe("a decoded item cited directly", () => {
     expect(await page.evaluate(() => (window as unknown as { errors: string[] }).errors)).toEqual([]);
   });
 });
+
+// swd-long's record holds SWD's chain alone. A sidecar that stacks ADIv5 on SWD takes the record's
+// overview but not its checkpoints, so an alias of a transfer waits for the pass, and the record's
+// overview decides which windows the decode derives: the 12 ms window a citation from the whole
+// recording answers for 1000 points is one it doesn't at an inset's 240.
+test.describe("an inset about 240 px wide, on an alias the pass hasn't reached", () => {
+  test.use({ viewport: { width: 300, height: 700 } });
+  const SRC = "fixtures/swd-long.record.tickwave";
+  const SIDECAR = "fixtures/swd-long-adiv5.annotations.toml";
+
+  async function stacked(page: Page, strip: boolean): Promise<Locator> {
+    const id = execFileSync(CLI, ["info", SRC], { encoding: "utf8" }).match(/blake3:[0-9a-f]+/)![0];
+    const text =
+      `format = "tickwave-annotations/1.1"\nrecording = "swd-long.record.tickwave"\nrecording_id = "${id}"\n\n` +
+      '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n' +
+      '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n\n' +
+      `[[annotation]]\nid = "late"\nref = "wire/transfer/${LATE_ANCHOR}"\nlabel = "A late read"\n`;
+    await page.route(`**/${SIDECAR}`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: text }));
+    // Each citation the inset asks, with the width it carried; with `strip`, the first goes
+    // without its window, as the decode would answer it for 1000 points.
+    await page.addInitScript((strip) => {
+      const w = window as unknown as { cites: (number | null)[] };
+      w.cites = [];
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+        const msg = m as { op?: string; window?: { width: number } };
+        if (msg?.op === "cite") {
+          const first = w.cites.length === 0;
+          w.cites.push(strip && first ? null : (msg.window?.width ?? null));
+          if (strip && first) {
+            const { window: _, ...without } = msg;
+            return (post as (...a: unknown[]) => void).call(this, without, ...rest);
+          }
+        }
+        return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+      };
+    }, strip);
+    // The pass held back, so the alias waits for it while the inset finds its item.
+    await page.goto(`/e2e/pages/inset.html?src=${SRC}&annotations=${SIDECAR}&annotation=late&tag=${tag()}&after=0&until=400&stall=40`);
+    const inset = page.locator("#i");
+    await settled(inset);
+    return inset;
+  }
+  const cites = (page: Page) => page.evaluate(() => (window as unknown as { cites: (number | null)[] }).cites);
+
+  test("cites the alias with its own window and width, and finds the item in the first window the decode answers", async ({ page }) => {
+    const inset = await stacked(page, false);
+    expect(await annotation(inset)).toMatchObject({ id: "late", start: LATE.start, end: LATE.end });
+    const asked = await cites(page);
+    expect(asked[0]).toBeGreaterThan(200);
+    expect(asked[0]).toBeLessThan(300);
+    expect(asked).toHaveLength(2);
+  });
+
+  test("answered first for 1000 points, follows the narrower window the decode answers then, and finds the item", async ({ page }) => {
+    const inset = await stacked(page, true);
+    expect(await annotation(inset)).toMatchObject({ id: "late", start: LATE.start, end: LATE.end });
+    const asked = await cites(page);
+    expect(asked[0]).toBeNull();
+    expect(asked).toHaveLength(3);
+  });
+});
