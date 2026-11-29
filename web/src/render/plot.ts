@@ -369,6 +369,9 @@ export class Plot {
   /** A decode's tracks, one an analysis, as it bound them: their rows are laid out under the
    * channel rows. */
   tracksShown: readonly TrackSpec[] = [];
+  /** The places in `tracksShown` in the order the tracks lay out, top down: each place once.
+   * Null lays them out in their places' order. */
+  trackOrder: readonly number[] | null = null;
   /** What each track draws, as the decode last answered for it. */
   trackAnswers: readonly (TrackAnswer | null)[] = [];
   /** A decode is binding: the layout holds, as for an analog row's base, so the first frame has
@@ -659,10 +662,13 @@ export class Plot {
     // sizes the canvas and draws it, once, rather than a task before it.
     this.#held = !this.#ready() || (this.#held && !this.#inFrame);
     if (this.tracksShown.length > 0) top += TRACKS_GAP;
-    const decoded = this.tracksShown.map((spec) => {
-      const row: TrackRow = { spec, top, height: trackHeight(spec) };
+    const order = this.trackOrder ?? this.tracksShown.map((_, k) => k);
+    const decoded = order.flatMap((analysis) => {
+      const spec = this.tracksShown[analysis];
+      if (!spec) return [];
+      const row: TrackRow = { analysis, spec, top, height: trackHeight(spec) };
       top += row.height;
-      return row;
+      return [row];
     });
     const axisTop = top + 2;
     this.layout = {
@@ -732,8 +738,8 @@ export class Plot {
     }
     const row = l.rows.findIndex((r) => y >= r.top && y < r.top + r.height);
     if (row >= 0) return { area: "row", row };
-    const track = l.decoded.findIndex((r) => y >= r.top && y < r.top + r.height);
-    if (track >= 0) return { area: "track", analysis: track, box: x >= l.plotLeft && x <= l.plotRight ? boxAt(this.#boxes, x, y) : null };
+    const track = l.decoded.find((r) => y >= r.top && y < r.top + r.height);
+    if (track) return { area: "track", analysis: track.analysis, box: x >= l.plotLeft && x <= l.plotRight ? boxAt(this.#boxes, x, y) : null };
     if (this.config.axis && y >= l.axisTop - 2) return { area: "axis" };
     return { area: "none" };
   }

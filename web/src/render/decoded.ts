@@ -38,8 +38,9 @@ export interface TrackSpec {
   readonly roles: readonly string[];
 }
 
-/** A track laid out on the plot. */
+/** A track laid out on the plot: the analysis it draws, by its place, and its spec. */
 export interface TrackRow {
+  readonly analysis: number;
   readonly spec: TrackSpec;
   readonly top: number;
   readonly height: number;
@@ -166,7 +167,7 @@ export interface DrawTracks {
 /** Draws every track; the boxes drawn, for the pointer. */
 export function drawTracks(d: DrawTracks): Box[] {
   const boxes: Box[] = [];
-  d.rows.forEach((row, k) => drawTrack(d, k, row, d.answers[k] ?? null, boxes));
+  for (const row of d.rows) drawTrack(d, row.analysis, row, d.answers[row.analysis] ?? null, boxes);
   return boxes;
 }
 

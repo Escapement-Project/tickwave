@@ -113,9 +113,14 @@ export class ViewDecode {
     return this.#progress.length > 0 && this.#progress.every((p) => p.finished !== null);
   }
 
-  /** Each analysis's track as it lays out. */
+  /** Each analysis's track as it lays out, by the analysis's place. */
   get specs(): TrackSpec[] {
     return (this.#analyses?.analyses ?? []).map(specOf);
+  }
+
+  /** The analyses' places in the order their tracks show: each under the one it reads. */
+  get order(): readonly number[] {
+    return this.#analyses?.order ?? [];
   }
 
   get answers(): readonly (TrackAnswer | null)[] {

@@ -1,4 +1,4 @@
-// The panel's Decoders tab: each analysis as bound, stacked under the one it reads, with what it
+// The panel's Decoders tab: each analysis as bound, right under the one it reads, with what it
 // reads, how far its pass has come, what it takes from the decode record, and its settings, each a
 // control of its type; where each of the sidecar's aliases of decoded items stands; and what can
 // be added: a wire decoder or a preset stack, each with a form that gives its ports channels, or a
@@ -62,6 +62,10 @@ function pass(p: Progress | undefined): string {
   return p?.done === null || p?.done === undefined ? `decoded: ${items} items` : `decoding, ${Math.floor(p.done * 100)} %: ${items} items so far`;
 }
 
+/** What holds the Add section's control `key`, nearest first: the line over its group, then the
+ * section's heading. */
+const holders = (key: string): string[] => (key.startsWith("add fit ") ? ["add fits", "add"] : key.startsWith("add preset ") ? ["add stacks", "add"] : key.startsWith("add ") ? ["add"] : []);
+
 const find = (root: ParentNode, key: string) => [...root.querySelectorAll<HTMLElement>("[data-key]")].find((e) => e.dataset.key === key) ?? null;
 
 export class DecodersTab {
@@ -118,7 +122,10 @@ export class DecodersTab {
     const focused = active && body.contains(active) ? (active.dataset.key ?? null) : null;
     const caret = active instanceof HTMLInputElement ? ([active.selectionStart, active.selectionEnd] as const) : null;
     const anchor = this.#anchor ?? focused;
-    const anchorTop = anchor && was ? (find(was, anchor)?.getBoundingClientRect().top ?? null) : null;
+    // The control, else what holds it, where the change took it away: an entry with nothing
+    // left to add.
+    const anchors = anchor ? [anchor, ...holders(anchor)] : [];
+    const tops = anchors.map((k) => (was ? (find(was, k)?.getBoundingClientRect().top ?? null) : null));
     const scrolled = was?.scrollTop ?? 0;
     this.#anchor = null;
     const { analyses: a, aliases } = this.#host.decoding();
@@ -135,7 +142,7 @@ export class DecodersTab {
     this.#status.title = status;
     const scroll = el("div", "scroll decoders-scroll");
     if (!a || a.analyses.length === 0) scroll.append(el("p", "note", "Nothing decoded yet: add a decoder below."));
-    for (const [k, info] of (a?.analyses ?? []).entries()) scroll.append(this.#analysis(a!, k, info));
+    for (const k of a?.order ?? []) scroll.append(this.#analysis(a!, k, a!.analyses[k]));
     // A line each, whatever it says, so a change of state moves nothing.
     const lines = aliases?.lines ?? [];
     if (lines.length > 0) {
@@ -149,8 +156,13 @@ export class DecodersTab {
     if (a) scroll.append(...this.#add(a));
     body.replaceChildren(this.#bar, scroll);
     scroll.scrollTop = scrolled;
-    const kept = anchor ? find(scroll, anchor) : null;
-    if (kept && anchorTop !== null) scroll.scrollTop += kept.getBoundingClientRect().top - anchorTop;
+    for (const [i, k] of anchors.entries()) {
+      const kept = find(scroll, k);
+      const top = tops[i];
+      if (!kept || top === null) continue;
+      scroll.scrollTop += kept.getBoundingClientRect().top - top;
+      break;
+    }
     if (focused === null) return;
     const again = find(body, focused);
     if (again && !(again as HTMLButtonElement).disabled) {
@@ -353,7 +365,11 @@ export class DecodersTab {
   /** What can be added: a wire decoder or a preset, each opening a form that gives its ports
    * channels, or a decoder that reads an analysis here, added at once. */
   #add(a: Analyses): HTMLElement[] {
-    const out: HTMLElement[] = [el("div", "section", "Add")];
+    const keyed = (e: HTMLElement, key: string) => {
+      e.dataset.key = key;
+      return e;
+    };
+    const out: HTMLElement[] = [keyed(el("div", "section", "Add"), "add")];
     const open = (key: string, tables: readonly Analysis[]) => {
       this.#adding = this.#adding?.key === key ? null : { key, tables: tables.map((t) => ({ ...t, inputs: { ...t.inputs } })) };
       this.#anchor = key;
@@ -367,7 +383,7 @@ export class DecodersTab {
     }
     out.push(wires);
     if (a.add.fits.length > 0) {
-      out.push(el("div", "quiet", "reading an analysis here"));
+      out.push(keyed(el("div", "quiet", "reading an analysis here"), "add fits"));
       // One a line: their names hold spaces, and a preset's commas.
       const fits = el("div", "fits");
       for (const [i, f] of a.add.fits.entries()) {
@@ -380,7 +396,7 @@ export class DecodersTab {
       out.push(fits);
     }
     if (a.add.presets.length > 0) {
-      out.push(el("div", "quiet", "a whole stack"));
+      out.push(keyed(el("div", "quiet", "a whole stack"), "add stacks"));
       const stacks = el("div", "choosers stacks");
       for (const [i, p] of a.add.presets.entries()) {
         const key = `add preset ${i}`;

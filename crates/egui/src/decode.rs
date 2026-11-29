@@ -25,7 +25,7 @@ use std::time::Instant;
 pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
-pub(crate) use escapement_tickwave_present::decoding::{Asked, Running, bring};
+pub(crate) use escapement_tickwave_present::decoding::{Asked, Change, Running, bring, tab_added};
 #[cfg(test)]
 pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Record, cite};
 
@@ -555,7 +555,8 @@ fn tracked(
     );
     let g = decode.lock();
     if let Phase::Running(r) = &g.phase {
-        for (k, lane) in r.lanes.iter().enumerate() {
+        for k in r.stack_order() {
+            let lane = &r.lanes[k];
             let src = r.source(k, &shown.window);
             let selected = (state.panel.selected)
                 .filter(|(s, _)| *s == k)
@@ -650,13 +651,16 @@ fn panel(
         })
         .collect();
     let mut change = None;
+    let registry = &decode.registry;
     let stack = Stack {
         analyses: configured,
-        registry: &decode.registry,
+        registry,
         channels: &r.channels,
         refused: refused.as_deref(),
         change: &mut change,
         cited: r.cited_lines(),
+        running: r,
+        recipe,
     };
     let map = r.lanes.first().map_or(Mapping::IDENTITY, |l| l.map);
     let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase, map).stack(stack);
@@ -681,6 +685,18 @@ fn panel(
     }
     let Some(change) = change else {
         return;
+    };
+    let change = match change {
+        Change::Add(added) => match tab_added(recipe, &added, registry) {
+            Ok(rest) => Change::Add(rest),
+            Err(why) => {
+                *refused = Some(why);
+                drop(g);
+                ui.ctx().request_repaint();
+                return;
+            }
+        },
+        other => other,
     };
     if let Some(without) = r.apply(change, recipe, refused, &decode.registry) {
         drop(g);

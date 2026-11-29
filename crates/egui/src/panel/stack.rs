@@ -10,8 +10,10 @@ use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Reg
 use escapement_tickwave_decode::{
     Bound, Definition, InputDecl, Setting, SettingDecl, SettingId, SettingType, Time,
 };
-use escapement_tickwave_present::decoding::settings::{grouped, number, parse, reads};
-use escapement_tickwave_present::decoding::{Change, held, setting_time as time};
+use escapement_tickwave_present::decoding::settings::{grouped, number, parse};
+use escapement_tickwave_present::decoding::{
+    Change, Running, held, not_bound, setting_time as time,
+};
 
 use super::Panel;
 
@@ -47,6 +49,10 @@ pub(crate) struct Stack<'a> {
     /// Each decoded item the sidecar cites, and where it stands: current, pending or missing,
     /// and why.
     pub cited: Vec<(String, String)>,
+    /// The analyses as they run, and as the reader has them: what the tab lists them in the
+    /// order of (`Running::stack_order`), and what it offers to add (`Running::fits`, `not_bound`).
+    pub running: &'a Running,
+    pub recipe: &'a Recipe,
 }
 
 /// What the tab keeps between frames.
@@ -86,7 +92,7 @@ impl Panel<'_> {
                 if stack.analyses.is_empty() {
                     ui.label(self.quiet("Nothing decoded yet: add a decoder below."));
                 }
-                for k in 0..stack.analyses.len() {
+                for k in stack.running.stack_order() {
                     let depth = depth(&stack.analyses, k);
                     ui.horizontal_top(|ui| {
                         ui.add_space(depth as f32 * INDENT);
@@ -419,13 +425,7 @@ impl Panel<'_> {
                 }
             }
         });
-        let fits: Vec<(usize, usize, String)> = (stack.analyses.iter().enumerate())
-            .flat_map(|(k, a)| {
-                (registry.decoders.iter().enumerate()).filter_map(move |(e, entry)| {
-                    Some((k, e, reads(&entry.definition, a.definition)?))
-                })
-            })
-            .collect();
+        let fits = stack.running.fits(registry, stack.recipe);
         if !fits.is_empty() {
             ui.label(self.quiet("reading an analysis here"));
             // One a line: their names hold spaces, and a preset's commas.
@@ -451,10 +451,19 @@ impl Panel<'_> {
                 }
             });
         }
-        if !registry.presets.is_empty() {
+        // A stack while it holds a decoder not here already, on the channels its form starts on.
+        let presets: Vec<usize> = (registry.presets.iter().enumerate())
+            .filter(|(_, p)| {
+                let on = p.recipe.on_channels(registry, stack.channels);
+                not_bound(stack.recipe, &on, registry).is_ok()
+            })
+            .map(|(p, _)| p)
+            .collect();
+        if !presets.is_empty() {
             ui.label(self.quiet("a whole stack"));
             ui.vertical(|ui| {
-                for (p, preset) in registry.presets.iter().enumerate() {
+                for p in presets {
+                    let preset = &registry.presets[p];
                     let on = opened == Some(Opened::Preset(p));
                     if self.toggle(ui, on, &preset.name).clicked() {
                         open(self, Opened::Preset(p), preset.recipe.clone());

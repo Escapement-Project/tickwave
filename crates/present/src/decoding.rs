@@ -1308,7 +1308,130 @@ pub enum Change {
     Remove(usize),
 }
 
+/// `added` without each analysis that one in `now` stands for already: the same decoder, of the
+/// same version, on the same inputs, once an input from another of `added` is taken from the
+/// analysis that stands for that one. `added`'s ids are apart from `now`'s already
+/// (`Recipe::fresh`). Where it leaves none, why not, with the decoders' names in `registry`.
+pub fn not_bound(now: &Recipe, added: &Recipe, registry: &Registry) -> Result<Recipe, String> {
+    let mut taken: Vec<(&str, &str)> = vec![];
+    let mut rest = vec![];
+    for a in &added.analyses {
+        let inputs: Vec<(String, recipe::Input)> = (a.inputs.iter())
+            .map(|(port, i)| {
+                let i = match i {
+                    recipe::Input::Analysis(up) => recipe::Input::Analysis(
+                        (taken.iter().find(|(from, _)| from == up))
+                            .map_or_else(|| up.clone(), |(_, to)| (*to).to_owned()),
+                    ),
+                    c => c.clone(),
+                };
+                (port.clone(), i)
+            })
+            .collect();
+        let same = (now.analyses.iter()).find(|b| {
+            (b.decoder == a.decoder && b.version == a.version)
+                && b.inputs.len() == inputs.len()
+                && inputs.iter().all(|i| b.inputs.contains(i))
+        });
+        match same {
+            Some(b) => taken.push((&a.id, &b.id)),
+            None => rest.push(Planned {
+                inputs,
+                ..a.clone()
+            }),
+        }
+    }
+    if !rest.is_empty() {
+        return Ok(Recipe { analyses: rest });
+    }
+    let [one] = &added.analyses[..] else {
+        return Err("each decoder of it is here already".into());
+    };
+    let label =
+        (registry.find(&one.decoder, one.version)).map_or(one.decoder.as_str(), |e| &e.label);
+    let on: Vec<String> = (one.inputs.iter())
+        .map(|(_, i)| match i {
+            recipe::Input::Channel(c) => c.clone(),
+            recipe::Input::Analysis(up) => {
+                let id =
+                    (taken.iter().find(|(from, _)| from == up)).map_or(up.as_str(), |(_, to)| to);
+                (now.analyses.iter().find(|b| b.id == id))
+                    .and_then(|b| {
+                        b.label
+                            .clone()
+                            .or_else(|| Some(registry.find(&b.decoder, b.version)?.label.clone()))
+                    })
+                    .unwrap_or_else(|| id.to_owned())
+            }
+        })
+        .collect();
+    Err(format!("{label} on {} is here already", on.join(" and ")))
+}
+
+/// What the Decoders tab adds of `added`, beside `recipe`, the analyses as the reader has them:
+/// `added` renamed apart from them (`Recipe::fresh`), without each analysis one bound stands for
+/// already (`not_bound`); why not, where that leaves none. A recipe a page sets adds every table it
+/// gives.
+pub fn tab_added(recipe: &Recipe, added: &Recipe, registry: &Registry) -> Result<Recipe, String> {
+    let added = added.fresh(|id| recipe.analyses.iter().any(|a| a.id == id));
+    not_bound(recipe, &added, registry)
+}
+
 impl Running {
+    /// The lanes in the order their tracks show: each wire analysis's, then each analysis stacked
+    /// on it right under the one it reads, those on one in the order they were bound.
+    pub fn stack_order(&self) -> Vec<usize> {
+        fn under(lanes: &[Lane], k: usize, out: &mut Vec<usize>) {
+            out.push(k);
+            for (j, l) in lanes.iter().enumerate() {
+                if l.reads == Some(k) {
+                    under(lanes, j, out);
+                }
+            }
+        }
+        let mut out = vec![];
+        for (k, l) in self.lanes.iter().enumerate() {
+            if l.reads.is_none() {
+                under(&self.lanes, k, &mut out);
+            }
+        }
+        out
+    }
+
+    /// Each decoder in `registry` that can read an analysis here and doesn't already, under
+    /// `recipe`, the analyses as the reader has them: the analysis's lane, the decoder's place in
+    /// the registry, and the port it reads by, in lane order.
+    pub fn fits(&self, registry: &Registry, recipe: &Recipe) -> Vec<(usize, usize, String)> {
+        let mut out = vec![];
+        for (k, lane) in self.lanes.iter().enumerate() {
+            let read = self.host.definition(lane.id);
+            for (e, entry) in registry.decoders.iter().enumerate() {
+                let Some(port) = settings::reads(&entry.definition, read) else {
+                    continue;
+                };
+                let d = &entry.definition;
+                let one = Planned {
+                    id: d.name.to_string(),
+                    decoder: d.name.to_string(),
+                    version: d.version,
+                    label: None,
+                    inputs: vec![(
+                        port.clone(),
+                        recipe::Input::Analysis(self.host.name(lane.id).to_owned()),
+                    )],
+                    settings: vec![],
+                };
+                let one = Recipe {
+                    analyses: vec![one],
+                };
+                if not_bound(recipe, &one, registry).is_ok() {
+                    out.push((k, e, port));
+                }
+            }
+        }
+        out
+    }
+
     /// Makes `change` to the analyses as bound and to `recipe`, the analyses as the reader has
     /// them, binding through `registry`: a setting changed decodes its chain again, an analysis
     /// added joins the host, and each reads the record again. Why it was refused goes in

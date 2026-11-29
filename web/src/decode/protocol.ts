@@ -205,6 +205,8 @@ export interface Analyses {
   readonly decoders: readonly DecoderInfo[];
   readonly presets: readonly string[];
   readonly add: Adding;
+  /** The analyses' places in the order their tracks show: each under the one it reads. */
+  readonly order: readonly number[];
   /** The analyses as `[[decode]]` tables, changes and all. */
   readonly tables: readonly Analysis[];
   /** The same as a sidecar's `[[decode]]` tables in TOML: a view's `recipe`. */

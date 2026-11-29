@@ -1693,8 +1693,9 @@ fn a_time_setting_is_typed_with_its_unit_and_kept_in_ticks() {
     );
 }
 
-/// From nothing decoded: SWD added with its ports bound by name, ADIv5 stacked on it, the SWD
-/// preset beside them under fresh ids, and ADIv5 removed with what reads it.
+/// From nothing decoded: SWD added with its ports bound by name, ADIv5 stacked on it, each gone
+/// from the Add list once added and the SWD preset with them, and ADIv5 removed with what reads
+/// it.
 #[test]
 fn decoders_are_added_stacked_and_removed_in_the_decoders_tab() {
     let mut h = configuring("", 0..1_000_000);
@@ -1723,10 +1724,22 @@ fn decoders_are_added_stacked_and_removed_in_the_decoders_tab() {
         ],
         "each port bound to the channel of its name"
     );
+    // SWD again on the same channels: refused, saying so, and nothing added.
+    h.get_all_by_label("SWD").last().unwrap().click();
+    h.run_steps(2);
+    h.get_by_label("add").click();
+    h.run_steps(2);
+    h.get_by_label("Not done: SWD on SWCLK and SWDIO is here already");
+    assert_eq!(h.state().decode.recipe().analyses.len(), 1);
     h.get_by_label("ADIv5 on SWD").click();
     h.run_steps(2);
+    assert!(h.query_by_label("ADIv5 on SWD").is_none(), "offered once");
     h.get_by_label("MEM-AP on ADIv5").click();
     h.run_steps(2);
+    assert!(
+        h.query_by_label("MEM-AP on ADIv5").is_none(),
+        "offered once"
+    );
     let ids =
         |d: &Decode| -> Vec<String> { d.recipe().analyses.iter().map(|a| a.id.clone()).collect() };
     assert_eq!(ids(&h.state().decode), ["swd", "adiv5", "mem-ap"]);
@@ -1743,25 +1756,22 @@ fn decoders_are_added_stacked_and_removed_in_the_decoders_tab() {
             .is_some_and(|c| r.host.window_run(c.id, r.lanes[2].id).is_some()))
     });
 
-    h.get_by_label("SWD, ADIv5, MEM-AP").click();
-    h.run_steps(2);
-    h.get_by_label("add").click();
-    h.run_steps(2);
-    assert_eq!(
-        ids(&h.state().decode),
-        ["swd", "adiv5", "mem-ap", "swd-2", "adi", "mem"]
-    );
-    stepped(&mut h, "the preset decoded", finished);
-
-    // ADIv5's remove control: the first of three, after SWD's.
+    // Each of the preset's decoders is here on its channels.
+    assert!(h.query_by_label("SWD, ADIv5, MEM-AP").is_none());
+    // ADIv5's remove control, after SWD's.
     let removes = h.get_all_by_label("remove").collect::<Vec<_>>();
-    assert_eq!(removes.len(), 6);
+    assert_eq!(removes.len(), 3);
     removes[1].click();
     h.run_steps(2);
     stepped(&mut h, "bound again", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
-    assert_eq!(ids(&h.state().decode), ["swd", "swd-2", "adi", "mem"]);
+    assert_eq!(ids(&h.state().decode), ["swd"]);
+    h.run_steps(2);
+    assert!(
+        h.query_by_label("SWD, ADIv5, MEM-AP").is_some(),
+        "offered again"
+    );
 }
 
 /// Analyses added together stop at the first refused: it says why, and none after it joins,
@@ -1795,14 +1805,15 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
     assert_eq!(r.lanes.len(), 2, "SWD and ADIv5, and nothing added");
     let ids: Vec<&str> = recipe.analyses.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids, ["swd", "adi"]);
-    // One that binds, added after, clears the refusal.
+    // One that binds, added after, clears the refusal: SWD with its channels the other way
+    // round, which no analysis here is.
     let good = Recipe::parse(
         r#"
 [[decode]]
 id = "good"
 decoder = "swd"
 version = 1
-inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+inputs = { SWCLK = "SWDIO", SWDIO = "SWCLK" }
 "#,
     )
     .unwrap();
@@ -1812,6 +1823,150 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
     );
     assert_eq!(refused, None, "the refusal goes once an add binds");
     assert_eq!(r.lanes.len(), 3);
+}
+
+/// One table, as a Decoders tab adds one: `inputs` a channel each, or `@` and the analysis it
+/// reads.
+fn table(id: &str, decoder: &str, inputs: &[(&str, &str)]) -> Recipe {
+    let inputs = (inputs.iter())
+        .map(|&(port, i)| {
+            let i = match i.strip_prefix('@') {
+                Some(up) => recipe::Input::Analysis(up.to_owned()),
+                None => recipe::Input::Channel(i.to_owned()),
+            };
+            (port.to_owned(), i)
+        })
+        .collect();
+    let a = recipe::Analysis {
+        id: id.to_owned(),
+        decoder: decoder.to_owned(),
+        version: 1,
+        label: None,
+        inputs,
+        settings: vec![],
+    };
+    Recipe { analyses: vec![a] }
+}
+
+/// An analysis one bound stands for already, the same decoder on the same inputs whatever its
+/// settings, isn't added again: alone it is refused, saying so; in a stack, the rest of the stack
+/// reads the one bound; a stack all of it bound is refused. One on other inputs is added. The Add
+/// list offers neither the decoder on the analysis it reads already nor the stack.
+#[test]
+fn an_analysis_one_bound_stands_for_is_not_added_again() {
+    use escapement_tickwave_present::decoding::{Change, not_bound, tab_added};
+    let reg = registry();
+    let open = opening(fixture());
+    let mut recipe = Recipe::parse(SWD).unwrap();
+    let mut r = Running::bind(&open, &reg, &recipe, &DecodeOptions::default()).unwrap();
+    let mut refused = None;
+    // As the Decoders tab adds them.
+    let add =
+        |r: &mut Running, recipe: &mut Recipe, refused: &mut Option<String>, added: Recipe| {
+            match tab_added(recipe, &added, &reg) {
+                Ok(rest) => assert!(r.apply(Change::Add(rest), recipe, refused, &reg).is_none()),
+                Err(why) => *refused = Some(why),
+            }
+        };
+    let ids =
+        |recipe: &Recipe| -> Vec<String> { recipe.analyses.iter().map(|a| a.id.clone()).collect() };
+    let entry = |name: &str| {
+        reg.decoders
+            .iter()
+            .position(|e| e.definition.name.as_ref() == name)
+            .unwrap()
+    };
+    let offered = |r: &Running, recipe: &Recipe| -> Vec<(usize, usize)> {
+        r.fits(&reg, recipe)
+            .into_iter()
+            .map(|(k, e, _)| (k, e))
+            .collect()
+    };
+    assert!(
+        !offered(&r, &recipe).contains(&(0, entry("adiv5"))),
+        "ADIv5 reads SWD already"
+    );
+    assert!(offered(&r, &recipe).contains(&(1, entry("mem-ap"))));
+    let adiv5 = table("adiv5", "adiv5", &[("transfers", "@swd")]);
+    add(&mut r, &mut recipe, &mut refused, adiv5);
+    assert_eq!(refused.as_deref(), Some("ADIv5 on SWD is here already"));
+    assert_eq!(
+        (r.lanes.len(), ids(&recipe)),
+        (2, vec!["swd".into(), "adi".into()])
+    );
+    // Other settings make no other analysis.
+    let mut idr = table("adiv5", "adiv5", &[("transfers", "@swd")]);
+    idr.analyses[0].settings = vec![("idr".into(), Setting::List(vec![0x2477_0011]))];
+    add(&mut r, &mut recipe, &mut refused, idr);
+    assert_eq!(refused.as_deref(), Some("ADIv5 on SWD is here already"));
+    // The SWD preset: its SWD and ADIv5 are here, so MEM-AP alone is added, reading this ADIv5.
+    let preset = &reg
+        .presets
+        .iter()
+        .find(|p| p.name == "SWD, ADIv5, MEM-AP")
+        .unwrap()
+        .recipe;
+    let on = preset.on_channels(&reg, &r.channels);
+    assert!(
+        not_bound(&recipe, &on, &reg).is_ok(),
+        "offered while MEM-AP is not here"
+    );
+    add(&mut r, &mut recipe, &mut refused, on.clone());
+    assert_eq!(refused, None);
+    assert_eq!(ids(&recipe), ["swd", "adi", "mem"]);
+    assert_eq!(
+        recipe.analyses[2].inputs,
+        [(
+            "accesses".to_owned(),
+            recipe::Input::Analysis("adi".to_owned())
+        )]
+    );
+    assert_eq!(r.lanes.len(), 3);
+    assert!(!offered(&r, &recipe).contains(&(1, entry("mem-ap"))));
+    assert_eq!(
+        not_bound(&recipe, &on, &reg).map(|_| ()),
+        Err("each decoder of it is here already".to_owned()),
+        "not offered with every decoder of it here"
+    );
+    add(&mut r, &mut recipe, &mut refused, on);
+    assert_eq!(
+        refused.as_deref(),
+        Some("each decoder of it is here already")
+    );
+    assert_eq!(r.lanes.len(), 3);
+    // SWD on its channels the other way round is another analysis.
+    let other = table("swd", "swd", &[("SWCLK", "SWDIO"), ("SWDIO", "SWCLK")]);
+    add(&mut r, &mut recipe, &mut refused, other);
+    assert_eq!(refused, None);
+    assert_eq!(ids(&recipe), ["swd", "adi", "mem", "swd-2"]);
+}
+
+/// The tracks lie in the stack's order: each analysis right under the one it reads, whenever it
+/// was added, those on one analysis in the order they were.
+#[test]
+fn the_tracks_follow_the_stack_whenever_an_analysis_was_added() {
+    use escapement_tickwave_present::decoding::Change;
+    let reg = registry();
+    let open = opening(fixture());
+    let mut recipe = Recipe::parse(SWD).unwrap();
+    let mut r = Running::bind(&open, &reg, &recipe, &DecodeOptions::default()).unwrap();
+    let mut refused = None;
+    for t in [
+        table("sessions", "swd-sessions", &[("transfers", "@swd")]),
+        table("mem", "mem-ap", &[("accesses", "@adi")]),
+    ] {
+        r.apply(Change::Add(t), &mut recipe, &mut refused, &reg);
+        assert_eq!(refused, None);
+    }
+    let names = |r: &Running| -> Vec<String> {
+        r.stack_order()
+            .into_iter()
+            .map(|k| r.lanes[k].name.clone())
+            .collect()
+    };
+    let bound: Vec<&str> = r.lanes.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(bound, ["SWD", "ADIv5", "SWD sessions", "MEM-AP"]);
+    assert_eq!(names(&r), ["SWD", "ADIv5", "MEM-AP", "SWD sessions"]);
 }
 
 /// After a setting changes, a window the new pass has not reached derives ahead of it, however

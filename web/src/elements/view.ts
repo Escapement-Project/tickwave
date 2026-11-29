@@ -935,6 +935,7 @@ export class TickwaveView extends TickwaveElement {
     this.#decode = null;
     const plot = this.#plot;
     plot.tracksShown = [];
+    plot.trackOrder = null;
     this.#trackIds = [];
     plot.trackAnswers = [];
     plot.decodedPaint = new Map();
@@ -982,6 +983,7 @@ export class TickwaveView extends TickwaveElement {
       if (this.#decode !== decode) return;
       if (bound) {
         plot.tracksShown = decode.specs;
+        plot.trackOrder = decode.order;
         this.#trackIds = bound.analyses.analyses.map((a) => a.id);
         plot.trackAnswers = decode.answers;
         plot.decodedRoles = bound.analyses.analyses.flatMap((a) => a.roles);
@@ -1004,7 +1006,7 @@ export class TickwaveView extends TickwaveElement {
   #tracksOf(decode: ViewDecode): void {
     const plot = this.#plot;
     const specs = decode.specs;
-    if (JSON.stringify(specs) === JSON.stringify(plot.tracksShown)) return;
+    if (JSON.stringify([specs, decode.order]) === JSON.stringify([plot.tracksShown, plot.trackOrder])) return;
     const ids = (decode.analyses?.analyses ?? []).map((a) => a.id);
     const was = this.#trackIds;
     const place = (k: number): number | null => {
@@ -1012,6 +1014,7 @@ export class TickwaveView extends TickwaveElement {
       return at < 0 ? null : at;
     };
     plot.tracksShown = specs;
+    plot.trackOrder = decode.order;
     plot.trackAnswers = decode.answers;
     plot.decodedPaint = decode.paint;
     plot.decodedRoles = (decode.analyses?.analyses ?? []).flatMap((a) => a.roles);

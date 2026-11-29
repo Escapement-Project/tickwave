@@ -103,17 +103,21 @@ test("a setting stepped, a flag turned, a decoder added on SWD, a list's row typ
   await expect(on).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => box(on)).toEqual(onAt);
   expect((await recipes(page)).length).toBe(2);
-  // A decoder reading SWD's transfers, at once: the panel stays on the tab, and the button where
-  // it was, as ADIv5's track comes in above the panel and its settings above the button.
+  // A decoder reading SWD's transfers, at once: the panel stays on the tab. The button goes, as
+  // there is nothing more to add of it, and the line over its group stays where it was, as
+  // ADIv5's track comes in above the panel and its settings above the button.
   const fit = body.getByRole("button", { name: "ADIv5 on SWD" });
-  const fitAt = await placed(fit);
+  await placed(fit);
+  const fits = body.locator("[data-key='add fits']");
+  const fitsAt = await box(fits);
   await fit.click();
   await expect.poll(() => decoders(view)).toEqual([
     ["wire", "pass"],
     ["adiv5", "pass"],
   ]);
   await expect(view.locator("[role=tab][data-tab=decoders]")).toHaveAttribute("aria-selected", "true");
-  await expect.poll(() => box(fit)).toEqual(fitAt);
+  await expect(fit).toHaveCount(0);
+  await expect.poll(() => box(fits)).toEqual(fitsAt);
   expect((await recipes(page)).length).toBe(3);
   // A list's row, typed in hex and taken on Enter, shows as typed.
   const row = body.getByRole("textbox", { name: "idr: AP 0" });
@@ -172,16 +176,17 @@ test("a wire decoder and a preset added through their forms, a toggle closing it
     await expect.poll(() => settings(view, 1)).toMatchObject({ share: n });
   }
   await expect.poll(() => box(share)).toEqual(shareAt);
-  // A preset's stack, its ports on the channels of their names.
+  // A preset's stack, its ports on the channels of their names: its SWD is the one there, which
+  // the rest of it reads.
   await body.getByRole("button", { name: "SWD, ADIv5, MEM-AP" }).click();
   await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
   await expect.poll(() => decoders(view)).toEqual([
-    ["wire", "record"],
+    ["wire", "pass"],
     ["clock", "pass"],
-    ["swd", "pass"],
     ["adi", "pass"],
     ["mem", "pass"],
   ]);
+  expect((await recipes(page)).at(-1)).toContain('analysis = "wire"');
   expect((await recipes(page)).length).toBe(10);
   // The tables back whole, the reader's kept; then the reader's back.
   const use = body.locator("button[data-key=use]");
@@ -193,7 +198,7 @@ test("a wire decoder and a preset added through their forms, a toggle closing it
   await expect(use).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => box(use)).toEqual(useAt);
   await use.click();
-  await expect.poll(() => (decoders(view))).toHaveLength(5);
+  await expect.poll(() => (decoders(view))).toHaveLength(4);
   await expect(use.locator(".held > span:not(.widest)")).toHaveText("Use the recording's settings");
   expect((await recipes(page)).length).toBe(12);
 });
@@ -247,6 +252,63 @@ test("a decoder change keeps the panel open on its tab, and the selection where 
   await expect.poll(cited).toBeNull();
   await on("decoders");
   await expect(view.locator(".panel")).toBeVisible();
+});
+
+/** The names the view's tracks draw, top down, from here on: each frame's, as drawn last. */
+async function trackNames(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { names: [string, number][]; drawing: [string, number][] };
+    [w.names, w.drawing] = [[], []];
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, ...rest: number[]) {
+      // A track's name sits at the names column's left, 6 px in.
+      if (x === 6 && this.textAlign === "left") w.drawing.push([text, y]);
+      return (fill as (...a: unknown[]) => void).call(this, text, x, y, ...rest);
+    };
+    const frame = () => {
+      if (w.drawing.length > 0) [w.names, w.drawing] = [w.drawing, []];
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+}
+
+const drawnNames = (page: Page) => page.evaluate(() => (window as unknown as { names: [string, number][] }).names.toSorted((a, b) => a[1] - b[1]).map(([t]) => t));
+
+test("the Add list offers a decoder on an analysis, and a stack, only while it can be added; the worker refuses one that is there already; a track added later sits under the one it reads", async ({ page }) => {
+  await trackNames(page);
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const body = await tab(view);
+  const status = body.locator(".decoders-bar .status");
+  const stack = body.getByRole("button", { name: "SWD, ADIv5, MEM-AP" });
+  await expect(stack).toHaveCount(1);
+  await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
+  await expect.poll(() => decoders(view)).toHaveLength(2);
+  await expect(body.getByRole("button", { name: "ADIv5 on SWD" })).toHaveCount(0);
+  await body.getByRole("button", { name: "MEM-AP on ADIv5" }).click();
+  await expect.poll(() => decoders(view)).toHaveLength(3);
+  await expect(body.getByRole("button", { name: "MEM-AP on ADIv5" })).toHaveCount(0);
+  // Each of the stack's decoders is here: it goes too.
+  await expect(stack).toHaveCount(0);
+  // SWD on the channels it reads already: refused, in the worker's words.
+  await body.locator("button[data-key='add wire 0']").click();
+  await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+  await expect(status).toHaveText("Not done: SWD on SWCLK and SWDIO is here already");
+  expect(await decoders(view)).toHaveLength(3);
+  await body.locator(".adding").getByRole("button", { name: "cancel", exact: true }).click();
+  // SWD's sessions on SWD, then MEM-AP removed and added again: its track and its place in the
+  // tab come right under ADIv5's, which it reads, above the sessions'.
+  await body.getByRole("button", { name: "SWD sessions on SWD" }).click();
+  await expect.poll(() => decoders(view)).toHaveLength(4);
+  await body.getByRole("button", { name: "Remove MEM-AP" }).click();
+  await expect.poll(() => decoders(view)).toHaveLength(3);
+  await body.getByRole("button", { name: "MEM-AP on ADIv5" }).click();
+  await expect.poll(() => decoders(view)).toHaveLength(4);
+  expect((await decoders(view)).map(([id]) => id)).toEqual(["wire", "adiv5", "swd-sessions", "mem-ap"]);
+  await settled(view);
+  const names = ["SWD", "ADIv5", "MEM-AP", "SWD sessions"];
+  await expect.poll(async () => (await drawnNames(page)).filter((n) => names.includes(n))).toEqual(names);
+  await expect(body.locator(".analysis .name")).toHaveText(names);
 });
 
 test("an item of a decoder the tab added selects when clicked on its track", async ({ page }) => {

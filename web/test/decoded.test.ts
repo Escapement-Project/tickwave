@@ -68,7 +68,7 @@ function bands(counts: number[], per: number, provisional = false): Fill[] {
 function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, provisional = false): Fill[] {
   const { ctx, fills } = recorder();
   const count = rows[0].counts.length;
-  const row: TrackRow = { spec: { label: "SWD", lanes, parts, rows: [], roles: [] }, top: 0, height: (lanes + Number(parts)) * LANE_PX };
+  const row: TrackRow = { analysis: 0, spec: { label: "SWD", lanes, parts, rows: [], roles: [] }, top: 0, height: (lanes + Number(parts)) * LANE_PX };
   const lane: LaneAnswer = {
     analysis: 0,
     settled: null,
@@ -182,7 +182,7 @@ function names(label: string, row: string, second: string, plotLeft: number): Ma
   const d: DrawTracks = {
     ctx,
     palette,
-    rows: [{ spec, top: 0, height: 2 * LANE_PX }],
+    rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX }],
     answers: [null],
     plotLeft,
     plotRight: plotLeft + 200,

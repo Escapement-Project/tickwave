@@ -13,7 +13,7 @@ use escapement_tickwave_decode::{
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, Origin, Record, Running, Taking, cite, held,
-    settings,
+    not_bound, settings, tab_added,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -222,17 +222,17 @@ impl Session {
                 json!({"decoder": k, "label": e.label, "tables": tables})
             })
             .collect();
+        // A stack while it holds a decoder not here already, on the channels a form starts it on.
         let stacks: Vec<Json> = (self.registry.presets.iter())
+            .filter(|p| {
+                let on = p.recipe.on_channels(&self.registry, &r.channels);
+                not_bound(&self.recipe, &on, &self.registry).is_ok()
+            })
             .map(|p| json!({"name": p.name, "tables": on(&p.recipe)}))
             .collect();
-        let mut fits = vec![];
-        for (k, lane) in r.lanes.iter().enumerate() {
-            let read = r.host.definition(lane.id);
-            for (e, entry) in self.registry.decoders.iter().enumerate() {
-                let Some(port) = settings::reads(&entry.definition, read) else {
-                    continue;
-                };
-                let d = &entry.definition;
+        let fits: Vec<Json> = (r.fits(&self.registry, &self.recipe).into_iter())
+            .map(|(k, e, port)| {
+                let d = &self.registry.decoders[e].definition;
                 let one = recipe::Analysis {
                     id: d.name.to_string(),
                     decoder: d.name.to_string(),
@@ -240,13 +240,13 @@ impl Session {
                     label: None,
                     inputs: vec![(
                         port,
-                        recipe::Input::Analysis(r.host.name(lane.id).to_owned()),
+                        recipe::Input::Analysis(r.host.name(r.lanes[k].id).to_owned()),
                     )],
                     settings: vec![],
                 };
-                fits.push(json!({"analysis": k, "decoder": e, "table": table_json(&one)}));
-            }
-        }
+                json!({"analysis": k, "decoder": e, "table": table_json(&one)})
+            })
+            .collect();
         let record = match &r.record {
             Record::None => Json::Null,
             Record::Ignored(why) => json!({"ignored": why}),
@@ -264,6 +264,7 @@ impl Session {
             "decoders": decoders,
             "presets": presets,
             "add": {"wire": wire, "presets": stacks, "fits": fits},
+            "order": r.stack_order(),
             "tables": self.tables(),
         })
     }
@@ -1144,7 +1145,13 @@ impl Session {
         // leaves nothing of its first.
         let change = match change {
             Change::Add(added) => {
-                let added = added.fresh(|id| self.recipe.analyses.iter().any(|a| a.id == id));
+                let added = match tab_added(&self.recipe, &added, &self.registry) {
+                    Ok(rest) => rest,
+                    Err(why) => {
+                        self.refused = Some(why);
+                        return Ok(());
+                    }
+                };
                 let mut with = self.recipe.clone();
                 with.analyses.extend(added.analyses.iter().cloned());
                 if let Err(why) = self.running.check(&with) {

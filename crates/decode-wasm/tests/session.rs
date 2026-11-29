@@ -549,6 +549,57 @@ fn a_setting_changed_an_analysis_added_and_one_removed() {
     assert!(s.change(&json!({"remove": 9})).is_err());
 }
 
+/// The Add list offers a decoder on an analysis, and a stack, only while it can be added; one
+/// added that is here already is refused, saying so; the analyses' order is the stack's, an
+/// analysis right under the one it reads, however late it was added.
+#[test]
+fn the_add_list_offers_what_can_be_added_and_the_order_follows_the_stack() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let fits = |s: &Session| -> Vec<(u64, String)> {
+        let a = s.analyses();
+        (a["add"]["fits"].as_array().unwrap().iter())
+            .map(|f| {
+                (
+                    f["analysis"].as_u64().unwrap(),
+                    f["table"]["decoder"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let presets = |s: &Session| -> Vec<String> {
+        (s.analyses()["add"]["presets"].as_array().unwrap().iter())
+            .map(|p| p["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let order = |s: &Session| s.analyses()["order"].clone();
+    let add = |s: &mut Session, id: &str, decoder: &str, port: &str, reads: &str| {
+        s.change(&json!({"add": [{"id": id, "decoder": decoder, "version": 1, "label": null, "inputs": {port: {"analysis": reads}}, "settings": {}}]}))
+            .unwrap();
+    };
+    assert!(!fits(&s).contains(&(0, "adiv5".into())), "{:?}", fits(&s));
+    assert!(fits(&s).contains(&(1, "mem-ap".into())));
+    assert!(presets(&s).contains(&"SWD, ADIv5, MEM-AP".to_owned()));
+    add(&mut s, "mem", "mem-ap", "accesses", "adi");
+    assert!(!fits(&s).contains(&(1, "mem-ap".into())));
+    assert!(
+        !presets(&s).contains(&"SWD, ADIv5, MEM-AP".to_owned()),
+        "each decoder of it here"
+    );
+    add(&mut s, "adiv5", "adiv5", "transfers", "wire");
+    assert_eq!(s.analyses()["refused"], "ADIv5 on SWD is here already");
+    assert_eq!(s.analyses()["analyses"].as_array().unwrap().len(), 3);
+    add(&mut s, "sessions", "swd-sessions", "transfers", "wire");
+    assert_eq!(order(&s), json!([0, 1, 2, 3]));
+    s.change(&json!({"remove": 2})).unwrap();
+    add(&mut s, "mem", "mem-ap", "accesses", "adi");
+    let ids: Vec<String> = (s.analyses()["analyses"].as_array().unwrap().iter())
+        .map(|a| a["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["wire", "adi", "sessions", "mem"]);
+    assert_eq!(order(&s), json!([0, 1, 3, 2]), "MEM-AP right under ADIv5");
+}
+
 /// SWD's analyses with the ids the decoders' expected output gives them.
 const SWD_AS_EXPECTED: &str = r#"
 [[decode]]
@@ -2062,8 +2113,9 @@ fn a_changed_setting_decodes_the_window_at_once_provisional() {
 }
 
 /// What the Decoders tab can add, from the registry and the analyses there: each wire decoder and
-/// preset as tables on the recording's channels, and each decoder reading an analysis here; and a
-/// recipe that adds two, the reader before the one it reads, binds each after the one it reads.
+/// preset as tables on the recording's channels, and each decoder reading an analysis here that
+/// doesn't already; and a recipe that adds two, the reader before the one it reads, binds each
+/// after the one it reads.
 #[test]
 fn the_tab_is_told_what_it_can_add_and_a_recipe_adds_in_the_order_they_read() {
     let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
@@ -2082,7 +2134,8 @@ fn the_tab_is_told_what_it_can_add_and_a_recipe_adds_in_the_order_they_read() {
     let fits: Vec<(Value, Value)> = (a["add"]["fits"].as_array().unwrap().iter())
         .map(|f| (f["analysis"].clone(), decoder(&f["decoder"])))
         .collect();
-    assert!(fits.contains(&(json!(0), json!("adiv5"))), "{fits:?}");
+    // ADIv5 reads SWD already.
+    assert!(!fits.contains(&(json!(0), json!("adiv5"))), "{fits:?}");
     assert!(fits.contains(&(json!(1), json!("mem-ap"))), "{fits:?}");
     assert!(!fits.contains(&(json!(0), json!("mem-ap"))), "{fits:?}");
     let preset = (a["add"]["presets"].as_array().unwrap().iter())
