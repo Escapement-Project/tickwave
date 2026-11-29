@@ -1,11 +1,12 @@
 // The Open page's annotation editor. It edits the hand-written file of a recording's sidecar in
 // place through the Rust core (convert-wasm's editAnnotations), which keeps the file's comments,
-// order and layout. A change is kept only once the sidecar checks, as `tickwave annotations check`
-// checks it, so the text in hand always does. A reader's change of the view's decoders goes into
+// order and layout: the file beside the recording, or the one the recording bundles. A change is
+// kept only once the sidecar checks, as `tickwave annotations check` checks it, so the text in hand
+// always does. A reader's change of the view's decoders goes into
 // the file's `[[decode]]` tables the same way. Saving writes the file back where `tickwave open`
 // serves it, or downloads it.
 
-import { readSidecar, type Annotation, type RecordingInfo, type Role, type TickwaveView } from "tickwave";
+import { bundledSidecar, readSidecar, type Annotation, type RecordingInfo, type Role, type TickwaveView } from "tickwave";
 import type { Edit, Fields, FromWorker, HandAnnotation, ToWorker } from "../web/src/convert/protocol.ts";
 import { formatInterval } from "../web/src/readouts.ts";
 import { idFrom, timeText } from "./editor-fields.ts";
@@ -172,6 +173,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         if (!r.ok) throw new Error(`${ownName} didn't arrive: the server answered ${r.status}`);
         from = await r.text();
       } else if (sidecar.file) from = await sidecar.file.text();
+      // A recording that carries its sidecar: its hand-written file, whose includes it carries too.
+      const bundled = from === null && info.bundled === true ? await bundledSidecar(sidecar.src) : null;
+      if (bundled) from = bundled.text;
       if (from === null) {
         if (!info.contentId) throw new Error("the recording states no content id for a sidecar to pin");
         from = (await worker.run("", { op: "start", recording: sidecar.recording, recording_id: info.contentId })).text;
@@ -180,8 +184,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       const whole = await readSidecar(sidecar.src, read.text, sidecar.annotations);
       [resolved, roles] = [whole.annotations, whole.roles];
       text = read.text;
-      // A new file is a change until it is saved; one read from its place is not.
-      saved = sidecar.annotations || sidecar.file ? read.text : null;
+      // A new file is a change until it is saved; one read from its place or the bundle is not.
+      saved = sidecar.annotations || sidecar.file || bundled ? read.text : null;
       hand = read.hand;
     } catch (e) {
       // Said beside the button: the panel stays closed.

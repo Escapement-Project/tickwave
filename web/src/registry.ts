@@ -43,8 +43,12 @@ export interface Loader {
    * where `span` is null. A loader without it serves `bundled`, whole. */
   bundledIn?(recording: URL, source: Source, span: readonly [number, number] | null): Promise<BundledRead | null>;
   /** The resolved annotations of a sidecar whose hand-written file is `text`, with its includes
-   * beside `base` (or the recording's local files when `base` is null). */
+   * beside `base` (or, when `base` is null, the recording's local files, else the files it
+   * bundles). */
   annotationsText?(text: string, base: URL | null, recording: URL, source: Source): Promise<Annotation[] | Sidecar>;
+  /** The hand-written file of the sidecar bundled into the recording, by name, or null where it
+   * bundles none. */
+  bundledHand?(recording: URL, source: Source): Promise<{ name: string; text: string } | null>;
 }
 
 const loaders: Loader[] = [];
@@ -156,6 +160,12 @@ export function bundledFor(recording: URL): Promise<Sidecar | null> {
     const got = loader.bundled ? await loader.bundled(recording, await sourceFor(recording)) : null;
     return got && sidecarOf(got);
   });
+}
+
+/** The hand-written file of the sidecar bundled into the recording, by name, or null. */
+export async function bundledHandFor(recording: URL): Promise<{ name: string; text: string } | null> {
+  const loader = await loaderFor(recording);
+  return loader.bundledHand ? loader.bundledHand(recording, await sourceFor(recording)) : null;
 }
 
 /** The bundled annotations ticks `span` meet, with any read before, or every one where `span` is

@@ -296,3 +296,42 @@ test("served by tickwave open, the sidecar is saved in place, over the version r
   expect(puts[1].headers["if-match"]).toBe('"first"');
   await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
 });
+
+// decoding.bundle.tickwave bundles identify-swd's sidecar, which includes its decoder's
+// annotations (identify-swd.swd.jsonl, in the bundle and its parts), with an SWD table and an
+// alias, first-read, added.
+const BUNDLED = "fixtures/decoding.bundle.tickwave";
+
+test("a recording's bundled sidecar reads as text, and that text, handed in with no address, reads its includes from the bundle; one the bundle doesn't hold is reported", async ({ page }) => {
+  await page.goto(`${SITE}open.html?src=../../${BUNDLED}`);
+  const view = await viewReady(page);
+  const read = await page.evaluate(async (src) => {
+    // A path the page resolves, not one the compiler can.
+    const at = "/dist/tickwave.js";
+    const tw = (await import(at)) as unknown as {
+      bundledSidecar(src: string): Promise<{ name: string; text: string } | null>;
+      readSidecar(src: string, text: string, annotations: string | null): Promise<{ annotations: { id: string }[]; pending: { alias: { id: string } }[] }>;
+    };
+    const none = await tw.bundledSidecar("../../fixtures/identify-swd.tickwave");
+    const b = (await tw.bundledSidecar(src))!;
+    const whole = await tw.readSidecar(src, b.text, null);
+    const missing = await tw.readSidecar(src, b.text.replace('include = ["identify-swd.swd.jsonl"]', 'include = ["nope.jsonl"]'), null).then(
+      () => "read",
+      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    );
+    return { none, name: b.name, text: b.text, ids: whole.annotations.map((a) => a.id), aliases: whole.pending.map((w) => w.alias.id), missing };
+  }, new URL(`/${BUNDLED}`, page.url()).href);
+  expect(read.none).toBeNull();
+  expect(read.name).toBe("identify-swd.annotations.toml");
+  expect(read.text).toContain('include = ["identify-swd.swd.jsonl"]');
+  // The hand-written file's own, the included file's lines, and the alias of a decoded item,
+  // which waits for the decode.
+  expect(read.ids).toContain("attach");
+  expect(read.aliases).toEqual(["first-read"]);
+  expect(read.ids.filter((id) => id.startsWith("swd/")).length).toBeGreaterThan(600);
+  expect(read.missing).toMatch(/nope\.jsonl/);
+  // The view handed it the same way says so too.
+  const text = read.text.replace('include = ["identify-swd.swd.jsonl"]', 'include = ["nope.jsonl"]');
+  await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), text);
+  await expect(view.locator('[part="notice"]')).toContainText("nope.jsonl");
+});

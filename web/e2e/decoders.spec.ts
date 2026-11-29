@@ -479,6 +479,56 @@ test("on the Open page a change in the tab goes into the sidecar's text, which t
   await expect.poll(() => settings(page.locator("tickwave-view"))).toMatchObject({ turnaround: 2 });
 });
 
+test("on the Open page a recording that bundles its sidecar: the editor starts from the bundle's text, and a decoder change keeps its annotations and alias, the panel, and the recording's settings to go back to; the sidecar downloaded holds them with the change", async ({ page }) => {
+  await page.goto(`${SITE}open.html?src=../../fixtures/decoding.bundle.tickwave`);
+  const view = page.locator("tickwave-view");
+  await page.waitForFunction(() => document.querySelector("tickwave-view") !== null && customElements.get("tickwave-view") !== undefined);
+  await settled(view);
+  await page.evaluate(() => {
+    const w = window as unknown as { errors: string[] };
+    w.errors = [];
+    document.querySelector("tickwave-view")!.addEventListener("tickwave-error", (e) => w.errors.push((e as CustomEvent<{ message: string }>).detail.message));
+  });
+  const errors = () => page.evaluate(() => (window as unknown as { errors: string[] }).errors);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
+  await settled(view);
+  // The bundle's annotations: the 16 WAITs its included file gives to step through, every part
+  // read once a step asks.
+  const waits = view.locator(".steps .count");
+  await view.locator(".kind").selectOption("wait");
+  await view.locator(".steps .next").click();
+  await expect(waits).toHaveText("1 of 16");
+  await settled(view);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
+  await settled(view);
+  // The editor reads the bundle's text: its annotations listed, the included file's too, and
+  // nothing to save.
+  await page.locator("#edit").click();
+  await expect(page.locator("#editor")).toBeVisible();
+  await expect(page.locator("#notes .what", { hasText: /^attach/ })).toHaveCount(1);
+  expect(await page.locator("#notes li").count()).toBeGreaterThan(600);
+  await expect(page.locator("#edit-state")).toHaveText("");
+  // A decoder change from the tab.
+  const body = await tab(view);
+  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
+  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+  await settled(view);
+  // The panel, its tab and the selection as they were, and the recording's settings to go back to.
+  await expect(view.locator(".panel")).toBeVisible();
+  await expect(view.locator("[role=tab][data-tab=decoders]")).toHaveAttribute("aria-selected", "true");
+  expect(await view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation)).toBe(TRANSFER);
+  await expect(body.locator("button[data-key=use]")).toBeEnabled();
+  // The annotations and the alias stay.
+  await expect(waits).toHaveText(/ of 16$/);
+  await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("first-read"));
+  expect(await errors()).toEqual([]);
+  // The sidecar downloaded: the bundle's annotations, its include and alias, with the change.
+  const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
+  const text = readFileSync((await d.path())!, "utf8");
+  for (const held of ['include = ["identify-swd.swd.jsonl"]', 'id = "first-read"', 'id = "attach"', "turnaround = 2"]) expect(text).toContain(held);
+});
+
 /** The SWD table as OPEN_SIDECAR writes it. */
 const WIRE_TABLE = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
 

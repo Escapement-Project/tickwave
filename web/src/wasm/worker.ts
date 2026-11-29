@@ -79,6 +79,10 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
     case "bundled":
       // Read the first time a view asks: a first draw reads nothing past the footer.
       return (await recording(m.key)).annotations(m.span, signal);
+    case "bundleHand":
+      return (await recording(m.key)).bundleHand(signal);
+    case "bundledText":
+      return (await recording(m.key)).textAnnotations(m.hand, signal);
   }
 }
 

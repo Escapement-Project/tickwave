@@ -187,8 +187,10 @@ export class WasmSource implements Source {
     return { ...sidecarFromCore(json), files: names };
   }
 
-  /** The sidecar whose hand-written file is `text`. Its includes are beside `base`, or among the
-   * local files that came with the recording when there is no `base`. */
+  /** The sidecar whose hand-written file is `text`. Its includes are beside `base`; with no
+   * `base`, among the local files that came with the recording, else among the files the
+   * recording bundles, read as its bundled sidecar's are. Rejects with every problem, one a
+   * line. */
   async sidecarText(text: string, base: URL | null): Promise<Sidecar> {
     await this.#open();
     let json: string;
@@ -196,8 +198,21 @@ export class WasmSource implements Source {
       const rest = this.#sidecar.filter((f) => !f.name.endsWith(".toml"));
       const texts = await Promise.all(rest.map((f) => f.text()));
       json = await call<string>({ op: "resolve", key: this.#key, hand: text, names: rest.map((f) => f.name), texts, recordingFile: this.fileName });
-    } else json = await call<string>({ op: "sidecarText", key: this.#key, hand: text, base: base?.href ?? null, recordingFile: this.fileName });
+    } else {
+      const read = base === null ? await call<AnnotationsRead | null>({ op: "bundledText", key: this.#key, hand: text }) : null;
+      if (read) {
+        if (read.problems.length > 0) throw new Error(read.problems.join("\n"));
+        return { annotations: read.list.map(fromCore), notes: read.notes, analyses: read.analyses, pending: read.pending, ...declaredFromCore(read.roles, read.view) };
+      }
+      json = await call<string>({ op: "sidecarText", key: this.#key, hand: text, base: base?.href ?? null, recordingFile: this.fileName });
+    }
     return sidecarFromCore(json);
+  }
+
+  /** The recording's bundled sidecar's hand-written file, by name; null where it bundles none. */
+  async bundledHand(): Promise<{ name: string; text: string } | null> {
+    await this.#open();
+    return call<{ name: string; text: string } | null>({ op: "bundleHand", key: this.#key });
   }
 
   /** A local file's sidecar files when it came with them, else the recording's bundled sidecar,
@@ -302,4 +317,5 @@ export const tickwaveLoader: Loader = {
   annotationsText: (text, base, _recording, source) => (source as WasmSource).sidecarText(text, base),
   bundled: (_recording, source) => (source as WasmSource).bundled(),
   bundledIn: (_recording, source, span) => (source as WasmSource).bundledIn(span),
+  bundledHand: (_recording, source) => (source as WasmSource).bundledHand(),
 };

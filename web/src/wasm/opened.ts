@@ -1165,24 +1165,50 @@ export class Opened {
       if (hand.length !== 1) throw new Error(`${this.#name}: the bundled sidecar has ${hand.length} TOML files, not one`);
       const { json } = handJson(files[hand[0]], hand[0]);
       const names = Object.keys(files).filter((n) => n !== hand[0]);
-      const texts = names.map((n) => files[n]);
-      const refs = new Set<string>();
-      const entries: unknown = (JSON.parse(json) as { annotation?: unknown }).annotation;
-      for (const a of Array.isArray(entries) ? entries : []) if (a && typeof a === "object" && typeof a.ref === "string") refs.add(a.ref);
-      // The files' order and which are kept come from resolving the file apart, refs aside.
-      const apart = JSON.parse(this.#rec.resolveBundled(json, names, texts, "[]")) as { files: { name: string; kept: boolean }[] };
-      const rank = new Map(apart.files.map((f, i) => [f.name, f.kept ? i + 1 : null]));
-      const ranks = new Map<string, number | null>();
-      for (const name of names) {
-        const source = generatorOf(files[name]);
-        if (source === null) continue;
-        if (ranks.has(source)) throw new Error(`${this.#name}: the annotation bundle holds two files of generator ${JSON.stringify(source)}`);
-        ranks.set(source, rank.get(name) ?? null);
-      }
-      return { hand: json, refs, names, texts, ranks };
+      return this.#withHand(json, names, names.map((n) => files[n]));
     })();
     this.#bundleRead.catch(() => (this.#bundleRead = null));
     return this.#bundleRead;
+  }
+
+  /** The bundle as reading annotations needs it, with `json` its hand-written file: the full ids
+   * that file's refs name, and each generator's file's rank in the order it includes them. */
+  #withHand(json: string, names: string[], texts: string[]): BundleRead {
+    const refs = new Set<string>();
+    const entries: unknown = (JSON.parse(json) as { annotation?: unknown }).annotation;
+    for (const a of Array.isArray(entries) ? entries : []) if (a && typeof a === "object" && typeof a.ref === "string") refs.add(a.ref);
+    // The files' order and which are kept come from resolving the file apart, refs aside.
+    const apart = JSON.parse(this.#rec.resolveBundled(json, names, texts, "[]")) as { files: { name: string; kept: boolean }[] };
+    const rank = new Map(apart.files.map((f, i) => [f.name, f.kept ? i + 1 : null]));
+    const ranks = new Map<string, number | null>();
+    names.forEach((name, i) => {
+      const source = generatorOf(texts[i]);
+      if (source === null) return;
+      if (ranks.has(source)) throw new Error(`${this.#name}: the annotation bundle holds two files of generator ${JSON.stringify(source)}`);
+      ranks.set(source, rank.get(name) ?? null);
+    });
+    return { hand: json, refs, names, texts, ranks };
+  }
+
+  /** The bundled sidecar's hand-written file, by name; null for a recording that bundles none. */
+  async bundleHand(signal?: AbortSignal): Promise<{ name: string; text: string } | null> {
+    const files = await this.bundle(signal);
+    if (!files) return null;
+    const hand = Object.keys(files).filter((n) => n.endsWith(".toml"));
+    if (hand.length !== 1) throw new Error(`${this.#name}: the bundled sidecar has ${hand.length} TOML files, not one`);
+    return { name: hand[0], text: files[hand[0]] };
+  }
+
+  /** The annotations of a sidecar whose hand-written file is `text` and whose includes are the
+   * bundle's files, each with every annotation part's lines, read as the bundled sidecar's own
+   * are: a file it includes that the bundle doesn't hold is among the problems. Null for a
+   * recording that bundles none. */
+  async textAnnotations(text: string, signal?: AbortSignal): Promise<AnnotationsRead | null> {
+    const b = await this.#readBundle();
+    if (!b) return null;
+    const { json } = handJson(text, "the TOML file");
+    await this.annotations(null, signal);
+    return this.#gathered(this.#withHand(json, b.names, b.texts));
   }
 
   /**
