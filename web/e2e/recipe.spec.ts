@@ -72,7 +72,7 @@ test("recipe adds an analysis and leaves it out again, the tracks laid out for t
   expect(await page.evaluate(() => (window as unknown as { recipes: number }).recipes)).toBe(0);
 });
 
-test("a recipe that changes the tracks lets go of the selection, and the panel shows no item: an analysis added, or the selected item's left out", async ({ page }) => {
+test("a recipe that changes the tracks keeps the selection where its analysis stays bound, and the panel open: an analysis added; and lets the selection go with its analysis left out", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await page.evaluate(() => {
     const w = window as unknown as { items: unknown[] };
@@ -92,9 +92,9 @@ test("a recipe that changes the tracks lets go of the selection, and the panel s
     ["adi", "pass"],
   ]);
   await settled(view);
-  expect(await selected(view)).toBeNull();
-  await expect(panel).toBeHidden();
-  await expect(panel.locator(".heading")).toHaveCount(0);
+  expect(await selected(view)).toBe(TRANSFER);
+  await expect(panel).toBeVisible();
+  await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
   // ADIv5's access of that read selected, then ADIv5 left out.
   await select(view, ACCESS);
   await expect.poll(() => selected(view)).toBe(ACCESS);
@@ -103,9 +103,9 @@ test("a recipe that changes the tracks lets go of the selection, and the panel s
   await expect.poll(() => decoders(view)).toEqual([["wire", "record"]]);
   await settled(view);
   expect(await selected(view)).toBeNull();
-  await expect(panel).toBeHidden();
+  await expect(panel).toBeVisible();
   await expect(panel.locator(".heading")).toHaveCount(0);
-  expect(await told()).toEqual([TRANSFER, null, ACCESS, null]);
+  expect(await told()).toEqual([TRANSFER, ACCESS, null]);
 });
 
 test("after a change the worker answers the window at once, provisional with its items, then exact", async ({ page }) => {

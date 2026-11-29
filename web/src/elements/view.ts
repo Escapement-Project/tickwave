@@ -296,6 +296,8 @@ export class TickwaveView extends TickwaveElement {
   #selectSeq = 0;
   /** A citation `selectedItem` was set to before the decode bound, applied once it has. */
   #pendingCite: string | null = null;
+  /** The id of the analysis each track drew, by its place, as last laid out. */
+  #trackIds: readonly string[] = [];
   /** Tables `recipe` was set to before the decode bound, taken once it has. */
   #pendingRecipe: string | null = null;
   /** The sidecar's annotations with the decode's aliases at their places, by what they came from. */
@@ -933,6 +935,7 @@ export class TickwaveView extends TickwaveElement {
     this.#decode = null;
     const plot = this.#plot;
     plot.tracksShown = [];
+    this.#trackIds = [];
     plot.trackAnswers = [];
     plot.decodedPaint = new Map();
     plot.decodedRoles = [];
@@ -979,6 +982,7 @@ export class TickwaveView extends TickwaveElement {
       if (this.#decode !== decode) return;
       if (bound) {
         plot.tracksShown = decode.specs;
+        this.#trackIds = bound.analyses.analyses.map((a) => a.id);
         plot.trackAnswers = decode.answers;
         plot.decodedRoles = bound.analyses.analyses.flatMap((a) => a.roles);
         this.#showRecordLine(decode.line);
@@ -995,17 +999,28 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** The tracks laid out again where the analyses changed: one added, left out or bound afresh,
-   * as `recipe` can make them. The selection and the panel's tabs go with what they stood for. */
+   * as `recipe` can make them. The selection and the panel's analyses keep what they stood for,
+   * at its place now, where it is still bound; the panel keeps its tab. */
   #tracksOf(decode: ViewDecode): void {
     const plot = this.#plot;
     const specs = decode.specs;
     if (JSON.stringify(specs) === JSON.stringify(plot.tracksShown)) return;
+    const ids = (decode.analyses?.analyses ?? []).map((a) => a.id);
+    const was = this.#trackIds;
+    const place = (k: number): number | null => {
+      const at = ids.indexOf(was[k] ?? "");
+      return at < 0 ? null : at;
+    };
     plot.tracksShown = specs;
     plot.trackAnswers = decode.answers;
     plot.decodedPaint = decode.paint;
     plot.decodedRoles = (decode.analyses?.analyses ?? []).flatMap((a) => a.roles);
-    this.#selectItem(null);
-    this.#panel.tracksChanged();
+    this.#trackIds = ids;
+    const s = plot.selectedItem;
+    const at = s ? place(s.analysis) : null;
+    if (s && at === null) this.#selectItem(null);
+    else if (s && at !== null) plot.selectedItem = { ...s, analysis: at };
+    this.#panel.tracksChanged(place);
     this.#layout(true);
   }
 

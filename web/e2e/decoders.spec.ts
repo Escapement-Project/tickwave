@@ -12,6 +12,7 @@ const RECORD = "fixtures/decoding.record.tickwave";
 const READ = { start: 377_000_000, end: 377_150_000 };
 /** The capture's first read, as SWD's transfer. */
 const TRANSFER = "wire/transfer/377095057";
+const READ_LABEL = "Read DP 0x00: OK, 0x6BA02477";
 /** 48 ms of synthetic SWD with a record the CLI wrote, and its last 60 µs, where the pass reaches
  * last. */
 const LONG = "fixtures/swd-long-aliases.record.tickwave";
@@ -195,6 +196,57 @@ test("a wire decoder and a preset added through their forms, a toggle closing it
   await expect.poll(() => (decoders(view))).toHaveLength(5);
   await expect(use.locator(".held > span:not(.widest)")).toHaveText("Use the recording's settings");
   expect((await recipes(page)).length).toBe(12);
+});
+
+test("a decoder change keeps the panel open on its tab, and the selection where its analysis stays bound; an analysis left out takes its selection with it", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const body = await tab(view);
+  const on = (t: string) => expect(view.locator(`[role=tab][data-tab=${t}]`)).toHaveAttribute("aria-selected", "true");
+  const cited = async () => (await view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem))?.citation ?? null;
+  const recipe = (r: string) => view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), r);
+  await expect.poll(cited).toBe(TRANSFER);
+  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
+  await on("decoders");
+  expect(await cited()).toBe(TRANSFER);
+  // An analysis added from the tab, on SWD.
+  await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
+  await expect.poll(() => decoders(view)).toHaveLength(2);
+  await on("decoders");
+  expect(await cited()).toBe(TRANSFER);
+  // One added by the page's recipe, with the List showing.
+  const adiv5 = '[[decode]]\nid = "adiv5"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
+  const memAp = '[[decode]]\nid = "mem"\ndecoder = "mem-ap"\nversion = 1\ninputs = { accesses = { analysis = "adiv5" } }\n';
+  await view.locator("[role=tab][data-tab=list]").click();
+  await recipe(`${WIRE_TABLE}\n${adiv5}\n${memAp}`);
+  await expect.poll(() => decoders(view)).toHaveLength(3);
+  await on("list");
+  await expect(view.locator(".panel")).toBeVisible();
+  expect(await cited()).toBe(TRANSFER);
+  // Two left out, with Selected showing: it shows the selection still.
+  await view.locator("[role=tab][data-tab=selected]").click();
+  await recipe(WIRE_TABLE);
+  await expect.poll(() => decoders(view)).toHaveLength(1);
+  await on("selected");
+  await expect(view.locator(".panel .heading")).toHaveText(READ_LABEL);
+  expect(await cited()).toBe(TRANSFER);
+  // An item of ADIv5's selected, then ADIv5 left out: the selection goes, the panel stays.
+  await view.locator("[role=tab][data-tab=decoders]").click();
+  await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
+  await expect.poll(() => decoders(view)).toHaveLength(2);
+  await settled(view);
+  let picked: { analysis: string } | null = null;
+  for (let dy = 5 * 24; dy < 12 * 24 && picked?.analysis !== "adiv5"; dy += 8) {
+    await clickTracks(page, view, 377_120_000, dy);
+    picked = await selected(view);
+  }
+  expect(picked).toMatchObject({ analysis: "adiv5" });
+  await view.locator("[role=tab][data-tab=decoders]").click();
+  await body.getByRole("button", { name: "Remove ADIv5" }).click();
+  await expect.poll(() => decoders(view)).toHaveLength(1);
+  await expect.poll(cited).toBeNull();
+  await on("decoders");
+  await expect(view.locator(".panel")).toBeVisible();
 });
 
 test("an item of a decoder the tab added selects when clicked on its track", async ({ page }) => {

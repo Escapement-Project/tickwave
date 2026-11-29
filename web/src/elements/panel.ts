@@ -109,6 +109,28 @@ const paged = <T>(version: number): Paged<T> => ({ version, answered: false, tot
 type ListRow = ListPage["rows"][number];
 type TextLine = TextPage["lines"][number];
 
+/** `s` with each analysis it names at `place` of its place: none where its own is left out, and
+ * no target where a link's is. */
+function moved(s: Selected, place: (k: number) => number | null): Selected | null {
+  const analysis = place(s.analysis);
+  if (analysis === null) return null;
+  const at = (a: ItemAt | null): ItemAt | null => {
+    const k = a && place(a.analysis);
+    return a && k !== null ? { ...a, analysis: k } : null;
+  };
+  return {
+    ...s,
+    analysis,
+    links: s.links.map((l) => ({ ...l, target: at(l.target) })),
+    readers: s.readers.flatMap((r) => {
+      const to = at(r.at);
+      return to ? [{ ...r, at: to }] : [];
+    }),
+    previous: at(s.previous),
+    next: at(s.next),
+  };
+}
+
 export class DecodePanel {
   readonly el: HTMLElement;
   readonly #host: PanelHost;
@@ -194,23 +216,22 @@ export class DecodePanel {
     this.#renderBar();
   }
 
-  /** The analyses were added, left out or bound afresh: what the selection and the List and Text
-   * stood for is gone. Where the reader is in the Decoders tab, the panel stays there; else it
-   * is gone until the next selection. */
-  tracksChanged(): void {
-    if (this.#tab !== "decoders" || this.el.hidden) {
-      this.reset();
-      return;
-    }
-    this.#selected = null;
-    this.#why = null;
-    this.#listed = null;
-    this.#texted = null;
-    this.#hidden.clear();
-    this.#conditions = false;
+  /** The analyses were added, left out or bound afresh: the selection, and the analyses the List
+   * and the Text show, keep what they stood for at `place` of their place before, which is null
+   * for one left out; one left out goes. The panel stays as it is, on its tab. */
+  tracksChanged(place: (k: number) => number | null): void {
+    const s = this.#selected;
+    this.#selected = s && moved(s, place);
+    this.#listed = this.#listed === null ? null : place(this.#listed);
+    this.#texted = this.#texted === null ? null : place(this.#texted);
+    this.#hidden = new Map([...this.#hidden].flatMap(([k, h]) => {
+      const to = place(k);
+      return to === null ? [] : [[to, h] as const];
+    }));
     this.#shown = "";
-    this.#shownCitation = null;
-    this.#drawDecoders();
+    this.#list = paged(this.#list.version + 1);
+    this.#text = paged(this.#text.version + 1);
+    if (!this.el.hidden && !this.#collapsed) this.#render();
   }
 
   /** The analyses as bound changed: the Decoders tab says so where it shows. */
