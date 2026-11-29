@@ -13,7 +13,8 @@ fn main() {
     if !site.join("open.html").is_file() {
         println!(
             "cargo::error=the viewer feature builds {} into the binary, and it has no build: \
-             run crates/wasm/build.sh and crates/convert-wasm/build.sh, then `npm run build` in web/",
+             run crates/wasm/build.sh, crates/convert-wasm/build.sh and \
+             crates/decode-wasm/build.sh, then `npm run build` in web/",
             site.display()
         );
         return;

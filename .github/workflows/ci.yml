@@ -1,7 +1,7 @@
 # The test suites, on every push to main and every pull request: the Rust workspace, the browser
-# build with its unit and browser tests, and each fuzz target over its seeds. A release runs it
-# first (release.yml). The tests that need web/fixtures-local or web/dev/vendor skip here, and the
-# fuzz targets only replay their seeds.
+# build with its unit and browser tests and the converter with its viewer, and each fuzz target over
+# its seeds. A release runs it first (release.yml). The tests that need web/fixtures-local or
+# web/dev/vendor skip here, and the fuzz targets only replay their seeds.
 name: ci
 
 on:
@@ -85,11 +85,15 @@ jobs:
           crates/convert-wasm/build.sh
           crates/decode-wasm/build.sh
 
-      # The bundled fixtures are written with the converter; without it their tests skip.
-      - run: cargo build --release -p escapement-tickwave-cli
-
       - working-directory: web
         run: npm ci
+
+      # The converter carries the viewer for `tickwave open`, the site it builds in: the web first.
+      - working-directory: web
+        run: npm run build
+
+      # The bundled fixtures are written with the converter; without it their tests skip.
+      - run: cargo build --release -p escapement-tickwave-cli --features viewer
 
       # The fuzz job's seeds read the SWD annotations this writes, which take the browser's decoder.
       - working-directory: web

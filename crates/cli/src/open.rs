@@ -64,8 +64,8 @@ pub fn viewer() -> Result<Box<dyn Site>> {
 pub fn viewer() -> Result<Box<dyn Site>> {
     bail!(
         "this tickwave was built without the viewer, so it can't open a recording: run \
-         crates/wasm/build.sh and crates/convert-wasm/build.sh, then `npm run build` in web/, then \
-         build the CLI with `--features viewer`"
+         crates/wasm/build.sh, crates/convert-wasm/build.sh and crates/decode-wasm/build.sh, then \
+         `npm run build` in web/, then build the CLI with `--features viewer`"
     )
 }
 
