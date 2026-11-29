@@ -2269,10 +2269,12 @@ export class TickwaveView extends TickwaveElement {
     if (list.length === 0) return;
     let i = this.#stepIndex;
     if (i < 0) {
-      // From no position, step to the first one after (or the last before) the view's middle.
-      const mid = (this.#plot.view.start + this.#plot.view.end) / 2;
-      const after = list.findIndex((a) => a.start >= mid);
-      i = by > 0 ? (after < 0 ? list.length - 1 : after) : (after < 0 ? list.length : after) - 1;
+      // From no position, next goes to the first that starts in the view or after it, previous to
+      // the last that starts in it or before it: from the whole recording, the first and the last.
+      const { start, end } = this.#plot.view;
+      const from = list.findIndex((a) => a.start >= start);
+      const before = list.findLastIndex((a) => a.start < end);
+      i = by > 0 ? (from < 0 ? list.length - 1 : from) : Math.max(0, before);
     } else i += by;
     i = Math.max(0, Math.min(list.length - 1, i));
     void this.show(list[i].id);

@@ -46,6 +46,30 @@ test("another sidecar for the same recording draws its own lane", async ({ page 
   await expect.poll(() => drawn(view)).toBe(withLane);
 });
 
+// identify-swd's 16 WAITs run from 379.065 to 389.292 ms, the first at 379.065159 ms.
+test("from no place among the annotations, next goes to the first that starts in the view or after it, and previous to the last that starts in it or before it", async ({ page }) => {
+  const count = (view: Locator) => view.locator(".steps .count");
+  const fresh = async (window: string | null) => {
+    await page.goto(`${VIEW}?open&annotations=fixtures/identify-swd.annotations.toml${window ? `&window=${encodeURIComponent(window)}` : ""}`);
+    const view = page.locator("#v");
+    await drawn(view);
+    await expect(view.locator(".kind")).toHaveValue("wait");
+    await expect(count(view)).toHaveText("– of 16");
+    return view;
+  };
+  // The whole recording: the first, and the last.
+  await (await fresh(null)).locator(".steps .next").click();
+  await expect(count(page.locator("#v"))).toHaveText("1 of 16");
+  await (await fresh(null)).locator(".steps .prev").click();
+  await expect(count(page.locator("#v"))).toHaveText("16 of 16");
+  // From 379 ms: the first, though the view's middle is past every one but the last.
+  await (await fresh("379ms 400ms")).locator(".steps .next").click();
+  await expect(count(page.locator("#v"))).toHaveText("1 of 16");
+  // Up to 380 ms: the first, the last that starts before the view's end.
+  await (await fresh("370ms 380ms")).locator(".steps .prev").click();
+  await expect(count(page.locator("#v"))).toHaveText("1 of 16");
+});
+
 test("a new recording starts without the last one's cursors or readout", async ({ page }) => {
   await page.goto(`${VIEW}?open`);
   const view = page.locator("#v");
