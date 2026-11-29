@@ -66,21 +66,32 @@ function keyShown(key: Locator) {
 
 const ALL_ROLES = ["probe drives", "target drives", "neither drives"];
 
-test("a key too wide for the toolbar leaves off whole roles from its end, the rest at the line's end; widened, every role comes back", async ({ page }) => {
+/** Where the key sits: on a line of its own, under the buttons, and as wide as the toolbar. */
+const placed = (key: Locator) =>
+  key.evaluate((k) => {
+    const box = k.getBoundingClientRect();
+    const bar = k.parentElement!.getBoundingClientRect();
+    const buttons = k.parentElement!.querySelector(".group")!.getBoundingClientRect();
+    return { alone: k.classList.contains("alone"), below: box.top >= buttons.bottom - 0.5, full: box.width > bar.width * 0.8 };
+  });
+
+test("a key whose place beside the buttons doesn't hold every role takes lines of its own holding all three, at 320, 360 and 390 px; at 1280 it stays beside them", async ({ page }) => {
+  for (const width of [320, 360, 390, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
+    const view = page.locator("#v");
+    await ready(view);
+    const key = view.locator(".key");
+    await expect.poll(async () => (await swatches(key)).length).toBe(3);
+    await expect.poll(() => keyShown(key), `${width} px`).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
+    const alone = width < 1280;
+    expect(await placed(key), `${width} px`).toEqual({ alone, below: alone, full: alone });
+  }
+  // Narrowed from there, as a phone turned: its own line again.
   await page.setViewportSize({ width: 320, height: 800 });
-  await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
-  const view = page.locator("#v");
-  await ready(view);
-  const key = view.locator(".key");
-  await expect.poll(async () => (await swatches(key)).length).toBe(3);
-  const narrow = await keyShown(key);
-  expect(narrow.labels.length, "three roles do not fit beside the buttons at 320 px").toBeLessThan(3);
-  expect(narrow.labels.length).toBeGreaterThan(0);
-  expect(narrow).toMatchObject({ first: true, whole: true, atEnd: true, besideButtons: true });
-  await page.setViewportSize({ width: 1100, height: 800 });
-  await expect.poll(() => keyShown(key)).toEqual({ labels: ALL_ROLES, first: true, whole: true, atEnd: true, besideButtons: true });
-  await page.setViewportSize({ width: 320, height: 800 });
-  await expect.poll(() => keyShown(key)).toEqual(narrow);
+  const key = page.locator("#v").locator(".key");
+  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
+  await expect.poll(() => keyShown(key)).toMatchObject({ labels: ALL_ROLES, whole: true });
 });
 
 test("a key whose place beside the steps holds not even its first role takes a line of its own, and widened goes back", async ({ page }) => {
@@ -91,37 +102,28 @@ test("a key whose place beside the steps holds not even its first role takes a l
   await ready(view);
   const key = view.locator(".key");
   await expect.poll(async () => (await swatches(key)).length).toBe(3);
-  const placed = () =>
-    key.evaluate((k) => {
-      const box = k.getBoundingClientRect();
-      const bar = k.parentElement!.getBoundingClientRect();
-      const buttons = k.parentElement!.querySelector(".group")!.getBoundingClientRect();
-      return { alone: k.classList.contains("alone"), below: box.top >= buttons.bottom - 0.5, full: box.width > bar.width * 0.8 };
-    });
-  await expect.poll(placed).toEqual({ alone: true, below: true, full: true });
+  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
   expect(await keyShown(key)).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
   await page.setViewportSize({ width: 1100, height: 800 });
-  await expect.poll(placed).toEqual({ alone: false, below: false, full: false });
+  await expect.poll(() => placed(key)).toEqual({ alone: false, below: false, full: false });
   await expect.poll(() => keyShown(key)).toEqual({ labels: ALL_ROLES, first: true, whole: true, atEnd: true, besideButtons: true });
   await page.setViewportSize({ width: 420, height: 800 });
-  await expect.poll(placed).toEqual({ alone: true, below: true, full: true });
+  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
 });
 
-test("a font that arrives wider fits the key again, though the key's box keeps its size", async ({ page }) => {
+test("a font that arrives wider fits the key again, on lines of its own", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
   const view = page.locator("#v");
   await ready(view);
   const key = view.locator(".key");
   await expect.poll(() => keyShown(key)).toMatchObject({ labels: ALL_ROLES, whole: true });
-  const width = () => key.evaluate((k) => k.getBoundingClientRect().width);
-  const before = await width();
+  expect(await placed(key)).toMatchObject({ alone: false });
   // The page's styles reach the key's text, not its box; then the font the text waited for loads.
   await page.addStyleTag({ content: "tickwave-view::part(key) { letter-spacing: 20px; }" });
   await page.evaluate(() => document.fonts.dispatchEvent(new Event("loadingdone")));
-  await expect.poll(() => keyShown(key)).toMatchObject({ first: true, whole: true, atEnd: true });
-  expect((await keyShown(key)).labels.length).toBeLessThan(3);
-  expect(await width()).toBe(before);
+  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
+  await expect.poll(() => keyShown(key)).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
 });
 
 test("the page's attributes and tokens win over the stored view and the declared looks, each on its own", async ({ page }) => {

@@ -42,12 +42,12 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
   padding: 0 10px 6px 14px; }
 .toolbar .group { display: flex; gap: 4px; align-items: center; }
 /* The roles the sidecar declares, on the toolbar's line between its groups: one line, so roles
-   arriving with the sidecar move nothing else. The roles past its room are left off whole from its
-   end (#fitKey), and the rest sit at the line's end. Where that place holds not even the first, the
-   key takes a line of its own after the toolbar's groups. */
+   arriving with the sidecar move nothing else. Where that place doesn't hold every role, the key
+   takes lines of its own after the toolbar's groups (#fitKey), each role whole, at the lines' ends;
+   a role wider than a line is left off, with those after it. */
 .key { display: flex; flex: 1 1 0; min-width: 0; gap: 12px; overflow: hidden;
   white-space: nowrap; font-size: 13px; color: var(--ink-2, GrayText); }
-.key.alone { flex-basis: 100%; order: 1; }
+.key.alone { flex-basis: 100%; order: 1; flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
 .key > :first-child { margin-left: auto; }
 .key svg { vertical-align: middle; margin-right: 5px; }
 .plot { position: relative; flex: 1 1 auto; min-height: 0; touch-action: pan-y; cursor: crosshair; }
@@ -1849,14 +1849,14 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** Shows the key's entries its line holds whole, from the first, and leaves off the rest. Where
-   * its place on the toolbar's line holds not even the first, it takes a line of its own and fits
-   * there, the first too left off only where that line can't hold it. */
+   * its place on the toolbar's line doesn't hold every one, it takes lines of its own, which wrap
+   * them, leaving off only one wider than a line and those after it. */
   #fitKey(): void {
     const key = this.#key;
     const roles = key.children as HTMLCollectionOf<HTMLElement>;
     key.classList.remove("alone");
     fitParts(key, roles);
-    if (roles.length === 0 || !roles[0].hidden) return;
+    if (![...roles].some((r) => r.hidden)) return;
     key.classList.add("alone");
     fitParts(key, roles);
   }
