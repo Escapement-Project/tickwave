@@ -441,7 +441,10 @@ is there. A recipe adds every table it gives.
 After a change the window on screen decodes at once, ahead of the pass. The pass has counted
 nothing yet, so the lane's estimate (the overview the record gave, or what the pass before counted)
 says how many items the window holds; a bucket of it the window cuts counts its share, so a window
-inside one bucket isn't judged crowded for that bucket's whole count.
+inside one bucket isn't judged crowded for that bucket's whole count. The record's overview counts
+the same way wherever the analysis takes the overview but not the checkpoints, as once a decoder
+added joins the chain the record holds: a record of a sparse capture can hold all its items in
+one bucket.
 
 A reader's value for a setting, from the tab or typed, is held to its type in present
 (`settings::value`): a whole number in decimal, or in hex or binary with `0x` or `0b`, in its range;

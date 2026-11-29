@@ -210,8 +210,9 @@ key beside the zoom buttons lists every role, as its lines are drawn.
 
 ## Editing annotations
 
-On the Open page, Edit annotations opens the sidecar's hand-written file for editing. A recording
-without a sidecar starts one.
+On the Open page, Edit annotations opens the sidecar's hand-written file for editing: the file
+beside the recording, or the one the recording carries in it. A recording without a sidecar starts
+one.
 
 To add an annotation, drag along the time axis to select a span, or click to place cursor A, and
 press New annotation. It covers the selection, or it is a point at cursor A. Give it a label, and

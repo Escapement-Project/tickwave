@@ -455,11 +455,14 @@ none, read again each time the view resizes.
 Selected shows the item in full: its heading, time and status, its citation with controls that copy
 it or the whole tab as text, its fields, its parts as sections that open to their elements, the
 values it couldn't know and why, its links, and the items that read it. Previous and next step
-through its kind. List shows one analysis's items as rows: those the decode holds where the window
-is, the window's own decode zoomed in, and zoomed out, the summaries the decode record holds or the
-pass keeps. Each of its kinds can be shown or left out, or the items holding a condition shown
-alone. Text shows the lines an analysis's text kind declares, where one does. What they say of the
-items comes from the decode, as the native renderer's panel has it.
+through its kind. A change in the Decoders tab keeps the selection, and reads it again once the
+change has decoded its analysis over a window that holds it, so it shows the item as the change
+leaves it, its new readers among them. Until then, as where the decode only counts the window, it
+shows the item as it was. List shows one analysis's items as rows: those the decode holds where
+the window is, the window's own decode zoomed in, and zoomed out, the summaries the decode record
+holds or the pass keeps. Each of its kinds can be shown or left out, or the items holding a
+condition shown alone. Text shows the lines an analysis's text kind declares, where one does. What
+they say of the items comes from the decode, as the native renderer's panel has it.
 
 Decoders shows each analysis, under the one it reads: its decoder, the channels or the analysis it
 reads, how far its pass has come and how many items it has, what it takes from the decode record,
@@ -535,10 +538,10 @@ beside the buttons as the room does.
 | `shape` | each channel's shape, by its name: `offset`, the ticks it is moved by, and `keep`, the part of its own data kept (`{from, to}` in its ticks before the move), or null for all of it. A group's alignment is not in the offset. Setting it moves and trims the channels it names. Nothing changes the recording |
 | `groups` | channels that belong together, such as the recordings of a merge: `[{name, channels}]`, the channels by name. Each group's rows sit under a head row with its name. While the view shapes, a channel's grip moves its row only among its own group's rows |
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
-| `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads. The view redraws the annotations and keeps its place, cursors and selection. While it is set, the annotation lane shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
+| `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads; with no `annotations`, the includes are the recording's bundled files. The view redraws the annotations and keeps its place, cursors and selection. While it is set, the annotation lane shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page slotted matches them. Null until the footer is in, and any stored view the facts wait on (above) |
 | `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its span in ticks and its fullest label; or null. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a panel action does, first to a window narrow enough for the decode to hold it at the view's width where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the panel says why. Set before the decode binds, it applies once it has. Null clears the selection |
-| `recipe` | the view's `[[decode]]` tables as TOML, with the reader's changes, or null where the view decodes nothing. Setting it takes what the tables given say: each analysis's settings, analyses added, and analyses left out or given another decoder, version or inputs under the same id; the tracks are laid out for them, and the selection stays unless its analysis is left out. Every table is checked before any of it is taken, so tables with any the decoders refuse, such as a decoder this tickwave hasn't, a channel the recording hasn't, or a setting out of its range, leave the decode as it was: the view's notice says why, as a `tickwave-error`. Setting it fires no `tickwave-recipe`. Set before the decode binds, it applies once it has |
+| `recipe` | the view's `[[decode]]` tables as TOML, with the reader's changes, or null where the view decodes nothing. Setting it takes what the tables given say: each analysis's settings, analyses added, and analyses left out or given another decoder, version or inputs under the same id; the tracks are laid out for them, and the selection stays unless its analysis is left out. It is read again once the change has decoded its analysis over a window that holds it: where the change leaves no such item, it goes, and the panel says why. Every table is checked before any of it is taken, so tables with any the decoders refuse, such as a decoder this tickwave hasn't, a channel the recording hasn't, or a setting out of its range, leave the decode as it was: the view's notice says why, as a `tickwave-error`. Setting it fires no `tickwave-recipe`. Set before the decode binds, it applies once it has |
 | `decoders` | each analysis, `{id, decoder, settings, from, why}`: its id and decoder, its settings by name, and where its result comes from: `"record"` where the decode record gives it whole, else `"pass"`, with why not the record in `why`. Empty where the view decodes nothing |
 
 | Event | When, and its `detail` |
@@ -632,12 +635,13 @@ An inset of an alias of a decoded item decodes the recording itself, with its si
 `[[decode]]` tables, so a view's changed settings never reach it. It shows the item's track under
 its channels, and loads the decoders the first time it shows, not before: one in a closed
 `<details>` loads nothing until the details open. Its first frame waits for the decode to bind,
-find the item and decode the inset's span. The track then has only the rows the span holds an item
-in, each as many lanes high as its items take there, and keeps them: zoomed in within the span, the
-items there stay in those rows, and a row with none there stays empty. Where the span holds none of
-the track's items, the track keeps its first row, one lane high, for the note that says why. A
-view's track keeps every row its decoder lays out. The label and the foot come with that first
-frame.
+find the item and decode the inset's span. Where the pass hasn't reached the item, the inset finds
+it as a view's `selectedItem` does, at its own width. The track then has only the rows the span
+holds an item in, each as many lanes high as its items take there, and keeps them: zoomed in within
+the span, the items there stay in those rows, and a row with none there stays empty. Where the span
+holds none of the track's items, the track keeps its first row, one lane high, for the note that
+says why. A view's track keeps every row its decoder lays out. The label and the foot come with
+that first frame.
 The caption and text are the alias's own. An inset of a decoded item cited directly decodes it the
 same way, as an alias with no fields of its own. Its caption is set as it first lays out: the
 item's label where the decode has it by then, as from a decode record, else the citation. It keeps
@@ -847,6 +851,7 @@ is open, and is as wide either way.
 | `registerLoader(loader)` | reads recordings at the URLs `loader.accepts`, asked before the loaders registered earlier |
 | `recordingInfo(src)` | what a recording holds, from its footer: title, length, channels, size, content id |
 | `previewMerge(inputs)` | several recordings on one time axis, as `tickwave merge` would put them: `inputs` is `[{src, stem}]`, each with its file's name without the extension. Resolves to `{src, merged}`: a `src` a view draws, and the preview, whose `mergedInfo` gives each channel's name (a later recording's clashing name takes its stem, as `stem/name`), `origin(channel)` the recording it comes from, and `ratios` the merged ticks in one of each recording's, as `{num, den}`. The preview ticks at the least common multiple of the recordings' rates, or at the fastest of them where the multiple has a term past 2^53, as `tickwave merge` does. Every recording starts at tick 0; a view moves them with `aligns` |
-| `resolveSidecar(src, text, annotations)` | the annotations of a sidecar whose hand-written file is `text`, checked against the recording as `tickwave annotations check` checks them. Its includes are read beside `annotations`, the sidecar's address, or from the files registered with the recording when that is null. Rejects with every problem, one a line |
+| `resolveSidecar(src, text, annotations)` | the annotations of a sidecar whose hand-written file is `text`, checked against the recording as `tickwave annotations check` checks them. Its includes are read beside `annotations`, the sidecar's address; when that is null, from the files registered with the recording, else from the files the recording bundles. An include none of them holds is a problem. Rejects with every problem, one a line |
 | `readSidecar(src, text, annotations)` | as `resolveSidecar`, resolving to `{annotations, roles, view}`: the annotations, the roles the sidecar declares in their order, and its stored view, in ticks, or null |
+| `bundledSidecar(src)` | the hand-written file of the sidecar the recording bundles, `{name, text}`, or null where it bundles none: what a page that edits the recording's sidecar starts from. Handed back with no address, to `readSidecar` or `annotationsText`, its includes are read from the same bundle |
 | `configure({firstRead, maxDecodedBytes, cacheBytes})` | the size of the first read, from a recording's end, 32 KiB by default; the most the decoder takes from one block, overview block or strip, 64 MiB, past which it refuses the recording; and the size of the cache of decoded blocks and index pages, 192 MiB |
