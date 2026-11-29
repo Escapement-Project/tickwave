@@ -148,6 +148,8 @@ const HTML = `
 
 /** What a kept annotation lane says once its annotations are in and none falls on a shown channel. */
 const EMPTY_LANE = "No annotations on the channels shown";
+/** Why nothing is selected where a decoder change left the selected item undecoded. */
+const GONE = "The decoders' change leaves no such item here.";
 /** The most windows a citation's item is looked for in, each the decode's answer to the last. */
 const CITE_ROUNDS = 3;
 
@@ -967,6 +969,7 @@ export class TickwaveView extends TickwaveElement {
       decoders: () => {
         if (this.#decode !== decode) return;
         this.#tracksOf(decode);
+        void this.#reselect(decode);
         this.#panel.analysesChanged();
         this.emit("tickwave-decode", this.decoders);
         for (const w of this.#watchers) w();
@@ -1187,6 +1190,32 @@ export class TickwaveView extends TickwaveElement {
     }
     this.#pendingCite = typeof item === "object" ? String(item.citation) : String(item);
     void this.#applyCite();
+  }
+
+  /** The selection kept across a change of the analyses, read again once the change has decoded
+   * its analysis over a window holding it: the item as the change leaves it, or none, with why,
+   * where it leaves no such item. Until then, as where the change leaves the window counted
+   * rather than decoded, it stays as it was. */
+  async #reselect(decode: ViewDecode): Promise<void> {
+    const seq = this.#selectSeq;
+    const kept = this.#plot.selectedItem;
+    if (!kept) return;
+    await decode.decodedAt(kept.analysis, kept.start);
+    // A later change waits for its own answer, where it moved the selection to another place.
+    const s = this.#plot.selectedItem;
+    const info = s && decode.analyses?.analyses[s.analysis];
+    if (this.#decode !== decode || seq !== this.#selectSeq || !s || !info || s.analysis !== kept.analysis) return;
+    try {
+      const again = await decode.select(s.analysis, s.key);
+      if (this.#decode !== decode || seq !== this.#selectSeq) return;
+      if (again) this.#picked(again, info, false);
+      else {
+        ++this.#selectSeq;
+        this.#none(GONE, false);
+      }
+    } catch (e) {
+      if (!isAbort(e)) this.fail(e);
+    }
   }
 
   /** Clears the selection, or selects the item in `box`, which stays where it is drawn. */

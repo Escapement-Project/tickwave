@@ -1,7 +1,7 @@
-// A view's `recipe` taking analyses added and left out as well as settings, and letting go of the
-// selection when the tracks change; and the window it shows decoded at once after a change,
-// provisional until the pass behind it reaches it, its items and its paint on the wire pale and
-// dashed (A5). On e2e/pages/view.html and the decode worker's harness page; the fixtures
+// A view's `recipe` taking analyses added and left out as well as settings, and the selection
+// kept, or let go, and read again across a change; and the window it shows decoded at once after a
+// change, provisional until the pass behind it reaches it, its items and its paint on the wire pale
+// and dashed (A5). On e2e/pages/view.html and the decode worker's harness page; the fixtures
 // scripts/generate.ts writes with the CLI.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
@@ -106,6 +106,59 @@ test("a recipe that changes the tracks keeps the selection where its analysis st
   await expect(panel).toBeVisible();
   await expect(panel.locator(".heading")).toHaveCount(0);
   expect(await told()).toEqual([TRANSFER, ACCESS, null]);
+});
+
+// identify-swd's first AP read is of AP 4's register 0x00, its class unknown until ADIv5's idr
+// setting gives AP 4's IDR, that of a MEM-AP, which names the register CSW.
+const AP_READ = "adi/ap-read/378858521";
+const IDR = 'settings = { idr = [-1, -1, -1, -1, 0x24770011] }\n';
+
+test("a selection kept across a decoder change is read again once the change has decoded the window: a reader added, a setting that changes its fields, and none where a change leaves no such item", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const panel = view.locator(".panel");
+  const text = await recipe(view);
+  // The first read, which no analysis reads yet; then ADIv5, whose access reads it.
+  await select(view, TRANSFER);
+  await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
+  await expect(panel).not.toContainText(ACCESS_LABEL);
+  await setRecipe(view, text + ADI);
+  await expect.poll(() => decoders(view)).toHaveLength(2);
+  await expect(panel).toContainText(ACCESS_LABEL);
+  expect(await selected(view)).toBe(TRANSFER);
+  // An access of AP 4, and the setting that gives its class.
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(378_840_000, 378_900_000));
+  await settled(view);
+  await select(view, AP_READ);
+  await expect(panel.locator(".heading")).toHaveText("AP read 0x00 0x00080027");
+  await setRecipe(view, text + ADI + IDR);
+  await expect(panel.locator(".heading")).toHaveText("AP read CSW 0x00080027");
+  await expect(panel).toContainText("MEM-AP");
+  expect(await selected(view)).toBe(AP_READ);
+  // SWD bound afresh on its channels the other way round: it decodes no such access. The
+  // selection goes, and the panel says why.
+  const swapped = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWDIO", SWDIO = "SWCLK" }\n';
+  await setRecipe(view, swapped + ADI + IDR);
+  await expect.poll(() => selected(view)).toBeNull();
+  await expect(panel.locator(".note")).toHaveText("The decoders' change leaves no such item here.");
+});
+
+test.describe("about 257 px wide", () => {
+  test.use({ viewport: { width: 390, height: 900 } });
+
+  test("where a decoder change leaves the window counted rather than decoded, the selection stays as it was", async ({ page }) => {
+    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+    const panel = view.locator(".panel");
+    const text = await recipe(view);
+    await select(view, TRANSFER);
+    await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
+    // At this width the record's overview draws the window once ADIv5 joins SWD's chain.
+    await setRecipe(view, text + ADI);
+    await expect.poll(() => decoders(view)).toHaveLength(2);
+    await settled(view);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(await selected(view)).toBe(TRANSFER);
+    await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
+  });
 });
 
 test("after a change the worker answers the window at once, provisional with its items, then exact", async ({ page }) => {

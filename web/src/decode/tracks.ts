@@ -56,6 +56,8 @@ export class ViewDecode {
   #early: DecodePush[] = [];
   /** The window last asked for again, once, after a pass went past it. */
   #askedAgain: Asked | null = null;
+  /** Who waits for a window answered as `decodedAt` says. */
+  readonly #decoded = new Set<{ readonly at: (asked: Asked, lanes: readonly LaneAnswer[]) => boolean; readonly resolve: () => void }>();
   readonly ready: Promise<Bound | null>;
 
   constructor(target: DecodeTarget, tables: readonly Analysis[], aliases: readonly Waiting[], hooks: DecodeHooks, options: BindOptions = {}) {
@@ -161,8 +163,28 @@ export class ViewDecode {
       const lane = lanes.find((l) => l.analysis === k);
       return lane ? { lane, columns: asked.columns } : null;
     });
+    for (const w of [...this.#decoded]) {
+      if (!w.at(asked, lanes)) continue;
+      this.#decoded.delete(w);
+      w.resolve();
+    }
     this.#hooks.changed();
     this.#sendNext();
+  }
+
+  /** Resolves at the next window answered over tick `at` with no chain still deriving it and
+   * analysis `analysis`'s items derived there, not counted: where the decode holds its item at
+   * `at` as it now is, or holds none. */
+  decodedAt(analysis: number, at: number): Promise<void> {
+    return new Promise((resolve) =>
+      this.#decoded.add({
+        at: (asked, lanes) => {
+          const lane = lanes.find((l) => l.analysis === analysis);
+          return asked.window.start <= at && at < asked.window.end && !!lane && !lane.skipped && lanes.every((l) => !l.deriving);
+        },
+        resolve,
+      }),
+    );
   }
 
   #sendNext(): void {
