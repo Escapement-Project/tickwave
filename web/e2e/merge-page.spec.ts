@@ -124,3 +124,61 @@ test("a capture added converts whole first, and a capture being shaped takes a r
   await expect(page.locator("#channels tr.input")).toHaveCount(3, { timeout: 30_000 });
   await expect(page.locator("#channels tr.input th").nth(2)).toContainText("marker.vcd");
 });
+
+/** The pointer's reading over `grip`'s row at merged tick `t`, its lines joined by newlines. */
+async function readingAt(page: Page, view: Locator, grip: Locator, t: number): Promise<string> {
+  await grip.scrollIntoViewIfNeeded();
+  const plot = (await view.locator(".plot").boundingBox())!;
+  const [xa, xb] = [plot.x + plot.width * 0.3, plot.x + plot.width * 0.7];
+  const [ta, tb] = await view.evaluate((v, xs) => xs.map((x) => (v as HTMLElement & { tickAt(x: number): number }).tickAt(x)), [xa, xb]);
+  const reading = view.locator('[part="reading"]');
+  // From off the row, so a pointer already where it is going moves; again where a frame drawn
+  // meanwhile hid the reading.
+  await expect(async () => {
+    const g = (await grip.boundingBox())!;
+    await page.mouse.move(xa, g.y - g.height);
+    await page.mouse.move(xa + ((t + 0.5 - ta) * (xb - xa)) / (tb - ta), g.y + g.height / 2);
+    await expect(reading).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  return (await reading.innerText()).replace(/\u00a0/g, " ").replace(/, /g, "\n");
+}
+
+// The energy fixture's DIO0 loses its edges from 10.0 to 10.5 ms. The analyser's copy of it, made
+// as the walk's input was, has them 1.5 ms later: at 12 GHz, 138,000,000 to 144,000,000 ticks.
+test("a merged recording's lost span moves with it, by its alignment field and by its grip", async ({ page }) => {
+  const dir = scratch("tickwave-lost-");
+  const analyser = join(dir, "analyser.tickwave");
+  tickwave(["merge", join(FIXTURES, "energy.tickwave"), join(FIXTURES, "identify-swd.tickwave"), "--channel", "1:DIO0", "--channel", "2:SWCLK", "--channel", "2:SWDIO", "--align", "1=1.5ms", "--title", "analyser", "-o", analyser]);
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles(join(FIXTURES, "energy.tickwave"));
+  await expect(page.locator("#adding")).toBeVisible();
+  await page.locator("#add-files").setInputFiles(analyser);
+  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  const view = page.locator("tickwave-view");
+  await drawn(view);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(108_000_000, 168_000_000));
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  const row = view.locator('.grip[aria-label^="Move analyser/DIO0,"]');
+  // In the gap, the reading is that alone; a pulse the gap bounds says so on a line of its own.
+  const lost = async (t: number) => (await readingAt(page, view, row, t)) === "edges lost";
+  expect([await lost(141_000_000), await lost(123_000_000)]).toEqual([true, false]);
+  // Lined up by its field, 1.5 ms earlier: the loss is where the energy capture's own is.
+  const align = page.getByLabel("Align analyser.tickwave by");
+  await align.fill("-1.5 ms");
+  await align.press("Enter");
+  await expect.poll(() => view.evaluate((v) => (v as unknown as Grouped).aligns["analyser.tickwave"])).toBe(-18_000_000);
+  expect([await lost(123_000_000), await lost(141_000_000)]).toEqual([true, false]);
+  // Its head's grip dragged, freely with Alt: the loss moves by what the drag moved it.
+  const head = view.locator('.grip.head[aria-label^="Move analyser.tickwave,"]');
+  await head.scrollIntoViewIfNeeded();
+  const b = (await head.boundingBox())!;
+  await page.keyboard.down("Alt");
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 60, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  const by = await view.evaluate((v) => (v as unknown as Grouped).aligns["analyser.tickwave"]);
+  expect(by).toBeGreaterThan(-18_000_000 + 3_000_000);
+  expect([await lost(141_000_000 + by), await lost(123_000_000)]).toEqual([true, false]);
+});
