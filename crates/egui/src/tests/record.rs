@@ -889,11 +889,11 @@ fn the_record_is_read_head_first_then_a_frame_as_a_window_needs_it() {
 }
 
 /// The record's summaries draw at once, before any window is derived, and the panel reads them.
-/// Where a window's chain holds a session or its groups open across its end, the view shows the
-/// record's closed items, and a transfer read in the panel gives its group's count at once;
-/// without the record, the group open there, it gives the shorter label.
+/// Where a window's chain holds a session or its groups open across its end, the view shows them
+/// closed, from the record or, without it, as the pass hands them over: a transfer read in the
+/// panel gives its group's count, and the session its span.
 #[test]
-fn the_summaries_show_at_once_and_a_window_shows_the_records_closed_session() {
+fn the_summaries_show_at_once_and_a_window_closes_its_session_from_the_record_or_the_pass() {
     use crate::panel::Tab;
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, SESSIONS, SPACING);
@@ -945,7 +945,7 @@ fn the_summaries_show_at_once_and_a_window_shows_the_records_closed_session() {
     for file in [&with, &swd] {
         let mut h = view(file, SESSIONS, &["SWCLK", "SWDIO"], window.clone(), 1400.0);
         stepped(&mut h, "drawn", settled);
-        let (held, transfer) = {
+        let (held, transfer, session) = {
             let g = h.state().decode.lock();
             let Phase::Running(r) = &g.phase else {
                 panic!("running");
@@ -963,13 +963,9 @@ fn the_summaries_show_at_once_and_a_window_shows_the_records_closed_session() {
                 .filter(|i| i.end.is_some())
                 .map(shown)
                 .collect();
-            match r.held(0) {
-                true => {
-                    assert!(open.is_empty(), "the record's closed items: {open:?}");
-                    assert_eq!(closed, want);
-                }
-                false => assert_eq!(open.len(), 3, "the pass's window holds them open"),
-            }
+            let from = ["the pass's", "the record's"][usize::from(r.held(0))];
+            assert!(open.is_empty(), "{from} closed items: {open:?}");
+            assert_eq!(closed, want, "{from}");
             let transfer = (src.items.values())
                 .find(|i| {
                     i.id.kind == escapement_tickwave_decoders::sessions::TRANSFER
@@ -977,18 +973,31 @@ fn the_summaries_show_at_once_and_a_window_shows_the_records_closed_session() {
                 })
                 .map(|i| i.id)
                 .expect("a transfer in the window");
-            (r.held(0), transfer)
+            let session = (src.items.values())
+                .find(|i| i.id.kind == escapement_tickwave_decoders::sessions::SESSION)
+                .map(|i| i.id)
+                .expect("the session");
+            (r.held(0), transfer, session)
         };
         h.state_mut().decoded.panel.tab = Tab::Selected;
         h.state_mut().decoded.panel.selected = Some((1, transfer));
         h.run_steps(3);
         let texts = super::texts_of(&h.output().shapes);
-        labels.push((held, texts.iter().any(|t| t.contains("(one of "))));
+        let counted = texts.iter().any(|t| t.contains("(one of "));
+        // The session in the panel, closed, with its span.
+        h.state_mut().decoded.panel.selected = Some((1, session));
+        h.run_steps(3);
+        let texts = super::texts_of(&h.output().shapes);
+        let spanned = texts.iter().any(|t| t.starts_with("175 transfers, 159 OK"))
+            && texts
+                .iter()
+                .any(|t| t == "377.094557\u{a0}ms for 12.664572\u{a0}ms");
+        labels.push((held, counted, spanned));
     }
     assert_eq!(
         labels,
-        [(true, true), (false, false)],
-        "the group's count, read through its link"
+        [(true, true, true), (false, true, true)],
+        "the group's count, read through its link, and the session's span"
     );
 }
 

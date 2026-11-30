@@ -520,10 +520,14 @@ pub struct Density {
     row_numbers: Vec<usize>,
     /// Each kind's row, by its place in `rows`.
     row_of: Vec<u8>,
+    /// Whether each kind is a summary kind, by kind.
+    summary: Vec<bool>,
     /// The first and last start counted, on the axis.
     lo: i64,
     hi: i64,
-    /// The longest closed item, in axis ticks.
+    /// The longest closed item of a kind not a summary kind, in axis ticks: where it is a few
+    /// points wide, the items crowd. A summary kind's items draw at every zoom (`summary_rows`), so
+    /// a session's length doesn't keep its transfers from crowding.
     longest: i64,
     items: u64,
     /// The items counted that are no part of another.
@@ -663,6 +667,7 @@ impl Default for Density {
             few_at_most: FEW_AT_MOST,
             row_numbers: vec![],
             row_of: vec![],
+            summary: vec![],
             lo: 0,
             hi: 0,
             longest: 0,
@@ -691,6 +696,7 @@ impl Density {
         let place = |row: usize| rows.iter().position(|&r| r == row).unwrap_or(0) as u8;
         Self {
             row_of: schema.kinds.iter().map(|k| place(k.row)).collect(),
+            summary: schema.kinds.iter().map(|k| k.summary).collect(),
             rows: vec![Row::default(); rows.len()],
             row_numbers: rows,
             ..Self::default()
@@ -1197,7 +1203,10 @@ impl Density {
     /// Item `h`, counted, closed at `end`: held if long, else within reach.
     fn closed(&mut self, h: Held, end: i64) {
         let len = end.saturating_sub(h.start);
-        self.longest = self.longest.max(len);
+        let summary = self.summary.get(usize::from(h.id.kind.0)) == Some(&true);
+        if !summary {
+            self.longest = self.longest.max(len);
+        }
         self.classes[class(len) as usize] += 1;
         if class(len) < self.long {
             self.reach = self.reach.max(len);

@@ -866,8 +866,9 @@ fn a_crowded_window_draws_its_summary_rows_items_beside_the_other_rows_counts() 
     let summary_lanes = by_kind[0].start..by_kind[1].end;
     let middle = length / 2 - 1_500_000..length / 2 + 1_500_000;
     for (from, bytes, w) in [
-        ("record", record, 0..length),
+        ("record", record.clone(), 0..length),
         ("pass", raw.clone(), 0..length),
+        ("record, 3 ms", record, middle.clone()),
         ("pass, 3 ms", raw, middle),
     ] {
         let (_, held) = served(bytes);
@@ -917,6 +918,67 @@ fn a_crowded_window_draws_its_summary_rows_items_beside_the_other_rows_counts() 
             "{from}: {selected}"
         );
     }
+}
+
+/// Zoomed in inside the session, the pass's window holds the session and its groups open across
+/// its end until the pass hands them over closed; then it draws them as the record's window does
+/// from the start: closed and labelled.
+#[test]
+fn a_window_draws_from_the_pass_the_session_it_draws_from_the_record() {
+    let raw = synthetic(2000, false);
+    let length = Recording::open(Arc::new(raw.clone()), Cache::new(64 << 20))
+        .unwrap()
+        .length();
+    let record = recorded_every(&raw, SESSIONS, Options::default().spacing);
+    let (_, by_kind) = escapement_tickwave_decoders::sessions::schema().layout();
+    let rows = [by_kind[0].start as u64, by_kind[1].start as u64];
+    // The sessions lane's session and groups: each one's key, whether open, and its labels.
+    let summaries = |a: &[Value]| -> Vec<Value> {
+        (a[1]["items"].as_array().unwrap().iter())
+            .filter(|i| rows.contains(&i["row"].as_u64().unwrap()))
+            .map(|i| json!([i["key"], i["open"], i["labels"]]))
+            .collect()
+    };
+    // 200 µs in the middle of the session, over 1400 points: its transfers drawn apart.
+    let w = length / 2..length / 2 + 200_000;
+    let mut drawn = vec![];
+    for (from, bytes) in [("record", record), ("pass", raw)] {
+        let (_, held) = served(bytes);
+        let mut s = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+        s.window(&window(w.start, w.end, 1400.0)).unwrap();
+        // A few steps at a time, until the window is drawn.
+        for _ in 0..1_000_000 {
+            let mut left = 4;
+            s.step(&mut || {
+                left -= 1;
+                left > 0
+            })
+            .unwrap();
+            if !s.deriving() {
+                break;
+            }
+        }
+        let first = summaries(s.answer().as_array().unwrap());
+        if from == "pass" {
+            let progress = s.progress();
+            let running = (progress.as_array().unwrap().iter()).any(|p| p["finished"].is_null());
+            assert!(running, "drawn before the pass hands the session over");
+            assert!(
+                !first.is_empty() && first.iter().all(|i| i[1] == true),
+                "open until then: {first:?}"
+            );
+        }
+        passed(&mut s);
+        drawn.push(summaries(&settled_answer(&mut s)));
+    }
+    assert_eq!(
+        drawn[0].len(),
+        2,
+        "the session and its reads: {:?}",
+        drawn[0]
+    );
+    assert!(drawn[0].iter().all(|i| i[1] == false), "{:?}", drawn[0]);
+    assert_eq!(drawn[1], drawn[0], "from the pass as from the record");
 }
 
 /// SWD's analyses with the ids the decoders' expected output gives them.

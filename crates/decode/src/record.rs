@@ -820,21 +820,10 @@ impl Reading {
     /// window's end, which the forward pass closes only past it. Returns how many it put: none
     /// while the chain runs.
     pub fn close_summaries(&self, host: &mut Host, w: WindowId) -> usize {
-        let Some(stores) = host.settled_window_stores(w) else {
-            return 0;
-        };
-        let mut put = 0;
-        for (a, store) in stores {
-            let Ok(summaries) = self.summaries(a) else {
-                continue;
-            };
-            for id in store.open_ids() {
-                if let Some(s) = summaries.iter().find(|s| s.id == id) {
-                    put += usize::from(store.close_from(s.clone()));
-                }
-            }
-        }
-        put
+        host.close_open(w, |a, id| {
+            let summaries = self.summaries(a).ok()?;
+            summaries.iter().find(|s| s.id == id).cloned()
+        })
     }
 
     /// Why the record is not current for `recipe`, the recipe this reading was made for (FORMAT.md,

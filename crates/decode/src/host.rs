@@ -3099,6 +3099,30 @@ impl Host {
         Some(stores)
     }
 
+    /// Puts each closed item `closed` gives for an item open in window chain `w`'s stores in its
+    /// place, once the chain takes no more turns: a summary item a decode record holds, or the
+    /// forward pass has handed over, which the chain holds open across its window's end. Returns
+    /// how many it put: none while the chain runs, or once it is retired.
+    #[cfg(feature = "record")]
+    pub fn close_open(
+        &mut self,
+        w: WindowId,
+        mut closed: impl FnMut(AnalysisId, Id) -> Option<Item>,
+    ) -> usize {
+        let Some(stores) = self.settled_window_stores(w) else {
+            return 0;
+        };
+        let mut put = 0;
+        for (a, store) in stores {
+            for id in store.open_ids() {
+                if let Some(item) = closed(a, id) {
+                    put += usize::from(store.close_from(item));
+                }
+            }
+        }
+        put
+    }
+
     /// Retires window chain `w`: its runs never run again, and their decoders, stores, queues,
     /// reads and forked source are dropped. `window_run` finds none of them afterwards. A chain
     /// retired already is left as it is.

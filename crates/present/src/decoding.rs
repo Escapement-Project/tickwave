@@ -1127,6 +1127,8 @@ impl Running {
     /// pending chain whose window is drawn replaces the drawn one; and each cited item as far as
     /// it resolves. Whether a chain or a cited marker changed.
     pub fn after_step(&mut self) -> bool {
+        // By root, whether a lane of its chain had summaries handed over.
+        let mut fresh = vec![false; self.lanes.len()];
         for l in &mut self.lanes {
             let run = self.host.run_id(l.id);
             if run != l.run {
@@ -1137,6 +1139,7 @@ impl Running {
             l.tally.tally(&closed, &l.map);
             for item in self.host.handed(l.id) {
                 l.passed.put_closed(item);
+                fresh[l.root] = true;
             }
         }
         for k in 0..self.lanes.len() {
@@ -1196,6 +1199,11 @@ impl Running {
                 }
                 swapped = true;
             }
+            // The pass's summaries close what the drawn chain holds open, as the record's do: when
+            // the chain is drawn, and when the pass hands more over, which can be later.
+            if (ready || fresh[root]) && self.close_passed(root) {
+                swapped = true;
+            }
             let Chains { drawn, pending, .. } = &mut self.chains[root];
             for c in [drawn, pending].into_iter().flatten() {
                 for (k, d) in c.densities.iter_mut().enumerate() {
@@ -1214,6 +1222,21 @@ impl Running {
         }
         let cited = self.cite();
         swapped || cited
+    }
+
+    /// Puts each item root's drawn chain holds open, where its lane's pass has handed the same
+    /// item over closed, in its place: an SWD session or group open across the window's end, as
+    /// the record's summaries close it (`Reading::close_summaries`). Whether it put any.
+    fn close_passed(&mut self, root: usize) -> bool {
+        let Some(w) = self.chains[root].drawn.as_ref().map(|c| c.id) else {
+            return false;
+        };
+        let lanes = &self.lanes;
+        let put = self.host.close_open(w, |a, id| {
+            let lane = lanes.iter().find(|l| l.id == a)?;
+            lane.passed.items().get(&id).cloned()
+        });
+        put > 0
     }
 }
 
