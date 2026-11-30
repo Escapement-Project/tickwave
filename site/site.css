@@ -89,7 +89,9 @@ button.primary:hover, .button:hover { background: var(--wash); }
 
 /* What only a script makes true goes unsaid without one (the head's script sets .js). */
 html:not(.js) .needs-script { display: none; }
-tickwave-view { margin: 12px 0; }
+/* A view's toolbar sticks under the header where the header sticks, above a phone's width. */
+tickwave-view { margin: 12px 0; --tickwave-toolbar-top: var(--header); }
+@media (max-width: 520px) { tickwave-view { --tickwave-toolbar-top: 0px; } }
 /* The overview cites a capture whose probe it does not name: probe-driven lines in secondary ink,
    the target's in ink, and no series hue. */
 .overview { --tickwave-role-probe: var(--ink-2); }

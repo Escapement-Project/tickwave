@@ -223,6 +223,71 @@ test.describe("on a phone", () => {
   });
 });
 
+/** The box of the view's part `sel`, in the window. */
+const rectOf = (view: Locator, sel: string) => view.evaluate((v, s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect, sel);
+
+for (const width of [1280, 390]) {
+  test(`at ${width}, the toolbar sticks under the page's offset while the plot is on screen, its height and controls as they were, and goes with the plot once its foot passes the toolbar's`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-bottom: 1500px; --tickwave-toolbar-top: 40px")}`);
+    await view.locator(".toolbar button.panel-open").click();
+    await expect(view.locator(".panel")).toBeVisible();
+    const [bar, fit] = [await rectOf(view, ".toolbar"), await rectOf(view, ".fit")];
+    // The view's top 100 px past the offset: the toolbar at the offset, the plot still under it.
+    await page.evaluate((y) => window.scrollBy(0, y), bar.top - 40 + 100);
+    const stuck = await rectOf(view, ".toolbar");
+    expect([stuck.top, stuck.height]).toEqual([40, bar.height]);
+    expect((await rectOf(view, ".fit")).top - stuck.top).toBe(fit.top - bar.top);
+    expect((await rectOf(view, ".plot")).bottom).toBeGreaterThan(stuck.bottom);
+    // The plot's foot 50 px past the toolbar's: the toolbar goes with it, hiding none of its rows.
+    await page.evaluate((y) => window.scrollBy(0, y), (await rectOf(view, ".plot")).bottom - stuck.bottom + 50);
+    const [gone, plot] = [await rectOf(view, ".toolbar"), await rectOf(view, ".plot")];
+    expect(gone.top).toBeLessThan(40);
+    expect(gone.bottom).toBeLessThanOrEqual(plot.bottom + 0.5);
+  });
+}
+
+test("--tickwave-toolbar-top: none keeps the toolbar in its place, top falling back to auto", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 700 });
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-bottom: 1500px; --tickwave-toolbar-top: none")}`);
+  expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".toolbar")!).top)).toBe("auto");
+  const bar = await rectOf(view, ".toolbar");
+  await page.evaluate((y) => window.scrollBy(0, y), bar.top + 100);
+  expect((await rectOf(view, ".toolbar")).top).toBeCloseTo(-100, 0);
+});
+
+test("the stuck toolbar takes the viewer's background, as a page sets it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 700 });
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-bottom: 1500px")}`);
+  await page.addStyleTag({ content: "body { background: rgb(250, 250, 250); } #v::part(viewer) { background: rgb(10, 20, 30); }" });
+  const bar = await rectOf(view, ".toolbar");
+  await page.evaluate((y) => window.scrollBy(0, y), bar.top + 100);
+  expect((await rectOf(view, ".toolbar")).top).toBe(0);
+  expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".toolbar")!).backgroundColor)).toBe("rgb(10, 20, 30)");
+});
+
+for (const [width, under] of [
+  [1280, true],
+  [390, false],
+] as const) {
+  test(`on the Open page at ${width}, the toolbar sticks ${under ? "under the header" : "at the top, as the header scrolls away"}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto(`/dist/site/open.html?src=fixtures/identify-swd.tickwave`);
+    const view = page.locator("tickwave-view");
+    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+    await settled(view);
+    await view.locator(".toolbar button.panel-open").click();
+    await page.addStyleTag({ content: "body { padding-bottom: 1500px; }" });
+    // The toolbar 20 px past where it sticks: the plot, a short one, still under it.
+    const header = await page.locator("header").evaluate((h) => h.getBoundingClientRect().height);
+    const bar = await rectOf(view, ".toolbar");
+    await page.evaluate((y) => window.scrollBy(0, y), bar.top - (under ? header : 0) + 20);
+    const top = (await rectOf(view, ".toolbar")).top;
+    expect(top).toBeCloseTo(under ? await page.locator("header").evaluate((h) => h.getBoundingClientRect().bottom) : 0, 0);
+    expect((await rectOf(view, ".plot")).bottom).toBeGreaterThan((await rectOf(view, ".toolbar")).bottom);
+  });
+}
+
 test("the tabs are a tablist the arrows move along; Tab reaches it after the plot, and Escape gives the focus back to the plot", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
@@ -439,7 +504,7 @@ test("without a record, a line between the toolbar and the plot says so with the
   expect(frames[0][0]).toMatch(/^(Decoding from the start, \d+ %|Decoded from the start), as the recording has no decode record$/);
   expect(new Set(frames.map(([, h]) => h)).size).toBe(1);
   // Between the toolbar and the plot.
-  const order = await plain.evaluate((v) => [...v.shadowRoot!.querySelector(".viewer")!.children].map((c) => c.className.split(" ")[0]));
+  const order = await plain.evaluate((v) => [...v.shadowRoot!.querySelector(".stage")!.children].map((c) => c.className.split(" ")[0]));
   expect(order.indexOf("record-line")).toBe(order.indexOf("toolbar") + 1);
   expect(order.indexOf("plot")).toBe(order.indexOf("record-line") + 1);
 });

@@ -127,7 +127,8 @@ test("a capture added converts whole first, and a capture being shaped takes a r
 
 /** The pointer's reading over `grip`'s row at merged tick `t`, its lines joined by newlines. */
 async function readingAt(page: Page, view: Locator, grip: Locator, t: number): Promise<string> {
-  await grip.scrollIntoViewIfNeeded();
+  // In the window's middle: at its edge the row can lie under the header and the stuck toolbar.
+  await grip.evaluate((g) => g.scrollIntoView({ block: "center" }));
   const plot = (await view.locator(".plot").boundingBox())!;
   const [xa, xb] = [plot.x + plot.width * 0.3, plot.x + plot.width * 0.7];
   const [ta, tb] = await view.evaluate((v, xs) => xs.map((x) => (v as HTMLElement & { tickAt(x: number): number }).tickAt(x)), [xa, xb]);

@@ -38,10 +38,14 @@ const CSS = `
    browser's scroll anchoring, choosing a node inside it, would make up for the same move again. */
 :host { display: flex; flex-direction: column; overflow-anchor: none; }
 .box { background: var(--surface, Canvas); border: 1px solid var(--hair, GrayText); border-radius: 10px; }
-${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; box-sizing: border-box; padding: 6px 0 8px;
+${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; box-sizing: border-box; padding: 0 0 8px;
   border-top: 0; border-radius: 0 0 10px 10px; }
+/* The toolbar, the record line and the plot. The toolbar sticks to the top of the window, under the
+   page's --tickwave-toolbar-top, while the plot is on screen, in the viewer's own background; with
+   none, top takes no value and is auto, and the toolbar stays in its place. */
+.stage { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; background: inherit; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
-  padding: 0 10px 6px 14px; }
+  padding: 6px 10px 6px 14px; position: sticky; top: var(--tickwave-toolbar-top, 0px); z-index: 2; background: inherit; }
 .toolbar .group { display: flex; gap: 4px; align-items: center; }
 .toolbar .panel-open[aria-expanded=true] { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); border-color: var(--ink, CanvasText); }
 /* The roles the sidecar declares, on the toolbar's line between its groups: one line, so roles
@@ -128,6 +132,7 @@ const HTML = `
   <span class="actions"><a class="download" part="button download-button" hidden>Download</a><button type="button" class="download annotations" part="button download-button annotations-download-button" aria-expanded="false" aria-controls="annotation-files" hidden>Annotations</button><div class="files" id="annotation-files" part="annotations-download-list" role="group" tabindex="-1" hidden></div><button type="button" class="toggle" part="button open-button">Open</button></span>
 </div>
 <div class="viewer box" part="viewer" hidden>
+  <div class="stage">
   <div class="toolbar" part="toolbar">
     <div class="group">
       <button type="button" class="zoom-out" part="button" aria-label="Zoom out">−</button>
@@ -145,6 +150,7 @@ const HTML = `
   </div>
   <div class="record-line" part="record-line" hidden></div>
   <div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas aria-hidden="true"></canvas><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div>
+  </div>
   <div class="readout" part="readout" aria-live="polite"></div>
 </div>
 <div class="notice" part="notice" role="status" hidden></div>`;
