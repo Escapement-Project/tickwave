@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { drawTracks, laidOut, LANE_PX, PALE, windowLayout, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
+import { drawTracks, laidOut, LANE_PX, PALE, PARTS_ROW, trackGutter, windowLayout, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
 import { squeezeFor } from "../src/render/fit.ts";
 import type { DensityRow, ItemAnswer, LaneAnswer } from "../src/decode/protocol.ts";
 import type { Palette } from "../src/palette.ts";
@@ -208,6 +208,32 @@ function names(label: string, row: string, second: string, plotLeft: number): Ma
   }
   return out;
 }
+
+test("a wire analysis's parts row is named in the names column, in a lane of its own", () => {
+  const { ctx, texts } = recorder();
+  const spec: TrackSpec = { label: "SWD", lanes: 1, parts: true, rows: [[0, "t"]], roles: [] };
+  drawTracks({
+    ctx,
+    palette,
+    rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX }],
+    answers: [null],
+    plotLeft: 200,
+    plotRight: 400,
+    view: { start: 0, end: 1000 },
+    timebase: { num: 1_000_000_000, den: 1 },
+    xAt: (t) => 200 + t / 5,
+    measure,
+    font: () => "",
+    labelPx: 12,
+    roleColour: () => null,
+    hover: null,
+    selected: null,
+  });
+  assert.equal(PARTS_ROW, "bits");
+  assert.deepEqual(texts.filter((t) => t.align === "right").map((t) => t.text), ["t", "bits"]);
+  // Under the track's name, so the names column needs no room for it beside the name.
+  assert.equal(trackGutter(spec, measure), measure("SWD") + measure("t") + 12);
+});
 
 test("a track's name and its first row's keep apart in a names column narrower than they are", () => {
   // "SWD sessions" is 84 px and "sessions" 56: with the 12 px between them and 14 of margin, they

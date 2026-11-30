@@ -2042,6 +2042,23 @@ fn the_add_form_opens_under_the_group_of_its_toggle() {
     );
 }
 
+/// The parts row under the wire analysis's own rows is named in the gutter, as they are; ADIv5,
+/// which reads no wire, has none.
+#[test]
+fn the_parts_row_is_named() {
+    let mut h = configuring(SWD, 377_000_000..377_300_000);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(3);
+    let texts = super::texts_of(&h.output().shapes);
+    let named = texts
+        .iter()
+        .filter(|t| *t == crate::track::PARTS_ROW)
+        .count();
+    assert_eq!((crate::track::PARTS_ROW, named), ("bits", 1), "{texts:?}");
+}
+
 /// A form that opens past the panel's foot scrolls the panel to bring it on screen.
 #[test]
 fn an_add_form_opened_past_the_panels_foot_scrolls_into_view() {

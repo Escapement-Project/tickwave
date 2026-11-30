@@ -43,6 +43,8 @@ const HATCH: f32 = 6.0;
 const GUTTER_PAD: f32 = 6.0;
 /// How near a column the pointer finds it, in points: a crowded track's columns are a few wide.
 const COLUMN_PT: f32 = 3.0;
+/// The parts row's name: the row under a wire analysis's own, of its items' parts and their bits.
+pub const PARTS_ROW: &str = "bits";
 const NAME_GAP: f32 = 12.0;
 
 /// The height a track of `schema` takes, its parts row with `parts`: `Track::height` before there
@@ -62,7 +64,8 @@ fn named_rows<'s>(schema: &'s Schema, rows: &[std::ops::Range<usize>]) -> Vec<(u
 }
 
 /// The gutter a track of `schema` named `name` takes: its name at the left, then its rows'
-/// names. A host drawing tracks under a graph passes the widest to `Graph::gutter`.
+/// names. A host drawing tracks under a graph passes the widest to `Graph::gutter`. The parts
+/// row's name sits in a lane of its own, under the name, so it needs no room beside it.
 pub fn gutter(ui: &Ui, palette: &Palette, name: &str, schema: &Schema) -> f32 {
     let measure = |t: String| {
         let galley = ui
@@ -297,7 +300,8 @@ impl Widget for Track<'_> {
             p.labels.clone(),
             p.ink,
         );
-        for (lane, name) in named_rows(self.schema, &self.rows) {
+        let parts = self.parts.then_some((self.lanes, PARTS_ROW));
+        for (lane, name) in named_rows(self.schema, &self.rows).into_iter().chain(parts) {
             painter.text(
                 pos2(plot.left() - GUTTER_PAD, row(lane).center().y),
                 Align2::RIGHT_CENTER,

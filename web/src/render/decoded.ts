@@ -28,6 +28,8 @@ export const PALE = 0.35;
 export const DASH: readonly number[] = [3, 2];
 /** Opacity of a part's fill in its role's colour. */
 const PART = 0.18;
+/** The parts row's name: the row under a wire analysis's own, of its items' parts and their bits. */
+export const PARTS_ROW = "bits";
 
 /** An analysis as its track lays it out: its name, its lanes, whether it has a parts row, each
  * named row by its first lane, and its roles by place, as the decode worker binds it. */
@@ -137,7 +139,11 @@ export function laidOut(lane: LaneAnswer, layout: WindowLayout): LaneAnswer {
   return { ...lane, ...(items && { items }), ...(density && { density }) };
 }
 
-/** The names column a track needs: its name, then its rows' names. */
+/** A track's named rows, by first lane, and its parts row where it has one. */
+const namedRows = (spec: TrackSpec): (readonly [number, string])[] => [...spec.rows, ...(spec.parts ? [[spec.lanes, PARTS_ROW] as const] : [])];
+
+/** The names column a track needs: its name, then its rows' names. The parts row's name sits in a
+ * lane of its own, under the name, so it needs no room beside it. */
 export function trackGutter(spec: TrackSpec, measure: (text: string) => number): number {
   const rows = spec.rows.reduce((w, [, name]) => Math.max(w, measure(name) + NAME_GAP), 0);
   return measure(spec.label) + rows;
@@ -205,7 +211,7 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
   ctx.font = labelFont;
   const measure = (s: string) => d.measure(s, labelFont);
   const column = plotLeft - 12;
-  const rows = spec.rows.map(([lane, name]) => [lane, fitName(name, column, measure)] as const);
+  const rows = namedRows(spec).map(([lane, name]) => [lane, fitName(name, column, measure)] as const);
   const first = rows.find(([lane]) => lane === 0)?.[1];
   const room = first ? column - Math.min(measure(first), column) - NAME_GAP : column;
   const label = fitName(spec.label, room, measure);

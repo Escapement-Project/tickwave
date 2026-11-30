@@ -21,6 +21,7 @@ import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
 import { countedAt, sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
+import { figuresFirst } from "../render/notes.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, RecordLine, Selected } from "../decode/protocol.ts";
 import { DecodePanel, PANEL_CSS } from "./panel.ts";
 import { PointerLabel } from "./label.ts";
@@ -1101,10 +1102,13 @@ export class TickwaveView extends TickwaveElement {
     return out;
   }
 
-  /** Each alias among the annotations, by id: its anchor and its look. */
-  #aliasNotes(): Map<string, { anchor: number; look: AliasAnnotation["look"] }> {
+  /** Each alias among the annotations, by id: its anchor, its look, and where its label joins its
+   * own words and its item's ("30 MHz asked: 17,201 transfers, …"), the label a lane cuts where the
+   * whole doesn't fit, the item's figures first and its own words after them. */
+  #aliasNotes(): Map<string, { anchor: number; look: AliasAnnotation["look"]; cut: string | null }> {
     const aliases = this.#decode?.aliases?.annotations ?? [];
-    return new Map(aliases.map((a) => [a.annotation.id, { anchor: a.anchor, look: a.look }]));
+    const own = new Map((this.#loaded?.annotations.decode.pending ?? []).map((w) => [w.alias.id, w.alias.label]));
+    return new Map(aliases.map((a) => [a.annotation.id, { anchor: a.anchor, look: a.look, cut: figuresFirst(a.annotation.label, own.get(a.annotation.id)) }]));
   }
 
   /** An alias's state changed: the lane, the stepper and a reference listening take it in. */
