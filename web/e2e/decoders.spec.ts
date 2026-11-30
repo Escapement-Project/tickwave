@@ -85,6 +85,30 @@ async function placed(l: Locator): Promise<NonNullable<Awaited<ReturnType<typeof
   return at!;
 }
 
+test("a decoder the reader added stays, with the panel and the selection, when a wider window reads more of the bundled sidecar, and the sidecar's alias keeps its place", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const body = await tab(view);
+  const ids = async () => (await decoders(view)).map(([id]) => id);
+  await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
+  await expect.poll(ids).toEqual(["wire", "adiv5"]);
+  await settled(view);
+  const item = await selected(view);
+  expect(item).not.toBeNull();
+  // Wide enough to read the sidecar's annotations past those the window read first.
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(376_000_000, 392_000_000));
+  await settled(view);
+  await view.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+  await settled(view);
+  expect(await ids()).toEqual(["wire", "adiv5"]);
+  // The alias of a decoded transfer ends the hand-written file, after the clock note: its kind
+  // comes next in the kinds a view steps through, which keep the sidecar's order.
+  const kinds = await view.locator("select.kind option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+  expect(kinds.indexOf("transfer"), kinds.join(" ")).toBe(kinds.indexOf("clock") + 1);
+  await expect(view.locator(".panel")).toBeVisible();
+  await expect(view.locator("[role=tab][data-tab=decoders]")).toHaveAttribute("aria-selected", "true");
+  expect(await selected(view)).toEqual(item);
+});
+
 /** A decoder added from the Decoders tab, by a click or a tap, with nothing on the page after the
  * view and the page scrolled to its end: the panel's top on screen at every frame from just before
  * the press until the change has decoded. */

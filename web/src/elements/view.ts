@@ -979,9 +979,12 @@ export class TickwaveView extends TickwaveElement {
   #decodeFor(l: Loaded): void {
     const d = l.annotations.decode;
     const none = d.analyses.length === 0 && this.#bareFor !== l.src.href;
-    const key = none ? "" : `${l.src.href}\n${JSON.stringify(d.analyses)}\n${JSON.stringify(d.pending)}`;
+    // The aliases without their places, which move as more of a bundled sidecar is read and bind
+    // nothing: the lane takes them from the annotations as read (`#annotationsOf`).
+    const aliases = JSON.stringify(d.pending.map((w) => w.alias));
+    const key = none ? "" : `${l.src.href}\n${JSON.stringify(d.analyses)}\n${aliases}`;
     if (key === this.#decodeKey) return;
-    const at = `${l.src.href}\n${JSON.stringify(d.pending)}`;
+    const at = `${l.src.href}\n${aliases}`;
     const own = this.#decode?.analyses?.tables;
     if (key !== "" && at === this.#decodeAt && own) {
       const tables = ordered(d.analyses);
@@ -1101,7 +1104,11 @@ export class TickwaveView extends TickwaveElement {
     const m = this.#merged;
     if (m && m.from === l.annotations && m.aliases === aliases) return m.out;
     const list = [...l.annotations.list];
-    for (const a of [...aliases].sort((x, y) => x.place - y.place)) list.splice(Math.min(a.place, list.length), 0, fromCore(a.annotation));
+    // Each at its place among the annotations as now read, which moves as more are: the decode
+    // keeps the place it was bound with.
+    const places = new Map(l.annotations.decode.pending.map((w) => [w.alias.id, w.place]));
+    const place = (a: AliasAnnotation) => places.get(a.annotation.id) ?? a.place;
+    for (const a of [...aliases].sort((x, y) => place(x) - place(y))) list.splice(Math.min(place(a), list.length), 0, fromCore(a.annotation));
     const r = l.annotations;
     const out = indexAnnotations(list, r.errors, r.partial, r.declared, r.notes, r.decode);
     this.#merged = { from: r, aliases, out };
