@@ -460,7 +460,7 @@ test("next and previous step through the kind, moving the plot to an item off sc
   expect(await win(view)).toEqual(cut);
 });
 
-test("a reader and a link select the item they name: a transfer's ADIv5 access, and back", async ({ page }) => {
+test("a reader and a link select the item they name: a transfer's ADIv5 access, and back; the link reads as its item, its citation on hover", async ({ page }) => {
   const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", LONG], { encoding: "utf8" }))![0];
   const sidecar = [
     'format = "tickwave-annotations/1.1"',
@@ -488,7 +488,9 @@ test("a reader and a link select the item they name: a transfer's ADIv5 access, 
   await reader.locator("summary").click();
   await reader.getByRole("button", { name: "select it" }).click();
   await expect.poll(async () => (await item(view))?.citation).toMatch(/^adi\//);
-  const link = view.locator(".panel .links button.link", { hasText: transfer.citation });
+  const link = view.locator(".panel .links button.link").filter({ has: page.locator(`[title="${transfer.citation}"]`) });
+  await expect(link).toHaveText(`the SWD transfer ${transfer.label}`);
+  await expect(link).toHaveText(/^the SWD transfer (Read|Write) (AP|DP) 0x[0-9A-F]{2}: OK/);
   await link.click();
   await expect.poll(async () => (await item(view))?.citation).toBe(transfer.citation);
 });

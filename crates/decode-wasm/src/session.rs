@@ -951,7 +951,7 @@ impl Session {
             json!({"analysis": b, "key": Key::from(id), "start": start, "end": end})
         };
         let links: Vec<Json> = (sel.links.iter())
-            .map(|l| json!({"role": l.role, "citation": l.citation, "target": l.target.map(|(b, id)| at(b, id))}))
+            .map(|l| json!({"role": l.role, "citation": l.citation, "name": l.name, "target": l.target.map(|(b, id)| at(b, id))}))
             .collect();
         let readers: Vec<Json> = (sel.readers.iter())
             .map(|rd| json!({"at": at(rd.analysis, rd.id), "title": rd.title, "fields": rd.fields}))

@@ -396,7 +396,9 @@ export interface Selected {
     readonly more: number;
   }[];
   readonly unknowns: readonly string[];
-  readonly links: readonly { readonly role: string; readonly citation: string; readonly target: ItemAt | null }[];
+  /** Each link: its role, its item's citation and, where the decode holds that item, its name in
+   * words, as "the SWD transfer Read AP 0x0C: OK". */
+  readonly links: readonly { readonly role: string; readonly citation: string; readonly name: string | null; readonly target: ItemAt | null }[];
   readonly readers: readonly { readonly at: ItemAt; readonly title: string; readonly fields: readonly (readonly [string, string])[] }[];
   readonly moreReaders: string | null;
   readonly previous: ItemAt | null;

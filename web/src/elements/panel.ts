@@ -36,6 +36,8 @@ export const PANEL_CSS = `
 .panel .steps-row .held { justify-items: start; }
 .panel .steps-row .next .held { justify-items: end; }
 .panel button.link { border: 0; padding: 0 2px; min-height: 0; text-decoration: underline; text-underline-offset: .2em; }
+/* A link in a grid reads from its column's start, as the values beside it do, not from its middle. */
+.panel .grid > button.link { justify-self: start; text-align: start; }
 .panel .heading { font-weight: 600; }
 /* Why the track marks it, in the ink it marks it with. */
 .panel .marked { color: var(--attention-ink, CanvasText); }
@@ -504,13 +506,17 @@ export class DecodePanel {
       for (const l of s.links) {
         g.append(el("span", "quiet", l.role));
         const target = l.target;
+        // The item by name where the decode holds it, its citation on hover.
+        const named = l.name === null ? el("span", "figures", l.citation) : el("span", null, l.name);
+        named.title = l.citation;
         if (target) {
-          const b = el("button", "link figures", l.citation);
+          const b = el("button", "link");
+          b.append(named);
           b.dataset.key = `link ${l.role} ${l.citation}`;
           b.type = "button";
           b.addEventListener("click", () => this.#host.go(target));
           g.append(b);
-        } else g.append(el("span", "figures", l.citation));
+        } else g.append(named);
       }
       scroll.append(g);
     }

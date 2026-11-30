@@ -1088,7 +1088,8 @@ fn the_panel_shows_a_selected_transfer_in_full_and_an_access_with_its_links() {
             .unwrap()
             .1
     ));
-    h.get_by_label_contains("SWD/transfer/");
+    // Its link to its transfer, in SWD below, by name.
+    h.get_by_label_contains("the SWD transfer ");
     // JTAG on its own capture: the values a scan could not know, one sentence for each reason.
     let jtag = jtag_case(&jtag_fixture());
     let scan = (jtag.decoded[0].store.items().values())
@@ -1307,9 +1308,9 @@ fn read_as_lists_what_reads_it_and_a_link_selects_what_it_names() {
     h.get_by_label("select it").click();
     h.run();
     assert_eq!(h.state().selected, Some((1, reader)));
-    // The DP read's link to its transfer, in SWD below, selects the transfer again.
-    h.get_by_label(&format!("SWD/transfer/{}", transfer.id.anchor))
-        .click();
+    // The DP read's link to its transfer, in SWD below, named by its label, selects the transfer
+    // again.
+    h.get_by_label_contains("the SWD transfer Read DP ").click();
     h.run();
     assert_eq!(h.state().selected, Some((0, transfer.id)));
 }

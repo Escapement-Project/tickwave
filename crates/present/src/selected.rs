@@ -77,6 +77,9 @@ pub struct Link {
     pub role: String,
     pub citation: String,
     pub target: Option<(usize, Id)>,
+    /// The item it names in words, where the panel holds it: its analysis's name, its kind and its
+    /// fullest label, as "the SWD transfer Read AP 0x0C: OK".
+    pub name: Option<String>,
 }
 
 /// An item that reads the selected one: "read as AP read DRW 0x...  (ADIv5, its request)", and its
@@ -117,10 +120,22 @@ pub fn selected(
     let links = (item.links.iter())
         .map(|&(l, ref r)| {
             let (citation, target) = link_to(analyses, a, r);
+            let name = target.and_then(|(b, id)| {
+                let to = analyses.get(b)?;
+                let linked = to.items.get(&id)?;
+                let kind = &to.schema.kind(linked.id.kind)?.name;
+                let label = heading(to.schema, to.labels, to.items, linked);
+                // An item with no label of its own is headed by its kind.
+                Some(match label == kind.as_ref() {
+                    true => format!("the {} {kind}", to.name),
+                    false => format!("the {} {kind} {label}", to.name),
+                })
+            });
             Link {
                 role: link_role(schema, item, l).to_owned(),
                 citation,
                 target,
+                name,
             }
         })
         .collect();
@@ -389,7 +404,9 @@ mod tests {
             [Link {
                 role: "request".into(),
                 citation: "wire/transfer/1000".into(),
-                target: Some((0, low.id))
+                target: Some((0, low.id)),
+                // Headed by its kind, which has no label here: the kind once.
+                name: Some("the SWD transfer".into()),
             }]
         );
         let text = sel.as_text();

@@ -733,14 +733,17 @@ impl<'a> Panel<'a> {
                         let held = l.target.and_then(|(b, id)| {
                             Some((b, self.analyses.get(b)?.store.items().get(&id)?))
                         });
-                        let link =
-                            ui.add(egui::Label::new(self.figures(l.citation.clone())).sense(
-                                if held.is_some() {
-                                    Sense::click()
-                                } else {
-                                    Sense::hover()
-                                },
-                            ));
+                        // The item by name where the decode holds it, its citation on hover.
+                        let named = match &l.name {
+                            Some(name) => self.text(name.clone()),
+                            None => self.figures(l.citation.clone()),
+                        };
+                        let sense = match held {
+                            Some(_) => Sense::click(),
+                            None => Sense::hover(),
+                        };
+                        let link = ui.add(egui::Label::new(named).sense(sense));
+                        let link = link.on_hover_text(l.citation.clone());
                         if let Some((b, linked)) = held {
                             if link.hovered() {
                                 *lit = Some(span_of(linked));
