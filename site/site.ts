@@ -492,12 +492,18 @@ function openPage(): void {
     });
   }
 
+  /** Names in a sentence: "A", "A and B", "A, B and C". */
+  const listed = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
   /** The capture's channels in the table. False when it has none to take. */
   function show(described: Described): boolean {
     channels = described.channels;
     const what = kind === "saleae" ? "a Saleae Logic 2 binary export" : kind === "sigrok" ? "a sigrok session" : "a value change dump";
     byId("source").textContent = kind === "saleae" ? stem : files[0].name;
-    byId("source-facts").textContent = `${what}, with ${channels.length === 1 ? "one channel" : `${channels.length} channels`} tickwave can take.`;
+    // An analog channel the capture gives no unit: its values have none until one is typed in.
+    const unitless = channels.filter((c) => c.analog && !c.unit).map((c) => c.name);
+    const noUnit = unitless.length === 0 ? "" : ` ${listed(unitless)} ${unitless.length === 1 ? "has" : "have"} no unit in the capture: type one under Unit to give ${unitless.length === 1 ? "its values" : "their values"} one.`;
+    byId("source-facts").textContent = `${what}, with ${channels.length === 1 ? "one channel" : `${channels.length} channels`} tickwave can take.${noUnit}`;
     const skipped = described.skipped.map((s) => `${s.name}: ${s.reason}`);
     if (channels.length === 0) {
       say(`${byId("source").textContent} has no channels tickwave can take.`, skipped);
@@ -769,12 +775,20 @@ function openPage(): void {
     }
   }
 
-  /** What the conversion found, beside Save. */
+  /** What the conversion found, beside Save: how each analog channel is stored, in words. */
   function conversionFacts(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null): void {
-    const exact = codes.filter(([, bits]) => bits !== null).map(([n, bits]) => `${n} (${bits}-bit)`);
+    const exact = codes.filter(([, bits]) => bits !== null).map(([n, bits]) => `${n} (${bits} ${bits === 1 ? "bit" : "bits"})`);
     const f32 = codes.filter(([, bits]) => bits === null).map(([n]) => n);
+    const are = (n: number) => (n === 1 ? "is" : "are");
     byId("took").textContent = `${formatBytes(file.size)}, ${report ? "merged" : "converted"} in ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
-    found.textContent = report ? report.join(" ") : [exact.length ? `Exact codes: ${exact.join(", ")}.` : "", f32.length ? `Stored as f32: ${f32.join(", ")}.` : ""].filter(Boolean).join(" ");
+    found.textContent = report
+      ? report.join(" ")
+      : [
+          exact.length ? `${listed(exact)} ${are(exact.length)} stored exactly, as the capture's whole-number codes.` : "",
+          f32.length ? `${listed(f32)} ${are(f32.length)} stored as 32-bit floating point, to about 7 significant digits.` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
   }
 
   /** The capture in the view, shaped by the table: moved, trimmed and reordered as it says. */

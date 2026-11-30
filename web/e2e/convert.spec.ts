@@ -77,7 +77,7 @@ test("a Saleae export's folder: its channels in number order, named and converte
   await page.getByLabel("Name for digital_4_0").fill("SWCLK");
   const saved = await save(page);
   await expect(page.locator("#save")).toHaveText("Save swd50-cut.tickwave");
-  await expect(page.locator("#found")).toHaveText("Exact codes: VTREF (12-bit), I (10-bit).");
+  await expect(page.locator("#found")).toHaveText("VTREF (12 bits) and I (10 bits) are stored exactly, as the capture's whole-number codes.");
   const native = cli(["saleae", join(DATA, "saleae/swd50-cut"), "--channel", "analog_0=VTREF", "--channel", "analog_1=I", "--channel", "digital_4_0=SWCLK", "--unit", "I=mA"]);
   expect(saved.equals(native), "the saved recording is the CLI's").toBe(true);
   // The recording saved opens, with its facts; Shape again brings the settings back as they were.
@@ -202,6 +202,22 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   await page.locator("#meta").fill("no equals sign");
   await page.locator("#save").click();
   await expect(problem).toHaveText("Each metadata line is key = value; this one isn't: no equals sign");
+});
+
+test("a capture whose analog channels have no unit says so over the table, pointing at Unit, and the readout says so; how each is stored is said in words", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
+  await converted(page);
+  await expect(page.locator("#source-facts")).toHaveText("a sigrok session, with 14 channels tickwave can take. A0 and A1 have no unit in the capture: type one under Unit to give their values one.");
+  await expect(page.locator("#found")).toHaveText("A0 (1 bit) is stored exactly, as the capture's whole-number codes. A1 is stored as 32-bit floating point, to about 7 significant digits.");
+  // Cursor A on the plot: each analog channel's line says it has no unit.
+  const view = page.locator("#stage tickwave-view");
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Enter");
+  const lines = view.locator(".readout > .line");
+  await expect(lines.filter({ hasText: /^A0 / })).toHaveText(/ no unit$/);
+  await expect(lines.filter({ hasText: /^A1 / })).toHaveText(/ no unit$/);
 });
 
 test("a channel renamed in the table shows under its new name in the view as it is typed, with no new shape; Take none and Take all switch every row", async ({ page }) => {

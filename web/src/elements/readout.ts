@@ -9,6 +9,9 @@ import type { Plot } from "../render/plot.ts";
 import { channelSampleTick, inChannel, isAbort, readingStep, sampleAtOrBefore, spanned, type Ratio } from "../source.ts";
 import type { Loaded } from "./base.ts";
 
+/** An analog channel's line where the recording gives its values no unit. */
+export const NO_UNIT = "no unit";
+
 /** Cursor A's line after a tap placed it, which places nothing else: the next tap places B. */
 export const TAP_AGAIN = "Tap again to place B";
 
@@ -239,6 +242,8 @@ export class Readout {
         parts.push(item("B", figure(values[1])));
         if (values[0] !== null && values[1] !== null) parts.push(item("Δ", figure(values[1] - values[0])));
       }
+      // Where the recording gives its values no unit, its line says so rather than leave it out.
+      if (c.unit === "") parts.push(NO_UNIT);
       line(...parts);
     }
     // Each digital channel's pulse at cursor A, as the label at the pointer gives it.
