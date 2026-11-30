@@ -335,6 +335,21 @@ test("the crowded column under the pointer is washed across its track, and the p
   await expect(wash).toBeHidden();
 });
 
+test("an item a pixel wide is found with the pointer a pixel or two beside it", async ({ page }) => {
+  // The first WAIT, about a pixel wide in a 10 ms window.
+  const wait = 379_065_159;
+  const view = await open(page, `src=${RECORD}&window=${wait - 5_000_000}%20${wait + 5_000_000}`);
+  const box = await canvasBox(view);
+  const x = box.x + (await xOf(view, wait)) + 2.5;
+  const tip = view.locator(".reading");
+  const tips: string[] = [];
+  for (let lane = 0; lane < 5; lane++) {
+    await page.mouse.move(x, box.y + (await laneTop(view, lane)) + 12);
+    tips.push((await tip.isVisible()) ? ((await tip.textContent()) ?? "") : "");
+  }
+  expect(tips.some((t) => t.startsWith("WAIT")), JSON.stringify(tips)).toBe(true);
+});
+
 test("over a column of counts the tip says a click zooms in; once the window moves under a still pointer, the wash covers only a column of counts under it", async ({ page }) => {
   const view = await open(page, `src=${RECORD}`);
   const box = await canvasBox(view);

@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { drawTracks, laidOut, LANE_PX, PALE, PARTS_ROW, trackGutter, windowLayout, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
+import { boxAt, drawTracks, HIT_PX, laidOut, LANE_PX, PALE, PARTS_ROW, trackGutter, windowLayout, type Box, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
 import { squeezeFor } from "../src/render/fit.ts";
 import type { DensityRow, ItemAnswer, LaneAnswer } from "../src/decode/protocol.ts";
 import type { Palette } from "../src/palette.ts";
@@ -382,4 +382,18 @@ test("a crowded track draws its summary rows' items as boxes beside its other ro
   assert.deepEqual(session.ticks, [], "the session outlined, not ticked");
   // A transfer selected, which the track counts: ticked at its start.
   assert.deepEqual(draw({ analysis: 0, key: { anchor: 40, kind: 4, disc: 0 }, start: 40 }).ticks, [39]);
+});
+
+test("a box a pixel wide is found a few pixels beside it; a box under the pointer wins over a nearer one beside it; nothing past HIT_PX", () => {
+  const box = (x0: number, x1: number, y0 = 0, y1 = 24) => ({ x0, x1, y0, y1 }) as unknown as Box;
+  const thin = box(100, 101);
+  const wide = box(110, 200);
+  assert.equal(boxAt([thin, wide], 102.5, 10), thin);
+  assert.equal(boxAt([thin, wide], 98, 10), thin);
+  assert.equal(boxAt([thin, wide], 101 + HIT_PX + 0.5, 10), null);
+  assert.equal(boxAt([thin, wide], 109, 10), wide);
+  // Over the wide box, the thin one 2 px away is not taken.
+  assert.equal(boxAt([box(110, 111), wide], 112, 10), wide);
+  // Another row's box is not found from this one.
+  assert.equal(boxAt([box(100, 101, 30, 54)], 102, 10), null);
 });

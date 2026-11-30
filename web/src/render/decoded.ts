@@ -456,11 +456,21 @@ function parts(d: DrawTracks, row: TrackRow, top: number, list: NonNullable<Lane
   }
 }
 
-/** The box under (x, y), if any: the last drawn, which is on top. */
+/** How far beside a box, in CSS pixels, the pointer still finds it: an item a pixel wide, as a WAIT
+ * is where it first draws, takes no pixel-exact aim. */
+export const HIT_PX = 3;
+
+/** The box under (x, y), if any: the last drawn, which is on top; else the nearest in its row within
+ * `HIT_PX` of x. */
 export function boxAt(boxes: readonly Box[], x: number, y: number): Box | null {
+  let near: Box | null = null;
+  let gap = HIT_PX;
   for (let i = boxes.length - 1; i >= 0; i--) {
     const b = boxes[i];
-    if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return b;
+    if (y < b.y0 || y > b.y1) continue;
+    if (x >= b.x0 && x <= b.x1) return b;
+    const d = x < b.x0 ? b.x0 - x : x - b.x1;
+    if (d <= gap && (near === null || d < gap)) [near, gap] = [b, d];
   }
-  return null;
+  return near;
 }
