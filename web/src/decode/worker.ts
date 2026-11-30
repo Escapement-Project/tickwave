@@ -609,7 +609,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     case "text": {
       const o = await opened(m.key);
       await until(o, () => !o.reading, signal);
-      return JSON.parse(o.session.text(m.analysis, m.lines[0], m.lines[1])) as TextPage;
+      return JSON.parse(o.session.text(m.analysis, m.lines[0], m.lines[1], m.columns)) as TextPage;
     }
     case "aliasState": {
       const o = await opened(m.key);

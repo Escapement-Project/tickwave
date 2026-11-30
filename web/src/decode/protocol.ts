@@ -81,7 +81,7 @@ export type DecodeRequest =
    * condition, and the row of `item` where it lists it: `ListPage`. */
   | { id: number; op: "list"; key: string; analysis: number; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number]; item: ItemKey | null }
   /** Lines [a, b) of an analysis's text: `TextPage`. */
-  | { id: number; op: "text"; key: string; analysis: number; lines: readonly [number, number] }
+  | { id: number; op: "text"; key: string; analysis: number; lines: readonly [number, number]; columns: number }
   /** Where alias `alias` stands in this decode, and whether its chain's settings differ from the
    * recording's: `AliasState`, or null for no alias of that id. */
   | { id: number; op: "aliasState"; key: string; alias: string }

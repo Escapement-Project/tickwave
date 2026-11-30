@@ -504,7 +504,7 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     let conditions = s.list(0, &[], true, 0..1000, None);
     assert!(conditions["total"].as_u64().unwrap() <= list["total"].as_u64().unwrap());
     // SWD declares no text: the tab answers none.
-    assert_eq!(s.text(0, 0..10)["total"], 0);
+    assert_eq!(s.text(0, 0..10, 0)["total"], 0);
     assert!(
         s.select(
             0,
@@ -530,8 +530,8 @@ fn mem_aps_text_is_its_reads_words() {
     // The first reads, from the start.
     s.window(&window(0, 400_000, 1200.0)).unwrap();
     settled_answer(&mut s);
-    settle(&mut s, |s| s.text(2, 0..1)["reading"] == false);
-    let text = s.text(2, 0..1);
+    settle(&mut s, |s| s.text(2, 0..1, 0)["reading"] == false);
+    let text = s.text(2, 0..1, 0);
     let line = text["lines"][0]["text"]
         .as_str()
         .unwrap_or_default()
@@ -547,7 +547,31 @@ fn mem_aps_text_is_its_reads_words() {
         .map(shown)
         .collect();
     assert!(line.starts_with(&words), "{line:?} starts {words:?}");
-    assert_eq!(s.text(1, 0..1)["total"], 0, "ADIv5 declares none");
+    assert_eq!(s.text(1, 0..1, 0)["total"], 0, "ADIv5 declares none");
+    // Rows of 8 characters at most, as a narrow panel asks: the first line's rows put back
+    // together are the line, the rows after its first carry no time, and each character keeps
+    // its item.
+    let whole = s.text(2, 0..1, 0)["lines"][0].clone();
+    let narrow = s.text(2, 0..usize::MAX, 8);
+    assert!(
+        narrow["total"].as_u64() > text["total"].as_u64(),
+        "{narrow}"
+    );
+    let n = line.chars().count().div_ceil(8);
+    let rows: Vec<&Value> = narrow["lines"].as_array().unwrap().iter().take(n).collect();
+    let joined: String = rows.iter().map(|r| r["text"].as_str().unwrap()).collect();
+    assert_eq!(joined, line);
+    assert!(
+        rows.iter()
+            .all(|r| r["text"].as_str().unwrap().chars().count() <= 8)
+    );
+    assert_eq!(rows[0]["time"], whole["time"]);
+    assert!(rows[1..].iter().all(|r| r["time"] == ""), "{rows:?}");
+    let from: Vec<Value> = rows
+        .iter()
+        .flat_map(|r| r["from"].as_array().unwrap().clone())
+        .collect();
+    assert_eq!(&from, whole["from"].as_array().unwrap());
 }
 
 #[test]

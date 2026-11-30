@@ -282,8 +282,8 @@ impl DecodeSession {
             .to_string())
     }
 
-    pub fn text(&self, analysis: usize, from: usize, to: usize) -> String {
-        self.s.text(analysis, from..to).to_string()
+    pub fn text(&self, analysis: usize, from: usize, to: usize, columns: usize) -> String {
+        self.s.text(analysis, from..to, columns).to_string()
     }
 
     pub fn change(&mut self, change: &str) -> Result<(), JsError> {

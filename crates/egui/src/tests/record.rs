@@ -1029,6 +1029,46 @@ fn said(d: &Decode) -> Vec<String> {
     (0..r.lanes.len()).map(|k| r.recorded(k)).collect()
 }
 
+/// The Decoders tab's record line wraps where the panel is too narrow for it, rather than lose its
+/// end: MEM-AP's, under SWD and ADIv5, from the pass, on a recording with no record, takes two
+/// lines of the panel's width.
+#[test]
+fn the_record_line_wraps_in_a_narrow_panel() {
+    use crate::panel::Tab;
+    use egui_kittest::kittest::Queryable;
+    let swd = fixture("identify-swd.tickwave");
+    let recipe = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+                  inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n\n[[decode]]\nid = \"adi\"\n\
+                  decoder = \"adiv5\"\nversion = 1\ninputs = { transfers = { analysis = \"swd\" } }\n\n\
+                  [[decode]]\nid = \"mem\"\ndecoder = \"mem-ap\"\nversion = 1\n\
+                  inputs = { accesses = { analysis = \"adi\" } }\n";
+    let mut h = view(
+        &swd,
+        recipe,
+        &["SWCLK", "SWDIO"],
+        378_200_000..378_500_000,
+        1280.0,
+    );
+    h.state_mut().decoded.panel.tab = Tab::Decoders;
+    h.run_steps(8);
+    let said = "From the pass, as the recording has no decode record.";
+    let lines: Vec<f32> = h
+        .get_all_by_label(said)
+        .map(|n| n.rect().height())
+        .collect();
+    let one = h
+        .get_all_by_label_contains("decoder, version")
+        .next()
+        .unwrap()
+        .rect()
+        .height();
+    assert_eq!(lines.len(), 3, "a record line an analysis");
+    assert!(
+        lines.iter().any(|&t| t > 1.5 * one),
+        "{lines:?} against a line's {one}"
+    );
+}
+
 /// A setting changed in the Decoders tab leaves its chain's part of the record stale: that chain
 /// decodes from its start with its forward pass, its window provisional until the pass is past
 /// it, while the other chain keeps the record, held. Changed back, the chain takes the record

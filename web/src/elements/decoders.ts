@@ -31,6 +31,8 @@ export const DECODERS_CSS = `
 .panel .analysis .head { display: flex; gap: 10px; align-items: baseline; }
 .panel .analysis .name { font-weight: 600; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* An analysis's own lines wrap where the panel is narrow, as at 390, rather than lose their ends. */
+.panel .line.wraps { white-space: normal; overflow-wrap: anywhere; }
 .panel .section { font-weight: 600; padding-top: 4px; }
 .panel .stepper, .panel .typed { display: inline-flex; gap: 6px; align-items: baseline; }
 .panel .stepper button, .panel .typed button, .panel .adding button { min-height: 22px; padding: 0 7px; font-size: 12px; }
@@ -226,7 +228,7 @@ export class DecodersTab {
     box.append(head);
     const from = info.reads === null ? null : (a.analyses[info.reads]?.label ?? "an analysis");
     // The decoder in words, the worker's on hover.
-    const what = el("div", "quiet line", `${info.decoder} decoder, version ${info.version}${from === null ? "" : `, reading ${from}`}`);
+    const what = el("div", "quiet line wraps", `${info.decoder} decoder, version ${info.version}${from === null ? "" : `, reading ${from}`}`);
     what.title = `${info.decoder} ${info.version}`;
     box.append(what);
     if (info.reads === null) {
@@ -255,7 +257,7 @@ export class DecodersTab {
     const progress = el("div", "figures line pass", pass(this.#host.decoding().progress[k]));
     progress.dataset.pass = String(k);
     // One line whatever it says, in plain words; the worker's on hover.
-    const record = el("div", "quiet line", info.recordSaid);
+    const record = el("div", "quiet line wraps", info.recordSaid);
     record.title = `${info.recordSaid}\n${info.record}`;
     box.append(progress, record);
     if (info.settings.length > 0) {

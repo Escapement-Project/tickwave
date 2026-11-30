@@ -1135,7 +1135,7 @@ impl Session {
 
     /// Lines `from..to` of analysis `a`'s text, each with its start on the axis and as a time,
     /// and the item each character came from: none while its store is still being read.
-    pub fn text(&self, a: usize, lines: Range<usize>) -> Json {
+    pub fn text(&self, a: usize, lines: Range<usize>, columns: usize) -> Json {
         let r = &self.running;
         let (Some(index), Some(lane)) = (self.indexes.get(a), r.lanes.get(a)) else {
             return json!({"reading": true, "total": 0, "lines": []});
@@ -1144,12 +1144,24 @@ impl Session {
             return json!({"reading": true, "total": 0, "lines": []});
         }
         let all = index.lines();
+        // Each line as rows of `columns` characters at most, as the panel is wide: a row is a
+        // line's chunk, by its line and its first character.
+        let columns = if columns == 0 { usize::MAX } else { columns };
+        let rows: Vec<(usize, usize)> = (all.iter().enumerate())
+            .flat_map(|(k, l)| {
+                let n = l.text.chars().count();
+                (0..n.div_ceil(columns).max(1)).map(move |c| (k, c * columns))
+            })
+            .collect();
         let tb = r.recording.timebase();
-        let range = lines.start.min(all.len())..lines.end.min(all.len());
+        let range = lines.start.min(rows.len())..lines.end.min(rows.len());
         let window = self.window_asked();
-        let out: Vec<Json> = (all[range].iter())
-            .map(|l| {
+        let out: Vec<Json> = (rows[range].iter())
+            .map(|&(k, at)| {
+                let l = &all[k];
                 let (items, from) = l.items();
+                let text: String = l.text.chars().skip(at).take(columns).collect();
+                let from = &from[at.min(from.len())..(at.saturating_add(columns)).min(from.len())];
                 let items: Vec<Json> = (items.into_iter())
                     .map(|id| {
                         let (start, end) = self
@@ -1158,16 +1170,21 @@ impl Session {
                         json!({"key": Key::from(id), "start": start, "end": end})
                     })
                     .collect();
+                // A line's later rows carry no time: they go on from the row above.
+                let time = match at {
+                    0 => escapement_tickwave_present::time(&lane.map, tb, l.start),
+                    _ => String::new(),
+                };
                 json!({
                     "start": lane.map.axis_saturating(l.start) as f64,
-                    "time": escapement_tickwave_present::time(&lane.map, tb, l.start),
-                    "text": l.text,
+                    "time": time,
+                    "text": text,
                     "items": items,
                     "from": from,
                 })
             })
             .collect();
-        json!({"reading": false, "total": all.len(), "lines": out})
+        json!({"reading": false, "total": rows.len(), "lines": out})
     }
 
     /// Makes a change the Decoders tab asked for: `{"settings": {"analysis", "values"}}`,

@@ -404,8 +404,12 @@ export class TickwaveView extends TickwaveElement {
     this.#panel = new DecodePanel({
       analyses: () => this.#decode?.analyses?.analyses ?? [],
       list: (a, hidden, conditions, rows, item) => this.#decode?.list(a, hidden, conditions, rows, item) ?? Promise.resolve(null),
-      text: (a, lines) => this.#decode?.text(a, lines) ?? Promise.resolve(null),
+      text: (a, lines, columns) => this.#decode?.text(a, lines, columns) ?? Promise.resolve(null),
       go: (at) => void this.#select(at, true),
+      widestTime: () => {
+        const l = this.#loaded;
+        return l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : null;
+      },
       seek: (which) => this.#seek(which),
       back: () => this.#plotBox.focus(),
       copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),

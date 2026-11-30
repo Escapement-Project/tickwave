@@ -208,9 +208,8 @@ impl Panel<'_> {
             ),
         };
         ui.label(self.figures(pass));
-        // One line whatever it says, so a change of it moves nothing under the reader, in plain
-        // words; the worker's on hover.
-        let record = ui.add(egui::Label::new(self.quiet(a.record_said.clone())).truncate());
+        // In plain words, wrapped where the panel is narrow rather than cut; the worker's on hover.
+        let record = ui.add(egui::Label::new(self.quiet(a.record_said.clone())).wrap());
         record.on_hover_text(format!("{}\n{}", a.record_said, a.record));
         let applies: Vec<_> = (def.settings.iter().enumerate())
             .filter(|(_, d)| d.applies_to(a.bound.input()))

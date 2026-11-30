@@ -751,6 +751,75 @@ test("Enter on previous back to the first item, and again there, where it looks 
   expect(await active(view)).toBe("tab:Selected");
 });
 
+test.describe("at 390", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("in the Decoders tab, an analysis's decoder and record lines wrap rather than lose their ends", async ({ page }) => {
+    const recipe =
+      '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n' +
+      '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n\n' +
+      '[[decode]]\nid = "mem"\ndecoder = "mem-ap"\nversion = 1\ninputs = { accesses = { analysis = "adi" } }\n';
+    const view = await open(page, "src=fixtures/identify-swd.tickwave");
+    await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), recipe);
+    await view.locator(".toolbar button.panel-open").click();
+    await view.locator("[role=tab][data-tab=decoders]").click();
+    const lines = view.locator(".panel .analysis .quiet.line");
+    await expect(lines.filter({ hasText: "From the pass" })).toHaveCount(3, { timeout: 20_000 });
+    const cut = await lines.evaluateAll((ls) => ls.filter((l) => l.scrollWidth > l.clientWidth + 1).map((l) => l.textContent));
+    expect(cut).toEqual([]);
+  });
+
+  test("the Text tab wraps a long line onto the rows under it, which carry no time, and no row runs past the panel's edge", async ({ page }) => {
+    const recipe =
+      '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n' +
+      '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n\n' +
+      '[[decode]]\nid = "mem"\ndecoder = "mem-ap"\nversion = 1\ninputs = { accesses = { analysis = "adi" } }\n';
+    const view = await open(page, `src=${RECORD}`);
+    await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), recipe);
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(3);
+    await settled(view);
+    await view.locator(".toolbar button.panel-open").click();
+    await view.locator("[role=tab][data-tab=text]").click();
+    const rows = view.locator(".panel .rows.text .row");
+    await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+    const laid = await view.locator(".panel .rows.text").evaluate((box) => {
+      const edge = box.getBoundingClientRect().right;
+      return [...box.querySelectorAll(".row")].map((r) => ({
+        time: r.querySelector(".time")!.textContent,
+        right: r.querySelector(".label")!.getBoundingClientRect().left + (r.querySelector(".label") as HTMLElement).scrollWidth,
+        edge,
+      }));
+    });
+    expect(laid.filter((r) => r.right > r.edge + 1), JSON.stringify(laid.slice(0, 3))).toEqual([]);
+    expect(laid.some((r) => r.time === ""), "a line wraps onto a row of its own").toBe(true);
+  });
+});
+
+test("the Text tab's time column is as wide as the recording's length reads, so a 641 µs recording's times fill it", async ({ page }) => {
+  const recipe = readFileSync("fixtures/jtag-dap.recipe.toml", "utf8");
+  const view = await open(page, "src=fixtures/jtag-dap.record.tickwave");
+  // No tables: the Panel button binds a decode of none, which the recipe then sets.
+  await view.locator(".toolbar button.panel-open").click();
+  await expect(view.locator(".panel .body")).toContainText("Nothing decoded yet");
+  await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), recipe);
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length), { timeout: 20_000 }).toBe(4);
+  await settled(view);
+  await view.locator("[role=tab][data-tab=text]").click();
+  await expect(view.locator(".panel .rows.text .row").first()).toBeVisible({ timeout: 20_000 });
+  // The column, and the widest time drawn in it, by its text's own box.
+  const [column, widest] = await view.locator(".panel .rows.text").evaluate((box) => {
+    const range = document.createRange();
+    const widths = [...box.querySelectorAll(".row .time")].filter((t) => t.textContent).map((t) => {
+      range.selectNodeContents(t);
+      return range.getBoundingClientRect().width;
+    });
+    return [parseFloat((box as HTMLElement).style.getPropertyValue("--time-width")), Math.max(...widths)];
+  });
+  // Times in µs to the nanosecond, as the length's "641.200 µs" reads, not "000.000000 ms".
+  expect(column - widest, `${column} for ${widest}`).toBeGreaterThanOrEqual(0);
+  expect(column - widest, `${column} for ${widest}`).toBeLessThan(2);
+});
+
 test("the stepper goes on from the selected item where an annotation of its kind names it: with the second of three selected, › goes to the third", async ({ page }) => {
   const reads = ["wire/transfer/377095057", "wire/transfer/377230978", "wire/transfer/377278181"];
   const text =

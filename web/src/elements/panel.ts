@@ -63,6 +63,7 @@ export const PANEL_CSS = `
 .panel .row .kind { color: var(--ink-2, GrayText); flex: none; width: var(--kind-width, auto); }
 .panel .row .label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .panel .row .mark { flex: none; color: var(--attention-ink, CanvasText); font-weight: 600; }
+.panel .rows.text .row .time { min-width: var(--time-width, auto); }
 .panel .row .char:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 /* The selected item's characters, outlined in ink as its box is on the track. */
 .panel .row .char.picked { outline: 1px solid var(--ink, CanvasText); outline-offset: -1px; border-radius: 2px; }
@@ -87,9 +88,12 @@ export interface PanelHost extends DecodersHost {
   /** The analyses as bound. */
   analyses(): readonly AnalysisInfo[];
   list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<ListPage | null>;
-  text(analysis: number, lines: readonly [number, number]): Promise<TextPage | null>;
+  /** Rows `lines` of the analysis's text, each line as rows of `columns` characters at most. */
+  text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null>;
   /** Selects the item, bringing it into view where the window doesn't show it whole. */
   go(at: ItemAt): void;
+  /** The recording's length as a time reads, at its finest step: as wide as an item's time gets. */
+  widestTime(): string | null;
   /** The selected item's previous or next of its kind, where the window's items hold none: whether
    * one was found and selected. */
   seek(which: "previous" | "next"): Promise<boolean>;
@@ -101,6 +105,11 @@ export interface PanelHost extends DecodersHost {
   /** The panel was shown, or put away. */
   shown(open: boolean): void;
 }
+
+/** A row's gap between its time and its text, and its padding at either side, in CSS pixels, as
+ * the panel's styles set them. */
+const TEXT_GAP = 12;
+const TEXT_PAD = 4;
 
 /** The List's Copy, and what it says once it has copied, for `COPIED_MS`. */
 const COPY = ["Copy", "Copied"] as const;
@@ -174,6 +183,8 @@ export class DecodePanel {
   /** The List's Copy and Download, while it shows. */
   #saving: HTMLButtonElement[] = [];
   #copiedTimer = 0;
+  /** The characters a Text row holds, as the panel was wide when the tab was drawn. */
+  #columns = 0;
   #copiedUntil = 0;
   /** The steps a seek past the window found nothing for, for the item shown. */
   #seekedNone = new Set<"previous" | "next">();
@@ -835,11 +846,34 @@ export class DecodePanel {
     rows.setAttribute("aria-label", `${analyses[a].label}: text`);
     rows.append(el("div", "spacer"));
     rows.addEventListener("scroll", () => this.#drawRows());
+    rows.classList.add("text");
     this.#rowsEl = rows;
     parts.push(rows);
     this.#body.replaceChildren(...parts);
+    this.#columns = this.#textColumns(rows);
     this.#text = paged(this.#text.version + 1);
     this.#fetchText();
+  }
+
+  /** How many of a line's characters a row of `rows` holds beside its time, so a long line wraps
+   * onto the rows under it rather than running off the panel's edge. Its time's width is set on
+   * `rows`, so a line's later rows, which carry none, stand where its first row's text does. */
+  #textColumns(rows: HTMLElement): number {
+    const probe = (cls: string, text: string) => {
+      const s = el("span", cls, text);
+      s.style.position = "absolute";
+      s.style.visibility = "hidden";
+      rows.append(s);
+      const w = s.getBoundingClientRect().width;
+      s.remove();
+      return w;
+    };
+    // The widest a character shows, as a byte not printable shows: \xff.
+    const char = probe("label figures", "\\xff".repeat(8)) / 32;
+    const time = Math.ceil(probe("time figures", this.#host.widestTime() ?? "000.000000\u00a0ms"));
+    rows.style.setProperty("--time-width", `${time}px`);
+    const room = rows.clientWidth - time - TEXT_GAP - 2 * TEXT_PAD;
+    return char > 0 && room > 0 ? Math.max(8, Math.floor(room / char)) : 0;
   }
 
   #fetchText(): void {
@@ -851,7 +885,7 @@ export class DecodePanel {
     const text = this.#text;
     const version = text.version;
     for (let i = start; i < start + PAGE; i++) text.asked.add(i);
-    void this.#host.text(a, [start, start + PAGE]).then((page) => {
+    void this.#host.text(a, [start, start + PAGE], this.#columns).then((page) => {
       if (!page || this.#text.version !== version || this.#tab !== "text") return;
       text.answered = true;
       text.total = page.total;

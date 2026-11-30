@@ -163,8 +163,10 @@ export class Decoding {
     return call({ op: "list", key: this.key, analysis, hidden, conditions, rows, item }, signal);
   }
 
-  text(analysis: number, lines: readonly [number, number], signal?: AbortSignal): Promise<TextPage> {
-    return call({ op: "text", key: this.key, analysis, lines }, signal);
+  /** Rows `lines` of analysis `analysis`'s text, each line as rows of `columns` characters at most
+   * (0: a row a line). */
+  text(analysis: number, lines: readonly [number, number], columns: number, signal?: AbortSignal): Promise<TextPage> {
+    return call({ op: "text", key: this.key, analysis, lines, columns }, signal);
   }
 
   aliasState(alias: string): Promise<AliasState | null> {

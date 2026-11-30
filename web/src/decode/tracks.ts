@@ -364,8 +364,8 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.list(analysis, hidden, conditions, rows, item) : Promise.resolve(null);
   }
 
-  text(analysis: number, lines: readonly [number, number]): Promise<TextPage | null> {
-    return this.#decoding ? this.#decoding.text(analysis, lines) : Promise.resolve(null);
+  text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null> {
+    return this.#decoding ? this.#decoding.text(analysis, lines, columns) : Promise.resolve(null);
   }
 
   close(): void {
