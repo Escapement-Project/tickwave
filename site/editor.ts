@@ -179,9 +179,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline array:
    * the change stays in the view. */
   const UNWRITTEN = "The decoders' change can't go into the sidecar";
+  /** What the last save said it did, until the next change. */
+  let done: string | null = null;
   // A new file reads as one not saved yet until its first save, not as one with changes.
   const showState = () => {
-    state.textContent = text === null || sidecar.held ? "" : saved === null ? "New sidecar, not saved yet" : text === saved ? "" : "Changes not saved";
+    state.textContent = text === null || sidecar.held ? "" : saved === null ? "New sidecar, not saved yet" : text === saved ? (done ?? "") : "Changes not saved";
   };
   const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 : text !== saved);
   const warnOnLeave = (e: BeforeUnloadEvent) => {
@@ -293,6 +295,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     }
     text = next.text;
     hand = next.hand;
+    done = null;
     resolved = list;
     roles = declared;
     decodeTables = read;
@@ -516,6 +519,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 0);
       saved = body;
+      done = `Downloaded ${ownName}`;
       showState();
       return;
     }
@@ -533,6 +537,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (r.ok) {
       etag = r.headers.get("ETag");
       saved = body;
+      done = `Saved ${ownName}`;
       showState();
       if (!sidecar.annotations) {
         // The file is there now: the address names it, so the page opens with it again.

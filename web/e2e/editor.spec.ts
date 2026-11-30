@@ -77,7 +77,11 @@ test("a new annotation over the selection goes at the end of the sidecar, which 
   expect(await handed(view)).toBe(SIDECAR + table);
   const saved = await download(page);
   expect(saved).toEqual({ name: "identify-swd.annotations.toml", text: SIDECAR + table });
-  await expect(page.locator("#edit-state")).toHaveText("");
+  await expect(page.locator("#edit-state")).toHaveText("Downloaded identify-swd.annotations.toml");
+  // The next change says so again.
+  await page.locator("#note-label").fill("A burst of clocks, then");
+  await page.locator("#note-apply").click();
+  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
 });
 
 test("on a recording with no sidecar, the lane the editor adds takes a click as a row does, placing cursor A, and the state says the new sidecar isn't saved yet until its first save", async ({ page }) => {
@@ -97,7 +101,7 @@ test("on a recording with no sidecar, the lane the editor adds takes a click as 
   await expect(page.locator("#note-title")).toHaveText("a-burst-of-clocks");
   await expect(state).toHaveText("New sidecar, not saved yet");
   await download(page);
-  await expect(state).toHaveText("");
+  await expect(state).toHaveText("Downloaded identify-swd.annotations.toml");
   await page.locator("#note-label").fill("Clocks");
   await page.locator("#note-apply").click();
   await expect(state).toHaveText("Changes not saved");
@@ -306,7 +310,7 @@ test("served by tickwave open, the sidecar is saved in place, over the version r
   await page.locator("#note-apply").click();
   await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
   await save.click();
-  await expect(page.locator("#edit-state")).toHaveText("");
+  await expect(page.locator("#edit-state")).toHaveText("Saved identify-swd.annotations.toml");
   expect(puts[0].headers["content-type"]).toBe("application/toml");
   expect(puts[0].headers["if-match"]).toBe('"read"');
   expect(puts[0].body).toBe(await handed(view));
