@@ -214,6 +214,9 @@ export interface DecoderState {
   readonly why: string | null;
 }
 
+/** The keys that scroll a page, which `reveal` takes as the reader's own scroll. */
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
 /** The element that scrolls `from` into view: its nearest ancestor, across shadow roots, whose
  * content overflows it, else the page. */
 function scroller(from: Element): Element | null {
@@ -1875,13 +1878,39 @@ export class TickwaveView extends TickwaveElement {
 
   /** Opens the view at an annotation, over `span` if one is given, brings it into sight and, once it
    * has drawn, puts the focus on its plot: what a reference, an inset or a chart's point does when the
-   * reader asks for the recording. Where the focus has moved meanwhile, by the reader or a page's
-   * script, it stays there. */
+   * reader asks for the recording. The box opening is a few lines tall and grows as the view draws:
+   * once drawn, where its plot, or the panel's top with an item selected, isn't in sight, it is
+   * brought into sight again, from its top as far as the screen holds it, unless the reader has
+   * scrolled meanwhile. Where the focus has moved meanwhile, by the reader or a page's script, it
+   * stays there. */
   async reveal(id: string, span?: { start: number; end: number } | null): Promise<void> {
     const from = deepActiveElement();
     const shown = this.show(id, span);
-    this.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
-    await shown;
+    const behavior = reducedMotion() ? "auto" : "smooth";
+    this.scrollIntoView({ block: "nearest", behavior });
+    // The reader's own scroll while the view draws: the wheel, a finger, the keys that scroll, or a
+    // press, as on the scrollbar.
+    let moved = false;
+    const scrolled = (e: Event) => {
+      if (!(e instanceof KeyboardEvent) || SCROLL_KEYS.has(e.key)) moved = true;
+    };
+    const kinds = ["wheel", "touchmove", "keydown", "pointerdown"];
+    for (const k of kinds) addEventListener(k, scrolled, { capture: true, passive: true });
+    try {
+      await shown;
+    } finally {
+      for (const k of kinds) removeEventListener(k, scrolled, { capture: true });
+    }
+    const page = scroller(this);
+    const inner = page && page !== document.scrollingElement ? page.getBoundingClientRect() : null;
+    const [top, bottom] = inner ? [inner.top, inner.bottom] : [0, window.visualViewport?.height ?? window.innerHeight];
+    const plot = this.#plot.canvas.getBoundingClientRect();
+    const selected = this.#selectedItem !== null && !this.#panel.el.hidden;
+    const inSight = plot.top >= top - 0.5 && plot.bottom <= bottom + 0.5 && (!selected || this.#panel.el.getBoundingClientRect().top < bottom);
+    if (!moved && !inSight) {
+      const tall = this.getBoundingClientRect().height > bottom - top;
+      this.scrollIntoView({ block: tall ? "start" : "nearest", behavior });
+    }
     if (deepActiveElement() === from) this.#plotBox.focus({ preventScroll: true });
   }
 

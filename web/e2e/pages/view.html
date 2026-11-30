@@ -15,6 +15,8 @@
   ?style=   the view's style attribute
   ?below  put the view and a reference to it below the fold
   ?last  put nothing after the view, so the page ends with it
+  ?near  put the reference at the page's top, before the view, rather than after it
+  ?cite=  what the reference cites (default the annotation dpidr-read)
   ?firstRead=N  the decoder's first read of the head, in bytes
   ?after=N&fail=S, ?after=N&stall=MS, ?until=M  passed on to the server with the recording's URL
 -->
@@ -37,11 +39,13 @@ if (q.get("style")) view.setAttribute("style", q.get("style"));
 if (q.has("shaping")) view.setAttribute("shaping", "");
 const ref = document.createElement("tickwave-ref");
 ref.setAttribute("for", "v");
-ref.setAttribute("annotation", "dpidr-read");
+ref.setAttribute("annotation", q.get("cite") ?? "dpidr-read");
 ref.textContent = "the first read";
 if (q.has("below")) document.getElementById("spacer").style.height = "3000px";
 document.getElementById("here").append(view);
-document.getElementById("far").append("See ", ref, ".");
+const near = Object.assign(document.createElement("p"), { id: "near" });
+if (q.has("near")) document.body.prepend(near);
+(q.has("near") ? near : document.getElementById("far")).append("See ", ref, ".");
 if (q.has("last")) for (const id of ["after", "far"]) document.getElementById(id).remove();
 </script>
 </head>

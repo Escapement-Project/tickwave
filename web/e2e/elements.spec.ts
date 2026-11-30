@@ -323,6 +323,64 @@ test("reveal() opens the view at an annotation and puts the focus on its plot on
   expect(await view.evaluate((v) => [document.activeElement === v, v.shadowRoot!.activeElement?.getAttribute("part")])).toEqual([true, "plot"]);
 });
 
+/** A reference before a closed view at the page's foot opened by its Open, a click on its text or
+ * a tap on its inset's Open: where the plot and the panel are on screen once the view has drawn
+ * with the cited transfer selected, and the screen's height. */
+async function revealedAtTheFoot(page: Page, tap: boolean): Promise<{ plot: number[]; panel: number; screen: number }> {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`${VIEW}?src=fixtures/decoding.record.tickwave&below&near&last&cite=wire/transfer/377095057`);
+  const ref = page.locator("tickwave-ref");
+  const view = page.locator("#v");
+  if (tap) {
+    await ref.tap();
+    await ref.locator("tickwave-inset .open").tap({ timeout: 20_000 });
+  } else await ref.click();
+  await expect(view).toHaveAttribute("open", "");
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation ?? null), { timeout: 20_000 }).toBe("wire/transfer/377095057");
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  return view.evaluate((v) => {
+    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const p = v.shadowRoot!.querySelector(".panel")!.getBoundingClientRect();
+    return { plot: [Math.round(c.top), Math.round(c.bottom)], panel: Math.round(p.top), screen: window.innerHeight };
+  });
+}
+
+test("a reference's Open, with the view at the page's foot, scrolls once the view has its height: the plot in sight, and the panel's top", async ({ page }) => {
+  const at = await revealedAtTheFoot(page, false);
+  expect(at.plot[0] >= 0 && at.plot[1] <= at.screen && at.panel < at.screen, JSON.stringify(at)).toBe(true);
+});
+
+test.describe("at 390 on a touch screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("a reference's inset's Open, with the view at the page's foot, scrolls once the view has its height: the plot in sight, and the panel's top", async ({ page }) => {
+    const at = await revealedAtTheFoot(page, true);
+    expect(at.plot[0] >= 0 && at.plot[1] <= at.screen && at.panel < at.screen, JSON.stringify(at)).toBe(true);
+  });
+});
+
+test("a reference's Open with a slow load brings the opening view into sight at once, and where the reader scrolls before it has drawn, the page stays where they left it", async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  // Every read of the recording after the first waits 600 ms.
+  const tag = `stall-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
+  await page.goto(`${VIEW}?src=fixtures/decoding.record.tickwave&below&near&last&cite=wire/transfer/377095057&tag=${tag}&after=0&stall=600`);
+  const view = page.locator("#v");
+  const scrolled = () => page.evaluate(() => Math.round(window.scrollY));
+  const before = await scrolled();
+  await page.locator("tickwave-ref").click();
+  await expect.poll(scrolled).toBeGreaterThan(before);
+  expect(await view.evaluate((v) => (v as unknown as { selectedItem: unknown }).selectedItem)).toBeNull();
+  const first = await scrolled();
+  await page.mouse.wheel(0, -150);
+  await expect.poll(scrolled).toBeLessThan(first);
+  const left = await scrolled();
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation ?? null), { timeout: 30_000 }).toBe("wire/transfer/377095057");
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  expect(await scrolled()).toBe(left);
+});
+
 test("reveal() leaves the focus where the reader moved it before the view had drawn", async ({ page }, info) => {
   // Every read of the recording waits 600 ms, so the view draws well after the click below.
   await page.goto(`${VIEW}?annotations=fixtures/identify-swd.annotations.toml&tag=reveal-${info.project.name}-${info.repeatEachIndex}-${Date.now()}&after=0&stall=600`);
