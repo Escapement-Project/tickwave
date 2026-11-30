@@ -479,6 +479,88 @@ test("on the Open page a change in the tab goes into the sidecar's text, which t
   await expect.poll(() => settings(page.locator("tickwave-view"))).toMatchObject({ turnaround: 2 });
 });
 
+/** From the page's first script, the reads of a sidecar's text held as asked: `holding.set(text,
+ * n)` lets `n` reads of `text` through and holds the next, which `held.get(text)()` sends,
+ * resolving once its answer has been taken. */
+async function holdTextReads(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    type Request = { op?: string; id?: number; hand?: string; requests?: Request[] };
+    const w = window as unknown as { holding: Map<string, number>; held: Map<string, () => Promise<void>> };
+    [w.holding, w.held] = [new Map(), new Map()];
+    const post = Worker.prototype.postMessage as (this: Worker, ...a: unknown[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+      const all = (m as Request)?.op === "batch" ? (m as Request).requests! : [m as Request];
+      const sent = all.filter((r) => {
+        const through = r?.op === "sidecarText" ? w.holding.get(r.hand!) : undefined;
+        if (through === undefined) return true;
+        if (through > 0) {
+          w.holding.set(r.hand!, through - 1);
+          return true;
+        }
+        w.holding.delete(r.hand!);
+        w.held.set(r.hand!, () => new Promise<void>((resolve) => {
+          const answered = (e: MessageEvent) => {
+            if ((e.data as Request)?.id !== r.id) return;
+            this.removeEventListener("message", answered);
+            // The page's handler ran first, and what it awaited with it.
+            setTimeout(resolve);
+          };
+          this.addEventListener("message", answered);
+          post.call(this, r);
+        }));
+        return false;
+      });
+      if (sent.length === all.length) post.call(this, m, ...rest);
+      else if (sent.length > 0) post.call(this, sent.length === 1 ? sent[0] : { op: "batch", requests: sent });
+    } as typeof Worker.prototype.postMessage;
+  });
+}
+
+test("on the Open page the text the editor writes for a reader's change, read only once the reader has made the next, binds nothing, and the decode keeps the next", async ({ page }) => {
+  await page.route("**/fixtures/c6b.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: OPEN_SIDECAR }));
+  const binds = await countBinds(page);
+  await holdTextReads(page);
+  await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/c6b.annotations.toml`);
+  const view = page.locator("tickwave-view");
+  await page.waitForFunction(() => document.querySelector("tickwave-view") !== null && customElements.get("tickwave-view") !== undefined);
+  await settled(view);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
+  await settled(view);
+  const body = await tab(view);
+  const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
+  const changed = OPEN_SIDECAR.replace('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n', 'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\nsettings = { turnaround = 2 }\n');
+  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await expect.poll(handed).toBe(changed);
+  await settled(view);
+  expect(await binds()).toBe(1);
+  // The recording's settings: the editor reads its text and hands it over, and the view's read of
+  // it is held. Then the reader's again: the editor's read of their text is held.
+  const holds = (texts: string[]) => page.evaluate((t) => t.filter((x) => (window as unknown as { held: Map<string, unknown> }).held.has(x)).length, texts);
+  const release = (text: string) => page.evaluate((t) => (window as unknown as { held: Map<string, () => Promise<void>> }).held.get(t)!(), text);
+  await page.evaluate(
+    ([recording, reader]) => {
+      const holding = (window as unknown as { holding: Map<string, number> }).holding;
+      holding.set(recording, 1);
+      holding.set(reader, 0);
+    },
+    [OPEN_SIDECAR, changed],
+  );
+  const use = body.locator("button[data-key=use]");
+  await use.click();
+  await expect.poll(handed).toBe(OPEN_SIDECAR);
+  await expect.poll(() => holds([OPEN_SIDECAR])).toBe(1);
+  await use.click();
+  await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
+  await expect.poll(() => holds([changed])).toBe(1);
+  // The recording's text read now, a change behind the decode; then the reader's.
+  await release(OPEN_SIDECAR);
+  await release(changed);
+  await expect.poll(handed).toBe(changed);
+  await settled(view);
+  expect(await binds()).toBe(1);
+  expect(await settings(view)).toMatchObject({ turnaround: 2 });
+});
+
 test("on the Open page a recording that bundles its sidecar: the editor starts from the bundle's text, and a decoder change keeps its annotations and alias, the panel, and the recording's settings to go back to; the sidecar downloaded holds them with the change", async ({ page }) => {
   await page.goto(`${SITE}open.html?src=../../fixtures/decoding.bundle.tickwave`);
   const view = page.locator("tickwave-view");
@@ -567,6 +649,51 @@ test("a view handed a sidecar's text binds its decode again where the tables dif
     ["adi", "pass"],
   ]);
   expect(await binds()).toBe(3);
+});
+
+test("a view handed the tables of a reader's change binds nothing while the reader has made a later one no text has named; once a text has, or the view has bound other tables, it binds them", async ({ page }) => {
+  await page.route("**/fixtures/c6b.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: OPEN_SIDECAR }));
+  const binds = await countBinds(page);
+  const view = await open(page, `src=fixtures/identify-swd.tickwave&annotations=fixtures/c6b.annotations.toml&window=${READ.start}%20${READ.end}`);
+  await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
+  let body = await tab(view);
+  const step = async (way: "more" | "less", n: number) => {
+    await body.getByRole("button", { name: `turnaround: one ${way}` }).click();
+    await expect.poll(() => settings(view)).toMatchObject({ turnaround: n });
+  };
+  const turned = (n: number) => OPEN_SIDECAR.replace(WIRE_TABLE, `${WIRE_TABLE}settings = { turnaround = ${n} }\n`);
+  const hand = async (text: string, kind: string) => {
+    await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), marked(text, kind));
+    await expect(view.locator(`select.kind option[value=${kind}]`)).toHaveCount(1);
+    await settled(view);
+  };
+  // Three changes, the third back to the first's tables, and their texts read after all three:
+  // the decode goes on with the third.
+  await step("more", 2);
+  await step("more", 3);
+  await step("less", 2);
+  for (const [n, kind] of [
+    [2, "first"],
+    [3, "second"],
+    [2, "third"],
+  ] as const) {
+    await hand(turned(n), kind);
+    expect(await binds()).toBe(1);
+    expect(await settings(view)).toMatchObject({ turnaround: 2 });
+  }
+  // The page has caught up: the second's tables are the page's to ask for.
+  await hand(turned(3), "again");
+  await expect.poll(() => settings(view)).toMatchObject({ turnaround: 3 });
+  expect(await binds()).toBe(2);
+  // A change no text names, then other tables bound: the change's tables bind too.
+  body = await tab(view);
+  await step("more", 4);
+  await hand(turned(2), "other");
+  await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
+  expect(await binds()).toBe(3);
+  await hand(turned(4), "after");
+  await expect.poll(() => settings(view)).toMatchObject({ turnaround: 4 });
+  expect(await binds()).toBe(4);
 });
 
 test("a view binds again for another recording with the same tables, and for an alias of a decoded item the tables bind no differently for", async ({ page }) => {

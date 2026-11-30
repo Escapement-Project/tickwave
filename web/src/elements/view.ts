@@ -21,7 +21,7 @@ import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.
 import { decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
-import type { AliasAnnotation, AliasState, AnalysisInfo, ItemAt, Selected } from "../decode/protocol.ts";
+import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, Selected } from "../decode/protocol.ts";
 import { DecodePanel, PANEL_CSS } from "./panel.ts";
 import { PointerLabel } from "./label.ts";
 import { Readout } from "./readout.ts";
@@ -290,6 +290,9 @@ export class TickwaveView extends TickwaveElement {
   #decodeKey = "";
   /** The recording and the aliases the decode was bound for, apart from its tables. */
   #decodeAt = "";
+  /** The tables of each `tickwave-recipe` the decode has fired, `ordered`, from the first that no
+   * sidecar's text has named since. */
+  #recipes: string[] = [];
   /** The item selected on a track, and the box the pointer is on. */
   #selectedItem: SelectedItem | null = null;
   #hoverBox: Box | null = null;
@@ -917,7 +920,8 @@ export class TickwaveView extends TickwaveElement {
    * another recording or other tables. Until it binds, the plot holds its layout, so its first
    * frame lays every track out with its rows. Tables that are the decode's own as the reader has
    * them, as an editor writes a reader's change back into the sidecar, bind nothing: the decode
-   * goes on, its passes, selection and panel as they are.
+   * goes on, its passes, selection and panel as they are. Nor do the tables of a change the reader
+   * has made another since: the view can read the text written for one after the next is made.
    */
   #decodeFor(l: Loaded): void {
     const d = l.annotations.decode;
@@ -925,12 +929,18 @@ export class TickwaveView extends TickwaveElement {
     if (key === this.#decodeKey) return;
     const at = `${l.src.href}\n${JSON.stringify(d.pending)}`;
     const own = this.#decode?.analyses?.tables;
-    if (key !== "" && at === this.#decodeAt && own && ordered(own) === ordered(d.analyses)) {
-      this.#decodeKey = key;
-      return;
+    if (key !== "" && at === this.#decodeAt && own) {
+      const tables = ordered(d.analyses);
+      const k = this.#recipes.indexOf(tables);
+      if (k >= 0 || tables === ordered(own)) {
+        this.#recipes.splice(0, k + 1);
+        this.#decodeKey = key;
+        return;
+      }
     }
     this.#decodeKey = key;
     this.#decodeAt = at;
+    this.#recipes = [];
     this.#decode?.close();
     this.#decode = null;
     const plot = this.#plot;
@@ -1124,7 +1134,7 @@ export class TickwaveView extends TickwaveElement {
       const grew = this.#panel.el.getBoundingClientRect().top - top;
       if (grew !== 0) scroller(this)?.scrollBy(0, grew);
     }
-    if (this.#decode === decode && decode.analyses?.refused === null) this.emit("tickwave-recipe", { recipe: this.recipe });
+    if (this.#decode === decode && decode.analyses?.refused === null) this.#fireRecipe(decode.analyses);
   }
 
   /** A reader's change, from a reference's control: fires `tickwave-recipe`. */
@@ -1137,7 +1147,12 @@ export class TickwaveView extends TickwaveElement {
       if (this.#decode === decode && !isAbort(e)) this.fail(e);
       return;
     }
-    if (this.#decode === decode) this.emit("tickwave-recipe", { recipe: this.recipe });
+    if (this.#decode === decode && decode.analyses) this.#fireRecipe(decode.analyses);
+  }
+
+  #fireRecipe(analyses: Analyses): void {
+    this.#recipes.push(ordered(analyses.tables));
+    this.emit("tickwave-recipe", { recipe: analyses.recipe });
   }
 
   [WATCH](f: () => void): () => void {
