@@ -67,6 +67,13 @@ function pass(p: Progress | undefined): string {
   return p?.done === null || p?.done === undefined ? `decoded: ${items} items` : `decoding, ${Math.floor(p.done * 100)} %: ${items} items so far`;
 }
 
+/** A port's choices: each channel by name, with its edges in all where they are known. */
+const channelOptions = (a: Analyses): HTMLOptionElement[] =>
+  a.channels.map((c, k) => {
+    const n = a.edges[k];
+    return new Option(n === null || n === undefined ? c : `${c} (${n.toLocaleString("en-US")} ${n === 1 ? "edge" : "edges"})`, c);
+  });
+
 /** A why-none line's visibility: shown while the pass has decoded nothing. */
 const none = (p: Progress | undefined): string => ((p?.items ?? 0) === 0 ? "" : "hidden");
 
@@ -249,7 +256,7 @@ export class DecodersTab {
         select.setAttribute("aria-label", `${info.label}: ${p.name}`);
         const none = new Option("none", "");
         none.disabled = !p.optional;
-        select.append(none, ...a.channels.map((c) => new Option(c, c)));
+        select.append(none, ...channelOptions(a));
         select.value = typeof channel === "string" ? channel : "";
         select.addEventListener("change", () => void this.#act(key, () => this.#host.change({ input: { analysis: k, port: p.name, channel: select.value || null } })));
         const value = el("dd", null);
@@ -484,7 +491,7 @@ export class DecodersTab {
         select.setAttribute("aria-label", `${name}: ${p.name}`);
         const none = new Option("none", "");
         none.disabled = !p.optional;
-        select.append(none, ...a.channels.map((c) => new Option(c, c)));
+        select.append(none, ...channelOptions(a));
         select.value = typeof chosen === "string" ? chosen : "";
         select.addEventListener("change", () => {
           const inputs: Record<string, string | { readonly analysis: string }> = { ...table.inputs };

@@ -1948,8 +1948,9 @@ fn a_time_setting_is_typed_with_its_unit_and_kept_in_ticks() {
     );
 }
 
-/// A wire port's chooser in the Decoders tab puts it on another channel in place. On the other
-/// port's channel, nothing decodes, and the tab says why.
+/// A wire port's chooser in the Decoders tab names each channel with its edges, and puts the port
+/// on another channel in place. On the other port's channel, nothing decodes, and the tab says
+/// why.
 #[test]
 fn a_wire_ports_chooser_puts_it_on_another_channel() {
     use egui::accesskit::Role;
@@ -1967,8 +1968,8 @@ fn a_wire_ports_chooser_puts_it_on_another_channel() {
         .expect("SWCLK's chooser");
     clock.click();
     h.run_steps(2);
-    // The open chooser's SWDIO.
-    (h.get_all_by_label("SWDIO"))
+    // The open chooser's SWDIO, named with its edges.
+    (h.get_all_by_label("SWDIO (1,874 edges)"))
         .find(|n| n.accesskit_node().role() == Role::Button)
         .expect("the chooser's SWDIO")
         .click();

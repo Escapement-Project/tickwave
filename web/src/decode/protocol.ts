@@ -232,6 +232,8 @@ export interface Analyses {
   /** Whether the recording has `[[decode]]` tables, whose settings a reader's can go back to. */
   readonly recordingTables: boolean;
   readonly channels: readonly string[];
+  /** Each channel's edges in all, by its place among `channels`; null where they aren't known. */
+  readonly edges: readonly (number | null)[];
   readonly decoders: readonly DecoderInfo[];
   readonly presets: readonly string[];
   readonly add: Adding;

@@ -12,10 +12,19 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_present::decoding::settings::{self, grouped, number, parse};
 use escapement_tickwave_present::decoding::{
-    Change, Running, held, not_bound, setting_time as time,
+    Change, Running, held, not_bound, on_channels, setting_time as time,
 };
 
 use super::Panel;
+
+/// A channel as a port's chooser names it: with its edges in all where they are known.
+fn channel_named(running: &Running, c: &str) -> String {
+    match running.edges_of(c) {
+        Some(1) => format!("{c} (1 edge)"),
+        Some(n) => format!("{c} ({} edges)", escapement_tickwave_decode::grouped(n)),
+        None => c.to_owned(),
+    }
+}
 
 /// One analysis as the Decoders tab shows it.
 pub(crate) struct Configured<'a> {
@@ -190,7 +199,8 @@ impl Panel<'_> {
                                         ui.selectable_value(&mut pick, None, "none");
                                     }
                                     for c in stack.channels {
-                                        ui.selectable_value(&mut pick, Some(c.clone()), c);
+                                        let named = channel_named(stack.running, c);
+                                        ui.selectable_value(&mut pick, Some(c.clone()), named);
                                     }
                                 });
                             if pick != channel {
@@ -435,11 +445,17 @@ impl Panel<'_> {
             ui.label(self.quiet(format!("Not done: {why}")));
         }
         let registry = stack.registry;
+        // A form starts a wire decoder's clock on the channel with clearly the most edges.
+        let started = |recipe: &Recipe| {
+            on_channels(recipe, registry, stack.channels, |c| {
+                stack.running.edges_of(c)
+            })
+        };
         let opened = self.state.stack.adding.as_ref().map(|(o, _)| *o);
         let open = |this: &mut Self, o: Opened, recipe: Recipe| {
             this.state.stack.adding = match opened == Some(o) {
                 true => None,
-                false => Some((o, recipe.on_channels(registry, stack.channels))),
+                false => Some((o, started(&recipe))),
             };
             this.state.stack.bring = this.state.stack.adding.is_some();
         };
@@ -501,10 +517,7 @@ impl Panel<'_> {
         }
         // A stack while it holds a decoder not here already, on the channels its form starts on.
         let presets: Vec<usize> = (registry.presets.iter().enumerate())
-            .filter(|(_, p)| {
-                let on = p.recipe.on_channels(registry, stack.channels);
-                not_bound(stack.recipe, &on, registry).is_ok()
-            })
+            .filter(|(_, p)| not_bound(stack.recipe, &started(&p.recipe), registry).is_ok())
             .map(|(p, _)| p)
             .collect();
         if !presets.is_empty() {
@@ -536,7 +549,7 @@ impl Panel<'_> {
             return;
         };
         ui.add_space(6.0);
-        let shown = ui.scope(|ui| self.form(ui, &mut recipe, stack.registry, stack.channels));
+        let shown = ui.scope(|ui| self.form(ui, &mut recipe, stack));
         let (add, keep) = shown.inner;
         if std::mem::take(&mut self.state.stack.bring) {
             ui.scroll_to_rect(shown.response.rect, None);
@@ -550,13 +563,8 @@ impl Panel<'_> {
 
     /// The form that gives each wire port of what is being added a channel: a chooser for each,
     /// "none" for an optional one. Whether it was added, and whether it stays open.
-    fn form(
-        &self,
-        ui: &mut Ui,
-        recipe: &mut Recipe,
-        registry: &Registry,
-        channels: &[String],
-    ) -> (bool, bool) {
+    fn form(&self, ui: &mut Ui, recipe: &mut Recipe, stack: &Stack<'_>) -> (bool, bool) {
+        let registry = stack.registry;
         let mut ready = true;
         for a in &mut recipe.analyses {
             let Some(entry) = registry.find(&a.decoder, a.version) else {
@@ -591,8 +599,9 @@ impl Panel<'_> {
                                 if p.optional {
                                     ui.selectable_value(&mut pick, None, "none");
                                 }
-                                for c in channels {
-                                    ui.selectable_value(&mut pick, Some(c.clone()), c);
+                                for c in stack.channels {
+                                    let named = channel_named(stack.running, c);
+                                    ui.selectable_value(&mut pick, Some(c.clone()), named);
                                 }
                             });
                         if pick != chosen {

@@ -5,6 +5,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const VIEW = "/e2e/pages/view.html";
 /** The SWD capture with its sidecar's table, and a record of it. */
@@ -222,13 +223,18 @@ test("a wire decoder and a preset added through their forms, a toggle closing it
   await swd.click();
   await expect(swd).toHaveAttribute("aria-pressed", "false");
   await expect(body.locator(".adding")).toHaveCount(0);
-  // The clock's port matches no channel by name: add waits for a channel.
-  const clock = body.getByRole("button", { name: "Clock", exact: true });
-  await clock.click();
+  // JTAG's TMS and TDI match no channel by name: add waits for them.
+  const jtag = body.getByRole("button", { name: "JTAG", exact: true });
+  await jtag.click();
   const add = body.locator(".adding").getByRole("button", { name: "add", exact: true });
   await expect(add).toBeDisabled();
-  await body.getByRole("combobox", { name: "Clock: clock" }).selectOption("SWDIO");
+  await jtag.click();
+  // The clock's port matches no channel by name: it starts on SWCLK, with clearly the most edges.
+  const clock = body.getByRole("button", { name: "Clock", exact: true });
+  await clock.click();
+  await expect(body.getByRole("combobox", { name: "Clock: clock" })).toHaveValue("SWCLK");
   await expect(add).toBeEnabled();
+  await body.getByRole("combobox", { name: "Clock: clock" }).selectOption("SWDIO");
   await add.click();
   await expect.poll(() => decoders(view)).toEqual([
     ["wire", "record"],
@@ -678,6 +684,34 @@ async function countBinds(page: Page): Promise<() => Promise<number>> {
 const OPEN_SIDECAR = readFileSync("fixtures/identify-swd.annotations.toml", "utf8")
   .replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"')
   .replace('include = ["identify-swd.swd.jsonl"]\n', 'include = ["identify-swd.swd.jsonl"]\n\n# The wire.\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n');
+
+test("on the Open page, a capture's port choosers give each channel's edges and start the clock on the busiest; a port on a channel with no edges says why nothing decodes", async ({ page }) => {
+  // The capture walked in the walks: SWCLK, SWDIO and a line that never moves, by Logic's names.
+  const capture = join(new URL("../..", import.meta.url).pathname, "testdata/saleae/identify-swd");
+  await page.goto(`${SITE}open.html`);
+  await page.locator("#files").setInputFiles(["digital_3_0.bin", "digital_3_1.bin", "digital_3_2.bin"].map((f) => join(capture, f)));
+  await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
+  const view = page.locator("tickwave-view");
+  await settled(view);
+  await view.locator(".panel-open").click();
+  const body = view.locator(".panel .body");
+  await body.locator("button[data-key='add wire 0']").click();
+  const port = (p: string) => body.getByRole("combobox", { name: `SWD: ${p}` });
+  await expect(port("SWCLK")).toHaveValue("digital_3_0");
+  await expect(port("SWDIO")).toHaveValue("");
+  const options = await port("SWCLK").locator("option").allTextContents();
+  expect(options).toEqual(["none", "digital_3_0 (15,286 edges)", "digital_3_1 (1,874 edges)", "digital_3_2 (0 edges)"]);
+  await port("SWDIO").selectOption("digital_3_2");
+  await body.getByRole("button", { name: "add", exact: true }).click();
+  await expect.poll(() => decoders(view)).toHaveLength(1);
+  await expect(body.locator(".pass")).toHaveText("decoded: 0 items");
+  await expect(body.locator("[data-why-none]")).toHaveText("SWDIO's channel, digital_3_2, has no edges.");
+  await expect(body.locator("[data-why-none]")).toBeVisible();
+  // On its data line, it decodes, and says nothing of why not.
+  await port("SWDIO").selectOption("digital_3_1");
+  await expect(body.locator(".pass")).toHaveText("decoded: 175 items", { timeout: 20_000 });
+  await expect(body.locator("[data-why-none]")).toHaveCount(0);
+});
 
 test("on the Open page a change in the tab goes into the sidecar's text, which the view takes without binding again, and saved, opens the same", async ({ page }) => {
   expect(OPEN_SIDECAR).toContain("[[decode]]");

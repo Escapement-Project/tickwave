@@ -718,13 +718,18 @@ impl Running {
         }
     }
 
+    /// How many edges channel `name` has in all, from the recording's header; None while live,
+    /// and for a channel the header counts none for.
+    pub fn edges_of(&self, name: &str) -> Option<u64> {
+        self.recording.edge_total(self.recording.channel(name)?)
+    }
+
     /// Why lane `k` may decode nothing, where its inputs and the recording's header say
     /// (`why_none`); None for a lane that reads another, and while live, for a channel's edges.
     pub fn why_none(&self, k: usize) -> Option<String> {
         let name = self.host.name(self.lanes.get(k)?.id);
         let inputs = &self.recipe.analyses.iter().find(|t| t.id == name)?.inputs;
-        let r = &self.recording;
-        why_none(inputs, |c| r.edge_total(r.channel(c)?))
+        why_none(inputs, |c| self.edges_of(c))
     }
 
     /// `recorded` in plain words.
@@ -1361,6 +1366,74 @@ pub fn why_none(
     (!silent.is_empty()).then(|| silent.join(" "))
 }
 
+/// The port a wire decoder reads its clock on, by its name, as the decoders name theirs: SWD's
+/// SWCLK, JTAG's TCK, cJTAG's TCKC, the clock decoder's clock.
+pub fn clock_port(def: &Definition) -> Option<&str> {
+    def.wire_input()?;
+    (def.ports.iter())
+        .map(|p| p.name.as_ref())
+        .find(|n: &&str| {
+            let n = n.to_ascii_uppercase();
+            n.contains("CLK") || n.contains("TCK") || n == "CLOCK"
+        })
+}
+
+/// The channel with clearly the most edges, by `edges`: twice as many as any other at least.
+pub fn busiest(channels: &[String], edges: impl Fn(&str) -> Option<u64>) -> Option<&str> {
+    // The most edges and its channel, and the most of any other.
+    let (mut most, mut next): (Option<(u64, &str)>, u64) = (None, 0);
+    for c in channels {
+        let Some(n) = edges(c) else {
+            continue;
+        };
+        match most {
+            Some((m, _)) if n <= m => next = next.max(n),
+            _ => {
+                next = most.map_or(next, |(m, _)| next.max(m));
+                most = Some((n, c));
+            }
+        }
+    }
+    most.filter(|&(m, _)| m > 0 && m >= next.saturating_mul(2))
+        .map(|(_, c)| c)
+}
+
+/// `recipe` on `channels` as `Recipe::on_channels` starts a form, with each wire decoder's clock
+/// port that no channel is named for on the channel with clearly the most edges (`busiest`), where
+/// no other port of its table is on it.
+pub fn on_channels(
+    recipe: &Recipe,
+    registry: &Registry,
+    channels: &[String],
+    edges: impl Fn(&str) -> Option<u64>,
+) -> Recipe {
+    let mut on = recipe.on_channels(registry, channels);
+    let Some(busy) = busiest(channels, edges) else {
+        return on;
+    };
+    for a in &mut on.analyses {
+        let Some(def) = registry.find(&a.decoder, a.version).map(|e| &e.definition) else {
+            continue;
+        };
+        let Some(port) = clock_port(def) else {
+            continue;
+        };
+        let taken = |c: &str| {
+            (a.inputs.iter()).any(|(_, i)| matches!(i, recipe::Input::Channel(x) if x == c))
+        };
+        if a.inputs.iter().all(|(p, _)| p != port) && !taken(busy) {
+            // In the decoder's order of ports, as `on_channels` gives them.
+            let place = |p: &str| def.ports.iter().position(|d| d.name.as_ref() == p);
+            let at = (a.inputs.iter())
+                .take_while(|(p, _)| place(p) < place(port))
+                .count();
+            let input = (port.to_owned(), recipe::Input::Channel(busy.to_owned()));
+            a.inputs.insert(at, input);
+        }
+    }
+    on
+}
+
 static NOTHING: BTreeMap<Id, Item> = BTreeMap::new();
 
 /// What a lane draws this frame: the drawn chain's items where it meets the window, else the
@@ -1896,6 +1969,53 @@ mod tests {
             recipe::Input::Analysis("D2".to_owned()),
         )];
         assert_eq!(why_none(&read, edges), None);
+    }
+
+    /// The busiest channel has twice the edges of any other at least: none where two are close, or
+    /// none has an edge. A channel whose edges aren't known takes no part.
+    #[test]
+    fn the_busiest_channel_has_twice_the_edges_of_any_other() {
+        let on = |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
+        let edges = |c: &str| match c {
+            "a" => Some(15_286),
+            "b" => Some(1_874),
+            "c" => Some(0),
+            "d" => Some(9_000),
+            _ => None,
+        };
+        assert_eq!(busiest(&on(&["a", "b", "c"]), edges), Some("a"));
+        assert_eq!(busiest(&on(&["c", "b", "a"]), edges), Some("a"));
+        assert_eq!(busiest(&on(&["a", "d"]), edges), None, "under twice");
+        assert_eq!(busiest(&on(&["d", "a"]), edges), None, "the most last");
+        assert_eq!(busiest(&on(&["b", "x"]), edges), Some("b"));
+        assert_eq!(busiest(&on(&["c", "x"]), edges), None, "no edges");
+        assert_eq!(busiest(&on(&[]), edges), None);
+    }
+
+    /// A wire decoder's clock port is the one its name names a clock: SWCLK, TCK, TCKC or clock.
+    /// A decoder that reads an analysis has none.
+    #[test]
+    fn a_clock_port_is_found_by_its_name() {
+        use escapement_tickwave_decode::{InputDecl, Mode, PortDecl, UpstreamDecl};
+        let wire = |ports: &[&str]| {
+            Definition::new("d", 1, Schema::new(vec![]))
+                .with_ports(ports.iter().map(|p| PortDecl::new(p.to_string())))
+                .with_inputs([InputDecl::Wire])
+        };
+        for (ports, clock) in [
+            (&["SWCLK", "SWDIO"][..], Some("SWCLK")),
+            (&["TMS", "TCK", "TDI"][..], Some("TCK")),
+            (&["TCKC", "TMSC"][..], Some("TCKC")),
+            (&["clock"][..], Some("clock")),
+            (&["SWDIO"][..], None),
+        ] {
+            assert_eq!(clock_port(&wire(ports)), clock, "{ports:?}");
+        }
+        let upstream = UpstreamDecl::new("TCK", Mode::Completed);
+        let reads = Definition::new("r", 1, Schema::new(vec![]))
+            .with_ports([PortDecl::new("TCK")])
+            .with_inputs([InputDecl::Upstream(upstream)]);
+        assert_eq!(clock_port(&reads), None, "reads no wire");
     }
 
     /// A recipe keeps the settings changed from their defaults: a time at its default in ticks is

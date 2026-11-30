@@ -13,7 +13,7 @@ use escapement_tickwave_decode::{
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, Origin, Record, Running, Taking, cite, held,
-    not_bound, settings, tab_added,
+    not_bound, on_channels, settings, tab_added,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -194,13 +194,11 @@ impl Session {
         let presets: Vec<&str> = (self.registry.presets.iter())
             .map(|p| p.name.as_str())
             .collect();
+        // A form starts a wire decoder's clock on the channel with clearly the most edges.
+        let started =
+            |recipe: &Recipe| on_channels(recipe, &self.registry, &r.channels, |c| r.edges_of(c));
         let on = |recipe: &Recipe| -> Vec<Json> {
-            (recipe
-                .on_channels(&self.registry, &r.channels)
-                .analyses
-                .iter())
-            .map(table_json)
-            .collect()
+            started(recipe).analyses.iter().map(table_json).collect()
         };
         // What the Decoders tab can add: a wire decoder or a preset, each its tables on the
         // recording's channels as a form starts them, and each decoder that reads an analysis
@@ -225,10 +223,7 @@ impl Session {
             .collect();
         // A stack while it holds a decoder not here already, on the channels a form starts it on.
         let stacks: Vec<Json> = (self.registry.presets.iter())
-            .filter(|p| {
-                let on = p.recipe.on_channels(&self.registry, &r.channels);
-                not_bound(&self.recipe, &on, &self.registry).is_ok()
-            })
+            .filter(|p| not_bound(&self.recipe, &started(&p.recipe), &self.registry).is_ok())
             .map(|p| json!({"name": p.name, "tables": on(&p.recipe)}))
             .collect();
         let fits: Vec<Json> = (r.fits(&self.registry, &self.recipe).into_iter())
@@ -263,6 +258,7 @@ impl Session {
             "recordingTables": !self.bound_recipe.analyses.is_empty(),
             "mine": self.mine.is_some(),
             "channels": r.channels,
+            "edges": r.channels.iter().map(|c| r.edges_of(c)).collect::<Vec<_>>(),
             "decoders": decoders,
             "presets": presets,
             "add": {"wire": wire, "presets": stacks, "fits": fits},
@@ -1240,7 +1236,12 @@ impl Session {
             let preset = (self.registry.presets.iter())
                 .find(|x| x.name == p)
                 .ok_or_else(|| format!("no preset {p:?}"))?;
-            Change::Add(preset.recipe.on_channels(&self.registry, &r.channels))
+            Change::Add(on_channels(
+                &preset.recipe,
+                &self.registry,
+                &r.channels,
+                |c| r.edges_of(c),
+            ))
         } else {
             return Err(format!("not a change: {change}"));
         };

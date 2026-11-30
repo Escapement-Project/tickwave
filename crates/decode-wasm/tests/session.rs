@@ -355,6 +355,48 @@ fn a_session_binds_a_sidecars_tables_and_says_what_each_analysis_is() {
     assert_eq!(a["painted"], serde_json::json!([["SWDIO", 0]]));
 }
 
+/// A recording of digital channels `names`, the kth with `edges[k]` edges, a period apart.
+fn channels(names: &[&str], edges: &[i64]) -> Vec<u8> {
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let digital = |n: &&str| DeclaredChannel {
+        name: (*n).into(),
+        source_name: n.to_lowercase(),
+        source: 0,
+        data: DeclaredKind::Digital { initial: false },
+        shaping: Shaping::default(),
+        overview_shift: None,
+        codec: None,
+        requires: Vec::new(),
+    };
+    let d = Declaration {
+        timebase,
+        channels: names.iter().map(digital).collect(),
+        derived: vec![],
+        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        title: None,
+        meta: BTreeMap::new(),
+        overview_shift: 6,
+        requires: Vec::new(),
+    };
+    let mut wr = Writer::new(d, WriteOptions::default()).unwrap();
+    let most = edges.iter().copied().max().unwrap_or(0);
+    for k in 0..most {
+        for (c, &n) in edges.iter().enumerate() {
+            if k < n {
+                wr.edge(c, 10 + k * PERIOD).unwrap();
+            }
+        }
+    }
+    let end = (most + 1) * PERIOD;
+    let mut file = wr.take_output();
+    file.extend(
+        &wr.finish(end, &vec![end; names.len()], Finish::default())
+            .unwrap()
+            .tail,
+    );
+    file
+}
+
 /// SWD bound with SWDIO on SWCLK's channel says why it may decode nothing; ADIv5, reading it, has
 /// nothing of its own to say. On a recording whose SWDIO never changes, SWD says so.
 #[test]
@@ -382,40 +424,39 @@ inputs = { transfers = { analysis = "wire" } }
     );
     assert_eq!(analyses[1]["whyNone"], Value::Null);
     // A clock on SWCLK and nothing on SWDIO.
-    let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let digital = |n: &str| DeclaredChannel {
-        name: n.into(),
-        source_name: n.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Shaping::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    };
-    let d = Declaration {
-        timebase,
-        channels: vec![digital("SWCLK"), digital("SWDIO")],
-        derived: vec![],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
-    let mut wr = Writer::new(d, WriteOptions::default()).unwrap();
-    for k in 0..100 {
-        wr.edge(0, 10 + k * PERIOD / 2).unwrap();
-    }
-    let end = 100 * PERIOD;
-    let mut flat = wr.take_output();
-    flat.extend(&wr.finish(end, &[end; 2], Finish::default()).unwrap().tail);
+    let flat = channels(&["SWCLK", "SWDIO"], &[100, 0]);
     let (_, held) = served(flat);
     let s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
     assert_eq!(
         s.analyses()["analyses"][0]["whyNone"],
         "SWDIO's channel, SWDIO, has no edges."
     );
+}
+
+/// On channels named for no port, the Add list starts a wire decoder's clock on the channel with
+/// clearly the most edges, and leaves its other ports for the reader; each channel's edges come
+/// with the channels. Where two channels are close, it starts none.
+#[test]
+fn a_form_starts_the_clock_on_the_channel_with_clearly_the_most_edges() {
+    let wire = |file: Vec<u8>, decoder: &str| {
+        let (_, held) = served(file);
+        let s = Session::bind(held, &[], vec![]).unwrap();
+        let a = s.analyses();
+        let table = (a["add"]["wire"].as_array().unwrap().iter())
+            .find(|w| w["tables"][0]["decoder"] == decoder)
+            .map(|w| w["tables"][0]["inputs"].clone())
+            .unwrap();
+        (a["edges"].clone(), table)
+    };
+    let names = ["digital_3_0", "digital_3_1", "digital_3_2"];
+    let (edges, swd) = wire(channels(&names, &[400, 60, 0]), "swd");
+    assert_eq!(edges, json!([400, 60, 0]));
+    assert_eq!(swd, json!({"SWCLK": "digital_3_0"}));
+    let (_, jtag) = wire(channels(&names, &[60, 0, 400]), "jtag");
+    assert_eq!(jtag, json!({"TCK": "digital_3_2"}));
+    // 400 against 300: not clearly the clock.
+    let (_, close) = wire(channels(&names, &[400, 300, 0]), "swd");
+    assert_eq!(close, json!({}));
 }
 
 /// A crowded window over ADIv5's accesses, from a record, answers each of its rows by the lanes
