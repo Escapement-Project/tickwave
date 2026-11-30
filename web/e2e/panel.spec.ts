@@ -659,6 +659,50 @@ test("Enter on previous back to the first item, where previous is disabled, leav
   expect(await active(view)).toBe("tab:Selected");
 });
 
+test("Enter on the plot selects the decoded item under cursor A, placing A at the middle first, and opens the panel, whose next goes on from it; zoomed out, it zooms in on the items there first", async ({ page }) => {
+  // The first read spans the window's middle, 377.12 ms.
+  const view = await open(page, `src=${RECORD}&window=377080000%20377160000`);
+  const plot = view.locator(".plot");
+  await plot.focus();
+  await page.keyboard.press("Enter");
+  await expect(view.locator(".readout")).toContainText("A 377.120000 ms");
+  const first = await picked(view);
+  expect(first.label).toBe(READ_LABEL);
+  await expect(view.locator(".panel .heading")).toHaveText(READ_LABEL);
+  // Shift+Enter places cursor B there, the selection kept.
+  await plot.focus();
+  await page.keyboard.press("Shift+Enter");
+  await expect(view.locator(".readout")).toContainText("B 377.120000 ms");
+  expect((await item(view))?.label).toBe(READ_LABEL);
+  await view.locator(".panel .next").click();
+  await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(first.start);
+  // The whole capture: cursor A at its middle, where nothing is decoded.
+  await page.goto("about:blank");
+  const whole = await open(page, `src=${RECORD}`);
+  const plot2 = whole.locator(".plot");
+  await plot2.focus();
+  await page.keyboard.press("Enter");
+  await expect(whole.locator(".hint")).toHaveText("No decoded item at cursor A");
+  expect(await item(whole)).toBeNull();
+  // Cursor A on the first read, by a click on the first row; then Enter.
+  // Escape takes cursor A away again.
+  await page.keyboard.press("Escape");
+  const at = await whole.evaluate((v) => {
+    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
+    const [a, b] = [c.width * 0.4, c.width * 0.6];
+    const [ta, tb] = [tickAt(a), tickAt(b)];
+    const handle = v.shadowRoot!.querySelector<HTMLElement>('[part="row-handle"]')!;
+    return { x: c.x + a + ((377_120_000 - ta) / (tb - ta)) * (b - a), y: c.y + handle.offsetTop - 10 };
+  });
+  await page.mouse.click(at.x, at.y);
+  await plot2.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await item(whole))?.label ?? null, { timeout: 20_000 }).toBe(READ_LABEL);
+  const w = await win(whole);
+  expect(w.end - w.start < 523_583_100 && w.start <= 377_120_000 && 377_120_000 < w.end, JSON.stringify(w)).toBe(true);
+});
+
 test("Enter on next steps item to item, the focus staying on next; an answer equal to the one shown leaves an opened part open", async ({ page }) => {
   const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020060000`);
   await clickTrack(page, view, 20_030_000);

@@ -744,6 +744,13 @@ export class Plot {
     return { area: "none" };
   }
 
+  /** The highest box the tracks drew last over tick `t`: the item a key reaches there. */
+  boxOver(t: number): Box | null {
+    let best: Box | null = null;
+    for (const b of this.#boxes) if (b.start <= t && t < b.end && (best === null || b.y0 < best.y0)) best = b;
+    return best;
+  }
+
   /** The window drawn. Setting it draws there at once, and ends an ease. */
   get view(): { start: number; end: number } {
     return this.#view;

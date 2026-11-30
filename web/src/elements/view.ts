@@ -2275,7 +2275,8 @@ export class TickwaveView extends TickwaveElement {
           this.#fit();
           break;
         case "Enter":
-          this.#placeCursorAt(Math.round((this.#plot.view.start + this.#plot.view.end) / 2));
+          if (e.shiftKey) this.#placeB();
+          else void this.#enter();
           break;
         case "Escape":
           this.#clearMarks();
@@ -2346,6 +2347,41 @@ export class TickwaveView extends TickwaveElement {
     const at = `translate(${x0}px, ${track.top}px) scaleX(${Math.max(1, x1 - x0)})`;
     if (at !== this.#washAt) el.style.transform = this.#washAt = at;
     if (track.height !== this.#washHeight) el.style.height = `${(this.#washHeight = track.height)}px`;
+  }
+
+  /**
+   * Enter on the plot: with a decode, selects the decoded item under cursor A, highest first,
+   * placing A at the view's middle where none is, and opens the panel, whose previous and next go
+   * on from it; where a track counts its items there, zooms in on them first (`#zoomTo`). Without
+   * one, places cursor A, then B, at the view's middle.
+   */
+  async #enter(): Promise<void> {
+    const middle = Math.round((this.#plot.view.start + this.#plot.view.end) / 2);
+    const tracks = this.#plot.layout?.decoded ?? [];
+    if (tracks.length === 0) {
+      this.#placeCursorAt(middle);
+      return;
+    }
+    if (this.#plot.cursors.a === null) this.#placeCursorAt(middle);
+    const a = this.#plot.cursors.a!;
+    let box = this.#plot.boxOver(a);
+    if (!box) {
+      const x = this.#plot.xAt(a);
+      const counted = tracks.map((t) => ({ k: t.analysis, column: this.#countedAt(t.analysis, x) })).find((t) => t.column);
+      if (counted?.column) {
+        await this.#zoomTo(counted.k, counted.column);
+        box = this.#plot.boxOver(a);
+      }
+    }
+    if (box) this.#selectItem(box);
+    else this.#say("No decoded item at cursor A");
+  }
+
+  /** Shift+Enter on the plot: places cursor B at the view's middle, or A where none is placed. */
+  #placeB(): void {
+    const middle = Math.round((this.#plot.view.start + this.#plot.view.end) / 2);
+    if (this.#plot.cursors.a !== null) this.#nextCursor = "b";
+    this.#placeCursorAt(middle);
   }
 
   /** The column track `k` counts items in at `x`, in the plot, as a crowded track draws them. */
