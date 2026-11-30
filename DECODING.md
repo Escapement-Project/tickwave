@@ -301,14 +301,20 @@ own items start and the parts row where they start together, as a crowded channe
 The items with no parent, every row's together, decide where a track is crowded and draws so: a part
 lies within its item, so counting parts there would turn a decoder that emits them to density
 sooner. Zoomed in, the decode derives the window on screen and a width either side, and the tracks
-and the side panel read the window chain's items. A label that names a linked item's field reads it
-from the same store, once it has closed there. The UI locks the host briefly each frame, waiting at
-most for the decoder step under way.
+and the side panel read the window chain's items. A window draws counts or items the same however
+the reader got there: zoomed out to from a narrower window, whose chain covers it, it draws the
+counts where opened afresh it would. A label that names a linked item's field reads it from the same
+store, once it has closed there. The UI locks the host briefly each frame, waiting at most for the
+decoder step under way.
 
 A chain whose analyses decode summary kinds alone, as a clock does, derives no window and keeps no
 checkpoints: a summary can span the whole recording, so a window would wait for it to close. Its
 lane draws the record's summaries, or without them the items its pass hands over as they close,
-and is hatched as not decoded yet past where the pass has reached.
+and is hatched as not decoded yet past where the pass has reached. The pass of any analysis with a
+summary kind hands those items over, in a chain of other kinds too, and its track draws them at
+every zoom: where the track draws counts, its rows of summary kinds draw the record's summaries, or
+those the pass handed over, wherever few enough meet the window to draw 3 points apart. A row of
+more draws its counts with the rest.
 
 Where the recording holds a decode record current for the recipe, the decode reads its head at
 open and draws from it at once: each row's density overview zoomed out, and its summaries

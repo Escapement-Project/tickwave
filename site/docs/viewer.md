@@ -78,6 +78,9 @@ show the whole capture, and every analog channel's whole range. Escape clears th
 selection. A key held with Alt, Ctrl or Cmd is left to the browser, so Alt with an arrow still goes
 back or forward.
 
+The toolbar, with zoom, Fit and the Panel button, stays at the top of the window while any of the
+plot is on screen.
+
 ## Reading a channel
 
 Point at a row to read it there. An analog channel gives the sample's value, or the smallest and
@@ -232,8 +235,10 @@ the sidecar's file first.
 A change that would break one of the sidecar's checks is refused, and the form says why. The editor
 changes only what you change: the file keeps its comments, its order and its layout.
 
-A view that decodes the recording has a Decoders tab in its panel. On the Open page, a change you
-make there goes into the sidecar's `[[decode]]` tables too, so saving the sidecar keeps it.
+The Panel button on a view's toolbar opens its panel, and its Decoders tab changes what the view
+decodes. On a recording that decodes nothing yet, such as a capture you have just converted, the tab
+adds a decoder. On the Open page, a change you make there goes into the sidecar's `[[decode]]`
+tables too, so saving the sidecar keeps it.
 
 A page can cite an item the sidecar's `[[decode]]` tables decode, such as one SWD transfer, by the
 citation the panel shows for it, without an annotation of its own. Its inset shows the item under

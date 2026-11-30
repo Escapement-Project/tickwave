@@ -306,11 +306,13 @@ items. It tallies each analysis's items as they close, each in its kind's row, a
 that tally zoomed out as a crowded lane draws its edges: in each row, a column where its items start
 is filled to the row's height, shaded by the rate they start at on the lanes' scale, so a steady run
 reads as one band. The parts row shows where the rows' items start together, since a part lies
-inside its item. Zoomed in, the window on screen and a width either side are decoded again from the
-nearest checkpoint before them, and the tracks and the panel read those items. A window the pass
-hasn't reached yet is decoded from its own start, and draws pale with dashed outlines until the pass
-gets there, its analysis's paint on the wire too: each `DecodedPaint` says whether its window is
-provisional. Checkpoints take at most 64 MiB, unless `DecodeOptions` says otherwise.
+inside its item. Rows of summary kinds, such as SWD's sessions and groups, draw their items there
+still, from a decode record or as the pass hands them over, wherever few enough fall in the window
+to stand 3 points apart. Zoomed in, the window on screen and a width either side are decoded again
+from the nearest checkpoint before them, and the tracks and the panel read those items. A window the
+pass hasn't reached yet is decoded from its own start, and draws pale with dashed outlines until the
+pass gets there, its analysis's paint on the wire too: each `DecodedPaint` says whether its window
+is provisional. Checkpoints take at most 64 MiB, unless `DecodeOptions` says otherwise.
 
 A recording that holds a decode record current for the recipe (`tickwave decode --record`) draws
 from it at once: zoomed out each row's density overview, and its summaries, such as SWD's sessions
@@ -344,23 +346,27 @@ The side panel has four tabs:
 
 - **Selected**: the selected item in full: its label, time, duration and status, its fields, its
   spanned fields as sections that open to their bits, the values it couldn't know and why, its
-  links, and the items stacked on it that read it. Previous and next step through its kind, and
-  an item off screen comes into view, keeping the window's span. Its citation, or the tab as
-  text, copies to the clipboard.
+  links, and the items stacked on it that read it; for an item its track marks, why, in the ink it
+  marks it with. Previous and next step through its kind, and an item off screen comes into view,
+  keeping the window's span. Its citation, or the tab as text, copies to the clipboard.
 - **List**: an analysis's items as rows in time order: those the decode holds where the window is,
   the window's own decode zoomed in, and zoomed out, the summaries the decode record holds or the
-  pass keeps. Filtered by kind or to those holding a condition. A click selects one.
+  pass keeps. Filtered by kind, or by "marked only" to those their tracks mark: those decoding
+  cut short, or that hold a value it couldn't know. A protocol's own errors, such as SWD's WAIT,
+  are kinds of their own. A click selects one.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines.
-- **Decoders**: each analysis under the one it reads, with its inputs, its settings as controls,
-  how far its pass has come, and what it takes from the decode record. A setting changed decodes
-  that analysis's chain again, and the window on screen at once, provisional until the pass
-  reaches it; changed back to what the record holds, the chain takes the record again. Then each
-  decoded item the sidecar cites, and whether it is current, pending or missing, and why. Below
-  them, a decoder can be added: one reading the recording's channels, bound to a channel per
-  port, one reading an analysis already there, or a preset stack. A decoder on an analysis is
-  offered while it doesn't read it already, and a stack while not all of it is there; one added
-  that is there already is refused, saying so. A track added later lies right under the one it
-  reads. An analysis can be removed, with what reads it.
+- **Decoders**: each analysis under the one it reads, with its inputs, a wire port's channel a
+  chooser changed in place, its settings as controls, each with what it does under it and where it
+  differs from the recording's tables, their value, how far its pass has come, and what it takes
+  from the decode record, in plain words with the worker's on hover. A setting changed decodes that
+  analysis's chain again, and the window on screen at once, provisional until the pass reaches it;
+  changed back to what the record holds, the chain takes the record again. Then each decoded item
+  the sidecar cites, and whether it is current, pending or missing, and why. Below them, a decoder
+  can be added: one reading the recording's channels, bound to a channel per port in a form that
+  opens under its toggles, one reading an analysis already there, or a preset stack. A decoder on an
+  analysis is offered while it doesn't read it already, and a stack while not all of it is there;
+  one added that is there already is refused, saying so. A track added later lies right under the
+  one it reads. An analysis can be removed, with what reads it.
 
 `Decode::recipe` gives the recipe as the reader has changed it, for a host that saves it.
 
