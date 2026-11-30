@@ -85,6 +85,51 @@ async function placed(l: Locator): Promise<NonNullable<Awaited<ReturnType<typeof
   return at!;
 }
 
+/** A decoder added from the Decoders tab, by a click or a tap, with nothing on the page after the
+ * view and the page scrolled to its end: the panel's top on screen at every frame from just before
+ * the press until the change has decoded. */
+async function addedAtTheEnd(page: Page, tap: boolean): Promise<number[]> {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&last`);
+  const body = await tab(view);
+  const fit = body.getByRole("button", { name: "ADIv5 on SWD" });
+  await placed(fit);
+  await page.evaluate(() => window.scrollTo(0, document.scrollingElement!.scrollHeight));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await view.evaluate((v) => {
+    const w = window as unknown as { tops: number[] };
+    w.tops = [];
+    const panel = v.shadowRoot!.querySelector(".panel")!;
+    const watch = () => {
+      w.tops.push(Math.round(panel.getBoundingClientRect().top));
+      requestAnimationFrame(watch);
+    };
+    watch();
+  });
+  if (tap) await fit.tap();
+  else await fit.click();
+  await expect.poll(() => decoders(view)).toEqual([
+    ["wire", "pass"],
+    ["adiv5", "pass"],
+  ]);
+  await settled(view);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  return page.evaluate(() => (window as unknown as { tops: number[] }).tops);
+}
+
+test("a decoder added with the view last on the page, scrolled to its end, leaves the panel where it was", async ({ page }) => {
+  const tops = await addedAtTheEnd(page, false);
+  expect(new Set(tops), JSON.stringify(tops)).toEqual(new Set([tops[0]]));
+});
+
+test.describe("at 390 on a touch screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("a decoder added by a tap with the view last on the page, scrolled to its end, leaves the panel where it was", async ({ page }) => {
+    const tops = await addedAtTheEnd(page, true);
+    expect(new Set(tops), JSON.stringify(tops)).toEqual(new Set([tops[0]]));
+  });
+});
+
 test("a setting stepped, a flag turned, a decoder added on SWD, a list's row typed and the decoder removed: each fires tickwave-recipe once and leaves its control where it was", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const body = await tab(view);

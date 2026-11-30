@@ -14,6 +14,7 @@
   ?download  the view's download attribute; ?title= a title slotted over the recording's
   ?style=   the view's style attribute
   ?below  put the view and a reference to it below the fold
+  ?last  put nothing after the view, so the page ends with it
   ?firstRead=N  the decoder's first read of the head, in bytes
   ?after=N&fail=S, ?after=N&stall=MS, ?until=M  passed on to the server with the recording's URL
 -->
@@ -41,12 +42,13 @@ ref.textContent = "the first read";
 if (q.has("below")) document.getElementById("spacer").style.height = "3000px";
 document.getElementById("here").append(view);
 document.getElementById("far").append("See ", ref, ".");
+if (q.has("last")) for (const id of ["after", "far"]) document.getElementById(id).remove();
 </script>
 </head>
 <body>
 <div id="spacer"></div>
 <div id="here"></div>
-<div style="height: 3000px"></div>
+<div id="after" style="height: 3000px"></div>
 <p id="far"></p>
 </body>
 </html>

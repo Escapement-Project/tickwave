@@ -1157,6 +1157,10 @@ export class TickwaveView extends TickwaveElement {
       this.#recordLine.style.visibility = "hidden";
       // A line's height before it has its words.
       if (this.#recordLine.textContent === "") this.#recordLine.textContent = "\u00a0";
+      // Made up for at once, not with the rest once the change is made: the frames meanwhile would
+      // show the panel a line lower.
+      const lined = this.#panel.el.getBoundingClientRect().top - top;
+      if (lined !== 0) scroller(this)?.scrollBy(0, lined);
     }
     try {
       await make(decode);
@@ -1466,11 +1470,17 @@ export class TickwaveView extends TickwaveElement {
     // The plot box's height with the canvas collapsed: the page's, when it gives the element one,
     // else nothing, as the box only wraps the canvas. Neither the box with the canvas in it nor the
     // last layout tells the two apart: a readout appearing shrinks a given box below the canvas.
+    // Collapsed, the canvas shrinks the page for the measure, and where the page's end is in sight
+    // the browser clamps its scroll; putting the canvas back doesn't scroll back, so the measure
+    // puts the scroll back too, before anything is painted.
     const canvas = this.#plot.canvas;
+    const page = scroller(this);
+    const at = page?.scrollTop ?? 0;
     const height = canvas.style.height;
     canvas.style.height = "0px";
     const box = this.#plotBox.clientHeight;
     canvas.style.height = height;
+    if (page && page.scrollTop !== at) page.scrollTop = at;
     const given = box > 1 ? box : null;
     this.#plot.resize(this.#size.width, given);
     this.#describeLane();
