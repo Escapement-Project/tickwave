@@ -121,6 +121,9 @@ A decoder says what it cannot know. A field whose value depends on input the dec
 unknown, with a reason from the schema, such as SELECT not having been written yet. An item cut
 short closes incomplete, with a cause, such as a gap in the recording.
 
+A link may name an item still open. Each SWD WAIT names the run of WAITs it is in, which the
+transfer that ends the run closes.
+
 A kind lists its labels fullest first, and a view heads an item with the first that applies to it.
 A label writes text and the item's fields, each in its field's notation: hex, decimal, binary, or a
 count with its thousands marked, as 33,690. A label may also name a field of the item one of its

@@ -5,7 +5,7 @@ alone, as a decoder loaded at run time would be.
 
 | Decoder | Reads | Decodes |
 |---|---|---|
-| `swd` | SWCLK and SWDIO | Serial Wire Debug transfers: request, acknowledge, data and parity, and their bits; who drives SWDIO; each transfer's parts; WAIT, FAULT, a missing or invalid acknowledge and wrong data parity |
+| `swd` | SWCLK and SWDIO | Serial Wire Debug transfers: request, acknowledge, data and parity, and their bits; who drives SWDIO; each transfer's parts; WAIT, FAULT, a missing or invalid acknowledge and wrong data parity; each run of WAITs to one request |
 | `jtag` | TCK, TMS, TDI and TDO, or cJTAG's output | the TAP controller's states and paths, and the IR and DR scans with their TDI and TDO bits; with `chain` set, each TAP's part of a scan |
 | `cjtag` | TCKC and TMSC | IEEE 1149.7: escapes, control levels and commands, Check Packets, scan formats and the OScan1, 2, 5 and 6 Scan Packets, and the clocks JTAG reads from them; who drives TMSC; each JTAG bit's frame and its TDO packet |
 | `jtag-dp` | JTAG's TAP parts | Arm's JTAG Debug Port: its instruction, and each DPACC and APACC access as a transfer |
@@ -18,7 +18,7 @@ So the stacks are SWD, ADIv5 and MEM-AP; JTAG, JTAG-DP, ADIv5 and MEM-AP; and cJ
 stack on its JTAG. SWD's sessions stack on SWD beside ADIv5, and the clock reads any channel. Each
 module's doc says what its decoder follows and what it leaves unknown, with the reason.
 
-## SWD's parts, paint and errors
+## SWD's parts, paint, errors and runs of WAITs
 
 Rise k of SWCLK samples bit k of a transfer, counted from its request's start bit, and bit k is on
 SWDIO from rise k − 1 to rise k. A transfer takes SWCLK's rate over its whole span, as the
@@ -34,8 +34,10 @@ SWCLK too. Whatever reads the recording takes a measure as an inset reads an ann
 | `ack-check` in a read, `turnaround` in a write | the longer of the periods after rises 11 and 12; the later where they are equal | period |
 | `data`, the data and parity | a read's 12 to 44, a write's 13 to 45 | rate |
 
-A data part whose clock changes within the word says so in its label: one of the word's periods
-inside the quartile fences a measure keeps is over 1.5 times another.
+The `ack` part holds the transfer's acknowledge as its field `ack`, named as the transfer names
+it: "Turnaround and acknowledge: WAIT". A data part whose clock changes within the word says so in
+its label: one of the word's periods inside the quartile fences a measure keeps is over 1.5 times
+another.
 
 The fields' drivers say who drives SWDIO. The probe drives it until rise 7, nobody through the
 turnaround, and the target from then until the rise that samples its last bit: a read's parity,
@@ -46,6 +48,24 @@ the turnaround, and otherwise at that rise. The probe drives it from then on.
 An acknowledge other than OK is an item over rises 0 to 11, of kind `wait`, `fault`, `no-ack` (the
 line left high) or `bad-ack` (any other pattern, its bits written most significant first). An
 OK transfer whose data parity is wrong has a `parity` item over its data and parity.
+
+A transfer retries the one before it where that one was a WAIT to the same request, and its link
+`retry of` names it. A run of WAITs is the WAIT'd transfers linked so, an item of kind `wait-run`
+in a row of its own, "WAIT runs", under the errors. It starts at its first WAIT'd transfer's
+anchor, the rise that samples its request's start bit. A retry with any other acknowledge ends it
+at that retry's anchor. Where the next transfer is another request, the run ends at its last WAIT'd
+transfer's end. Its fields are its request (`dir`, `port`, `a`), `waits`, how many WAITs it holds,
+`lasted`, its span's length as text for its labels, in the unit its size takes, and `then`: the
+retry's acknowledge, or "not retried". Its links name its first WAIT'd transfer (`first`) and the
+retry that ended it (`retry`). Each WAIT, and each WAIT'd transfer, links to its run (`run`). Its
+label reads "Read AP 0x0C: 3 WAIT in 2.4 µs, then OK".
+
+A gap in the recording ends a run open, and so does the recording's end: the run closes
+incomplete at its last WAIT'd transfer's end, holding the WAITs seen but neither `lasted` nor
+`then`. No transfer after a gap is taken as a retry. A run whose first WAIT is the first transfer
+since the decoder's start, a gap or a transfer it dropped may have begun before it: its `waits` and
+`lasted` are unknown, with that reason, and its label keeps its request and what ended it: "Read
+AP 0x0C: WAIT run, then OK".
 
 ## cJTAG's frames and paint
 
@@ -149,15 +169,15 @@ recording.
 
 ## State as data
 
-Each decoder here has output version 1 and state version 1. It writes its state as postcard's
-encoding of a struct that mirrors it, with maps in key order and no `usize`. The longest lists of
-ticks, SWD's edges and a clock burst's rises, go as differences. Each decoder's `restorer` makes a
-decoder from those bytes. It refuses what the decoder's own steps never leave: a length past a
-bound it keeps, such as a scan's head of bits or a session's groups, and a value past the range
-its steps keep, such as a group's kind or cJTAG's count of zero-bit scans. It refuses a tick more
-than 2^60 from 0, and a count past 2^53, alone or added up with the others the decoder sums it
-with. `swd-sessions`' `session` and `group` are summary kinds, and so are the clock's `session`
-and `clock`.
+SWD has output version 2 and state version 2, and every other decoder here 1 and 1. Each writes its
+state as postcard's encoding of a struct that mirrors it, with maps in key order and no `usize`. The
+longest lists of ticks, SWD's edges and a clock burst's rises, go as differences. Each decoder's
+`restorer` makes a decoder from those bytes. It refuses what the decoder's own steps never leave: a
+length past a bound it keeps, such as a scan's head of bits or a session's groups, and a value past
+the range its steps keep, such as a group's kind or cJTAG's count of zero-bit scans. It refuses a
+tick more than 2^60 from 0, and a count past 2^53, alone or added up with the others the decoder
+sums it with. `swd-sessions`' `session` and `group` are summary kinds, and so are the clock's
+`session` and `clock`.
 
 ## Expected output
 
@@ -171,6 +191,7 @@ holds and how to write it again). The fixtures and what they exercise:
 | `web/fixtures/identify-jtag.tickwave`, without TDO | `jtag`, and `clock` on TCK |
 | `testdata/decoders/jtag-dap.tickwave` | `jtag` with TDO on a chain of two TAPs, `jtag-dp`, `adiv5` and `mem-ap` |
 | `testdata/decoders/cjtag.tickwave` | `cjtag`, and `jtag` on it |
+| `testdata/decoders/swd-wait-runs.tickwave` | `swd`'s runs of WAITs |
 
 The clock's state isn't held, since the decode record takes no checkpoints of its chain.
 

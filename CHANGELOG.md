@@ -5,6 +5,11 @@
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
 macOS on Apple silicon and Windows on x86_64.
 
+The SWD decoder shows each run of WAITs to one request as an item in a row of its own: how many
+WAITs, how long they lasted, and how the retry was answered, or that none came. Each WAIT links to
+its run, and a transfer's acknowledge part says its acknowledge. A recording's decode record from
+an earlier version is stale until `tickwave decode --record` writes it again.
+
 ## v0.1.2
 
 Protocol decoding, in the native renderer. Decoders for SWD, JTAG and cJTAG, with JTAG-DP, ADIv5
