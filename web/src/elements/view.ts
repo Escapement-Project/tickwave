@@ -2337,8 +2337,8 @@ export class TickwaveView extends TickwaveElement {
         this.emit("tickwave-annotation", { id: hit.note.id });
       }
       // The lane between its notes places a cursor as the rows do, on no row's edges.
-      else if (hit.area === "lane" && inPlot) this.#placeCursorAt(Math.round(this.#plot.tickAt(p.x)));
-      else if (hit.area === "row" && inPlot) this.#placeCursor(p.x, hit.row);
+      else if (hit.area === "lane" && inPlot) this.#placeCursorAt(Math.round(this.#plot.tickAt(p.x)), e.pointerType === "touch");
+      else if (hit.area === "row" && inPlot) this.#placeCursor(p.x, hit.row, e.pointerType === "touch");
       else if (hit.area === "track" && hit.box) this.#selectItem(hit.box);
       else if (hit.area === "axis" && !axisSelected) this.#say(AXIS_SELECTS);
       else if (hit.area === "track") {
@@ -2565,8 +2565,8 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** A cursor snaps to the nearest edge of the clicked row within a few pixels, else to a tick. */
-  #placeCursor(x: number, row: number): void {
-    this.#placeCursorAt(this.#snapped(x, row));
+  #placeCursor(x: number, row: number, tap: boolean): void {
+    this.#placeCursorAt(this.#snapped(x, row), tap);
   }
 
   /** The tick at `x`, or the nearest edge of row `row` within a few pixels of it. */
@@ -2594,11 +2594,13 @@ export class TickwaveView extends TickwaveElement {
     void this.#readout.render();
   }
 
-  /** Places cursor A, or B after it, at `tick`. */
-  #placeCursorAt(tick: number): void {
+  /** Places cursor A, or B after it, at `tick`; A by a tap where `tap`, so its readout says the
+   * next tap places B. */
+  #placeCursorAt(tick: number, tap = false): void {
     if (this.#nextCursor === "a") {
       this.#setCursors(tick, null);
       this.#nextCursor = "b";
+      this.#readout.tapped = tap;
     } else {
       this.#setCursors(this.#plot.cursors.a, tick);
       this.#nextCursor = "a";

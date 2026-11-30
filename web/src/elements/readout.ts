@@ -9,6 +9,9 @@ import type { Plot } from "../render/plot.ts";
 import { channelSampleTick, inChannel, isAbort, readingStep, sampleAtOrBefore, spanned, type Ratio } from "../source.ts";
 import type { Loaded } from "./base.ts";
 
+/** Cursor A's line after a tap placed it, which places nothing else: the next tap places B. */
+export const TAP_AGAIN = "Tap again to place B";
+
 /** What the readout needs of the view it reads. */
 export interface ReadoutHost {
   readonly plot: Plot;
@@ -80,6 +83,8 @@ export class Readout {
   #periodChannel = -1;
   /** The latest readout's number: one overtaken by a later one says nothing more. */
   #seq = 0;
+  /** Cursor A was placed by a tap: its line says the next tap places B, until B is placed. */
+  tapped = false;
 
   constructor(el: HTMLElement, host: ReadoutHost) {
     this.el = el;
@@ -151,13 +156,13 @@ export class Readout {
     const tb = l.info.timebase;
     // Cursors are tied to no channel: the finest source's tick.
     const free = readingStep(l.info);
-    const parts = [item("A", formatInterval(a, tb, free))];
+    const parts: (string | Node)[] = [item("A", formatInterval(a, tb, free))];
     if (b !== null) {
       parts.push(item("B", formatInterval(b, tb, free)));
       const dt = b - a;
       const rate = formatRate(1, Math.abs(dt), tb, 1, free);
       parts.push(item("Δt", formatInterval(dt, tb, free) + (rate ? ` (${rate})` : "")));
-    }
+    } else if (this.tapped) parts.push(TAP_AGAIN);
     line(...parts);
     // Each analog channel's value at the cursors, to the digit of one code step.
     for (const t of this.#host.plot.tracks) {

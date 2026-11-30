@@ -138,6 +138,27 @@ test("Clear, at the end of the readout's first line, removes the cursors and the
   await expect(view.locator(".plot")).toBeFocused();
 });
 
+test.describe("on touch", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("a first tap's line under the plot says the next tap places B; a click's says nothing of it, and once B is placed, neither does a tap's", async ({ page }) => {
+    const view = await ready(page);
+    const first = view.locator(".readout > .line").first();
+    const box = (await view.locator(".plot").boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width * 0.5, box.y + 60);
+    await expect(first).toContainText("A ");
+    await expect(first).toContainText("Tap again to place B");
+    await page.touchscreen.tap(box.x + box.width * 0.6, box.y + 60);
+    await expect(first).toContainText("Δt");
+    await expect(first).not.toContainText("Tap again");
+    // A click places A with no word of a tap.
+    await view.locator(".readout .clear").click();
+    await page.mouse.click(box.x + box.width * 0.5, box.y + 60);
+    await expect(first).toContainText("A ");
+    await expect(first).not.toContainText("Tap again");
+  });
+});
+
 test("Clear makes the readout's first line no taller", async ({ page }) => {
   const view = await ready(page);
   await select(page, view, 0.45, 0.8);
