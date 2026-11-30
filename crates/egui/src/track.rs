@@ -6,7 +6,8 @@
 //! shows its fullest label, start and length. Zoomed out, where items would crowd, it draws where
 //! each row's items start from a `Density` ladder instead, as a crowded lane draws its edges, and
 //! in the parts row where its rows' items start together, so a frame's work follows the columns on
-//! screen, not the capture. Conditions (an item closed incomplete, a value
+//! screen, not the capture. Rows of summary kinds draw their items there still, from the analysis's
+//! summaries, where few enough meet the window. Conditions (an item closed incomplete, a value
 //! unknown, anything the host marks) show at every zoom, and so does the selected item, as an ink
 //! tick at its start while the track draws density. Lost input is shaded as the waveform's lost
 //! time is, input not decoded yet is hatched, and decoded input with nothing in it is left bare, so
@@ -104,6 +105,8 @@ pub struct Track<'a> {
     selected: Option<Id>,
     lit: Option<Span>,
     timebase: Option<Ratio>,
+    summaries: Option<&'a std::collections::BTreeMap<Id, Item>>,
+    to_counts: bool,
     /// The lanes its rows take together, and each kind's range of them.
     lanes: usize,
     rows: Vec<std::ops::Range<usize>>,
@@ -140,6 +143,8 @@ impl<'a> Track<'a> {
             selected: None,
             lit: None,
             timebase: None,
+            summaries: None,
+            to_counts: false,
             lanes,
             rows,
         }
@@ -186,6 +191,23 @@ impl<'a> Track<'a> {
         self
     }
 
+    /// The analysis's summary items (`Running::summaries_of`): where the track draws density, its
+    /// rows of summary kinds draw these, where few enough meet the window (`summary_rows`).
+    pub fn summaries(
+        mut self,
+        summaries: Option<&'a std::collections::BTreeMap<Id, Item>>,
+    ) -> Self {
+        self.summaries = summaries;
+        self
+    }
+
+    /// Whether the window is left to the counts with no chain drawn for it (`Source::to_counts`):
+    /// the track draws density, as where it is crowded.
+    pub fn to_counts(mut self, on: bool) -> Self {
+        self.to_counts = on;
+        self
+    }
+
     /// The item a click on the track with `response` landed on this frame, if one did.
     pub fn clicked(response: &Response) -> Option<Id> {
         response
@@ -213,6 +235,9 @@ impl<'a> Track<'a> {
         self.lanes + usize::from(self.parts)
     }
 }
+
+/// The item under the pointer, and the store its label reads linked fields from.
+type Pointed<'s> = (&'s Item, &'s std::collections::BTreeMap<Id, Item>);
 
 /// The window's axis ticks across the plot's x range.
 struct Scale {
@@ -302,16 +327,37 @@ impl Widget for Track<'_> {
             }
         }
         // Crowded where the longest item is a few points wide, or where the window holds more
-        // items than its columns could show apart.
-        let crowded = self.density.crowded(w, plot.width());
+        // items than its columns could show apart; and where it has no items to draw, the window
+        // left to the counts.
+        let crowded = self.to_counts || self.density.crowded(w, plot.width());
         let lanes: Vec<Rect> = (0..self.lanes).map(row).collect();
         let drawn = shapes.len();
         let parts = self.parts.then(|| row(self.lanes));
+        let mut summary = present::SummaryRows::default();
         if crowded {
+            if let Some(items) = self.summaries {
+                let (map, settled) = (&self.map, self.settled);
+                summary = present::summary_rows(self.schema, items, map, w, plot.width(), settled);
+            }
             let grid = bin_columns(self.shown, &s, ui.pixels_per_point());
-            self.density_bins(&s, grid, &lanes, parts, &mut shapes);
+            self.density_bins(&s, grid, &lanes, parts, &summary.rows, &mut shapes);
+            if let Some(items) = self.summaries.filter(|_| !summary.rows.is_empty()) {
+                let meeting = summary.items.iter().copied();
+                (clicked, pointed) =
+                    self.items(ui, &s, &lanes, parts, click, meeting, items, &mut shapes);
+            }
         } else {
-            (clicked, pointed) = self.items(ui, &s, &lanes, parts, click, &mut shapes);
+            let meeting = self.density.meeting(self.items, &self.map, w, self.settled);
+            (clicked, pointed) = self.items(
+                ui,
+                &s,
+                &lanes,
+                parts,
+                click,
+                meeting,
+                self.items,
+                &mut shapes,
+            );
         }
         if self.provisional {
             let decoded = shapes.split_off(drawn);
@@ -323,8 +369,9 @@ impl Widget for Track<'_> {
                 shapes.extend(Shape::dashed_line(&line, stroke, DASH, GAP));
             }
         }
-        // After the decoded shapes, so a provisional window's paling leaves it in ink.
-        if crowded {
+        // After the decoded shapes, so a provisional window's paling leaves it in ink. A
+        // selection drawn as a box is outlined there instead.
+        if crowded && !(summary.items.iter()).any(|i| Some(i.id) == self.selected) {
             self.selection_tick(&s, lanes[0], &mut shapes);
         }
         // Lost input, across every row, as the waveform shades its lost time: only the spans the
@@ -352,7 +399,7 @@ impl Widget for Track<'_> {
         painter.extend(shapes);
         ui.data_mut(|d| d.insert_temp(response.id, clicked));
         match pointed {
-            Some(item) => response.on_hover_text_at_pointer(self.hover(item)),
+            Some((item, store)) => response.on_hover_text_at_pointer(self.hover(item, store)),
             None => response,
         }
     }
@@ -400,19 +447,21 @@ impl Track<'_> {
     /// opacity for the rate they start at (`shade::band`), so a steady run reads as one band and
     /// changes only at its edges; a mark along the row's top where any is a condition. In the parts
     /// row, `parts`, where its rows' items start together: a part lies inside its item, so parts
-    /// are where items are.
+    /// are where items are. The rows numbered in `items` draw their items instead.
     fn density_bins(
         &self,
         s: &Scale,
         grid: Grid,
         lanes: &[Rect],
         parts: Option<Rect>,
+        items: &[usize],
         shapes: &mut Vec<Shape>,
     ) {
         let p = self.palette;
         let d = self.density;
         // Each row's place in the density, the lanes it takes, and its levels at this scale.
         let rows: Vec<(usize, Rect, present::RowScale)> = (d.rows().iter().enumerate())
+            .filter(|(_, n)| !items.contains(n))
             .filter_map(|(r, &n)| {
                 let (_, taken) =
                     (self.schema.kinds.iter().zip(&self.rows)).find(|(k, _)| k.row == n)?;
@@ -513,26 +562,28 @@ impl Track<'_> {
         ));
     }
 
-    /// The items the window meets: boxes with the fullest label that fits, conditions outlined
-    /// in the attention ink, and in the parts row their spanned fields and elements. The item
-    /// drawn under `click`, a point clicked this frame, if any, and the one under the pointer.
-    fn items(
+    /// The items of `meeting`, which meet the window, from `store`: boxes with the fullest label
+    /// that fits, its linked fields read from `store`, conditions outlined in the attention ink,
+    /// and in the parts row their spanned fields and elements. The item drawn under `click`, a
+    /// point clicked this frame, if any, and the one under the pointer, with its store.
+    #[expect(clippy::too_many_arguments, reason = "each is the frame's own")]
+    fn items<'s>(
         &self,
         ui: &Ui,
         s: &Scale,
         lanes: &[Rect],
         parts: Option<Rect>,
         click: Option<egui::Pos2>,
+        meeting: impl Iterator<Item = &'s Item>,
+        store: &'s std::collections::BTreeMap<Id, Item>,
         shapes: &mut Vec<Shape>,
-    ) -> (Option<Id>, Option<&Item>) {
+    ) -> (Option<Id>, Option<Pointed<'s>>) {
         let (mut clicked, mut pointed) = (None, None);
         let p = self.palette;
-        let w = &self.shown.window;
         let axis = |t: Tick| self.map.axis_saturating(t) as f64;
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let least = Least::new(ui);
         let mut laid = present::Lanes::new(lanes.len(), &self.rows);
-        let meeting = self.density.meeting(self.items, &self.map, w, self.settled);
         for item in meeting {
             let start = axis(item.start);
             let end = axis(item.end.unwrap_or(self.settled));
@@ -552,7 +603,7 @@ impl Track<'_> {
             let r = Rect::from_min_max(pos2(x0, row.top() + PAD), pos2(x1, row.bottom() - PAD));
             if pointer.is_some_and(|q| r.contains(q)) {
                 shapes.push(Shape::rect_filled(r, 2.0, p.wash));
-                pointed = Some(item);
+                pointed = Some((item, store));
             }
             if click.is_some_and(|q| r.contains(q)) {
                 clicked = Some(item.id);
@@ -567,7 +618,7 @@ impl Track<'_> {
             let room = r.width() - 2.0 * PAD;
             // A box narrower than any glyph holds no label: none is formatted or laid out.
             if least.holds(room, &p.labels) {
-                for text in present::candidates(self.schema, self.labels, self.items, item) {
+                for text in present::candidates(self.schema, self.labels, store, item) {
                     let galley = ui.painter().layout_no_wrap(text, p.labels.clone(), p.ink);
                     if galley.size().x <= room {
                         let at = pos2(r.left() + PAD, r.center().y - galley.size().y / 2.0);
@@ -675,9 +726,9 @@ impl Track<'_> {
 
 impl Track<'_> {
     /// What resting the pointer on `item` shows: the first of its labels that applies
-    /// (`present::label`), then its start and duration.
-    fn hover(&self, item: &Item) -> String {
-        let label = present::label(self.schema, self.labels, self.items, item);
+    /// (`present::label`), its linked fields read from `store`, then its start and duration.
+    fn hover(&self, item: &Item, store: &std::collections::BTreeMap<Id, Item>) -> String {
+        let label = present::label(self.schema, self.labels, store, item);
         match self.timebase {
             Some(tb) => format!("{label}\n{}", when(&self.map, tb, item.start, item.end)),
             None => label,
@@ -1088,5 +1139,99 @@ pub(crate) mod tests {
             ink(&pale, palette.attention_ink.gamma_multiply(palette.pale)),
             marks
         );
+    }
+
+    /// Zoomed out, a row of summary kinds draws its items as boxes from the analysis's summaries,
+    /// beside the other rows' bands, and the selection drawn as a box takes no tick; where the
+    /// track is handed no summaries, every row bands.
+    #[test]
+    fn zoomed_out_a_summary_row_draws_its_items_beside_the_other_rows_bands() {
+        use escapement_tickwave_decode::{KindDecl, Op, Store};
+        // A session from 20,000 to 150,000 ticks over 250 transfers, a tick a nanosecond.
+        let schema = Schema::new(vec![
+            KindDecl::new("session").as_summary(),
+            KindDecl::new("transfer").with_row(1),
+        ]);
+        let mut store = Store::with_keep(vec![all()]);
+        let item = |kind: u16, start: i64, end: i64| {
+            let id = Id::new(KindId(kind), start);
+            [
+                Op::Open {
+                    id,
+                    parent: None,
+                    start,
+                },
+                Op::Close {
+                    id,
+                    end,
+                    status: Status::Complete,
+                },
+            ]
+        };
+        store.apply_batch(&item(0, 20_000, 150_000), 8).unwrap();
+        for k in 0..250 {
+            let t = 20_000 + k * 500;
+            store.apply_batch(&item(1, t, t + 100), 8).unwrap();
+        }
+        let summaries: std::collections::BTreeMap<Id, Item> = (store.items().iter())
+            .filter(|(id, _)| id.kind == KindId(0))
+            .map(|(id, i)| (*id, i.clone()))
+            .collect();
+        let session = Id::new(KindId(0), 20_000);
+        let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+        let density = Density::of(&schema, store.items(), &map, condition);
+        // 1,000 ticks a point.
+        let shown = Shown::new(0..200_000, 0.0..200.0);
+        let (labels, palette) = (
+            Labels::default(),
+            Palette::from_visuals(&egui::Visuals::default()),
+        );
+        let drawn = |summaries: Option<&std::collections::BTreeMap<Id, Item>>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 100.0))),
+                ..egui::RawInput::default()
+            };
+            let mut out = egui::Context::default().run_ui(input, |ui| {
+                let track = Track::new(
+                    &shown,
+                    "t",
+                    &schema,
+                    store.items(),
+                    &density,
+                    &labels,
+                    &palette,
+                    map,
+                )
+                .summaries(summaries)
+                .selected(Some(session));
+                ui.add(track);
+            });
+            out.textures_delta.clear();
+            let shapes: Vec<Shape> = out.shapes.into_iter().map(|c| c.shape).collect();
+            let row = |r: &Rect| (r.center().y / ROW) as usize;
+            let bands: std::collections::BTreeSet<usize> = (shapes.iter())
+                .flat_map(fills)
+                .filter(|(r, _)| r.height() > PAD)
+                .map(|(r, _)| row(&r))
+                .collect();
+            let boxes: Vec<(usize, f32, f32)> = (shapes.iter())
+                .filter_map(|s| match s {
+                    Shape::Rect(r) if r.stroke.width > 0.0 => {
+                        Some((row(&r.rect), r.rect.left(), r.rect.right()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let ticks = (shapes.iter())
+                .filter(|s| matches!(s, Shape::LineSegment { stroke, .. } if stroke.width == 2.0))
+                .count();
+            (bands, boxes, ticks)
+        };
+        let (bands, boxes, ticks) = drawn(Some(&summaries));
+        assert_eq!(bands, [1].into(), "the transfers' row bands");
+        assert_eq!(boxes, [(0, 20.0, 150.0)], "the session's box");
+        assert_eq!(ticks, 0, "the selection outlined, not ticked");
+        let (bands, boxes, ticks) = drawn(None);
+        assert_eq!((bands, boxes, ticks), ([0, 1].into(), vec![], 1));
     }
 }

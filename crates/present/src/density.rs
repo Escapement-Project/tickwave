@@ -1532,6 +1532,66 @@ impl Density {
     }
 }
 
+/// What an analysis's rows of summary kinds draw as items where the analysis is crowded: summary
+/// items are few, and a view wants them at every zoom.
+#[derive(Debug, Default)]
+pub struct SummaryRows<'a> {
+    /// The rows that draw items, by number, in order.
+    pub rows: Vec<usize>,
+    /// Their items that meet the window, in id order.
+    pub items: Vec<&'a Item>,
+}
+
+/// The rows of an analysis of `schema` whose kinds are all summary kinds, with their items of
+/// `summaries` (the analysis's summary items, placed on the axis by `map`) that meet `window`
+/// (axis ticks), an open one reaching `settled`, where `width` points draws them apart, `CROWDED`
+/// points each. A row of more draws density, as every other row of a crowded analysis does.
+pub fn summary_rows<'a>(
+    schema: &Schema,
+    summaries: &'a BTreeMap<Id, Item>,
+    map: &Mapping,
+    window: &std::ops::Range<i64>,
+    width: f32,
+    settled: Tick,
+) -> SummaryRows<'a> {
+    let mut rows: Vec<usize> = (schema.kinds.iter())
+        .filter(|k| k.summary)
+        .map(|k| k.row)
+        .collect();
+    rows.sort_unstable();
+    rows.dedup();
+    rows.retain(|&r| (schema.kinds.iter()).all(|k| k.row != r || k.summary));
+    if rows.is_empty() {
+        return SummaryRows::default();
+    }
+    let axis = |t: Tick| map.axis_saturating(t);
+    let mut counts = vec![0usize; rows.len()];
+    let mut meeting = vec![];
+    for item in summaries.values() {
+        let Some(r) =
+            (schema.kind(item.id.kind)).and_then(|k| rows.iter().position(|&n| n == k.row))
+        else {
+            continue;
+        };
+        let (start, end) = (axis(item.start), axis(item.end.unwrap_or(settled)));
+        if start < window.end && end >= window.start {
+            counts[r] += 1;
+            meeting.push((r, item));
+        }
+    }
+    let apart = |r: usize| counts[r] as f32 * CROWDED <= width;
+    SummaryRows {
+        rows: (rows.iter().enumerate())
+            .filter(|&(r, _)| apart(r))
+            .map(|(_, &n)| n)
+            .collect(),
+        items: (meeting.into_iter())
+            .filter(|&(r, _)| apart(r))
+            .map(|(_, i)| i)
+            .collect(),
+    }
+}
+
 /// Two iterators of items in id order, merged in id order.
 struct Merge<A: Iterator, B: Iterator> {
     a: std::iter::Peekable<A>,
@@ -1567,6 +1627,46 @@ mod tests {
     /// A schema of kinds in one row, enough for every kind the tests below make.
     fn one_row() -> Schema {
         Schema::new((0..4).map(|k| KindDecl::new(format!("k{k}"))).collect())
+    }
+
+    /// A crowded analysis's rows of summary kinds alone draw their items where few enough meet the
+    /// window to draw apart, `CROWDED` points each; a row of more, or a row a summary kind shares
+    /// with another kind, draws counts.
+    #[test]
+    fn summary_rows_draw_their_items_where_few_enough_meet_the_window() {
+        let schema = Schema::new(vec![
+            KindDecl::new("a").as_summary(),
+            KindDecl::new("b").as_summary().with_row(1),
+            KindDecl::new("c").as_summary().with_row(2),
+            KindDecl::new("d").with_row(2),
+        ]);
+        let item = |kind: u16, start: i64, end: i64| {
+            let mut i = Item::new(Id::new(KindId(kind), start), start);
+            (i.end, i.status) = (Some(end), Some(Status::Complete));
+            (i.id, i)
+        };
+        // Row 0's two meet 0..1000 and its third lies past it; row 1's ten meet it, and so does
+        // row 2's summary.
+        let mut items: BTreeMap<Id, Item> = [
+            item(0, 100, 200),
+            item(0, 900, 1100),
+            item(0, 2000, 2100),
+            item(2, 100, 200),
+        ]
+        .into();
+        items.extend((0..10).map(|k| item(1, k * 90, k * 90 + 50)));
+        let drawn = |width: f32| {
+            let d = summary_rows(&schema, &items, &Mapping::IDENTITY, &(0..1000), width, 0);
+            let items: Vec<(u16, i64)> = d.items.iter().map(|i| (i.id.kind.0, i.start)).collect();
+            (d.rows, items)
+        };
+        // At 30 points, row 1's ten take 30 and row 0's two 6.
+        let (rows, items) = drawn(30.0);
+        assert_eq!((rows, items.len()), (vec![0, 1], 12));
+        // At 29, row 1's are too many to draw apart.
+        assert_eq!(drawn(29.0), (vec![0], vec![(0, 100), (0, 900)]));
+        // At 5, so are row 0's.
+        assert_eq!(drawn(5.0), (vec![], vec![]));
     }
 
     /// A record's row at `shift`: its items with no parent in `tops`, and its conditions.

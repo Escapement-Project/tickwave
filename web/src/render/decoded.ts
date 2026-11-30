@@ -2,8 +2,9 @@
 // Each takes the rows its analysis's layout gives, with a parts row under a wire analysis's, from
 // the first frame on. Zoomed out, each row draws where its items start as a crowded channel draws
 // its edges, with its conditions marked along its top, and the parts row where its rows' items
-// start together; zoomed in, each item as a box with the fullest label that fits, and its parts and
-// bits in the parts row. Input not decoded yet is hatched, lost input shaded. What a track draws
+// start together, but for rows of summary kinds, which draw their items where few enough meet the
+// window; zoomed in, each item as a box with the fullest label that fits, and its parts and bits in
+// the parts row. Input not decoded yet is hatched, lost input shaded. What a track draws
 // comes from the decode worker as it is (decode/protocol.ts): this module fits text and paints.
 
 import type { Palette } from "../palette.ts";
@@ -206,10 +207,12 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
     ctx.save();
     if (a.provisional) ctx.globalAlpha = PALE;
     if (a.density) density(d, row, answer);
-    else if (a.items) items(d, k, row, a, boxes);
+    // A crowded track's rows of summary kinds, beside the others' counts.
+    if (a.items) items(d, k, row, a, boxes);
     ctx.restore();
-    if (a.density && d.selected?.analysis === k) {
-      const x = d.xAt(d.selected.start);
+    const selected = d.selected;
+    if (a.density && selected?.analysis === k && !a.items?.some((i) => sameKey(i.key, selected.key))) {
+      const x = d.xAt(selected.start);
       if (x >= plotLeft && x <= plotRight) {
         ctx.fillStyle = p.ink;
         ctx.fillRect(Math.round(x) - 1, laneTop(0), 2, LANE_PX);

@@ -314,3 +314,46 @@ test("a window's answer drawn on another window's layout: its items on the rows 
     [[1, 2]],
   );
 });
+
+test("a crowded track draws its summary rows' items as boxes beside its other rows' counts, and ticks the selection only where it draws no box for it", () => {
+  // The sessions' track over 0..100 in four columns of 25: the session and two groups as items,
+  // the transfers' row counted in the middle two columns.
+  const lane = answer([item(0, 0, 10, 60), item(1, 1, 10, 30), item(1, 1, 35, 60)], [{ lane: 4, lanes: 1, counts: [0, 3, 3, 0], marked: [0, 0, 0, 0] }]);
+  const draw = (selected: DrawTracks["selected"]) => {
+    const { ctx, fills } = recorder();
+    const d: DrawTracks = {
+      ctx,
+      palette,
+      rows: [{ analysis: 0, spec: SESSIONS, top: 0, height: SESSIONS.lanes * LANE_PX }],
+      answers: [{ lane, columns: { x0: 0, per: 25, count: 4 } }],
+      plotLeft: 0,
+      plotRight: 100,
+      view: { start: 0, end: 100 },
+      timebase: { num: 1_000_000_000, den: 1 },
+      xAt: (t) => t,
+      measure: () => 0,
+      font: () => "",
+      labelPx: 12,
+      roleColour: () => null,
+      hover: null,
+      selected,
+    };
+    const boxes = drawTracks(d);
+    const inked = fills.filter((f) => f.style === palette.ink);
+    return {
+      boxes: boxes.map((b) => [b.key.kind, b.x0, b.x1]),
+      bands: inked.filter((f) => f.y === 4 * LANE_PX + 3).map((f) => f.x),
+      ticks: inked.filter((f) => f.w === 2 && f.h === LANE_PX).map((f) => f.x),
+    };
+  };
+  const session = draw({ analysis: 0, key: lane.items![0].key, start: 10 });
+  assert.deepEqual(session.boxes, [
+    [0, 10, 60],
+    [1, 10, 30],
+    [1, 35, 60],
+  ]);
+  assert.deepEqual(session.bands, [25, 50]);
+  assert.deepEqual(session.ticks, [], "the session outlined, not ticked");
+  // A transfer selected, which the track counts: ticked at its start.
+  assert.deepEqual(draw({ analysis: 0, key: { anchor: 40, kind: 4, disc: 0 }, start: 40 }).ticks, [39]);
+});

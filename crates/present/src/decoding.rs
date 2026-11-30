@@ -206,8 +206,8 @@ pub struct Lane {
     /// The record's summaries, where it gives them: what the lane draws and the panel reads where
     /// no chain meets the window.
     pub summaries: Option<Store>,
-    /// Where its chain's analyses are all of summary kinds, which derives no window: the forward
-    /// run's items as it hands them over closed, which the lane draws where the record gives none.
+    /// The items of its summary kinds its forward run hands over as they close, which the lane
+    /// draws where the record gives none.
     pub passed: Store,
 }
 
@@ -644,17 +644,16 @@ impl Running {
         self.host.set_keep(a.id, vec![]);
         self.host.tally(a.id);
         let schema = self.host.definition(a.id).schema.clone();
+        // Its summaries, which a lane draws at every zoom, where the record gives none.
+        if has_summaries(&schema) {
+            self.host.hand_over_summaries(a.id);
+        }
         // A chain of summaries alone derives no window, so it keeps no checkpoints; one stacked
         // on it that isn't makes it a chain that does.
-        let summaries = summaries_only(&schema);
-        if reads.is_none() || self.summary_chain(root) {
-            if summaries {
-                self.host.hand_over_summaries(a.id);
-            } else {
-                let keeping = Keeping::new(Tick::MAX, self.budget).with_events(100_000);
-                let id = self.lanes.get(root).map_or(a.id, |l| l.id);
-                (self.host.keep_checkpoints(id, keeping)).map_err(|e| e.to_string())?;
-            }
+        if (reads.is_none() || self.summary_chain(root)) && !summaries_only(&schema) {
+            let keeping = Keeping::new(Tick::MAX, self.budget).with_events(100_000);
+            let id = self.lanes.get(root).map_or(a.id, |l| l.id);
+            (self.host.keep_checkpoints(id, keeping)).map_err(|e| e.to_string())?;
         }
         self.lanes.push(Lane {
             id: a.id,
@@ -1128,6 +1127,29 @@ pub fn summaries_only(schema: &Schema) -> bool {
     schema.kinds.iter().all(|k| k.summary)
 }
 
+/// Item `id` as a view shows it, from `items`, the store the window draws, and `summaries`, its
+/// lane's summary items, which a crowded window draws: the summary closed there where the window's
+/// store holds it open, or holds none.
+fn shown_item<'a>(
+    items: &'a BTreeMap<Id, Item>,
+    summaries: Option<&'a BTreeMap<Id, Item>>,
+    id: &Id,
+) -> Option<&'a Item> {
+    let held = items.get(id);
+    let summary = summaries
+        .and_then(|s| s.get(id))
+        .filter(|s| s.end.is_some());
+    match held {
+        Some(i) if i.end.is_some() => Some(i),
+        _ => summary.or(held),
+    }
+}
+
+/// Whether any kind of `schema` is a summary kind.
+fn has_summaries(schema: &Schema) -> bool {
+    schema.kinds.iter().any(|k| k.summary)
+}
+
 /// The window that brings an item spanning `item` (axis ticks) into view from `window`: none
 /// where the window shows it whole. Else the window keeps its span and centres the item, and an
 /// item longer than the window fills it with a quarter of its length either side.
@@ -1160,6 +1182,9 @@ pub struct Source<'a> {
     pub settled: Tick,
     pub lost: &'a [Span],
     pub provisional: bool,
+    /// The window is left underived and no chain draws it: the lane draws its rows' counts, as
+    /// where it is crowded, but for its rows of summary kinds (`summary_rows`).
+    pub to_counts: bool,
 }
 
 impl Running {
@@ -1170,11 +1195,18 @@ impl Running {
             .all(|l| summaries_only(&l.schema))
     }
 
-    /// Lane `k`'s summary items where no chain meets the window: the record's, else, of a chain of
-    /// summaries alone, its pass's.
-    fn summaries_of(&self, k: usize) -> Option<&Store> {
+    /// Lane `k`'s summary items: the record's, else those its pass handed over as they closed;
+    /// none where its schema has no summary kind. What it draws where no chain meets the window,
+    /// and in the rows of summary kinds of a crowded window (`summary_rows`).
+    pub fn summaries_of(&self, k: usize) -> Option<&Store> {
         let lane = &self.lanes[k];
-        (lane.summaries.as_ref()).or_else(|| self.summary_chain(lane.root).then_some(&lane.passed))
+        (lane.summaries.as_ref()).or_else(|| has_summaries(&lane.schema).then_some(&lane.passed))
+    }
+
+    /// Lane `k`'s item `id` as the window `window` shows it (`shown_item`).
+    pub fn item_in(&self, k: usize, window: &Range<i64>, id: &Id) -> Option<&Item> {
+        let summaries = self.summaries_of(k).map(Store::items);
+        shown_item(self.source(k, window).items, summaries, id)
     }
 
     pub fn source(&self, k: usize, window: &Range<i64>) -> Source<'_> {
@@ -1208,6 +1240,7 @@ impl Running {
                 },
                 lost: run.lost(),
                 provisional: c.provisional,
+                to_counts: false,
             },
             None => Source {
                 items: self.summaries_of(k).map_or(&NOTHING, |s| s.items()),
@@ -1221,6 +1254,7 @@ impl Running {
                 },
                 lost: self.host.lost(lane.id),
                 provisional: false,
+                to_counts: self.skipped[lane.root].as_ref() == Some(window),
             },
         }
     }

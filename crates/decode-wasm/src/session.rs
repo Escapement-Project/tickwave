@@ -17,7 +17,8 @@ use escapement_tickwave_present::decoding::{
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
-    Found, Index, Lanes, READ_AT_MOST, Row, candidates, driver_paint, label, part_texts, when,
+    Found, Index, Lanes, READ_AT_MOST, Row, candidates, driver_paint, label, part_texts,
+    summary_rows, when,
 };
 use escapement_tickwave_view::format::annotations::{Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -735,7 +736,10 @@ impl Session {
 
     /// What each analysis draws over the window last asked for: how many of each row's items
     /// start in each column where they would crowd, else each item that meets it, on its lane,
-    /// with the labels it tries, its parts, and the paint of who drives the wire.
+    /// with the labels it tries, its parts, and the paint of who drives the wire. An analysis
+    /// crowded there, or whose chain leaves the window to the counts, draws its rows of summary
+    /// kinds as items beside the other rows' counts, from its summaries, where few enough meet the
+    /// window (`summary_rows`).
     pub fn answer(&self) -> Json {
         let Some((asked, columns)) = &self.asked else {
             return json!([]);
@@ -763,10 +767,46 @@ impl Session {
                 });
                 let o = out.as_object_mut().expect("an object");
                 let (n_lanes, rows) = lane.schema.layout();
-                if src.density.crowded(w, asked.width) {
+                // Each item on its lane, as the track draws it: its labels, linked fields read
+                // from `store`, and its parts.
+                let mut laid = Lanes::new(n_lanes, &rows);
+                let mut item_of = |item: &Item, store: &BTreeMap<Id, Item>| {
+                    let start = axis(item.start) as f64;
+                    let end = axis(item.end.unwrap_or(src.settled)) as f64;
+                    let row = laid.row(item.id.kind);
+                    let at = laid.place(item.id.kind, start, end);
+                    let labels: Vec<String> =
+                        candidates(&lane.schema, &lane.labels, store, item).collect();
+                    let first = label(&lane.schema, &lane.labels, store, item);
+                    let hover = format!("{first}\n{}", when(&map, tb, item.start, item.end));
+                    let parts = match lane.reads {
+                        None => parts_of(&lane.schema, &map, item, per),
+                        Some(_) => vec![],
+                    };
+                    json!({
+                        "key": Key::from(item.id),
+                        "start": start,
+                        "end": end,
+                        "open": item.end.is_none(),
+                        "lane": at,
+                        "row": row.start,
+                        "condition": escapement_tickwave_present::condition(item),
+                        "labels": labels,
+                        "hover": hover,
+                        "parts": parts,
+                    })
+                };
+                if src.to_counts || src.density.crowded(w, asked.width) {
+                    let summaries = r.summaries_of(k).map(|s| s.items());
+                    let drawn = summaries
+                        .map(|s| summary_rows(&lane.schema, s, &map, w, asked.width, src.settled));
+                    let drawn = drawn.unwrap_or_default();
                     let d = src.density;
                     let mut answered = vec![];
                     for (r, &n) in d.rows().iter().enumerate() {
+                        if drawn.rows.contains(&n) {
+                            continue;
+                        }
                         let scale = d.row_scale(r, columns.per);
                         let Some((_, lanes)) =
                             (lane.schema.kinds.iter().zip(&rows)).find(|(k, _)| k.row == n)
@@ -793,36 +833,16 @@ impl Session {
                         }
                     }
                     o.insert("density".into(), json!({ "rows": answered }));
+                    if let (false, Some(store)) = (drawn.rows.is_empty(), summaries) {
+                        let items: Vec<Json> =
+                            drawn.items.iter().map(|i| item_of(i, store)).collect();
+                        o.insert("items".into(), json!(items));
+                    }
                     return out;
                 }
-                let mut laid = Lanes::new(n_lanes, &rows);
-                let mut items = vec![];
-                for item in src.density.meeting(src.items, &map, w, src.settled) {
-                    let start = axis(item.start) as f64;
-                    let end = axis(item.end.unwrap_or(src.settled)) as f64;
-                    let row = laid.row(item.id.kind);
-                    let at = laid.place(item.id.kind, start, end);
-                    let labels: Vec<String> =
-                        candidates(&lane.schema, &lane.labels, src.items, item).collect();
-                    let first = label(&lane.schema, &lane.labels, src.items, item);
-                    let hover = format!("{first}\n{}", when(&map, tb, item.start, item.end));
-                    let parts = match lane.reads {
-                        None => parts_of(&lane.schema, &map, item, per),
-                        Some(_) => vec![],
-                    };
-                    items.push(json!({
-                        "key": Key::from(item.id),
-                        "start": start,
-                        "end": end,
-                        "open": item.end.is_none(),
-                        "lane": at,
-                        "row": row.start,
-                        "condition": escapement_tickwave_present::condition(item),
-                        "labels": labels,
-                        "hover": hover,
-                        "parts": parts,
-                    }));
-                }
+                let items: Vec<Json> = (src.density.meeting(src.items, &map, w, src.settled))
+                    .map(|i| item_of(i, src.items))
+                    .collect();
                 o.insert("items".into(), json!(items));
                 let paint: Vec<[f64; 3]> =
                     driver_paint(&lane.schema, src.items, src.density, &map, w, asked.width)
@@ -860,7 +880,7 @@ impl Session {
             return Json::Null;
         };
         let id = key.id();
-        let Some(item) = r.source(a, &window).items.get(&id) else {
+        let Some(item) = r.item_in(a, &window, &id) else {
             return Json::Null;
         };
         let analyses: Vec<Panelled<'_>> = (0..r.lanes.len())
@@ -942,7 +962,7 @@ impl Session {
     fn span(&self, k: usize, id: Id, window: &Range<i64>) -> Option<(Json, Json)> {
         let r = &self.running;
         let src = r.source(k, window);
-        let item = src.items.get(&id)?;
+        let item = r.item_in(k, window, &id)?;
         let map = r.lanes[k].map;
         let end = item.end.unwrap_or(src.settled.max(item.start));
         Some((

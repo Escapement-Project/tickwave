@@ -1506,6 +1506,124 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     assert_eq!(h.state().state.window, Window::At(back));
 }
 
+/// SWD and its sessions without a record, the whole capture shown once the pass has run: SWD's
+/// chain is left to the counts, and the sessions' track draws the session the pass handed over
+/// over its transfers' counts. A click selects the session, the panel giving its span.
+#[test]
+fn zoomed_out_the_sessions_track_draws_the_session_from_the_pass_and_a_click_selects_it() {
+    let rec = open();
+    let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
+    let mut all = (Recipe::parse(SESSIONS).unwrap())
+        .bind(
+            &registry(),
+            &rec,
+            recipe::window(&rec),
+            ALL,
+            HostOptions::default(),
+        )
+        .unwrap()
+        .host;
+    all.run_until(|_| false).unwrap();
+    let session = (all.store(all.index("sessions").unwrap()).items().values())
+        .find(|i| i.id.kind == escapement_tickwave_decoders::sessions::SESSION)
+        .map(|i| (i.start, i.end.unwrap(), i.id))
+        .unwrap();
+    let window = 0..rec.length();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1400.0, 700.0))
+        .build_ui_state(
+            |ui, v: &mut Stepped| {
+                let palette = palette();
+                let r = ui.add(
+                    Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                        .lanes(&v.lanes)
+                        .motion(false)
+                        .decoded(&v.decode, &mut v.decoded)
+                        .panel(Place::Beside(360.0)),
+                );
+                let top = r.rect.bottom() + ui.spacing().item_spacing.y;
+                v.drawn = Graph::shown(&r).map(|s| (s, top));
+            },
+            {
+                let ctx = egui::Context::default();
+                Stepped {
+                    viewer: Viewer::open(&ctx, &fixture()).unwrap(),
+                    state: ViewState {
+                        window: Window::At(window.clone()),
+                        ..ViewState::default()
+                    },
+                    decode: decoding(&ctx, SESSIONS),
+                    decoded: DecodeState::default(),
+                    lanes,
+                    drawn: None,
+                    ready: false,
+                }
+            },
+        );
+    let t = Instant::now();
+    while !finished(&h.state().decode) {
+        h.step();
+        assert!(t.elapsed() < Duration::from_secs(20), "the pass");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(3);
+    {
+        let g = h.state().decode.lock();
+        let Phase::Running(r) = &g.phase else {
+            panic!("running");
+        };
+        assert!(r.skipped[0].is_some(), "SWD's chain left to the counts");
+    }
+    // The session's box, and under it, in the transfers' row, their bands.
+    let (shown, top) = h.state().drawn.clone().unwrap();
+    let per = (window.end - window.start) as f32 / (shown.plot.end - shown.plot.start);
+    let at = |t: i64| shown.plot.start + (t - window.start) as f32 / per;
+    let shapes: Vec<egui::Shape> = (h.output().shapes.iter())
+        .map(|c| c.shape.clone())
+        .collect();
+    let boxed = (shapes.iter())
+        .find_map(|s| match s {
+            egui::Shape::Rect(r)
+                if r.stroke.width > 0.0
+                    && (r.rect.left() - at(session.0)).abs() < 2.0
+                    && (r.rect.right() - at(session.1)).abs() < 2.0 =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .expect("the session's box");
+    let (_, by_kind) = escapement_tickwave_decoders::sessions::schema().layout();
+    let row = crate::track::ROW;
+    let transfers = boxed.center().y - row / 2.0 + by_kind[2].start as f32 * row;
+    let bands = (shapes.iter())
+        .flat_map(crate::track::tests::fills)
+        .filter(|(r, _)| (transfers..transfers + row).contains(&r.center().y))
+        .filter(|(r, _)| boxed.left() <= r.left() && r.right() <= boxed.right())
+        .count();
+    assert!(bands > 0, "the transfers' counts under the session");
+    // Down the sessions' track at the session's middle, past SWD's track, until a click lands on
+    // its box.
+    let x = at((session.0 + session.1) / 2);
+    let mut y = top + 5.0 * crate::track::ROW;
+    while h.state().decoded.panel.selected.is_none() && y < top + 8.0 * crate::track::ROW {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: egui::pos2(x, y),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        h.run_steps(2);
+        y += 4.0;
+    }
+    assert_eq!(h.state().decoded.panel.selected, Some((1, session.2)));
+    h.run_steps(2);
+    // The panel's line under the heading.
+    h.get_by_label("377.094557\u{a0}ms for 12.664572\u{a0}ms");
+}
+
 /// A decode under a graph with the panel beside it, its Decoders tab open: a setting changed
 /// there decodes its chain again, and the recipe keeps what changed.
 struct Configuring {

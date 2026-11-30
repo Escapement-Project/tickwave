@@ -31,7 +31,7 @@ mod layout;
 pub mod selected;
 mod text;
 
-pub use density::{Density, RowScale};
+pub use density::{Density, RowScale, SummaryRows, summary_rows};
 pub use index::{Found, Index, LINE_AT_MOST, Line, READ_AT_MOST, Shown};
 pub use layout::{Driven, Lanes, driver_paint, painted};
 pub use text::{

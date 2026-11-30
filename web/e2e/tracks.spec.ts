@@ -165,6 +165,47 @@ test("zoomed out, each row draws where its own items start, and the parts row wh
   }
 });
 
+/** The SWD capture with SWD and its sessions, with a decode record and without. */
+const SESSIONS = { record: "fixtures/sessions.record.tickwave", pass: "fixtures/sessions.bundle.tickwave" };
+/** Its one session, and the window zoomed out around it. */
+const SESSION = { start: 377_094_557, end: 389_759_129, citation: "sessions/session/377095057", label: "175 transfers, 159 OK, 16 WAIT" };
+const AROUND = { start: 370_000_000, end: 400_000_000 };
+
+test("zoomed out, the sessions' track draws the session's box and label, from the record and from the pass, and a click selects it with its span", async ({ page }) => {
+  test.skip(!existsSync(SESSIONS.record), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
+  await page.addInitScript(() => {
+    const w = window as unknown as { texts: Set<string> };
+    w.texts = new Set();
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
+      w.texts.add(text);
+      return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
+    };
+  });
+  const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  for (const [from, src] of Object.entries(SESSIONS)) {
+    await page.goto("about:blank");
+    const view = await open(page, `src=${src}&window=${AROUND.start}%20${AROUND.end}`);
+    // From the pass, once it has handed the session over.
+    const texts = () => page.evaluate(() => [...(window as unknown as { texts: Set<string> }).texts]);
+    await expect.poll(texts, { message: `${from}: the session's label`, timeout: 20_000 }).toContainEqual(expect.stringMatching(new RegExp(`^${SESSION.label}`)));
+    // Down the tracks at the session's middle until the pointer reads it.
+    const box = await canvasBox(view);
+    const x = box.x + (await xOf(view, (SESSION.start + SESSION.end) / 2));
+    const reading = view.locator(".reading div").first();
+    let y = box.y;
+    for (; y < box.y + box.height; y += 6) {
+      await page.mouse.move(x, y);
+      await frame();
+      if ((await reading.isVisible()) && (await reading.textContent())?.startsWith(SESSION.label)) break;
+    }
+    expect(y, `${from}: the pointer on the session's box`).toBeLessThan(box.y + box.height);
+    await page.mouse.click(x, y);
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation), from).toBe(SESSION.citation);
+    await expect(view.locator(".panel .when"), from).toHaveText(/^377\.094557\sms for 12\.664572\sms$/);
+  }
+});
+
 test("zoomed out, a steady run of items draws one band the lane's height, as a crowded channel draws", async ({ page }) => {
   // swd-long's reads run at one rate from 1 to 47 ms, about one to a column at this zoom.
   const view = await open(page, `src=${LONG}`);

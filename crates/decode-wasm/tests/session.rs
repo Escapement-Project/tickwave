@@ -765,6 +765,76 @@ fn a_window_answers_alike_opened_fresh_and_reached_by_zooming_out() {
     }
 }
 
+/// The synthetic SWD capture with its sessions at 400 points: whole, from a record and from the
+/// pass, and 3 ms of its middle from the pass, asked for before the pass ran, so a chain is derived
+/// that holds the session open. SWD's track draws its rows' counts, and the sessions' track its
+/// session and groups as items beside the counts of its transfers and their data. The session
+/// selects, closed, with its span.
+#[test]
+fn a_crowded_window_draws_its_summary_rows_items_beside_the_other_rows_counts() {
+    let raw = synthetic(2000, false);
+    let length = Recording::open(Arc::new(raw.clone()), Cache::new(64 << 20))
+        .unwrap()
+        .length();
+    let record = recorded_every(&raw, SESSIONS, Options::default().spacing);
+    let (_, by_kind) = escapement_tickwave_decoders::sessions::schema().layout();
+    // The session's row and the groups' take the lanes before the transfers'.
+    let summary_lanes = by_kind[0].start..by_kind[1].end;
+    let middle = length / 2 - 1_500_000..length / 2 + 1_500_000;
+    for (from, bytes, w) in [
+        ("record", record, 0..length),
+        ("pass", raw.clone(), 0..length),
+        ("pass, 3 ms", raw, middle),
+    ] {
+        let (_, held) = served(bytes);
+        let mut s = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+        let ahead = w.start > 0;
+        if ahead {
+            s.window(&window(w.start, w.end, 400.0)).unwrap();
+        }
+        passed(&mut s);
+        if !ahead {
+            s.window(&window(w.start, w.end, 400.0)).unwrap();
+        }
+        let a = settled_answer(&mut s);
+        assert!(
+            a[0]["skipped"] == !ahead && a[0].get("items").is_none(),
+            "{from}: SWD's counts alone, {}",
+            shape(&a)
+        );
+        let items = a[1]["items"].as_array();
+        let items = items.unwrap_or_else(|| panic!("{from}: no items, {}", shape(&a)));
+        let rows: std::collections::BTreeSet<u64> =
+            items.iter().map(|i| i["row"].as_u64().unwrap()).collect();
+        assert_eq!(
+            rows,
+            [by_kind[0].start as u64, by_kind[1].start as u64].into(),
+            "{from}: the session's row and the groups'"
+        );
+        let counted: Vec<u64> = (a[1]["density"]["rows"].as_array().unwrap().iter())
+            .map(|r| r["lane"].as_u64().unwrap())
+            .collect();
+        assert!(
+            !counted.is_empty()
+                && (counted.iter()).all(|&l| !summary_lanes.contains(&(l as usize))),
+            "{from}: the other rows counted, {counted:?}"
+        );
+        let session = (items.iter())
+            .find(|i| i["row"] == by_kind[0].start as u64)
+            .unwrap();
+        let label = session["labels"][0].as_str().unwrap();
+        assert!(label.starts_with("4,003 transfers"), "{from}: {label}");
+        let key: Key = serde_json::from_value(session["key"].clone()).unwrap();
+        let selected = s.select(1, key);
+        assert!(
+            selected["when"]
+                .as_str()
+                .is_some_and(|w| w.contains(" for ")),
+            "{from}: {selected}"
+        );
+    }
+}
+
 /// SWD's analyses with the ids the decoders' expected output gives them.
 const SWD_AS_EXPECTED: &str = r#"
 [[decode]]
