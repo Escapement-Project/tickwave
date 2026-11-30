@@ -607,6 +607,11 @@ fn tracked(
             let r = ui.add(track);
             if let Some(id) = Track::clicked(&r) {
                 state.panel.selected = Some((k, id));
+                // The Decoders tab shows nothing of an item; the List and the Text follow the
+                // selection where they show.
+                if state.panel.tab == Tab::Decoders {
+                    state.panel.tab = Tab::Selected;
+                }
             }
             if let Some(at) = Track::zoomed(&r) {
                 state.zoom = Some(Zoom {

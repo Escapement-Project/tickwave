@@ -1340,6 +1340,7 @@ export class TickwaveView extends TickwaveElement {
    * below, and the page stays where it is. */
   #selectItem(box: Box | null): void {
     if (box) {
+      this.#panel.openForItem();
       void this.#select({ analysis: box.analysis, key: box.key, start: box.start, end: box.end }, false);
       if (this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight)) this.#say(DETAILS_BELOW);
       return;

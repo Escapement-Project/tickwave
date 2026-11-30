@@ -233,6 +233,12 @@ export class DecodePanel {
     this.#host.shown(true);
   }
 
+  /** Opened for an item the reader picked on the plot: on Selected where it was on the Decoders
+   * tab, which shows nothing of an item. The List and the Text follow the selection. */
+  openForItem(): void {
+    this.open(this.#tab === "decoders" ? "selected" : null);
+  }
+
   /** Put away, as it was, until opened again. */
   close(): void {
     this.el.hidden = true;

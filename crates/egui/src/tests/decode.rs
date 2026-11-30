@@ -1407,8 +1407,8 @@ struct Stepped {
 }
 
 /// Previous and next in the panel move the window to an item it does not show whole, keeping its
-/// span; a click on the track selects an item the window cuts off without moving it. (The
-/// fixture's timeline is the axis.)
+/// span; a click on the track selects an item the window cuts off without moving it, and turns
+/// the panel from the Decoders tab to Selected. (The fixture's timeline is the axis.)
 #[test]
 fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     use egui_kittest::kittest::Queryable;
@@ -1466,6 +1466,8 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
         assert!(t.elapsed() < Duration::from_secs(20), "drawn");
         std::thread::sleep(Duration::from_millis(2));
     }
+    // On the Decoders tab, which shows nothing of an item.
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::Decoders;
     h.run_steps(3);
     // A click on the cut-off transfer's box, between its start and the plot's edge.
     let (shown, top) = h.state().drawn.clone().unwrap();
@@ -1482,6 +1484,11 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     }
     h.run_steps(3);
     assert_eq!(h.state().decoded.panel.selected, Some((0, cut)));
+    assert_eq!(
+        h.state().decoded.panel.tab,
+        crate::panel::Tab::Selected,
+        "a track click shows the item"
+    );
     assert_eq!(
         h.state().state.window,
         Window::At(window.clone()),

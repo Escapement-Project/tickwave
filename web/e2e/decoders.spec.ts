@@ -552,12 +552,14 @@ test("an item its track marks says why in the panel, and the List's toggle for s
   await expect(view.locator(".panel .marked")).toHaveCount(0);
 });
 
-test("an item of a decoder the tab added selects when clicked on its track", async ({ page }) => {
+test("an item of a decoder the tab added selects when clicked on its track, and the panel turns from the Decoders tab to Selected; the List stays on a click", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const body = await tab(view);
+  const on = (t: string) => expect(view.locator(`[role=tab][data-tab=${t}]`)).toHaveAttribute("aria-selected", "true");
   await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
   await expect.poll(() => decoders(view)).toHaveLength(2);
   await settled(view);
+  await on("decoders");
   // The tracks back on screen, where the click on the Add list scrolled the page past them.
   await view.locator("canvas").scrollIntoViewIfNeeded();
   // SWD's track and its parts row, then ADIv5's: down until a box of ADIv5's is under the pointer.
@@ -567,8 +569,13 @@ test("an item of a decoder the tab added selects when clicked on its track", asy
     picked = await selected(view);
   }
   expect(picked).toMatchObject({ analysis: "adiv5", label: "DP read DPIDR 0x6BA02477" });
-  await view.locator("[role=tab][data-tab=selected]").click();
+  await on("selected");
   await expect(view.locator(".panel .heading")).toHaveText("DP read DPIDR 0x6BA02477");
+  // The List follows the selection: a click on SWD's transfer leaves it showing.
+  await view.locator("[role=tab][data-tab=list]").click();
+  await clickTracks(page, view, 377_120_000);
+  await expect.poll(async () => (await selected(view))?.analysis).toBe("wire");
+  await on("list");
 });
 
 test("a change from the tab decodes the window at once, pale and dashed until the pass passes it; set back, the record gives it again with no pass", async ({ page }) => {
