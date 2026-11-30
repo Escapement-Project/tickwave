@@ -77,6 +77,8 @@ pub const IDLE: FieldId = FieldId(9);
 
 /// The data part's field: present where the clock changes mid-word.
 pub const CLOCK: FieldId = FieldId(0);
+/// The acknowledge part's field: the acknowledge, as `ACK` names it.
+pub const ACKNOWLEDGE: FieldId = FieldId(0);
 
 /// An error's fields: its transfer's request, and an invalid acknowledge's bits.
 pub const ERROR_DIR: FieldId = FieldId(0);
@@ -232,7 +234,16 @@ pub fn schema() -> Schema {
             .with_labels(transfer_labels())
             .with_measure(Measure::Rate, "SWCLK"),
         part("request", "Request", Measure::Rate, 1),
-        part("ack", "Turnaround and acknowledge", Measure::Rate, 1),
+        part("ack", "Turnaround and acknowledge", Measure::Rate, 1)
+            .with_fields(vec![field("ack", FieldType::Name(ACKS.map(name).to_vec()))])
+            .with_labels(vec![
+                Label::default()
+                    .text("Turnaround and acknowledge: ")
+                    .field(ACKNOWLEDGE),
+                Label::default().text("Acknowledge ").field(ACKNOWLEDGE),
+                Label::default().field(ACKNOWLEDGE),
+                Label::default().text("Turnaround and acknowledge"),
+            ]),
         data,
         part("ack-check", "Acknowledge check", Measure::Period, 2),
         part("turnaround", "Turnaround", Measure::Period, 2),
@@ -269,7 +280,7 @@ pub fn turnaround(cycles: u8) -> (&'static str, Setting) {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("swd", 1, schema())
-            .with_versions(1, 1)
+            .with_versions(2, 1)
             .with_ports([
                 PortDecl::new("SWCLK").about("The clock. SWDIO is read at each of its rises."),
                 PortDecl::new("SWDIO")
@@ -774,7 +785,13 @@ impl Track {
                 out.close(c, p(z) + 1, Status::Complete);
             };
         child(out, REQUEST_PART, 0, 7, &[]);
-        child(out, ACK_PART, 8, ack_end, &[]);
+        child(
+            out,
+            ACK_PART,
+            8,
+            ack_end,
+            &[(ACKNOWLEDGE, Value::Name(ack))],
+        );
         if t.data_phase {
             // The longer of the two periods after the acknowledge's last rise.
             let at = if p(ack_end + 1) - p(ack_end) > p(ack_end + 2) - p(ack_end + 1) {

@@ -36,7 +36,7 @@ checkpoints 8
 385600000 33 4324a013
 386900000 33 d2204883
 388600000 33 9addcb25
-477000000 25 cfd86ca1
+476100000 25 cfd86ca1
 
 case jtag-dap analysis adi
 fixture testdata/decoders/jtag-dap.tickwave blake3:d04329d8f8ebdc8db1b57c72402dfa4c91596c612c0ab2269b09b309fd9605b4

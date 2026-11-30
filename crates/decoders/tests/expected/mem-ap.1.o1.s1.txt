@@ -27,7 +27,7 @@ checkpoints 8
 385600000 48 69f95964
 386900000 49 10b20f96
 388600000 52 35bdaf2c
-477000000 52 72c4d8fb
+476100000 52 72c4d8fb
 
 case jtag-dap analysis mem
 fixture testdata/decoders/jtag-dap.tickwave blake3:d04329d8f8ebdc8db1b57c72402dfa4c91596c612c0ab2269b09b309fd9605b4

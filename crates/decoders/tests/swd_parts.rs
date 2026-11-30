@@ -357,6 +357,49 @@ fn a_transfer_reads_as_its_request_acknowledge_and_data() {
     );
 }
 
+/// The acknowledge part holds the acknowledge its transfer took, as the transfer's `ack` names
+/// it, and says it in its label.
+#[test]
+fn the_acknowledge_part_holds_its_transfers_acknowledge() {
+    let t = |ack| T {
+        ack,
+        ..dp_read(0xC, 0x1234_5678)
+    };
+    let ts = [t(1), t(2), t(4), t(7), t(3)];
+    let (b, _) = bits(&ts);
+    let r = rises(b.len(), |_| None);
+    let items = decode(wire(&b, &r, &early(&r)), &[]);
+    let schema = swd::schema();
+    let fields = &schema.kind(swd::ACK_PART).unwrap().fields;
+    let field = (fields.iter()).position(|f| &*f.name == "ack");
+    let field =
+        escapement_tickwave_decode::FieldId(field.expect("the ack part has a field ack") as u16);
+    let transfers = of(&items, swd::TRANSFER);
+    let parts = of(&items, swd::ACK_PART);
+    assert_eq!(parts.len(), ts.len());
+    let mut labels = vec![];
+    for (t, p) in transfers.iter().zip(&parts) {
+        assert_eq!(p.parent, Some(t.id));
+        let ack = t.field(swd::ACK).map(|f| &f.value);
+        assert_eq!(p.field(field).map(|f| &f.value), ack, "{:?}", t.id);
+        assert!(
+            p.field(field).is_some_and(|f| f.span.is_none()),
+            "not spanned"
+        );
+        labels.push(heading(p));
+    }
+    assert_eq!(
+        labels,
+        [
+            "Turnaround and acknowledge: OK",
+            "Turnaround and acknowledge: WAIT",
+            "Turnaround and acknowledge: FAULT",
+            "Turnaround and acknowledge: no response",
+            "Turnaround and acknowledge: invalid",
+        ]
+    );
+}
+
 #[test]
 fn each_error_is_an_item_over_the_rises_it_concerns() {
     let t = |ack, read, addr| T {
