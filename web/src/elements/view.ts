@@ -1362,6 +1362,13 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.selectedItem = { analysis: s.analysis, key: s.key, start: s.start };
     this.#plot.invalidate();
     this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: s.start, end: s.end, label: s.heading };
+    // The stepper goes on from it where an annotation of its kind names it, as an alias names a
+    // session.
+    const named = this.#namedSelection(this.#ofKind());
+    if (named >= 0 && named !== this.#stepIndex) {
+      this.#stepIndex = named;
+      this.#renderSteps();
+    }
     this.#panel.setSelected(s);
     if (emit) this.emit("tickwave-item", this.#selectedItem);
   }
@@ -2650,6 +2657,12 @@ export class TickwaveView extends TickwaveElement {
     count.classList.toggle("partial", this.#loaded?.annotations.partial === true);
     (this.#steps.querySelector(".prev") as HTMLButtonElement).disabled = list.length === 0 || this.#stepIndex === 0;
     (this.#steps.querySelector(".next") as HTMLButtonElement).disabled = list.length === 0 || this.#stepIndex === list.length - 1;
+  }
+
+  /** The place in `list` of the annotation that names the selected decoded item, else -1. */
+  #namedSelection(list: readonly Annotation[]): number {
+    const sel = this.#selectedItem;
+    return sel ? list.findIndex((a) => a.ref === sel.citation || (a.start === sel.start && a.end === sel.end)) : -1;
   }
 
   #step(by: number): void {

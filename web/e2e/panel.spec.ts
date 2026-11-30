@@ -723,6 +723,26 @@ test("Enter on previous back to the first item, and again there, where it looks 
   expect(await active(view)).toBe("tab:Selected");
 });
 
+test("the stepper goes on from the selected item where an annotation of its kind names it: with the second of three selected, › goes to the third", async ({ page }) => {
+  const reads = ["wire/transfer/377095057", "wire/transfer/377230978", "wire/transfer/377278181"];
+  const text =
+    '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n' +
+    reads.map((r, i) => `\n[[annotation]]\nid = "read-${i + 1}"\nref = "${r}"\nkind = "read"\nlabel = "Read ${i + 1}"\n`).join("");
+  // identify-swd's own sidecar's head, at the version that holds decode tables.
+  const head = readFileSync("fixtures/identify-swd.annotations.toml", "utf8").split("\n").slice(0, 3).join("\n").replace('"tickwave-annotations/1"', '"tickwave-annotations/1.1"');
+  const view = await open(page, "src=fixtures/identify-swd.tickwave");
+  await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), `${head}\n\n${text}`);
+  await expect(view.locator("select.kind")).toHaveValue("read");
+  await settled(view);
+  await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), reads[1]);
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation)).toBe(reads[1]);
+  await expect(view.locator(".steps .count")).toHaveText("2 of 3");
+  await view.locator(".steps .next").click();
+  await expect(view.locator(".steps .count")).toHaveText("3 of 3");
+  const w = await view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
+  expect(w.start <= 377_277_681 && 377_323_683 <= w.end, JSON.stringify(w)).toBe(true);
+});
+
 test("previous and next reach past a narrow window's items: next finds the following WAIT, previous comes back", async ({ page }) => {
   // The first WAIT, the window round it no wider than it, so the window's items hold no other.
   const wait = { citation: "wire/wait/379057159", start: 379_057_159, end: 379_068_160 };
