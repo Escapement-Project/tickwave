@@ -86,8 +86,9 @@ canvas { display: block; }
 .steps .count::after { content: "+"; visibility: hidden; }
 .steps .count.partial::after { visibility: visible; }
 .hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
+  width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; text-align: center;
   padding: 6px 12px; border-radius: 6px; background: var(--ink, CanvasText); color: var(--page, Canvas);
-  font-size: 13px; white-space: nowrap; opacity: 0; transition: opacity .15s; }
+  font-size: 13px; opacity: 0; transition: opacity .15s; }
 .hint.shown { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
 .reading { position: absolute; z-index: 1; pointer-events: none; padding: 3px 7px; border-radius: 5px;
@@ -164,6 +165,10 @@ const HTML = `
 const EMPTY_LANE = "No annotations on the channels shown";
 /** What the plot says when a tap opens the panel under the screen's foot. */
 const DETAILS_BELOW = "The item's details are below";
+
+/** What the plot says as the keyboard brings the focus to it, until a key is pressed there: the
+ * keys its label names. */
+const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears";
 
 /** What the plot says where the time axis is, until a reader has selected there on this page. */
 const AXIS_SELECTS = "Drag along the time axis to select a span";
@@ -2387,8 +2392,12 @@ export class TickwaveView extends TickwaveElement {
       },
       { passive: false },
     );
+    box.addEventListener("focus", () => {
+      if (box.matches(":focus-visible")) this.#say(KEYS_SAID, 5000);
+    });
     box.addEventListener("keydown", (e) => {
       if (browserKey(e)) return;
+      this.#unsay(KEYS_SAID);
       const span = this.#plot.target.end - this.#plot.target.start;
       switch (e.key) {
         case "ArrowLeft":
@@ -2439,6 +2448,14 @@ export class TickwaveView extends TickwaveElement {
     hint.classList.add("shown");
     clearTimeout(this.#hintTimer);
     this.#hintTimer = window.setTimeout(() => hint.classList.remove("shown"), ms);
+  }
+
+  /** Takes `text` off the plot where it shows. */
+  #unsay(text: string): void {
+    const hint = this.root.querySelector(".hint") as HTMLElement;
+    if (hint.textContent !== text || !hint.classList.contains("shown")) return;
+    clearTimeout(this.#hintTimer);
+    hint.classList.remove("shown");
   }
 
   #hover(x: number, y: number): void {
