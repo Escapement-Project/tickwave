@@ -231,7 +231,7 @@ pub struct Chains {
     pub drawn: Option<Chain>,
     pub pending: Option<Chain>,
     /// The window last asked for is left underived where the lanes' counts, the record's overview
-    /// or the pass's tally, have counted it: they draw it unless the chain drawn covers it.
+    /// or the pass's tally, have counted it: they draw it, whatever chain covers it (`source`).
     pub to_counts: bool,
 }
 
@@ -832,8 +832,7 @@ impl Running {
                 counted: false,
                 derive: None,
             };
-            let covered = covers(&self.chains[root].drawn) || covers(&self.chains[root].pending);
-            if covered || self.summary_chain(root) {
+            if self.summary_chain(root) {
                 out.push(want);
                 continue;
             }
@@ -887,8 +886,11 @@ impl Running {
                 let seconds = wide.end.saturating_sub(wide.start) as f64 / asked.per_second;
                 seconds > AHEAD_AT_MOST.as_secs_f64()
             };
+            // Decided as for a window opened afresh: a chain derived for a narrower window that
+            // covers this one doesn't draw it where the counts would.
+            let covered = covers(&self.chains[root].drawn) || covers(&self.chains[root].pending);
             want.skipped = skip.then(|| window.clone());
-            if !skip {
+            if !skip && !covered {
                 want.derive = Some((span, recorded));
             }
             out.push(want);
@@ -1146,8 +1148,10 @@ pub fn bring(window: &Range<i64>, item: Range<i64>) -> Option<Range<i64>> {
 static NOTHING: BTreeMap<Id, Item> = BTreeMap::new();
 
 /// What a lane draws this frame: the drawn chain's items where it meets the window, else the
-/// record's summaries or none, over the record's overview or the tally's density. A window left
-/// to the counts draws from them unless the chain covers it: no chain of its own is coming, and a
+/// record's summaries or none, over the record's overview or the tally's density. The window last
+/// asked for, where it was left to the counts, draws from them, as it does opened afresh, whatever
+/// chain covers it. While the counts draw the window last asked for, another draws from the chain
+/// only where the chain covers it, as a frame of an ease does before its window is asked for: a
 /// chain that only meets it holds another window's items.
 pub struct Source<'a> {
     pub items: &'a BTreeMap<Id, Item>,
@@ -1176,11 +1180,13 @@ impl Running {
     pub fn source(&self, k: usize, window: &Range<i64>) -> Source<'_> {
         let lane = &self.lanes[k];
         let chains = &self.chains[lane.root];
+        let left = chains.to_counts && self.skipped[lane.root].as_ref() == Some(window);
         let chain = (chains.drawn.as_ref())
             .filter(|c| c.axis.start < window.end && window.start < c.axis.end)
             .filter(|c| {
                 !chains.to_counts || (c.axis.start <= window.start && window.end <= c.axis.end)
             })
+            .filter(|_| !left)
             .and_then(|c| {
                 Some((
                     c,

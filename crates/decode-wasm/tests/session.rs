@@ -667,6 +667,104 @@ fn a_window_after_an_analysis_is_added_derives_at_a_narrow_width() {
     }
 }
 
+/// SWD and its sessions, one chain.
+const SESSIONS: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+"#;
+
+/// Steps `s` until every analysis's pass has finished.
+fn passed(s: &mut Session) {
+    settle(s, |s| {
+        (s.progress().as_array().unwrap().iter()).all(|p| p["finished"] != Value::Null)
+    });
+}
+
+/// `answer` with each span clamped to `w`, as it draws there: how far past the window's end a chain
+/// has reached, or holds an item open, changes nothing drawn.
+fn drawn(mut answer: Vec<Value>, w: &std::ops::Range<i64>) -> Vec<Value> {
+    let (a, b) = (w.start as f64, w.end as f64);
+    let clamp = |v: &mut Value| {
+        if let Some(x) = v.as_f64() {
+            *v = json!(x.clamp(a, b));
+        }
+    };
+    for lane in &mut answer {
+        if lane["settled"].is_null() {
+            lane["settled"] = json!(b);
+        }
+        clamp(&mut lane["settled"]);
+        for item in (lane["items"].as_array_mut().into_iter()).flatten() {
+            clamp(&mut item["start"]);
+            clamp(&mut item["end"]);
+        }
+        for p in (lane["paint"].as_array_mut().into_iter()).flatten() {
+            clamp(&mut p[1]);
+            clamp(&mut p[2]);
+        }
+    }
+    answer
+}
+
+/// Each lane of `answer`: whether its window was left to the counts, and its items and density rows.
+fn shape(answer: &[Value]) -> Value {
+    let len = |v: &Value| v.as_array().map(Vec::len);
+    (answer.iter())
+        .map(|l| json!([l["skipped"], len(&l["items"]), len(&l["density"]["rows"])]))
+        .collect()
+}
+
+/// The synthetic SWD capture with its sessions, from a record and from the pass, at 400 points:
+/// each window from 400 µs to 51.2 ms around the middle answers alike opened fresh, once the pass
+/// has run, and reached by zooming out from the narrowest, where a chain derived for a narrower
+/// window covers it.
+#[test]
+fn a_window_answers_alike_opened_fresh_and_reached_by_zooming_out() {
+    let raw = synthetic(2000, false);
+    let length = Recording::open(Arc::new(raw.clone()), Cache::new(64 << 20))
+        .unwrap()
+        .length();
+    let record = recorded_every(&raw, SESSIONS, Options::default().spacing);
+    let c = length / 2;
+    for (from, bytes) in [("record", record), ("pass", raw)] {
+        let (_, held) = served(bytes.clone());
+        let mut zooming = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+        passed(&mut zooming);
+        let mut skipped = 0;
+        for k in 0..8 {
+            let span = 400_000i64 << k;
+            let w = c - span / 2..c + span / 2;
+            zooming.window(&window(w.start, w.end, 400.0)).unwrap();
+            let zoomed = drawn(settled_answer(&mut zooming), &w);
+            let (_, held) = served(bytes.clone());
+            let mut fresh = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+            passed(&mut fresh);
+            fresh.window(&window(w.start, w.end, 400.0)).unwrap();
+            let opened = drawn(settled_answer(&mut fresh), &w);
+            assert!(
+                zoomed == opened,
+                "{from}, {span} ticks: zoomed out {}, opened {}",
+                shape(&zoomed),
+                shape(&opened)
+            );
+            skipped += usize::from(opened[0]["skipped"] == true);
+        }
+        assert!(
+            skipped > 0 && skipped < 8,
+            "{from}: {skipped} windows left to the counts"
+        );
+    }
+}
+
 /// SWD's analyses with the ids the decoders' expected output gives them.
 const SWD_AS_EXPECTED: &str = r#"
 [[decode]]
