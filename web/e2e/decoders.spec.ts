@@ -447,6 +447,24 @@ test("each setting shows what it does beside it, and where it differs from the r
   await expect(body.locator(".settings dt.differs")).toHaveText(["orundetect"]);
 });
 
+test("on a recording with no decode tables, a changed setting says its decoder's default, and nothing offers the recording's settings, which it hasn't", async ({ page }) => {
+  const view = await open(page, "src=fixtures/identify-swd.tickwave");
+  await view.locator(".toolbar button.panel-open").click();
+  const body = view.locator(".panel .body");
+  await body.getByRole("button", { name: "SWD, ADIv5, MEM-AP" }).click();
+  await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+  await expect.poll(async () => (await decoders(view)).map(([id]) => id)).toHaveLength(3);
+  await expect(view.locator(".panel button[data-key=use]")).toBeHidden();
+  const turnaround = body.locator(".settings dd").filter({ has: page.getByRole("button", { name: "turnaround: one more" }) });
+  await expect(turnaround.locator(".recorded")).toHaveCount(0);
+  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
+  await expect(turnaround.locator(".recorded")).toHaveText("default: 1");
+  await expect(body.locator(".settings dt.differs")).toHaveText(["turnaround"]);
+  await expect(view.locator(".panel button[data-key=use]")).toBeHidden();
+  expect(await decoders(view)).toHaveLength(3);
+});
+
 test("an item its track marks says why in the panel, and the List's toggle for such items says what it shows", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=378800000%20379100000`);
   const adi = '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';

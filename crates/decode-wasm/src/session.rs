@@ -260,6 +260,7 @@ impl Session {
             "record": record,
             "refused": self.refused,
             "differs": self.differs(),
+            "recordingTables": !self.bound_recipe.analyses.is_empty(),
             "mine": self.mine.is_some(),
             "channels": r.channels,
             "decoders": decoders,
@@ -311,19 +312,26 @@ impl Session {
         named.sort_unstable();
         named.dedup();
         let values: BTreeMap<String, Setting> = held(def, bound).into_iter().collect();
-        let recorded: BTreeMap<String, Setting> = (r.settings_in_bound(k, &self.bound_recipe))
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
+        // The recording's tables' settings; none where they hold no analysis of this one's id.
+        let tabled = r.settings_in_bound(k, &self.bound_recipe);
+        let in_tables = tabled.is_some();
+        let recorded: BTreeMap<String, Setting> = tabled.unwrap_or_default().into_iter().collect();
         let settings: Vec<Json> = (def.settings.iter())
             .filter(|d| d.applies_to(bound.input()))
             .map(|d| {
                 let held = values.get(d.name.as_ref());
                 let value = held.map(setting_json);
                 // The recording's value in words, where this differs from it.
+                let differs = |w: &String| held.map(|v| settings::said(d, v)).as_ref() != Some(w);
                 let was = (recorded.get(d.name.as_ref()))
                     .map(|v| settings::said(d, v))
-                    .filter(|w| held.map(|v| settings::said(d, v)).as_ref() != Some(w));
+                    .filter(differs);
+                // Where the tables don't name this analysis, its decoder's default, in words.
+                let by_default = (!in_tables)
+                    .then(|| default_of(&d.ty))
+                    .flatten()
+                    .map(|v| settings::said(d, &v))
+                    .filter(differs);
                 let mut s = json!({
                     "name": d.name.as_ref(),
                     "about": d.about.as_deref(),
@@ -332,6 +340,7 @@ impl Session {
                     "value": value,
                     "text": held.map(|v| setting_text(d, v)),
                     "recorded": was,
+                    "byDefault": by_default,
                     "takes": settings::takes(d),
                 });
                 let o = s.as_object_mut().expect("an object");
@@ -1342,7 +1351,18 @@ fn setting_json(v: &Setting) -> Json {
     }
 }
 
-/// A page's value for a setting of type `ty`.
+/// A setting of type `ty` at its default; none for a type this version doesn't know.
+fn default_of(ty: &SettingType) -> Option<Setting> {
+    Some(match ty {
+        &SettingType::Flag { default } => Setting::Flag(default),
+        &SettingType::Int { default, .. } => Setting::Int(default),
+        SettingType::Choice { names, default } => Setting::Name(names.get(*default)?.clone()),
+        SettingType::List { default, .. } => Setting::List(default.clone()),
+        &SettingType::Time { default, .. } => Setting::Time(default),
+        _ => return None,
+    })
+}
+
 /// A `[[decode]]` table as a page reads it.
 fn table_json(a: &recipe::Analysis) -> Json {
     let inputs: serde_json::Map<String, Json> = (a.inputs.iter())

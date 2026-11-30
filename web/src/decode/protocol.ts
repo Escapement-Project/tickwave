@@ -140,6 +140,9 @@ export interface SettingInfo {
   /** The value the recording's tables set, in words ("off", "20 ms", "1, 2"), where this differs
    * from it; null where it doesn't, or the recording's tables hold no analysis of its id. */
   readonly recorded: string | null;
+  /** Where the recording's tables hold no analysis of its id, its decoder's default in words, where
+   * this differs from it; null otherwise. */
+  readonly byDefault: string | null;
   /** What it takes, as a sentence, as a refused value is told. */
   readonly takes: string;
   readonly type: "flag" | "int" | "choice" | "list" | "time" | "other";
@@ -221,6 +224,8 @@ export interface Analyses {
   readonly differs: boolean;
   /** Whether a "use the recording's settings" control holds the reader's, to put back. */
   readonly mine: boolean;
+  /** Whether the recording has `[[decode]]` tables, whose settings a reader's can go back to. */
+  readonly recordingTables: boolean;
   readonly channels: readonly string[];
   readonly decoders: readonly DecoderInfo[];
   readonly presets: readonly string[];

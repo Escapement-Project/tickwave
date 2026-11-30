@@ -143,6 +143,8 @@ export class DecodersTab {
     words.textContent = a?.mine ? USE[1] : USE[0];
     this.#use.setAttribute("aria-pressed", String(!!a?.mine));
     this.#use.disabled = !a || (!a.differs && !a.mine);
+    // A recording without tables has no settings of its own to go back to.
+    this.#use.hidden = !a?.recordingTables && !a?.mine;
     const status = a?.refused ? `Not done: ${a.refused}` : "";
     if (this.#status.textContent !== status) this.#status.textContent = status;
     this.#status.title = status;
@@ -262,10 +264,11 @@ export class DecodersTab {
         const name = el("dt", null, s.name);
         const value = el("dd", null);
         value.append(...this.#setting(k, info, s));
-        // Where it differs from the recording's tables, their value; then what it does.
-        if (s.recorded !== null) {
+        // Where it differs from the recording's tables, their value, or where they don't name this
+        // analysis, from its decoder's default; then what it does.
+        if (s.recorded !== null || s.byDefault !== null) {
           name.classList.add("differs");
-          value.append(el("span", "recorded", `recording's: ${s.recorded}`));
+          value.append(el("span", "recorded", s.recorded !== null ? `recording's: ${s.recorded}` : `default: ${s.byDefault}`));
         }
         if (s.about) value.append(el("div", "about", s.about));
         settings.append(name, value);
