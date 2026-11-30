@@ -80,6 +80,29 @@ test("a new annotation over the selection goes at the end of the sidecar, which 
   await expect(page.locator("#edit-state")).toHaveText("");
 });
 
+test("on a recording with no sidecar, the lane the editor adds takes a click as a row does, placing cursor A, and the state says the new sidecar isn't saved yet until its first save", async ({ page }) => {
+  await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave`);
+  const view = await viewReady(page);
+  await page.locator("#edit").click();
+  const state = page.locator("#edit-state");
+  await expect(state).toHaveText("New sidecar, not saved yet");
+  // The lane at the plot's top, empty: a click there places cursor A.
+  const box = (await view.locator(".plot").boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + 6);
+  await expect(view.locator(".readout")).toContainText("A ");
+  await select(page, view, 0.3, 0.6);
+  await page.getByRole("button", { name: "New annotation" }).click();
+  await page.locator("#note-label").fill("A burst of clocks");
+  await page.locator("#note-apply").click();
+  await expect(page.locator("#note-title")).toHaveText("a-burst-of-clocks");
+  await expect(state).toHaveText("New sidecar, not saved yet");
+  await download(page);
+  await expect(state).toHaveText("");
+  await page.locator("#note-label").fill("Clocks");
+  await page.locator("#note-apply").click();
+  await expect(state).toHaveText("Changes not saved");
+});
+
 test("a change that wouldn't check is refused, and the sidecar stays as it was", async ({ page }) => {
   await page.goto(IDENTIFY);
   const view = await viewReady(page);

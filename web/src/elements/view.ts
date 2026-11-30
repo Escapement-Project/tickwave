@@ -2201,11 +2201,14 @@ export class TickwaveView extends TickwaveElement {
       }
       const hit = this.#plot.hit(p.x, p.y);
       const l = this.#plot.layout!;
+      const inPlot = p.x >= l.plotLeft && p.x <= l.plotRight;
       if (hit.area === "lane" && hit.note) {
         void this.show(hit.note.id);
         this.emit("tickwave-annotation", { id: hit.note.id });
       }
-      else if (hit.area === "row" && p.x >= l.plotLeft && p.x <= l.plotRight) this.#placeCursor(p.x, hit.row);
+      // The lane between its notes places a cursor as the rows do, on no row's edges.
+      else if (hit.area === "lane" && inPlot) this.#placeCursorAt(Math.round(this.#plot.tickAt(p.x)));
+      else if (hit.area === "row" && inPlot) this.#placeCursor(p.x, hit.row);
       else if (hit.area === "track" && hit.box) this.#selectItem(hit.box);
       else if (hit.area === "axis" && !axisSelected) this.#say(AXIS_SELECTS);
       else if (hit.area === "track") {

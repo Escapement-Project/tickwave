@@ -146,8 +146,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline array:
    * the change stays in the view. */
   const UNWRITTEN = "The decoders' change can't go into the sidecar";
+  // A new file reads as one not saved yet until its first save, not as one with changes.
   const showState = () => {
-    state.textContent = text === null ? "" : text === saved ? "" : "Changes not saved";
+    state.textContent = text === null ? "" : saved === null ? "New sidecar, not saved yet" : text === saved ? "" : "Changes not saved";
   };
   const warnOnLeave = (e: BeforeUnloadEvent) => {
     if (text !== null && text !== saved) e.preventDefault();
