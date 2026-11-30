@@ -141,7 +141,8 @@ export class DecodersTab {
     if (this.#status.textContent !== status) this.#status.textContent = status;
     this.#status.title = status;
     const scroll = el("div", "scroll decoders-scroll");
-    if (!a || a.analyses.length === 0) scroll.append(el("p", "note", "Nothing decoded yet: add a decoder below."));
+    if (!a) scroll.append(el("p", "note", "Nothing decoded."));
+    else if (a.analyses.length === 0) scroll.append(el("p", "note", "Nothing decoded yet: add a decoder below."));
     for (const k of a?.order ?? []) scroll.append(this.#analysis(a!, k, a!.analyses[k]));
     // A line each, whatever it says, so a change of state moves nothing.
     const lines = aliases?.lines ?? [];

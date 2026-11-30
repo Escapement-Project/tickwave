@@ -317,6 +317,8 @@ test("an item of a decoder the tab added selects when clicked on its track", asy
   await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
   await expect.poll(() => decoders(view)).toHaveLength(2);
   await settled(view);
+  // The tracks back on screen, where the click on the Add list scrolled the page past them.
+  await view.locator("canvas").scrollIntoViewIfNeeded();
   // SWD's track and its parts row, then ADIv5's: down until a box of ADIv5's is under the pointer.
   let picked: { analysis: string } | null = null;
   for (let dy = 5 * 24; dy < 12 * 24 && picked?.analysis !== "adiv5"; dy += 8) {

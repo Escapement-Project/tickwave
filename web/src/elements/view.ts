@@ -41,6 +41,7 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
   padding: 0 10px 6px 14px; }
 .toolbar .group { display: flex; gap: 4px; align-items: center; }
+.toolbar .panel-open[aria-expanded=true] { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); border-color: var(--ink, CanvasText); }
 /* The roles the sidecar declares, on the toolbar's line between its groups: one line, so roles
    arriving with the sidecar move nothing else. Where that place doesn't hold every role, the key
    takes lines of its own after the toolbar's groups (#fitKey), each role whole, at the lines' ends;
@@ -130,6 +131,7 @@ const HTML = `
       <button type="button" class="zoom-out" part="button" aria-label="Zoom out">−</button>
       <button type="button" class="zoom-in" part="button" aria-label="Zoom in">+</button>
       <button type="button" class="fit" part="button">Fit</button>
+      <button type="button" class="panel-open" part="button" aria-controls="panel" aria-expanded="false">Panel</button>
     </div>
     <div class="key" part="key"></div>
     <div class="steps" part="steps" hidden>
@@ -148,6 +150,8 @@ const HTML = `
 
 /** What a kept annotation lane says once its annotations are in and none falls on a shown channel. */
 const EMPTY_LANE = "No annotations on the channels shown";
+/** What the plot says when a tap opens the panel under the screen's foot. */
+const DETAILS_BELOW = "The item's details are below";
 /** Why nothing is selected where a decoder change left the selected item undecoded. */
 const GONE = "The decoders' change leaves no such item here.";
 
@@ -239,6 +243,7 @@ export class TickwaveView extends TickwaveElement {
   readonly #titleSlot: HTMLSlotElement;
   readonly #factsSlot: HTMLSlotElement;
   readonly #toggle: HTMLButtonElement;
+  readonly #panelButton: HTMLButtonElement;
   readonly #files: FilesMenu;
   readonly #viewer: HTMLElement;
   readonly #plotBox: HTMLElement;
@@ -293,6 +298,9 @@ export class TickwaveView extends TickwaveElement {
   /** The tables of each `tickwave-recipe` the decode has fired, `ordered`, from the first that no
    * sidecar's text has named since. */
   #recipes: string[] = [];
+  /** The recording the Panel button opened the panel over with no tables to decode: it binds a
+   * decode of none, which the Decoders tab adds to. */
+  #bareFor: string | null = null;
   /** The item selected on a track, and the box the pointer is on. */
   #selectedItem: SelectedItem | null = null;
   #hoverBox: Box | null = null;
@@ -343,6 +351,7 @@ export class TickwaveView extends TickwaveElement {
     this.#factsSlot = this.root.querySelector("slot[name=facts]")!;
     for (const slot of [this.#titleSlot, this.#factsSlot]) slot.addEventListener("slotchange", () => this.#renderSummary());
     this.#toggle = this.root.querySelector(".toggle")!;
+    this.#panelButton = this.root.querySelector(".panel-open")!;
     this.#files = new FilesMenu(this.root.querySelector(".download.annotations")!, this.root.querySelector(".files")!);
     this.#viewer = this.root.querySelector(".viewer")!;
     this.#plotBox = this.root.querySelector(".plot")!;
@@ -357,6 +366,7 @@ export class TickwaveView extends TickwaveElement {
       go: (at) => void this.#select(at, true),
       back: () => this.#plotBox.focus(),
       copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
+      shown: (open) => this.#panelButton.setAttribute("aria-expanded", String(open)),
       decoding: () => ({ analyses: this.#decode?.analyses ?? null, aliases: this.#decode?.aliases ?? null, progress: this.#decode?.progress ?? [] }),
       change: (c) => this.#readerChange((d) => d.change(c)),
       useRecordingAll: (on) => this.#readerChange((d) => d.useRecordingAll(on)),
@@ -429,6 +439,7 @@ export class TickwaveView extends TickwaveElement {
     on(".zoom-in", () => this.#zoomBy(1 / 1.6, null));
     on(".zoom-out", () => this.#zoomBy(1.6, null));
     on(".fit", () => this.#fit());
+    on(".panel-open", () => this.#togglePanel());
     on(".prev", () => this.#step(-1));
     on(".next", () => this.#step(1));
     this.#kind.addEventListener("change", () => {
@@ -925,7 +936,8 @@ export class TickwaveView extends TickwaveElement {
    */
   #decodeFor(l: Loaded): void {
     const d = l.annotations.decode;
-    const key = d.analyses.length === 0 ? "" : `${l.src.href}\n${JSON.stringify(d.analyses)}\n${JSON.stringify(d.pending)}`;
+    const none = d.analyses.length === 0 && this.#bareFor !== l.src.href;
+    const key = none ? "" : `${l.src.href}\n${JSON.stringify(d.analyses)}\n${JSON.stringify(d.pending)}`;
     if (key === this.#decodeKey) return;
     const at = `${l.src.href}\n${JSON.stringify(d.pending)}`;
     const own = this.#decode?.analyses?.tables;
@@ -1231,10 +1243,30 @@ export class TickwaveView extends TickwaveElement {
     }
   }
 
-  /** Clears the selection, or selects the item in `box`, which stays where it is drawn. */
+  /** The Panel button: opens the panel, or puts it away. Opened over a recording with nothing to
+   * decode, it binds a decode of no tables and opens on the Decoders tab, which adds to it; opened
+   * so, the page brings it into sight. */
+  #togglePanel(): void {
+    if (this.#panel.shown) {
+      this.#panel.close();
+      return;
+    }
+    const l = this.#loaded;
+    if (l && !this.#decode && l.annotations.decode.analyses.length === 0) {
+      this.#bareFor = l.src.href;
+      this.#decodeFor(l);
+    }
+    this.#panel.open(this.#decode?.analyses?.analyses.length ? null : "decoders");
+    this.#panel.el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+  }
+
+  /** Clears the selection, or selects the item in `box`, which stays where it is drawn: where the
+   * panel it opens lies under the screen's foot, as on a phone, the plot says the details are
+   * below, and the page stays where it is. */
   #selectItem(box: Box | null): void {
     if (box) {
       void this.#select({ analysis: box.analysis, key: box.key, start: box.start, end: box.end }, false);
+      if (this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight)) this.#say(DETAILS_BELOW);
       return;
     }
     ++this.#selectSeq;
@@ -2171,11 +2203,16 @@ export class TickwaveView extends TickwaveElement {
 
   /** Says how to zoom: the capture, or `what`. */
   #hint(what: string | null = null): void {
+    this.#say(`${zoomKey()} + scroll to zoom${what ? ` ${what}` : ""}`, 1200);
+  }
+
+  /** `text` over the plot, a line, for `ms`. */
+  #say(text: string, ms = 2000): void {
     const hint = this.root.querySelector(".hint") as HTMLElement;
-    hint.textContent = `${zoomKey()} + scroll to zoom${what ? ` ${what}` : ""}`;
+    hint.textContent = text;
     hint.classList.add("shown");
     clearTimeout(this.#hintTimer);
-    this.#hintTimer = window.setTimeout(() => hint.classList.remove("shown"), 1200);
+    this.#hintTimer = window.setTimeout(() => hint.classList.remove("shown"), ms);
   }
 
   #hover(x: number, y: number): void {

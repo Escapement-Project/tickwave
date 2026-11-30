@@ -9,8 +9,8 @@ import { el, held } from "./dom.ts";
 
 /** A list row's and a line of text's height, CSS pixels: what `--tickwave-panel-lines` counts. */
 export const PANEL_ROW = 18;
-/** The panel's lines where the page sets none. */
-const LINES = 12;
+/** The most lines the panel's content takes where the page sets none. */
+const LINES = 24;
 /** Rows asked for at a time, past those on screen. */
 const PAGE = 64;
 /** The least time between two reads of the List or the Text as the decode's answers come, ms: a
@@ -91,6 +91,8 @@ export interface PanelHost extends DecodersHost {
   /** Gives the focus back to the plot. */
   back(): void;
   copy(text: string): void;
+  /** The panel was shown, or put away. */
+  shown(open: boolean): void;
 }
 
 /** A virtual list's rows: those on screen drawn, fetched a page at a time. A higher version
@@ -167,6 +169,7 @@ export class DecodePanel {
     this.#host = host;
     this.el = el("div", "panel");
     this.el.setAttribute("part", "panel");
+    this.el.id = "panel";
     this.el.hidden = true;
     this.el.innerHTML = HTML;
     this.#body = this.el.querySelector(".body")!;
@@ -184,16 +187,28 @@ export class DecodePanel {
     this.#renderBar();
   }
 
-  /** The panel shown and expanded, as a selection opens it. */
-  open(): void {
-    const was = !this.el.hidden && !this.#collapsed;
+  get shown(): boolean {
+    return !this.el.hidden;
+  }
+
+  /** The panel shown and expanded, as a selection opens it, on tab `tab` where given. */
+  open(tab: Tab | null = null): void {
+    const was = !this.el.hidden && !this.#collapsed && (tab === null || tab === this.#tab);
     this.el.hidden = false;
     this.#collapsed = false;
+    if (tab !== null) this.#tab = tab;
     this.#renderBar();
     if (!was) {
       this.layout();
       this.#render();
     }
+    this.#host.shown(true);
+  }
+
+  /** Put away, as it was, until opened again. */
+  close(): void {
+    this.el.hidden = true;
+    this.#host.shown(false);
   }
 
   /** Gone until the next selection: another recording, or other tables. */
@@ -214,6 +229,7 @@ export class DecodePanel {
     this.#decoders.reset();
     this.#body.replaceChildren();
     this.#renderBar();
+    this.#host.shown(false);
   }
 
   /** The analyses were added, left out or bound afresh: the selection, and the analyses the List
@@ -295,13 +311,14 @@ export class DecodePanel {
     }
   }
 
-  /** The content's height from `--tickwave-panel-lines`, read through the cascade each layout. */
+  /** The most the content takes, from `--tickwave-panel-lines`, read through the cascade each
+   * layout: under it, the content's own height. */
   layout(): void {
     const lines = Math.round(parseFloat(getComputedStyle(this.el).getPropertyValue("--tickwave-panel-lines")));
     const n = Number.isFinite(lines) && lines >= 1 ? Math.min(lines, 200) : LINES;
-    if (n === this.#lines && this.#body.style.height) return;
+    if (n === this.#lines && this.#body.style.maxHeight) return;
     this.#lines = n;
-    this.#body.style.height = `${n * PANEL_ROW}px`;
+    this.#body.style.maxHeight = `${n * PANEL_ROW}px`;
     if (!this.el.hidden) this.#drawRows();
   }
 

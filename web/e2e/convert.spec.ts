@@ -202,3 +202,20 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   await page.locator("#save").click();
   await expect(problem).toHaveText("Each metadata line is key = value; this one isn't: no equals sign");
 });
+
+test("a converted capture's Panel button opens the Decoders tab, which adds a decoder to it", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  await view.locator(".toolbar button.panel-open").click();
+  await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Decoders");
+  const body = view.locator(".panel .body");
+  await expect(body).toContainText("Nothing decoded yet: add a decoder below.");
+  // A clock on the capture's first channel.
+  await body.getByRole("button", { name: "Clock", exact: true }).click();
+  const port = body.locator(".adding select").first();
+  await port.selectOption({ index: 1 });
+  await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { decoder: string }[] }).decoders.map((d) => d.decoder))).toEqual(["clock"]);
+});

@@ -134,6 +134,95 @@ test("--tickwave-panel-lines sets the panel's lines, read again as the view resi
   await expect.poll(() => body.evaluate((b) => b.getBoundingClientRect().height)).toBe(8 * 18);
 });
 
+/** The Panel button's box, and whether it says the panel is open. */
+const panelButton = (view: Locator) => view.locator(".toolbar button.panel-open");
+
+test("the Panel button opens the panel and puts it away, the selection kept and the button where it was; the body takes its content's height up to 24 lines", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const panel = view.locator(".panel");
+  const body = panel.locator(".body");
+  const button = panelButton(view);
+  await expect(button).toHaveText("Panel");
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  const at = await button.boundingBox();
+  await button.click();
+  await expect(panel).toBeVisible();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Selected");
+  // Nothing selected: a line saying so, the body no taller.
+  await expect(body).toContainText("Select an item");
+  const short = await body.evaluate((b) => b.getBoundingClientRect().height);
+  expect(short).toBeLessThan(3 * 18);
+  // An item in full: taller, up to the limit. The panel is in sight, so the plot says nothing.
+  await clickTrack(page, view, 377_120_000);
+  await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
+  await expect.poll(() => body.evaluate((b) => b.getBoundingClientRect().height)).toBeGreaterThan(short);
+  expect(await body.evaluate((b) => b.getBoundingClientRect().height)).toBeLessThanOrEqual(24 * 18);
+  expect(await view.locator(".hint").textContent()).toBe("");
+  // A window of more transfers than the limit holds: 24 lines.
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 379_000_000));
+  await settled(view);
+  await view.locator("[role=tab][data-tab=list]").click();
+  await expect.poll(() => body.evaluate((b) => b.getBoundingClientRect().height)).toBe(24 * 18);
+  await view.locator("[role=tab][data-tab=selected]").click();
+  await button.click();
+  await expect(panel).toBeHidden();
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  expect((await item(view))?.label).toBe(READ_LABEL);
+  expect(await button.boundingBox()).toEqual(at);
+  await button.click();
+  await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
+});
+
+test("over a recording with nothing to decode, the Panel button opens the Decoders tab, which adds a decoder; no decode loads before it", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(r.url()));
+  const view = await open(page, "src=fixtures/identify-swd.tickwave");
+  expect(asked.filter((u) => u.includes("tickwave-decode"))).toEqual([]);
+  await panelButton(view).click();
+  await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Decoders");
+  const body = view.locator(".panel .body");
+  await expect(body).toContainText("Nothing decoded yet: add a decoder below.");
+  await body.locator("button[data-key='add wire 0']").click();
+  await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { decoder: string }[] }).decoders.map((d) => d.decoder))).toEqual(["swd"]);
+  await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Decoders");
+  await expect(body.locator(".analysis .name")).toHaveText(["SWD"]);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("a tap on a box keeps the page where it is and says the details are below; the Panel button brings the panel into sight", async ({ page }) => {
+    // Low on the page, as under a page's prose: its tracks on screen, its panel under the foot.
+    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-top: 480px")}`);
+    const scrolled = () => page.evaluate(() => window.scrollY);
+    const before = await scrolled();
+    // The read's box in SWD's first lane: its track of four rows and the parts' row, 24 px each,
+    // last before the axis and the 2 px over it.
+    const at = await view.evaluate((v, t) => {
+      const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+      const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
+      const [a, b] = [c.width * 0.4, c.width * 0.6];
+      const [ta, tb] = [tickAt(a), tickAt(b)];
+      return { x: c.x + a + ((t - ta) / (tb - ta)) * (b - a), y: c.y + c.height - 26 - 5 * 24 + 12 };
+    }, 377_120_000);
+    await page.touchscreen.tap(at.x, at.y);
+    await expect.poll(async () => (await item(view))?.label).toBe(READ_LABEL);
+    const panel = view.locator(".panel");
+    await expect(view.locator(".hint")).toHaveText("The item's details are below");
+    await expect(view.locator(".hint")).toHaveClass(/shown/);
+    expect(await scrolled()).toBe(before);
+    expect(await panel.evaluate((p) => p.getBoundingClientRect().top)).toBeGreaterThanOrEqual(844);
+    // Put away and opened again from the toolbar: the page scrolls to it.
+    await panelButton(view).tap();
+    await expect(panel).toBeHidden();
+    await panelButton(view).tap();
+    await expect.poll(() => panel.evaluate((p) => p.getBoundingClientRect().bottom)).toBeLessThanOrEqual(844);
+    expect(await scrolled()).toBeGreaterThan(before);
+  });
+});
+
 test("the tabs are a tablist the arrows move along; Tab reaches it after the plot, and Escape gives the focus back to the plot", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
