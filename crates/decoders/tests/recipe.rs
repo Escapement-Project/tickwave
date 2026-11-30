@@ -273,7 +273,7 @@ fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds()
     let mut summaries = vec![];
     for e in &r.decoders {
         let d = &e.definition;
-        let versions = if d.name == "swd" { (2, 1) } else { (1, 1) };
+        let versions = if d.name == "swd" { (2, 2) } else { (1, 1) };
         assert_eq!((d.output, d.state), versions, "{}", d.name);
         assert!(e.restorer(64).is_some(), "{} has no restorer", d.name);
         for k in d.schema.kinds.iter().filter(|k| k.summary) {

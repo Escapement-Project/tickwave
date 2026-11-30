@@ -1,17 +1,18 @@
 //! Serial Wire Debug (ADIv5.2, B4): each transfer framed from SWDIO sampled at SWCLK's rise, with
 //! its request, acknowledge, data and parity as fields and their bits as elements, its parts as
 //! items of their own, and an item for each WAIT, FAULT, missing or invalid acknowledge, and wrong
-//! data parity.
+//! data parity; and an item for each run of WAITs to one request.
 //!
 //! Rise k is the one that samples bit k, counted from the request's start bit, and bit k is on the
 //! line from rise k − 1 to rise k: the fields, their bits and who drives the line (the fields'
 //! drivers) use those stretches. The parts are the rises they take, from the first's tick to one
 //! past the last's, so a part's measure reads exactly those rises' periods: the request (rises 0
-//! to 7), the turnaround and acknowledge (8 to the acknowledge's last), the period after the
-//! acknowledge where a read checks it or a write turns the line around (the longer of the two
-//! periods that follow the acknowledge's last rise), and the data and parity (a read's 12 to 44,
-//! a write's 13 to 45, with one turnaround cycle). Each part is anchored at its first rise. The
-//! transfer takes SWCLK's rate over its whole span, as the sessions' transfer does.
+//! to 7), the turnaround and acknowledge (8 to the acknowledge's last, which holds the
+//! acknowledge), the period after the acknowledge where a read checks it or a write turns the line
+//! around (the longer of the two periods that follow the acknowledge's last rise), and the data and
+//! parity (a read's 12 to 44, a write's 13 to 45, with one turnaround cycle). Each part is anchored
+//! at its first rise. The transfer takes SWCLK's rate over its whole span, as the sessions'
+//! transfer does.
 //!
 //! The probe drives the line until rise 7, which samples the park bit; nobody drives it through
 //! the turnaround; the target drives from then until the rise that samples its last bit (a read's
@@ -32,14 +33,23 @@
 //! turnaround; a write's turnaround, then 33 the host drives and the target ignores. Until a
 //! SELECT write the bank is not known, and a write at 0x4 then changes neither. The settings
 //! `turnaround` and `orundetect` give the state at the start.
+//!
+//! A transfer retries the one before it where that one was a WAIT to the same request, and links
+//! to it. A run of WAITs is the WAIT'd transfers so linked: an item from its first's anchor to the
+//! anchor of the retry that ends it, taking that retry's acknowledge, or where the next transfer is
+//! another request, to its last's end, not retried. Each WAIT and WAIT'd transfer links to its run.
+//! A gap ends a run, cut short, and so does the recording's end. Where a run's first WAIT is the
+//! first transfer since the decoder's start, a gap or a transfer it dropped, the run may have begun
+//! unseen: how many WAITs it holds and how long it lasted are unknown. Its label then keeps its
+//! request, and what ended it where something did.
 
 use crate::state;
 use escapement_tickwave_decode::{
     Cause, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldDecl, FieldId,
     FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure, Notation,
     Observation, Observed, Out, Pause, PortDecl, Reason, Ref, Request, Restorer, Role, Schema,
-    SeqId, Setting, SettingDecl, SettingId, Span, StateError, Status, Tick, Value, field, name,
-    seq,
+    SeqId, Setting, SettingDecl, SettingId, Span, StateError, Status, Tick, TickLength, Value,
+    field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc};
@@ -62,6 +72,8 @@ pub const FAULT: KindId = KindId(7);
 pub const NO_ACK: KindId = KindId(8);
 pub const BAD_ACK: KindId = KindId(9);
 pub const PARITY_WRONG: KindId = KindId(10);
+/// A run of WAITs to one request.
+pub const WAIT_RUN: KindId = KindId(11);
 
 pub const PORT: FieldId = FieldId(0);
 pub const DIR: FieldId = FieldId(1);
@@ -86,12 +98,27 @@ pub const ERROR_PORT: FieldId = FieldId(1);
 pub const ERROR_A: FieldId = FieldId(2);
 pub const ERROR_ACK: FieldId = FieldId(3);
 
+/// A WAIT run's fields after its request's, which it holds as an error does: how many WAITs, how
+/// long it lasted, and what came of it, as `THENS` names it.
+pub const WAITS: FieldId = FieldId(3);
+/// Its span's length as text, for its labels alone: the span itself says as much, as a stretch's
+/// span says what the sessions' `period` does.
+pub const LASTED: FieldId = FieldId(4);
+pub const THEN: FieldId = FieldId(5);
+
 pub const REQUEST_BITS: SeqId = SeqId(0);
 pub const ACK_BITS: SeqId = SeqId(1);
 pub const DATA_BITS: SeqId = SeqId(2);
 pub const PARITY_BITS: SeqId = SeqId(3);
 
 pub const RETRY_OF: LinkId = LinkId(0);
+/// A WAIT'd transfer's link to its run.
+pub const RUN: LinkId = LinkId(1);
+/// A WAIT's link to its run.
+pub const IN_RUN: LinkId = LinkId(0);
+/// A WAIT run's links: its first WAIT'd transfer, and the retry that ended it.
+pub const FIRST: LinkId = LinkId(0);
+pub const RETRY: LinkId = LinkId(1);
 
 pub const PROBE: Role = Role(0);
 pub const TARGET: Role = Role(1);
@@ -108,9 +135,16 @@ pub const PARITY_OK: u16 = 0;
 pub const PARITY_BAD: u16 = 1;
 /// `ACK`'s names, in this order.
 pub const ACKS: [&str; 5] = ["OK", "WAIT", "FAULT", "no response", "invalid"];
+/// `THEN`'s names: the acknowledge of the retry that ended a run, or another request after it.
+pub const THENS: [&str; 5] = ["OK", "FAULT", "no response", "invalid", "not retried"];
+pub const NOT_RETRIED: u16 = 4;
 /// A transfer framed whose rises the decoder no longer held: a fault in the decoder, never in
 /// the capture, closed incomplete so it shows rather than going missing.
 pub const DROPPED: Cause = Cause(0);
+/// Why a WAIT run closes incomplete: the recording ends, a gap, or a transfer after it dropped.
+pub const RUN_ENDS: Cause = Cause(1);
+pub const RUN_GAP: Cause = Cause(2);
+pub const RUN_DROPPED: Cause = Cause(3);
 
 /// A transfer's fields, in the order `PORT` to `PARITY` index them: a decoder whose transfers ADIv5
 /// reads as it reads SWD's declares these.
@@ -207,6 +241,49 @@ pub fn schema() -> Schema {
             Label::default().field(ERROR_DIR).text(" data parity wrong"),
             Label::default().text("Data parity wrong"),
         ]);
+    let ending = |l: Label| {
+        (l.field(WAITS).text(" WAIT in "))
+            .field(LASTED)
+            .text(", then ")
+            .field(THEN)
+    };
+    let request = || {
+        (Label::default().field(ERROR_DIR).text(" "))
+            .field(ERROR_PORT)
+            .text(" ")
+            .field(ERROR_A)
+            .text(": ")
+    };
+    let mut run_fields = error_fields(vec![name("Read"), name("Write")]);
+    run_fields.extend([
+        field("waits", FieldType::Word { bits: 64 }).in_notation(Notation::Grouped),
+        field("lasted", FieldType::Text { max: 32 }),
+        field("then", FieldType::Name(THENS.map(name).to_vec())),
+    ]);
+    // A run's WAIT items lie inside it, so it draws in a row of its own.
+    let run = KindDecl::new("wait-run")
+        .with_row(4)
+        .with_fields(run_fields)
+        .with_links(vec![
+            LinkDecl::new("first", vec![LinkTo::Own(name("transfer"))]),
+            LinkDecl::new("retry", vec![LinkTo::Own(name("transfer"))]),
+        ])
+        .with_labels(vec![
+            ending(request()),
+            ending(Label::default()),
+            Label::default()
+                .field(WAITS)
+                .text(" WAIT, then ")
+                .field(THEN),
+            request().field(WAITS).text(" WAIT"),
+            Label::default().field(WAITS).text(" WAIT"),
+            // An unseen run's labels come after every label naming the count, so a known
+            // run's box draws what it would without them.
+            request().text("WAIT run, then ").field(THEN),
+            request().text("WAIT run"),
+            Label::default().text("WAIT run"),
+        ]);
+    let in_run = || LinkDecl::new("run", vec![LinkTo::Own(name("wait-run"))]);
     let data = part("data", "Data and parity", Measure::Rate, 1)
         .with_fields(vec![field(
             "clock",
@@ -227,10 +304,10 @@ pub fn schema() -> Schema {
                 seq("data", bit()),
                 seq("parity", bit()),
             ])
-            .with_links(vec![LinkDecl::new(
-                "retry of",
-                vec![LinkTo::Own(name("transfer"))],
-            )])
+            .with_links(vec![
+                LinkDecl::new("retry of", vec![LinkTo::Own(name("transfer"))]),
+                in_run(),
+            ])
             .with_labels(transfer_labels())
             .with_measure(Measure::Rate, "SWCLK"),
         part("request", "Request", Measure::Rate, 1),
@@ -247,17 +324,28 @@ pub fn schema() -> Schema {
         data,
         part("ack-check", "Acknowledge check", Measure::Period, 2),
         part("turnaround", "Turnaround", Measure::Period, 2),
-        error("wait", "WAIT"),
+        error("wait", "WAIT").with_links(vec![in_run()]),
         error("fault", "FAULT"),
         error("no-ack", "No acknowledge"),
         bad_ack,
         parity,
+        run,
     ])
     .with_roles(["probe", "target", "neither"])
-    .with_reasons(["with overrun detection on, nothing drives a WAIT or FAULT read's data cycles"])
-    .with_causes(["the decoder no longer held the clock rises the transfer spans"])
-    .with_rows(["transfers", "parts", "after ack", "errors"])
-    .with_open_at_most(2)
+    .with_reasons([
+        "with overrun detection on, nothing drives a WAIT or FAULT read's data cycles",
+        "its first WAIT is the first transfer since the decoder's start, a gap or a transfer it \
+         dropped, so the run may have begun before it",
+    ])
+    .with_causes([
+        "the decoder no longer held the clock rises the transfer spans",
+        "the recording ends before a retry or another request ends it",
+        "a gap in the recording cuts it",
+        "the decoder no longer held the clock rises of the transfer after it",
+    ])
+    .with_rows(["transfers", "parts", "after ack", "errors", "WAIT runs"])
+    // A transfer, one of its parts, and the run it is in.
+    .with_open_at_most(3)
 }
 
 /// The turnaround at the start, in cycles.
@@ -266,6 +354,8 @@ pub const TURNAROUND: SettingId = SettingId(0);
 pub const ORUNDETECT: SettingId = SettingId(1);
 /// A WAIT or FAULT read's undriven data cycles.
 pub const UNDRIVEN: Reason = Reason(0);
+/// A WAIT run's count and length where it may have begun before the decoder's input.
+pub const UNSEEN: Reason = Reason(1);
 
 /// The ORUNDETECT setting, as a binding gives it: overrun detection on at the start.
 pub fn orundetect(on: bool) -> (&'static str, Setting) {
@@ -280,7 +370,7 @@ pub fn turnaround(cycles: u8) -> (&'static str, Setting) {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("swd", 1, schema())
-            .with_versions(2, 1)
+            .with_versions(2, 2)
             .with_ports([
                 PortDecl::new("SWCLK").about("The clock. SWDIO is read at each of its rises."),
                 PortDecl::new("SWDIO")
@@ -634,11 +724,36 @@ fn changes_mid_word(r: &[Rise], a: usize, z: usize) -> bool {
 /// their parts and errors as items within them.
 #[derive(Clone, Debug, Default)]
 pub struct Track {
-    last_wait: Option<(Id, u8)>,
+    /// The run of WAITs open: the last transfer was a WAIT.
+    run: Option<Run>,
+    /// Whether a transfer was framed since the start, the last gap or the last transfer dropped.
+    framed: bool,
+    /// How long a tick is, for a run's `LASTED`; None writes it in ticks.
+    tick: Option<TickLength>,
     /// Transfers whose start `start_bound` moved later than the mirrored half-period.
     pub clamped: u64,
     /// A part's elements, kept to reuse.
     elements: Vec<Element>,
+}
+
+/// A run of WAITs to one request, while it is open.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct Run {
+    /// Its first WAIT'd transfer's anchor, its own.
+    first: Tick,
+    /// Its last WAIT'd transfer's anchor, which a retry links to, and that transfer's end.
+    last: Tick,
+    end: Tick,
+    request: u8,
+    waits: u64,
+    /// Its first WAIT was the first transfer since the start, a gap or a transfer dropped.
+    unseen: bool,
+}
+
+impl Run {
+    fn id(&self) -> Id {
+        Id::new(WAIT_RUN, self.first)
+    }
 }
 
 impl Track {
@@ -775,23 +890,25 @@ impl Track {
             }
         }
         // Its parts and errors, each over the rises it takes.
-        let child =
-            |out: &mut Out, kind: KindId, a: usize, z: usize, fields: &[(FieldId, Value)]| {
-                let c = Id::new(kind, p(a));
-                out.open(c, Some(id), p(a));
-                for (f, v) in fields {
-                    out.set(c, *f, v.clone());
-                }
-                out.close(c, p(z) + 1, Status::Complete);
-            };
-        child(out, REQUEST_PART, 0, 7, &[]);
-        child(
-            out,
-            ACK_PART,
-            8,
-            ack_end,
-            &[(ACKNOWLEDGE, Value::Name(ack))],
-        );
+        let child = |out: &mut Out,
+                     kind: KindId,
+                     a: usize,
+                     z: usize,
+                     fields: &[(FieldId, Value)],
+                     links: &[(LinkId, Ref)]| {
+            let c = Id::new(kind, p(a));
+            out.open(c, Some(id), p(a));
+            for (f, v) in fields {
+                out.set(c, *f, v.clone());
+            }
+            for &(l, r) in links {
+                out.link(c, l, r);
+            }
+            out.close(c, p(z) + 1, Status::Complete);
+        };
+        child(out, REQUEST_PART, 0, 7, &[], &[]);
+        let acknowledge = [(ACKNOWLEDGE, Value::Name(ack))];
+        child(out, ACK_PART, 8, ack_end, &acknowledge, &[]);
         if t.data_phase {
             // The longer of the two periods after the acknowledge's last rise.
             let at = if p(ack_end + 1) - p(ack_end) > p(ack_end + 2) - p(ack_end + 1) {
@@ -800,9 +917,9 @@ impl Track {
                 ack_end + 1
             };
             let check = if t.read { ACK_CHECK } else { TURNAROUND_PART };
-            child(out, check, at, at + 1, &[]);
+            child(out, check, at, at + 1, &[], &[]);
             let clock = changes_mid_word(r, d, d + 32).then_some((CLOCK, Value::Name(0)));
-            child(out, DATA_PART, d, d + 32, clock.as_slice());
+            child(out, DATA_PART, d, d + 32, clock.as_slice(), &[]);
         }
         let request_of = [
             (ERROR_DIR, Value::Name(dir)),
@@ -816,6 +933,8 @@ impl Track {
             7 => Some(NO_ACK),
             _ => Some(BAD_ACK),
         };
+        let retried = self.run.filter(|w| u64::from(w.request) == request);
+        let run = self.follow(t, id, request as u8, end, &request_of, out);
         if let Some(kind) = wrong {
             let mut fields = request_of.to_vec();
             if kind == BAD_ACK {
@@ -825,30 +944,139 @@ impl Track {
                 };
                 fields.push((ERROR_ACK, bits));
             }
-            child(out, kind, 0, ack_end, &fields);
+            let in_run = run.map(|r| (IN_RUN, Ref::Own(r)));
+            child(out, kind, 0, ack_end, &fields, in_run.as_slice());
         }
         if t.ack == 1 && t.parity == Some(false) {
-            child(out, PARITY_WRONG, d, d + 32, &request_of);
+            child(out, PARITY_WRONG, d, d + 32, &request_of, &[]);
         }
-        if let Some((wait, req)) = self.last_wait.take()
-            && u64::from(req) == request
-        {
-            out.link(id, RETRY_OF, Ref::Own(wait));
+        if let Some(w) = retried {
+            out.link(id, RETRY_OF, Ref::Own(Id::new(TRANSFER, w.last)));
         }
-        if t.ack == 2 {
-            self.last_wait = Some((id, request as u8));
+        if let Some(r) = run {
+            out.link(id, RUN, Ref::Own(r));
         }
         out.close(id, end, Status::Complete);
+        self.framed = true;
         self.elements = buf;
     }
 
-    /// Closes the transfer framed at `anchor` incomplete, its rises no longer held: it breaks
-    /// any retry chain it was in.
+    /// Ends or carries on the run of WAITs open before transfer `t`, by the retry rule, and opens
+    /// one where `t` is a WAIT that starts one. `t` is `id`, of request `request`, ends at `end`,
+    /// and has `request_of` as an error's request fields. The run `t` is in, where it is a WAIT.
+    fn follow(
+        &mut self,
+        t: &Transfer,
+        id: Id,
+        request: u8,
+        end: Tick,
+        request_of: &[(FieldId, Value)],
+        out: &mut Out,
+    ) -> Option<Id> {
+        let wait = t.ack == 2;
+        match self.run.take() {
+            Some(mut r) if r.request == request && wait => {
+                r.waits += 1;
+                r.last = t.anchor;
+                r.end = end;
+                self.run = Some(r);
+                return Some(r.id());
+            }
+            Some(r) if r.request == request => {
+                let then = match t.ack {
+                    1 => 0,
+                    4 => 1,
+                    7 => 2,
+                    _ => 3,
+                };
+                self.close_run(r, Some(id), then, t.anchor, out);
+            }
+            Some(r) => self.close_run(r, None, NOT_RETRIED, r.end, out),
+            None => {}
+        }
+        if !wait {
+            return None;
+        }
+        let r = Run {
+            first: t.anchor,
+            last: t.anchor,
+            end,
+            request,
+            waits: 1,
+            unseen: !self.framed,
+        };
+        out.open(r.id(), None, r.first);
+        for (f, v) in request_of {
+            out.set(r.id(), *f, v.clone());
+        }
+        out.link(r.id(), FIRST, Ref::Own(id));
+        self.run = Some(r);
+        Some(r.id())
+    }
+
+    /// A run's count of WAITs, unknown where it may have begun unseen.
+    fn waits(&self, r: &Run, out: &mut Out) {
+        let waits = match r.unseen {
+            true => unseen(),
+            false => Value::Word {
+                value: r.waits,
+                bits: 64,
+            },
+        };
+        out.set(r.id(), WAITS, waits);
+    }
+
+    /// Closes run `r` at `end`, ended by `retry` or not retried, as `then` names it.
+    fn close_run(&self, r: Run, retry: Option<Id>, then: u16, end: Tick, out: &mut Out) {
+        self.waits(&r, out);
+        let lasted = match r.unseen {
+            true => unseen(),
+            false => Value::Text(crate::clock::duration_scaled(end - r.first, self.tick)),
+        };
+        out.set(r.id(), LASTED, lasted);
+        out.set(r.id(), THEN, Value::Name(then));
+        if let Some(retry) = retry {
+            out.link(r.id(), RETRY, Ref::Own(retry));
+        }
+        out.close(r.id(), end, Status::Complete);
+    }
+
+    /// Closes the run open, cut short for `cause` at its last WAIT'd transfer's end: it holds the
+    /// WAITs seen, and neither how long it lasted nor what came of it.
+    fn cut(&mut self, cause: Cause, out: &mut Out) {
+        if let Some(r) = self.run.take() {
+            self.waits(&r, out);
+            out.close(r.id(), r.end, Status::Incomplete(cause));
+        }
+    }
+
+    /// A gap: it ends the run open, and a run after it may begin unseen.
+    pub fn gap(&mut self, out: &mut Out) {
+        self.cut(RUN_GAP, out);
+        self.framed = false;
+    }
+
+    /// The end of the input: it ends the run open.
+    pub fn finish(&mut self, out: &mut Out) {
+        self.cut(RUN_ENDS, out);
+    }
+
+    /// Closes the transfer framed at `anchor` incomplete, its rises no longer held: it ends the
+    /// run open, and a run after it may have begun with it.
     pub fn dropped(&mut self, anchor: Tick, out: &mut Out) {
-        self.last_wait = None;
+        self.cut(RUN_DROPPED, out);
+        self.framed = false;
         let id = Id::new(TRANSFER, anchor);
         out.open(id, None, anchor);
         out.close(id, anchor + 1, Status::Incomplete(DROPPED));
+    }
+}
+
+/// A WAIT run's count or length where it may have begun before the decoder's input.
+fn unseen() -> Value {
+    Value::Unknown {
+        reason: UNSEEN,
+        needs: None,
     }
 }
 
@@ -892,14 +1120,27 @@ impl Swd {
     /// SWD from `local` (None: the recording's start), in windows of `window` ticks, with a
     /// turnaround of `turnaround` cycles.
     pub fn new(local: Option<Tick>, window: Tick, turnaround: u8) -> Result<Self, BadSetting> {
-        Ok(Self::with(local, window, Recogniser::new(turnaround)?))
+        Ok(Self::with(
+            local,
+            window,
+            Recogniser::new(turnaround)?,
+            None,
+        ))
     }
 
-    fn with(local: Option<Tick>, window: Tick, recogniser: Recogniser) -> Self {
+    fn with(
+        local: Option<Tick>,
+        window: Tick,
+        recogniser: Recogniser,
+        tick: Option<TickLength>,
+    ) -> Self {
         let at = local.unwrap_or(0);
         Self {
             recogniser,
-            track: Track::default(),
+            track: Track {
+                tick,
+                ..Track::default()
+            },
             ring: VecDeque::new(),
             changes: VecDeque::new(),
             next: at,
@@ -924,6 +1165,7 @@ impl Swd {
                 local,
                 window,
                 Recogniser::of(cycles).orundetect(orun),
+                b.tick(),
             ))
         })
     }
@@ -972,6 +1214,7 @@ impl Swd {
             self.gap = Some(at);
             self.recogniser.gap();
             self.drain(out);
+            self.track.gap(out);
             self.ring.clear();
             self.changes.clear();
         }
@@ -1006,6 +1249,7 @@ impl Decoder for Swd {
         if let Some(end) = self.eof {
             self.recogniser.finish();
             self.drain(&mut ex.out);
+            self.track.finish(&mut ex.out);
             if let Some(from) = self.gap.take()
                 && from < end
             {
@@ -1121,7 +1365,7 @@ impl Decoder for Swd {
 }
 
 /// SWD's state as it writes it: the recogniser's held bits and the DP's link state, the
-/// tracker's retry chain, and the lines. The turnaround and ORUNDETECT the recogniser holds are
+/// tracker's run of WAITs, and the lines. The turnaround and ORUNDETECT the recogniser holds are
 /// the input's by now: a binding's settings only start them. Ticks in lists are differences, the
 /// first from `next`.
 #[derive(Serialize, Deserialize)]
@@ -1135,7 +1379,8 @@ struct State {
     high: u8,
     after: u32,
     masks: [u64; 4],
-    last_wait: Option<(Id, u8)>,
+    run: Option<Run>,
+    framed: bool,
     clamped: u64,
     ring: Vec<RingRise>,
     changes: Vec<i64>,
@@ -1202,7 +1447,8 @@ impl Swd {
             high: r.high,
             after: u32::try_from(r.after).ok()?,
             masks: r.masks,
-            last_wait: self.track.last_wait,
+            run: self.track.run,
+            framed: self.track.framed,
             clamped: self.track.clamped,
             ring,
             changes: state::deltas(self.next, self.changes.iter().copied()),
@@ -1216,8 +1462,8 @@ impl Swd {
         })
     }
 
-    /// SWD from its state's bytes, reading windows of `window` ticks.
-    fn restore(window: Tick, bytes: &[u8]) -> Result<Self, StateError> {
+    /// SWD from its state's bytes, reading windows of `window` ticks `tick` long.
+    fn restore(window: Tick, tick: Option<TickLength>, bytes: &[u8]) -> Result<Self, StateError> {
         let s: State = state::read(bytes)?;
         state::check(
             (1..=4).contains(&s.turnaround),
@@ -1228,12 +1474,19 @@ impl Swd {
             s.held.len() <= HELD.min(s.ring.len()),
             "more held bits than it holds",
         )?;
-        // Each counts on by one: a masked sequence seen, a start clamped.
-        state::counts(s.masks.into_iter().chain([s.clamped]))?;
+        // Each counts on by one: a masked sequence seen, a start clamped, a WAIT in a run.
+        let waits = s.run.map(|r| r.waits);
+        state::counts(s.masks.into_iter().chain([s.clamped]).chain(waits))?;
+        if let Some(r) = &s.run {
+            state::check(
+                r.waits >= 1 && r.first <= r.last && r.last < r.end,
+                "a WAIT run of no WAITs, or out of order",
+            )?;
+        }
         let scalars = [s.next, s.floor].into_iter().chain(s.eof).chain(s.gap);
         let before = s.data_before.map(|(t, _)| t);
-        let wait = s.last_wait.map(|(id, _)| state::id_ticks(&id));
-        state::ticks(scalars.chain(before).chain(wait))?;
+        let run = s.run.iter().flat_map(|r| [r.first, r.last, r.end]);
+        state::ticks(scalars.chain(before).chain(run))?;
         let ats = state::undeltas(s.next, &s.ring.iter().map(|x| x.at).collect::<Vec<_>>())?;
         let mut ring = VecDeque::with_capacity(s.ring.len());
         for (x, &at) in s.ring.iter().zip(&ats) {
@@ -1264,8 +1517,9 @@ impl Swd {
         r.high = s.high;
         r.after = s.after as usize;
         r.masks = s.masks;
-        let mut d = Self::with(None, window, r);
-        d.track.last_wait = s.last_wait;
+        let mut d = Self::with(None, window, r, tick);
+        d.track.run = s.run;
+        d.track.framed = s.framed;
         d.track.clamped = s.clamped;
         d.ring = ring;
         d.changes = state::undeltas(s.next, &s.changes)?.into();
@@ -1282,7 +1536,7 @@ impl Swd {
     /// Makes runs of SWD from their state's bytes, in windows of `window` ticks. What the
     /// binding sets, the turnaround and ORUNDETECT at the start, the state already holds.
     pub fn restorer(window: Tick) -> Restorer {
-        Box::new(move |_, bytes| Ok(Box::new(Self::restore(window, bytes)?)))
+        Box::new(move |b, bytes| Ok(Box::new(Self::restore(window, b.tick(), bytes)?)))
     }
 }
 
@@ -1300,7 +1554,8 @@ mod tests {
             high: 0,
             after: 0,
             masks,
-            last_wait: None,
+            run: None,
+            framed: false,
             clamped,
             ring: vec![],
             changes: vec![],
@@ -1317,7 +1572,7 @@ mod tests {
     fn restored(s: &State) -> Result<Swd, StateError> {
         let mut bytes = vec![];
         assert!(state::write(s, &mut bytes));
-        Swd::restore(64, &bytes)
+        Swd::restore(64, None, &bytes)
     }
 
     /// The masked sequences' counts and the clamped starts each count on by one: a state at their
@@ -1335,6 +1590,40 @@ mod tests {
                 panic!("restored");
             };
             assert!(e.to_string().contains("a count past its bound"), "{e}");
+        }
+    }
+
+    /// A run open in a state holds at least one WAIT and no more than the count bound, and its
+    /// first WAIT'd transfer's anchor, its last's and that one's end in order: a state past any of
+    /// them is refused.
+    #[test]
+    fn a_run_in_a_state_is_held_to_what_its_steps_leave() {
+        let open = |waits, first, last, end| {
+            let mut s = idle([0; 4], 0);
+            s.run = Some(Run {
+                first,
+                last,
+                end,
+                request: 0xB1,
+                waits,
+                unseen: false,
+            });
+            s
+        };
+        let bound = state::COUNT_BOUND;
+        restored(&open(1, 10, 10, 20)).unwrap();
+        restored(&open(bound, 10, 30, 40)).unwrap();
+        for (s, why) in [
+            (open(0, 10, 10, 20), "a WAIT run of no WAITs"),
+            (open(2, 30, 10, 40), "out of order"),
+            (open(2, 10, 20, 20), "out of order"),
+            (open(bound + 1, 10, 20, 30), "a count past its bound"),
+            (open(1, 10, 20, 1 << 61), "a tick past its bound"),
+        ] {
+            let Err(e) = restored(&s) else {
+                panic!("restored: {why}");
+            };
+            assert!(e.to_string().contains(why), "{e}, not {why}");
         }
     }
 }

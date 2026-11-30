@@ -14,7 +14,7 @@
 mod canon;
 mod common;
 
-use common::{cjtag_wire, jtag_wire, tickwave_file};
+use common::{T, ap_read, ap_write, bits, cjtag_wire, dp_read, jtag_wire, tickwave_file, wires};
 use escapement_tickwave_decode::recipe::{self, Recipe};
 use escapement_tickwave_decode::record::{self, Options};
 use escapement_tickwave_decode::{HostOptions, Span, Tick};
@@ -140,6 +140,18 @@ decoder = "jtag"
 version = 1
 inputs = { clocks = { analysis = "cjtag" } }
 settings = { chain = [4] }
+"#,
+        spacing: 1 << 6,
+    },
+    Case {
+        name: "swd-wait-runs",
+        fixture: "testdata/decoders/swd-wait-runs.tickwave",
+        recipe: r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
 "#,
         spacing: 1 << 6,
     },
@@ -561,9 +573,9 @@ fn each_decoders_output_is_its_expected_output_at_its_versions() {
 }
 
 /// Writes the synthetic fixtures where `TICKWAVE_FIXTURES=write`, from the tests' encoders: a JTAG
-/// wire of a DAP's accesses through JTAG-DP at a 1 µs period, and two cJTAG OScan1 sessions at a
-/// third of the encoder's rate. Each spans several of the 100 µs windows a decode record's pass
-/// reads, so the record takes checkpoints between them.
+/// wire of a DAP's accesses through JTAG-DP at a 1 µs period, two cJTAG OScan1 sessions at a
+/// third of the encoder's rate, and SWD's runs of WAITs at a 1 µs period. Each spans several of the
+/// 100 µs windows a decode record's pass reads, so the record takes checkpoints between them.
 #[test]
 fn the_synthetic_fixtures_are_written_on_request() {
     if std::env::var("TICKWAVE_FIXTURES").as_deref() != Ok("write") {
@@ -588,4 +600,22 @@ fn the_synthetic_fixtures_are_written_on_request() {
     cjtag.end *= 3;
     let cjtag = tickwave_file(&cjtag, &["TCKC", "TMSC"]);
     std::fs::write(dir.join("cjtag.tickwave"), cjtag).unwrap();
+    let (b, _) = bits(&wait_runs());
+    let swd = tickwave_file(&wires(&b, 1000), &["SWCLK", "SWDIO"]);
+    std::fs::write(dir.join("swd-wait-runs.tickwave"), swd).unwrap();
+}
+
+/// SWD's runs of WAITs: one the recording starts in, one of three retried OK, one ended by a FAULT,
+/// one not retried, one of 40 that a checkpoint falls inside, and one the recording ends in.
+fn wait_runs() -> Vec<T> {
+    let (read, write) = (ap_read(0xC, 0), ap_write(0x4, 0x2000_0000));
+    let wait = |t: T| T { ack: 2, ..t };
+    let dpidr = dp_read(0x0, 0x0BC1_1477);
+    let idr = ap_read(0xC, 0x2477_0011);
+    let mut ts = vec![wait(read), idr, dpidr];
+    ts.extend([wait(read); 3]);
+    ts.extend([idr, wait(write), T { ack: 4, ..write }, wait(read), dpidr]);
+    ts.extend([wait(read); 40]);
+    ts.extend([idr, dpidr, wait(read), wait(read)]);
+    ts
 }

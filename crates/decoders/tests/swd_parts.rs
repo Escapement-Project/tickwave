@@ -428,7 +428,7 @@ fn each_error_is_an_item_over_the_rises_it_concerns() {
     let transfers = of(&items, swd::TRANSFER);
     assert_eq!(transfers.len(), ts.len());
     let errors: Vec<(KindId, Tick, Tick, String)> = (items.iter())
-        .filter(|i| i.id.kind.0 >= swd::WAIT.0)
+        .filter(|i| (swd::WAIT.0..=swd::PARITY_WRONG.0).contains(&i.id.kind.0))
         .map(|i| (i.id.kind, i.start, i.end.unwrap(), heading(i)))
         .collect();
     let rise = |t: usize, k: usize| r[starts[t] + k];
@@ -452,7 +452,10 @@ fn each_error_is_an_item_over_the_rises_it_concerns() {
             over(swd::PARITY_WRONG, 5, 13, 45, "Write data parity wrong"),
         ]
     );
-    for e in items.iter().filter(|i| i.id.kind.0 >= swd::WAIT.0) {
+    for e in items
+        .iter()
+        .filter(|i| (swd::WAIT.0..=swd::PARITY_WRONG.0).contains(&i.id.kind.0))
+    {
         let parent = (transfers.iter()).find(|t| Some(t.id) == e.parent);
         assert!(parent.is_some(), "{:?} lies in its transfer", e.id);
     }

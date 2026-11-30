@@ -129,6 +129,26 @@ pub(crate) fn duration(ticks: i64, tick: Option<TickLength>) -> String {
     }
 }
 
+/// `ticks` as a time where `tick` says how long one is, in the largest unit from picoseconds to
+/// seconds it holds a whole one of, its digits exact and trailing zeros left off: "816 ns",
+/// "13.427 µs", "1.2 ms"; else, or past 2^64 ps, ticks.
+pub(crate) fn duration_scaled(ticks: i64, tick: Option<TickLength>) -> String {
+    let Some(ps) = tick.and_then(|t| Time::from_ticks(ticks, t)) else {
+        return format!("{ticks} ticks");
+    };
+    let ps = ps.picoseconds();
+    let units = [("s", 12), ("ms", 9), ("µs", 6), ("ns", 3)];
+    let (unit, digits) = (units.into_iter())
+        .find(|&(_, d)| ps >= 10u64.pow(d))
+        .unwrap_or(("ps", 0));
+    let per = 10u64.pow(digits);
+    if ps % per == 0 {
+        return format!("{} {unit}", ps / per);
+    }
+    let text = format!("{}.{:0w$}", ps / per, ps % per, w = digits as usize);
+    format!("{} {unit}", text.trim_end_matches('0'))
+}
+
 /// `n` of `total` as a whole percentage.
 pub(crate) fn percent(n: u64, total: u64) -> String {
     // As Python's `{:.0%}`: the quotient, then a hundredfold.
@@ -805,6 +825,39 @@ impl Decoder for Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A time scaled to its unit keeps every digit its ticks give, and leaves off trailing zeros.
+    #[test]
+    fn a_scaled_duration_takes_the_largest_unit_it_holds_a_whole_one_of() {
+        let ns = TickLength {
+            num: 1,
+            den: 1_000_000_000,
+        };
+        let ps = TickLength {
+            num: 1,
+            den: 1_000_000_000_000,
+        };
+        for (ticks, tick, want) in [
+            (816, Some(ns), "816 ns"),
+            (13_427, Some(ns), "13.427 µs"),
+            (600_000, Some(ns), "600 µs"),
+            (1_200_000, Some(ns), "1.2 ms"),
+            (1_000_000_007, Some(ns), "1.000000007 s"),
+            (999, Some(ns), "999 ns"),
+            (1_000, Some(ns), "1 µs"),
+            (12_500, Some(ps), "12.5 ns"),
+            (500, Some(ps), "500 ps"),
+            (0, Some(ns), "0 ps"),
+            (816, None, "816 ticks"),
+        ] {
+            assert_eq!(duration_scaled(ticks, tick), want, "{ticks} ticks");
+        }
+        assert_eq!(
+            duration(13_427, Some(ns)),
+            "13427 ns",
+            "duration stays in nanoseconds"
+        );
+    }
 
     /// Two exact fractions at most a whole one apart, either way; and halves round up.
     #[test]

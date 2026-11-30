@@ -31,9 +31,9 @@ const AROUND = encodeURIComponent("47990000 48050000");
 const STYLE = encodeURIComponent("--ink-2: rgb(0, 0, 230); --attention-ink: rgb(230, 0, 0)");
 const BLUE = [0, 0, 230];
 const RED = [230, 0, 0];
-/** SWD's track: its four rows and its parts row, 24 px each, under the rows with a 4 px gap; the
+/** SWD's track: its five rows and its parts row, 24 px each, under the rows with a 4 px gap; the
  * axis under it, and the 2 px above that. */
-const TRACK = 4 + 5 * 24;
+const TRACK = 4 + 6 * 24;
 const AXIS = 24 + 2;
 const ERRORS = 3;
 /** The first lane's labels, above its brackets. */
@@ -495,7 +495,7 @@ test("an alias's inset whose span the decode skips keeps every row", async ({ pa
   // the parts row. Without the record, with the pass held back and 5 ms either side, its span is
   // more than a window derives ahead of the pass (present's AHEAD_AT_MOST, 10 ms, after widening),
   // so the decode skips it and its answer says nothing of the items there: the track keeps its
-  // every row, errors too.
+  // every row, errors and WAIT runs too.
   const height = (e: Locator) => e.evaluate((i) => parseFloat(i.shadowRoot!.querySelector("canvas")!.style.height));
   await page.goto(`/e2e/pages/inset.html?src=${RECORD}&annotation=late-read`);
   const laid = page.locator("#i");
@@ -504,7 +504,7 @@ test("an alias's inset whose span the decode skips keeps every row", async ({ pa
   await page.goto(`/e2e/pages/inset.html?src=${BUNDLE}&annotation=late-read&pad=5%20ms&tag=${tag()}&after=0&until=60&stall=80`);
   const skipped = page.locator("#i");
   await expect.poll(() => skipped.evaluate((i) => i.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 30_000 }).not.toBe("");
-  expect((await height(skipped)) - fitted, "the errors row too").toBe(24);
+  expect((await height(skipped)) - fitted, "the errors and WAIT runs rows too").toBe(2 * 24);
 });
 
 test("no name in a names column is squeezed past its share of its width, down to a 100 px page", async ({ page }) => {

@@ -709,7 +709,7 @@ test("on the Open page, a capture's port choosers give each channel's edges and 
   await expect(body.locator("[data-why-none]")).toBeVisible();
   // On its data line, it decodes, and says nothing of why not.
   await port("SWDIO").selectOption("digital_3_1");
-  await expect(body.locator(".pass")).toHaveText("decoded: 175 items", { timeout: 20_000 });
+  await expect(body.locator(".pass")).toHaveText("decoded: 191 items", { timeout: 20_000 });
   await expect(body.locator("[data-why-none]")).toHaveCount(0);
 });
 

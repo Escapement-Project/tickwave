@@ -186,9 +186,11 @@ test("the List's Copy copies the rows it shows as text, a header naming each col
   await expect.poll(async () => (await seen<string>(page, "copied")).length).toBe(1);
   await expect(body.locator("[data-key='copy rows'] .held > span:not(.widest)")).toHaveText("Copied");
   const text = (await seen<string>(page, "copied"))[0];
-  expect(text).toMatch(/^[\t\n\x20-\x7e]*$/);
   const lines = text.split("\n").slice(0, -1);
   expect(lines[0]).toBe("time (ms)\tkind\tlabel\tmarked");
+  // Each time a plain ASCII number of milliseconds; a label keeps its own characters, as a WAIT
+  // run's "µs" does.
+  expect(lines.slice(1).filter((l) => !/^\d+\.\d+\t/.test(l))).toEqual([]);
   expect(lines.slice(1)).toHaveLength(Number(await picked.getAttribute("aria-setsize")));
   // The selected read's row: its start at 1 ns a tick, in milliseconds, then as the List shows it.
   const kind = picked.locator(".kind");
@@ -262,14 +264,14 @@ test.describe("on a phone", () => {
     const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-top: 480px")}`);
     const scrolled = () => page.evaluate(() => window.scrollY);
     const before = await scrolled();
-    // The read's box in SWD's first lane: its track of four rows and the parts' row, 24 px each,
+    // The read's box in SWD's first lane: its track of five rows and the parts' row, 24 px each,
     // last before the axis and the 2 px over it.
     const at = await view.evaluate((v, t) => {
       const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
       const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
       const [a, b] = [c.width * 0.4, c.width * 0.6];
       const [ta, tb] = [tickAt(a), tickAt(b)];
-      return { x: c.x + a + ((t - ta) / (tb - ta)) * (b - a), y: c.y + c.height - 26 - 5 * 24 + 12 };
+      return { x: c.x + a + ((t - ta) / (tb - ta)) * (b - a), y: c.y + c.height - 26 - 6 * 24 + 12 };
     }, 377_120_000);
     await page.touchscreen.tap(at.x, at.y);
     await expect.poll(async () => (await item(view))?.label).toBe(READ_LABEL);

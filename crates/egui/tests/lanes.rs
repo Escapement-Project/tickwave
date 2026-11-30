@@ -37,8 +37,8 @@ fn a_tracks_height_follows_the_rows_and_lanes_its_schema_declares() {
         2.0 * one,
         "ADIv5's AP reads declare two lanes"
     );
-    assert_eq!(height(&swd, false), 4.0 * one, "SWD's four rows");
-    assert_eq!(height(&swd, true), 5.0 * one, "and a row for the parts");
+    assert_eq!(height(&swd, false), 5.0 * one, "SWD's five rows");
+    assert_eq!(height(&swd, true), 6.0 * one, "and a row for the parts");
     let three = Schema::new(vec![KindDecl::new("a"), KindDecl::new("b").with_lanes(3)]);
     assert_eq!(
         height(&three, true),

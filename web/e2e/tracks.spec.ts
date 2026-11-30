@@ -19,8 +19,8 @@ const CLI = "../target/release/tickwave";
 
 test.skip(![RECORD, BUNDLE, PLAIN, LONG, LONG_PLAIN, CLI].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
 
-/** SWD's track: its four rows and its parts row, 24 px each, under the rows with a 4 px gap. */
-const TRACK = 4 + 5 * 24;
+/** SWD's track: its five rows and its parts row, 24 px each, under the rows with a 4 px gap. */
+const TRACK = 4 + 6 * 24;
 /** The axis under the tracks, and the 2 px above it. */
 const AXIS = 24 + 2;
 /** The capture's first read, the transfer that reads DPIDR. */
@@ -315,7 +315,7 @@ test("the crowded column under the pointer is washed across its track, and the p
   await page.mouse.move(x, top + 12);
   await expect(wash).toBeVisible();
   const at = (await wash.boundingBox())!;
-  // Over the column under the pointer, across the track's four rows and its parts row.
+  // Over the column under the pointer, across the track's five rows and its parts row.
   expect(at.x <= x && x <= at.x + at.width, JSON.stringify(at)).toBe(true);
   expect([Math.round(at.y - top), Math.round(at.height)]).toEqual([0, TRACK - 4]);
   await settled(view);

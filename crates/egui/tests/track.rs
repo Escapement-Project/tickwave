@@ -484,8 +484,8 @@ fn a_tracks_rows_are_reserved_before_anything_is_decoded() {
     assert_eq!(full.len(), 2);
     assert_eq!(
         (full[0], full[1]),
-        (5.0 * full[1] / 2.0, full[1]),
-        "SWD's four rows and its parts row, and ADIv5's second lane, are reserved"
+        (6.0 * full[1] / 2.0, full[1]),
+        "SWD's five rows and its parts row, and ADIv5's second lane, are reserved"
     );
 }
 
@@ -1438,7 +1438,13 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
     h.get_by_label("copy rows").click();
     h.step();
     let text = copied(&h).expect("copy rows copies");
-    assert!(text.is_ascii(), "{text}");
+    // Each time a plain ASCII number of milliseconds; a label keeps its own characters, as a WAIT
+    // run's "µs" does.
+    let plain = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    assert!(
+        (text.lines().skip(1)).all(|l| l.split('\t').next().is_some_and(plain)),
+        "{text}"
+    );
     let lines: Vec<&str> = text.lines().collect();
     // A header, then every item of SWD's, each with its kind.
     assert_eq!(lines[0], "time (ms)\tkind\tlabel\tmarked");
