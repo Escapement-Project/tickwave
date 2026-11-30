@@ -85,6 +85,10 @@ export class Readout {
   #seq = 0;
   /** Cursor A was placed by a tap: its line says the next tap places B, until B is placed. */
   tapped = false;
+  /** The height it keeps once laid out, in CSS pixels: a cursor's line at first, and as tall as it
+   * has been since, so a cursor moves nothing under the view, and after a selection's first
+   * readout, nothing else does. Zero until it is laid out. */
+  #room = 0;
 
   constructor(el: HTMLElement, host: ReadoutHost) {
     this.el = el;
@@ -100,6 +104,47 @@ export class Readout {
   clear(): void {
     this.#seq++;
     this.#set([]);
+  }
+
+  /** Takes its room where it has none yet and is laid out: a cursor's line, measured as stand-ins
+   * in a readout of their own beside it. A selection's further lines then grow it the first time
+   * they come (`#hold`). */
+  keepRoom(): void {
+    const l = this.#host.loaded();
+    if (!l || this.#room > 0 || this.el.getClientRects().length === 0) return;
+    const probe = this.el.cloneNode(false) as HTMLElement;
+    probe.removeAttribute("aria-live");
+    probe.setAttribute("aria-hidden", "true");
+    probe.style.cssText = `position: absolute; visibility: hidden; width: ${this.el.getBoundingClientRect().width}px`;
+    probe.append(this.#standIn(l));
+    this.el.after(probe);
+    const stand = probe.getBoundingClientRect().height;
+    probe.remove();
+    this.#room = Math.ceil(stand);
+    this.#hold();
+  }
+
+  /** Cursor A's line as `#cursorLines` lays it out, with the tap hint's words and Clear: its time
+   * as wide as the recording's length reads. */
+  #standIn(l: Loaded): HTMLElement {
+    const time = formatInterval(l.info.length, l.info.timebase, readingStep(l.info));
+    const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });
+    const line = lineOf([item("A", time), TAP_AGAIN]);
+    line.append(" ", clear);
+    return line;
+  }
+
+  /** Lets its room go, for another recording, whose readouts take their own. */
+  forgetRoom(): void {
+    this.#room = 0;
+    this.el.style.minHeight = "";
+  }
+
+  /** As tall as it has been since it took its room. */
+  #hold(): void {
+    if (this.#room === 0) return;
+    this.#room = Math.max(this.#room, Math.ceil(this.el.getBoundingClientRect().height));
+    this.el.style.minHeight = `${this.#room}px`;
   }
 
   /** The lines for the cursors and the selection, read from the recording; with `announce`,
@@ -312,5 +357,6 @@ export class Readout {
 
   #set(lines: HTMLElement[]): void {
     this.el.replaceChildren(...lines);
+    this.#hold();
   }
 }

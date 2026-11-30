@@ -66,8 +66,7 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
 .plot.panning { cursor: grabbing; }
 canvas { display: block; }
 .lane-says { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.readout { display: grid; gap: 3px; padding: 6px 14px 0; font-size: 13px; color: var(--ink-2, GrayText); }
-.readout:empty { display: none; }
+.readout { display: grid; align-content: start; gap: 3px; padding: 6px 14px 0; box-sizing: border-box; font-size: 13px; color: var(--ink-2, GrayText); }
 .readout .line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
 .readout .figures { color: var(--ink, CanvasText); }
 /* A figure the readout can't give, a dash as wide as the figure it holds the place of. */
@@ -1585,6 +1584,7 @@ export class TickwaveView extends TickwaveElement {
     this.#nextCursor = "a";
     this.#stepIndex = -1;
     this.#readout.clear();
+    this.#readout.forgetRoom();
   }
 
   /** A scroll anywhere: whether the toolbar is stuck, looked at once in the next frame. */
@@ -1624,6 +1624,8 @@ export class TickwaveView extends TickwaveElement {
   }
 
   #layout(force: boolean): void {
+    // Before the plot box is measured: the readout's room is taken from it.
+    this.#readout.keepRoom();
     if (!this.#loaded || !this.palette || this.#size.width <= 0) return;
     if (!force && this.#plot.layout) return;
     // The plot box's height with the canvas collapsed: the page's, when it gives the element one,

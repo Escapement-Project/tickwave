@@ -92,10 +92,10 @@ test("a selection's readout keeps each line's height from the first it shows, wh
   await expect(view.locator(".readout select")).toHaveCount(1, { timeout: 10_000 });
   await expect(view.locator(".readout")).toContainText("median");
   const all = await seen(view);
-  // From the empty readout, hidden, to its first lines: from there, waiting lines, then filled
-  // ones, three lines throughout, each as tall as it was, and the readout too.
+  // From the empty readout, a cursor's line tall, to its first lines: from there, waiting lines,
+  // then filled ones, three lines throughout, each as tall as it was, and the readout too.
   expect(all.lines[0]).toEqual([]);
-  const [readout, lines] = [all.readout.filter((h) => h > 0), all.lines.slice(1)];
+  const [readout, lines] = [all.readout.slice(1), all.lines.slice(1)];
   expect(all.waited, "the lines were seen waiting").toBe(true);
   expect(new Set(lines.map((l) => JSON.stringify(l))).size, JSON.stringify(all.lines)).toBe(1);
   expect(lines[0].length).toBe(3);
@@ -116,6 +116,49 @@ test("a second selection's readout, its counts waiting again, keeps the heights 
   expect(new Set(lines.map((l) => JSON.stringify(l))).size, JSON.stringify(lines)).toBe(1);
   expect(new Set(readout).size, JSON.stringify(readout)).toBe(1);
 });
+
+for (const width of [1280, 390]) {
+  test(`at ${width}, the readout keeps a cursor's line from the view's first layout, which a cursor's own line moves nothing past; the first selection grows it once, and after that a selection, Clear and a cursor move nothing under the view`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const view = await ready(page);
+    const readout = view.locator(".readout");
+    const foot = () => view.evaluate((v) => Math.round(v.getBoundingClientRect().bottom));
+    const box = (await view.locator(".plot").boundingBox())!;
+    const cursor = async () => {
+      await page.mouse.click(box.x + box.width * 0.5, box.y + 60);
+      await expect(readout).toContainText("A ");
+    };
+    const clear = async () => {
+      await readout.locator(".clear").click();
+      await expect(readout).toBeEmpty();
+    };
+    // A cursor: its own line takes the room laid out for it; each channel's line under it, which
+    // the room doesn't hold, grows the readout by its height alone.
+    const laid = await foot();
+    await cursor();
+    const under = await readout.evaluate((r) => {
+      const lines = [...r.querySelectorAll(":scope > .line")].slice(1);
+      const gap = parseFloat(getComputedStyle(r).rowGap);
+      return lines.reduce((h, l) => h + l.getBoundingClientRect().height + gap, 0);
+    });
+    expect(Math.abs((await foot()) - laid - under), `${await foot()} from ${laid}, its channels' lines ${under}`).toBeLessThanOrEqual(1);
+    // From a fresh layout: the first selection grows it once, and nothing after moves it.
+    await page.reload();
+    const again = await ready(page);
+    const start = await again.evaluate((v) => Math.round(v.getBoundingClientRect().bottom));
+    await select(page, again, 0.45, 0.8);
+    await expect(readout).toContainText("median");
+    const grown = await foot();
+    expect(grown, "the first selection").toBeGreaterThan(start);
+    await select(page, again, 0.5, 0.9);
+    await expect(readout).toContainText("median");
+    expect(await foot(), "a second selection").toBe(grown);
+    await clear();
+    expect(await foot(), "Clear").toBe(grown);
+    await cursor();
+    expect(await foot(), "a cursor").toBe(grown);
+  });
+}
 
 test("Clear, at the end of the readout's first line, removes the cursors and the selection as Escape does, and gives the focus to the plot", async ({ page }) => {
   const view = await ready(page);
