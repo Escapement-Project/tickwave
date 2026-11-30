@@ -447,6 +447,23 @@ test("each setting shows what it does beside it, and where it differs from the r
   await expect(body.locator(".settings dt.differs")).toHaveText(["orundetect"]);
 });
 
+test("a double click's second press on the Add list, landing on the entry that closed up under the pointer, adds nothing", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const body = await tab(view);
+  const ids = async () => (await decoders(view)).map(([id]) => id);
+  const entry = body.getByRole("button", { name: "ADIv5 on SWD" });
+  await entry.scrollIntoViewIfNeeded();
+  const at = (await entry.boundingBox())!;
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await expect.poll(ids).toEqual(["wire", "adiv5"]);
+  // The next entry now sits under the pointer: a double click's second press lands on it.
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(800);
+  await settled(view);
+  expect(await ids()).toEqual(["wire", "adiv5"]);
+});
+
 test("on a recording with no decode tables, a changed setting says its decoder's default, and nothing offers the recording's settings, which it hasn't", async ({ page }) => {
   const view = await open(page, "src=fixtures/identify-swd.tickwave");
   await view.locator(".toolbar button.panel-open").click();

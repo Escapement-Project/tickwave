@@ -45,7 +45,7 @@ export const DECODERS_CSS = `
 .panel .settings .about { color: var(--ink-2, GrayText); font-size: 12px; line-height: 16px; padding-bottom: 4px; }
 `;
 
-const button = (word: string, key: string, click: () => void): HTMLButtonElement => {
+const button = (word: string, key: string, click: (e: MouseEvent) => void): HTMLButtonElement => {
   const b = el("button", null, word);
   b.type = "button";
   b.dataset.key = key;
@@ -426,7 +426,12 @@ export class DecodersTab {
       for (const [i, f] of a.add.fits.entries()) {
         const key = `add fit ${i}`;
         const word = `${a.decoders[f.decoder]?.label ?? f.table.decoder} on ${a.analyses[f.analysis]?.label ?? ""}`;
-        const b = button(word, key, () => void this.#act(key, () => this.#host.change({ add: [f.table] })));
+        const b = button(word, key, (e) => {
+          // A double click's second press, which lands on the entry that closed up under the
+          // pointer once the first's went, adds nothing.
+          if (e.detail >= 2) return;
+          void this.#act(key, () => this.#host.change({ add: [f.table] }));
+        });
         b.className = "link";
         fits.append(b);
       }
