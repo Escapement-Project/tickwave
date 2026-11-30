@@ -26,6 +26,7 @@ import {
   type ListPage,
   type Progress,
   type RecordLine,
+  type Stretch,
   type TextPage,
   type ToDecodeWorker,
 } from "./protocol.ts";
@@ -591,6 +592,10 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const o = await opened(m.key);
       await until(o, () => !o.reading, signal);
       return JSON.parse(o.session.cite(m.citation, m.window ? JSON.stringify(m.window) : undefined)) as Cited;
+    }
+    case "stretch": {
+      const o = await opened(m.key);
+      return JSON.parse(o.session.stretch(m.analysis, m.kind, m.at, m.next)) as Stretch;
     }
     case "apart": {
       const o = await opened(m.key);

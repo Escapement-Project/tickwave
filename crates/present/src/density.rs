@@ -331,6 +331,25 @@ impl Ladder {
         (c, m)
     }
 
+    /// Its finest level's nearest bucket that counts a start, by the ticks it spans: the first
+    /// that ends after `at` where `next`, else the last that starts before it.
+    fn nearest(&self, at: i64, next: bool) -> Option<std::ops::Range<i64>> {
+        let l = self.levels.first()?;
+        let span = |j: usize| {
+            let start = (l.first + j as i64) << l.shift;
+            start..start.saturating_add(1 << l.shift)
+        };
+        // By place in the level: the bucket `at` lies in, and the last that starts before it.
+        let len = l.counts.len() as i64;
+        if next {
+            let from = ((at >> l.shift) - l.first).clamp(0, len) as usize;
+            (from..l.counts.len()).find(|&j| l.counts[j] > 0).map(span)
+        } else {
+            let to = ((at.saturating_sub(1) >> l.shift) - l.first + 1).clamp(0, len) as usize;
+            (0..to).rev().find(|&j| l.counts[j] > 0).map(span)
+        }
+    }
+
     /// Its finest level's buckets that aren't 0, each at the tick it starts at, in order: what
     /// `Counts::Few` keeps, counted by bucket as the levels count them.
     fn finest_starts(&self) -> Vec<(i64, u32)> {
@@ -465,6 +484,26 @@ impl Counts {
             (Self::Shared, Some(at)) => ladder.count_at(at, from, to).0,
             (Self::Own(l), Some(at)) => l.count_at(at, from, to).0,
             _ => 0,
+        }
+    }
+
+    /// Where its nearest start lies at or past `at` where `next`, else before it: from its tick,
+    /// a bucket of `ladder`'s finest level long, where it keeps them apart (an overview keeps each
+    /// bucket's start, a tally each item's), else the finest bucket of the levels that count it.
+    fn nearest(&self, ladder: &Ladder, at: i64, next: bool) -> Option<std::ops::Range<i64>> {
+        match self {
+            Self::Few(v) => {
+                let wide = ladder.levels.first().map_or(1, |l| 1i64 << l.shift);
+                // The first that ends after `at`, or the last that starts before it.
+                let (x, _) = match next {
+                    true => v.get(v.partition_point(|&(x, _)| x.saturating_add(wide) <= at))?,
+                    false => v.get(v.partition_point(|&(x, _)| x < at).checked_sub(1)?)?,
+                };
+                Some(*x..x.saturating_add(wide))
+            }
+            Self::Shared => ladder.nearest(at, next),
+            Self::Own(l) => l.nearest(at, next),
+            Self::Empty => None,
         }
     }
 
@@ -1526,6 +1565,13 @@ impl Density {
         }
     }
 
+    /// Where row `r`'s nearest items start, at or past axis tick `at` where `next`, else before
+    /// it: the tick where the row keeps its starts apart, else the finest bucket that counts them.
+    /// None where it counts none that way.
+    pub fn row_nearest(&self, r: usize, at: i64, next: bool) -> Option<std::ops::Range<i64>> {
+        (self.rows.get(r)?.starts).nearest(&self.ladder, at, next)
+    }
+
     /// Items of row `r` starting in `[from, to)`, parts included, and how many of them are
     /// conditions, at `scale`, which `row_scale` gave: in each bucket the range meets at the
     /// ladder's level for that scale, as `count` counts, however the row keeps them.
@@ -1748,6 +1794,59 @@ mod tests {
         let mut t = Density::new(&rows(3));
         t.tally(&[], &Mapping::IDENTITY);
         assert!(!t.draws(&wide, 100.0));
+    }
+
+    /// A row's nearest stretch that counts items, either way from a tick: an overview's bucket,
+    /// kept apart or in levels, and a tally's item start; none past the first or the last.
+    #[test]
+    fn a_rows_nearest_stretch_is_the_next_or_last_bucket_that_counts_one() {
+        // Row 0 at 2^10 ticks a bucket: starts in buckets 5 and 40, in the ladder's counts; and
+        // the same beside row 1's, kept apart by bucket.
+        let shared = record_of(vec![row_of(0, 10, vec![(5, 200), (40, 1)], vec![])]);
+        let apart = record_of(vec![
+            row_of(0, 10, vec![(5, 200), (40, 1)], vec![]),
+            row_of(1, 10, vec![(7, 3)], vec![]),
+        ]);
+        let none = BTreeMap::new();
+        let s = Density::overview(&rows(2), &shared, &none, &Mapping::IDENTITY);
+        let a = Density::overview(&rows(2), &apart, &none, &Mapping::IDENTITY);
+        assert!(matches!(s.rows[0].starts, Counts::Shared));
+        assert!(matches!(a.rows[0].starts, Counts::Few(_)));
+        let b = |k: i64| k << 10..(k + 1) << 10;
+        for d in [s, a] {
+            assert_eq!(d.row_nearest(0, 0, true), Some(b(5)));
+            let inside = (5 << 10) + 3;
+            assert_eq!(
+                d.row_nearest(0, inside, true),
+                Some(b(5)),
+                "the bucket it lies in"
+            );
+            assert_eq!(d.row_nearest(0, 6 << 10, true), Some(b(40)));
+            assert_eq!(d.row_nearest(0, 41 << 10, true), None);
+            assert_eq!(
+                d.row_nearest(0, 40 << 10, false),
+                Some(b(5)),
+                "40's starts at it"
+            );
+            assert_eq!(d.row_nearest(0, (40 << 10) + 1, false), Some(b(40)));
+            assert_eq!(d.row_nearest(0, 5 << 10, false), None);
+        }
+        // A tally of row 0's items alone, which the ladder counts: each start, its finest
+        // buckets a tick wide here.
+        let closed = |start: Tick| {
+            let mut i = Item::new(Id::new(KindId(0), start), start);
+            i.end = Some(start + 1);
+            i.status = Some(Status::Complete);
+            Closed::of(&i).unwrap()
+        };
+        let mut t = Density::new(&rows(2));
+        t.tally(&[0, 1_000, 9_000, 20_000].map(closed), &Mapping::IDENTITY);
+        assert!(matches!(t.rows[0].starts, Counts::Shared));
+        assert_eq!(t.row_nearest(0, 9_001, true), Some(20_000..20_001));
+        assert_eq!(t.row_nearest(0, 9_001, false), Some(9_000..9_001));
+        assert_eq!(t.row_nearest(0, 0, false), None);
+        assert_eq!(t.row_nearest(0, 20_001, true), None);
+        assert_eq!(t.row_nearest(1, 0, true), None, "a row that counts none");
     }
 
     /// An overview draws each row from the record's own counts of it, a part's start in its row

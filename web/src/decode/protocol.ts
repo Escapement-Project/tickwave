@@ -74,6 +74,9 @@ export type DecodeRequest =
    * a click on a column its track counts, narrowed from `window`, the one the view shows:
    * `[start, end]`, or null where it has no such analysis. */
   | { id: number; op: "apart"; key: string; analysis: number; at: number; window: DecodeWindow }
+  /** The nearest stretch of ticks past `at`, or before it where not `next`, where an analysis's
+   * row of kind `kind` counts items, by its record's overview or its pass's tally: `Stretch`. */
+  | { id: number; op: "stretch"; key: string; analysis: number; kind: number; at: number; next: boolean }
   /** Rows [a, b) of an analysis's List, its kinds `hidden` left out, or only the items holding a
    * condition, and the row of `item` where it lists it: `ListPage`. */
   | { id: number; op: "list"; key: string; analysis: number; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number]; item: ItemKey | null }
@@ -148,6 +151,14 @@ export interface SettingInfo {
   /** A whole number's least and greatest, or a list row's, in its notation: what its value is
    * set as wide as. */
   readonly bounds?: readonly [string, string];
+}
+
+/** Where a row's counts say its nearest items lie: `[start, end]` in ticks, or null for none;
+ * `whole` where those counts reach the recording's end that way, rather than as far as the pass
+ * has come. */
+export interface Stretch {
+  readonly stretch: readonly [number, number] | null;
+  readonly whole: boolean;
 }
 
 /** An analysis as bound. */
@@ -378,6 +389,10 @@ export interface Selected {
   readonly moreReaders: string | null;
   readonly previous: ItemAt | null;
   readonly next: ItemAt | null;
+  /** Whether an item of its kind's row may start before it, and after it, past the window's items,
+   * by the record's overview or the pass's tally: where previous or next is null, whether it may
+   * still find one. */
+  readonly beyond: { readonly previous: boolean; readonly next: boolean };
   /** Its readers, previous and next are still being read. */
   readonly reading: boolean;
   /** What the tab shows, as lines of text. */

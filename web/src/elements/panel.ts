@@ -90,6 +90,9 @@ export interface PanelHost extends DecodersHost {
   text(analysis: number, lines: readonly [number, number]): Promise<TextPage | null>;
   /** Selects the item, bringing it into view where the window doesn't show it whole. */
   go(at: ItemAt): void;
+  /** The selected item's previous or next of its kind, where the window's items hold none: whether
+   * one was found and selected. */
+  seek(which: "previous" | "next"): Promise<boolean>;
   /** Gives the focus back to the plot. */
   back(): void;
   copy(text: string): void;
@@ -162,6 +165,8 @@ export class DecodePanel {
    * and the citation of the item it showed. */
   #shown = "";
   #shownCitation: string | null = null;
+  /** The steps a seek past the window found nothing for, for the item shown. */
+  #seekedNone = new Set<"previous" | "next">();
   /** When the List or the Text was last read again, and a read waiting for its turn. */
   #refreshedAt = -Infinity;
   #refreshTimer = 0;
@@ -383,6 +388,7 @@ export class DecodePanel {
   #renderSelected(): void {
     const s = this.#selected;
     const same = s !== null && s.citation === this.#shownCitation;
+    if (!same) this.#seekedNone.clear();
     this.#shown = JSON.stringify([s, this.#why]);
     this.#shownCitation = s?.citation ?? null;
     const active = (this.el.getRootNode() as ShadowRoot | Document).activeElement as HTMLElement | null;
@@ -397,8 +403,19 @@ export class DecodePanel {
       b.dataset.key = which;
       b.type = "button";
       b.append(held(word(s?.kind ?? ""), kinds.map(word)));
-      b.disabled = at === null;
-      if (at) b.addEventListener("click", () => this.#host.go(at));
+      // Where the window's items hold no other of its kind, the step looks past the window, if the
+      // decode's tally of the whole recording says its row has one there.
+      b.disabled = s === null || (at === null && (!s.beyond[which] || this.#seekedNone.has(which)));
+      b.addEventListener("click", () => {
+        if (at) this.#host.go(at);
+        else
+          void this.#host.seek(which).then((found) => {
+            if (found) return;
+            this.#seekedNone.add(which);
+            // Drawn again, so the focus on it goes to the tab as the step is disabled.
+            this.#renderSelected();
+          });
+      });
       return b;
     };
     const steps = el("div", "steps-row");

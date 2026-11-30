@@ -408,7 +408,6 @@ test("next and previous step through the kind, moving the plot to an item off sc
   await clickTrack(page, view, 377_120_000);
   const first = await picked(view);
   expect(await win(view)).toEqual(READ);
-  await expect(view.locator(".panel .previous")).toBeDisabled();
   const next = view.locator(".panel .next");
   const place = await next.boundingBox();
   await next.click();
@@ -701,19 +700,111 @@ test("selectedItem takes another view's selectedItem, and keeps its value while 
   await expect.poll(async () => (await item(view))?.citation).toBe(first.citation);
 });
 
-test("Enter on previous back to the first item, where previous is disabled, leaves the focus on the Selected tab", async ({ page }) => {
+test("Enter on previous back to the first item, and again there, where it looks past the window and finds none: previous is disabled, the plot says so, the window is as it was, and the focus is on the Selected tab", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   const first = await picked(view);
-  await expect(view.locator(".panel .previous")).toBeDisabled();
   await view.locator(".panel .next").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
+  const there = await win(view);
   await view.locator(".panel .previous").focus();
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await item(view))?.citation).toBe(first.citation);
   await settled(view);
-  await expect(view.locator(".panel .previous")).toBeDisabled();
+  // Its row holds a line reset and a select before it, so previous may find one.
+  await expect(view.locator(".panel .previous")).toBeEnabled();
+  const back = await win(view);
+  await page.keyboard.press("Enter");
+  await expect(view.locator(".panel .previous")).toBeDisabled({ timeout: 20_000 });
+  await expect(view.locator(".hint")).toHaveText("No previous transfer found past this one");
+  expect(await win(view)).toEqual(back);
+  expect(there).not.toEqual(back);
+  expect((await item(view))?.citation).toBe(first.citation);
   expect(await active(view)).toBe("tab:Selected");
+});
+
+test("previous and next reach past a narrow window's items: next finds the following WAIT, previous comes back", async ({ page }) => {
+  // The first WAIT, the window round it no wider than it, so the window's items hold no other.
+  const wait = { citation: "wire/wait/379057159", start: 379_057_159, end: 379_068_160 };
+  const view = await open(page, `src=${RECORD}&window=${wait.start - 2_000}%20${wait.end + 2_000}`);
+  const selected = () => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string; kind: string; start: number } | null }).selectedItem);
+  await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), wait.citation);
+  await expect.poll(async () => (await selected())?.citation).toBe(wait.citation);
+  const next = view.locator(".panel button[data-key=next]");
+  await expect(next).toBeEnabled();
+  await next.click();
+  await expect.poll(async () => (await selected())?.start ?? 0, { timeout: 20_000 }).toBeGreaterThan(wait.start);
+  expect((await selected())?.kind).toBe("wait");
+  await settled(view);
+  const previous = view.locator(".panel button[data-key=previous]");
+  await expect(previous).toBeEnabled();
+  await previous.click();
+  await expect.poll(async () => (await selected())?.citation, { timeout: 20_000 }).toBe(wait.citation);
+});
+
+/** Counts the view's moves of its window from here on: `setWindow` calls, as previous and next
+ * make them. */
+async function countMoves(view: Locator): Promise<() => Promise<number>> {
+  await view.evaluate((v) => {
+    const w = v as unknown as { moves: number; setWindow(a: number, b: number): void };
+    const set = Object.getPrototypeOf(w).setWindow as (a: number, b: number) => void;
+    w.moves = 0;
+    w.setWindow = function (this: typeof w, a: number, b: number) {
+      this.moves++;
+      set.call(this, a, b);
+    };
+  });
+  return () => view.evaluate((v) => (v as unknown as { moves: number }).moves);
+}
+
+/** Previous and next past the window, on `src`, its pass finished where `pass`: the window moves
+ * each makes for a WAIT 180 µs on, one 3.25 ms on, none before the first transfer, and a
+ * transfer just past the window that the decode holds already. */
+async function seekMoves(page: Page, src: string, pass: boolean): Promise<Record<string, number>> {
+  const selected = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation ?? null);
+  const at = async (window: string, citation: string) => {
+    await page.goto("about:blank");
+    const view = await open(page, `src=${src}&window=${window}`);
+    if (pass) await expect.poll(async () => (await seen(page, "decodes")).length, { timeout: 20_000 }).toBe(2);
+    await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), citation);
+    await expect.poll(() => selected(view)).toBe(citation);
+    await settled(view);
+    return { view, moves: await countMoves(view) };
+  };
+  const counts: Record<string, number> = {};
+  let { view, moves } = await at(`${READ.start}%20${READ.end}`, "wire/transfer/377095057");
+  await view.locator(".panel button[data-key=next]").click();
+  await expect.poll(() => selected(view)).toBe("wire/transfer/377230978");
+  counts.held = await moves();
+  ({ view, moves } = await at("380382000%20380397000", "wire/wait/380384379"));
+  await view.locator(".panel button[data-key=next]").click();
+  await expect.poll(() => selected(view), { timeout: 20_000 }).toBe("wire/wait/380563955");
+  counts.neighbour = await moves();
+  ({ view, moves } = await at("384291000%20384306000", "wire/wait/384293088"));
+  await view.locator(".panel button[data-key=next]").click();
+  await expect.poll(() => selected(view), { timeout: 20_000 }).toBe("wire/wait/387544040");
+  counts.wait = await moves();
+  ({ view, moves } = await at(`${READ.start}%20${READ.end}`, "wire/transfer/377095057"));
+  const back = await win(view);
+  await view.locator(".panel button[data-key=previous]").click();
+  await expect(view.locator(".panel button[data-key=previous]")).toBeDisabled({ timeout: 20_000 });
+  await expect(view.locator(".hint")).toHaveText("No previous transfer found past this one");
+  expect(await win(view)).toEqual(back);
+  counts.first = await moves();
+  return counts;
+}
+
+test("previous and next jump to the nearest stretch the pass's counts say holds items: a WAIT 180 µs on and one 3.25 ms on take a move to it and one to centre it, and none before the first transfer one move back", async ({ page }) => {
+  const counts = await seekMoves(page, BUNDLE, true);
+  console.log("MOVES pass", JSON.stringify(counts));
+  // The pass counts the transfers' row's every start, so it knows none lies before the first.
+  expect(counts).toEqual({ held: 0, neighbour: 2, wait: 2, first: 1 });
+});
+
+test("over a record whose counts are coarser than the window, previous and next widen their windows as they go, finding a WAIT 180 µs on, one 3.25 ms on, and none before the first transfer", async ({ page }) => {
+  const counts = await seekMoves(page, RECORD, false);
+  console.log("MOVES record", JSON.stringify(counts));
+  expect(counts.held).toBe(0);
 });
 
 test("Enter on the plot selects the decoded item under cursor A, placing A at the middle first, and opens the panel, whose next goes on from it; zoomed out, it zooms in on the items there first", async ({ page }) => {

@@ -20,6 +20,7 @@ import type {
   LaneAnswer,
   ListPage,
   Selected,
+  Stretch,
   TextPage,
 } from "./protocol.ts";
 
@@ -150,6 +151,12 @@ export class Decoding {
    * `window`, the one the view shows; null where it has no such analysis. */
   apart(analysis: number, at: number, window: DecodeWindow, signal?: AbortSignal): Promise<[number, number] | null> {
     return call({ op: "apart", key: this.key, analysis, at, window }, signal);
+  }
+
+  /** The nearest stretch past `at`, or before it where not `next`, where analysis `analysis`'s
+   * row of kind `kind` counts items. */
+  stretch(analysis: number, kind: number, at: number, next: boolean, signal?: AbortSignal): Promise<Stretch> {
+    return call({ op: "stretch", key: this.key, analysis, kind, at, next }, signal);
   }
 
   list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null = null, signal?: AbortSignal): Promise<ListPage> {

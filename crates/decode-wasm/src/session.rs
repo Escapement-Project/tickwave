@@ -8,7 +8,7 @@
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    Id, Item, Schema, SeqId, Setting, SettingDecl, SettingType, Tick,
+    Id, Item, KindId, Schema, SeqId, Setting, SettingDecl, SettingType, Tick,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::{
@@ -949,6 +949,8 @@ impl Session {
         let (start, end) = self
             .span(a, id, &window)
             .unwrap_or((Json::Null, Json::Null));
+        // Whether previous and next may find one past the window's items.
+        let (earlier, later) = r.row_beyond(a, item.id.kind, item.start);
         json!({
             "analysis": a,
             "key": key,
@@ -968,6 +970,7 @@ impl Session {
             "moreReaders": sel.more_readers,
             "previous": sel.previous.map(|id| at(a, id)),
             "next": sel.next.map(|id| at(a, id)),
+            "beyond": {"previous": earlier, "next": later},
             "reading": sel.reading,
             "text": sel.as_text(),
         })
@@ -1041,6 +1044,18 @@ impl Session {
         }
         let w = self.running.window_apart(a, at, &self.asked_of(shown));
         json!([w.start as f64, w.end as f64])
+    }
+
+    /// The nearest stretch of axis ticks past `at`, or before it where not `next`, where
+    /// analysis `a`'s row of kind `kind` counts items (`Running::row_stretch`):
+    /// `{stretch: [start, end] | null, whole}`, `whole` where those counts cover that way to the
+    /// recording's end, rather than as far as the pass has come.
+    pub fn stretch(&self, a: usize, kind: u16, at: i64, next: bool) -> Json {
+        let (stretch, whole) = self.running.row_stretch(a, KindId(kind), at, next);
+        json!({
+            "stretch": stretch.map(|r| [r.start as f64, r.end as f64]),
+            "whole": whole,
+        })
     }
 
     fn window_asked(&self) -> Range<i64> {

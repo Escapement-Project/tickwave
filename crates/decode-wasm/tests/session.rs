@@ -2731,3 +2731,38 @@ fn a_watched_citation_resolves_as_an_alias_drawn_nowhere() {
         assert_eq!(aliases[list], json!([]), "{list}");
     }
 }
+
+/// The nearest stretch a row counts items in, either way from a tick, from the record's overview:
+/// past the first WAIT, the second's; back from between the first two transfers, the first's; back
+/// from the first transfer's start, the bucket holding the tick before it, which holds that start
+/// too, as nothing in its row comes earlier; past the last WAIT, none, and the counts say so for the
+/// whole recording.
+#[test]
+fn a_rows_nearest_stretch_comes_from_the_records_overview() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let kinds = s.analyses()["analyses"][0]["kinds"].clone();
+    let kind = |name: &str| {
+        (kinds.as_array().unwrap().iter())
+            .position(|k| k == name)
+            .unwrap() as u16
+    };
+    let span = |v: &Value| {
+        let end = |i: usize| v["stretch"][i].as_f64().unwrap_or_else(|| panic!("{v}"));
+        (end(0), end(1))
+    };
+    let wait = s.stretch(0, kind("wait"), 379_068_160, true);
+    let (a, b) = span(&wait);
+    assert!(a <= 380_384_379.0 && 380_384_379.0 < b, "{wait}");
+    assert_eq!(wait["whole"], true);
+    // The first transfer, Read DP 0x00, starts at 377 094 557; the second at 377 230 478.
+    let first = 377_094_557;
+    let between = s.stretch(0, kind("transfer"), 377_200_000, false);
+    let (a, b) = span(&between);
+    assert!(a <= first as f64 && (first as f64) < b, "{between}");
+    let before = s.stretch(0, kind("transfer"), first, false);
+    let (a, b) = span(&before);
+    assert!(a <= first as f64 && (first as f64) < b, "{before}");
+    let past = s.stretch(0, kind("wait"), 389_400_000, true);
+    assert_eq!(past, json!({"stretch": null, "whole": true}));
+}

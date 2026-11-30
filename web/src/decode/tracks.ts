@@ -9,7 +9,7 @@ import type { DecodedPaint, TrackAnswer, TrackSpec } from "../render/decoded.ts"
 import { sourceFor } from "../registry.ts";
 import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm/client.ts";
 import { Decoding, type BindOptions } from "./client.ts";
-import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Change, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, RecordLine, Selected, TextPage } from "./protocol.ts";
+import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Change, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, RecordLine, Selected, Stretch, TextPage } from "./protocol.ts";
 
 /** The most windows a citation's item is looked for in, each the decode's answer to the last. */
 export const CITE_ROUNDS = 3;
@@ -352,6 +352,12 @@ export class ViewDecode {
   apart(analysis: number, at: number, shown: Shown): Promise<readonly [number, number] | null> {
     if (!this.#decoding) return Promise.resolve(null);
     return this.#decoding.apart(analysis, Math.round(at), { start: Math.floor(shown.start), end: Math.ceil(shown.end), width: shown.width });
+  }
+
+  /** The nearest stretch past `at`, or before it where not `next`, where analysis `analysis`'s
+   * row of kind `kind` counts items; null before the bind. */
+  stretch(analysis: number, kind: number, at: number, next: boolean): Promise<Stretch | null> {
+    return this.#decoding ? this.#decoding.stretch(analysis, kind, Math.round(at), next) : Promise.resolve(null);
   }
 
   list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<ListPage | null> {

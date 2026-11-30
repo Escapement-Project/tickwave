@@ -23,8 +23,8 @@ use crate::{Density, Labels, condition};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
 use escapement_tickwave_decode::record::Reading;
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Derived, Host, HostOptions, Id, Item, Keeping, RunId, Schema,
-    Setting, SettingId, SettingType, Span, Store, Tick, Time, WindowId,
+    AnalysisId, Bound, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId, RunId,
+    Schema, Setting, SettingId, SettingType, Span, Store, Tick, Time, WindowId,
 };
 use escapement_tickwave_view::format::annotations::Pending;
 use escapement_tickwave_view::format::decode_record::{self as rec, Expect};
@@ -1417,6 +1417,56 @@ impl Running {
                 to_counts: self.skipped[lane.root].as_ref() == Some(window),
             },
         }
+    }
+
+    /// Whether lane `k` may hold an item of `kind`'s row starting before `start`, and one starting
+    /// after it (`start` an item's start, in its ticks), by its record's overview or its pass's
+    /// tally of the whole recording: where neither says none, as ahead of the pass, it may. A row
+    /// holds kinds besides `kind`, so a may is no more than that.
+    pub fn row_beyond(&self, k: usize, kind: KindId, start: Tick) -> (bool, bool) {
+        let lane = &self.lanes[k];
+        let density = lane.overview.as_ref().unwrap_or(&lane.tally);
+        let Some(n) = lane.schema.kind(kind).map(|d| d.row) else {
+            return (true, true);
+        };
+        let Some(r) = density.rows().iter().position(|&x| x == n) else {
+            return (true, true);
+        };
+        let Some(at) = lane.map.axis(start) else {
+            return (true, true);
+        };
+        let scale = density.row_scale(r, 0.0);
+        let before = density.row_count(r, scale, i64::MIN, at).0 > 0;
+        let after = density
+            .row_count(r, scale, at.saturating_add(1), i64::MAX)
+            .0
+            > 0;
+        let whole = lane.overview.is_some() || self.host.finished(lane.id).is_some();
+        let reached = whole || self.host.settled(lane.id) > start;
+        (before || !reached, after || !whole)
+    }
+
+    /// The nearest stretch of axis ticks past `at`, or before it where not `next`, where lane
+    /// `k`'s row of `kind` counts items, by its record's overview or its pass's tally
+    /// (`Density::row_nearest`). And whether those counts cover that way whole, as a record's and
+    /// a finished pass's do, rather than stopping where the pass has come to.
+    pub fn row_stretch(
+        &self,
+        k: usize,
+        kind: KindId,
+        at: i64,
+        next: bool,
+    ) -> (Option<Range<i64>>, bool) {
+        let Some(lane) = self.lanes.get(k) else {
+            return (None, true);
+        };
+        let density = lane.overview.as_ref().unwrap_or(&lane.tally);
+        let whole = lane.overview.is_some() || self.host.finished(lane.id).is_some();
+        let settled = lane.map.axis_saturating(self.host.settled(lane.id));
+        let row = (lane.schema.kind(kind).map(|d| d.row))
+            .and_then(|n| density.rows().iter().position(|&x| x == n));
+        let stretch = row.and_then(|r| density.row_nearest(r, at, next));
+        (stretch, whole || (!next && settled >= at))
     }
 
     /// How far lane `k`'s pass has gone: where the record gives its chain whole, to the

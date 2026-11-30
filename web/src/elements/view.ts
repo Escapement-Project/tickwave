@@ -167,6 +167,9 @@ const DETAILS_BELOW = "The item's details are below";
 
 /** What the plot says where the time axis is, until a reader has selected there on this page. */
 const AXIS_SELECTS = "Drag along the time axis to select a span";
+/** The most windows the panel's previous and next move the view through past its own for an item
+ * of their kind. */
+const SEEK_MOVES = 24;
 /** Whether a reader has selected a span by dragging along a view's time axis on this page. */
 let axisSelected = false;
 /** Why nothing is selected where a decoder change left the selected item undecoded. */
@@ -403,6 +406,7 @@ export class TickwaveView extends TickwaveElement {
       list: (a, hidden, conditions, rows, item) => this.#decode?.list(a, hidden, conditions, rows, item) ?? Promise.resolve(null),
       text: (a, lines) => this.#decode?.text(a, lines) ?? Promise.resolve(null),
       go: (at) => void this.#select(at, true),
+      seek: (which) => this.#seek(which),
       back: () => this.#plotBox.focus(),
       copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
       shown: (open) => this.#panelButton.setAttribute("aria-expanded", String(open)),
@@ -1360,6 +1364,71 @@ export class TickwaveView extends TickwaveElement {
     this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: s.start, end: s.end, label: s.heading };
     this.#panel.setSelected(s);
     if (emit) this.emit("tickwave-item", this.#selectedItem);
+  }
+
+  /**
+   * The selected item's previous or next of its kind, where the window's items hold none, as at a
+   * narrow window. The view jumps, at its own width, to the nearest stretch past it where the
+   * row's counts (the record's overview, or the pass's tally) say items start, and lists them,
+   * halving the width where the track counts its items there rather than drawing them. Where none
+   * is of the kind, it goes on past. Within a stretch wider than the window, as counts a bucket
+   * coarser than the view give, and past where the pass has come, which its tally can't say, each
+   * window is twice as wide as the last. `SEEK_MOVES` moves at most. The one found is selected,
+   * at the view's width; where none turns up, the view goes back and the plot says so.
+   */
+  async #seek(which: "previous" | "next"): Promise<boolean> {
+    const sel = this.#selectedItem;
+    const picked = this.#plot.selectedItem;
+    const decode = this.#decode;
+    const length = this.#loaded?.info.length;
+    if (!sel || !picked || !decode || length === undefined) return false;
+    const k = picked.analysis;
+    const kinds = decode.analyses?.analyses[k]?.kinds ?? [];
+    const kind = kinds.indexOf(sel.kind);
+    const hidden = kinds.flatMap((name, i) => (name === sel.kind ? [] : [i]));
+    const next = which === "next";
+    const from = { ...this.#plot.view };
+    const width = from.end - from.start;
+    let at = next ? from.end : from.start;
+    // The stretch the last window lay in, and that window's width.
+    let last: readonly [number, number] | null = null;
+    let wide = width;
+    for (let moves = 0; moves < SEEK_MOVES && at > 0 && at < length; ) {
+      const counted = kind < 0 ? null : await decode.stretch(k, kind, at, next);
+      if (this.#selectedItem?.citation !== sel.citation) return true;
+      const stretch = counted?.stretch ?? null;
+      if (!stretch && counted?.whole) break;
+      // Unknown ahead of the pass: a stretch from here on.
+      const [a, b] = stretch ?? (next ? [at, length] : [0, at]);
+      const near = next ? Math.max(at, a) : Math.min(at, b);
+      wide = last && last[0] === a && last[1] === b ? wide * 2 : width;
+      last = [a, b];
+      let [start, end] = [near, near];
+      for (;;) {
+        [start, end] = next ? [near, Math.min(length, near + wide)] : [Math.max(0, near - wide), near];
+        this.setWindow(start, end);
+        moves++;
+        await this.settled();
+        // The reader chose another item meanwhile.
+        if (this.#selectedItem?.citation !== sel.citation) return true;
+        if (!this.#plot.trackAnswers[k]?.lane.density || moves >= SEEK_MOVES) break;
+        wide /= 2;
+      }
+      const first = await decode.list(k, hidden, false, [0, 1], null);
+      const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
+      const rows = (page?.rows ?? []).filter((r) => (next ? r.start > sel.start : r.start < sel.start));
+      const row = next ? rows[0] : rows.at(-1);
+      if (row) {
+        const middle = (row.start + row.end) / 2;
+        this.setWindow(middle - width / 2, middle + width / 2);
+        await this.#select({ analysis: k, key: row.key, start: row.start, end: row.end }, true);
+        return true;
+      }
+      at = next ? end : start;
+    }
+    this.setWindow(from.start, from.end);
+    this.#say(`No ${which} ${sel.kind} found past this one`);
+    return false;
   }
 
   /**

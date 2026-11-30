@@ -225,6 +225,12 @@ impl DecodeSession {
         Ok(self.s.apart(analysis, at as i64, &shown).to_string())
     }
 
+    /// The nearest stretch past axis tick `at`, or before it where not `next`, where analysis
+    /// `analysis`'s row of kind `kind` counts items (`Session::stretch`).
+    pub fn stretch(&self, analysis: usize, kind: u16, at: f64, next: bool) -> String {
+        self.s.stretch(analysis, kind, at as i64, next).to_string()
+    }
+
     /// Where alias `id` stands in this view, and whether its chain's settings differ from the
     /// recording's (`Session::alias_state`).
     #[wasm_bindgen(js_name = aliasState)]
