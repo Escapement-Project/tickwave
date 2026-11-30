@@ -70,6 +70,10 @@ export type DecodeRequest =
   /** The item a citation names, and the item in full where the window last asked for holds it:
    * `Cited`, its window narrowed from `window`, the one the view shows, where given. */
   | { id: number; op: "cite"; key: string; citation: string; window?: DecodeWindow }
+  /** The window in which analysis `analysis` draws its items about tick `at` apart, as boxes, for
+   * a click on a column its track counts, narrowed from `window`, the one the view shows:
+   * `[start, end]`, or null where it has no such analysis. */
+  | { id: number; op: "apart"; key: string; analysis: number; at: number; window: DecodeWindow }
   /** Rows [a, b) of an analysis's List, its kinds `hidden` left out, or only the items holding a
    * condition, and the row of `item` where it lists it: `ListPage`. */
   | { id: number; op: "list"; key: string; analysis: number; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number]; item: ItemKey | null }

@@ -218,6 +218,13 @@ impl DecodeSession {
         Ok(self.s.cite(citation, shown.as_ref()).to_string())
     }
 
+    /// The window in which analysis `analysis` draws its items about axis tick `at` apart
+    /// (`Session::apart`), narrowed from `shown`, the window the view shows as `window` takes one.
+    pub fn apart(&self, analysis: usize, at: f64, shown: &str) -> Result<String, JsError> {
+        let shown: Window = serde_json::from_str(shown).map_err(err)?;
+        Ok(self.s.apart(analysis, at as i64, &shown).to_string())
+    }
+
     /// Where alias `id` stands in this view, and whether its chain's settings differ from the
     /// recording's (`Session::alias_state`).
     #[wasm_bindgen(js_name = aliasState)]

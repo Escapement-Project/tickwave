@@ -981,6 +981,62 @@ fn a_window_draws_from_the_pass_the_session_it_draws_from_the_record() {
     assert_eq!(drawn[1], drawn[0], "from the pass as from the record");
 }
 
+/// A column SWD's crowded track counts, zoomed out on the whole recording, gives the window in
+/// which the track draws its items apart: shown, it draws boxes, among them the read the column
+/// counts; from a record and from the pass, and from a record of SWD alone, as
+/// web/fixtures/decoding.record.tickwave holds, whose overview says too few items start there to
+/// crowd, where their lengths do.
+#[test]
+fn a_column_a_crowded_track_counts_gives_the_window_its_items_draw_apart_in() {
+    let raw = file("web/fixtures/identify-swd.tickwave");
+    let length = Recording::open(Arc::new(raw.clone()), Cache::new(64 << 20))
+        .unwrap()
+        .length();
+    let alone = recorded_every(&raw, SYNTHETIC, Options::default().spacing);
+    for (from, bytes, recipe) in [
+        ("record", recorded(&raw, SWD), SWD),
+        ("pass", raw.clone(), SWD),
+        ("record of SWD alone", alone, SYNTHETIC),
+    ] {
+        let (_, held) = served(bytes);
+        let mut s = Session::bind(held, &tables(recipe), vec![]).unwrap();
+        passed(&mut s);
+        let whole = window(0, length, 1200.0);
+        s.window(&whole).unwrap();
+        let a = settled_answer(&mut s);
+        assert!(
+            a[0]["density"].is_object(),
+            "{from}: crowded, {}",
+            shape(&a)
+        );
+        // The column the first read starts in.
+        let per = length / 1200;
+        let column = READ.start / per * per..(READ.start / per + 1) * per;
+        let at = (column.start + column.end) / 2;
+        let to = s.apart(0, at, &whole);
+        let to = to.as_array().unwrap();
+        let w = to[0].as_f64().unwrap() as i64..to[1].as_f64().unwrap() as i64;
+        assert!(
+            w.start <= at && at < w.end && w.end - w.start < length,
+            "{from}: {w:?}"
+        );
+        s.window(&window(w.start, w.end, 1200.0)).unwrap();
+        let a = settled_answer(&mut s);
+        let items = a[0]["items"].as_array();
+        let items = items.unwrap_or_else(|| panic!("{from}: no boxes in {w:?}, {}", shape(&a)));
+        let starts = |i: &Value| i["start"].as_f64().unwrap() as i64;
+        assert!(
+            items.iter().any(|i| column.contains(&starts(i))),
+            "{from}: the column's read among them, {w:?}"
+        );
+        assert_eq!(
+            s.apart(9, at, &whole),
+            Value::Null,
+            "{from}: no such analysis"
+        );
+    }
+}
+
 /// SWD's analyses with the ids the decoders' expected output gives them.
 const SWD_AS_EXPECTED: &str = r#"
 [[decode]]

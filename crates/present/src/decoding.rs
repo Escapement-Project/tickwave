@@ -906,6 +906,18 @@ impl Running {
     /// covering it, as where its items crowd, and never narrower than `asked`'s width in ticks.
     /// Inside the recording where it fits.
     pub fn window_for(&self, k: usize, at: i64, asked: &Asked) -> Range<i64> {
+        self.window_halved(k, at, asked, false)
+    }
+
+    /// The window in which lane `k` draws its items about axis tick `at` apart, as boxes, for a
+    /// click on a column its track counts: `window_for`'s, halved also while the density the lane
+    /// would draw it from (`source`: its drawn chain's, which knows how long its items are, else
+    /// the record's overview or its pass's counts) says its items crowd it.
+    pub fn window_apart(&self, k: usize, at: i64, asked: &Asked) -> Range<i64> {
+        self.window_halved(k, at, asked, true)
+    }
+
+    fn window_halved(&self, k: usize, at: i64, asked: &Asked, apart: bool) -> Range<i64> {
         let root = self.lanes[k].root;
         let least = (asked.width.ceil() as i64).max(1);
         let length = self.recording.length().max(1);
@@ -923,7 +935,12 @@ impl Running {
             };
             let left =
                 (self.wanted(&tried).into_iter()).any(|w| w.root == root && w.skipped.is_some());
-            if !left || span / 2 < least {
+            let crowded = apart
+                && self
+                    .source(k, &window)
+                    .density
+                    .crowded(&window, asked.width);
+            if !(left || crowded) || span / 2 < least {
                 return window;
             }
             span /= 2;

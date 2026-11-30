@@ -347,6 +347,13 @@ export class ViewDecode {
     return c;
   }
 
+  /** The window in which analysis `analysis` draws its items about tick `at` apart, as boxes,
+   * narrowed from `shown`, the window and width the element shows; null before the bind. */
+  apart(analysis: number, at: number, shown: Shown): Promise<readonly [number, number] | null> {
+    if (!this.#decoding) return Promise.resolve(null);
+    return this.#decoding.apart(analysis, Math.round(at), { start: Math.floor(shown.start), end: Math.ceil(shown.end), width: shown.width });
+  }
+
   list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<ListPage | null> {
     return this.#decoding ? this.#decoding.list(analysis, hidden, conditions, rows, item) : Promise.resolve(null);
   }

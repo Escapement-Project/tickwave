@@ -260,6 +260,109 @@ const windowOf = (view: Locator) => view.evaluate((v) => (v as unknown as { wind
 const setWindow = (view: Locator, w: { start: number; end: number }) =>
   view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), w);
 
+test("a click on a column a crowded track counts zooms in until the track draws its items as boxes; a click where it counts none does nothing", async ({ page }) => {
+  for (const src of [RECORD, BUNDLE]) {
+    await page.goto("about:blank");
+    const view = await open(page, `src=${src}`);
+    const whole = await windowOf(view);
+    const box = await canvasBox(view);
+    const plot = view.locator(".plot");
+    const y = box.y + (await laneTop(view, 0)) + 12;
+    // Nothing at 100 ms: no zoom-in, and a click leaves the window.
+    await page.mouse.move(box.x + (await xOf(view, 100_000_000)), y);
+    await expect(plot).not.toHaveCSS("cursor", "zoom-in");
+    await page.mouse.down();
+    await page.mouse.up();
+    await settled(view);
+    expect(await windowOf(view), src).toEqual(whole);
+    // The column the first read starts in.
+    await page.mouse.move(box.x + (await xOf(view, READ.start)), y);
+    await expect(plot).toHaveCSS("cursor", "zoom-in");
+    await page.mouse.down();
+    await page.mouse.up();
+    // Zoomed in until the read's box shows its label under the pointer.
+    await expect
+      .poll(
+        async () => {
+          await settled(view);
+          await page.mouse.move(box.x + (await xOf(view, 377_120_000)), y);
+          return view.locator(".reading div").first().textContent({ timeout: 500 }).catch(() => null);
+        },
+        { timeout: 20_000 },
+      )
+      .toBe(READ_LABEL);
+    const w = await windowOf(view);
+    expect(w.end - w.start, src).toBeLessThan(whole.end - whole.start);
+    expect(w.start <= READ.start && READ.start < w.end, src).toBe(true);
+  }
+});
+
+test("the crowded column under the pointer is washed across its track, and the plot draws nothing as the pointer crosses columns", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { clears: number };
+    w.clears = 0;
+    const clear = CanvasRenderingContext2D.prototype.clearRect;
+    CanvasRenderingContext2D.prototype.clearRect = function (...a) {
+      w.clears++;
+      return clear.apply(this, a);
+    };
+  });
+  const view = await open(page, `src=${RECORD}`);
+  const box = await canvasBox(view);
+  const wash = view.locator(".column-wash");
+  const top = box.y + (await laneTop(view, 0));
+  const x = box.x + (await xOf(view, READ.start));
+  await page.mouse.move(x, top + 12);
+  await expect(wash).toBeVisible();
+  const at = (await wash.boundingBox())!;
+  // Over the column under the pointer, across the track's four rows and its parts row.
+  expect(at.x <= x && x <= at.x + at.width, JSON.stringify(at)).toBe(true);
+  expect([Math.round(at.y - top), Math.round(at.height)]).toEqual([0, TRACK - 4]);
+  await settled(view);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const before = await page.evaluate(() => (window as unknown as { clears: number }).clears);
+  const xs = new Set<number>();
+  for (let dx = 1; dx <= 30; dx++) {
+    await page.mouse.move(x + dx, top + 12);
+    const b = await wash.boundingBox();
+    if (b) xs.add(Math.round(b.x));
+  }
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  expect(xs.size, "the wash moves from column to column").toBeGreaterThan(1);
+  expect(await page.evaluate(() => (window as unknown as { clears: number }).clears)).toBe(before);
+  // Off the plot, it goes.
+  await page.mouse.move(box.x + box.width / 2, box.y - 40);
+  await expect(wash).toBeHidden();
+});
+
+test.describe("at 390 on a touch screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("a tap on a column a crowded track counts zooms in until the track draws its items as boxes, and a tap there then selects one", async ({ page }) => {
+    const view = await open(page, `src=${RECORD}`);
+    const whole = await windowOf(view);
+    const box = await canvasBox(view);
+    const y = box.y + (await laneTop(view, 0)) + 12;
+    await page.touchscreen.tap(box.x + (await xOf(view, READ.start)), y);
+    // Zoomed in, the window still once each answer is in.
+    let last = whole;
+    await expect
+      .poll(
+        async () => {
+          await settled(view);
+          const w = await windowOf(view);
+          const still = w.start === last.start && w.end === last.end && w.end - w.start < whole.end - whole.start;
+          last = w;
+          return still;
+        },
+        { timeout: 20_000, intervals: [500] },
+      )
+      .toBe(true);
+    await page.touchscreen.tap(box.x + (await xOf(view, 377_120_000)), y);
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { label: string } | null }).selectedItem?.label ?? null)).toBe(READ_LABEL);
+  });
+});
+
 // swd-long's traffic runs its whole 48 ms. Zoomed in near its start, a chain derives the few
 // transfers there; zoomed out, the window is crowded and derives nothing, and the record's overview
 // draws it.

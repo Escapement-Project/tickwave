@@ -7,13 +7,14 @@
 //! each row's items start from a `Density` ladder instead, as a crowded lane draws its edges, and
 //! in the parts row where its rows' items start together, so a frame's work follows the columns on
 //! screen, not the capture. Rows of summary kinds draw their items there still, from the analysis's
-//! summaries, where few enough meet the window. Conditions (an item closed incomplete, a value
-//! unknown, anything the host marks) show at every zoom, and so does the selected item, as an ink
-//! tick at its start while the track draws density. Lost input is shaded as the waveform's lost
-//! time is, input not decoded yet is hatched, and decoded input with nothing in it is left bare, so
-//! the three differ without hue.
+//! summaries, where few enough meet the window. The pointer on a column a row counts washes it, and
+//! a click there asks the host to zoom in on it (`Track::zoomed`). Conditions (an item closed
+//! incomplete, a value unknown, anything the host marks) show at every zoom, and so does the
+//! selected item, as an ink tick at its start while the track draws density. Lost input is shaded
+//! as the waveform's lost time is, input not decoded yet is hatched, and decoded input with nothing
+//! in it is left bare, so the three differ without hue.
 
-use egui::{Align2, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2};
+use egui::{Align2, CursorIcon, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2};
 use escapement_tickwave_decode::{Element, Id, Item, Schema, Span, Tick};
 use escapement_tickwave_present::{self as present, when};
 use escapement_tickwave_view::columns::Grid;
@@ -40,6 +41,8 @@ const PAD: f32 = 3.0;
 const HATCH: f32 = 6.0;
 /// Room in the gutter at either side of its names, and between a track's name and its rows'.
 const GUTTER_PAD: f32 = 6.0;
+/// How near a column the pointer finds it, in points: a crowded track's columns are a few wide.
+const COLUMN_PT: f32 = 3.0;
 const NAME_GAP: f32 = 12.0;
 
 /// The height a track of `schema` takes, its parts row with `parts`: `Track::height` before there
@@ -216,6 +219,16 @@ impl<'a> Track<'a> {
             .flatten()
     }
 
+    /// Where a click on a column the crowded track with `response` counts landed this frame, if
+    /// one did, on the axis: the middle of the column, which the host zooms in on until the track
+    /// draws its items apart (`Running::window_apart`).
+    pub fn zoomed(response: &Response) -> Option<i64> {
+        response
+            .ctx
+            .data(|d| d.get_temp::<Option<i64>>(response.id.with("zoomed")))
+            .flatten()
+    }
+
     /// Whether the items are a provisional window's, decoded from a local start without earlier
     /// context (`Derived::provisional`). They draw at the palette's `pale` opacity, outlines
     /// dashed, and density over a dashed baseline: unlike input not decoded yet, which hatches.
@@ -264,7 +277,7 @@ impl Widget for Track<'_> {
             .clicked()
             .then(|| response.interact_pointer_pos())
             .flatten();
-        let (mut clicked, mut pointed) = (None, None);
+        let (mut clicked, mut pointed, mut zoomed) = (None, None, None);
         let plot = Rect::from_min_max(
             pos2(self.shown.plot.start.max(rect.left()), rect.top()),
             pos2(self.shown.plot.end.min(rect.right()), rect.bottom()),
@@ -346,6 +359,23 @@ impl Widget for Track<'_> {
                 (clicked, pointed) =
                     self.items(ui, &s, &lanes, parts, click, meeting, items, &mut shapes);
             }
+            // Off its items, the column it counts under the pointer is washed, and a click there
+            // zooms in on it.
+            let hover = response.hover_pos().filter(|_| pointed.is_none());
+            let column = |x: f32| self.counted_column(&s, &grid, &summary.rows, x);
+            if let Some((a, b)) = hover.and_then(|p| column(p.x)) {
+                let x0 = s.x(a).max(plot.left());
+                let x1 = s.x(b).min(plot.right()).max(x0 + 1.0);
+                let band = Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom()));
+                shapes.push(Shape::rect_filled(band, 0.0, p.wash));
+                ui.ctx().set_cursor_icon(CursorIcon::ZoomIn);
+            }
+            if let Some((a, b)) = click
+                .filter(|_| clicked.is_none())
+                .and_then(|c| column(c.x))
+            {
+                zoomed = Some(((a + b) / 2.0) as i64);
+            }
         } else {
             let meeting = self.density.meeting(self.items, &self.map, w, self.settled);
             (clicked, pointed) = self.items(
@@ -397,7 +427,10 @@ impl Widget for Track<'_> {
             }
         }
         painter.extend(shapes);
-        ui.data_mut(|d| d.insert_temp(response.id, clicked));
+        ui.data_mut(|d| {
+            d.insert_temp(response.id, clicked);
+            d.insert_temp(response.id.with("zoomed"), zoomed);
+        });
         match pointed {
             Some((item, store)) => response.on_hover_text_at_pointer(self.hover(item, store)),
             None => response,
@@ -541,6 +574,44 @@ impl Track<'_> {
         if !mesh.is_empty() {
             shapes.push(Shape::mesh(mesh));
         }
+    }
+
+    /// The column of `grid` the track counts items in nearest `x`, within a few points, as
+    /// `density_bins` draws them, its rows numbered in `items` left out: the column's axis ticks.
+    fn counted_column(
+        &self,
+        s: &Scale,
+        grid: &Grid,
+        items: &[usize],
+        x: f32,
+    ) -> Option<(f64, f64)> {
+        let d = self.density;
+        let points = (grid.per / s.per) as f32;
+        if grid.count == 0 || points.is_nan() || points <= 0.0 {
+            return None;
+        }
+        let rows: Vec<(usize, present::RowScale)> = (d.rows().iter().enumerate())
+            .filter(|(_, n)| !items.contains(n))
+            .map(|(r, _)| (r, d.row_scale(r, grid.per)))
+            .collect();
+        let span = |k: i64| {
+            let x0 = grid.x0 + k as f64 * grid.per;
+            (x0, x0 + grid.per)
+        };
+        let counts = |k: i64| {
+            let (x0, x1) = span(k);
+            let a = x0.floor() as i64;
+            let b = (x1.floor() as i64).max(a + 1);
+            (rows.iter()).any(|&(r, scale)| d.row_count(r, scale, a, b) != (0, 0))
+        };
+        let tick = s.from + f64::from(x - s.left) * s.per;
+        let at = ((tick - grid.x0) / grid.per).floor() as i64;
+        let reach = (COLUMN_PT / points).ceil() as i64;
+        let last = grid.count as i64 - 1;
+        (at.saturating_sub(reach).max(0)..=at.saturating_add(reach).min(last))
+            .filter(|&k| counts(k))
+            .min_by_key(|&k| k.abs_diff(at))
+            .map(span)
     }
 
     /// The selected item's start, where the window holds it, as an ink tick across the density's

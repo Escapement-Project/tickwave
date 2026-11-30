@@ -1036,6 +1036,17 @@ impl Session {
         })
     }
 
+    /// The window in which analysis `a` draws its items about axis tick `at` apart, as boxes
+    /// (`Running::window_apart`), narrowed from `shown`, the window and width the view shows:
+    /// `[start, end]`, or null where it has no such analysis.
+    pub fn apart(&self, a: usize, at: i64, shown: &Window) -> Json {
+        if a >= self.running.lanes.len() {
+            return Json::Null;
+        }
+        let w = self.running.window_apart(a, at, &self.asked_of(shown));
+        json!([w.start as f64, w.end as f64])
+    }
+
     fn window_asked(&self) -> Range<i64> {
         self.asked.as_ref().map_or(0..1, |(a, _)| a.window.clone())
     }

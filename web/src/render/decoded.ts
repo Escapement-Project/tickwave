@@ -145,6 +145,27 @@ export function trackGutter(spec: TrackSpec, measure: (text: string) => number):
 
 export const sameKey = (a: ItemKey, b: ItemKey) => a.anchor === b.anchor && a.kind === b.kind && a.disc === b.disc;
 
+/** How near a column a pointer finds it, in CSS pixels: a crowded track's columns are a few wide. */
+const COLUMN_PX = 3;
+
+/** The column `answer`'s track counts items in nearest `x`, within a few pixels, as its ticks: what
+ * a click there zooms in on. Null where the track draws its items, or counts none there. */
+export function countedAt(answer: TrackAnswer | null, x: number, xAt: (tick: number) => number): { start: number; end: number } | null {
+  const density = answer?.lane.density;
+  if (!answer || !density) return null;
+  const c = answer.columns;
+  const px = xAt(c.x0 + c.per) - xAt(c.x0);
+  if (!(px > 0)) return null;
+  const at = Math.floor((x - xAt(c.x0)) / px);
+  const reach = Math.ceil(COLUMN_PX / px);
+  const counts = (i: number) => density.rows.some((r) => (r.counts[i] ?? 0) > 0 || (r.marked[i] ?? 0) > 0);
+  let best: number | null = null;
+  for (let i = Math.max(0, at - reach); i <= Math.min(c.count - 1, at + reach); i++) {
+    if (counts(i) && (best === null || Math.abs(i - at) < Math.abs(best - at))) best = i;
+  }
+  return best === null ? null : { start: c.x0 + best * c.per, end: c.x0 + (best + 1) * c.per };
+}
+
 export interface DrawTracks {
   readonly ctx: CanvasRenderingContext2D;
   readonly palette: Palette;

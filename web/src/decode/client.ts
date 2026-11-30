@@ -146,6 +146,12 @@ export class Decoding {
     return call({ op: "cite", key: this.key, citation, ...(window && { window }) }, signal);
   }
 
+  /** The window in which analysis `analysis` draws its items about tick `at` apart, narrowed from
+   * `window`, the one the view shows; null where it has no such analysis. */
+  apart(analysis: number, at: number, window: DecodeWindow, signal?: AbortSignal): Promise<[number, number] | null> {
+    return call({ op: "apart", key: this.key, analysis, at, window }, signal);
+  }
+
   list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null = null, signal?: AbortSignal): Promise<ListPage> {
     return call({ op: "list", key: this.key, analysis, hidden, conditions, rows, item }, signal);
   }

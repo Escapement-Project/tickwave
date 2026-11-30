@@ -352,7 +352,27 @@ pub struct DecodeState {
     /// The window a panel control asked for, to bring its item into view: set on the graph's view
     /// state before the graph draws again.
     jump: Option<Range<i64>>,
+    /// A column a click on a crowded track asked to zoom in on, while it does.
+    zoom: Option<Zoom>,
 }
+
+/// Zooming in on the items a crowded track counts in a column, for a click there: the window in
+/// which the decode draws them apart, and again while the track still counts them there once its
+/// chain has drawn that window, `ZOOM_ROUNDS` windows in all.
+#[derive(Clone, Debug)]
+struct Zoom {
+    /// The analysis's lane, and the column's middle on the axis.
+    lane: usize,
+    at: i64,
+    /// The windows it may still go to.
+    left: u8,
+    /// The window the graph showed after the last jump: another means the reader moved on. None
+    /// until the graph has shown one.
+    shown: Option<Range<i64>>,
+}
+
+/// The most windows a click on a crowded column zooms through, as the web view's `CITE_ROUNDS`.
+const ZOOM_ROUNDS: u8 = 3;
 
 impl DecodeState {
     /// Whether a panel control's window waits to be set.
@@ -588,11 +608,68 @@ fn tracked(
             if let Some(id) = Track::clicked(&r) {
                 state.panel.selected = Some((k, id));
             }
+            if let Some(at) = Track::zoomed(&r) {
+                state.zoom = Some(Zoom {
+                    lane: k,
+                    at,
+                    left: ZOOM_ROUNDS,
+                    shown: Some(shown.window.clone()),
+                });
+            }
+        }
+        if let Some(z) = state.zoom.take() {
+            let width = shown.plot.end - shown.plot.start;
+            state.zoom = zoomed(r, z, &shown.window, width, per_second, &mut state.jump);
+            if state.jump.is_some() {
+                ui.ctx().request_discard("a click zoomed in on a column");
+                ui.ctx().request_repaint();
+            }
         }
     }
     drop(g);
     state.shown = Some(shown);
     response
+}
+
+/// A step of `z` over the window the graph shows, `width` points wide: once lane `z.lane`'s chain
+/// has drawn it, the next window where its track still counts its items there, set in `jump`;
+/// what is left of `z`, none once it is done or the reader has moved on.
+fn zoomed(
+    r: &Running,
+    mut z: Zoom,
+    window: &Range<i64>,
+    width: f32,
+    per_second: f64,
+    jump: &mut Option<Range<i64>>,
+) -> Option<Zoom> {
+    match &z.shown {
+        None => z.shown = Some(window.clone()),
+        Some(w) if w != window => return None,
+        Some(_) => {}
+    }
+    let root = r.lanes[z.lane].root;
+    let deriving = (r.chains[root].pending.as_ref())
+        .is_some_and(|c| c.axis.start <= window.start && window.end <= c.axis.end);
+    if deriving {
+        return Some(z);
+    }
+    let src = r.source(z.lane, window);
+    if !(src.to_counts || src.density.crowded(window, width)) || z.left == 0 {
+        return None;
+    }
+    let asked = Asked {
+        window: window.clone(),
+        width,
+        per_second,
+    };
+    let to = r.window_apart(z.lane, z.at, &asked);
+    if to == *window {
+        return None;
+    }
+    *jump = Some(to);
+    z.left -= 1;
+    z.shown = None;
+    Some(z)
 }
 
 /// The side panel over what the tracks drew, `width` wide, beside the plot or `under` it; then

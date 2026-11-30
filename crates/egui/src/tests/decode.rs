@@ -1506,6 +1506,126 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     assert_eq!(h.state().state.window, Window::At(back));
 }
 
+/// The whole capture, SWD's track crowded: the pointer on a column it counts washes it under a
+/// zoom-in cursor, and a click there zooms in until the track draws boxes, among them the
+/// transfer the column counts.
+#[test]
+fn a_click_on_a_crowded_column_zooms_in_until_its_items_draw_apart() {
+    let rec = open();
+    let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
+    let all = kept();
+    let first = (all.store(all.index("swd").unwrap()).items().values())
+        .find(|i| i.id.kind == escapement_tickwave_decoders::swd::TRANSFER)
+        .map(|i| (i.start, i.id))
+        .unwrap();
+    let window = 0..rec.length();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1400.0, 700.0))
+        .build_ui_state(
+            |ui, v: &mut Stepped| {
+                let palette = palette();
+                let r = ui.add(
+                    Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                        .lanes(&v.lanes)
+                        .motion(false)
+                        .decoded(&v.decode, &mut v.decoded)
+                        .panel(Place::Beside(360.0)),
+                );
+                let top = r.rect.bottom() + ui.spacing().item_spacing.y;
+                v.drawn = Graph::shown(&r).map(|s| (s, top));
+            },
+            {
+                let ctx = egui::Context::default();
+                Stepped {
+                    viewer: Viewer::open(&ctx, &fixture()).unwrap(),
+                    state: ViewState {
+                        window: Window::At(window.clone()),
+                        ..ViewState::default()
+                    },
+                    decode: decoding(&ctx, SWD),
+                    decoded: DecodeState::default(),
+                    lanes,
+                    drawn: None,
+                    ready: false,
+                }
+            },
+        );
+    let t = Instant::now();
+    while !finished(&h.state().decode) {
+        h.step();
+        assert!(t.elapsed() < Duration::from_secs(20), "the pass");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(3);
+    let (shown, top) = h.state().drawn.clone().unwrap();
+    let per = (window.end - window.start) as f32 / (shown.plot.end - shown.plot.start);
+    let at = egui::pos2(
+        shown.plot.start + (first.0 - window.start) as f32 / per,
+        top + crate::track::ROW / 2.0,
+    );
+    h.event(egui::Event::PointerMoved(at));
+    h.run_steps(2);
+    assert_eq!(
+        h.output().platform_output.cursor_icon,
+        egui::CursorIcon::ZoomIn
+    );
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    // Stepped until the window stops moving and SWD's chain has drawn it.
+    let drawn = |h: &Harness<'_, Stepped>, w: &Range<i64>| {
+        let g = h.state().decode.lock();
+        let Phase::Running(r) = &g.phase else {
+            return false;
+        };
+        let c = &r.chains[0];
+        let covers = |c: &crate::decode::Chain| c.axis.start <= w.start && w.end <= c.axis.end;
+        c.pending.is_none() && c.drawn.as_ref().is_some_and(covers)
+    };
+    let t = Instant::now();
+    let mut last = window.clone();
+    let mut still = 0;
+    while still < 20 {
+        h.step();
+        let Window::At(w) = h.state().state.window.clone() else {
+            panic!("a window");
+        };
+        still = if w == last && drawn(&h, &w) {
+            still + 1
+        } else {
+            0
+        };
+        last = w;
+        assert!(t.elapsed() < Duration::from_secs(20), "zoomed");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(
+        h.state().decoded.panel.selected,
+        None,
+        "a column selects nothing"
+    );
+    let width = shown.plot.end - shown.plot.start;
+    let g = h.state().decode.lock();
+    let Phase::Running(r) = &g.phase else {
+        panic!("running");
+    };
+    let src = r.source(0, &last);
+    assert!(
+        last.end - last.start < window.end - window.start && last.contains(&first.0),
+        "{last:?}"
+    );
+    assert!(
+        !src.to_counts && !src.density.crowded(&last, width),
+        "the track draws boxes over {last:?}"
+    );
+    assert!(src.items.contains_key(&first.1), "the column's transfer");
+}
+
 /// SWD and its sessions without a record, the whole capture shown once the pass has run: SWD's
 /// chain is left to the counts, and the sessions' track draws the session the pass handed over
 /// over its transfers' counts. A click selects the session, the panel giving its span.

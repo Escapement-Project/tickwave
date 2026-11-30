@@ -18,8 +18,8 @@ import { browserKey } from "../keys.ts";
 import { GRIP_PX, SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape } from "./shaping.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.ts";
-import { decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
-import { sameKey, type Box, type Picked } from "../render/decoded.ts";
+import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
+import { countedAt, sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, RecordLine, Selected } from "../decode/protocol.ts";
 import { DecodePanel, PANEL_CSS } from "./panel.ts";
@@ -58,6 +58,7 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
 .key > :first-child { margin-left: auto; }
 .key svg { vertical-align: middle; margin-right: 5px; }
 .plot { position: relative; flex: 1 1 auto; min-height: 0; touch-action: pan-y; cursor: crosshair; }
+.column-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
 .plot:focus-visible { outline-offset: -2px; border-radius: 4px; }
 .plot.panning { cursor: grabbing; }
 canvas { display: block; }
@@ -149,7 +150,7 @@ const HTML = `
     </div>
   </div>
   <div class="record-line" part="record-line" hidden></div>
-  <div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas aria-hidden="true"></canvas><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div>
+  <div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas aria-hidden="true"></canvas><div class="column-wash" aria-hidden="true" hidden></div><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div>
   </div>
   <div class="readout" part="readout" aria-live="polite"></div>
 </div>
@@ -255,6 +256,13 @@ export class TickwaveView extends TickwaveElement {
   readonly #files: FilesMenu;
   readonly #viewer: HTMLElement;
   readonly #plotBox: HTMLElement;
+  /** The wash over `#hoverColumn`, across its track: an element over the plot, so a column change
+   * draws no plot. A pixel wide, placed and stretched by its transform alone, so moving it lays
+   * nothing out and paints nothing. */
+  readonly #columnWash: HTMLElement;
+  /** Its transform and height as last written. */
+  #washAt = "";
+  #washHeight = -1;
   readonly #editor: ShapingEditor;
   readonly #prober: Prober;
   readonly #label: PointerLabel;
@@ -312,6 +320,9 @@ export class TickwaveView extends TickwaveElement {
   /** The item selected on a track, and the box the pointer is on. */
   #selectedItem: SelectedItem | null = null;
   #hoverBox: Box | null = null;
+  /** The column a crowded track counts under the pointer, which a click zooms in on: its analysis,
+   * and its ticks. */
+  #hoverColumn: { readonly analysis: number; readonly start: number; readonly end: number } | null = null;
   #selectSeq = 0;
   /** A citation `selectedItem` was set to before the decode bound, applied once it has. */
   #pendingCite: string | null = null;
@@ -363,6 +374,7 @@ export class TickwaveView extends TickwaveElement {
     this.#files = new FilesMenu(this.root.querySelector(".download.annotations")!, this.root.querySelector(".files")!);
     this.#viewer = this.root.querySelector(".viewer")!;
     this.#plotBox = this.root.querySelector(".plot")!;
+    this.#columnWash = this.root.querySelector(".column-wash")!;
     this.#steps = this.root.querySelector(".steps")!;
     this.#key = this.root.querySelector(".key")!;
     this.#kind = this.root.querySelector(".kind")!;
@@ -435,6 +447,7 @@ export class TickwaveView extends TickwaveElement {
     });
     this.#plot.onDraw = () => {
       this.#drawn();
+      this.#placeWash();
       this.#editor.placeTrims();
       this.#prober.probeIfMoved();
     };
@@ -2134,6 +2147,10 @@ export class TickwaveView extends TickwaveElement {
       }
       else if (hit.area === "row" && p.x >= l.plotLeft && p.x <= l.plotRight) this.#placeCursor(p.x, hit.row);
       else if (hit.area === "track" && hit.box) this.#selectItem(hit.box);
+      else if (hit.area === "track") {
+        const column = this.#countedAt(hit.analysis, p.x);
+        if (column) void this.#zoomTo(hit.analysis, column);
+      }
     };
     box.addEventListener("pointerup", end);
     box.addEventListener("pointercancel", end);
@@ -2141,6 +2158,8 @@ export class TickwaveView extends TickwaveElement {
       this.#prober.pointer = null;
       this.#prober.hide();
       this.#hoverBox = null;
+      this.#hoverColumn = null;
+      this.#placeWash();
       if (this.#plot.hoverRow !== null || this.#plot.hoverNote !== null || this.#plot.hoverItem !== null) {
         this.#plot.hoverRow = null;
         this.#plot.hoverNote = null;
@@ -2229,15 +2248,74 @@ export class TickwaveView extends TickwaveElement {
     const row = hit.area === "row" ? hit.row : null;
     const note = hit.area === "lane" ? (hit.note?.id ?? null) : null;
     const box = hit.area === "track" ? hit.box : null;
+    const counted = hit.area === "track" && !box ? this.#countedAt(hit.analysis, x) : null;
+    const column = counted && hit.area === "track" ? { analysis: hit.analysis, ...counted } : null;
     this.#hoverBox = box;
-    this.#plotBox.style.cursor = note || box ? "pointer" : hit.area === "axis" ? "col-resize" : "";
+    this.#plotBox.style.cursor = note || box ? "pointer" : column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
     const was = this.#plot.hoverItem;
     const item = box && { analysis: box.analysis, key: box.key, start: box.start };
+    const wasColumn = this.#hoverColumn;
+    if (wasColumn !== column && !(wasColumn && column && wasColumn.analysis === column.analysis && wasColumn.start === column.start)) {
+      this.#hoverColumn = column;
+      this.#placeWash();
+    }
     if (row !== this.#plot.hoverRow || note !== this.#plot.hoverNote || !sameItem(was, item)) {
       this.#plot.hoverRow = row;
       this.#plot.hoverNote = note;
       this.#plot.hoverItem = item;
       this.#plot.invalidate();
+    }
+  }
+
+  /** The wash over `#hoverColumn`, across its track, where the plot draws them now. */
+  #placeWash(): void {
+    const el = this.#columnWash;
+    const c = this.#hoverColumn;
+    const l = this.#plot.layout;
+    const track = c && l?.decoded.find((r) => r.analysis === c.analysis);
+    const x0 = c && l ? Math.max(l.plotLeft, this.#plot.xAt(c.start)) : 0;
+    const x1 = c && l ? Math.min(l.plotRight, this.#plot.xAt(c.end)) : 0;
+    if (!track || x1 <= x0) {
+      if (!el.hidden) el.hidden = true;
+      return;
+    }
+    if (el.hidden) el.hidden = false;
+    const at = `translate(${x0}px, ${track.top}px) scaleX(${Math.max(1, x1 - x0)})`;
+    if (at !== this.#washAt) el.style.transform = this.#washAt = at;
+    if (track.height !== this.#washHeight) el.style.height = `${(this.#washHeight = track.height)}px`;
+  }
+
+  /** The column track `k` counts items in at `x`, in the plot, as a crowded track draws them. */
+  #countedAt(k: number, x: number): { start: number; end: number } | null {
+    const l = this.#plot.layout;
+    if (!l || x < l.plotLeft || x > l.plotRight) return null;
+    return countedAt(this.#plot.trackAnswers[k] ?? null, x, (t) => this.#plot.xAt(t));
+  }
+
+  /**
+   * Zooms in on the items track `k` counts in `column`: to the window in which the decode draws
+   * them apart, as boxes, and again where its answer there still counts them, `CITE_ROUNDS` at
+   * most. A move of the reader's in the meantime ends it.
+   */
+  async #zoomTo(k: number, column: { start: number; end: number }): Promise<void> {
+    const decode = this.#decode;
+    const at = (column.start + column.end) / 2;
+    for (let round = 0; round < CITE_ROUNDS; round++) {
+      const shown = this.#shownForCite();
+      if (!decode || !shown) return;
+      const to = await decode.apart(k, at, shown);
+      const now = this.#plot.target;
+      if (!to || this.#decode !== decode || now.start !== shown.start || now.end !== shown.end) return;
+      const eased = this.#clamped({ start: to[0], end: to[1] });
+      if (eased.start === now.start && eased.end === now.end) return;
+      if (reducedMotion()) this.#plot.view = eased;
+      else this.#plot.easeTo(eased, EASE_MS);
+      this.#viewChanged();
+      const went = { ...this.#plot.target };
+      await this.#plot.whenSettled();
+      const after = this.#plot.target;
+      if (after.start !== went.start || after.end !== went.end) return;
+      if (!this.#countedAt(k, this.#plot.xAt(at))) return;
     }
   }
 
