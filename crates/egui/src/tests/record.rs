@@ -518,7 +518,7 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
         }
         let status = |h: &Harness<'_, View>| -> Vec<String> {
             (super::texts_of(&h.output().shapes).into_iter())
-                .filter(|t| !t.starts_with("decode record: "))
+                .filter(|t| !t.starts_with("From the ") && !t.starts_with("Its counts from the "))
                 .collect()
         };
         assert_eq!(status(&a), status(&b), "case {k}: the Decoders tab");
@@ -1040,7 +1040,11 @@ fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_r
         "{:?}",
         lanes(&h.state().decode)
     );
-    assert_eq!(h.query_all_by_label("decode record: in use").count(), 3);
+    assert_eq!(
+        h.query_all_by_label("From the recording's decode record.")
+            .count(),
+        3
+    );
     // The second chain's turnaround, 1 to 2.
     h.get_all_by_label("+").nth(1).unwrap().click();
     h.step();
@@ -1069,7 +1073,7 @@ fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_r
         settled(v) && lanes(&v.decode)[2].2 > window.end
     });
     assert!(
-        h.query_by_label_contains("decode record: not used, stale")
+        h.query_by_label("From the pass, as the decode record was made for other settings.")
             .is_some()
     );
     // Back to 1: the record is current for the chain again.

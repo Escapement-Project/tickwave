@@ -432,10 +432,11 @@ test("without a record, a line between the toolbar and the plot says so with the
   });
   const plain = await open(page, `src=${BUNDLE}`);
   const line = plain.locator(".record-line");
-  await expect(line).toHaveText("decode record: none; decoded", { timeout: 20_000 });
+  await expect(line).toHaveText("Decoded from the start, as the recording has no decode record", { timeout: 20_000 });
+  await expect(line).toHaveAttribute("title", "decode record: none; decoded");
   await expect(line).not.toHaveAttribute("aria-live");
   const frames = await page.evaluate(() => (window as unknown as { frames: [string, number][] }).frames);
-  expect(frames[0][0]).toMatch(/^decode record: none; (decoding, \d+ %|decoded)$/);
+  expect(frames[0][0]).toMatch(/^(Decoding from the start, \d+ %|Decoded from the start), as the recording has no decode record$/);
   expect(new Set(frames.map(([, h]) => h)).size).toBe(1);
   // Between the toolbar and the plot.
   const order = await plain.evaluate((v) => [...v.shadowRoot!.querySelector(".viewer")!.children].map((c) => c.className.split(" ")[0]));

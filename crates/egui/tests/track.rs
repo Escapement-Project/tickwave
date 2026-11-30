@@ -1382,7 +1382,7 @@ fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
         .find(|i| i.id.kind != adiv5::DP_WRITE && !escapement_tickwave_egui::track::condition(i))
         .unwrap();
     h.get_by_label_contains(&time(plain));
-    h.get_by_label("conditions only").click();
+    h.get_by_label("marked only").click();
     h.run();
     assert!(h.query_by_label_contains(&time(plain)).is_none());
     let marked = marked.expect("an ADIv5 item holding a condition");
@@ -1682,10 +1682,10 @@ fn panel_frame_times() {
             median(kept)
         );
         if tab == Tab::List {
-            // A kind left out and put back, and conditions only and all again.
+            // A kind left out and put back, and the marked only and all again.
             let mut filtered = vec![];
             for _ in 0..10 {
-                for label in ["byte", "conditions only"] {
+                for label in ["byte", "marked only"] {
                     h.get_by_label(label).click();
                     filtered.push(timed(&mut || h.step()));
                     h.step();

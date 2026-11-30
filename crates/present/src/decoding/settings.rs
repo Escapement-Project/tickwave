@@ -21,6 +21,25 @@ pub fn number(v: i64, notation: Option<Notation>, max: i64) -> String {
     }
 }
 
+/// Setting value `v` of `decl` as the Decoders tab says it: a whole number in its notation, a
+/// list's rows so, a flag as on or off, a name or a time as it reads.
+pub fn said(decl: &SettingDecl, v: &Setting) -> String {
+    let max = match &decl.ty {
+        &SettingType::Int { max, .. } | &SettingType::List { max, .. } => max,
+        _ => i64::MAX,
+    };
+    match v {
+        &Setting::Int(i) => number(i, decl.notation, max),
+        Setting::List(l) => (l.iter().map(|&i| number(i, decl.notation, max)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        Setting::Flag(b) => if *b { "on" } else { "off" }.to_owned(),
+        Setting::Name(n) => n.to_string(),
+        Setting::Time(t) => t.to_string(),
+        _ => String::new(),
+    }
+}
+
 /// A whole number typed in decimal, or in hex or binary with `0x` or `0b`, `_` between digits.
 pub fn parse(text: &str) -> Option<i64> {
     let t: String = text.trim().chars().filter(|&c| c != '_').collect();

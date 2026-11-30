@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use escapement_tickwave_decode::{
-    ElementType, Field, FieldId, Id, Item, Observation, Ref, Schema, SeqId, Span, Tick, citation,
+    ElementType, Field, FieldId, Id, Item, Observation, Ref, Schema, SeqId, Span, Status, Tick,
+    Value, citation,
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -38,6 +39,9 @@ pub struct Selected {
     pub heading: String,
     pub when: String,
     pub status: String,
+    /// Why its track marks it, outlined in the attention ink and marked along its row zoomed out,
+    /// where it is a condition (`condition`).
+    pub marked: Option<String>,
     pub citation: String,
     /// Its unspanned fields with a value, as name and value.
     pub fields: Vec<(String, String)>,
@@ -144,6 +148,7 @@ pub fn selected(
         heading: heading(schema, an.labels, an.items, item),
         when: when(&an.map, timebase, item.start, item.end),
         status: status(schema, item),
+        marked: marked(item),
         citation: citation(an.id, schema, &item.id),
         fields: flat_fields(schema, item),
         parts,
@@ -155,6 +160,20 @@ pub fn selected(
         next: found.next,
         reading: found.reading,
     }
+}
+
+/// Why an item's track marks it, where it is a condition: cut short, a value decoding couldn't
+/// know, or both.
+fn marked(item: &Item) -> Option<String> {
+    let short = matches!(item.status, Some(Status::Incomplete(_)));
+    let unknown = (item.fields.iter()).any(|f| matches!(f.value, Value::Unknown { .. }));
+    let why = match (short, unknown) {
+        (true, true) => "decoding cut it short, and it holds a value decoding couldn't know",
+        (true, false) => "decoding cut it short",
+        (false, true) => "it holds a value decoding couldn't know",
+        (false, false) => return None,
+    };
+    Some(format!("Marked on its track: {why}."))
 }
 
 /// An item's span, an open one's at its start.
@@ -232,6 +251,7 @@ impl Selected {
             self.status.clone(),
             self.citation.clone(),
         ];
+        lines.extend(self.marked.iter().cloned());
         lines.extend((self.fields.iter()).map(|(n, v)| format!("{n}  {v}")));
         lines.extend(self.parts.iter().map(|p| p.title.clone()));
         lines.extend(self.unknowns.iter().cloned());
@@ -256,6 +276,39 @@ mod tests {
             .map(|(k, v)| Field::new(FieldId(k as u16), v))
             .collect();
         item
+    }
+
+    /// A condition's track marks it, and the tab says why: cut short, a value decoding couldn't
+    /// know, or both; an item that is neither says nothing.
+    #[test]
+    fn a_condition_says_why_its_track_marks_it() {
+        let unknown = || Value::Unknown {
+            reason: escapement_tickwave_decode::Reason(0),
+            needs: None,
+        };
+        let mut short = item(0, 10, vec![Value::Bool(true)]);
+        short.status = Some(Status::Incomplete(escapement_tickwave_decode::Cause(0)));
+        let mut both = item(0, 10, vec![unknown()]);
+        both.status = short.status;
+        let cases = [
+            (item(0, 10, vec![Value::Bool(true)]), None),
+            (short, Some("Marked on its track: decoding cut it short.")),
+            (
+                item(0, 10, vec![unknown()]),
+                Some("Marked on its track: it holds a value decoding couldn't know."),
+            ),
+            (
+                both,
+                Some(
+                    "Marked on its track: decoding cut it short, and it holds a value decoding \
+                     couldn't know.",
+                ),
+            ),
+        ];
+        for (i, want) in cases {
+            assert_eq!(marked(&i).as_deref(), want);
+            assert_eq!(marked(&i).is_some(), crate::condition(&i));
+        }
     }
 
     /// An item is cited by its analysis's id and read as by its name; a link to the analysis it is

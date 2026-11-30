@@ -336,7 +336,11 @@ impl<'a> Panel<'a> {
                 }
             }
             let only = self.state.conditions;
-            if self.toggle(ui, only, "conditions only").clicked() {
+            let marked = self.toggle(ui, only, "marked only").on_hover_text(
+                "Only the items marked on their tracks: those decoding cut short, or that hold a \
+                 value it couldn't know",
+            );
+            if marked.clicked() {
                 self.state.conditions = !only;
             }
         });
@@ -653,6 +657,10 @@ impl<'a> Panel<'a> {
         // The status on a line of its own, so an open item closing moves nothing after it.
         ui.label(self.figures(sel.when.clone()));
         ui.label(self.text(sel.status.clone()));
+        // Why the track marks it, in the ink it marks it with.
+        if let Some(why) = &sel.marked {
+            ui.label(self.text(why.clone()).color(self.palette.attention_ink));
+        }
         let cite = sel.citation.clone();
         ui.horizontal_wrapped(|ui| {
             ui.label(self.quiet(cite.clone()));

@@ -29,13 +29,14 @@ export interface ItemKey {
 }
 
 /** What the Decoders tab changes: an analysis's settings, analyses added as `[[decode]]` tables
- * or as a preset's stack on the recording's channels, or an analysis removed with whatever reads
- * it. */
+ * or as a preset's stack on the recording's channels, an analysis removed with whatever reads it,
+ * or an analysis's wire port put on another channel, or on none. */
 export type Change =
   | { readonly settings: { readonly analysis: number; readonly values: Readonly<Record<string, unknown>> } }
   | { readonly add: readonly Analysis[] }
   | { readonly preset: string }
-  | { readonly remove: number };
+  | { readonly remove: number }
+  | { readonly input: { readonly analysis: number; readonly port: string; readonly channel: string | null } };
 
 export type DecodeRequest =
   /** Binds a sidecar's `[[decode]]` tables and its aliases of decoded items, as the viewer's
@@ -104,7 +105,7 @@ export type DecodeReply = { id: number; ok: true; value: unknown } | { id: numbe
 export type DecodePush =
   /** How far each analysis's pass has gone, and the view's line on the decode record, at most
    * every 100 ms while one runs. */
-  | { push: "progress"; key: string; progress: Progress[]; line: string | null }
+  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null }
   /** The aliases, when one's state changes. */
   | { push: "aliases"; key: string; aliases: Aliases }
   /** The analyses, when what they take from the record changes. */
@@ -129,6 +130,9 @@ export interface SettingInfo {
   /** The value as the tab shows it: a whole number in its notation, a list's rows so, a time as
    * it reads, a flag or a name as it is. */
   readonly text: unknown;
+  /** The value the recording's tables set, in words ("off", "20 ms", "1, 2"), where this differs
+   * from it; null where it doesn't, or the recording's tables hold no analysis of its id. */
+  readonly recorded: string | null;
   /** What it takes, as a sentence, as a refused value is told. */
   readonly takes: string;
   readonly type: "flag" | "int" | "choice" | "list" | "time" | "other";
@@ -161,8 +165,9 @@ export interface AnalysisInfo {
   readonly text: boolean;
   readonly inputs: readonly (readonly [string, string | { readonly analysis: string }])[];
   readonly settings: readonly SettingInfo[];
-  /** Its line about the decode record. */
+  /** Its line about the decode record, in the worker's words and in plain ones. */
   readonly record: string;
+  readonly recordSaid: string;
   /** Whether the record gives its chain whole. */
   readonly held: boolean;
   /** Where its result comes from: the record, which gives its chain whole, or the pass, with why
@@ -270,7 +275,13 @@ export interface Bound {
   readonly progress: readonly Progress[];
   /** The view's line on the decode record, where it doesn't give every analysis whole, with the
    * passes' progress. */
-  readonly line: string | null;
+  readonly line: RecordLine | null;
+}
+
+/** A line on the decode record in plain words, and in the worker's. */
+export interface RecordLine {
+  readonly said: string;
+  readonly worker: string;
 }
 
 /** A spanned field of an item on the wire: what it tries to show, fullest first, the role that
@@ -345,6 +356,8 @@ export interface Selected {
   readonly heading: string;
   readonly when: string;
   readonly status: string;
+  /** Why its track marks it, where it is a condition. */
+  readonly marked: string | null;
   readonly citation: string;
   readonly fields: readonly (readonly [string, string])[];
   readonly parts: readonly {

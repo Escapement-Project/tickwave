@@ -37,6 +37,8 @@ export const PANEL_CSS = `
 .panel .steps-row .next .held { justify-items: end; }
 .panel button.link { border: 0; padding: 0 2px; min-height: 0; text-decoration: underline; text-underline-offset: .2em; }
 .panel .heading { font-weight: 600; }
+/* Why the track marks it, in the ink it marks it with. */
+.panel .marked { color: var(--attention-ink, CanvasText); }
 .panel .cite { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
 .panel .cite button { border: 0; padding: 0 2px; min-height: 0; color: var(--ink-2, GrayText); text-decoration: underline;
   text-underline-offset: .2em; }
@@ -145,7 +147,7 @@ export class DecodePanel {
   /** Why nothing is selected, where a selection asked for found nothing: Rust's words. */
   #why: string | null = null;
   #lines = LINES;
-  /** The List: the analysis listed, by its place, the kinds left out of each, and conditions only. */
+  /** The List: the analysis listed, by its place, the kinds left out of each, and the marked only. */
   #listed: number | null = null;
   #hidden = new Map<number, Set<number>>();
   #conditions = false;
@@ -419,7 +421,9 @@ export class DecodePanel {
     all.title = "Copy this tab as text";
     all.addEventListener("click", () => this.#host.copy(s.text));
     cite.append(el("span", "quiet citation", s.citation), copy, all);
-    scroll.append(el("div", "heading", s.heading), el("div", "figures when", s.when), el("div", "status", s.status), cite);
+    scroll.append(el("div", "heading", s.heading), el("div", "figures when", s.when), el("div", "status", s.status));
+    if (s.marked) scroll.append(el("div", "marked", s.marked));
+    scroll.append(cite);
     if (s.fields.length > 0) scroll.append(this.#grid(s.fields));
     for (const p of s.parts) {
       const d = el("details", "part");
@@ -519,10 +523,12 @@ export class DecodePanel {
         this.#renderList();
       }));
     }
-    choosers.append(this.#toggle("conditions only", this.#conditions, () => {
+    const marked = this.#toggle("marked only", this.#conditions, () => {
       this.#conditions = !this.#conditions;
       this.#renderList();
-    }));
+    });
+    marked.title = "Only the items marked on their tracks: those decoding cut short, or that hold a value it couldn't know";
+    choosers.append(marked);
     const rows = el("div", "rows");
     rows.tabIndex = 0;
     rows.setAttribute("role", "listbox");
@@ -640,7 +646,11 @@ export class DecodePanel {
       e.append(el("span", "time figures", row.time));
       if (row.kind !== null) e.append(el("span", "kind", row.kind));
       e.append(el("span", "label", row.label));
-      if (row.condition) e.append(el("span", "mark", "!"));
+      if (row.condition) {
+        const mark = el("span", "mark", "!");
+        mark.title = "Marked on its track";
+        e.append(mark);
+      }
       e.addEventListener("click", () => {
         this.#active = i;
         this.#pick(row);

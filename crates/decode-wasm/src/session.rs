@@ -311,11 +311,19 @@ impl Session {
         named.sort_unstable();
         named.dedup();
         let values: BTreeMap<String, Setting> = held(def, bound).into_iter().collect();
+        let recorded: BTreeMap<String, Setting> = (r.settings_in_bound(k, &self.bound_recipe))
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         let settings: Vec<Json> = (def.settings.iter())
             .filter(|d| d.applies_to(bound.input()))
             .map(|d| {
                 let held = values.get(d.name.as_ref());
                 let value = held.map(setting_json);
+                // The recording's value in words, where this differs from it.
+                let was = (recorded.get(d.name.as_ref()))
+                    .map(|v| settings::said(d, v))
+                    .filter(|w| held.map(|v| settings::said(d, v)).as_ref() != Some(w));
                 let mut s = json!({
                     "name": d.name.as_ref(),
                     "about": d.about.as_deref(),
@@ -323,6 +331,7 @@ impl Session {
                     "entries": d.entries.as_deref(),
                     "value": value,
                     "text": held.map(|v| setting_text(d, v)),
+                    "recorded": was,
                     "takes": settings::takes(d),
                 });
                 let o = s.as_object_mut().expect("an object");
@@ -400,6 +409,7 @@ impl Session {
             "inputs": inputs,
             "settings": settings,
             "record": r.recorded(k),
+            "recordSaid": r.recorded_plainly(k),
             "held": r.held(k),
             "from": from,
             "why": why,
@@ -428,6 +438,15 @@ impl Session {
     /// passes' progress; null where it does.
     pub fn record_line(&self) -> Json {
         json!(self.running.record_line())
+    }
+
+    /// `record_line` in plain words, with the worker's words beside them: `{said, worker}`.
+    pub fn record_line_said(&self) -> Json {
+        let r = &self.running;
+        match (r.record_line_plainly(), r.record_line()) {
+            (Some(said), Some(worker)) => json!({"said": said, "worker": worker}),
+            _ => Json::Null,
+        }
     }
 
     /// The analyses as the reader has them, as a sidecar's `[[decode]]` tables in TOML: a view's
@@ -943,6 +962,7 @@ impl Session {
             "heading": sel.heading,
             "when": sel.when,
             "status": sel.status,
+            "marked": sel.marked,
             "citation": sel.citation,
             "fields": sel.fields,
             "parts": parts,
@@ -1148,6 +1168,14 @@ impl Session {
             Change::Add(Recipe::from_tables(&tables).map_err(|e| e.to_string())?)
         } else if let Some(k) = change.get("remove").and_then(Json::as_u64) {
             Change::Remove(k as usize)
+        } else if let Some(i) = change.get("input") {
+            let k = (i.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            if k >= r.lanes.len() {
+                return Err("no such analysis".into());
+            }
+            let port = (i.get("port").and_then(Json::as_str)).ok_or("no port")?;
+            let channel = i.get("channel").and_then(Json::as_str).map(str::to_owned);
+            Change::Input(k, port.to_owned(), channel)
         } else if let Some(p) = change.get("preset").and_then(Json::as_str) {
             let preset = (self.registry.presets.iter())
                 .find(|x| x.name == p)

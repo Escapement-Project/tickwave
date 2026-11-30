@@ -69,6 +69,9 @@ pub(crate) struct Inner {
     shown: Option<Asked>,
     /// The analyses as the reader has them, which a reopen binds.
     recipe: Recipe,
+    /// The analyses as the decode was started with them: what the Decoders tab marks a setting
+    /// against.
+    started: Recipe,
     /// Why the last change the Decoders tab asked for was refused.
     refused: Option<String>,
 }
@@ -96,6 +99,7 @@ impl Decode {
                 inner: Mutex::new(Inner {
                     phase: Phase::Binding,
                     shown: None,
+                    started: recipe.clone(),
                     recipe,
                     refused: None,
                 }),
@@ -606,6 +610,7 @@ fn panel(
     let Inner {
         phase,
         recipe,
+        started,
         refused,
         ..
     } = &mut *g;
@@ -649,6 +654,8 @@ fn panel(
                 done,
                 items,
                 record: r.recorded(k),
+                record_said: r.recorded_plainly(k),
+                recorded: r.settings_in_bound(k, started).unwrap_or_default(),
             }
         })
         .collect();

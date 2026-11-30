@@ -1811,6 +1811,141 @@ fn a_time_setting_is_typed_with_its_unit_and_kept_in_ticks() {
     );
 }
 
+/// A wire port's chooser in the Decoders tab puts it on another channel in place.
+#[test]
+fn a_wire_ports_chooser_puts_it_on_another_channel() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    let mut h = configuring(SWD, 0..1_000_000);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    h.get_by_label("Decoders").click();
+    h.run_steps(2);
+    // The bound SWD's chooser for SWCLK, which shows the channel it is on.
+    let clock = (h.get_all_by_role(Role::ComboBox))
+        .find(|n| n.accesskit_node().value().as_deref() == Some("SWCLK"))
+        .expect("SWCLK's chooser");
+    clock.click();
+    h.run_steps(2);
+    // The open chooser's SWDIO.
+    (h.get_all_by_label("SWDIO"))
+        .find(|n| n.accesskit_node().role() == Role::Button)
+        .expect("the chooser's SWDIO")
+        .click();
+    h.run_steps(3);
+    let inputs = h.state().decode.recipe().analyses[0].inputs.clone();
+    assert_eq!(
+        inputs[0],
+        (
+            "SWCLK".to_owned(),
+            recipe::Input::Channel("SWDIO".to_owned())
+        )
+    );
+}
+
+/// An item its track marks says why in the Selected tab, and the List's toggle for such items
+/// says what it shows.
+#[test]
+fn an_item_its_track_marks_says_why_and_the_lists_toggle_says_what_it_shows() {
+    use escapement_tickwave_decode::{Id, KindId};
+    let mut h = configuring(SWD, 378_800_000..379_100_000);
+    stepped(&mut h, "decoded", finished);
+    // ADIv5's AP read whose value the decode couldn't know.
+    h.state_mut().decoded.panel.selected = Some((1, Id::new(KindId(4), 378_858_521)));
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::Selected;
+    h.run_steps(3);
+    h.get_by_label("AP read 0x00 0x00080027");
+    assert!(
+        h.query_all_by_label_contains("Marked on its track: ")
+            .count()
+            == 1,
+        "why its track marks it"
+    );
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.run_steps(3);
+    h.get_by_label("marked only");
+}
+
+/// Each setting says what it does beside it, and where it differs from the recording's tables,
+/// their value.
+#[test]
+fn a_setting_says_what_it_does_and_the_recordings_value_where_it_differs() {
+    let mut h = configuring(SWD, 0..1_000_000);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    h.get_by_label("Decoders").click();
+    h.run_steps(2);
+    h.get_by_label(
+        "The turnaround in cycles where the recording starts, until a DLCR write or a line \
+         reset changes it.",
+    );
+    assert!(h.query_by_label_contains("recording's: ").is_none());
+    h.get_by_label("+").click();
+    h.run_steps(2);
+    h.get_by_label("recording's: 1");
+    h.get_by_label("−").click();
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("recording's: ").is_none());
+}
+
+/// A wire decoder's form opens under its group's toggles, above what reads an analysis here, and
+/// a stack's under the stacks.
+#[test]
+fn the_add_form_opens_under_the_group_of_its_toggle() {
+    let mut h = configuring(SWD, 0..1_000_000);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    h.get_by_label("Decoders").click();
+    h.run_steps(2);
+    let top = |h: &Harness<'_, Configuring>, label: &str| h.get_by_label(label).rect().top();
+    h.get_all_by_label("SWD").last().unwrap().click();
+    h.run_steps(2);
+    let (add, fits) = (top(&h, "add"), top(&h, "reading an analysis here"));
+    assert!(
+        add < fits,
+        "under the wire decoders: add at {add}, fits at {fits}"
+    );
+    h.get_by_label("cancel").click();
+    h.run_steps(2);
+    h.get_by_label("SWD, ADIv5, MEM-AP").click();
+    h.run_steps(2);
+    let (add, stacks) = (top(&h, "add"), top(&h, "a whole stack"));
+    assert!(
+        add > stacks,
+        "under the stacks: add at {add}, stacks at {stacks}"
+    );
+}
+
+/// A form that opens past the panel's foot scrolls the panel to bring it on screen.
+#[test]
+fn an_add_form_opened_past_the_panels_foot_scrolls_into_view() {
+    const FOOT: f32 = 500.0;
+    let mut h = configuring(SWD, 0..1_000_000);
+    h.set_size(egui::vec2(1400.0, FOOT));
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    h.get_by_label("Decoders").click();
+    h.run_steps(2);
+    // The last toggle, scrolled to the foot as a reader would.
+    h.get_by_label("SWD, ADIv5, MEM-AP").scroll_to_me();
+    h.run_steps(30);
+    h.get_by_label("SWD, ADIv5, MEM-AP").click();
+    h.step();
+    let opened = h.get_by_label("add").rect().bottom();
+    assert!(opened > FOOT, "the form opens past the foot: {opened}");
+    h.run_steps(30);
+    let shown = h.get_by_label("add").rect().bottom();
+    assert!(shown <= FOOT, "the form on screen: its foot at {shown}");
+}
+
 /// From nothing decoded: SWD added with its ports bound by name, ADIv5 stacked on it, each gone
 /// from the Add list once added and the SWD preset with them, and ADIv5 removed with what reads
 /// it.

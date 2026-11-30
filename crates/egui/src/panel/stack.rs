@@ -10,7 +10,7 @@ use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Reg
 use escapement_tickwave_decode::{
     Bound, Definition, InputDecl, Setting, SettingDecl, SettingId, SettingType, Time,
 };
-use escapement_tickwave_present::decoding::settings::{grouped, number, parse};
+use escapement_tickwave_present::decoding::settings::{self, grouped, number, parse};
 use escapement_tickwave_present::decoding::{
     Change, Running, held, not_bound, setting_time as time,
 };
@@ -33,8 +33,13 @@ pub(crate) struct Configured<'a> {
     /// The items its pass has closed that are no part of another, or the decode record's count of
     /// them where it gives the analysis whole.
     pub items: u64,
-    /// What it takes from the recording's decode record, a line.
+    /// What it takes from the recording's decode record, a line in the worker's words and one in
+    /// plain ones.
     pub record: String,
+    pub record_said: String,
+    /// The settings the recording's tables give it, which the tab marks each that differs
+    /// against: none for an analysis the reader added.
+    pub recorded: Vec<(String, Setting)>,
 }
 
 /// What the Decoders tab shows and changes.
@@ -60,6 +65,8 @@ pub(crate) struct Stack<'a> {
 pub(crate) struct StackState {
     /// What is being added, its ports given channels in the form; and the control that opened it.
     adding: Option<(Opened, Recipe)>,
+    /// The form was just opened: the next frame scrolls it into sight.
+    bring: bool,
     /// A list setting's rows or a time setting as typed, by analysis id, setting and row (0 for
     /// a time), until taken in.
     typed: BTreeMap<(String, usize, usize), String>,
@@ -143,14 +150,20 @@ impl Panel<'_> {
         match input {
             Some(InputDecl::Upstream(u)) => {
                 let from = a.reads.map_or("an analysis", |r| stack.analyses[r].label);
-                let line =
-                    ui.label(self.quiet(format!("{} {}, reading {from}", def.name, def.version)));
-                if let Some(about) = &u.about {
-                    line.on_hover_text(about.to_string());
-                }
+                let said = format!(
+                    "{} decoder, version {}, reading {from}",
+                    def.name, def.version
+                );
+                let worker = format!("{} {}", def.name, def.version);
+                let hover = match &u.about {
+                    Some(about) => format!("{worker}\n{about}"),
+                    None => worker,
+                };
+                ui.label(self.quiet(said)).on_hover_text(hover);
             }
             _ => {
-                ui.label(self.quiet(format!("{} {}", def.name, def.version)));
+                let said = format!("{} decoder, version {}", def.name, def.version);
+                (ui.label(self.quiet(said))).on_hover_text(format!("{} {}", def.name, def.version));
                 Grid::new(("panel ports", a.id))
                     .num_columns(2)
                     .show(ui, |ui| {
@@ -162,13 +175,25 @@ impl Panel<'_> {
                             let channel = (a.inputs.iter())
                                 .find(|(n, _)| p.name == n.as_str())
                                 .and_then(|(_, i)| match i {
-                                    Input::Channel(c) => Some(c.as_str()),
+                                    Input::Channel(c) => Some(c.clone()),
                                     Input::Analysis(_) => None,
                                 });
-                            ui.label(match channel {
-                                Some(c) => self.figures(c),
-                                None => self.quiet("none"),
-                            });
+                            // On a chooser of the recording's channels, changed in place.
+                            let mut pick = channel.clone();
+                            let id = ("panel bound port", a.id, p.name.to_string());
+                            ComboBox::from_id_salt(id)
+                                .selected_text(self.figures(pick.as_deref().unwrap_or("none")))
+                                .show_ui(ui, |ui| {
+                                    if p.optional {
+                                        ui.selectable_value(&mut pick, None, "none");
+                                    }
+                                    for c in stack.channels {
+                                        ui.selectable_value(&mut pick, Some(c.clone()), c);
+                                    }
+                                });
+                            if pick != channel {
+                                *change = Some(Change::Input(k, p.name.to_string(), pick));
+                            }
                             ui.end_row();
                         }
                     });
@@ -183,27 +208,41 @@ impl Panel<'_> {
             ),
         };
         ui.label(self.figures(pass));
-        // One line whatever it says, so a change of it moves nothing under the reader; the whole
-        // of it on hover where it is cut.
-        ui.add(egui::Label::new(self.quiet(a.record.clone())).truncate());
+        // One line whatever it says, so a change of it moves nothing under the reader, in plain
+        // words; the worker's on hover.
+        let record = ui.add(egui::Label::new(self.quiet(a.record_said.clone())).truncate());
+        record.on_hover_text(format!("{}\n{}", a.record_said, a.record));
         let applies: Vec<_> = (def.settings.iter().enumerate())
             .filter(|(_, d)| d.applies_to(a.bound.input()))
             .collect();
         if applies.is_empty() {
             return;
         }
-        Grid::new(("panel settings", a.id))
-            .num_columns(2)
-            .show(ui, |ui| {
-                for (s, decl) in applies {
-                    let name = ui.label(self.quiet(decl.name.to_string()));
-                    if let Some(about) = &decl.about {
-                        name.on_hover_text(about.to_string());
-                    }
-                    ui.vertical(|ui| self.setting(ui, stack, k, s, decl, change));
-                    ui.end_row();
+        // A setting a line, its name and control, then what it does, wrapped to the panel: a wrapping
+        // label in a grid column would size the column afresh each frame.
+        let held = held(def, a.bound);
+        for (s, decl) in applies {
+            let name = decl.name.as_ref();
+            // Where it differs from the recording's tables, their value.
+            let now = held.iter().find(|(n, _)| n == name).map(|(_, v)| v);
+            let was = (a.recorded.iter())
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v)
+                .filter(|v| now.map(|n| settings::said(decl, n)) != Some(settings::said(decl, v)));
+            ui.horizontal_top(|ui| {
+                match was {
+                    Some(_) => ui.label(self.text(name.to_string())),
+                    None => ui.label(self.quiet(name.to_string())),
+                };
+                ui.vertical(|ui| self.setting(ui, stack, k, s, decl, change));
+                if let Some(v) = was {
+                    ui.label(self.quiet(format!("recording's: {}", settings::said(decl, v))));
                 }
             });
+            if let Some(about) = &decl.about {
+                ui.label(self.quiet(about.to_string()).size(11.0));
+            }
+        }
     }
 }
 
@@ -383,8 +422,8 @@ fn depth(analyses: &[Configured<'_>], k: usize) -> usize {
 }
 
 impl Panel<'_> {
-    /// What can be added: a wire decoder or a preset, each opening a form that gives its ports
-    /// channels, or a decoder that reads an analysis already here, added at once.
+    /// What can be added: a wire decoder or a preset, each opening a form under its group that
+    /// gives its ports channels, or a decoder that reads an analysis already here, added at once.
     fn add_section(&mut self, ui: &mut Ui, stack: &Stack<'_>, change: &mut Option<Change>) {
         ui.label(self.text("Add").strong());
         if let Some(why) = stack.refused {
@@ -397,6 +436,7 @@ impl Panel<'_> {
                 true => None,
                 false => Some((o, recipe.on_channels(registry, stack.channels))),
             };
+            this.state.stack.bring = this.state.stack.adding.is_some();
         };
         ui.label(self.quiet("reading the recording's channels"));
         ui.horizontal_wrapped(|ui| {
@@ -425,6 +465,9 @@ impl Panel<'_> {
                 }
             }
         });
+        if matches!(self.opened(), Some(Opened::Decoder(_))) {
+            self.form_here(ui, stack, change);
+        }
         let fits = stack.running.fits(registry, stack.recipe);
         if !fits.is_empty() {
             ui.label(self.quiet("reading an analysis here"));
@@ -470,15 +513,33 @@ impl Panel<'_> {
                     }
                 }
             });
-        }
-        if let Some((opened, mut recipe)) = self.state.stack.adding.take() {
-            ui.add_space(6.0);
-            let (add, keep) = self.form(ui, &mut recipe, registry, stack.channels);
-            if add {
-                *change = Some(Change::Add(recipe));
-            } else if keep {
-                self.state.stack.adding = Some((opened, recipe));
+            if matches!(self.opened(), Some(Opened::Preset(_))) {
+                self.form_here(ui, stack, change);
             }
+        }
+    }
+
+    /// What opened the form, where one is open.
+    fn opened(&self) -> Option<Opened> {
+        self.state.stack.adding.as_ref().map(|(o, _)| *o)
+    }
+
+    /// The form of what is being added, under the group of the toggle that opened it; scrolled
+    /// into sight the frame it opens.
+    fn form_here(&mut self, ui: &mut Ui, stack: &Stack<'_>, change: &mut Option<Change>) {
+        let Some((opened, mut recipe)) = self.state.stack.adding.take() else {
+            return;
+        };
+        ui.add_space(6.0);
+        let shown = ui.scope(|ui| self.form(ui, &mut recipe, stack.registry, stack.channels));
+        let (add, keep) = shown.inner;
+        if std::mem::take(&mut self.state.stack.bring) {
+            ui.scroll_to_rect(shown.response.rect, None);
+        }
+        if add {
+            *change = Some(Change::Add(recipe));
+        } else if keep {
+            self.state.stack.adding = Some((opened, recipe));
         }
     }
 

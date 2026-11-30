@@ -25,6 +25,7 @@ import {
   type LaneAnswer,
   type ListPage,
   type Progress,
+  type RecordLine,
   type TextPage,
   type ToDecodeWorker,
 } from "./protocol.ts";
@@ -437,7 +438,7 @@ function push(o: Open, changed: boolean, now: boolean): void {
     if (progress !== o.pushed.progress || line !== o.pushed.line) {
       [o.pushed.progress, o.pushed.line] = [progress, line];
       moved = true;
-      post({ push: "progress", key: o.key, progress: JSON.parse(progress) as Progress[], line: JSON.parse(line) as string | null });
+      post({ push: "progress", key: o.key, progress: JSON.parse(progress) as Progress[], line: JSON.parse(line) as RecordLine | null });
     }
     const aliases = o.session.aliases();
     if (aliases !== o.pushed.aliases) {
@@ -546,7 +547,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         analyses: JSON.parse((s.pushed.analyses = s.session.analyses())) as Analyses,
         aliases: JSON.parse((s.pushed.aliases = s.session.aliases())) as Aliases,
         progress: JSON.parse(progress) as Progress[],
-        line: JSON.parse(line) as string | null,
+        line: JSON.parse(line) as RecordLine | null,
       };
       step(s);
       return bound;

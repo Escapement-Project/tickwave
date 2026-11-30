@@ -549,6 +549,90 @@ fn a_setting_changed_an_analysis_added_and_one_removed() {
     assert!(s.change(&json!({"remove": 9})).is_err());
 }
 
+/// Each setting says the recording's value where it differs from it: none as bound, a time the
+/// tables give in another unit included; the turnaround stepped, its recording's 1; a flag turned
+/// on, its recording's "off", as its toggles say it; and none for an analysis the reader added.
+#[test]
+fn a_setting_that_differs_from_the_recordings_gives_the_recordings_value() {
+    let recipe = format!("{SESSIONS}settings = {{ pause = \"20000 us\" }}\n");
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(&recipe), vec![]).unwrap();
+    let recorded = |s: &Session, k: usize| -> Vec<(String, Value)> {
+        (s.analyses()["analyses"][k]["settings"]
+            .as_array()
+            .unwrap()
+            .iter())
+        .filter(|x| !x["recorded"].is_null())
+        .map(|x| {
+            (
+                x["name"].as_str().unwrap().to_owned(),
+                x["recorded"].clone(),
+            )
+        })
+        .collect()
+    };
+    assert_eq!((recorded(&s, 0), recorded(&s, 1)), (vec![], vec![]));
+    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 2}}}))
+        .unwrap();
+    assert_eq!(recorded(&s, 0), [("turnaround".to_owned(), json!("1"))]);
+    // A flag in the words its toggles use.
+    s.change(&json!({"settings": {"analysis": 0, "values": {"orundetect": true}}}))
+        .unwrap();
+    assert_eq!(
+        recorded(&s, 0),
+        [
+            ("turnaround".to_owned(), json!("1")),
+            ("orundetect".to_owned(), json!("off"))
+        ]
+    );
+    s.change(&json!({"settings": {"analysis": 1, "values": {"pause": "30 ms"}}}))
+        .unwrap();
+    assert_eq!(recorded(&s, 1), [("pause".to_owned(), json!("20 ms"))]);
+    s.change(&json!({"add": [{"id": "adi", "decoder": "adiv5", "version": 1, "label": null, "inputs": {"transfers": {"analysis": "swd"}}, "settings": {}}]})).unwrap();
+    let a = s.analyses();
+    let added = (a["analyses"].as_array().unwrap().iter())
+        .position(|x| x["id"] == "adi")
+        .unwrap();
+    assert_eq!(recorded(&s, added), vec![]);
+}
+
+/// A wire port put on another channel binds the analyses afresh with it, and back; one put on a
+/// channel the recording hasn't, or a port that needs one left on none, is refused, saying why,
+/// the analyses as they were.
+#[test]
+fn a_wire_port_moves_to_another_channel_in_place() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    let on = |s: &Session| s.analyses()["tables"][0]["inputs"].clone();
+    let input = |port: &str, channel: Option<&str>| json!({"input": {"analysis": 0, "port": port, "channel": channel}});
+    s.change(&input("SWCLK", Some("SWDIO"))).unwrap();
+    let a = s.analyses();
+    assert_eq!(a["refused"], Value::Null);
+    assert_eq!(on(&s), json!({"SWCLK": "SWDIO", "SWDIO": "SWDIO"}));
+    assert_eq!(
+        a["analyses"].as_array().unwrap().len(),
+        2,
+        "ADIv5 still on it"
+    );
+    s.change(&input("SWCLK", Some("SWCLK"))).unwrap();
+    assert_eq!(on(&s), json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"}));
+    for (port, channel, why) in [
+        ("SWCLK", Some("NOPE"), "the recording has no channel NOPE"),
+        ("SWDIO", None, "SWDIO needs a channel"),
+        ("CLK", Some("SWDIO"), "swd has no port CLK"),
+    ] {
+        s.change(&input(port, channel)).unwrap();
+        assert_eq!(s.analyses()["refused"], why);
+        assert_eq!(on(&s), json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"}), "{why}");
+    }
+    assert!(
+        s.change(&json!({"input": {"analysis": 9, "port": "SWCLK", "channel": "SWDIO"}}))
+            .is_err()
+    );
+}
+
 /// The Add list offers a decoder on an analysis, and a stack, only while it can be added; one
 /// added that is here already is refused, saying so; the analyses' order is the stack's, an
 /// analysis right under the one it reads, however late it was added.
@@ -1434,6 +1518,62 @@ fn each_analysis_says_where_its_result_comes_from_and_the_view_where_the_record_
     settle(&mut s, |s| s.progress()[0]["finished"] != Value::Null);
     settle(&mut s, |s| s.progress()[1]["finished"] != Value::Null);
     assert_eq!(s.record_line(), "decode record: none; decoded");
+}
+
+/// The record lines in plain words beside the worker's: without a record, the pass as it goes
+/// and done; with one, the analysis it gives, then one a setting change takes from it.
+#[test]
+fn the_record_lines_are_said_plainly_beside_the_workers_words() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let line = s.record_line_said();
+    assert!(
+        (line["said"].as_str().unwrap()).starts_with("Decoding from the start, ")
+            && line["said"]
+                .as_str()
+                .unwrap()
+                .ends_with(" %, as the recording has no decode record"),
+        "{line}"
+    );
+    assert_eq!(line["worker"], s.record_line());
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    passed(&mut s);
+    assert_eq!(
+        s.record_line_said(),
+        json!({"said": "Decoded from the start, as the recording has no decode record", "worker": "decode record: none; decoded"})
+    );
+    assert_eq!(
+        s.analyses()["analyses"][0]["recordSaid"],
+        "From the pass, as the recording has no decode record."
+    );
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    assert_eq!(
+        s.analyses()["analyses"][0]["recordSaid"],
+        "From the recording's decode record."
+    );
+    assert_eq!(s.record_line_said(), Value::Null);
+    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 2}}}))
+        .unwrap();
+    let a = s.analyses();
+    assert!(
+        a["analyses"][0]["record"]
+            .as_str()
+            .unwrap()
+            .starts_with("decode record: not used, stale, "),
+        "{}",
+        a["analyses"][0]["record"]
+    );
+    assert_eq!(
+        a["analyses"][0]["recordSaid"],
+        "From the pass, as the decode record was made for other settings."
+    );
+    let said = s.record_line_said()["said"].as_str().unwrap().to_owned();
+    assert!(
+        said.starts_with("SWD: decoding from the start, ")
+            && said.ends_with(", as the decode record was made for other settings"),
+        "{said}"
+    );
 }
 
 #[test]

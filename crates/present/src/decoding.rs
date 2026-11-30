@@ -105,6 +105,49 @@ pub enum Origin {
     Pass(String),
 }
 
+/// What an analysis takes from the decode record (`Running::recorded`).
+enum RecordUse {
+    None,
+    Ignored(String),
+    InUse,
+    /// Its overview and summaries, its items from the pass, and why.
+    Overview(Short),
+    /// Nothing, and why.
+    NotUsed(Short),
+}
+
+/// Why the decode record doesn't give an analysis whole.
+enum Short {
+    /// It was made for other settings, decoders or a host of another version.
+    Stale(String),
+    /// A part of it doesn't read.
+    Broken(String),
+    /// It doesn't give this other analysis of the chain.
+    Apart(String),
+    /// The chain's pass had run when it was taken.
+    Ran,
+}
+
+/// Why the decode record doesn't give an analysis whole, as a clause.
+fn plainly(why: &Short) -> String {
+    match why {
+        Short::Stale(_) => "the decode record was made for other settings".into(),
+        Short::Broken(_) => "part of the decode record doesn't read".into(),
+        Short::Apart(other) => format!("the decode record doesn't give {other}, of the same chain"),
+        Short::Ran => "the decode record isn't taken once the pass has run".into(),
+    }
+}
+
+/// Why an analysis comes from the pass, as a clause.
+fn use_plainly(u: &RecordUse) -> String {
+    match u {
+        RecordUse::None => "the recording has no decode record".into(),
+        RecordUse::Ignored(_) => "its decode record doesn't read".into(),
+        RecordUse::InUse => "the decode record gives it".into(),
+        RecordUse::Overview(why) | RecordUse::NotUsed(why) => plainly(why),
+    }
+}
+
 /// A recipe's analyses bound over a recording, as a view decodes and draws them.
 pub struct Running {
     pub host: Host,
@@ -443,6 +486,31 @@ impl Running {
             .collect()
     }
 
+    /// The settings lane `k` takes from the table of its id in `bound`, as `settings_of` gives
+    /// them: what the recording's tables set, which the Decoders tab marks a setting against. None
+    /// where `bound` holds no analysis of its id, as for one the reader added.
+    pub fn settings_in_bound(&self, k: usize, bound: &Recipe) -> Option<Vec<(String, Setting)>> {
+        let id = self.host.name(self.lanes[k].id);
+        let table = bound.analyses.iter().find(|a| a.id == id)?;
+        let def = self.host.definition(self.lanes[k].id);
+        // A time the tables give as text, as the binding reads it: "20000 us" is 20 ms.
+        let read = |name: &str, v: Setting| match (def.settings.iter().find(|d| d.name == name), &v)
+        {
+            (Some(d), Setting::Name(t)) => {
+                settings::value(d, &settings::Given::Text(t)).unwrap_or(v)
+            }
+            _ => v,
+        };
+        Some(
+            (self.settings_of(k, &table.settings).into_iter())
+                .map(|(n, v)| {
+                    let v = read(&n, v);
+                    (n, v)
+                })
+                .collect(),
+        )
+    }
+
     /// Lane `k`'s settings as recipe `r` gives them, its defaults left out, by name: None where
     /// `r` holds no analysis of its id.
     fn settings_in(&self, k: usize, r: &Recipe) -> Option<Vec<(String, Setting)>> {
@@ -567,46 +635,98 @@ impl Running {
         })
     }
 
-    /// What lane `k` takes from the decode record, as the Decoders tab says it.
-    pub fn recorded(&self, k: usize) -> String {
+    /// `record_line` in plain words: which analysis the pass decodes, how far it has come, and why
+    /// the decode record doesn't give it.
+    pub fn record_line_plainly(&self) -> Option<String> {
+        let passed: Vec<usize> = (0..self.lanes.len()).filter(|&k| !self.held(k)).collect();
+        let &first = passed.first()?;
+        let why = use_plainly(&self.record_use(first));
+        let done = (passed.iter())
+            .filter_map(|&k| self.done(k))
+            .reduce(f64::min);
+        let doing = match done {
+            Some(d) => format!("decoding from the start, {:.0} %", (d * 100.0).floor()),
+            None => "decoded from the start".into(),
+        };
+        Some(match &self.record {
+            Record::Read { .. } => format!("{}: {doing}, as {why}", self.lanes[first].name),
+            _ => {
+                // Starting the line: its first letter a capital, an ASCII one.
+                let mut doing = doing;
+                doing[..1].make_ascii_uppercase();
+                format!("{doing}, as {why}")
+            }
+        })
+    }
+
+    /// What lane `k` takes from the decode record, and why not all of it.
+    fn record_use(&self, k: usize) -> RecordUse {
         let reading = match &self.record {
-            Record::None => return "decode record: none".into(),
-            Record::Ignored(why) => return format!("decode record: ignored, {why}"),
+            Record::None => return RecordUse::None,
+            Record::Ignored(why) => return RecordUse::Ignored(why.clone()),
             Record::Read { reading, .. } => reading,
         };
         if self.held(k) {
-            return "decode record: in use".into();
+            return RecordUse::InUse;
         }
         let (l, root) = (&self.lanes[k], self.lanes[self.lanes[k].root].id);
-        let stale = |why: &str| format!("stale, {why}");
-        let why = (reading.analysis(l.id).err().map(stale))
-            .or_else(|| {
-                (reading.density_read(l.id).err())
-                    .map(|w| format!("broken, its density overview: {w}"))
-            })
-            .or_else(|| {
-                (reading.summaries(l.id).err()).map(|w| format!("broken, its summaries: {w}"))
-            })
-            .or_else(|| {
-                (self.broken.get(self.host.name(root)))
-                    .map(|w| format!("broken, a checkpoint of its chain: {w}"))
-            })
-            .or_else(|| {
-                (reading.checkpoints(root).err())
-                    .map(|w| format!("stale, its chain's checkpoints: {w}"))
-            })
-            .or_else(|| {
-                let other =
-                    (self.lanes.iter()).find(|o| o.root == l.root && o.overview.is_none())?;
-                Some(format!(
-                    "another analysis of its chain isn't taken: {}",
-                    self.host.name(other.id)
-                ))
-            })
-            .unwrap_or_else(|| "its chain's pass had run".into());
+        let why = (reading
+            .analysis(l.id)
+            .err()
+            .map(|w| Short::Stale(w.to_string())))
+        .or_else(|| {
+            (reading.density_read(l.id).err())
+                .map(|w| Short::Broken(format!("its density overview: {w}")))
+        })
+        .or_else(|| {
+            (reading.summaries(l.id).err()).map(|w| Short::Broken(format!("its summaries: {w}")))
+        })
+        .or_else(|| {
+            (self.broken.get(self.host.name(root)))
+                .map(|w| Short::Broken(format!("a checkpoint of its chain: {w}")))
+        })
+        .or_else(|| {
+            (reading.checkpoints(root).err())
+                .map(|w| Short::Stale(format!("its chain's checkpoints: {w}")))
+        })
+        .or_else(|| {
+            let other = (self.lanes.iter()).find(|o| o.root == l.root && o.overview.is_none())?;
+            Some(Short::Apart(self.host.name(other.id).to_owned()))
+        })
+        .unwrap_or(Short::Ran);
         match l.overview {
-            Some(_) => format!("decode record: overview only, {why}"),
-            None => format!("decode record: not used, {why}"),
+            Some(_) => RecordUse::Overview(why),
+            None => RecordUse::NotUsed(why),
+        }
+    }
+
+    /// What lane `k` takes from the decode record, as the Decoders tab says it to the curious:
+    /// `recorded_plainly` says it to the rest.
+    pub fn recorded(&self, k: usize) -> String {
+        let short = |why: &Short| match why {
+            Short::Stale(w) => format!("stale, {w}"),
+            Short::Broken(w) => format!("broken, {w}"),
+            Short::Apart(other) => format!("another analysis of its chain isn't taken: {other}"),
+            Short::Ran => "its chain's pass had run".into(),
+        };
+        match self.record_use(k) {
+            RecordUse::None => "decode record: none".into(),
+            RecordUse::Ignored(why) => format!("decode record: ignored, {why}"),
+            RecordUse::InUse => "decode record: in use".into(),
+            RecordUse::Overview(why) => format!("decode record: overview only, {}", short(&why)),
+            RecordUse::NotUsed(why) => format!("decode record: not used, {}", short(&why)),
+        }
+    }
+
+    /// `recorded` in plain words.
+    pub fn recorded_plainly(&self, k: usize) -> String {
+        match self.record_use(k) {
+            RecordUse::InUse => "From the recording's decode record.".into(),
+            RecordUse::Overview(why) => format!(
+                "Its counts from the decode record, its items from the pass, as {}.",
+                plainly(&why)
+            ),
+            other => format!("From the pass, as {}.", use_plainly(&other)),
         }
     }
 
@@ -1358,6 +1478,9 @@ pub enum Change {
     Add(Recipe),
     /// The analysis at this place, and every one that reads it, removed.
     Remove(usize),
+    /// The analysis at this place with its wire port of this name on this channel, or on none:
+    /// every analysis bound afresh.
+    Input(usize, String, Option<String>),
 }
 
 /// `added` without each analysis that one in `now` stands for already: the same decoder, of the
@@ -1529,6 +1652,37 @@ impl Running {
                 }
             }
             Change::Remove(k) => return Some(recipe.without(self.host.name(self.lanes[k].id))),
+            Change::Input(k, port, channel) => {
+                let def = self.host.definition(self.lanes[k].id);
+                let Some(decl) = def.ports.iter().find(|p| p.name == port.as_str()) else {
+                    *refused = Some(format!("{} has no port {port}", def.name));
+                    return None;
+                };
+                match &channel {
+                    Some(c) if !self.channels.contains(c) => {
+                        *refused = Some(format!("the recording has no channel {c}"));
+                        return None;
+                    }
+                    None if !decl.optional => {
+                        *refused = Some(format!("{port} needs a channel"));
+                        return None;
+                    }
+                    _ => {}
+                }
+                *refused = None;
+                let id = self.host.name(self.lanes[k].id);
+                let mut to = recipe.clone();
+                if let Some(a) = to.analyses.iter_mut().find(|a| a.id == id) {
+                    let at = a.inputs.iter().position(|(n, _)| *n == port);
+                    match (at, channel) {
+                        (Some(at), Some(c)) => a.inputs[at].1 = recipe::Input::Channel(c),
+                        (Some(at), None) => drop(a.inputs.remove(at)),
+                        (None, Some(c)) => a.inputs.push((port, recipe::Input::Channel(c))),
+                        (None, None) => {}
+                    }
+                }
+                return Some(to);
+            }
         }
         None
     }

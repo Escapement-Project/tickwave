@@ -159,7 +159,7 @@ impl DecodeSession {
 
     #[wasm_bindgen(js_name = recordLine)]
     pub fn record_line(&self) -> String {
-        self.s.record_line().to_string()
+        self.s.record_line_said().to_string()
     }
 
     pub fn aliases(&self) -> String {

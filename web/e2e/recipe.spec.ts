@@ -230,7 +230,8 @@ test("a view draws the window a change decodes ahead of the pass pale and dashed
   });
   await setRecipe(view, withTurnaround(await recipe(view), 2));
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { from: string }[] }).decoders[0].from)).toBe("pass");
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector('[part="record-line"]')!.textContent), { timeout: 20_000 }).toMatch(/decoded$/);
+  // The worker's words, on hover, end with how far the pass has come.
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>('[part="record-line"]')!.title), { timeout: 20_000 }).toMatch(/decoded$/);
   await settled(view);
   await page.waitForTimeout(200);
   const frames = await page.evaluate(() => {

@@ -39,7 +39,10 @@ export const DECODERS_CSS = `
 .panel .fits { display: flex; flex-direction: column; align-items: start; }
 .panel .stacks { flex-direction: column; align-items: start; }
 .panel .adding { padding: 4px 0; }
-.panel .adding .grid select { font: inherit; }
+.panel .adding .grid select, .panel .ports select { font: inherit; }
+.panel .settings .recorded { margin-left: 8px; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums; }
+.panel .settings dt.differs { color: var(--ink, CanvasText); }
+.panel .settings .about { color: var(--ink-2, GrayText); font-size: 12px; line-height: 16px; padding-bottom: 4px; }
 `;
 
 const button = (word: string, key: string, click: () => void): HTMLButtonElement => {
@@ -81,6 +84,8 @@ export class DecodersTab {
   #sent = new Map<string, string>();
   /** The control whose typed value was refused last. */
   #refusedKey: string | null = null;
+  /** A form just opened, which the next drawing brings into sight. */
+  #opened = false;
   /** The control the next drawing keeps where it was on screen, by its key. */
   #anchor: string | null = null;
   /** What the tab was last drawn from, the passes' progress aside. */
@@ -112,6 +117,7 @@ export class DecodersTab {
     this.#sent.clear();
     this.#refusedKey = null;
     this.#anchor = null;
+    this.#opened = false;
   }
 
   /** The tab drawn afresh into `body`. The control with the focus keeps it, or `fallback` takes
@@ -164,6 +170,10 @@ export class DecodersTab {
       scroll.scrollTop += kept.getBoundingClientRect().top - top;
       break;
     }
+    if (this.#opened) {
+      this.#opened = false;
+      scroll.querySelector(".adding")?.scrollIntoView({ block: "nearest" });
+    }
     if (focused === null) return;
     const again = find(body, focused);
     if (again && !(again as HTMLButtonElement).disabled) {
@@ -213,31 +223,51 @@ export class DecodersTab {
     head.append(el("span", "name", info.label), remove);
     box.append(head);
     const from = info.reads === null ? null : (a.analyses[info.reads]?.label ?? "an analysis");
-    box.append(el("div", "quiet line", from === null ? `${info.decoder} ${info.version}` : `${info.decoder} ${info.version}, reading ${from}`));
+    // The decoder in words, the worker's on hover.
+    const what = el("div", "quiet line", `${info.decoder} decoder, version ${info.version}${from === null ? "" : `, reading ${from}`}`);
+    what.title = `${info.decoder} ${info.version}`;
+    box.append(what);
     if (info.reads === null) {
+      // Each wire port on a chooser of the recording's channels, changed in place.
       const decoder = a.decoders.find((d) => d.name === info.decoder && d.version === info.version);
       const ports = el("dl", "ports");
       for (const p of decoder?.ports ?? []) {
         const name = el("dt", null, p.name);
         if (p.about) name.title = p.about;
         const channel = info.inputs.find(([n]) => n === p.name)?.[1];
-        ports.append(name, typeof channel === "string" ? el("dd", "figures", channel) : el("dd", "quiet", "none"));
+        const key = `port ${info.id} ${p.name}`;
+        const select = el("select", "figures");
+        select.dataset.key = key;
+        select.setAttribute("aria-label", `${info.label}: ${p.name}`);
+        const none = new Option("none", "");
+        none.disabled = !p.optional;
+        select.append(none, ...a.channels.map((c) => new Option(c, c)));
+        select.value = typeof channel === "string" ? channel : "";
+        select.addEventListener("change", () => void this.#act(key, () => this.#host.change({ input: { analysis: k, port: p.name, channel: select.value || null } })));
+        const value = el("dd", null);
+        value.append(select);
+        ports.append(name, value);
       }
       box.append(ports);
     }
     const progress = el("div", "figures line pass", pass(this.#host.decoding().progress[k]));
     progress.dataset.pass = String(k);
-    // One line whatever it says; the whole of it on hover where it is cut.
-    const record = el("div", "quiet line", info.record);
-    record.title = info.record;
+    // One line whatever it says, in plain words; the worker's on hover.
+    const record = el("div", "quiet line", info.recordSaid);
+    record.title = `${info.recordSaid}\n${info.record}`;
     box.append(progress, record);
     if (info.settings.length > 0) {
       const settings = el("dl", "settings");
       for (const s of info.settings) {
         const name = el("dt", null, s.name);
-        if (s.about) name.title = s.about;
         const value = el("dd", null);
         value.append(...this.#setting(k, info, s));
+        // Where it differs from the recording's tables, their value; then what it does.
+        if (s.recorded !== null) {
+          name.classList.add("differs");
+          value.append(el("span", "recorded", `recording's: ${s.recorded}`));
+        }
+        if (s.about) value.append(el("div", "about", s.about));
         settings.append(name, value);
       }
       box.append(settings);
@@ -363,8 +393,8 @@ export class DecodersTab {
     return input;
   }
 
-  /** What can be added: a wire decoder or a preset, each opening a form that gives its ports
-   * channels, or a decoder that reads an analysis here, added at once. */
+  /** What can be added: a wire decoder or a preset, each opening a form under its group that gives
+   * its ports channels, or a decoder that reads an analysis here, added at once. */
   #add(a: Analyses): HTMLElement[] {
     const keyed = (e: HTMLElement, key: string) => {
       e.dataset.key = key;
@@ -373,16 +403,19 @@ export class DecodersTab {
     const out: HTMLElement[] = [keyed(el("div", "section", "Add"), "add")];
     const open = (key: string, tables: readonly Analysis[]) => {
       this.#adding = this.#adding?.key === key ? null : { key, tables: tables.map((t) => ({ ...t, inputs: { ...t.inputs } })) };
+      this.#opened = this.#adding !== null;
       this.#anchor = key;
       this.#redraw();
     };
+    // The form under the group of the toggle that opened it.
+    const form = (prefix: string) => (this.#adding?.key.startsWith(prefix) ? [this.#form(a, this.#adding)] : []);
     out.push(el("div", "quiet", "reading the recording's channels"));
     const wires = el("div", "choosers");
     for (const [i, w] of a.add.wire.entries()) {
       const key = `add wire ${i}`;
       wires.append(toggle(w.label, this.#adding?.key === key, key, () => open(key, w.tables)));
     }
-    out.push(wires);
+    out.push(wires, ...form("add wire "));
     if (a.add.fits.length > 0) {
       out.push(keyed(el("div", "quiet", "reading an analysis here"), "add fits"));
       // One a line: their names hold spaces, and a preset's commas.
@@ -403,9 +436,8 @@ export class DecodersTab {
         const key = `add preset ${i}`;
         stacks.append(toggle(p.name, this.#adding?.key === key, key, () => open(key, p.tables)));
       }
-      out.push(stacks);
+      out.push(stacks, ...form("add preset "));
     }
-    if (this.#adding) out.push(this.#form(a, this.#adding));
     return out;
   }
 

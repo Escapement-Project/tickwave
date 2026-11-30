@@ -21,7 +21,7 @@ import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.
 import { decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
-import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, Selected } from "../decode/protocol.ts";
+import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, RecordLine, Selected } from "../decode/protocol.ts";
 import { DecodePanel, PANEL_CSS } from "./panel.ts";
 import { PointerLabel } from "./label.ts";
 import { Readout } from "./readout.ts";
@@ -34,7 +34,9 @@ import { shownExtent, shownStart, summaryFacts } from "../summary.ts";
 /** The width of a row's move grip, at the names column's left, while the view shapes. */
 
 const CSS = `
-:host { display: flex; flex-direction: column; }
+/* The view keeps its panel in place itself as a track comes in above it (#readerChange): the
+   browser's scroll anchoring, choosing a node inside it, would make up for the same move again. */
+:host { display: flex; flex-direction: column; overflow-anchor: none; }
 .box { background: var(--surface, Canvas); border: 1px solid var(--hair, GrayText); border-radius: 10px; }
 ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; box-sizing: border-box; padding: 6px 0 8px;
   border-top: 0; border-radius: 0 0 10px 10px; }
@@ -1175,7 +1177,7 @@ export class TickwaveView extends TickwaveElement {
   /** The line on the decode record, where it doesn't give every analysis whole: shown from the
    * first frame, as the decode binds before it. Once shown, it keeps its room for this decode: a
    * change that has the record give every analysis again moves nothing under the reader. */
-  #showRecordLine(line: string | null, fresh = false): void {
+  #showRecordLine(line: RecordLine | null, fresh = false): void {
     if (fresh) this.#recordLine.hidden = true;
     if (line === null) {
       this.#recordLine.style.visibility = "hidden";
@@ -1183,7 +1185,8 @@ export class TickwaveView extends TickwaveElement {
     }
     this.#recordLine.hidden = false;
     this.#recordLine.style.visibility = "";
-    if (this.#recordLine.textContent !== line) this.#recordLine.textContent = line;
+    if (this.#recordLine.textContent !== line.said) this.#recordLine.textContent = line.said;
+    this.#recordLine.title = line.worker;
   }
 
   /** Each analysis, `{id, decoder, settings, from, why}`: where its result comes from, "record"

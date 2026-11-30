@@ -9,7 +9,7 @@ import type { DecodedPaint, TrackAnswer, TrackSpec } from "../render/decoded.ts"
 import { sourceFor } from "../registry.ts";
 import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm/client.ts";
 import { Decoding, type BindOptions } from "./client.ts";
-import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Change, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, Selected, TextPage } from "./protocol.ts";
+import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Change, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, RecordLine, Selected, TextPage } from "./protocol.ts";
 
 /** The most windows a citation's item is looked for in, each the decode's answer to the last. */
 export const CITE_ROUNDS = 3;
@@ -54,7 +54,7 @@ export class ViewDecode {
   #analyses: Analyses | null = null;
   #aliases: Aliases | null = null;
   #progress: readonly Progress[] = [];
-  #line: string | null = null;
+  #line: RecordLine | null = null;
   #answers: (TrackAnswer | null)[] = [];
   /** The window last answered, and the one asked for and not yet answered. */
   #answered: Asked | null = null;
@@ -111,7 +111,7 @@ export class ViewDecode {
 
   /** The view's line on the decode record, with the passes' progress; null where the record gives
    * every analysis whole. */
-  get line(): string | null {
+  get line(): RecordLine | null {
     return this.#line;
   }
 
