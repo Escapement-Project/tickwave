@@ -340,36 +340,46 @@ plot, or under it where the plot would be left too narrow. `Decode::release` and
 let go of the file and open it again, as the viewer's do.
 
 A track keeps its rows' height from the first frame. Its gutter names the analysis and each row.
+A row with more than one lane, where its items may overlap, has a bracket down its lanes beside the
+plot, so a lane under its name reads as part of that row.
 Lost input is shaded as the graph shades lost time, input not decoded yet is hatched, and decoded
 input with nothing in it is left bare. An item closed incomplete, or holding a value the decoder
 couldn't know, is marked at every zoom. The pointer resting on a box shows its fullest label,
-start and length, and a click selects it, outlined in ink.
+start and length, and a click selects it, outlined in ink, and turns the panel to Selected where it
+was on the Decoders tab.
 
 The side panel has four tabs:
 
 - **Selected**: the selected item in full: its label, time, duration and status, its fields, its
   spanned fields as sections that open to their bits, the values it couldn't know and why, its
-  links, and the items stacked on it that read it; for an item its track marks, why, in the ink it
-  marks it with. Previous and next step through its kind, and an item off screen comes into view,
-  keeping the window's span. Its citation, or the tab as text, copies to the clipboard.
+  links, each named by its item ("the SWD transfer Read AP 0x0C: OK") with its citation on hover,
+  and the items stacked on it that read it; for an item its track marks, why, in the ink it marks it
+  with. Previous and next step through its kind, and an item off screen comes into view, keeping the
+  window's span. Its citation, or the tab as text, copies to the clipboard, and "zoom to it" fits
+  the window to the item with a quarter of its length either side.
 - **List**: an analysis's items as rows in time order: those the decode holds where the window is,
   the window's own decode zoomed in, and zoomed out, the summaries the decode record holds or the
-  pass keeps. Filtered by kind, or by "marked only" to those their tracks mark: those decoding
-  cut short, or that hold a value it couldn't know. A protocol's own errors, such as SWD's WAIT,
-  are kinds of their own. A click selects one. "copy rows" copies the rows shown as text: a row a
-  line, its time, its kind where the List names it, its label, and "!" where its track marks it,
-  tab-separated.
+  pass keeps. Filtered by kind, or by "marked only" to those their tracks mark: those decoding cut
+  short, or that hold a value it couldn't know. A protocol's own errors, such as SWD's WAIT, are
+  kinds of their own. A click selects one. "copy rows" copies the rows shown as text: a line naming
+  each column, then a row a line, its start in milliseconds as a plain number, its kind where the
+  List names it, its label, and "!" where its track marks it, tab-separated, as the web viewer's
+  List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines:
   MEM-AP's reads give theirs, each read's bytes in memory order.
 - **Decoders**: each analysis under the one it reads, with its inputs, a wire port's channel a
-  chooser changed in place, its settings as controls, each with what it does under it and where it
-  differs from the recording's tables, their value, how far its pass has come, and what it takes
-  from the decode record, in plain words with the worker's on hover. A setting changed decodes that
-  analysis's chain again, and the window on screen at once, provisional until the pass reaches it;
-  changed back to what the record holds, the chain takes the record again. Then each decoded item
-  the sidecar cites, and whether it is current, pending or missing, and why. Below them, a decoder
-  can be added: one reading the recording's channels, bound to a channel per port in a form that
-  opens under its toggles, one reading an analysis already there, or a preset stack. A decoder on an
+  chooser changed in place that names each channel with its edges, its settings as controls, each
+  with what it does under it and where it differs from the recording's tables, their value, how far
+  its pass has come, and what it takes from the decode record, in plain words with the worker's on
+  hover, wrapped where the panel is narrow. While an analysis has decoded nothing, a line under its
+  count says why where its channels tell: two ports on the same channel, or a port's channel with no
+  edges in the recording. A setting changed decodes that analysis's chain again, and the window on
+  screen at once, provisional until the pass reaches it; changed back to what the record holds, the
+  chain takes the record again. Then each decoded item the sidecar cites, and whether it is current,
+  pending or missing, and why. Below them, a decoder can be added: one reading the recording's
+  channels, bound to a channel per port in a form that starts each port on the channel of its name,
+  and the clock that no channel is named for on the channel with clearly the most edges, and opens
+  under its toggles, one reading an analysis already there, or a preset stack. A decoder on an
   analysis is offered while it doesn't read it already, and a stack while not all of it is there;
   one added that is there already is refused, saying so. A track added later lies right under the
   one it reads. An analysis can be removed, with what reads it.

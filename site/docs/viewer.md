@@ -72,15 +72,17 @@ to move along the capture. A zoom step eases into place over about 150 ms. Where
 to reduce motion, it jumps there instead, and so it does where the view takes longer to draw than a
 frame at 60 Hz.
 
-Zoomed out, a decoder's track shades the columns where its items start. Click or tap one to zoom in
-on it until its items show as boxes.
+Zoomed out, a decoder's track shades the columns where its items start. The pointer on one washes it
+and its tip says a click zooms in. Click or tap one to zoom in on it until its items show as boxes.
+Click or tap a box to select its item and see it in full in the panel. There, "zoom to it" zooms in
+until the item fills most of the view and its label shows.
 
 With the view focused, the left and right arrow keys move it, an eighth of the span shown at a
 time, or half with Shift. Each move glides into place as a zoom step does, and a key held down
 glides on. The up and down arrows, or plus and minus, zoom in and out. Home and the Fit button
 show the whole capture, and every analog channel's whole range. Escape clears the cursors and the
-selection. A key held with Alt, Ctrl or Cmd is left to the browser, so Alt with an arrow still goes
-back or forward.
+selection. Tab to the view, and it shows these keys for a few seconds. A key held with Alt, Ctrl or
+Cmd is left to the browser, so Alt with an arrow still goes back or forward.
 
 The toolbar, with zoom, Fit and the Panel button, stays at the top of the window while any of the
 plot is on screen.
@@ -185,7 +187,8 @@ minus zoom it. Enter fits it to the values in view, and Home shows its whole ran
 
 ## Cursors and spans
 
-A click places cursor A, and the next click cursor B. With the view focused, Enter places them at
+A click places cursor A, and the next click cursor B. A tap does the same, and the readout under the
+view says so after the first. With the view focused, Enter places them at
 the middle of the view. On a view with a decoder's tracks, Enter selects the decoded item under
 cursor A instead, placing A at the middle first if there is none, and opens the panel. Previous and
 next in the panel step on from there. Shift+Enter places cursor B at the middle of the view. A
@@ -193,10 +196,12 @@ cursor snaps to an edge within a few pixels on the row clicked. A click on the a
 the top, between its notes, places one too.
 
 The readout under the view gives both cursors' times and the interval between them. It gives each
-analog channel's value at each cursor, and each digital channel's pulse at cursor A. With both
-placed, it gives each digital channel's periods between them, as a selection gives them for one
-channel (below). Clear, at the end of its first line, removes the cursors and the selection, as
-Escape does.
+analog channel's value at each cursor, with "no unit" where the recording gives it none, and each
+digital channel's pulse at cursor A. With both placed, it gives each digital channel's periods
+between them, as a selection gives them for one channel (below). Clear, at the end of its first
+line, removes the cursors and the selection, as Escape does. The readout keeps the room it has
+taken, so once a selection has shown its lines, a new one, Clear or a cursor moves nothing on the
+page.
 
 Drag along the time axis to select a span. The plot says so as the pointer comes onto the axis,
 until you have done it once. The readout gives its length and counts each channel's edges in it. For
@@ -214,7 +219,8 @@ The menu beside the zoom buttons steps through one kind of annotation, such as e
 answered. It starts at the kind of the annotation the view opened at, or else the kind of the
 sidecar's first one. From the whole recording, next goes to the first and previous to the last.
 Zoomed in, next goes to the first that starts in view or after it, and previous to the last that
-starts in view or before it.
+starts in view or before it. With a decoded item selected that one of them names, such as a
+session, the steps go on from it.
 
 An annotation can paint its channels in a role, such as who drives a line: the probe, the target,
 or neither. The line takes the role's colour, weight and dash over the annotation's span. The
@@ -247,9 +253,12 @@ A change that would break one of the sidecar's checks is refused, and the form s
 changes only what you change: the file keeps its comments, its order and its layout.
 
 The Panel button on a view's toolbar opens its panel, and its Decoders tab changes what the view
-decodes. On a recording that decodes nothing yet, such as a capture you have just converted, the tab
-adds a decoder. On the Open page, a change you make there goes into the sidecar's `[[decode]]`
-tables too, so saving the sidecar keeps it.
+decodes. On a recording that decodes nothing yet, such as a capture you have just converted, it
+opens there, with the list of decoders to add in sight. Each channel you can give a decoder is
+listed with how many edges it has, and a new decoder's clock starts on the channel with clearly the
+most. Where a decoder finds nothing, the tab says why if the channels tell, such as two of its
+inputs on the same channel. On the Open page, a change you make there goes into the sidecar's
+`[[decode]]` tables too, so saving the sidecar keeps it.
 
 A page can cite an item the sidecar's `[[decode]]` tables decode, such as one SWD transfer, by the
 citation the panel shows for it, without an annotation of its own. Its inset shows the item under
@@ -257,4 +266,5 @@ the item's own label, decoded with the sidecar's settings.
 
 On this site, Download the sidecar saves the file to your downloads. When
 [`tickwave open`](converter.html#opening-a-recording) shows the recording, Save the sidecar writes
-it back beside the recording instead.
+it back beside the recording instead. Either says it is done beside Edit annotations, as "Saved"
+and the file's name, until the next change.
