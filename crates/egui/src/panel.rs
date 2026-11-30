@@ -16,7 +16,8 @@
 //! The List tab shows one analysis's items as rows, in time order: each its start, its kind while
 //! more than one kind is shown, its label and, where it holds a condition, a mark. Kinds can be
 //! left out, or every item but those holding a condition. A row the pointer rests on lights its
-//! span, and a click selects it. When the selection changes the list scrolls to it.
+//! span, and a click selects it. When the selection changes the list scrolls to it. "copy rows"
+//! copies the rows shown, a row a line, the columns tab-separated (`Row::tabbed`).
 //!
 //! The Text tab joins the bytes of an analysis whose schema declares a kind's text
 //! into lines, each after its start: a line ends at a newline, shown as `\n` with a carriage
@@ -323,6 +324,7 @@ impl<'a> Panel<'a> {
             });
         }
         let schema = self.analyses[listed].schema;
+        let mut copy = false;
         ui.horizontal_wrapped(|ui| {
             for (k, decl) in schema.kinds.iter().enumerate() {
                 let kind = (listed, KindId(k as u16));
@@ -343,6 +345,11 @@ impl<'a> Panel<'a> {
             if marked.clicked() {
                 self.state.conditions = !only;
             }
+            copy = (ui.add(Button::new(self.quiet("copy rows")).frame(false)))
+                .on_hover_text(
+                    "Copy the rows shown as text, a row a line, the columns tab-separated",
+                )
+                .clicked();
         });
         ui.separator();
         let hidden: Vec<KindId> = (self.state.hidden.iter())
@@ -357,6 +364,19 @@ impl<'a> Panel<'a> {
         }
         let shown = index.shown(&hidden, self.state.conditions);
         let total = shown.len();
+        let kinds = schema.kinds.len().saturating_sub(hidden.len()) > 1;
+        if copy {
+            let an = &self.analyses[listed];
+            let items = an.store.items();
+            let (map, timebase) = (&self.map, self.timebase);
+            let text: String = (shown.rows(0..total).into_iter())
+                .filter_map(|id| items.get(&id))
+                .map(|i| {
+                    Row::of(an.schema, an.labels, items, i, map, timebase, kinds).tabbed() + "\n"
+                })
+                .collect();
+            ui.ctx().copy_text(text);
+        }
         if total == 0 {
             ui.label(self.quiet("No items here."));
             return;
@@ -385,7 +405,7 @@ impl<'a> Panel<'a> {
             kind: None,
             label: self.label_at(ui),
         };
-        if schema.kinds.len().saturating_sub(hidden.len()) > 1 {
+        if kinds {
             let widest = (schema.kinds.iter())
                 .map(|k| self.width(ui, k.name.to_string()))
                 .fold(0.0, f32::max);

@@ -154,6 +154,16 @@ impl Row {
             None => format!("{}  {}", self.time, self.label),
         }
     }
+
+    /// The row as the List's Copy writes it: its time, its kind where the list names it, its
+    /// label, and "!" where it holds a condition, tab-separated, with no line end.
+    pub fn tabbed(&self) -> String {
+        let mark = if self.marked { "!" } else { "" };
+        match &self.kind {
+            Some(k) => format!("{}\t{k}\t{}\t{mark}", self.time, self.label),
+            None => format!("{}\t{}\t{mark}", self.time, self.label),
+        }
+    }
 }
 
 /// An item's status: complete, incomplete and why, or open.
@@ -241,6 +251,23 @@ mod tests {
             .map(|(k, v)| Field::new(FieldId(k as u16), v))
             .collect();
         item
+    }
+
+    /// A row's Copy text holds its kind only where the list names it, and its mark's column
+    /// whether or not it is marked.
+    #[test]
+    fn a_rows_copy_text_is_its_columns_tab_separated() {
+        let row = |kind: Option<&str>, marked| Row {
+            time: "1.250 ms".into(),
+            kind: kind.map(Into::into),
+            label: "Read DP 0x00: OK".into(),
+            marked,
+        };
+        assert_eq!(
+            row(Some("transfer"), true).tabbed(),
+            "1.250 ms\ttransfer\tRead DP 0x00: OK\t!"
+        );
+        assert_eq!(row(None, false).tabbed(), "1.250 ms\tRead DP 0x00: OK\t");
     }
 
     /// Fields unknown for one reason and need share a sentence naming them all; another need, or

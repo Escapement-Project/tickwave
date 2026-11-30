@@ -1409,6 +1409,76 @@ fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
     );
 }
 
+/// The List's "copy rows" copies the rows it shows, a line each, its columns tab-separated: the
+/// kind only while the List names each row's, the mark's column on every row.
+#[test]
+fn the_lists_copy_writes_the_rows_shown_tab_separated() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let (decoded, map, _) = decode(&fixture());
+    let timebase = open(&fixture()).timebase();
+    let time = |i: &escapement_tickwave_decode::Item| {
+        format_interval(map.axis_saturating(i.start), timebase, map.m())
+    };
+    let copied = |h: &Harness<'_, PanelState>| {
+        (h.output().platform_output.commands.iter()).find_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+    };
+    let t = transfers(&decoded);
+    let mut h = panel(&decoded, 0, t[0], map, &fixture());
+    h.get_by_label("List").click();
+    h.run();
+    h.get_by_label("copy rows").click();
+    h.step();
+    let text = copied(&h).expect("copy rows copies");
+    let lines: Vec<&str> = text.lines().collect();
+    // Every item of SWD's, each with its kind.
+    assert_eq!(lines.len(), decoded[0].store.items().len(), "{text}");
+    assert!(text.ends_with('\n'));
+    let row = (lines.iter())
+        .find(|l| l.starts_with(&format!("{}\t", time(t[1]))))
+        .unwrap();
+    let cells: Vec<&str> = row.split('\t').collect();
+    assert_eq!(cells.len(), 4, "{row}");
+    assert_eq!(cells[1], "transfer");
+    // The label the row shows.
+    let named = format!("{}  transfer  ", time(t[1]));
+    let shown = h.get_by_label_contains(&named);
+    assert_eq!(
+        shown.accesskit_node().label().unwrap(),
+        format!("{}  transfer  {}", cells[0], cells[2])
+    );
+
+    // ADIv5's rows without its DP writes, only those holding a condition: each marked.
+    h.get_by_label(decoded[1].name).click();
+    h.run();
+    h.get_by_label("dp-write").click();
+    h.run();
+    h.get_by_label("marked only").click();
+    h.run();
+    h.get_by_label("copy rows").click();
+    h.step();
+    let text = copied(&h).unwrap();
+    let marked = (decoded[1].store.items().values())
+        .filter(|i| i.id.kind != adiv5::DP_WRITE && escapement_tickwave_egui::track::condition(i))
+        .count();
+    assert!(marked > 0);
+    assert_eq!(text.lines().count(), marked, "{text}");
+    assert!(text.lines().all(|l| l.ends_with("\t!")), "{text}");
+
+    // One kind shown: no kind column.
+    for other in ["context", "dp-read", "ap-write"] {
+        h.get_by_label(other).click();
+        h.run();
+    }
+    h.get_by_label("copy rows").click();
+    h.step();
+    let text = copied(&h).unwrap();
+    assert!(!text.is_empty());
+    assert!(text.lines().all(|l| l.split('\t').count() == 3), "{text}");
+}
+
 /// An analysis of one byte an item, its kind's text the byte, `None` a byte it could not know:
 /// each byte 1000 ticks after the one before.
 fn bytes_decoded(bytes: &[Option<u8>]) -> Decoded {
