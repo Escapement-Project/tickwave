@@ -416,6 +416,7 @@ export class TickwaveView extends TickwaveElement {
         return l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : null;
       },
       seek: (which) => this.#seek(which),
+      frame: () => this.#frameSelected(),
       back: () => this.#plotBox.focus(),
       copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
       counted: (a) => !!this.#plot.trackAnswers[a]?.lane.density,
@@ -2579,6 +2580,22 @@ export class TickwaveView extends TickwaveElement {
       if (after.start !== went.start || after.end !== went.end) return;
       if (!this.#countedAt(k, this.#plot.xAt(at))) return;
     }
+  }
+
+  /** Zooms to the selected item, eased there as a zoom step is: its span with a quarter of its
+   * length either side, so its label has most of the plot's width. An item with no length keeps
+   * the window's span, about its start. */
+  #frameSelected(): void {
+    const s = this.#selectedItem;
+    if (!s) return;
+    const now = this.#plot.target;
+    const length = s.end - s.start;
+    const span = length > 0 ? Math.max(this.#plot.minSpan, length * 1.5) : now.end - now.start;
+    const mid = (s.start + s.end) / 2;
+    const to = this.#clamped({ start: mid - span / 2, end: mid + span / 2 });
+    if (reducedMotion()) this.#plot.view = to;
+    else this.#plot.easeTo(to, EASE_MS);
+    this.#viewChanged();
   }
 
   /** A cursor snaps to the nearest edge of the clicked row within a few pixels, else to a tick. */

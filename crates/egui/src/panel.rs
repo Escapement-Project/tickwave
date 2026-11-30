@@ -128,6 +128,8 @@ pub struct PanelState {
     read_at: Option<u64>,
     /// What the Decoders tab keeps between frames.
     stack: StackState,
+    /// The reader asked to zoom to the selected item; its host takes it.
+    pub(crate) frame: bool,
 }
 
 impl PanelState {
@@ -640,10 +642,11 @@ impl<'a> Panel<'a> {
             });
         });
         ui.separator();
-        ScrollArea::vertical()
+        let framed = ScrollArea::vertical()
             .auto_shrink(false)
             .id_salt("panel selected")
             .show(ui, |ui| self.show(ui, a, item, &sel, lit, go));
+        self.state.frame |= framed.inner;
     }
 
     /// The analyses as the Selected tab's composition reads them.
@@ -661,6 +664,7 @@ impl<'a> Panel<'a> {
             .collect()
     }
 
+    /// The selected item in full: whether the reader asked to zoom to it.
     fn show(
         &self,
         ui: &mut Ui,
@@ -669,7 +673,7 @@ impl<'a> Panel<'a> {
         sel: &Selected,
         lit: &mut Option<Span>,
         go: &mut Option<(usize, Id)>,
-    ) {
+    ) -> bool {
         let schema = self.analyses[a].schema;
         let head =
             ui.add(egui::Label::new(self.text(sel.heading.clone()).strong()).sense(Sense::hover()));
@@ -684,6 +688,7 @@ impl<'a> Panel<'a> {
             ui.label(self.text(why.clone()).color(self.palette.attention_ink));
         }
         let cite = sel.citation.clone();
+        let mut frame = false;
         ui.horizontal_wrapped(|ui| {
             ui.label(self.quiet(cite.clone()));
             let copy = ui.add(Button::new(self.quiet("copy")).frame(false));
@@ -693,6 +698,13 @@ impl<'a> Panel<'a> {
             let all = ui.add(Button::new(self.quiet("copy item")).frame(false));
             if all.on_hover_text("Copy this tab as text").clicked() {
                 ui.ctx().copy_text(sel.as_text());
+            }
+            let zoom = ui.add(Button::new(self.quiet("zoom to it")).frame(false));
+            if zoom
+                .on_hover_text("Zoom the plot to this item, so its label shows")
+                .clicked()
+            {
+                frame = true;
             }
         });
         ui.add_space(6.0);
@@ -768,6 +780,7 @@ impl<'a> Panel<'a> {
                 self.quiet("Still reading the decode: its neighbours and readers may be missing."),
             );
         }
+        frame
     }
 
     /// Fields without a span and with a value, as name and value.

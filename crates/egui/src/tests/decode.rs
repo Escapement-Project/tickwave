@@ -1408,7 +1408,8 @@ struct Stepped {
 
 /// Previous and next in the panel move the window to an item it does not show whole, keeping its
 /// span; a click on the track selects an item the window cuts off without moving it, and turns
-/// the panel from the Decoders tab to Selected. (The fixture's timeline is the axis.)
+/// the panel from the Decoders tab to Selected; zoom to it fits the window to the item. (The
+/// fixture's timeline is the axis.)
 #[test]
 fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     use egui_kittest::kittest::Queryable;
@@ -1511,6 +1512,15 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     assert_eq!(h.state().decoded.panel.selected, Some((0, cut)));
     let back = crate::decode::bring(&moved, start..end).unwrap_or(moved);
     assert_eq!(h.state().state.window, Window::At(back));
+    // Zoom to it: the fourth with a quarter of its length either side.
+    h.get_by_label("zoom to it").click();
+    h.run_steps(3);
+    let length = end - start;
+    let quarter = length / 4;
+    assert_eq!(
+        h.state().state.window,
+        Window::At(start - quarter..start - quarter + length + length / 2)
+    );
 }
 
 /// The whole capture, SWD's track crowded: the pointer on a column it counts washes it under a

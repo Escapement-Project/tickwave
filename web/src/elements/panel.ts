@@ -97,6 +97,8 @@ export interface PanelHost extends DecodersHost {
   /** The selected item's previous or next of its kind, where the window's items hold none: whether
    * one was found and selected. */
   seek(which: "previous" | "next"): Promise<boolean>;
+  /** Zooms the plot to the selected item, so its label shows. */
+  frame(): void;
   /** Gives the focus back to the plot. */
   back(): void;
   copy(text: string): void;
@@ -464,7 +466,12 @@ export class DecodePanel {
     all.type = "button";
     all.title = "Copy this tab as text";
     all.addEventListener("click", () => this.#host.copy(s.text));
-    cite.append(el("span", "quiet citation", s.citation), copy, all);
+    const zoom = el("button", null, "zoom to it");
+    zoom.dataset.key = "zoom to it";
+    zoom.type = "button";
+    zoom.title = "Zoom the plot to this item, so its label shows";
+    zoom.addEventListener("click", () => this.#host.frame());
+    cite.append(el("span", "quiet citation", s.citation), copy, all, zoom);
     scroll.append(el("div", "heading", s.heading), el("div", "figures when", s.when), el("div", "status", s.status));
     if (s.marked) scroll.append(el("div", "marked", s.marked));
     scroll.append(cite);

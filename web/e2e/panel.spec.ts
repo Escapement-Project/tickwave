@@ -1010,6 +1010,33 @@ test("an item longer than the window is fitted with a quarter of its length eith
   expect(w.end).toBeCloseTo(next.end + quarter, -1);
 });
 
+test("zoom to it fits the window to the selected item, a quarter of its length either side, where its box shows its fullest label", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { drawn: Set<string> };
+    w.drawn = new Set();
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
+      w.drawn.add(text);
+      return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
+    };
+  });
+  // 16 ms of the capture: the read's box is under a pixel wide, with no label.
+  const view = await open(page, `src=${RECORD}&window=376000000%20392000000`);
+  await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), "wire/transfer/377095057");
+  await expect(view.locator(".panel .heading")).toHaveText(READ_LABEL);
+  await settled(view);
+  const drawn = () => page.evaluate(() => [...(window as unknown as { drawn: Set<string> }).drawn]);
+  expect(await drawn()).not.toContain(READ_LABEL);
+  const it = (await item(view))!;
+  await view.locator(".panel").getByRole("button", { name: "zoom to it" }).click();
+  await settled(view);
+  const quarter = (it.end - it.start) / 4;
+  const w = await win(view);
+  expect(w.start).toBeCloseTo(it.start - quarter, -1);
+  expect(w.end).toBeCloseTo(it.end + quarter, -1);
+  await expect.poll(drawn).toContain(READ_LABEL);
+});
+
 test("the List follows a pan, its kinds' column one width whatever the kind, and PageDown, PageUp, Home and End move along it", async ({ page }) => {
   const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020060000`);
   await clickTrack(page, view, 20_030_000);

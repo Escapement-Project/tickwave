@@ -770,7 +770,26 @@ fn panel(
         let end = item.end.unwrap_or(item.start);
         Some(map.axis_saturating(item.start)..map.axis_saturating(end))
     });
-    if let Some(to) = chosen.and_then(|item| bring(&window, item)) {
+    // Zoomed to the selected item: its span with a quarter of its length either side; an item
+    // with no length keeps the window's span about its start.
+    let framed = std::mem::take(&mut state.panel.frame)
+        .then_some(state.panel.selected)
+        .flatten()
+        .and_then(|(k, id)| {
+            let item = analyses.get(k)?.store.items().get(&id)?;
+            let map = r.lanes[k].map;
+            let end = item.end.unwrap_or(item.start);
+            let (start, end) = (map.axis_saturating(item.start), map.axis_saturating(end));
+            let length = end - start;
+            let span = if length > 0 {
+                length + length / 2
+            } else {
+                window.end - window.start
+            };
+            let at = start + length / 2 - span / 2;
+            Some(at..at + span)
+        });
+    if let Some(to) = framed.or_else(|| chosen.and_then(|item| bring(&window, item))) {
         state.jump = Some(to);
         ui.ctx().request_discard("a panel control moved the window");
         ui.ctx().request_repaint();
