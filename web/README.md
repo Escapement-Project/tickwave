@@ -314,7 +314,7 @@ tell a match from a view whose footer never came.
 | `open` | open the view |
 | `series` | a series name, such as `verge`: the traces take `--series-verge`. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
 | `download` | a link in the summary that downloads the recording and, with `annotations`, a button that lists its sidecar's files to download (below) |
-| `shaping` | shape the recording, as the Open page's converter does: a grip at each row's name moves its channel in time (sideways) or among the rows (up or down), and bars at its data's ends trim it. A move up or down rewrites `channels`. A group's head has a grip that moves the whole group in time (see `groups`). A derived channel has no grip or bars: it moves and trims with its first operand. Without it, there are no grips or bars, and no room kept for them |
+| `shaping` | shape the recording, as the Open page's converter does: a grip at each row's name moves its channel in time (sideways) or among the rows (up or down), and bars at its data's ends trim it. A move up or down rewrites `channels`. A group's head has a grip that moves the whole group in time (see `groups`). A derived channel has no grip or bars: it moves and trims with its first operand. An annotation on one channel is drawn moved with it. Without it, there are no grips or bars, and no room kept for them |
 
 Times in attributes are a decimal with a unit (`s`, `ms`, `us`, `ns`, `ps`), or a whole number of
 ticks.
@@ -342,20 +342,21 @@ server gives it, or opens in the tab. A local file the page registered downloads
 name, and lists the sidecar files it was registered with, under theirs. A merge preview, which no
 file holds, has no links.
 
-The reader zooms with Ctrl or Cmd and the wheel, a trackpad pinch, or two fingers. The plain wheel
-scrolls the page, and the view says how to zoom. Shift with the wheel, a sideways swipe, a drag or
-the left and right arrow keys move along the capture: an arrow an eighth of the span shown, or half
-of it with Shift. With the view focused, the up and down arrows or plus and minus zoom in and out.
-Home and Fit show the whole capture, or all of the channels the view shows, with each analog
-channel's whole range. Escape clears the cursors and the selection, and so does Clear, at the end
-of the readout's first line while either is placed.
-A zoom step, and an arrow key's move, eases into place over about 150 ms, and the rows read for
-where it goes at once. A key pressed during an ease goes on from where the last one was going, and
-the view eases there from where it is drawn, so a held arrow key glides. A reader who prefers
-reduced motion sees each step jump there. So does any reader while the view's last three draws
-each took longer than a frame at 60 Hz, and an ease under way then ends. A drag, a swipe and the
-wheel move the view at once, and so do Home, Fit and stepping to an annotation. A window the page
-sets ends an ease there, unless it is the window the ease is going to.
+The reader zooms with Ctrl or Cmd and the wheel, a trackpad pinch, or two fingers. Once they have
+pressed in the plot, the plain wheel zooms too, until the pointer leaves it. Before that it scrolls
+the page, so a view doesn't trap a reader scrolling past it, and the view says how to zoom. Shift
+with the wheel, a sideways swipe, a drag or the left and right arrow keys move along the capture: an
+arrow an eighth of the span shown, or half of it with Shift. With the view focused, the up and down
+arrows or plus and minus zoom in and out. Home and Fit show the whole capture, or all of the
+channels the view shows, with each analog channel's whole range. Escape clears the cursors and the
+selection, and so does Clear, at the end of the readout's first line while either is placed. A zoom
+step, and an arrow key's move, eases into place over about 150 ms, and the rows read for where it
+goes at once. A key pressed during an ease goes on from where the last one was going, and the view
+eases there from where it is drawn, so a held arrow key glides. A reader who prefers reduced motion
+sees each step jump there. So does any reader while the view's last three draws each took longer
+than a frame at 60 Hz, and an ease under way then ends. A drag, a swipe and the wheel move the view
+at once, and so do Home, Fit and stepping to an annotation. A window the page sets ends an ease
+there, unless it is the window the ease is going to.
 
 Over an analog row's scale, Ctrl or Cmd with the wheel, or two fingers, zoom its values about the
 pointer instead, a drag moves them, and a double click fits them to the values in view. A scale takes
@@ -400,20 +401,27 @@ least and greatest height, and Enter or a double click its default. The view gro
 with its rows. Another recording starts every row at its default height.
 
 A click places cursor A, and the next click cursor B; with the view focused, Enter places them at
-the middle of the view. A click's cursor snaps to an edge within 6 pixels on the row clicked. The
-readout gives both times, the interval between them, and each analog channel's value at each.
-That value is the last sample at or before the cursor, to the digit one code step carries. It also
-gives each digital channel's pulse at cursor A, with the figures the pointer gives.
+the middle of the view. On a view with decoded tracks, Enter selects the decoded item under cursor A
+instead, the highest track's first, placing A at the middle first where there is none, and opens the
+panel, whose previous and next go on from it. Where a track counts its items there, it zooms in on
+them first, as a click on the column does. Shift+Enter places cursor B at the middle of the view, on
+any view. A click's cursor snaps to an edge within 6 pixels on the row clicked. One on the
+annotation lane, between its notes, places a cursor too, on no row's edges. The readout gives both
+times, the interval between them, and each analog channel's value at each. That value is the last
+sample at or before the cursor, to the digit one code step carries. It also gives each digital
+channel's pulse at cursor A, with the figures the pointer gives, and with B placed, each digital
+channel's periods between the cursors, with the figures a selection gives for one channel (below).
 
-A drag along the time axis selects a span. The readout gives its length and each channel's edges
-in it. For one channel it gives the periods' count, minimum, median and maximum, and the running
-clock. The running clock is the mean of the periods inside Tukey's fences, as the sidecar's
-measures define it: it keeps a clock's jitter and quantisation, and drops pauses. The figures come
-from a count of each distinct period, so their memory grows with how many different periods the
-span holds, not with how many periods. Past 2,097,152 distinct periods, far more than a clock's,
-the count, minimum and maximum stay exact, the median is null (the readout shows a dash in its
-place), and the running clock is the mean of every period, the pauses included. The note says so.
-`tickwave-select`'s `periods` carries the same figures.
+A drag along the time axis selects a span. Coming onto the axis, the plot says so, until the reader
+has selected there once on the page. The readout gives the span's length and each channel's edges in
+it. For one channel it gives the periods' count, minimum, median and maximum, and the running clock.
+The running clock is the mean of the periods inside Tukey's fences, as the sidecar's measures define
+it: it keeps a clock's jitter and quantisation, and drops pauses. The figures come from a count of
+each distinct period, so their memory grows with how many different periods the span holds, not with
+how many periods. Past 2,097,152 distinct periods, far more than a clock's, the count, minimum and
+maximum stay exact, the median is null (the readout shows a dash in its place), and the running
+clock is the mean of every period, the pauses included. The note says so. `tickwave-select`'s
+`periods` carries the same figures.
 
 A menu beside the zoom buttons steps through one kind of annotation, "3 of 16". It starts with the
 kind of the annotation the view opened at, else the kind of the sidecar's first annotation. From
@@ -427,20 +435,20 @@ rows, in the tables' order. A track has the rows its decoder lays its items out 
 and its rows' names in the names column, and under an analysis that reads the wire, a row of its
 items' parts. Where the names column is narrower than the names, as it is on a narrow page, a row's
 name fits the column and the track's name the room left of its first row's name, as a channel's name
-fits the column (above). Zoomed out, each row shows where its items start as a crowded channel shows
-its edges: a column where any starts is filled to the row's height, shaded by the rate they start at
-on the channels' scale, so a steady run reads as one band. A mark along the row's top shows where
-any is a condition. The parts row shows where the rows' items start together, since a part lies
-inside its item. A row of summary kinds, such as SWD's sessions and groups, keeps its boxes at every
-zoom beside the other rows' bands, from the decode record or as the pass hands them over, wherever
-few enough fall in the window to stand 3 px apart; they select as any box does. Zoomed in, each item
-is a box with its fullest label that fits, and the parts row shows each part, in the colour of the
-role that drives it, with its value or, once they're wide enough, its bits. A channel on a port that
-several drivers take turns on, such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the role
-that drives each part of its analysis's items. Input not decoded yet is hatched, and lost input
-shaded. A condition is outlined in the attention ink, and a window decoded ahead of the pass is pale
-and dashed, its paint on the wire too. After a change of settings the window on screen decodes so at
-once, and is exact once the pass has passed it.
+fits the column (above). The parts row is named "bits". Zoomed out, each row shows where its items
+start as a crowded channel shows its edges: a column where any starts is filled to the row's height,
+shaded by the rate they start at on the channels' scale, so a steady run reads as one band. A mark
+along the row's top shows where any is a condition. The parts row shows where the rows' items start
+together, since a part lies inside its item. A row of summary kinds, such as SWD's sessions and
+groups, keeps its boxes at every zoom beside the other rows' bands, from the decode record or as the
+pass hands them over, wherever few enough fall in the window to stand 3 px apart; they select as any
+box does. Zoomed in, each item is a box with its fullest label that fits, and the parts row shows
+each part, in the colour of the role that drives it, with its value or, once they're wide enough,
+its bits. A channel on a port that several drivers take turns on, such as SWD's SWDIO or cJTAG's
+TMSC, is drawn in the look of the role that drives each part of its analysis's items. Input not
+decoded yet is hatched, and lost input shaded. A condition is outlined in the attention ink, and a
+window decoded ahead of the pass is pale and dashed, its paint on the wire too. After a change of
+settings the window on screen decodes so at once, and is exact once the pass has passed it.
 
 A recording whose bundle has the tables can lay its tracks out from its first frame when the page
 gives neither `annotations` nor `annotationsText`. A bundle that holds a decode record (DECODING.md,
@@ -450,14 +458,16 @@ Anywhere else, the tracks join the view once the sidecar is read, as for a sidec
 and the view grows by their rows.
 
 The pointer on a box washes it and shows its label and its time. A click or a tap selects its item,
-outlined in ink, and opens the panel under the rows. Where the panel then lies under the screen's
-foot, as it can on a phone, the page stays where it is and the plot says the item's details are
-below. The toolbar's Panel button opens the panel at any time and puts it away again, the selection
-kept; opening it brings it into sight. Over a recording with nothing to decode, it opens on the
-Decoders tab, which adds a decoder, and nothing of decoding loads before it is pressed. Close in the
-panel collapses it to its tabs, where the same control reads Open; the selection stays, and a click
-on a box opens it again. Its content takes its own height up to `--tickwave-panel-lines` lines, 24
-where the page sets none, read again each time the view resizes.
+outlined in ink, and opens the panel under the rows. Zoomed out, the pointer on a column where a
+row's items start washes the column under a zoom-in cursor, and a click or a tap there zooms in on
+it until the track draws those items as boxes. Where the panel then lies under the screen's foot, as
+it can on a phone, the page stays where it is and the plot says the item's details are below. The
+toolbar's Panel button opens the panel at any time and puts it away again, the selection kept;
+opening it brings it into sight. Over a recording with nothing to decode, it opens on the Decoders
+tab, which adds a decoder, and nothing of decoding loads before it is pressed. Close in the panel
+collapses it to its tabs, where the same control reads Open; the selection stays, and a click on a
+box opens it again. Its content takes its own height up to `--tickwave-panel-lines` lines, 24 where
+the page sets none, read again each time the view resizes.
 
 Selected shows the item in full: its heading, time and status, its citation with controls that copy
 it or the whole tab as text, its fields, its parts as sections that open to their elements, the
@@ -470,8 +480,12 @@ window is, the window's own decode zoomed in, and zoomed out, the summaries the 
 or the pass keeps. Each of its kinds can be shown or left out, or "marked only" shows the items
 their tracks mark alone: those decoding cut short, or that hold a value it couldn't know. A
 protocol's own errors, such as SWD's WAIT, are kinds of their own, which the kind toggles pick out.
-Selected says why the track marks an item that is one, in the ink it marks it with. Text shows the
-lines an analysis's text kind declares, where one does. What they say of the items comes from the
+Copy, beside the toggles, copies the rows the List shows as text, a row a line, its columns (time,
+kind where it names each row's, label, and "!" where the track marks the item) tab-separated, and
+Download saves the same as a file named after the analysis's id, `wire.tsv` say. Selected says why
+the track marks an item that is one, in the ink it marks it with. Text shows the lines an analysis's
+text kind declares, where one does: MEM-AP's reads give theirs, each read's bytes in memory order,
+so a string or a log read from the target reads as it is. What they say of the items comes from the
 decode, as the native renderer's panel has it.
 
 Decoders shows each analysis, under the one it reads: its decoder, the channels or the analysis it
@@ -513,13 +527,15 @@ keeps its room while the view decodes that recording. A change of settings that 
 every analysis again empties it, and moves nothing. A change in the Decoders tab gives it its room
 at once, before the decode says what it holds.
 
-An alias of a decoded item (ANNOTATIONS.md, "Decoded items") joins the lane, the steps, `window`
-and `show()` once the decode has bound, at its place among the sidecar's annotations. Its note and
-its label sit at its anchor whatever its state. While it is current, it is the item's annotation:
-the item's label after its own, and a bracket over the item from its start. While the pass hasn't
-reached it, its note is pale and dashed. Where the decode holds no item at its anchor, the note is
-dashed in the attention ink. `show()` and `window` frame the alias as it stands: the item with a
-quarter of its length either side, or the alias's anchor while it waits.
+An alias of a decoded item (ANNOTATIONS.md, "Decoded items") joins the lane, the steps, `window` and
+`show()` once the decode has bound, at its place among the sidecar's annotations. Its note and its
+label sit at its anchor whatever its state. While it is current, it is the item's annotation: the
+item's label after its own, and a bracket over the item from its start. Where that label doesn't fit
+the lane, it is cut with the item's figures first and its own words after them ("17,201 transfers,
+84 WAIT (30 MHz asked)"), so a narrow view keeps the figures. While the pass hasn't reached it, its
+note is pale and dashed. Where the decode holds no item at its anchor, the note is dashed in the
+attention ink. `show()` and `window` frame the alias as it stands: the item with a quarter of its
+length either side, or the alias's anchor while it waits.
 
 `show()`, `reveal()` and `window` take a decoded item's citation too, `<analysis>/<kind>/<anchor>`
 as ANNOTATIONS.md gives it, without an alias. The view finds the item as `selectedItem` does,
@@ -538,7 +554,7 @@ beside the buttons as the room does.
 | Method or property | Does |
 |---|---|
 | `show(id, span?)` | opens the view at an annotation or a decoded item's citation, over `span` (`{start, end}` in ticks) if one is given. Resolves once it has drawn |
-| `reveal(id, span?)` | `show(id, span)`, then brings the view into sight and, once it has drawn, puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
+| `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its panel, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
 | `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record |
@@ -781,7 +797,7 @@ and fall back to system colours on a page without them:
 | `--tickwave-role-<name>-dash` | the role's dash and gap lengths, in line widths, as its declaration gives them: numbers apart by spaces or commas, in pairs, together at least 1. `none` draws a dashed role solid |
 | `--tickwave-line-weight` | the traces' lines in a view and an inset: an analog trace, and a digital row's levels and edges. A number of CSS pixels, with or without `px`; 1.5 where it is unset or not a positive number. A role's weight adds to it. Rules, axes, the selection and markers stay a pixel wide. The chart doesn't read it |
 | `--font-text`, `--font-figures` | labels; the readouts' figures |
-| `--tickwave-toolbar-top` | where a view's toolbar sticks, from the top of the window, while its plot is on screen, as under a page's own sticky header: any CSS length, 0 where it is unset. `none` keeps the toolbar in its place, as `top` takes no `none` and falls back to `auto`. Past the plot's foot the toolbar goes with it, so it hides none of the rows. The stuck toolbar has the viewer's background, which `::part(viewer)` sets |
+| `--tickwave-toolbar-top` | where a view's toolbar sticks, from the top of the window, while its plot is on screen, as under a page's own sticky header: any CSS length, 0 where it is unset. `none` keeps the toolbar in its place, as `top` takes no `none` and falls back to `auto`. Past the plot's foot the toolbar goes with it, so it hides none of the rows. The stuck toolbar has the viewer's background, which `::part(viewer)` sets, and a hairline in `--hair` under it, which takes no height and shows only while rows pass under it |
 | `--tickwave-panel-lines` | the most lines a view's panel takes under its tabs, its content's own height under that: a whole number, 24 where it is unset or not one. Read again each time the view resizes, so a media or container query that changes it takes effect then |
 
 A digital row reads at most 2,097,152 edges for a view, the view's and a view's width either side.

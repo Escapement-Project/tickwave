@@ -314,7 +314,8 @@ and is hatched as not decoded yet past where the pass has reached. The pass of a
 summary kind hands those items over, in a chain of other kinds too, and its track draws them at
 every zoom: where the track draws counts, its rows of summary kinds draw the record's summaries, or
 those the pass handed over, wherever few enough meet the window to draw 3 points apart. A row of
-more draws its counts with the rest.
+more draws its counts with the rest. Where a window holds a summary item open across its end, the
+view shows the closed one the pass has handed over, once it has, as it shows the record's.
 
 Where the recording holds a decode record current for the recipe, the decode reads its head at
 open and draws from it at once: each row's density overview zoomed out, and its summaries

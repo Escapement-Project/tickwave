@@ -77,8 +77,9 @@ runs where they stand, taking no turns, for a view that a decode record gives wh
   reader uses of a record, as "Using a record" says: each analysis's summaries and density
   overview, and the checkpoints a window is derived from. `summary_store` holds an analysis's
   summaries in a store of their own, and `close_summaries` puts the record's closed summary items
-  in place of those a settled window chain holds open across its end. The format crate's
-  `decode_record` holds the record's encoding and its bounds.
+  in place of those a settled window chain holds open across its end. `Host::close_open` does the
+  same with closed items from elsewhere, such as those a forward pass hands over. The format
+  crate's `decode_record` holds the record's encoding and its bounds.
 
 With no default features, the crate is the contract and the host alone, and builds for wasm32.
 

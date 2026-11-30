@@ -114,6 +114,8 @@ In the view, a grip at the left of each row's name moves its channel. Drag it si
 
 Save keeps the recording. With nothing changed, that is the capture as converted. Otherwise Save converts the capture again with the list's settings first. The recording saved then opens, and its annotations can be edited. Shape again goes back to the capture, with the settings as they were.
 
+Edit annotations works on the capture too, before you save it. A note on one channel moves with that channel, in the view and when saved; a note on no channel, or on several, stays where it is. Save puts the notes into a new sidecar for the recording it writes, which opens with it, ready to download. Decoders added on the capture go into it too, reading the channels by their new names. A note outside what its channel keeps still goes in, and the page says how many do. Notes that would land outside the recording, notes on channels you didn't take, names of decoded items and decoders reading a channel you didn't take are left out, and the page says how many. Shape again brings the notes back with the capture.
+
 For a Saleae export, it first checks that every edge sits on the sample grid, in order. Then it goes through the capture twice: once to look for exact integer codes in each analog channel, and once to encode.
 
 The page runs the converter's own code, compiled to WebAssembly, so the same capture and settings give the same file, byte for byte. It stores channels in the order it lists them, which for a Saleae export is by file name, numbers in order, until you move one. A command line that names the same channels in that order, with the same moves and trims, makes the same file.

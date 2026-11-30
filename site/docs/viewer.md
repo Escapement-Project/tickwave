@@ -66,10 +66,14 @@ a GitHub sign-in to download, so share captures in a public one.
 ## Moving and zooming
 
 Hold Ctrl (Cmd on a Mac) and turn the wheel to zoom about the pointer, or pinch on a trackpad or a
-touch screen. The plain wheel scrolls the page. Drag, swipe sideways or hold Shift with the wheel to
-move along the capture. A zoom step eases into place over about 150 ms. Where the system is set to
-reduce motion, it jumps there instead, and so it does where the view takes longer to draw than a
+touch screen. Once you have clicked in the plot, the plain wheel zooms too, until the pointer leaves
+it. Before that, the plain wheel scrolls the page. Drag, swipe sideways or hold Shift with the wheel
+to move along the capture. A zoom step eases into place over about 150 ms. Where the system is set
+to reduce motion, it jumps there instead, and so it does where the view takes longer to draw than a
 frame at 60 Hz.
+
+Zoomed out, a decoder's track shades the columns where its items start. Click or tap one to zoom in
+on it until its items show as boxes.
 
 With the view focused, the left and right arrow keys move it, an eighth of the span shown at a
 time, or half with Shift. Each move glides into place as a zoom step does, and a key held down
@@ -182,18 +186,24 @@ minus zoom it. Enter fits it to the values in view, and Home shows its whole ran
 ## Cursors and spans
 
 A click places cursor A, and the next click cursor B. With the view focused, Enter places them at
-the middle of the view. A cursor snaps to an edge within a few pixels on the row clicked.
+the middle of the view. On a view with a decoder's tracks, Enter selects the decoded item under
+cursor A instead, placing A at the middle first if there is none, and opens the panel. Previous and
+next in the panel step on from there. Shift+Enter places cursor B at the middle of the view. A
+cursor snaps to an edge within a few pixels on the row clicked. A click on the annotation lane at
+the top, between its notes, places one too.
 
 The readout under the view gives both cursors' times and the interval between them. It gives each
-analog channel's value at each cursor, and each digital channel's pulse at cursor A. Clear, at the
-end of its first line, removes the cursors and the selection, as Escape does.
+analog channel's value at each cursor, and each digital channel's pulse at cursor A. With both
+placed, it gives each digital channel's periods between them, as a selection gives them for one
+channel (below). Clear, at the end of its first line, removes the cursors and the selection, as
+Escape does.
 
-Drag along the time axis to select a span. The readout gives its length and counts each channel's
-edges in it. For one channel it measures the clock: how many periods there are, their least,
-median and greatest, and the running clock. That is the clock's rate and period with the pauses
-left out. A span with more than 2,097,152 different periods, far more than a clock has, gets no
-median, and its running clock is the mean of every period, the pauses with them. The readout says
-so.
+Drag along the time axis to select a span. The plot says so as the pointer comes onto the axis,
+until you have done it once. The readout gives its length and counts each channel's edges in it. For
+one channel it measures the clock: how many periods there are, their least, median and greatest, and
+the running clock. That is the clock's rate and period with the pauses left out. A span with more
+than 2,097,152 different periods, far more than a clock has, gets no median, and its running clock
+is the mean of every period, the pauses with them. The readout says so.
 
 ## Annotations
 
@@ -215,7 +225,8 @@ key beside the zoom buttons lists every role, as its lines are drawn.
 
 On the Open page, Edit annotations opens the sidecar's hand-written file for editing: the file
 beside the recording, or the one the recording carries in it. A recording without a sidecar starts
-one.
+one. On a capture you have just converted, the notes go into the sidecar of the recording Save
+writes ([Converting in a browser](converter.html#converting-in-a-browser)).
 
 To add an annotation, drag along the time axis to select a span, or click to place cursor A, and
 press New annotation. It covers the selection, or it is a point at cursor A. Give it a label, and

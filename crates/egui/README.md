@@ -305,14 +305,17 @@ pass. `Decode::progress` says where that stands, or why the recipe didn't bind. 
 items. It tallies each analysis's items as they close, each in its kind's row, and a track draws
 that tally zoomed out as a crowded lane draws its edges: in each row, a column where its items start
 is filled to the row's height, shaded by the rate they start at on the lanes' scale, so a steady run
-reads as one band. The parts row shows where the rows' items start together, since a part lies
-inside its item. Rows of summary kinds, such as SWD's sessions and groups, draw their items there
-still, from a decode record or as the pass hands them over, wherever few enough fall in the window
-to stand 3 points apart. Zoomed in, the window on screen and a width either side are decoded again
-from the nearest checkpoint before them, and the tracks and the panel read those items. A window the
-pass hasn't reached yet is decoded from its own start, and draws pale with dashed outlines until the
-pass gets there, its analysis's paint on the wire too: each `DecodedPaint` says whether its window
-is provisional. Checkpoints take at most 64 MiB, unless `DecodeOptions` says otherwise.
+reads as one band. The parts row, named "bits", shows where the rows' items start together, since a
+part lies inside its item. Rows of summary kinds, such as SWD's sessions and groups, draw their
+items there still, from a decode record or as the pass hands them over, wherever few enough fall in
+the window to stand 3 points apart. The pointer on a column where a row's items start washes it
+under a zoom-in cursor, and a click there zooms in on it until the track draws those items as boxes
+(`Track::zoomed`, `Running::window_apart`). Zoomed in, the window on screen and a width either side
+are decoded again from the nearest checkpoint before them, and the tracks and the panel read those
+items. A window the pass hasn't reached yet is decoded from its own start, and draws pale with
+dashed outlines until the pass gets there, its analysis's paint on the wire too: each `DecodedPaint`
+says whether its window is provisional. Checkpoints take at most 64 MiB, unless `DecodeOptions` says
+otherwise.
 
 A recording that holds a decode record current for the recipe (`tickwave decode --record`) draws
 from it at once: zoomed out each row's density overview, and its summaries, such as SWD's sessions
@@ -353,8 +356,11 @@ The side panel has four tabs:
   the window's own decode zoomed in, and zoomed out, the summaries the decode record holds or the
   pass keeps. Filtered by kind, or by "marked only" to those their tracks mark: those decoding
   cut short, or that hold a value it couldn't know. A protocol's own errors, such as SWD's WAIT,
-  are kinds of their own. A click selects one.
-- **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines.
+  are kinds of their own. A click selects one. "copy rows" copies the rows shown as text: a row a
+  line, its time, its kind where the List names it, its label, and "!" where its track marks it,
+  tab-separated.
+- **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines:
+  MEM-AP's reads give theirs, each read's bytes in memory order.
 - **Decoders**: each analysis under the one it reads, with its inputs, a wire port's channel a
   chooser changed in place, its settings as controls, each with what it does under it and where it
   differs from the recording's tables, their value, how far its pass has come, and what it takes
