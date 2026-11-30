@@ -241,6 +241,13 @@ export class DecodePanel {
     this.open(this.#tab === "decoders" ? "selected" : null);
   }
 
+  /** The Decoders tab's Add list brought into sight once drawn: the tab, opened on a recording
+   * with nothing decoded, has nothing else to do. */
+  bringAdd(): void {
+    this.#decoders.bringAdd();
+    this.#drawDecoders();
+  }
+
   /** Put away, as it was, until opened again. */
   close(): void {
     this.el.hidden = true;

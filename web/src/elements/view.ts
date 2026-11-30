@@ -1324,9 +1324,9 @@ export class TickwaveView extends TickwaveElement {
     }
   }
 
-  /** The Panel button: opens the panel, or puts it away. Opened over a recording with nothing to
-   * decode, it binds a decode of no tables and opens on the Decoders tab, which adds to it; opened
-   * so, the page brings it into sight. */
+  /** The Panel button: opens the panel, or puts it away, and the page brings it into sight. Opened
+   * over a recording with nothing decoded, it binds a decode of no tables where there is none, and
+   * opens on the Decoders tab with its Add list in sight. */
   #togglePanel(): void {
     if (this.#panel.shown) {
       this.#panel.close();
@@ -1337,8 +1337,13 @@ export class TickwaveView extends TickwaveElement {
       this.#bareFor = l.src.href;
       this.#decodeFor(l);
     }
-    this.#panel.open(this.#decode?.analyses?.analyses.length ? null : "decoders");
-    this.#panel.el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    if (this.#decode?.analyses?.analyses.length) {
+      this.#panel.open();
+      this.#panel.el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+      return;
+    }
+    this.#panel.open("decoders");
+    this.#panel.bringAdd();
   }
 
   /** Clears the selection, or selects the item in `box`, which stays where it is drawn: where the

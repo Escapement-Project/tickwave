@@ -713,6 +713,42 @@ test("on the Open page, a capture's port choosers give each channel's edges and 
   await expect(body.locator("[data-why-none]")).toHaveCount(0);
 });
 
+/** Whether `l` lies whole on screen and inside the Decoders tab's scroll. */
+const inSight = (l: Locator) =>
+  l.evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    const s = e.closest(".decoders-scroll")!.getBoundingClientRect();
+    return r.top >= Math.max(0, s.top) && r.bottom <= Math.min(window.innerHeight, s.bottom);
+  });
+
+for (const [width, height] of [
+  [1280, 800],
+  [390, 844],
+]) {
+  test(`at ${width}, on the Open page, Panel over a capture just converted brings the Add list into sight; once a stack's form adds, the tab shows its top, the first analysis in sight`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const capture = join(new URL("../..", import.meta.url).pathname, "testdata/saleae/identify-swd");
+    await page.goto(`${SITE}open.html`);
+    await page.locator("#files").setInputFiles(["digital_3_0.bin", "digital_3_1.bin", "digital_3_2.bin"].map((f) => join(capture, f)));
+    await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
+    const view = page.locator("tickwave-view");
+    await settled(view);
+    await view.locator(".panel-open").click();
+    const body = view.locator(".panel .body");
+    const stack = body.getByRole("button", { name: "SWD, ADIv5, MEM-AP" });
+    await expect.poll(() => stack.count()).toBe(1);
+    await expect.poll(() => inSight(stack)).toBe(true);
+    await expect.poll(() => inSight(body.locator("[data-key='add']"))).toBe(true);
+    await stack.click();
+    await body.getByRole("combobox", { name: "SWD: SWDIO" }).selectOption("digital_3_1");
+    await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+    await expect.poll(() => decoders(view)).toHaveLength(3);
+    await settled(view);
+    await expect.poll(() => body.locator(".decoders-scroll").evaluate((s) => s.scrollTop)).toBe(0);
+    await expect.poll(() => inSight(body.locator(".analysis .name").first())).toBe(true);
+  });
+}
+
 test("on the Open page a change in the tab goes into the sidecar's text, which the view takes without binding again, and saved, opens the same", async ({ page }) => {
   expect(OPEN_SIDECAR).toContain("[[decode]]");
   let served = OPEN_SIDECAR;

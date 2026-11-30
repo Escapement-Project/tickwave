@@ -98,6 +98,11 @@ export class DecodersTab {
   #refusedKey: string | null = null;
   /** A form just opened, which the next drawing brings into sight. */
   #opened = false;
+  /** The Add list, which the next drawing that holds it brings into sight: the Panel button opened
+   * the tab on a recording with nothing decoded. */
+  #bringAdd = false;
+  /** A form's analyses just added: the next drawing shows the tab from its top, where they are. */
+  #toTop = false;
   /** The control the next drawing keeps where it was on screen, by its key. */
   #anchor: string | null = null;
   /** What the tab was last drawn from, the passes' progress aside. */
@@ -130,6 +135,13 @@ export class DecodersTab {
     this.#refusedKey = null;
     this.#anchor = null;
     this.#opened = false;
+    this.#bringAdd = false;
+    this.#toTop = false;
+  }
+
+  /** The Add list brought into sight once it is drawn, on the page and in the tab's scroll. */
+  bringAdd(): void {
+    this.#bringAdd = true;
   }
 
   /** The tab drawn afresh into `body`. The control with the focus keeps it, or `fallback` takes
@@ -176,17 +188,25 @@ export class DecodersTab {
     }
     if (a) scroll.append(...this.#add(a));
     body.replaceChildren(this.#bar, scroll);
-    scroll.scrollTop = scrolled;
-    for (const [i, k] of anchors.entries()) {
+    scroll.scrollTop = this.#toTop ? 0 : scrolled;
+    for (const [i, k] of this.#toTop ? [] : anchors.entries()) {
       const kept = find(scroll, k);
       const top = tops[i];
       if (!kept || top === null) continue;
       scroll.scrollTop += kept.getBoundingClientRect().top - top;
       break;
     }
+    this.#toTop = false;
     if (this.#opened) {
       this.#opened = false;
       scroll.querySelector(".adding")?.scrollIntoView({ block: "nearest" });
+    }
+    const heading = find(scroll, "add");
+    if (this.#bringAdd && heading) {
+      this.#bringAdd = false;
+      // Its foot, then its heading, which wins where the scroll can't hold both.
+      scroll.lastElementChild?.scrollIntoView({ block: "nearest" });
+      heading.scrollIntoView({ block: "nearest" });
     }
     if (focused === null) return;
     const again = find(body, focused);
@@ -510,7 +530,9 @@ export class DecodersTab {
     const add = button("add", "form add", () =>
       void this.#act(adding.key, async () => {
         await this.#host.change({ add: adding.tables });
-        if (this.#host.decoding().analyses?.refused === null) this.#adding = null;
+        if (this.#host.decoding().analyses?.refused !== null) return;
+        this.#adding = null;
+        this.#toTop = true;
       }),
     );
     add.disabled = !ready;
