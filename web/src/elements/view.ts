@@ -161,6 +161,11 @@ const HTML = `
 const EMPTY_LANE = "No annotations on the channels shown";
 /** What the plot says when a tap opens the panel under the screen's foot. */
 const DETAILS_BELOW = "The item's details are below";
+
+/** What the plot says where the time axis is, until a reader has selected there on this page. */
+const AXIS_SELECTS = "Drag along the time axis to select a span";
+/** Whether a reader has selected a span by dragging along a view's time axis on this page. */
+let axisSelected = false;
 /** Why nothing is selected where a decoder change left the selected item undecoded. */
 const GONE = "The decoders' change leaves no such item here.";
 
@@ -299,6 +304,8 @@ export class TickwaveView extends TickwaveElement {
    * until the pointer leaves it. Before that it scrolls the page, which a view embedded in it
    * mustn't trap. */
   #wheelZooms = false;
+  /** The pointer is on the time axis, as the last move found it. */
+  #onAxis = false;
   #nextCursor: "a" | "b" = "a";
   #stepIndex = -1;
   #windowEventQueued = false;
@@ -2181,7 +2188,10 @@ export class TickwaveView extends TickwaveElement {
       if (e.type === "pointercancel") return;
       const p = this.#local(e);
       if (d.moved) {
-        if (d.area === "axis") this.#selected();
+        if (d.area === "axis") {
+          axisSelected = true;
+          this.#selected();
+        }
         this.#prober.probe();
         return;
       }
@@ -2193,6 +2203,7 @@ export class TickwaveView extends TickwaveElement {
       }
       else if (hit.area === "row" && p.x >= l.plotLeft && p.x <= l.plotRight) this.#placeCursor(p.x, hit.row);
       else if (hit.area === "track" && hit.box) this.#selectItem(hit.box);
+      else if (hit.area === "axis" && !axisSelected) this.#say(AXIS_SELECTS);
       else if (hit.area === "track") {
         const column = this.#countedAt(hit.analysis, p.x);
         if (column) void this.#zoomTo(hit.analysis, column);
@@ -2202,6 +2213,7 @@ export class TickwaveView extends TickwaveElement {
     box.addEventListener("pointercancel", end);
     box.addEventListener("pointerleave", () => {
       this.#wheelZooms = false;
+      this.#onAxis = false;
       this.#prober.pointer = null;
       this.#prober.hide();
       this.#hoverBox = null;
@@ -2293,6 +2305,9 @@ export class TickwaveView extends TickwaveElement {
 
   #hover(x: number, y: number): void {
     const hit = this.#plot.hit(x, y);
+    // Coming onto the time axis, the plot says what a drag there does.
+    if (hit.area === "axis" && !this.#onAxis && !axisSelected) this.#say(AXIS_SELECTS);
+    this.#onAxis = hit.area === "axis";
     const row = hit.area === "row" ? hit.row : null;
     const note = hit.area === "lane" ? (hit.note?.id ?? null) : null;
     const box = hit.area === "track" ? hit.box : null;

@@ -1,11 +1,12 @@
-// A view's readout under the plot: the cursors' times and each channel's value or pulse at them,
-// and the selection's span, edge counts and the periods of the channel it measures. Each line is
-// read from the recording; one overtaken by the next says nothing more.
+// A view's readout under the plot: the cursors' times, each channel's value or pulse at them and
+// each digital channel's periods between them, and the selection's span, edge counts and the
+// periods of the channel it measures. Each line is read from the recording; one overtaken by the
+// next says nothing more.
 
-import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatRate, formatValue, periodStats } from "../readouts.ts";
+import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatRate, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
 import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type Pulse } from "../probe.ts";
 import type { Plot } from "../render/plot.ts";
-import { channelSampleTick, inChannel, isAbort, readingStep, sampleAtOrBefore, spanned } from "../source.ts";
+import { channelSampleTick, inChannel, isAbort, readingStep, sampleAtOrBefore, spanned, type Ratio } from "../source.ts";
 import type { Loaded } from "./base.ts";
 
 /** What the readout needs of the view it reads. */
@@ -52,6 +53,25 @@ function held(text: string, widest: string): HTMLElement {
 
 /** A line added to a readout under way, and given back. */
 type Line = (...parts: (string | Node)[]) => HTMLElement;
+
+/** The periods of digital channel `index` in ticks [from, to), worked out where its edges are read
+ * where the source can: no edge comes to the page then. */
+function periodsOf(l: Loaded, index: number, from: number, to: number): Promise<PeriodStats | null> {
+  return l.source.periods ? l.source.periods(index, from, to) : l.source.edges(index, from, to).then((r) => periodStats(r.level, r.ticks));
+}
+
+/** Period figures as a readout gives them: their count, least, median and greatest, and the clock
+ * they make, `step` the channel's reading step. */
+function periodItems(stats: PeriodStats, tb: Ratio, step: Ratio): (string | Node)[] {
+  return [
+    item("count", formatCount(stats.count)),
+    item("min", formatInterval(stats.min, tb, step)),
+    item("median", stats.median === null ? held("\u2013", formatInterval(stats.max, tb, step)) : formatInterval(stats.median, tb, step)),
+    item("max", formatInterval(stats.max, tb, step)),
+    item("clock", formatClockRate(stats, tb, step)),
+    clockNote(stats),
+  ];
+}
 
 export class Readout {
   readonly el: HTMLElement;
@@ -119,8 +139,8 @@ export class Readout {
   }
 
   /** Cursor A's time, and B's and the time between where B is placed; then each analog channel's
-   * value at them, and each digital channel's pulse at A. False where a later readout overtook
-   * this one, or a read failed. */
+   * value at them, each digital channel's pulse at A, and where B is placed, each digital channel's
+   * periods between them. False where a later readout overtook this one, or a read failed. */
   async #cursorLines(
     seq: number,
     l: Loaded,
@@ -193,6 +213,23 @@ export class Readout {
       if (f.period) parts.push(item("period", f.period), fig(f.frequency ?? "–"), item("duty", f.duty ?? "–"));
       line(...parts);
     }
+    if (b === null) return true;
+    // Each digital channel's periods between the cursors, as the selection's readout gives one's.
+    const digital = this.#host.plot.tracks.filter((t) => t.channel.kind === "digital");
+    const [from, to] = a <= b ? [a, b] : [b, a];
+    let stats: (PeriodStats | null)[];
+    try {
+      stats = await Promise.all(digital.map((t) => periodsOf(l, t.index, from, to)));
+    } catch (e) {
+      failed(e);
+      return false;
+    }
+    if (seq !== this.#seq) return false;
+    digital.forEach((t, i) => {
+      const s = stats[i];
+      const step = readingStep(l.info, [t.index]);
+      line(`${t.channel.name} from A to B`, ...(s ? periodItems(s, tb, step) : ["fewer than two rising edges"]));
+    });
     return true;
   }
 
@@ -240,11 +277,7 @@ export class Readout {
             l.source.edgeCount ? l.source.edgeCount(t.index, sel.start, sel.end) : l.source.edges(t.index, sel.start, sel.end).then((e) => countEdges(e.ticks, sel.start, sel.end)),
           ),
         ),
-        measured === undefined
-          ? Promise.resolve(null)
-          : l.source.periods
-            ? l.source.periods(measured, sel.start, sel.end)
-            : l.source.edges(measured, sel.start, sel.end).then((r) => periodStats(r.level, r.ticks)),
+        measured === undefined ? Promise.resolve(null) : periodsOf(l, measured, sel.start, sel.end),
       ]);
       if (seq !== this.#seq) return false;
       const edgeCounts: Record<string, number> = {};
@@ -261,14 +294,8 @@ export class Readout {
         const step = readingStep(l.info, [digital[chosen].index]);
         const rate = formatClockRate(stats, tb, step);
         const period = formatClockPeriod(stats, tb, step);
-        periods!.append(
-          item("count", formatCount(stats.count)),
-          item("min", formatInterval(stats.min, tb, step)),
-          item("median", stats.median === null ? held("\u2013", formatInterval(stats.max, tb, step)) : formatInterval(stats.median, tb, step)),
-          item("max", formatInterval(stats.max, tb, step)),
-          item("clock", rate),
-          clockNote(stats),
-        );
+        // A space before each, as a line has between its parts, for the live region.
+        periods!.append(...periodItems(stats, tb, step).flatMap((p) => [" ", p]));
         periodDetail = { channel: digital[chosen].channel.name, ...stats, rate, period };
       } else periods?.append("fewer than two rising edges");
       return { start: sel.start, end: sel.end, duration: formatInterval(sel.end - sel.start, tb, free), edges: edgeCounts, periods: periodDetail };
