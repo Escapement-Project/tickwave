@@ -327,6 +327,8 @@ export class Plot {
   config: PlotConfig;
   info: RecordingInfo | null = null;
   tracks: Track[] = [];
+  /** The name a channel shows under, by its recorded name, where the page renamed it. */
+  shownNames: ReadonlyMap<string, string> = new Map();
   annotations: Resolved | null = null;
   /** The aliases of decoded items among the annotations, by id: the anchor their lane and label sit
    * at in every state, and how they look. */
@@ -626,7 +628,7 @@ export class Plot {
     let gutter = 0;
     const ranges = this.tracks.map((t) => this.#rowRange(t));
     this.tracks.forEach((t, i) => {
-      gutter = Math.max(gutter, this.measure(t.channel.name, font));
+      gutter = Math.max(gutter, this.measure(this.shownName(t.channel), font));
       const m = ranges[i]?.marks;
       const c = t.channel;
       if (m && c.kind === "analog") {
@@ -801,6 +803,11 @@ export class Plot {
   }
 
   // Frames -------------------------------------------------------------------------------------
+
+  /** The name channel `c` shows under: the page's for it, else its recorded one. */
+  shownName(c: { readonly name: string }): string {
+    return this.shownNames.get(c.name) ?? c.name;
+  }
 
   invalidate(): void {
     if (this.#frame) return;
@@ -1005,7 +1012,7 @@ export class Plot {
     ctx.fillStyle = this.hoverRow !== null && l.rows[this.hoverRow] === r ? p.ink : p.ink2;
     const nameFont = this.#font(this.config.labelPx, 500);
     const room = l.plotLeft - 10 - this.grip;
-    const name = fitName(c.name, room, (s) => this.measure(s, nameFont));
+    const name = fitName(this.shownName(c), room, (s) => this.measure(s, nameFont));
     ctx.font = nameFont;
     ctx.textAlign = "left";
     if (name) ctx.fillText(name, 6 + this.grip, r.top + r.height / 2 + 4, room);

@@ -231,7 +231,7 @@ export class Readout {
         return false;
       }
       if (seq !== this.#seq) return false;
-      const parts: (string | Node)[] = [c.name];
+      const parts: (string | Node)[] = [this.#host.plot.shownName(c)];
       // A recording stores NaN samples as the source had them; no figure says that better than "–".
       const figure = (v: number | null) => (v === null || !Number.isFinite(v) ? "–" : formatValue(v, c.resolution, c.unit, c.significant));
       parts.push(item("A", figure(values[0])));
@@ -258,7 +258,7 @@ export class Readout {
       }
       if (seq !== this.#seq) return false;
       const f = pulseFigures(pulse, tb, knownSpan(c, a), readingStep(l.info, [t.index]));
-      const parts: (string | Node)[] = [c.name, item(f.level, f.width)];
+      const parts: (string | Node)[] = [this.#host.plot.shownName(c), item(f.level, f.width)];
       if (f.inverseWidth) parts.push(item("1/width", f.inverseWidth));
       if (f.period) parts.push(item("period", f.period), fig(f.frequency ?? "–"), item("duty", f.duty ?? "–"));
       line(...parts);
@@ -278,7 +278,7 @@ export class Readout {
     digital.forEach((t, i) => {
       const s = stats[i];
       const step = readingStep(l.info, [t.index]);
-      line(`${t.channel.name} from A to B`, ...(s ? periodItems(s, tb, step) : ["fewer than two rising edges"]));
+      line(`${this.#host.plot.shownName(t.channel)} from A to B`, ...(s ? periodItems(s, tb, step) : ["fewer than two rising edges"]));
     });
     return true;
   }
@@ -302,10 +302,10 @@ export class Readout {
     const chosen = Math.max(0, digital.indexOf(this.#host.plot.tracks[this.#periodChannel]));
     // Each line as it will be, a "…" in the figures' font where a figure goes, so neither grows
     // as the figures come: the counts by channel, and the periods with their menu.
-    const counts = digital.length > 0 ? line(...digital.map((t) => item(t.channel.name, "…"))) : null;
+    const counts = digital.length > 0 ? line(...digital.map((t) => item(this.#host.plot.shownName(t.channel), "…"))) : null;
     const select = document.createElement("select");
     select.setAttribute("aria-label", "Channel for periods");
-    for (const t of digital) select.append(new Option(t.channel.name, String(t.index)));
+    for (const t of digital) select.append(new Option(this.#host.plot.shownName(t.channel), String(t.index)));
     select.selectedIndex = chosen;
     select.addEventListener("change", () => {
       this.#periodChannel = this.#host.plot.tracks.findIndex((t) => t.index === Number(select.value));
@@ -336,7 +336,7 @@ export class Readout {
         const n = ns[i];
         edgeCounts[t.channel.name] = n;
         if (i > 0) counts!.append(" ");
-        counts!.append(item(t.channel.name, `${formatCount(n)} edge${n === 1 ? "" : "s"}`));
+        counts!.append(item(this.#host.plot.shownName(t.channel), `${formatCount(n)} edge${n === 1 ? "" : "s"}`));
       });
       waiting.remove();
       let periodDetail: Record<string, unknown> | null = null;

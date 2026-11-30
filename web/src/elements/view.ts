@@ -618,6 +618,30 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /**
+   * The name each channel shows under, by its recorded name, as a page renaming it has it: the
+   * names column, the summary's facts, the readout and the controls' names give it. Nothing else
+   * changes: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events
+   * keep the recorded name, but for `tickwave-summary`, which gives the summary's facts. A name left
+   * empty, or set to the recorded one, shows the recorded one.
+   */
+  get names(): Record<string, string> {
+    return Object.fromEntries(this.#plot.shownNames);
+  }
+
+  set names(v: Record<string, string>) {
+    const shown = new Map(Object.entries(v ?? {}).filter(([k, n]) => typeof n === "string" && n !== "" && n !== k));
+    const was = this.#plot.shownNames;
+    if (shown.size === was.size && [...shown].every(([k, n]) => was.get(k) === n)) return;
+    this.#plot.shownNames = shown;
+    this.#renderSummary();
+    if (!this.#loaded) return;
+    // The names column takes the widest name.
+    this.#layout(true);
+    this.#plot.invalidate();
+    void this.#readout.render();
+  }
+
+  /**
    * Channels that belong together, such as each input of a merge, each under a head row with its
    * name. A channel in no group has no head. While the view shapes, a head's grip moves its whole
    * group in time (`aligns`), and a channel's grip moves its row only among its group's rows.
@@ -864,7 +888,7 @@ export class TickwaveView extends TickwaveElement {
     const pending = info !== null && this.#storedPending(src, info);
     const read = this.#storedRead?.key === this.#storedKey(src) ? this.#storedRead.view : null;
     const stored = this.#loaded?.annotations.declared.view ?? read;
-    const facts = info && !pending ? summaryFacts(info, channelIndices(info, this.#channelsShown(stored)).indices) : [];
+    const facts = info && !pending ? summaryFacts(info, channelIndices(info, this.#channelsShown(stored)).indices, this.#plot.shownNames) : [];
     const factsText = facts.map(([, text]) => text).join("; ");
     // Only when they change: new fallback text in a slot with nothing assigned is a slotchange,
     // which renders the summary again.
@@ -1668,7 +1692,7 @@ export class TickwaveView extends TickwaveElement {
       const [min, max] = ROW_LIMITS[r.track.channel.kind];
       h.style.top = `${r.top + r.height}px`;
       h.style.width = `${l.plotLeft}px`;
-      h.setAttribute("aria-label", `Height of ${r.track.channel.name}`);
+      h.setAttribute("aria-label", `Height of ${this.#plot.shownName(r.track.channel)}`);
       h.setAttribute("aria-valuenow", String(Math.round(r.height)));
       h.setAttribute("aria-valuemin", String(min));
       h.setAttribute("aria-valuemax", String(max));
@@ -1766,7 +1790,7 @@ export class TickwaveView extends TickwaveElement {
       const [topLabel, bottomLabel] = formatMarks(m.top, m.bottom, m.place, c.unit);
       s.setAttribute(
         "aria-label",
-        `Scale of ${c.name}, ${bottomLabel} to ${topLabel}. Up and down move it, plus and minus zoom it, Enter fits it to what the view shows, Home shows the whole range.`,
+        `Scale of ${this.#plot.shownName(c)}, ${bottomLabel} to ${topLabel}. Up and down move it, plus and minus zoom it, Enter fits it to what the view shows, Home shows the whole range.`,
       );
     });
     for (const s of this.#scales.splice(l.rows.length)) s?.remove();

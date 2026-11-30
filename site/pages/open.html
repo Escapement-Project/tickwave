@@ -62,6 +62,7 @@ if (new URLSearchParams(location.search).has("local")) document.documentElement.
   <form id="settings" class="settings" hidden>
     <h2 id="source"></h2>
     <p id="source-facts" class="quiet"></p>
+    <p><button id="take-all" type="button" class="button"><span class="swap"><span>Take none</span><span class="off">Take all</span></span></button></p>
     <div class="table"><table class="channels">
       <thead><tr><th scope="col">Take</th><th id="from-col" scope="col">In the capture</th><th scope="col">Name</th><th scope="col">Unit</th><th scope="col">Moved by</th><th scope="col">Keep from</th><th scope="col">Keep to</th></tr></thead>
       <tbody id="channels"></tbody>

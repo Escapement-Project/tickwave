@@ -121,6 +121,7 @@ function openPage(): void {
   const opener = byId<HTMLDetailsElement>("opener");
   const settingsForm = byId<HTMLFormElement>("settings");
   const rows = byId("channels");
+  const takeAll = byId("take-all");
   const skippedBox = byId("skipped");
   const rateRow = byId("rate-row");
   const rateField = byId<HTMLInputElement>("rate");
@@ -544,10 +545,12 @@ function openPage(): void {
     const where = cell(own, " ", Object.assign(document.createElement("span"), { className: "quiet", textContent: about }));
     const shape = [field("offset", `Move ${key} by`, "", 9), field("from", `Keep ${key} from`, "", 11), field("to", `Keep ${key} to`, "", 11)];
     for (const f of shape) f.addEventListener("change", () => shapeRow(tr));
+    const name = field("name", `Name for ${key}`, key);
+    name.addEventListener("input", showNames);
     tr.append(
       cell(take),
       where,
-      labelledCell("Name", field("name", `Name for ${key}`, key)),
+      labelledCell("Name", name),
       analog ? labelledCell("Unit", field("unit", `Unit for ${key}`, unit ?? "", 4)) : cell(),
       ...shape.map((f, i) => labelledCell(["Moved by", "Keep from", "Keep to"][i], f)),
     );
@@ -569,8 +572,33 @@ function openPage(): void {
   }
   const timeOf = (ticks: number, tb: { num: number; den: number }) => `${ticks < 0 ? "-" : ""}${timeText(Math.abs(ticks), tb)}`;
 
+  /** Each name as typed in the table, on the view, until a conversion gives the recording it. */
+  function showNames(): void {
+    const v = shapedView;
+    if (!v) return;
+    const names: Record<string, string> = {};
+    for (const tr of rowsOf()) {
+      const recorded = shownNames.get(tr.dataset.source!);
+      const typed = input(tr, "name")?.value.trim() ?? "";
+      if (recorded !== undefined && typed !== "") names[recorded] = typed;
+    }
+    v.names = names;
+  }
+
+  /** Take all, or take none where all are taken: a press switches between them. */
+  const allTaken = () => rowsOf().every((tr) => input(tr, "take")!.checked);
+  takeAll.addEventListener("click", () => {
+    const to = !allTaken();
+    for (const tr of rowsOf()) input(tr, "take")!.checked = to;
+    showTaken();
+  });
+
   /** The view shows the taken channels, in the table's order. */
   function showTaken(): void {
+    const [none, all] = takeAll.querySelectorAll(".swap > span");
+    const every = allTaken();
+    none.classList.toggle("off", !every);
+    all.classList.toggle("off", every);
     const v = shapedView;
     if (!v) return;
     const names = rowsOf()
@@ -765,9 +793,10 @@ function openPage(): void {
       void recordingInfo(view.getAttribute("src")!).then((info) => {
         recordingTimebase = info.timebase;
         captureInfo = info;
-        // The table's moves and trims, and its order, from a shaping before.
+        // The table's moves and trims, its order and its names, from a shaping before.
         for (const tr of rowsOf()) shapeRow(tr);
         showTaken();
+        showNames();
       });
       view.addEventListener("tickwave-shape", (e) => {
         const d = (e as CustomEvent<{ shape: Record<string, ChannelShape>; channels: string[] }>).detail;
@@ -1061,6 +1090,7 @@ function openPage(): void {
       for (const tr of rowsOf()) shapeRow(tr);
       for (const h of rows.querySelectorAll<HTMLTableRowElement>("tr.input")) alignRow(h);
       showTaken();
+      showNames();
       view.addEventListener("tickwave-shape", (e) => {
         const d = (e as CustomEvent<{ shape: Record<string, ChannelShape>; aligns: Record<string, number>; channels: string[] }>).detail;
         fillShape(d.shape, d.channels);

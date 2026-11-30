@@ -204,6 +204,47 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   await expect(problem).toHaveText("Each metadata line is key = value; this one isn't: no equals sign");
 });
 
+test("a channel renamed in the table shows under its new name in the view as it is typed, with no new shape; Take none and Take all switch every row", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { drawn: Set<string>; shapes: number };
+    [w.drawn, w.shapes] = [new Set(), 0];
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
+      if (this.textAlign === "left") w.drawn.add(text);
+      return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
+    };
+    addEventListener("tickwave-shape", () => w.shapes++, { capture: true });
+  });
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(["digital_3_0.bin", "digital_3_1.bin", "digital_3_2.bin"].map((f) => join(DATA, "saleae/identify-swd", f)));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  const shapes = () => page.evaluate(() => (window as unknown as { shapes: number }).shapes);
+  const before = await shapes();
+  const name = page.getByRole("textbox", { name: "Name for digital_3_0" });
+  await name.fill("");
+  await name.pressSequentially("SWCLK");
+  await expect.poll(() => page.evaluate(() => [...(window as unknown as { drawn: Set<string> }).drawn])).toContain("SWCLK");
+  expect(await view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names)).toEqual({ digital_3_0: "SWCLK" });
+  // The summary's line names it so too.
+  await expect(view.locator('[part~="fact-channels"]')).toHaveText("3 channels: SWCLK, digital_3_1, digital_3_2");
+  expect(await shapes()).toBe(before);
+  // Every row out, then in again; the button says what its next press does.
+  const takeAll = page.locator("#take-all");
+  const says = () => takeAll.locator(".swap > span:not(.off)").textContent();
+  const takes = () => page.locator("#channels input.take").evaluateAll((cs) => cs.map((c) => (c as HTMLInputElement).checked));
+  expect(await says()).toBe("Take none");
+  await takeAll.click();
+  expect(await takes()).toEqual([false, false, false]);
+  expect(await says()).toBe("Take all");
+  await page.locator("#channels input.take").nth(1).check();
+  expect(await says()).toBe("Take all");
+  await takeAll.click();
+  expect(await takes()).toEqual([true, true, true]);
+  expect(await says()).toBe("Take none");
+});
+
 test("a converted capture's Panel button opens the Decoders tab, which adds a decoder to it", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));

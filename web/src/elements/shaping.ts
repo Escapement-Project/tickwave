@@ -418,7 +418,7 @@ export class ShapingEditor {
       const d = this.#own(i);
       const tb = this.#host.loaded()!.info.timebase;
       const where = d === 0 ? "where it was recorded" : `${formatInterval(Math.abs(d), tb, readingStep(this.#host.loaded()!.info, [i]))} ${d > 0 ? "later" : "earlier"} than recorded`;
-      g.setAttribute("aria-label", `Move ${r.track.channel.name}, now ${where}. Left and right move it in time, with Shift further; up and down move its row.`);
+      g.setAttribute("aria-label", `Move ${this.#host.plot.shownName(r.track.channel)}, now ${where}. Left and right move it in time, with Shift further; up and down move its row.`);
     }
     // A group's grip on its head band, the first where the group heads more than one.
     const heads = this.#on && l ? l.heads.filter((h, k) => l.heads.findIndex((o) => o.group === h.group) === k) : [];

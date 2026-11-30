@@ -25,12 +25,13 @@ export function shownExtent(info: RecordingInfo, shown: readonly number[]): numb
 /**
  * The summary's facts by part name: "524 ms", "2 channels: SWCLK, SWDIO", "4.7 KiB". A view of some
  * of the channels names those, out of the recording's, "2 of 3 channels: TCKC, TMSC", and gives the
- * length they span; the size is still the file's.
+ * length they span; the size is still the file's. A channel `named` names, by its recorded name,
+ * goes under that name.
  */
-export function summaryFacts(info: RecordingInfo, shown?: readonly number[]): [part: string, text: string][] {
+export function summaryFacts(info: RecordingInfo, shown?: readonly number[], named?: ReadonlyMap<string, string>): [part: string, text: string][] {
   const all = info.channels.map((_, i) => i);
   const indices = shown && shown.length > 0 ? [...new Set(shown)] : all;
-  const names = indices.map((i) => info.channels[i].name);
+  const names = indices.map((i) => named?.get(info.channels[i].name) ?? info.channels[i].name);
   const n = info.channels.length;
   const count = indices.length === n ? `${n} channel${n === 1 ? "" : "s"}` : `${indices.length} of ${n} channels`;
   const facts: [string, string][] = [
