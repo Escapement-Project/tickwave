@@ -332,7 +332,7 @@ export class Plot {
   annotations: Resolved | null = null;
   /** The aliases of decoded items among the annotations, by id: the anchor their lane and label sit
    * at in every state, and how they look. */
-  aliasNotes: ReadonlyMap<string, { readonly anchor: number; readonly look: "current" | "pending" | "missing"; readonly cut?: string | null }> = new Map();
+  aliasNotes: ReadonlyMap<string, { readonly anchor: number; readonly look: "current" | "pending" | "missing" }> = new Map();
   /** The annotation lane shows even with nothing in it, as while a page edits the annotations. */
   keepLane = false;
   /** Said in a kept lane where no annotation falls on a shown channel, anywhere in the recording.
@@ -888,10 +888,7 @@ export class Plot {
 
     const revealX = this.reveal ?? Infinity;
     const lane = this.laneNotes();
-    const noteIns: NoteIn[] = lane.map((a) => {
-      const alias = this.aliasNotes.get(a.id);
-      return { id: a.id, start: a.start, end: a.end, label: a.label, at: alias?.anchor, cut: alias?.cut };
-    });
+    const noteIns: NoteIn[] = lane.map((a) => ({ id: a.id, start: a.start, end: a.end, label: a.label, at: this.aliasNotes.get(a.id)?.anchor }));
     const noteFont = this.#font(this.config.labelPx);
     this.notes = this.config.lanes > 0 && l.laneHeight > 0
       ? layoutNotes(noteIns, (t) => this.xAt(t), l.plotLeft, l.plotRight, this.config.lanes, (s) => this.measure(s, noteFont))

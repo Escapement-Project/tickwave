@@ -1,8 +1,8 @@
 // The annotation lane: spans as brackets, points as ticks, each with its label where it fits.
 // Brackets take lanes first, in order of start, so a long label never pushes a later bracket out.
 // Then each label goes in the room its lane leaves around its bracket: whole if it fits, cut with
-// an ellipsis if not, from its `cut` form where it has one, and left off when fewer than six
-// characters would show. A bracket with no free lane is not drawn.
+// an ellipsis if not, and left off when fewer than six characters would show. A bracket with no
+// free lane is not drawn.
 
 import { elide } from "./fit.ts";
 
@@ -14,9 +14,6 @@ export interface NoteIn {
   /** Where the note takes its lane and its label, as a point there, whatever its span: an alias of
    * a decoded item, at its anchor in every state. Its bracket is still drawn over its span. */
   readonly at?: number;
-  /** The label in the order it is cut from, where the whole doesn't fit: an alias's with its
-   * item's figures first. */
-  readonly cut?: string | null;
 }
 
 export interface NoteOut {
@@ -33,13 +30,6 @@ export interface NoteOut {
   /** The extent the note takes in its lane: bracket and label. */
   readonly left: number;
   readonly right: number;
-}
-
-/** An alias's label, which joins its own words and its item's (ANNOTATIONS.md, "Decoded items":
- * "30 MHz asked: 17,201 transfers, …"), in the order a lane cuts it from: the item's figures first,
- * its own words after them. Null where it joins none. */
-export function figuresFirst(label: string | null, own: string | null | undefined): string | null {
-  return label && own && label.startsWith(`${own}: `) ? `${label.slice(own.length + 2)} (${own})` : null;
 }
 
 export function layoutNotes(
@@ -98,13 +88,12 @@ export function layoutNotes(
           if (px + 4 + w <= Math.min(hi, right)) [label, labelX] = [p.n.label, px + 4];
           else if (px - 4 - w >= Math.max(lo, left)) [label, labelX] = [p.n.label, px - 4 - w];
           else {
-            const cut = elide(p.n.cut ?? p.n.label, Math.min(hi, right) - px - 4, measure);
+            const cut = elide(p.n.label, Math.min(hi, right) - px - 4, measure);
             if (cut) [label, labelX] = [cut, px + 4];
           }
         } else {
           const room = Math.min(hi, right) - Math.max(lo, left);
-          const whole = measure(p.n.label) <= room;
-          const cut = whole ? p.n.label : elide(p.n.cut ?? p.n.label, room, measure);
+          const cut = elide(p.n.label, room, measure);
           if (cut) {
             const w = measure(cut);
             const centre = (p.x0 + p.x1) / 2;

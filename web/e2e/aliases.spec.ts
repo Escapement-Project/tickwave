@@ -116,6 +116,26 @@ async function xOf(view: Locator, t: number): Promise<number> {
 }
 
 test.describe("a view", () => {
+  test("at 390, an alias's label cut in the lane keeps its own words first, its item's figures after them", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      const w = window as unknown as { drawn: Set<string> };
+      w.drawn = new Set();
+      const fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
+        w.drawn.add(text);
+        return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
+      };
+    });
+    // late-read's anchor a little before the window's middle: room for about half its label.
+    await open(page, `view&window=${AROUND}`);
+    await settled(page.locator("#v"));
+    const cut = () =>
+      page.evaluate((whole) => [...(window as unknown as { drawn: Set<string> }).drawn].filter((t) => t.endsWith("…") && t.length > 1 && (whole.startsWith(t.slice(0, -1)) || t.startsWith("Read AP"))), LATE.label);
+    await expect.poll(async () => (await cut()).length).toBeGreaterThan(0);
+    expect(await cut()).toEqual([expect.stringMatching(/^A late read: /)]);
+  });
+
   test("draws an alias at its anchor: current from the record, missing once a setting loses its item, current again set back", async ({ page }) => {
     await open(page, `view&window=${AROUND}&style=${STYLE}`);
     const view = page.locator("#v");

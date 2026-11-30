@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { figuresFirst, layoutNotes } from "../src/render/notes.ts";
+import { layoutNotes } from "../src/render/notes.ts";
 import { elide, fitName } from "../src/render/fit.ts";
 import { timeAxis } from "../src/render/axis.ts";
 import { ratio, runTable } from "./tables.ts";
@@ -82,24 +82,15 @@ test("notes: an alias takes its lane and its label at its anchor, its bracket ov
   assert.deepEqual(plain.map((n) => n.id), ["x"]);
 });
 
-test("notes: a label that doesn't fit is cut from its cut form, an alias's item's figures first; one that fits is whole", () => {
+test("notes: an alias's label that doesn't fit is cut from its start, its own words first and its item's figures after them; one that fits is whole", () => {
   const label = "30 MHz asked: 17,201 transfers, 84 WAIT";
-  const cut = "17,201 transfers, 84 WAIT (30 MHz asked)";
-  const note = (end: number) => ({ id: "s", start: 0, end, label, cut });
-  // 228 px of room: 38 characters, one short of the whole label's 39; 37 of the cut form and an
-  // ellipsis.
-  assert.equal(layoutNotes([note(228)], (t) => t, 0, 228, 1, measure)[0].label, "17,201 transfers, 84 WAIT (30 MHz ask…");
+  const note = (end: number) => ({ id: "s", start: 0, end, label });
+  // 228 px of room: 38 characters, one short of the whole label's 39; 37 of it and an ellipsis.
+  assert.equal(layoutNotes([note(228)], (t) => t, 0, 228, 1, measure)[0].label, "30 MHz asked: 17,201 transfers, 84 WA…");
   // 240 px holds the whole.
   assert.equal(layoutNotes([note(240)], (t) => t, 0, 240, 1, measure)[0].label, label);
-  // At an anchor, as an alias takes its label: 116 px right of it, cut from the same form.
-  assert.equal(layoutNotes([{ ...note(300), at: 100 }], (t) => t, 0, 220, 1, measure)[0].label, "17,201 transfers,…");
-});
-
-test("figuresFirst: an alias's own words after its item's figures; a label that joins none has no such form", () => {
-  assert.equal(figuresFirst("30 MHz asked: 17,201 transfers, 84 WAIT", "30 MHz asked"), "17,201 transfers, 84 WAIT (30 MHz asked)");
-  assert.equal(figuresFirst("17,201 transfers, 84 WAIT", null), null);
-  assert.equal(figuresFirst("30 MHz asked", "30 MHz asked"), null);
-  assert.equal(figuresFirst(null, "30 MHz asked"), null);
+  // At an anchor, as an alias takes its label: 116 px right of it, its own words kept.
+  assert.equal(layoutNotes([{ ...note(300), at: 100 }], (t) => t, 0, 220, 1, measure)[0].label, "30 MHz asked: 17,2…");
 });
 
 test("elide: at least six characters, or nothing", () => {
