@@ -5,7 +5,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const VIEW = "/e2e/pages/view.html";
 const RECORD = "fixtures/decoding.record.tickwave";
@@ -172,6 +172,42 @@ test("the Panel button opens the panel and puts it away, the selection kept and 
   expect(await button.boundingBox()).toEqual(at);
   await button.click();
   await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
+});
+
+test("the List's Copy copies the rows it shows as text, a row a line, its columns tab-separated, and Download saves the same; a filter leaves rows out of both", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=377000000%20379000000`);
+  await clickTrack(page, view, 377_120_000);
+  await view.locator("[role=tab][data-tab=list]").click();
+  const body = view.locator(".panel .body");
+  const picked = body.locator(".row.picked");
+  await expect(picked).toBeVisible();
+  await body.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect.poll(async () => (await seen<string>(page, "copied")).length).toBe(1);
+  const text = (await seen<string>(page, "copied"))[0];
+  const lines = text.split("\n").slice(0, -1);
+  expect(lines).toHaveLength(Number(await picked.getAttribute("aria-setsize")));
+  // The selected read's row, column by column as the List shows it.
+  const kind = picked.locator(".kind");
+  const columns = [
+    await picked.locator(".time").textContent(),
+    ...((await kind.count()) > 0 ? [await kind.textContent()] : []),
+    await picked.locator(".label").textContent(),
+    (await picked.locator(".mark").count()) > 0 ? "!" : "",
+  ];
+  expect(lines[Number(await picked.getAttribute("aria-posinset")) - 1].split("\t")).toEqual(columns);
+  expect(columns[columns.length - 2]).toBe(READ_LABEL);
+  const download = page.waitForEvent("download");
+  await body.getByRole("button", { name: "Download", exact: true }).click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe("wire.tsv");
+  expect(readFileSync((await saved.path())!, "utf8")).toBe(text);
+  // Transfers left out: the copy holds the other kinds' rows alone.
+  await body.getByRole("button", { name: "transfer", exact: true }).click();
+  await body.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect.poll(async () => (await seen<string>(page, "copied")).length).toBe(2);
+  const rest = (await seen<string>(page, "copied"))[1].split("\n").slice(0, -1);
+  expect(rest.length > 0 && rest.length < lines.length, `${rest.length} of ${lines.length}`).toBe(true);
+  expect(rest.filter((l) => l.split("\t")[1] === "transfer")).toEqual([]);
 });
 
 test("over a recording with nothing to decode, the Panel button opens the Decoders tab, which adds a decoder; no decode loads before it", async ({ page }) => {

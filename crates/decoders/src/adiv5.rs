@@ -876,7 +876,8 @@ pub fn mem_schema() -> Schema {
     Schema::new(vec![
         KindDecl::new("context")
             .with_fields(vec![field("access", FieldType::Name(vec![name("DRW")]))]),
-        mem("mem-read", "read"),
+        // A read's bytes are what a log or a string in the target's memory says: its text.
+        mem("mem-read", "read").with_text(MEM_VALUE),
         mem("mem-write", "write"),
     ])
     .with_reasons([

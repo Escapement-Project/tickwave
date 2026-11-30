@@ -528,7 +528,17 @@ export class DecodePanel {
       this.#renderList();
     });
     marked.title = "Only the items marked on their tracks: those decoding cut short, or that hold a value it couldn't know";
-    choosers.append(marked);
+    const copy = el("button", null, "Copy");
+    copy.type = "button";
+    copy.dataset.key = "copy rows";
+    copy.title = "Copy the rows shown as text, a row a line, the columns tab-separated";
+    copy.addEventListener("click", () => void this.#rowsText().then((t) => t !== null && this.#host.copy(t)));
+    const save = el("button", null, "Download");
+    save.type = "button";
+    save.dataset.key = "download rows";
+    save.title = "Download the rows shown as a tab-separated text file";
+    save.addEventListener("click", () => void this.#rowsText().then((t) => t !== null && this.#download(`${info?.id ?? "items"}.tsv`, t)));
+    choosers.append(marked, copy, save);
     const rows = el("div", "rows");
     rows.tabIndex = 0;
     rows.setAttribute("role", "listbox");
@@ -549,6 +559,28 @@ export class DecodePanel {
     this.#active = -1;
     this.#picked = null;
     this.#fetchList(true, true);
+  }
+
+  /** Every row the List shows, as its kinds and "marked only" leave them, as text: a row a line,
+   * its time, its kind where the List names each row's, its label, and "!" where its track marks
+   * it, tab-separated. Null while the decode is still being read, as the List then says. */
+  async #rowsText(): Promise<string | null> {
+    const a = this.#listAnalysis();
+    const hidden = [...(this.#hidden.get(a) ?? [])];
+    const first = await this.#host.list(a, hidden, this.#conditions, [0, 1], null);
+    if (!first || first.reading) return null;
+    const page = await this.#host.list(a, hidden, this.#conditions, [0, first.total], null);
+    if (!page || page.reading) return null;
+    return page.rows.map((r) => [r.time, ...(r.kind === null ? [] : [r.kind]), r.label, r.condition ? "!" : ""].join("\t") + "\n").join("");
+  }
+
+  /** Saves `text` as a file named `name`, as a download. */
+  #download(name: string, text: string): void {
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type: "text/tab-separated-values" })), download: name });
+    this.#body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 0);
   }
 
   #toggle(text: string, on: boolean, click: () => void): HTMLButtonElement {

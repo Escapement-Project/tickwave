@@ -495,7 +495,7 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     assert_eq!(s.list(0, &[], false, 0..1, Some(fifth))["row"], 4);
     let conditions = s.list(0, &[], true, 0..1000, None);
     assert!(conditions["total"].as_u64().unwrap() <= list["total"].as_u64().unwrap());
-    // No reference decoder declares its text: the tab answers none.
+    // SWD declares no text: the tab answers none.
     assert_eq!(s.text(0, 0..10)["total"], 0);
     assert!(
         s.select(
@@ -508,6 +508,38 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
         )
         .is_null()
     );
+}
+
+/// MEM-AP's reads give its text, each read's bytes in memory order, as the synthetic capture's
+/// reads of DRW hold them: 0, then 2654435761, then twice that, wrapping.
+#[test]
+fn mem_aps_text_is_its_reads_words() {
+    let recipe = format!(
+        "{SYNTHETIC}\n[[decode]]\nid = \"adi\"\ndecoder = \"adiv5\"\nversion = 1\ninputs = {{ transfers = {{ analysis = \"wire\" }} }}\n\n[[decode]]\nid = \"mem\"\ndecoder = \"mem-ap\"\nversion = 1\ninputs = {{ accesses = {{ analysis = \"adi\" }} }}\n"
+    );
+    let (_, held) = served(synthetic(2000, false));
+    let mut s = Session::bind(held, &tables(&recipe), vec![]).unwrap();
+    // The first reads, from the start.
+    s.window(&window(0, 400_000, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    settle(&mut s, |s| s.text(2, 0..1)["reading"] == false);
+    let text = s.text(2, 0..1);
+    let line = text["lines"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let shown = |b: u8| match b {
+        0x20..=0x7e => char::from(b).to_string(),
+        b'\n' => "\\n".to_owned(),
+        b'\r' => "\\r".to_owned(),
+        _ => format!("\\x{b:02x}"),
+    };
+    let words: String = (0u32..3)
+        .flat_map(|k| k.wrapping_mul(2_654_435_761).to_le_bytes())
+        .map(shown)
+        .collect();
+    assert!(line.starts_with(&words), "{line:?} starts {words:?}");
+    assert_eq!(s.text(1, 0..1)["total"], 0, "ADIv5 declares none");
 }
 
 #[test]
