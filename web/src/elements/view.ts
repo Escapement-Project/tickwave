@@ -47,6 +47,8 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
 .stage { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; background: inherit; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
   padding: 6px 10px 6px 14px; position: sticky; top: var(--tickwave-toolbar-top, 0px); z-index: 2; background: inherit; }
+/* While stuck, rows pass under it: a hairline marks its foot, a shadow that takes no height. */
+.toolbar.stuck { box-shadow: 0 1px 0 var(--hair, GrayText); }
 .toolbar .group { display: flex; gap: 4px; align-items: center; }
 .toolbar .panel-open[aria-expanded=true] { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); border-color: var(--ink, CanvasText); }
 /* The roles the sidecar declares, on the toolbar's line between its groups: one line, so roles
@@ -307,6 +309,8 @@ export class TickwaveView extends TickwaveElement {
   #wheelZooms = false;
   /** The pointer is on the time axis, as the last move found it. */
   #onAxis = false;
+  /** The frame that looks at whether the toolbar is stuck, once asked for. */
+  #stuckFrame = 0;
   #nextCursor: "a" | "b" = "a";
   #stepIndex = -1;
   #windowEventQueued = false;
@@ -493,6 +497,7 @@ export class TickwaveView extends TickwaveElement {
     registryEvents.addEventListener("tickwave-head", this.#onHead);
     this.#label.forget();
     addEventListener("scroll", this.#label.onScroll, { capture: true, passive: true });
+    addEventListener("scroll", this.#onScrolled, { capture: true, passive: true });
   }
 
   override disconnectedCallback(): void {
@@ -502,6 +507,7 @@ export class TickwaveView extends TickwaveElement {
     this.#seen.disconnect();
     registryEvents.removeEventListener("tickwave-head", this.#onHead);
     removeEventListener("scroll", this.#label.onScroll, { capture: true });
+    removeEventListener("scroll", this.#onScrolled, { capture: true });
     this.#files.close(false);
   }
 
@@ -1472,8 +1478,34 @@ export class TickwaveView extends TickwaveElement {
     this.#readout.clear();
   }
 
+  /** A scroll anywhere: whether the toolbar is stuck, looked at once in the next frame. */
+  readonly #onScrolled = () => {
+    if (this.#stuckFrame) return;
+    this.#stuckFrame = requestAnimationFrame(() => {
+      this.#stuckFrame = 0;
+      this.#markStuck();
+    });
+  };
+
+  /** Marks the toolbar stuck while it sits at the page's offset with the stage's top past it, rows
+   * passing under it: not at rest, and not once the plot's foot carries it up. */
+  #markStuck(): void {
+    const bar = this.root.querySelector<HTMLElement>(".toolbar")!;
+    let stuck = false;
+    const offset = this.open ? parseFloat(getComputedStyle(bar).top) : NaN;
+    if (Number.isFinite(offset)) {
+      const page = scroller(this);
+      const origin = page && page !== document.scrollingElement ? page.getBoundingClientRect().top + page.clientTop : 0;
+      const at = bar.getBoundingClientRect().top - origin;
+      const stage = bar.parentElement!.getBoundingClientRect().top - origin;
+      stuck = Math.abs(at - offset) < 0.5 && stage < offset - 0.5;
+    }
+    bar.classList.toggle("stuck", stuck);
+  }
+
   #sized(): void {
     this.#label.forget();
+    this.#onScrolled();
     const width = this.#plotBox.clientWidth;
     const height = this.#plotBox.clientHeight;
     if (width === this.#size.width && Math.abs(height - this.#size.height) < 1) return;

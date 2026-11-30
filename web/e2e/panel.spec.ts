@@ -283,6 +283,27 @@ for (const width of [1280, 390]) {
   });
 }
 
+test("the stuck toolbar has a hairline under it, taking no height: none at rest, there while rows pass under it, gone once the plot's foot carries it up", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 700 });
+  const style = "margin-bottom: 1500px; --tickwave-toolbar-top: 40px; --hair: rgb(200, 0, 0)";
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent(style)}`);
+  await view.locator(".toolbar button.panel-open").click();
+  await expect(view.locator(".panel")).toBeVisible();
+  const shadow = () => view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".toolbar")!).boxShadow);
+  const bar = await rectOf(view, ".toolbar");
+  expect(await shadow()).toBe("none");
+  await page.evaluate((y) => window.scrollBy(0, y), bar.top - 40 + 100);
+  await expect.poll(shadow).toContain("rgb(200, 0, 0)");
+  const stuck = await rectOf(view, ".toolbar");
+  expect([stuck.top, stuck.height]).toEqual([40, bar.height]);
+  await page.evaluate((y) => window.scrollBy(0, y), (await rectOf(view, ".plot")).bottom - stuck.bottom + 50);
+  await expect.poll(async () => (await rectOf(view, ".toolbar")).top).toBeLessThan(40);
+  await expect.poll(shadow).toBe("none");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(async () => (await rectOf(view, ".toolbar")).top).toBe(bar.top);
+  await expect.poll(shadow).toBe("none");
+});
+
 test("--tickwave-toolbar-top: none keeps the toolbar in its place, top falling back to auto", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 700 });
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-bottom: 1500px; --tickwave-toolbar-top: none")}`);
