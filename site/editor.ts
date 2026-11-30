@@ -7,9 +7,11 @@
 // serves it, or downloads it.
 
 import { bundledSidecar, readSidecar, type Annotation, type RecordingInfo, type Role, type TickwaveView } from "tickwave";
+import type { Analysis } from "../web/src/annotations.ts";
 import type { Edit, Fields, FromWorker, HandAnnotation, ToWorker } from "../web/src/convert/protocol.ts";
 import { formatInterval } from "../web/src/readouts.ts";
-import { idFrom, timeText } from "./editor-fields.ts";
+import type { Note } from "./carry.ts";
+import { idFrom, shifted, timeText } from "./editor-fields.ts";
 
 /** Where a recording's sidecar comes from, and where it goes. */
 export interface Sidecar {
@@ -23,11 +25,26 @@ export interface Sidecar {
   file: File | null;
   /** Where `tickwave open` takes the file back, or null: the page downloads it. */
   save: string | null;
+  /** While the view shapes: the ticks a note on `channels` is drawn moved by, its channel's move
+   * where it is on one. The form shows a note where it is drawn; the file holds it unmoved. */
+  moved?: (channels: readonly string[]) => number;
+  /** The notes go into the sidecar of the recording Save writes, not into a file of their own. */
+  held?: boolean;
+  /** `file` was written here and is saved nowhere yet: the editor reads it at once. */
+  written?: boolean;
 }
 
 export interface Editor {
-  /** Whether there are changes not yet saved or downloaded. */
+  /** Whether there are changes not yet saved or downloaded; with `held`, whether there are notes. */
   readonly unsaved: boolean;
+  /** The hand-written file as edited; null until the editor has read it. */
+  readonly text: string | null;
+  /** The hand-written file's notes, each with its ticks as the file holds them. */
+  notes(): Note[];
+  /** The file's `[[decode]]` tables, which take the view's decoders as the reader changes them. */
+  tables(): readonly Analysis[];
+  /** The view's shape changed: the list and the form show the notes where they are now drawn. */
+  shaped(): void;
   /** Puts the editor away for another recording. */
   close(): void;
 }
@@ -66,6 +83,20 @@ class EditWorker {
   end(): void {
     this.#worker?.terminate();
     this.#worker = null;
+  }
+}
+
+/** A new hand-written file for the recording named `recording` whose content id is `id`, holding
+ * `notes` and `tables` in order. */
+export async function newSidecar(recording: string, id: string, notes: readonly Fields[], tables: readonly Analysis[]): Promise<string> {
+  const worker = new EditWorker();
+  try {
+    let { text } = await worker.run("", { op: "start", recording, recording_id: id });
+    for (const [index, fields] of notes.entries()) ({ text } = await worker.run(text, { op: "insert", index, fields }));
+    if (tables.length > 0) ({ text } = await worker.run(text, { op: "decode", tables }));
+    return text;
+  } finally {
+    worker.end();
   }
 }
 
@@ -111,6 +142,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   let etag: string | null = null;
   let hand: HandAnnotation[] = [];
   let resolved: Annotation[] = [];
+  /** The file's `[[decode]]` tables, as it was last read. */
+  let decodeTables: readonly Analysis[] = [];
   /** The roles the sidecar declares, for the paint field's list. */
   let roles: readonly Role[] = [];
   let current: Current = null;
@@ -148,15 +181,22 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   const UNWRITTEN = "The decoders' change can't go into the sidecar";
   // A new file reads as one not saved yet until its first save, not as one with changes.
   const showState = () => {
-    state.textContent = text === null ? "" : saved === null ? "New sidecar, not saved yet" : text === saved ? "" : "Changes not saved";
+    state.textContent = text === null || sidecar.held ? "" : saved === null ? "New sidecar, not saved yet" : text === saved ? "" : "Changes not saved";
   };
+  const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 : text !== saved);
   const warnOnLeave = (e: BeforeUnloadEvent) => {
-    if (text !== null && text !== saved) e.preventDefault();
+    if (unsaved()) e.preventDefault();
   };
+  /** The ticks a note on `channels` is drawn moved by. */
+  const moved = (channels: readonly string[] | null | undefined) => sidecar.moved?.(channels ?? []) ?? 0;
+  /** The move of the channels the form ticks, as its times were last written: they say where the
+   * note is drawn, so a move of those channels moves them too. */
+  let formMoved = 0;
   on(window, "beforeunload" as keyof HTMLElementEventMap, warnOnLeave as (e: Event) => void);
 
   saveButton.textContent = sidecar.save ? "Save the sidecar" : "Download the sidecar";
-  nameLine.textContent = sidecar.save ? `to ${ownName}, beside the recording` : `as ${ownName}`;
+  saveButton.hidden = sidecar.held === true;
+  nameLine.textContent = sidecar.held ? "The notes go into the sidecar of the recording Save writes." : sidecar.save ? `to ${ownName}, beside the recording` : `as ${ownName}`;
 
   /** Reads the file to edit, or starts one. */
   async function start(): Promise<boolean> {
@@ -183,10 +223,10 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       }
       const read = await worker.run(from, null);
       const whole = await readSidecar(sidecar.src, read.text, sidecar.annotations);
-      [resolved, roles] = [whole.annotations, whole.roles];
+      [resolved, roles, decodeTables] = [whole.annotations, whole.roles, whole.analyses ?? []];
       text = read.text;
       // A new file is a change until it is saved; one read from its place or the bundle is not.
-      saved = sidecar.annotations || sidecar.file || bundled ? read.text : null;
+      saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? read.text : null;
       hand = read.hand;
     } catch (e) {
       // Said beside the button: the panel stays closed.
@@ -237,6 +277,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     let next: { text: string; hand: HandAnnotation[] };
     let list: Annotation[];
     let declared: readonly Role[];
+    let read: readonly Analysis[];
     try {
       next = await worker.run(text, edit);
     } catch (e) {
@@ -245,7 +286,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     }
     try {
       const whole = await readSidecar(sidecar.src, next.text, sidecar.annotations);
-      [list, declared] = [whole.annotations, whole.roles];
+      [list, declared, read] = [whole.annotations, whole.roles, whole.analyses ?? []];
     } catch (e) {
       say(noteProblem, "The sidecar wouldn't check with that change:", message(e).split("\n").filter(Boolean));
       return false;
@@ -254,6 +295,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     hand = next.hand;
     resolved = list;
     roles = declared;
+    decodeTables = read;
     view.annotationsText = text;
     renderList();
     showState();
@@ -269,7 +311,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       const pick = Object.assign(document.createElement("button"), { type: "button", className: "pick" });
       const isCurrent = (current?.kind === "hand" && current.index === index && index >= 0) || (current?.kind === "generated" && current.id === a.id);
       pick.setAttribute("aria-current", String(isCurrent));
-      const when = a.end === null ? formatInterval(a.start, tb) : `${formatInterval(a.start, tb)} to ${formatInterval(a.end, tb)}`;
+      const d = moved(a.channels);
+      const when = a.end === null ? formatInterval(a.start + d, tb) : `${formatInterval(a.start + d, tb)} to ${formatInterval(a.end + d, tb)}`;
       pick.append(
         Object.assign(document.createElement("span"), { className: "what", textContent: [a.id, a.kind, a.label].filter(Boolean).join(" · ") }),
         Object.assign(document.createElement("span"), { className: "when", textContent: when }),
@@ -321,6 +364,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   );
   f.measure.replaceChildren(...info.channels.filter((c) => c.kind === "digital").map((c) => Object.assign(document.createElement("option"), { value: c.name, textContent: c.name })));
   const ticks = () => [...channelBox.querySelectorAll<HTMLInputElement>("input")];
+  const ticked = () => ticks().filter((t) => t.checked).map((t) => t.value);
 
   /** The time field's value for the file: ticks when it is a whole number, else the text. */
   const time = (v: string): string | number | undefined => {
@@ -359,10 +403,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     const measure = generated?.measure ?? raw?.measure;
     f.what.value = asText(measure?.what);
     if (measure) f.measure.value = measure.channel;
-    f.start.value = shown ? String(timeText(shown.start, tb)) : asText(raw?.start);
-    f.end.value = shown ? (shown.end === null ? "" : String(timeText(shown.end, tb))) : asText(raw?.end);
+    const d = moved(shown ? shown.channels : raw?.channels);
+    f.start.value = shown ? String(timeText(shown.start + d, tb)) : asText(shifted(raw?.start, d, tb));
+    f.end.value = shown ? (shown.end === null ? "" : String(timeText(shown.end + d, tb))) : asText(shifted(raw?.end, d, tb));
     const chosen = new Set(shown ? (shown.channels ?? []) : (raw?.channels ?? []));
     for (const t of ticks()) t.checked = chosen.has(t.value);
+    formMoved = moved(ticked());
     // An alias takes any field it leaves empty from the annotation it names: shown, not written.
     const inherited = ref ? shown : undefined;
     for (const k of ["label", "kind"] as const) f[k].placeholder = inherited?.[k] ?? "";
@@ -402,6 +448,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       f.start.value = String(timeText(a, tb));
       f.end.value = "";
     } else return false;
+    formMoved = moved(ticked());
     return true;
   }
 
@@ -410,11 +457,13 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     const out: Fields = { id: f.id.value.trim() };
     const ref = current?.kind === "new" ? current.ref : current?.kind === "hand" ? (hand[current.index]?.ref ?? null) : null;
     if (!ref) {
-      const start = time(f.start.value);
-      const end = time(f.end.value);
+      const channels = ticked();
+      // Where it is drawn, less the move the file doesn't hold.
+      const d = -moved(channels);
+      const start = shifted(time(f.start.value), d, tb);
+      const end = shifted(time(f.end.value), d, tb);
       if (start !== undefined) out.start = start;
       if (end !== undefined) out.end = end;
-      const channels = ticks().filter((t) => t.checked).map((t) => t.value);
       if (channels.length > 0) out.channels = channels;
     }
     for (const k of ["label", "kind", "text", "paint"] as const) {
@@ -430,6 +479,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (current?.kind === "new" && !idTyped) f.id.value = idFrom(f.label.value || f.label.placeholder || f.kind.value, new Set(resolved.map((a) => a.id)));
   });
   on(f.id, "input", () => (idTyped = true));
+  // Ticked otherwise, the times still say where the note is to be drawn.
+  on(channelBox, "change", () => (formMoved = moved(ticked())));
   on(byId("note-take"), "click", () => {
     if (!takeSpan()) say(noteProblem, "There's no selection or cursor A to take: drag along the time axis, or click to place cursor A.");
   });
@@ -519,10 +570,35 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   list.replaceChildren();
   say(problem, null);
   state.textContent = "";
+  if (sidecar.written) starting = start();
 
   return {
     get unsaved() {
-      return text !== null && text !== saved;
+      return unsaved();
+    },
+    get text() {
+      return text;
+    },
+    shaped() {
+      if (text === null) return;
+      renderList();
+      if (current?.kind === "generated") return edit(current);
+      const d = moved(ticked()) - formMoved;
+      if (current === null || d === 0) return;
+      f.start.value = asText(shifted(time(f.start.value), d, tb));
+      f.end.value = asText(shifted(time(f.end.value), d, tb));
+      formMoved += d;
+    },
+    tables() {
+      return decodeTables;
+    },
+    notes() {
+      const own = new Map(resolved.filter((a) => a.source === null).map((a) => [a.id, a]));
+      return hand.flatMap((h) => {
+        const a = own.get(h.id);
+        if (h.ref !== undefined) return [{ fields: h, start: 0, end: null, channels: null }];
+        return a ? [{ fields: h, start: a.start, end: a.end, channels: a.channels }] : [];
+      });
     },
     close() {
       abort.abort();

@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { v0Copy } from "../test/saleae-v0.ts";
+import { timeText } from "../../site/editor-fields.ts";
 
 const PAGE = "/dist/site/open.html";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -218,4 +219,99 @@ test("a converted capture's Panel button opens the Decoders tab, which adds a de
   await port.selectOption({ index: 1 });
   await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { decoder: string }[] }).decoders.map((d) => d.decoder))).toEqual(["clock"]);
+});
+
+test("a converted capture takes notes and decoders, and Save carries them into the saved recording's new sidecar: a note on one channel moves with it, the rest keep their time, a decoder stays on the channels kept", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  // A tick is 100 ns, the VCD's timescale.
+  const t = (ticks: number) => String(timeText(ticks, { num: 10_000_000, den: 1 }));
+  await page.locator("#edit").click();
+  await expect(page.locator("#editor")).toBeVisible();
+  await expect(page.locator("#sidecar-name")).toHaveText("The notes go into the sidecar of the recording Save writes.");
+  await expect(page.getByRole("button", { name: "Download the sidecar" })).toBeHidden();
+  // Cursor A at the middle of the view, which a new note needs; its fields then take ticks.
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Enter");
+  const note = async (label: string, start: string, end: string, channel: string | null) => {
+    await page.getByRole("button", { name: "New annotation" }).click();
+    await page.locator("#note-label").fill(label);
+    await page.locator("#note-start").fill(start);
+    await page.locator("#note-end").fill(end);
+    if (channel) await page.locator(`#note-channels input[value="libsigrok.${channel}"]`).check();
+    await page.locator("#note-apply").click();
+    await expect(page.locator("#note-problem")).toBeHidden();
+  };
+  await note("On D1", "5000", "6000", "D1");
+  await note("On none", "5000", "", null);
+  await note("Before D2's kept", "1000", "", "D2");
+  await expect(page.locator("#notes li")).toHaveCount(3);
+  const pick = (id: string) => page.locator("#notes .pick").filter({ hasText: id });
+  await pick("on-d1").click();
+  await expect(page.locator("#note-start")).toHaveValue("5000");
+
+  // A clock on D1, and one on D7, which Save leaves out.
+  await view.locator(".toolbar button.panel-open").click();
+  const body = view.locator(".panel .body");
+  for (const channel of ["libsigrok.D1", "libsigrok.D7"]) {
+    await body.getByRole("button", { name: "Clock", exact: true }).click();
+    await body.locator(".adding select").first().selectOption(channel);
+    await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+  }
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
+  await page.getByLabel("Take libsigrok.D7", { exact: true }).uncheck();
+
+  // D1 moved 1 µs earlier, which starts the recording there; D2 kept from 200 µs. Both renamed
+  // from the VCD scope's names.
+  for (const [label, value] of [
+    ["Move libsigrok.D1 by", "-10"],
+    ["Keep libsigrok.D2 from", "2000"],
+    ["Name for libsigrok.D1", "D1"],
+    ["Name for libsigrok.D2", "D2"],
+  ]) {
+    await page.getByLabel(label, { exact: true }).fill(value);
+    await page.getByLabel(label, { exact: true }).press("Tab");
+  }
+  // The note on D1 moves with it, in the editor's form, its list and the view; the file holds it
+  // where it was.
+  await expect(page.locator("#note-start")).toHaveValue(t(4990));
+  await expect(page.locator("#note-end")).toHaveValue(t(5990));
+  await page.locator("#note-apply").click();
+  await expect(pick("on-d1").locator(".when")).toHaveText(`${t(4990)} to ${t(5990)}`);
+  await expect(pick("on-none").locator(".when")).toHaveText(t(5000));
+  await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("on-d1"));
+  const w = await view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
+  expect((w.start + w.end) / 2).toBe(5490);
+  await pick("on-none").click();
+  await pick("on-d1").click();
+  await expect(page.locator("#note-start")).toHaveValue(t(4990));
+
+  await save(page);
+  await expect(page.locator("#found")).toContainText("The new sidecar holds 3 notes and 1 decoder from the capture, 1 outside what was kept. Left out: 1 decoder on channels not kept.");
+  await expect(view).not.toHaveAttribute("shaping");
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id))).toEqual(["clock"]);
+  await expect(page.locator("#edit-state")).toHaveText("New sidecar, not saved yet");
+  await page.locator("#edit").click();
+  await expect(page.locator("#notes li")).toHaveCount(3);
+  const contentId = await page.locator("#facts dd").last().textContent();
+  const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
+  expect(d.suggestedFilename()).toBe("demo-logic.annotations.toml");
+  // Everything 1 µs later where the recording now starts; D1's note moved back with D1; the clock
+  // on D1 by its new name, in a file of the version that holds decoders.
+  expect(readFileSync((await d.path())!, "utf8")).toBe(
+    `format = "tickwave-annotations/1.1"\nrecording = "demo-logic.tickwave"\nrecording_id = "${contentId}"\n` +
+      `\n[[decode]]\nid = "clock"\ndecoder = "clock"\nversion = 1\ninputs = { clock = "D1" }\n` +
+      `\n[[annotation]]\nid = "on-d1"\nstart = "${t(5000)}"\nend = "${t(6000)}"\nchannels = ["D1"]\nlabel = "On D1"\n` +
+      `\n[[annotation]]\nid = "on-none"\nstart = "${t(5010)}"\nlabel = "On none"\n` +
+      `\n[[annotation]]\nid = "before-d2-s-kept"\nstart = "${t(1010)}"\nchannels = ["D2"]\nlabel = "Before D2's kept"\n`,
+  );
+
+  // Shaped again, the capture has its notes back.
+  await page.getByRole("button", { name: "Shape again" }).click();
+  await expect(view).toHaveAttribute("shaping", "");
+  await page.locator("#edit").click();
+  await expect(page.locator("#notes li")).toHaveCount(3);
+  await expect(pick("on-d1").locator(".when")).toHaveText(`${t(4990)} to ${t(5990)}`);
 });

@@ -20,7 +20,7 @@ use escapement_tickwave_present::{
     Found, Index, Lanes, READ_AT_MOST, Row, candidates, driver_paint, label, part_texts,
     summary_rows, when,
 };
-use escapement_tickwave_view::format::annotations::{Analysis as Table, Pending};
+use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::{Bytes, Cache, Recording};
 use serde::{Deserialize, Serialize};
@@ -452,13 +452,9 @@ impl Session {
     /// The analyses as the reader has them, as a sidecar's `[[decode]]` tables in TOML: a view's
     /// `recipe`.
     pub fn recipe_text(&self) -> String {
-        #[derive(Serialize)]
-        struct Doc {
-            decode: Vec<Table>,
-        }
-        let tables = serde_json::from_value(Json::Array(self.tables()));
+        let tables = serde_json::from_value::<Vec<Table>>(Json::Array(self.tables()));
         (tables.ok())
-            .and_then(|decode| toml::to_string(&Doc { decode }).ok())
+            .and_then(|t| annotations::recipe_text(&t).ok())
             .unwrap_or_default()
     }
 

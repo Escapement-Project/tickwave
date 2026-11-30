@@ -5,10 +5,12 @@
 import { previewMerge, recordingInfo, registerFile, type Channel, type ChannelShape, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
 import { parseWindow } from "../web/src/attributes.ts";
 import { formatBytes, formatInterval, formatSourceInterval } from "../web/src/readouts.ts";
-import { axisTick, IDENTITY, readingStep, type Ratio } from "../web/src/source.ts";
+import { axisTick, channelStart, IDENTITY, readingStep, type Ratio } from "../web/src/source.ts";
 import { parseTime, toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { attachEditor, type Editor } from "./editor.ts";
+import type { Analysis } from "../web/src/annotations.ts";
+import { carriedText, carry, type Kept, type Note } from "./carry.ts";
+import { attachEditor, newSidecar, type Editor, type Sidecar } from "./editor.ts";
 import { timeText } from "./editor-fields.ts";
 import { DEFAULTS, type ChannelInfo, type Described, type FromWorker, type MergeInput, type MergeSettings, type Pass, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
@@ -167,6 +169,10 @@ function openPage(): void {
   let result: File | null = null;
   /** The capture's channels, as the converter last described them. */
   let lastDescribed: Described | null = null;
+  /** The capture as converted whole, as the view shaping it reads it. */
+  let captureInfo: RecordingInfo | null = null;
+  /** The capture's hand-written notes at the last Save, which it shows again when shaped again. */
+  let captureNotes: File | null = null;
 
   /** Where a capture a merge takes came from: what shapes it alone again, once it is the only one left. */
   interface FromCapture {
@@ -230,6 +236,7 @@ function openPage(): void {
     at: string | null = null,
     span: string | null = null,
     hand: File | null = null,
+    extra: Pick<Sidecar, "moved" | "held" | "written"> = {},
   ): Promise<void> {
     const attachment = link ? githubAttachment(src) : null;
     if (attachment !== null) {
@@ -263,7 +270,7 @@ function openPage(): void {
     });
     here.append(view);
     const recording = link ? decodeURIComponent(new URL(src, location.href).pathname.split("/").pop() || "recording.tickwave") : name;
-    editor = attachEditor(view as TickwaveView, info, { src, recording, annotations, file: hand, save: saveTo });
+    editor = attachEditor(view as TickwaveView, info, { src, recording, annotations, file: hand, save: saveTo, ...extra });
     const spec = parseWindow(span);
     const ticks = spec?.kind === "span" ? { start: toTicks(spec.start, info.timebase), end: toTicks(spec.end, info.timebase) } : null;
     if (at) void (view as TickwaveView).show(at, ticks);
@@ -452,6 +459,7 @@ function openPage(): void {
   function choose(list: File[], folder: string | null): void {
     reset();
     capture = null;
+    captureNotes = null;
     const sr = list.filter((f) => /\.sr$/i.test(f.name));
     const vcd = list.filter((f) => /\.vcd$/i.test(f.name));
     const bin = list.filter((f) => /\.bin$/i.test(f.name));
@@ -594,6 +602,7 @@ function openPage(): void {
     clear();
     v.shape = { [source]: { offset: offset ?? 0, keep: from === null && to === null ? null : { from: from ?? -Infinity, to: to ?? Infinity } } };
     fillShape(v.shape);
+    editor?.shaped();
   }
 
   /** The table's fields from the view's shapes, and its rows in the view's order. */
@@ -728,7 +737,7 @@ function openPage(): void {
       shapeCapture();
     } else {
       download(file);
-      showSaved(file, codes, seconds);
+      void showSaved(file, codes, seconds, null, carrying);
     }
   }
 
@@ -746,12 +755,16 @@ function openPage(): void {
     result = null;
     merging(false);
     onStage = { name: kind === "saleae" ? stem : files[0].name, file: c.file, sidecar: [], from: { kind, files, described: lastDescribed!, converted: c } };
-    void open(registerFile(c.file, []), null, c.file.name, false, (view) => {
+    const notes = captureNotes;
+    // Notes on the capture go into the saved recording's sidecar, each on one channel moved with it.
+    const held = { held: true, written: notes !== null, moved: (cs: readonly string[]) => (cs.length === 1 ? moveOf(cs[0]) : 0) };
+    void open(registerFile(c.file, notes ? [notes] : []), null, c.file.name, false, (view) => {
       shownNames = new Map(c.settings.channels);
       shapedView = view;
       view.shaping = true;
       void recordingInfo(view.getAttribute("src")!).then((info) => {
         recordingTimebase = info.timebase;
+        captureInfo = info;
         // The table's moves and trims, and its order, from a shaping before.
         for (const tr of rowsOf()) shapeRow(tr);
         showTaken();
@@ -759,29 +772,98 @@ function openPage(): void {
       view.addEventListener("tickwave-shape", (e) => {
         const d = (e as CustomEvent<{ shape: Record<string, ChannelShape>; channels: string[] }>).detail;
         fillShape(d.shape, d.channels);
+        editor?.shaped();
       });
-      // Annotations belong to the recording saved, not to the capture being shaped.
-      byId("edit").parentElement!.hidden = true;
       reshape.hidden = true;
       save.textContent = `Save ${c.file.name}`;
       conversionFacts(c.file, c.codes, c.seconds);
       // The next thing to do is save it: the focus goes there, and brings it into sight.
       save.focus();
-    });
+    }, null, null, notes, held);
+  }
+
+  /** Channel `name`'s move in the view shaping it: its offset and its group's alignment. */
+  function moveOf(name: string): number {
+    const v = shapedView;
+    if (!v) return 0;
+    const group = v.groups.find((g) => g.channels.includes(name));
+    return (v.shape[name]?.offset ?? 0) + (group ? (v.aligns[group.name] ?? 0) : 0);
+  }
+
+  /** The capture's notes and decoders at Save, and each channel Save keeps: its new name, its move
+   * and its kept span, in the capture's ticks. Null where there are neither notes nor decoders. */
+  interface Carrying {
+    notes: Note[];
+    tables: readonly Analysis[];
+    channels: Map<string, Kept>;
+    info: RecordingInfo;
+  }
+  let carrying: Carrying | null = null;
+
+  /** What the saved recording's sidecar carries of the capture's notes and decoders, as Save starts. */
+  function carryingAt(chosen: Settings): Carrying | null {
+    const notes = editor?.notes() ?? [];
+    const tables = editor?.tables() ?? [];
+    const text = editor?.text ?? null;
+    // Not read yet, as just after Shape again: the notes kept from the last Save stay.
+    if (text !== null) captureNotes = notes.length > 0 ? new File([text], `${stem}.annotations.toml`) : null;
+    const info = captureInfo;
+    if ((notes.length === 0 && tables.length === 0) || !info || !shapedView) return null;
+    const shape = shapedView.shape;
+    const channels = new Map<string, Kept>();
+    for (const [source, name] of chosen.channels) {
+      const c = info.channels.find((c) => c.name === source);
+      if (!c) continue;
+      const keep = shape[source]?.keep;
+      channels.set(source, { name, moved: moveOf(source), from: keep?.from ?? channelStart(c), to: keep?.to ?? c.end });
+    }
+    return { notes, tables, channels, info };
   }
 
   /** The recording saved, as a recording opened: annotations can be edited on it. A merge's
-   * `report` says what it left out or renamed. */
-  function showSaved(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null): void {
+   * `report` says what it left out or renamed. The capture's notes and decoders `from` go into a
+   * new sidecar, not saved yet, which it opens with. */
+  async function showSaved(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null, from: Carrying | null = null): Promise<void> {
     result = file;
-    onStage = { name: file.name, file, sidecar: [], from: null };
-    void open(registerFile(file, []), null, file.name, false, () => {
+    carrying = null;
+    const src = registerFile(file, []);
+    let text: string | null = null;
+    let said: string | null = null;
+    if (from) {
+      try {
+        ({ text, said } = await carried(src, file, from));
+      } catch (e) {
+        said = `The notes on the capture couldn't be carried: ${e instanceof Error ? e.message : e}`;
+      }
+    }
+    const sidecar = text === null ? null : new File([text], `${file.name.replace(/\.tickwave$/i, "")}.annotations.toml`);
+    onStage = { name: file.name, file, sidecar: sidecar ? [sidecar] : [], from: null };
+    void open(src, null, file.name, false, (view) => {
+      // Before the view first reads its sidecar, so it lays the lane out from its first frame.
+      if (text !== null) view.annotationsText = text;
       settingsForm.hidden = true;
       reshape.hidden = false;
       save.textContent = `Save ${file.name}`;
       conversionFacts(file, codes, seconds, report);
+      if (said) found.textContent = [found.textContent, said].filter(Boolean).join(" ");
       reshape.focus();
+    }, null, null, sidecar, { written: sidecar !== null });
+  }
+
+  /** The capture's notes and decoders as a sidecar of `file`, the recording Save wrote and `src`
+   * registers, and what Save says of them. */
+  async function carried(src: string, file: File, from: Carrying): Promise<{ text: string | null; said: string | null }> {
+    const info = await recordingInfo(src);
+    if (!info.contentId) throw new Error("the recording states no content id for a sidecar to pin");
+    const origin = (i: RecordingInfo) => i.sources?.[0]?.origin ?? 0;
+    const c = carry(from.notes, from.tables, {
+      channels: from.channels,
+      from: { timebase: from.info.timebase, origin: origin(from.info) },
+      to: { timebase: info.timebase, origin: origin(info), length: info.length },
     });
+    const said = carriedText(c);
+    if (c.fields.length === 0 && c.decode.length === 0) return { text: null, said };
+    return { text: await newSidecar(file.name, info.contentId, c.fields, c.decode), said };
   }
 
   /** Offers `file` to save. */
@@ -1140,7 +1222,7 @@ function openPage(): void {
       if (done.op !== "merged") return;
       const file = new File([done.file], `${mergedName()}.tickwave`);
       download(file);
-      showSaved(file, [], done.seconds, done.report);
+      void showSaved(file, [], done.seconds, done.report);
     });
   }
 
@@ -1164,9 +1246,10 @@ function openPage(): void {
       say(chosen);
       return;
     }
+    carrying = carryingAt(chosen);
     if (JSON.stringify(chosen) === JSON.stringify({ ...c.settings, offsets: [], keeps: [] })) {
       download(c.file);
-      showSaved(c.file, c.codes, c.seconds);
+      void showSaved(c.file, c.codes, c.seconds, null, carrying);
     } else run(chosen);
   });
   reshape.addEventListener("click", () => (inputs.length >= 2 ? void showMerge() : shapeCapture()));
@@ -1187,6 +1270,7 @@ function openPage(): void {
     for (const [name, s] of Object.entries(v.shape)) next[name] = { offset: s.offset, keep: { from: sel.start - s.offset, to: sel.end - s.offset } };
     v.shape = next;
     fillShape(v.shape);
+    editor?.shaped();
   });
   byId("cancel").addEventListener("click", () => {
     end();

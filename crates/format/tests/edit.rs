@@ -1,4 +1,4 @@
-use escapement_tickwave_format::annotations::{Included, resolve};
+use escapement_tickwave_format::annotations::{Analysis, Included, analyses, recipe_text, resolve};
 use escapement_tickwave_format::edit::edit_json;
 use escapement_tickwave_format::header::{
     ChannelHeader, ChannelKind, Header, SourceFormat, SourceHeader,
@@ -617,6 +617,64 @@ fn decode_in_a_file_without_annotations_writes_its_line_ends() {
     let out = ok(&text, &decode_op(SWD_TABLE));
     let want = format!("{}\n{SWD_TABLE}{TAIL}", head_1_1()).replace('\n', "\r\n");
     assert_eq!(out, want);
+}
+
+/// Tables given as JSON, as a page holds them, go in as `recipe_text` writes them: the file the
+/// same recipe gives, and a setting whose text needs escaping reads back equal.
+#[test]
+fn decode_takes_tables_as_json_and_a_setting_that_needs_escaping_reads_back_equal() {
+    let tricky = "a \"quote\", a back\\slash and a\nnewline";
+    let tables = serde_json::json!([
+        {"id": "swd", "decoder": "swd", "version": 1, "label": null,
+         "inputs": {"SWCLK": "SWCLK", "SWDIO": "SWDIO"}, "settings": {"note": tricky}},
+        {"id": "adi", "decoder": "adiv5", "version": 1, "label": "ADIv5",
+         "inputs": {"transfers": {"analysis": "swd"}}, "settings": {"pause": "20 ms", "on": true}},
+    ]);
+    let out = ok(
+        &fixture(),
+        &serde_json::json!({"op": "decode", "tables": tables}).to_string(),
+    );
+    let (read, problems) = analyses(&out, &[], &header());
+    assert!(problems.is_empty(), "{problems:?}\n{out}");
+    let given: Vec<Analysis> = serde_json::from_value(tables).unwrap();
+    assert_eq!(read, given, "{out}");
+    assert_eq!(read[0].settings["note"], tricky);
+    assert_eq!(
+        ok(&fixture(), &decode_op(&recipe_text(&given).unwrap())),
+        out
+    );
+    // A recipe and tables both, or neither, is refused.
+    for op in [
+        serde_json::json!({"op": "decode", "recipe": "", "tables": []}),
+        serde_json::json!({"op": "decode"}),
+    ] {
+        assert_eq!(
+            refused(&fixture(), &op.to_string()),
+            "decode takes a recipe or tables, one of them"
+        );
+    }
+}
+
+/// Tables given as JSON are held to the rules a recipe's are, and refused as a recipe is.
+#[test]
+fn decode_holds_tables_given_as_json_to_a_recipes_rules() {
+    let swd = serde_json::json!({"id": "swd", "decoder": "swd", "version": 1, "label": null,
+        "inputs": {"SWCLK": "SWCLK", "SWDIO": "SWDIO"}, "settings": {}});
+    let twice = serde_json::json!({"op": "decode", "tables": [swd, swd]}).to_string();
+    assert_eq!(
+        refused(&fixture(), &twice),
+        "decode \"swd\": id is used twice"
+    );
+    assert_eq!(
+        refused(&fixture(), &decode_op(&format!("{SWD_TABLE}\n{SWD_TABLE}"))),
+        "decode \"swd\": id is used twice"
+    );
+    let spaced = serde_json::json!({"op": "decode", "tables": [
+        {"id": "a b", "decoder": "swd", "version": 1, "inputs": {}, "settings": {}}]});
+    assert_eq!(
+        refused(&fixture(), &spaced.to_string()),
+        "decode 1: id \"a b\": an id holds no whitespace, '/' or '\\'"
+    );
 }
 
 #[test]

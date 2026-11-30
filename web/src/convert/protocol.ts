@@ -1,6 +1,8 @@
 // The converter's messages between the page and its worker, and the WASM module's requests, which
 // the worker and Node's host (scripts/node-convert.ts) both send.
 
+import type { Analysis } from "../annotations.ts";
+
 export type SourceKind = "saleae" | "sigrok" | "vcd";
 
 /** A file the worker holds, by its index there. */
@@ -111,8 +113,10 @@ export type Edit =
   | { op: "replace"; index: number; fields: Fields }
   | { op: "remove"; index: number }
   | { op: "move"; from: number; to: number }
-  /** The file's `[[decode]]` tables become those of `recipe`, a view's `recipe`. */
-  | { op: "decode"; recipe: string };
+  /** The file's `[[decode]]` tables become those of `recipe`, a view's `recipe`, or `tables`,
+   * which the WASM module writes as a recipe writes them. */
+  | { op: "decode"; recipe: string }
+  | { op: "decode"; tables: readonly Analysis[] };
 
 /** An annotation as the hand-written file holds it, any key it has included. */
 export type HandAnnotation = Fields & Record<string, unknown>;

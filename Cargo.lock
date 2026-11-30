@@ -1504,7 +1504,6 @@ dependencies = [
  "js-sys",
  "serde",
  "serde_json",
- "toml",
  "wasm-bindgen",
 ]
 

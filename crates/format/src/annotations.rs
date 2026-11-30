@@ -772,6 +772,17 @@ pub fn analyses(
     }
 }
 
+/// `tables` as a recipe file: their `[[decode]]` tables, in their order, as the `toml` crate
+/// writes them.
+#[cfg(feature = "toml")]
+pub fn recipe_text(tables: &[Analysis]) -> Result<String, String> {
+    #[derive(Serialize)]
+    struct Recipe<'a> {
+        decode: &'a [Analysis],
+    }
+    toml::to_string(&Recipe { decode: tables }).map_err(|e| format!("the recipe: {e}"))
+}
+
 /// A recipe file's analyses: `[[decode]]` tables and nothing else, each held to the rules a
 /// hand-written file's are (ANNOTATIONS.md, "Decoding"), in the file's order; or every problem.
 /// A recipe names no recording, so whether its channels exist is checked when it binds.
@@ -801,6 +812,24 @@ pub fn recipe_edited(text: &str) -> Result<Vec<Analysis>, Vec<String>> {
         )]);
     }
     recipe_tables(&edit_table(table))
+}
+
+/// As `recipe_edited`, for tables a page holds as JSON, each an `Analysis` as it serializes: held
+/// to the same rules. A label left to the decoder is null there, where a table leaves it out.
+#[cfg(feature = "edit")]
+pub fn recipe_json(tables: Vec<Value>) -> Result<Vec<Analysis>, Vec<String>> {
+    let tables = (tables.into_iter())
+        .map(|mut t| {
+            if let Some(fields) = t.as_object_mut() {
+                fields.retain(|_, v| !v.is_null());
+            }
+            t
+        })
+        .collect();
+    recipe_tables(&Map::from_iter([(
+        "decode".to_owned(),
+        Value::Array(tables),
+    )]))
 }
 
 /// A `toml_edit` table as the JSON the `toml` crate's table makes (`toml_map`): a date or a time

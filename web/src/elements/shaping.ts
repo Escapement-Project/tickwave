@@ -10,7 +10,7 @@ import type { Plot } from "../render/plot.ts";
 import { lowerBound } from "../search.ts";
 import { ShapedSource } from "../shaped-source.ts";
 import { channelStart, readingStep } from "../source.ts";
-import type { Resolved } from "../annotations.ts";
+import { indexAnnotations, type Annotation, type Resolved } from "../annotations.ts";
 import type { Loaded } from "./base.ts";
 
 /** A channel's grip's width, in the names column. */
@@ -156,9 +156,27 @@ export class ShapingEditor {
     for (const name of this.#aligns.keys()) if (!this.#groups.some((g) => g.name === name)) this.#aligns.delete(name);
   }
 
-  /** The recording as loaded takes `annotations`. */
-  annotate(annotations: Resolved): void {
+  /** The recording as loaded takes `annotations`: they come back as the view draws them. */
+  annotate(annotations: Resolved): Resolved {
     if (this.#asLoaded) this.#asLoaded = { ...this.#asLoaded, annotations };
+    return this.#moved(annotations);
+  }
+
+  /** `annotations` as the view draws them while it shapes: one on a single channel moved with it,
+   * by its offset and its group's alignment, the rest where they are. */
+  #moved(annotations: Resolved): Resolved {
+    const s = this.#shaped;
+    const channels = this.#asLoaded?.info.channels;
+    if (!this.#on || !s || !channels) return annotations;
+    const index = new Map(channels.map((c, i) => [c.name, i]));
+    const by = (a: Annotation) => (a.channels?.length === 1 ? (s.offsets[index.get(a.channels[0]) ?? -1] ?? 0) : 0);
+    if (annotations.list.every((a) => by(a) === 0)) return annotations;
+    const list = annotations.list.map((a) => {
+      const d = by(a);
+      return d === 0 ? a : { ...a, start: a.start + d, end: a.end === null ? null : a.end + d };
+    });
+    const r = annotations;
+    return indexAnnotations(list, r.errors, r.partial, r.declared, r.notes, r.decode);
   }
 
   /** `l`, moved by its offsets while the view shapes it. Another recording starts unmoved. */
@@ -174,7 +192,7 @@ export class ShapingEditor {
     if (fresh) this.#regroup();
     if (!this.#on) return l;
     this.#shaped ??= new ShapedSource(l.source, l.info);
-    return { ...l, source: this.#shaped, info: this.#shaped.shapedInfo };
+    return { ...l, source: this.#shaped, info: this.#shaped.shapedInfo, annotations: this.#moved(l.annotations) };
   }
 
   /** Starts or stops shaping, as the view's `shaping` attribute says. */
@@ -243,6 +261,8 @@ export class ShapingEditor {
       this.#host.plot.moveChannel(s.shapedInfo, j, by);
       this.#showKeep(j);
     }
+    const raw = this.#asLoaded?.annotations;
+    if (raw) this.#host.setLoaded({ ...this.#host.loaded()!, annotations: this.#moved(raw) });
   }
 
   /** Moves channel `i` to `to` ticks of its own from where the recording has it. */

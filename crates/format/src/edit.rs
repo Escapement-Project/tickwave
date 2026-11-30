@@ -51,13 +51,16 @@ pub enum Op {
         to: usize,
     },
     /// The file's `[[decode]]` tables become `recipe`'s, the `[[decode]]` tables of a recipe's
-    /// TOML (a view's `recipe`), in its order. A table whose fields don't change keeps its text;
-    /// one whose id the file has keeps the comments above it and how each field that doesn't
-    /// change is written. They stand where the file's first one stood, else before its first
-    /// annotation. A file of format 1.0 given a table names 1.1; one left with none keeps its
-    /// format.
+    /// TOML (a view's `recipe`), in its order; or `tables`, each an `Analysis` as JSON, held to
+    /// the same rules. One of the two. A table whose fields don't change keeps its text; one whose
+    /// id the file has keeps the comments above it and how each field that doesn't change is
+    /// written. They stand where the file's first one stood, else before its first annotation. A
+    /// file of format 1.0 given a table names 1.1; one left with none keeps its format.
     Decode {
-        recipe: String,
+        #[serde(default)]
+        recipe: Option<String>,
+        #[serde(default)]
+        tables: Option<Vec<serde_json::Value>>,
     },
 }
 
@@ -262,19 +265,31 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
             };
             Ok(splice.apply(Some(*from), Some((at, moved))))
         }
-        Op::Decode { recipe } => decode(text, &parsed, &layout, eol, recipe),
+        Op::Decode { recipe, tables } => {
+            let tables = match (recipe, tables) {
+                (Some(r), None) => crate::annotations::recipe_edited(r),
+                (None, Some(t)) => crate::annotations::recipe_json(t.clone()),
+                _ => return Err(Error("decode takes a recipe or tables, one of them".into())),
+            };
+            decode(
+                text,
+                &parsed,
+                &layout,
+                eol,
+                &tables.map_err(|p| Error(p.join("; ")))?,
+            )
+        }
     }
 }
 
-/// `Op::Decode`: the file's `[[decode]]` tables replaced by `recipe`'s.
+/// `Op::Decode`: the file's `[[decode]]` tables replaced by `tables`.
 fn decode(
     text: &str,
     parsed: &Document<&str>,
     layout: &Layout,
     eol: &str,
-    recipe: &str,
+    tables: &[Analysis],
 ) -> Result<String, Error> {
-    let tables = crate::annotations::recipe_edited(recipe).map_err(|p| Error(p.join("; ")))?;
     let old: Vec<&Table> = match parsed.as_table().get("decode") {
         None => Vec::new(),
         Some(Item::ArrayOfTables(a)) => a.iter().collect(),
@@ -314,7 +329,7 @@ fn decode(
     let mut doc = parsed.clone().into_mut();
     let key = (doc.as_table().key("decode").cloned()).unwrap_or_else(|| "decode".into());
     let mut block = String::new();
-    for a in &tables {
+    for a in tables {
         let was = (old.iter()).position(|t| t.get("id").and_then(Item::as_str) == Some(&a.id));
         // A table the file has is rendered again as `set_decode` leaves it, which keeps the text of
         // each field that doesn't change, so one that doesn't change at all reads as it did.

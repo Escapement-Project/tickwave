@@ -33,6 +33,7 @@ footer .licence { flex-basis: 100%; }
 .by-url label { font-size: 14px; color: var(--ink-2); }
 .by-url input { font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 9px; margin-bottom: 6px; width: 100%; }
 button.primary, .button { font: inherit; font-size: 15px; color: var(--ink); background: transparent; border: 1.5px solid var(--rule); border-radius: 6px; padding: 5px 14px; cursor: pointer; justify-self: start; display: inline-block; }
+.button[hidden] { display: none; }
 button.primary:hover, .button:hover { background: var(--wash); }
 .button:focus-within { outline: var(--focus-width) solid var(--ink); outline-offset: 3px; }
 .button input { position: absolute; width: 1px; height: 1px; opacity: 0; }

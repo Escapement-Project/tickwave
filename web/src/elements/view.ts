@@ -446,7 +446,12 @@ export class TickwaveView extends TickwaveElement {
       plotBox: this.#plotBox,
       root: this.root,
       loaded: () => this.#loaded,
-      setLoaded: (l) => (this.#loaded = l),
+      setLoaded: (l) => {
+        const moved = l.annotations !== this.#loaded?.annotations;
+        this.#loaded = l;
+        // A note on one channel moves with it while the view shapes.
+        if (moved) this.#aliased();
+      },
       hideProbe: () => this.#prober.hide(),
       local: (e) => this.#local(e),
       snapped: (x, row) => this.#snapped(x, row),
@@ -568,8 +573,8 @@ export class TickwaveView extends TickwaveElement {
   /**
    * Whether the view shapes its recording, as the convert flow does before the recording is written
    * again: each row gets a grip in the names column that moves the channel in time (sideways) or
-   * among the rows (up or down), and handles at its data's ends that trim it. Nothing changes the
-   * recording; `shape` says what the reader did.
+   * among the rows (up or down), and handles at its data's ends that trim it. An annotation on one
+   * channel is drawn moved with it. Nothing changes the recording; `shape` says what the reader did.
    */
   get shaping(): boolean {
     return this.hasAttribute("shaping");
@@ -628,8 +633,7 @@ export class TickwaveView extends TickwaveElement {
     if (seq !== this.#textSeq || this.#loaded !== l) return;
     if (annotations.partial) this.#readSpans.push(span);
     this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
-    this.#loaded = { ...l, annotations };
-    this.#editor.annotate(annotations);
+    this.#loaded = { ...l, annotations: this.#editor.annotate(annotations) };
     this.#reportSidecar(annotations);
     this.#apply();
   }
