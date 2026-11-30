@@ -48,6 +48,20 @@ impl<'r> Lanes<'r> {
     }
 }
 
+/// Each row of more than one lane, named or not, by its lanes, in lane order: `rows` is each
+/// kind's row's lanes, as `Schema::layout` gives them. A track brackets these in its names column.
+pub fn spans(rows: &[Range<usize>]) -> Vec<Range<usize>> {
+    // As pairs, whose sort the decode module holds already; sorting ranges by their start would
+    // add a sort of its own.
+    let mut spans: Vec<(usize, usize)> = (rows.iter())
+        .filter(|l| l.len() > 1)
+        .map(|l| (l.start, l.end))
+        .collect();
+    spans.sort_unstable();
+    spans.dedup();
+    spans.into_iter().map(|(start, end)| start..end).collect()
+}
+
 /// The channels a decode paints by who drives them, each with the analysis whose items paint it,
 /// by its place among `analyses`: those bound to a shared port of an analysis that reads the
 /// wire. `analyses` gives each one's definition and the inputs its table binds.
@@ -148,6 +162,21 @@ mod tests {
             "a second instant at the tick"
         );
         assert_eq!(lanes.place(k, 11.0, 11.0), Some(0), "the next tick");
+    }
+}
+
+#[cfg(test)]
+mod rows {
+    use super::*;
+
+    /// Each row of more than one lane once, in lane order, however many kinds share it; a row of
+    /// one lane not.
+    #[test]
+    fn spans_are_the_rows_of_more_than_one_lane() {
+        // Kinds 2 and 4 share lanes 1 to 3, kind 1 takes 5 and 6; kinds 0 and 3 a lane each.
+        let rows = [0..1, 5..7, 1..4, 4..5, 1..4];
+        assert_eq!(spans(&rows), [1..4, 5..7]);
+        assert_eq!(spans(&[0..1, 1..2]), []);
     }
 }
 

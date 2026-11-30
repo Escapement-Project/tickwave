@@ -68,7 +68,7 @@ function bands(counts: number[], per: number, provisional = false): Fill[] {
 function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, provisional = false): Fill[] {
   const { ctx, fills } = recorder();
   const count = rows[0].counts.length;
-  const row: TrackRow = { analysis: 0, spec: { label: "SWD", lanes, parts, rows: [], roles: [] }, top: 0, height: (lanes + Number(parts)) * LANE_PX };
+  const row: TrackRow = { analysis: 0, spec: { label: "SWD", lanes, parts, rows: [], spans: [], roles: [] }, top: 0, height: (lanes + Number(parts)) * LANE_PX };
   const lane: LaneAnswer = {
     analysis: 0,
     settled: null,
@@ -178,7 +178,7 @@ interface Drawn {
  * drawn in a names column ending at `plotLeft`, by the name; a name left off is missing. */
 function names(label: string, row: string, second: string, plotLeft: number): Map<string, Drawn> {
   const { ctx, texts } = recorder();
-  const spec = { label, lanes: 2, parts: false, rows: [[0, row], [1, second]] as const, roles: [] };
+  const spec = { label, lanes: 2, parts: false, rows: [[0, row], [1, second]] as const, spans: [], roles: [] };
   const d: DrawTracks = {
     ctx,
     palette,
@@ -211,7 +211,7 @@ function names(label: string, row: string, second: string, plotLeft: number): Ma
 
 test("a wire analysis's parts row is named in the names column, in a lane of its own", () => {
   const { ctx, texts } = recorder();
-  const spec: TrackSpec = { label: "SWD", lanes: 1, parts: true, rows: [[0, "t"]], roles: [] };
+  const spec: TrackSpec = { label: "SWD", lanes: 1, parts: true, rows: [[0, "t"]], spans: [], roles: [] };
   drawTracks({
     ctx,
     palette,
@@ -273,9 +273,9 @@ test("a track's name and its first row's keep apart in a names column narrower t
 });
 
 /** SWD's track: one lane a row, and its parts row. */
-const SWD: TrackSpec = { label: "SWD", lanes: 4, parts: true, rows: [[0, "transfers"], [1, "parts"], [2, "after ack"], [3, "errors"]], roles: [] };
+const SWD: TrackSpec = { label: "SWD", lanes: 4, parts: true, rows: [[0, "transfers"], [1, "parts"], [2, "after ack"], [3, "errors"]], spans: [], roles: [] };
 /** SWD's sessions: groups and data three lanes each. */
-const SESSIONS: TrackSpec = { label: "SWD sessions", lanes: 8, parts: false, rows: [[0, "sessions"], [1, "groups"], [4, "transfers"], [5, "data"]], roles: [] };
+const SESSIONS: TrackSpec = { label: "SWD sessions", lanes: 8, parts: false, rows: [[0, "sessions"], [1, "groups"], [4, "transfers"], [5, "data"]], spans: [[1, 3], [5, 3]], roles: [] };
 
 /** An item of row `row` (its first lane) on lane `lane`, from `start` to `end`. */
 const item = (row: number, lane: number | null, start = 0, end = 10): ItemAnswer => ({
@@ -307,18 +307,59 @@ test("a track laid out from a window keeps only the rows it holds an item in, ea
   assert.deepEqual(swd.spec, { ...SWD, lanes: 2, rows: [[0, "transfers"], [1, "parts"]] });
   // A session's transfer: the session, two of the groups' three lanes, the transfer; no data.
   const sessions = windowLayout(SESSIONS, answer([item(0, 0), item(1, 1), item(1, 2, 5, 20), item(4, 4)]));
-  assert.deepEqual(sessions.spec, { ...SESSIONS, lanes: 4, rows: [[0, "sessions"], [1, "groups"], [3, "transfers"]] });
+  assert.deepEqual(sessions.spec, { ...SESSIONS, lanes: 4, rows: [[0, "sessions"], [1, "groups"], [3, "transfers"]], spans: [[1, 2]] });
   assert.deepEqual(sessions.rows, [[0, 0, 1], [1, 1, 2], [4, 3, 1]]);
   // Crowded: a row the answer counts in keeps its every lane.
   const crowded = windowLayout(SESSIONS, answer(null, [{ lane: 5, lanes: 3, counts: [1], marked: [0] }]));
-  assert.deepEqual(crowded.spec, { ...SESSIONS, lanes: 3, rows: [[0, "data"]] });
+  assert.deepEqual(crowded.spec, { ...SESSIONS, lanes: 3, rows: [[0, "data"]], spans: [[0, 3]] });
   // Nothing in the window: the first row, one lane, where a note says why.
-  assert.deepEqual(windowLayout(SESSIONS, answer([])).spec, { ...SESSIONS, lanes: 1, rows: [[0, "sessions"]] });
+  assert.deepEqual(windowLayout(SESSIONS, answer([])).spec, { ...SESSIONS, lanes: 1, rows: [[0, "sessions"]], spans: [] });
   // An answer comes in order of start, not of row: a span that opens on an earlier transfer's
   // acknowledge check, then the transfer and its request. The rows keep their order.
   const late = windowLayout(SWD, answer([item(2, 2, 0, 5), item(0, 0, 10, 60), item(1, 1, 10, 20)]));
   assert.deepEqual(late.spec, { ...SWD, lanes: 3, rows: [[0, "transfers"], [1, "parts"], [2, "after ack"]] });
   assert.deepEqual(late.rows, [[0, 0, 1], [1, 1, 1], [2, 2, 1]]);
+});
+
+test("a row of more than one lane is bracketed beside the plot down its lanes, named or not; a row of one lane is not", () => {
+  const bracket = (spec: TrackSpec) => {
+    const { ctx, fills } = recorder();
+    drawTracks({
+      ctx,
+      palette,
+      rows: [{ analysis: 0, spec, top: 0, height: spec.lanes * LANE_PX }],
+      answers: [null],
+      plotLeft: 200,
+      plotRight: 400,
+      view: { start: 0, end: 1000 },
+      timebase: { num: 1_000_000_000, den: 1 },
+      xAt: (t) => 200 + t / 5,
+      measure,
+      font: () => "",
+      labelPx: 12,
+      roleColour: () => null,
+      hover: null,
+      selected: null,
+    });
+    return fills.filter((f) => f.x === 196).map((f) => [f.y, f.w, f.h, f.style]);
+  };
+  // The groups on lanes 1 to 3, 24 to 96 px, and the data on 5 to 7, 120 to 192: each a rule 3 px
+  // in from its lanes' ends, and a 3 px foot toward the plot at each end.
+  assert.deepEqual(bracket(SESSIONS), [
+    [27, 1, 66, palette.ink2],
+    [27, 3, 1, palette.ink2],
+    [92, 3, 1, palette.ink2],
+    [123, 1, 66, palette.ink2],
+    [123, 3, 1, palette.ink2],
+    [188, 3, 1, palette.ink2],
+  ]);
+  // ADIv5's one row, unnamed, on two lanes.
+  assert.deepEqual(bracket({ label: "ADIv5", lanes: 2, parts: false, rows: [], spans: [[0, 2]], roles: [] }), [
+    [3, 1, 42, palette.ink2],
+    [3, 3, 1, palette.ink2],
+    [44, 3, 1, palette.ink2],
+  ]);
+  assert.deepEqual(bracket(SWD), []);
 });
 
 test("a window's answer drawn on another window's layout: its items on the rows kept, past them as overflow, the rest left out", () => {

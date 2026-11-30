@@ -336,6 +336,9 @@ fn a_session_binds_a_sidecars_tables_and_says_what_each_analysis_is() {
     assert_eq!(analyses[0]["parts"], true);
     assert_eq!(analyses[1]["reads"], 0);
     assert_eq!(analyses[1]["parts"], false);
+    // SWD's rows are a lane each; ADIv5's one row takes two, where two AP reads overlap.
+    assert_eq!(analyses[0]["spans"], json!([]));
+    assert_eq!(analyses[1]["spans"], json!([[0, 2]]));
     assert_eq!(a["record"], "read");
     assert_eq!(analyses[0]["record"], "decode record: in use");
     assert_eq!(analyses[0]["held"], true);

@@ -46,6 +46,9 @@ const COLUMN_PT: f32 = 3.0;
 /// The parts row's name: the row under a wire analysis's own, of its items' parts and their bits.
 pub const PARTS_ROW: &str = "bits";
 const NAME_GAP: f32 = 12.0;
+/// How far left of the plot a row of more than one lane has its bracket, between its name, which
+/// ends `GUTTER_PAD` left of the plot, and the plot.
+pub(crate) const BRACKET: f32 = 4.0;
 
 /// The height a track of `schema` takes, its parts row with `parts`: `Track::height` before there
 /// is a track.
@@ -309,6 +312,18 @@ impl Widget for Track<'_> {
                 p.labels.clone(),
                 p.ink_2,
             );
+        }
+        // A row of more than one lane bracketed down its lanes beside the plot, so a lane under
+        // its name, or under the track's where the row has none, reads as the row's.
+        let stroke = Stroke::new(1.0, p.ink_2);
+        for lanes in present::spans(&self.rows) {
+            let x = plot.left() - BRACKET + 0.5;
+            let top = row(lanes.start).top() + PAD + 0.5;
+            let bottom = row(lanes.end - 1).bottom() - PAD - 0.5;
+            let foot = x + BRACKET - 2.0;
+            painter.line_segment([pos2(x, top), pos2(x, bottom)], stroke);
+            painter.line_segment([pos2(x, top), pos2(foot, top)], stroke);
+            painter.line_segment([pos2(x, bottom), pos2(foot, bottom)], stroke);
         }
         let w = &self.shown.window;
         if plot.width() < 1.0 || w.end <= w.start {

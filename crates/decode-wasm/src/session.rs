@@ -17,7 +17,7 @@ use escapement_tickwave_present::decoding::{
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
-    Found, Index, Lanes, READ_AT_MOST, Row, candidates, driver_paint, label, part_texts,
+    Found, Index, Lanes, READ_AT_MOST, Row, candidates, driver_paint, label, part_texts, spans,
     summary_rows, when,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
@@ -311,6 +311,9 @@ impl Session {
             .collect();
         named.sort_unstable();
         named.dedup();
+        // Each row of more than one lane, named or not, by its first lane and its lanes.
+        let spans: Vec<(usize, usize)> =
+            (spans(&rows).iter()).map(|l| (l.start, l.len())).collect();
         let values: BTreeMap<String, Setting> = held(def, bound).into_iter().collect();
         // The recording's tables' settings; none where they hold no analysis of this one's id.
         let tabled = r.settings_in_bound(k, &self.bound_recipe);
@@ -412,6 +415,7 @@ impl Session {
             "lanes": lanes,
             "parts": lane.reads.is_none(),
             "rows": named,
+            "spans": spans,
             "kinds": kinds,
             "roles": roles,
             "text": lane.schema.kinds.iter().any(|k| k.text.is_some()),

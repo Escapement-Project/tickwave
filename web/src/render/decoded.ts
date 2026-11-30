@@ -21,6 +21,9 @@ const PAD = 3;
 const HATCH = 6;
 /** The names column's room between a track's name and its rows' names. */
 const NAME_GAP = 12;
+/** How far left of the plot a row of more than one lane has its bracket, between its name, which
+ * ends 6 px left of the plot, and the plot. */
+const BRACKET = 4;
 /** Opacity of a provisional window's shapes, its paint on the wire and a pending alias's note,
  * and its dash and gap in CSS pixels: as egui draws them, testdata/present/provisional.json
  * holding both views to them. */
@@ -32,12 +35,14 @@ const PART = 0.18;
 export const PARTS_ROW = "bits";
 
 /** An analysis as its track lays it out: its name, its lanes, whether it has a parts row, each
- * named row by its first lane, and its roles by place, as the decode worker binds it. */
+ * named row by its first lane, each row of more than one lane by its first lane and its lanes, and
+ * its roles by place, as the decode worker binds it. */
 export interface TrackSpec {
   readonly label: string;
   readonly lanes: number;
   readonly parts: boolean;
   readonly rows: readonly (readonly [number, string])[];
+  readonly spans: readonly (readonly [number, number])[];
   readonly roles: readonly string[];
 }
 
@@ -116,7 +121,8 @@ export function windowLayout(spec: TrackSpec, lane: LaneAnswer): WindowLayout {
     const row = rows.find((r) => r[0] === from);
     return row ? [[row[1], name] as const] : [];
   });
-  return { spec: { ...spec, lanes: at, rows: named }, rows };
+  const spans = rows.flatMap(([, at, lanes]) => (lanes > 1 ? [[at, lanes] as const] : []));
+  return { spec: { ...spec, lanes: at, rows: named, spans }, rows };
 }
 
 /** `lane`'s answer on `layout`'s lanes: each item and crowded row in a row it keeps moved to that
@@ -222,6 +228,14 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
   ctx.fillStyle = p.ink2;
   for (const [lane, name] of rows) if (name) ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4, column);
   ctx.textAlign = "left";
+  // A row of more than one lane bracketed down its lanes beside the plot, so a lane under its
+  // name, or under the track's where the row has none, reads as the row's.
+  for (const [lane, lanes] of spec.spans) {
+    const [top, bottom] = [laneTop(lane) + PAD, laneTop(lane + lanes) - PAD];
+    ctx.fillRect(plotLeft - BRACKET, top, 1, bottom - top);
+    ctx.fillRect(plotLeft - BRACKET, top, BRACKET - 1, 1);
+    ctx.fillRect(plotLeft - BRACKET, bottom - 1, BRACKET - 1, 1);
+  }
 
   ctx.save();
   ctx.beginPath();

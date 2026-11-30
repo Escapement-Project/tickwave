@@ -2059,6 +2059,40 @@ fn the_parts_row_is_named() {
     assert_eq!((crate::track::PARTS_ROW, named), ("bits", 1), "{texts:?}");
 }
 
+/// A row of more than one lane is bracketed down its lanes between the row names and the plot:
+/// ADIv5's one row, unnamed, on two lanes, as two AP reads may overlap. SWD's rows, a lane each,
+/// are not.
+#[test]
+fn a_row_of_more_than_one_lane_is_bracketed_beside_the_plot() {
+    let mut h = configuring(SWD, 377_000_000..377_300_000);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(3);
+    let shapes = &h.output().shapes;
+    // The row names end GUTTER_PAD (6) left of the plot: "bits" is one.
+    let names_end = (shapes.iter())
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == crate::track::PARTS_ROW => {
+                Some(t.pos.x + t.galley.size().x)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let rules: Vec<f32> = (shapes.iter())
+        .filter_map(|s| match &s.shape {
+            egui::Shape::LineSegment { points: [a, b], .. }
+                if a.x == b.x && a.x > names_end && a.x < names_end + 5.5 =>
+            {
+                Some(b.y - a.y)
+            }
+            _ => None,
+        })
+        .collect();
+    // Two lanes of 24 less 3 at either end, and the stroke's half-point at either end.
+    assert_eq!(rules, [41.0], "beside the plot, {names_end} on");
+}
+
 /// A form that opens past the panel's foot scrolls the panel to bring it on screen.
 #[test]
 fn an_add_form_opened_past_the_panels_foot_scrolls_into_view() {

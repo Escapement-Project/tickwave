@@ -382,6 +382,57 @@ test("the Add list offers a decoder on an analysis, and a stack, only while it c
   await expect(body.locator(".analysis .name")).toHaveText(names);
 });
 
+/** The names column's pixels drawn opaque enough to read, from x0 to the plot's left, over the
+ * middle 4 px of lane `lane` of the track whose name is drawn at `y` (its first lane's text line). */
+async function namesInked(view: Locator, x0: number, plotLeft: number, y: number, lane: number): Promise<number> {
+  return view.evaluate(
+    (v, [x0, plotLeft, y, lane]) => {
+      const c = v.shadowRoot!.querySelector("canvas")!;
+      const s = c.width / c.getBoundingClientRect().width;
+      const top = y - 16 + lane * 24 + 10;
+      const d = c.getContext("2d")!.getImageData(Math.round(x0 * s), Math.round(top * s), Math.round((plotLeft - x0) * s), Math.round(4 * s)).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 40) n++;
+      return n;
+    },
+    [x0, plotLeft, y, lane] as const,
+  );
+}
+
+test("a row of more than one lane is bracketed in the names column down its lanes, so a lane under its name reads as its; a row of one lane is not", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { names: [string, number][] };
+    w.names = [];
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, ...rest: number[]) {
+      if (x === 6 && this.textAlign === "left" && !w.names.some(([t]) => t === text)) w.names.push([text, y]);
+      return (fill as (...a: unknown[]) => void).call(this, text, x, y, ...rest);
+    };
+  });
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const adi = '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
+  const sessions = '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
+  await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${WIRE_TABLE}\n${adi}\n${sessions}`);
+  await expect.poll(() => decoders(view)).toHaveLength(3);
+  await settled(view);
+  const at = async (name: string) => (await page.evaluate(() => (window as unknown as { names: [string, number][] }).names)).find(([t]) => t === name)?.[1];
+  await expect.poll(() => at("SWD sessions")).toBeDefined();
+  const [swd, adiv5, groups] = [(await at("SWD"))!, (await at("ADIv5"))!, (await at("SWD sessions"))!];
+  const plotLeft = await view.evaluate((v, t) => {
+    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
+    const [a, b] = [c.width * 0.4, c.width * 0.6];
+    return a + ((t - tickAt(a)) / (tickAt(b) - tickAt(a))) * (b - a);
+  }, READ.start);
+  // ADIv5's one row takes two lanes, as two AP reads may overlap; the sessions' groups take lanes
+  // 1 to 3 and their data 5 to 7. Each lane past a row's first has ink in the names column.
+  const further = [["ADIv5", adiv5, 1], ["SWD sessions", groups, 2], ["SWD sessions", groups, 3], ["SWD sessions", groups, 6], ["SWD sessions", groups, 7]] as const;
+  for (const [name, y, lane] of further) expect(await namesInked(view, 0, plotLeft, y, lane), `${name}'s lane ${lane}`).toBeGreaterThan(0);
+  // SWD's rows and the sessions' own and transfers' rows are a lane each: no bracket beside the plot.
+  const single = [["SWD", swd, 0], ["SWD", swd, 1], ["SWD", swd, 3], ["SWD sessions", groups, 0], ["SWD sessions", groups, 4]] as const;
+  for (const [name, y, lane] of single) expect(await namesInked(view, plotLeft - 5, plotLeft, y, lane), `${name}'s lane ${lane}`).toBe(0);
+});
+
 test("a wire decoder's form opens under the toggles of its group, and a stack's under theirs, each brought into sight in a panel of 8 lines", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("--tickwave-panel-lines: 8")}`);
   const body = await tab(view);

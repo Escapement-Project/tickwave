@@ -106,7 +106,7 @@ fn boxes(schema: &Schema, items: &[(u16, Tick, Tick)]) -> (Vec<egui::Rect>, usiz
         )),
         ..egui::RawInput::default()
     };
-    let mut height = 0.0;
+    let (mut height, mut left) = (0.0, 0.0);
     let mut out = ctx.run_ui(input, |ui| {
         let track = Track::new(
             &shown,
@@ -121,19 +121,22 @@ fn boxes(schema: &Schema, items: &[(u16, Tick, Tick)]) -> (Vec<egui::Rect>, usiz
         height = track.height();
         let r = ui.add(track);
         assert_eq!(r.rect.height(), height, "the rows never grow");
+        // The plot starts at the track's left: it has no gutter.
+        left = r.rect.left();
     });
-    fn walk(s: &egui::Shape, boxes: &mut Vec<egui::Rect>, marks: &mut usize) {
+    // In the plot: a row of more than one lane has a bracket in the gutter, left of it.
+    fn walk(s: &egui::Shape, plot: f32, boxes: &mut Vec<egui::Rect>, marks: &mut usize) {
         match s {
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, boxes, marks)),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, plot, boxes, marks)),
             egui::Shape::Rect(r) if r.stroke.width > 0.0 => boxes.push(r.rect),
-            egui::Shape::LineSegment { .. } => *marks += 1,
+            egui::Shape::LineSegment { points, .. } if points[0].x >= plot => *marks += 1,
             _ => {}
         }
     }
     out.textures_delta.clear();
     let (mut boxes, mut marks) = (vec![], 0);
     for c in &out.shapes {
-        walk(&c.shape, &mut boxes, &mut marks);
+        walk(&c.shape, left, &mut boxes, &mut marks);
     }
     (boxes, marks, height)
 }

@@ -395,5 +395,5 @@ export function decodeTarget(src: URL): DecodeTarget | null {
 
 /** An analysis's track as the plot lays it out. */
 export function specOf(a: AnalysisInfo): TrackSpec {
-  return { label: a.label, lanes: a.lanes, parts: a.parts, rows: a.rows, roles: a.roles };
+  return { label: a.label, lanes: a.lanes, parts: a.parts, rows: a.rows, spans: a.spans, roles: a.roles };
 }

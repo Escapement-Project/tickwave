@@ -175,6 +175,8 @@ export interface AnalysisInfo {
   /** The lanes its track lays its items on, and the first lane of each named row. */
   readonly lanes: number;
   readonly rows: readonly (readonly [number, string])[];
+  /** Each row of more than one lane, named or not, by its first lane and its lanes. */
+  readonly spans: readonly (readonly [number, number])[];
   /** Whether its items' parts are drawn on the wire, under them. */
   readonly parts: boolean;
   readonly kinds: readonly string[];
