@@ -295,6 +295,10 @@ export class TickwaveView extends TickwaveElement {
   #pointers = new Map<number, { x: number; y: number }>();
   #drag: Drag | null = null;
   #pinch: { distance: number; mid: number; view: { start: number; end: number } } | null = null;
+  /** Whether the plain wheel zooms: once the reader has pressed in the plot with a mouse or a pen,
+   * until the pointer leaves it. Before that it scrolls the page, which a view embedded in it
+   * mustn't trap. */
+  #wheelZooms = false;
   #nextCursor: "a" | "b" = "a";
   #stepIndex = -1;
   #windowEventQueued = false;
@@ -1682,8 +1686,9 @@ export class TickwaveView extends TickwaveElement {
     s.addEventListener(
       "wheel",
       (e) => {
-        // Without Ctrl or Cmd, the plot's handler moves along the capture or says how to zoom.
-        if (!(e.ctrlKey || e.metaKey)) return;
+        // Without Ctrl or Cmd, before a press in the plot, the plot's handler moves along the
+        // capture or says how to zoom.
+        if (!(e.ctrlKey || e.metaKey || (this.#wheelZooms && !e.shiftKey))) return;
         const r = rowOf();
         const lim = this.#limits(row);
         if (!r?.range || !lim) return;
@@ -2092,6 +2097,8 @@ export class TickwaveView extends TickwaveElement {
 
   #listen(): void {
     const box = this.#plotBox;
+    // In the capture phase: a press on a scale or a handle counts as one in the plot.
+    box.addEventListener("pointerdown", (e) => (this.#wheelZooms ||= e.pointerType !== "touch"), { capture: true });
     box.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || !this.#plot.layout) return;
       const p = this.#local(e);
@@ -2194,6 +2201,7 @@ export class TickwaveView extends TickwaveElement {
     box.addEventListener("pointerup", end);
     box.addEventListener("pointercancel", end);
     box.addEventListener("pointerleave", () => {
+      this.#wheelZooms = false;
       this.#prober.pointer = null;
       this.#prober.hide();
       this.#hoverBox = null;
@@ -2213,8 +2221,9 @@ export class TickwaveView extends TickwaveElement {
         const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.#plot.layout.width : 1;
         const dx = e.deltaX * unit;
         const dy = e.deltaY * unit;
-        // Ctrl or Cmd zooms; a trackpad pinch arrives as a wheel with ctrlKey and small deltas.
-        if (e.ctrlKey || e.metaKey) {
+        // Ctrl or Cmd zooms; a trackpad pinch arrives as a wheel with ctrlKey and small deltas. Once
+        // the reader has pressed in the plot, the plain wheel turned up or down zooms too.
+        if (e.ctrlKey || e.metaKey || (this.#wheelZooms && !e.shiftKey && Math.abs(dy) >= Math.abs(dx))) {
           e.preventDefault();
           this.#zoomBy(Math.exp(dy * 0.004), this.#local(e).x);
           return;
@@ -2224,7 +2233,7 @@ export class TickwaveView extends TickwaveElement {
           this.#panBy((Math.abs(dx) > Math.abs(dy) ? dx : dy) * this.#plot.perPx);
           return;
         }
-        // The plain wheel scrolls the page; say how to zoom instead.
+        // Before a press in the plot, the plain wheel scrolls the page; say how to zoom instead.
         this.#hint(e.target instanceof Element && e.target.classList.contains("scale") ? "the scale" : null);
       },
       { passive: false },
@@ -2270,7 +2279,7 @@ export class TickwaveView extends TickwaveElement {
 
   /** Says how to zoom: the capture, or `what`. */
   #hint(what: string | null = null): void {
-    this.#say(`${zoomKey()} + scroll to zoom${what ? ` ${what}` : ""}`, 1200);
+    this.#say(`Click the plot and scroll to zoom${what ? ` ${what}` : ""}, or ${zoomKey()} + scroll`, 1600);
   }
 
   /** `text` over the plot, a line, for `ms`. */

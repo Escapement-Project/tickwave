@@ -161,7 +161,21 @@ test("Ctrl or Cmd with the wheel over the traces still zooms along the capture, 
   expect(await labels(swclk)).toEqual([-2, 6]);
   await page.mouse.move(p.x, p.y);
   await page.mouse.wheel(0, 100);
-  await expect(view.locator(".hint")).toHaveText(/ \+ scroll to zoom the scale$/);
+  await expect(view.locator(".hint")).toHaveText(/^Click the plot and scroll to zoom the scale, or (Ctrl|Cmd) \+ scroll$/);
+});
+
+test("after a press in the plot, the plain wheel over a scale zooms its values", async ({ page }) => {
+  await page.goto(VIEW);
+  const view = page.locator("#v");
+  await ready(view);
+  const swclk = view.locator(".scale").first();
+  const before = await labels(swclk);
+  const p = await middle(swclk);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.mouse.wheel(0, -300);
+  await expect.poll(() => labels(swclk)).not.toEqual(before);
 });
 
 test("on a touch screen, two fingers on a scale zoom its values and one moves them", async ({ browser, browserName }) => {

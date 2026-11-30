@@ -801,7 +801,7 @@ test.describe("the identify view", () => {
     await page.waitForTimeout(200);
     expect(await page.evaluate(() => scrollY)).toBeGreaterThan(scrolled);
     expect(await win()).toEqual(window2);
-    await expect(view.locator(".hint")).toHaveText(/^(Ctrl|Cmd) \+ scroll to zoom$/);
+    await expect(view.locator(".hint")).toHaveText(/^Click the plot and scroll to zoom, or (Ctrl|Cmd) \+ scroll$/);
     await expect(view.locator(".hint")).toHaveCSS("opacity", "1");
     // The keys still pan and zoom.
     await plotOf(view).focus();
@@ -818,6 +818,43 @@ test.describe("the identify view", () => {
     await page.keyboard.press("ArrowDown");
     const window6 = await win();
     expect(window6.end - window6.start).toBeGreaterThan(window5.end - window5.start);
+  });
+
+  test("after a press in the plot the plain wheel zooms about the pointer, until the pointer leaves it; then it scrolls the page again", async ({ page }) => {
+    const view = page.locator("#identify");
+    const box = (await plotOf(view).boundingBox())!;
+    const x = Math.round(box.x + box.width * 0.7);
+    const y = Math.round(box.y + 60);
+    const at = (x: number) => view.evaluate((v, x) => (v as unknown as { tickAt(x: number): number }).tickAt(x), x);
+    const win = () => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
+    const before = await at(x);
+    const window0 = await win();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.up();
+    const scrolled = await page.evaluate(() => scrollY);
+    await page.mouse.wheel(0, -400);
+    await page.waitForTimeout(200);
+    const window1 = await win();
+    expect(window1.end - window1.start).toBeLessThan(window0.end - window0.start);
+    expect(Math.abs((await at(x)) - before)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => scrollY)).toBe(scrolled);
+    // Shift with it still pans.
+    await page.keyboard.down("Shift");
+    await page.mouse.wheel(0, 200);
+    await page.keyboard.up("Shift");
+    await page.waitForTimeout(100);
+    const window2 = await win();
+    expect(window2.start).toBeGreaterThan(window1.start);
+    expect(window2.end - window2.start).toBeCloseTo(window1.end - window1.start, 3);
+    // Out and back in, the plain wheel scrolls the page and says how to zoom.
+    await page.mouse.move(x, box.y - 40);
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, 200);
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => scrollY)).toBeGreaterThan(scrolled);
+    expect(await win()).toEqual(window2);
+    await expect(view.locator(".hint")).toHaveText(/^Click the plot and scroll to zoom, or (Ctrl|Cmd) \+ scroll$/);
   });
 
   test("stepping through one kind reads n of N", async ({ page }) => {
