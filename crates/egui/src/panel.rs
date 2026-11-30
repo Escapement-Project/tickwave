@@ -369,11 +369,12 @@ impl<'a> Panel<'a> {
             let an = &self.analyses[listed];
             let items = an.store.items();
             let (map, timebase) = (&self.map, self.timebase);
-            let text: String = (shown.rows(0..total).into_iter())
+            let rows = (shown.rows(0..total).into_iter())
                 .filter_map(|id| items.get(&id))
-                .map(|i| {
-                    Row::of(an.schema, an.labels, items, i, map, timebase, kinds).tabbed() + "\n"
-                })
+                .map(|i| Row::of(an.schema, an.labels, items, i, map, timebase, kinds).tabbed());
+            let text: String = std::iter::once(Row::header(kinds).to_owned())
+                .chain(rows)
+                .map(|l| l + "\n")
                 .collect();
             ui.ctx().copy_text(text);
         }
@@ -451,6 +452,7 @@ impl<'a> Panel<'a> {
             kind,
             label,
             marked,
+            ..
         } = row;
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &named));
         let painter = ui.painter_at(rect);

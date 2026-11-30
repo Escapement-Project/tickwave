@@ -482,6 +482,14 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     assert!(sel["readers"].as_array().unwrap().len() <= 32);
     let list = s.list(0, &[], false, 0..10, None);
     assert_eq!(list["reading"], false);
+    // The line Copy writes first: SWD's rows each name their kind, and with one kind left, none.
+    assert_eq!(list["header"], "time (ms)\tkind\tlabel\tmarked");
+    let n = s.analyses()["analyses"][0]["kinds"]
+        .as_array()
+        .unwrap()
+        .len() as u16;
+    let one = s.list(0, &(1..n).collect::<Vec<_>>(), false, 0..1, None);
+    assert_eq!(one["header"], "time (ms)\tlabel\tmarked");
     assert!(list["total"].as_u64().unwrap() >= 1);
     let row = &list["rows"][0];
     assert!(

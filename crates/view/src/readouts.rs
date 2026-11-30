@@ -202,6 +202,17 @@ pub fn format_interval(ticks: i64, timebase: Ratio, step: Ratio) -> String {
     format_scaled(&scaled, p, TIME_UNITS, None)
 }
 
+/// An interval of a whole number of ticks as a plain decimal in `unit`, one of `TIME_UNITS`'
+/// names, to the digit `format_interval` writes, in ASCII: for a file a spreadsheet reads as a
+/// number. None for a unit `TIME_UNITS` doesn't name.
+pub fn plain_interval(ticks: i64, timebase: Ratio, step: Ratio, unit: &str) -> Option<String> {
+    let u = TIME_UNITS.iter().find(|u| u.name == unit)?;
+    let p = tick_place(timebase, step);
+    let scaled = round_at(&(big(ticks) * big(timebase.den())), &big(timebase.num()), p);
+    let text = format_scaled(&scaled, p, TIME_UNITS, Some(u));
+    Some((text.trim_end_matches(unit).trim_end_matches(NBSP)).replace(MINUS, "-"))
+}
+
 /// An interval to three significant figures, for a summary line: 927888190 ticks at 1 GS/s is
 /// 928 ms. Never finer than one tick.
 pub fn format_brief(ticks: i64, timebase: Ratio, step: Ratio) -> String {

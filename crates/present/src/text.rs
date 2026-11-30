@@ -9,7 +9,7 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::readouts::format_interval;
+use escapement_tickwave_view::readouts::{format_interval, plain_interval};
 
 use crate::condition;
 
@@ -121,6 +121,8 @@ pub fn when(map: &Mapping, timebase: Ratio, start: Tick, end: Option<Tick>) -> S
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub time: String,
+    /// Its start in milliseconds as a plain ASCII number, as the List's Copy writes it.
+    pub ms: String,
     pub kind: Option<String>,
     pub label: String,
     pub marked: bool,
@@ -141,6 +143,8 @@ impl Row {
     ) -> Self {
         Self {
             time: time(map, timebase, item.start),
+            ms: plain_interval(map.axis_saturating(item.start), timebase, map.m(), "ms")
+                .unwrap_or_default(),
             label: heading(schema, labels, items, item),
             kind: (kinds.then(|| schema.kind(item.id.kind)).flatten()).map(|k| k.name.to_string()),
             marked: condition(item),
@@ -155,13 +159,22 @@ impl Row {
         }
     }
 
-    /// The row as the List's Copy writes it: its time, its kind where the list names it, its
-    /// label, and "!" where it holds a condition, tab-separated, with no line end.
+    /// The row as the List's Copy writes it: its start in milliseconds as a plain number, its
+    /// kind where the list names it, its label, and "!" where it holds a condition,
+    /// tab-separated, with no line end. `header` names its columns.
     pub fn tabbed(&self) -> String {
         let mark = if self.marked { "!" } else { "" };
         match &self.kind {
-            Some(k) => format!("{}\t{k}\t{}\t{mark}", self.time, self.label),
-            None => format!("{}\t{}\t{mark}", self.time, self.label),
+            Some(k) => format!("{}\t{k}\t{}\t{mark}", self.ms, self.label),
+            None => format!("{}\t{}\t{mark}", self.ms, self.label),
+        }
+    }
+
+    /// The line naming each column `tabbed` writes, the kind's where the list names it.
+    pub fn header(kinds: bool) -> &'static str {
+        match kinds {
+            true => "time (ms)\tkind\tlabel\tmarked",
+            false => "time (ms)\tlabel\tmarked",
         }
     }
 }
@@ -253,21 +266,43 @@ mod tests {
         item
     }
 
-    /// A row's Copy text holds its kind only where the list names it, and its mark's column
-    /// whether or not it is marked.
+    /// A row's Copy text: its start in milliseconds as a plain number, its kind only where the
+    /// list names it, and its mark's column whether or not it is marked, under a header naming
+    /// each column.
     #[test]
     fn a_rows_copy_text_is_its_columns_tab_separated() {
         let row = |kind: Option<&str>, marked| Row {
-            time: "1.250 ms".into(),
+            time: "1.250\u{a0}ms".into(),
+            ms: "1.250".into(),
             kind: kind.map(Into::into),
             label: "Read DP 0x00: OK".into(),
             marked,
         };
         assert_eq!(
             row(Some("transfer"), true).tabbed(),
-            "1.250 ms\ttransfer\tRead DP 0x00: OK\t!"
+            "1.250\ttransfer\tRead DP 0x00: OK\t!"
         );
-        assert_eq!(row(None, false).tabbed(), "1.250 ms\tRead DP 0x00: OK\t");
+        assert_eq!(row(None, false).tabbed(), "1.250\tRead DP 0x00: OK\t");
+        assert_eq!(Row::header(true), "time (ms)\tkind\tlabel\tmarked");
+        assert_eq!(Row::header(false), "time (ms)\tlabel\tmarked");
+    }
+
+    /// A start in milliseconds as a plain ASCII number, to the axis's tick: no unit, no no-break
+    /// space, a hyphen for a minus.
+    #[test]
+    fn a_plain_interval_is_ascii_in_its_unit() {
+        use escapement_tickwave_view::format::model::Ratio;
+        let ns = Ratio::integer(1_000_000_000).unwrap();
+        let one = Ratio::integer(1).unwrap();
+        assert_eq!(
+            plain_interval(377_094_557, ns, one, "ms").as_deref(),
+            Some("377.094557")
+        );
+        assert_eq!(
+            plain_interval(-1_500, ns, one, "ms").as_deref(),
+            Some("-0.001500")
+        );
+        assert_eq!(plain_interval(1, ns, one, "parsec"), None);
     }
 
     /// Fields unknown for one reason and need share a sentence naming them all; another need, or

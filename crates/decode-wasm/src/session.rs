@@ -1083,7 +1083,7 @@ impl Session {
         item: Option<Key>,
     ) -> Json {
         let r = &self.running;
-        let reading = json!({"reading": true, "total": 0, "rows": [], "row": null});
+        let reading = json!({"reading": true, "total": 0, "rows": [], "row": null, "header": null});
         let (Some(index), Some(lane)) = (self.indexes.get(a), r.lanes.get(a)) else {
             return reading;
         };
@@ -1113,6 +1113,7 @@ impl Session {
                 Some(json!({
                     "key": Key::from(id),
                     "time": row.time,
+                    "tabbed": row.tabbed(),
                     "kind": row.kind,
                     "label": row.label,
                     "condition": row.marked,
@@ -1123,7 +1124,13 @@ impl Session {
             })
             .collect();
         let row = item.and_then(|k| shown.row(k.id()));
-        json!({"reading": false, "total": shown.len(), "rows": out, "row": row})
+        json!({
+            "reading": false,
+            "total": shown.len(),
+            "rows": out,
+            "row": row,
+            "header": Row::header(kinds),
+        })
     }
 
     /// Lines `from..to` of analysis `a`'s text, each with its start on the axis and as a time,

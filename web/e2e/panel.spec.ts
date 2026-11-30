@@ -174,27 +174,31 @@ test("the Panel button opens the panel and puts it away, the selection kept and 
   await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
 });
 
-test("the List's Copy copies the rows it shows as text, a row a line, its columns tab-separated, and Download saves the same; a filter leaves rows out of both", async ({ page }) => {
+test("the List's Copy copies the rows it shows as text, a header naming each column and then a row a line, the time a plain number of milliseconds, its columns tab-separated, and says it copied; Download saves the same; a filter leaves rows out of both", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=377000000%20379000000`);
   await clickTrack(page, view, 377_120_000);
   await view.locator("[role=tab][data-tab=list]").click();
   const body = view.locator(".panel .body");
   const picked = body.locator(".row.picked");
   await expect(picked).toBeVisible();
-  await body.getByRole("button", { name: "Copy", exact: true }).click();
+  const copy = body.getByRole("button", { name: "Copy", exact: true });
+  await copy.click();
   await expect.poll(async () => (await seen<string>(page, "copied")).length).toBe(1);
+  await expect(body.locator("[data-key='copy rows'] .held > span:not(.widest)")).toHaveText("Copied");
   const text = (await seen<string>(page, "copied"))[0];
+  expect(text).toMatch(/^[\t\n\x20-\x7e]*$/);
   const lines = text.split("\n").slice(0, -1);
-  expect(lines).toHaveLength(Number(await picked.getAttribute("aria-setsize")));
-  // The selected read's row, column by column as the List shows it.
+  expect(lines[0]).toBe("time (ms)\tkind\tlabel\tmarked");
+  expect(lines.slice(1)).toHaveLength(Number(await picked.getAttribute("aria-setsize")));
+  // The selected read's row: its start at 1 ns a tick, in milliseconds, then as the List shows it.
   const kind = picked.locator(".kind");
   const columns = [
-    await picked.locator(".time").textContent(),
+    "377.094557",
     ...((await kind.count()) > 0 ? [await kind.textContent()] : []),
     await picked.locator(".label").textContent(),
     (await picked.locator(".mark").count()) > 0 ? "!" : "",
   ];
-  expect(lines[Number(await picked.getAttribute("aria-posinset")) - 1].split("\t")).toEqual(columns);
+  expect(lines[Number(await picked.getAttribute("aria-posinset"))].split("\t")).toEqual(columns);
   expect(columns[columns.length - 2]).toBe(READ_LABEL);
   const download = page.waitForEvent("download");
   await body.getByRole("button", { name: "Download", exact: true }).click();
@@ -206,8 +210,32 @@ test("the List's Copy copies the rows it shows as text, a row a line, its column
   await body.getByRole("button", { name: "Copy", exact: true }).click();
   await expect.poll(async () => (await seen<string>(page, "copied")).length).toBe(2);
   const rest = (await seen<string>(page, "copied"))[1].split("\n").slice(0, -1);
-  expect(rest.length > 0 && rest.length < lines.length, `${rest.length} of ${lines.length}`).toBe(true);
+  expect(rest.length > 1 && rest.length < lines.length, `${rest.length} of ${lines.length}`).toBe(true);
   expect(rest.filter((l) => l.split("\t")[1] === "transfer")).toEqual([]);
+});
+
+test("zoomed out, the List says to zoom in, its Copy and Download disabled; a chip toggled with the keys keeps the focus, and Tab goes on to the next", async ({ page }) => {
+  // swd-long's whole recording, whose transfers the window counts.
+  const view = await open(page, "src=fixtures/swd-long.record.tickwave");
+  await view.locator(".toolbar button.panel-open").click();
+  await view.locator("[role=tab][data-tab=list]").click();
+  const body = view.locator(".panel .body");
+  await expect(body.locator(".note")).toHaveText("Zoom in to list items.");
+  await expect(body.getByRole("button", { name: "Copy", exact: true })).toBeDisabled();
+  await expect(body.getByRole("button", { name: "Download", exact: true })).toBeDisabled();
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(47_981_626, 48_041_626));
+  await settled(view);
+  await expect(body.getByRole("button", { name: "Copy", exact: true })).toBeEnabled();
+  const chips = body.locator("button[data-key^='chip ']");
+  const names = await chips.evaluateAll((bs) => bs.map((b) => (b as HTMLElement).dataset.key!));
+  const at = names.indexOf("chip transfer");
+  expect(at).toBeGreaterThan(-1);
+  await chips.nth(at).focus();
+  await page.keyboard.press("Enter");
+  await expect(body.locator("button[data-key='chip transfer']")).toHaveAttribute("aria-pressed", "false");
+  expect(await view.evaluate((v) => (v.shadowRoot!.activeElement as HTMLElement | null)?.dataset.key)).toBe("chip transfer");
+  await page.keyboard.press("Tab");
+  expect(await view.evaluate((v) => (v.shadowRoot!.activeElement as HTMLElement | null)?.dataset.key)).toBe(names[at + 1] ?? "chip marked only");
 });
 
 test("over a recording with nothing to decode, the Panel button opens the Decoders tab, which adds a decoder; no decode loads before it", async ({ page }) => {

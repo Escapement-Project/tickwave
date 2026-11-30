@@ -407,11 +407,16 @@ export interface Selected {
 export interface ListPage {
   readonly reading: boolean;
   readonly total: number;
+  /** The line naming each column, as Copy writes it first; null while the store is being read. */
+  readonly header: string | null;
   /** The row of the item asked about, where the list holds it. */
   readonly row: number | null;
   readonly rows: readonly {
     readonly key: ItemKey;
     readonly time: string;
+    /** The row as the List's Copy writes it: its start in milliseconds as a plain number, then
+     * its kind where the list names it, its label and its mark, tab-separated. */
+    readonly tabbed: string;
     /** Its kind's name, where the list names each row's kind. */
     readonly kind: string | null;
     readonly label: string;

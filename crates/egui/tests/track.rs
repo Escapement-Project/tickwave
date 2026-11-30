@@ -1419,6 +1419,11 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
     let time = |i: &escapement_tickwave_decode::Item| {
         format_interval(map.axis_saturating(i.start), timebase, map.m())
     };
+    // The start as the copy writes it: milliseconds, a plain number, to the ns tick.
+    let ms = |i: &escapement_tickwave_decode::Item| {
+        let t = map.axis_saturating(i.start);
+        format!("{}.{:06}", t / 1_000_000, t % 1_000_000)
+    };
     let copied = |h: &Harness<'_, PanelState>| {
         (h.output().platform_output.commands.iter()).find_map(|c| match c {
             egui::OutputCommand::CopyText(t) => Some(t.clone()),
@@ -1432,12 +1437,14 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
     h.get_by_label("copy rows").click();
     h.step();
     let text = copied(&h).expect("copy rows copies");
+    assert!(text.is_ascii(), "{text}");
     let lines: Vec<&str> = text.lines().collect();
-    // Every item of SWD's, each with its kind.
-    assert_eq!(lines.len(), decoded[0].store.items().len(), "{text}");
+    // A header, then every item of SWD's, each with its kind.
+    assert_eq!(lines[0], "time (ms)\tkind\tlabel\tmarked");
+    assert_eq!(lines.len() - 1, decoded[0].store.items().len(), "{text}");
     assert!(text.ends_with('\n'));
     let row = (lines.iter())
-        .find(|l| l.starts_with(&format!("{}\t", time(t[1]))))
+        .find(|l| l.starts_with(&format!("{}\t", ms(t[1]))))
         .unwrap();
     let cells: Vec<&str> = row.split('\t').collect();
     assert_eq!(cells.len(), 4, "{row}");
@@ -1447,7 +1454,7 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
     let shown = h.get_by_label_contains(&named);
     assert_eq!(
         shown.accesskit_node().label().unwrap(),
-        format!("{}  transfer  {}", cells[0], cells[2])
+        format!("{}  transfer  {}", time(t[1]), cells[2])
     );
 
     // ADIv5's rows without its DP writes, only those holding a condition: each marked.
@@ -1464,8 +1471,8 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
         .filter(|i| i.id.kind != adiv5::DP_WRITE && escapement_tickwave_egui::track::condition(i))
         .count();
     assert!(marked > 0);
-    assert_eq!(text.lines().count(), marked, "{text}");
-    assert!(text.lines().all(|l| l.ends_with("\t!")), "{text}");
+    assert_eq!(text.lines().count() - 1, marked, "{text}");
+    assert!(text.lines().skip(1).all(|l| l.ends_with("\t!")), "{text}");
 
     // One kind shown: no kind column.
     for other in ["context", "dp-read", "ap-write"] {
@@ -1475,7 +1482,8 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
     h.get_by_label("copy rows").click();
     h.step();
     let text = copied(&h).unwrap();
-    assert!(!text.is_empty());
+    assert_eq!(text.lines().next(), Some("time (ms)\tlabel\tmarked"));
+    assert!(text.lines().count() > 1);
     assert!(text.lines().all(|l| l.split('\t').count() == 3), "{text}");
 }
 

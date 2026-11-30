@@ -96,9 +96,15 @@ export interface PanelHost extends DecodersHost {
   /** Gives the focus back to the plot. */
   back(): void;
   copy(text: string): void;
+  /** Whether the window counts the analysis's items, zoomed out, rather than holding them. */
+  counted(analysis: number): boolean;
   /** The panel was shown, or put away. */
   shown(open: boolean): void;
 }
+
+/** The List's Copy, and what it says once it has copied, for `COPIED_MS`. */
+const COPY = ["Copy", "Copied"] as const;
+const COPIED_MS = 2000;
 
 /** A virtual list's rows: those on screen drawn, fetched a page at a time. A higher version
  * drops the answers asked for before it. */
@@ -165,6 +171,10 @@ export class DecodePanel {
    * and the citation of the item it showed. */
   #shown = "";
   #shownCitation: string | null = null;
+  /** The List's Copy and Download, while it shows. */
+  #saving: HTMLButtonElement[] = [];
+  #copiedTimer = 0;
+  #copiedUntil = 0;
   /** The steps a seek past the window found nothing for, for the item shown. */
   #seekedNone = new Set<"previous" | "next">();
   /** When the List or the Text was last read again, and a read waiting for its turn. */
@@ -545,16 +555,35 @@ export class DecodePanel {
       this.#renderList();
     });
     marked.title = "Only the items marked on their tracks: those decoding cut short, or that hold a value it couldn't know";
-    const copy = el("button", null, "Copy");
+    // As wide as "Copied", so the word that says it copied moves nothing.
+    const copy = el("button", null);
+    // A List drawn again while it says it copied says so still.
+    copy.append(held(performance.now() < this.#copiedUntil ? COPY[1] : COPY[0], COPY));
     copy.type = "button";
     copy.dataset.key = "copy rows";
-    copy.title = "Copy the rows shown as text, a row a line, the columns tab-separated";
-    copy.addEventListener("click", () => void this.#rowsText().then((t) => t !== null && this.#host.copy(t)));
+    copy.title = "Copy the rows shown as text, a header and then a row a line, the columns tab-separated";
+    copy.addEventListener("click", () =>
+      void this.#rowsText().then((t) => {
+        if (t === null) return;
+        this.#host.copy(t);
+        const words = () => this.#body.querySelector("[data-key='copy rows'] .held > span:not(.widest)");
+        words()!.textContent = COPY[1];
+        this.#copiedUntil = performance.now() + COPIED_MS;
+        clearTimeout(this.#copiedTimer);
+        this.#copiedTimer = window.setTimeout(() => {
+          const w = words();
+          if (w) w.textContent = COPY[0];
+        }, COPIED_MS);
+      }),
+    );
     const save = el("button", null, "Download");
     save.type = "button";
     save.dataset.key = "download rows";
-    save.title = "Download the rows shown as a tab-separated text file";
+    save.title = "Download the rows shown as a tab-separated text file, a header first";
     save.addEventListener("click", () => void this.#rowsText().then((t) => t !== null && this.#download(`${info?.id ?? "items"}.tsv`, t)));
+    // Nothing to copy until the List holds a row.
+    copy.disabled = save.disabled = true;
+    this.#saving = [copy, save];
     choosers.append(marked, copy, save);
     const rows = el("div", "rows");
     rows.tabIndex = 0;
@@ -578,17 +607,19 @@ export class DecodePanel {
     this.#fetchList(true, true);
   }
 
-  /** Every row the List shows, as its kinds and "marked only" leave them, as text: a row a line,
-   * its time, its kind where the List names each row's, its label, and "!" where its track marks
-   * it, tab-separated. Null while the decode is still being read, as the List then says. */
+  /** Every row the List shows, as its kinds and "marked only" leave them, as text: a header that
+   * names each column, then a row a line, its time in milliseconds as a plain number, its kind
+   * where the List names each row's, its label, and "!" where its track marks it, tab-separated.
+   * Null while the decode is still being read, as the List then says. */
   async #rowsText(): Promise<string | null> {
     const a = this.#listAnalysis();
     const hidden = [...(this.#hidden.get(a) ?? [])];
     const first = await this.#host.list(a, hidden, this.#conditions, [0, 1], null);
     if (!first || first.reading) return null;
     const page = await this.#host.list(a, hidden, this.#conditions, [0, first.total], null);
-    if (!page || page.reading) return null;
-    return page.rows.map((r) => [r.time, ...(r.kind === null ? [] : [r.kind]), r.label, r.condition ? "!" : ""].join("\t") + "\n").join("");
+    if (!page || page.reading || page.header === null) return null;
+    // Rows and header as present writes them, as egui's List copies them.
+    return [page.header, ...page.rows.map((r) => r.tabbed)].map((l) => `${l}\n`).join("");
   }
 
   /** Saves `text` as a file named `name`, as a download. */
@@ -600,11 +631,19 @@ export class DecodePanel {
     setTimeout(() => URL.revokeObjectURL(a.href), 0);
   }
 
+  /** A chip of the List's: pressed, the List is drawn again, the focus on the chip as it was. */
   #toggle(text: string, on: boolean, click: () => void): HTMLButtonElement {
     const b = el("button", null, text);
     b.type = "button";
+    b.dataset.key = `chip ${text}`;
     b.setAttribute("aria-pressed", String(on));
-    b.addEventListener("click", click);
+    b.addEventListener("click", () => {
+      const had = (b.getRootNode() as ShadowRoot | Document).activeElement === b;
+      click();
+      if (!had) return;
+      const again = [...this.#body.querySelectorAll<HTMLElement>("[data-key]")].find((e) => e.dataset.key === b.dataset.key);
+      again?.focus({ preventScroll: true });
+    });
     return b;
   }
 
@@ -673,7 +712,10 @@ export class DecodePanel {
     const spacer = r.querySelector<HTMLElement>(".spacer")!;
     spacer.style.height = `${list.total * PANEL_ROW}px`;
     const note = this.#body.querySelector(".note");
-    const say = list.reading ? "Still reading the decode." : list.answered && list.total === 0 ? "No items here." : null;
+    // Zoomed out, the window counts the items rather than holding them.
+    const empty = this.#host.counted(this.#listAnalysis()) ? "Zoom in to list items." : "No items here.";
+    const say = list.reading ? "Still reading the decode." : list.answered && list.total === 0 ? empty : null;
+    for (const b of this.#saving) b.disabled = !list.answered || list.reading || list.total === 0;
     if (say && !note) this.#body.append(el("p", "note", say));
     else if (say && note) note.textContent = say;
     else note?.remove();

@@ -409,6 +409,7 @@ export class TickwaveView extends TickwaveElement {
       seek: (which) => this.#seek(which),
       back: () => this.#plotBox.focus(),
       copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
+      counted: (a) => !!this.#plot.trackAnswers[a]?.lane.density,
       shown: (open) => this.#panelButton.setAttribute("aria-expanded", String(open)),
       decoding: () => ({ analyses: this.#decode?.analyses ?? null, aliases: this.#decode?.aliases ?? null, progress: this.#decode?.progress ?? [] }),
       change: (c) => this.#readerChange((d) => d.change(c)),
