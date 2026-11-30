@@ -368,6 +368,15 @@ impl Recording {
         Ok(self.edges_before(&r, channel, to)? - self.edges_before(&r, channel, from)?)
     }
 
+    /// How many edges digital channel `channel` has in all, from a finished file's header, with
+    /// nothing read; None while live, and for a channel the header counts none for.
+    pub fn edge_total(&self, channel: usize) -> Option<u64> {
+        match &self.finished()?.footer().header.channels.get(channel)?.data {
+            HeaderKind::Digital { edges, .. } => Some(*edges),
+            _ => None,
+        }
+    }
+
     /// How many of finished digital channel `c`'s edges lie before tick `t`.
     pub(crate) fn edges_before(&self, r: &Reading, c: usize, t: i64) -> Result<u64, Error> {
         if t <= 0 {

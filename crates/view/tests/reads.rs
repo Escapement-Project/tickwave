@@ -123,6 +123,9 @@ fn a_selections_edges_are_counted_from_the_index() {
     let rec = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     let cancel = AtomicBool::new(false);
     let truth = |a: i64, b: i64| edges.iter().filter(|&&t| a <= t && t < b).count() as u64;
+    // In all, from the header, with no block read.
+    assert_eq!(rec.edge_total(0), Some(edges.len() as u64));
+    assert_eq!(bytes.frames_read(&blocks), 0);
     for (a, b, decoded) in [
         (5, 39_000, 2),
         (-100, 50_000, 0),
@@ -233,6 +236,7 @@ fn a_live_recordings_edges_are_counted_as_read() {
     let file = w.take_output();
     let rec = Recording::live(snapshot, Arc::new(file), Cache::new(1 << 20)).unwrap();
     let cancel = AtomicBool::new(false);
+    assert_eq!(rec.edge_total(0), None, "live, the header counts none");
     for (a, b) in [(0, 2000), (5, 600), (601, 602), (900, 1200)] {
         let truth = edges.iter().filter(|&&t| a <= t && t < b).count() as u64;
         let read = rec.edges(0, a, b, &cancel).unwrap().1.len() as u64;

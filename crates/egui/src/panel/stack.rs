@@ -37,6 +37,8 @@ pub(crate) struct Configured<'a> {
     /// plain ones.
     pub record: String,
     pub record_said: String,
+    /// Why it may decode nothing, where its inputs and the recording say (`Running::why_none`).
+    pub why_none: Option<String>,
     /// The settings the recording's tables give it, which the tab marks each that differs
     /// against: none for an analysis the reader added.
     pub recorded: Vec<(String, Setting)>,
@@ -208,6 +210,10 @@ impl Panel<'_> {
             ),
         };
         ui.label(self.figures(pass));
+        // Why it may decode nothing, while it has decoded none.
+        if let Some(why) = a.why_none.as_deref().filter(|_| a.items == 0) {
+            ui.add(egui::Label::new(why).wrap());
+        }
         // In plain words, wrapped where the panel is narrow rather than cut; the worker's on hover.
         let record = ui.add(egui::Label::new(self.quiet(a.record_said.clone())).wrap());
         record.on_hover_text(format!("{}\n{}", a.record_said, a.record));

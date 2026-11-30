@@ -67,6 +67,9 @@ function pass(p: Progress | undefined): string {
   return p?.done === null || p?.done === undefined ? `decoded: ${items} items` : `decoding, ${Math.floor(p.done * 100)} %: ${items} items so far`;
 }
 
+/** A why-none line's visibility: shown while the pass has decoded nothing. */
+const none = (p: Progress | undefined): string => ((p?.items ?? 0) === 0 ? "" : "hidden");
+
 /** What holds the Add section's control `key`, nearest first: the line over its group, then the
  * section's heading. */
 const holders = (key: string): string[] => (key.startsWith("add fit ") ? ["add fits", "add"] : key.startsWith("add preset ") ? ["add stacks", "add"] : key.startsWith("add ") ? ["add"] : []);
@@ -193,6 +196,7 @@ export class DecodersTab {
       const said = pass(progress[Number(e.dataset.pass)]);
       if (e.textContent !== said) e.textContent = said;
     }
+    for (const e of body.querySelectorAll<HTMLElement>("[data-why-none]")) e.style.visibility = none(progress[Number(e.dataset.whyNone)]);
   }
 
   /** Makes a change from control `key`: that control keeps its place on screen, and what it typed
@@ -256,10 +260,18 @@ export class DecodersTab {
     }
     const progress = el("div", "figures line pass", pass(this.#host.decoding().progress[k]));
     progress.dataset.pass = String(k);
+    box.append(progress);
+    // Why it may decode nothing, shown while it has decoded none, in a room it keeps.
+    if (info.whyNone !== null) {
+      const why = el("div", "line wraps", info.whyNone);
+      why.dataset.whyNone = String(k);
+      why.style.visibility = none(this.#host.decoding().progress[k]);
+      box.append(why);
+    }
     // One line whatever it says, in plain words; the worker's on hover.
     const record = el("div", "quiet line wraps", info.recordSaid);
     record.title = `${info.recordSaid}\n${info.record}`;
-    box.append(progress, record);
+    box.append(record);
     if (info.settings.length > 0) {
       const settings = el("dl", "settings");
       for (const s of info.settings) {

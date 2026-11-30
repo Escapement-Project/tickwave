@@ -737,6 +737,7 @@ fn panel(
                 items,
                 record: r.recorded(k),
                 record_said: r.recorded_plainly(k),
+                why_none: r.why_none(k),
                 recorded: r.settings_in_bound(k, started).unwrap_or_default(),
             }
         })

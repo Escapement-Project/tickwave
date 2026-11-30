@@ -718,6 +718,15 @@ impl Running {
         }
     }
 
+    /// Why lane `k` may decode nothing, where its inputs and the recording's header say
+    /// (`why_none`); None for a lane that reads another, and while live, for a channel's edges.
+    pub fn why_none(&self, k: usize) -> Option<String> {
+        let name = self.host.name(self.lanes.get(k)?.id);
+        let inputs = &self.recipe.analyses.iter().find(|t| t.id == name)?.inputs;
+        let r = &self.recording;
+        why_none(inputs, |c| r.edge_total(r.channel(c)?))
+    }
+
     /// `recorded` in plain words.
     pub fn recorded_plainly(&self, k: usize) -> String {
         match self.record_use(k) {
@@ -1327,6 +1336,31 @@ pub fn bring(window: &Range<i64>, item: Range<i64>) -> Option<Range<i64>> {
     Some(item.start.saturating_sub(pad)..item.end.saturating_add(pad))
 }
 
+/// Why an analysis bound to `inputs` may decode nothing, by `edges`, a channel's edges in all
+/// where they are known: two of its ports on one channel, or a port on a channel without an edge.
+/// None where neither holds.
+pub fn why_none(
+    inputs: &[(String, recipe::Input)],
+    edges: impl Fn(&str) -> Option<u64>,
+) -> Option<String> {
+    let wired: Vec<(&str, &str)> = (inputs.iter())
+        .filter_map(|(p, i)| match i {
+            recipe::Input::Channel(c) => Some((p.as_str(), c.as_str())),
+            recipe::Input::Analysis(_) => None,
+        })
+        .collect();
+    for (k, (p, c)) in wired.iter().enumerate() {
+        if let Some((q, _)) = wired[..k].iter().find(|(_, d)| d == c) {
+            return Some(format!("{q} and {p} are on the same channel, {c}."));
+        }
+    }
+    let silent: Vec<String> = (wired.iter())
+        .filter(|(_, c)| edges(c) == Some(0))
+        .map(|(p, c)| format!("{p}'s channel, {c}, has no edges."))
+        .collect();
+    (!silent.is_empty()).then(|| silent.join(" "))
+}
+
 static NOTHING: BTreeMap<Id, Item> = BTreeMap::new();
 
 /// What a lane draws this frame: the drawn chain's items where it meets the window, else the
@@ -1825,6 +1859,43 @@ mod tests {
             Some(0..3000),
             "longer, across it"
         );
+    }
+
+    /// An analysis says why it may decode nothing where its inputs and the channels' edges tell:
+    /// two ports on one channel first, else each port on a channel without an edge. A channel
+    /// whose edges aren't known, and an analysis's input, say nothing.
+    #[test]
+    fn why_an_analysis_may_decode_nothing() {
+        let on = |pairs: &[(&str, &str)]| -> Vec<(String, recipe::Input)> {
+            (pairs.iter())
+                .map(|(p, c)| (p.to_string(), recipe::Input::Channel(c.to_string())))
+                .collect()
+        };
+        let edges = |c: &str| match c {
+            "D0" => Some(100),
+            "D2" | "D3" => Some(0),
+            _ => None,
+        };
+        let why = |pairs: &[(&str, &str)]| why_none(&on(pairs), edges);
+        assert_eq!(why(&[("SWCLK", "D0"), ("SWDIO", "D1")]), None);
+        assert_eq!(
+            why(&[("SWCLK", "D0"), ("SWDIO", "D2")]).as_deref(),
+            Some("SWDIO's channel, D2, has no edges.")
+        );
+        assert_eq!(
+            why(&[("SWCLK", "D2"), ("SWDIO", "D2")]).as_deref(),
+            Some("SWCLK and SWDIO are on the same channel, D2."),
+            "the same channel, though it has no edges"
+        );
+        assert_eq!(
+            why(&[("TCK", "D2"), ("TMS", "D0"), ("TDI", "D3")]).as_deref(),
+            Some("TCK's channel, D2, has no edges. TDI's channel, D3, has no edges.")
+        );
+        let read = [(
+            "transfers".to_owned(),
+            recipe::Input::Analysis("D2".to_owned()),
+        )];
+        assert_eq!(why_none(&read, edges), None);
     }
 
     /// A recipe keeps the settings changed from their defaults: a time at its default in ticks is

@@ -453,7 +453,7 @@ test("a wire decoder's form opens under the toggles of its group, and a stack's 
   await expect.poll(placed).toEqual({ after: "add preset 0", shown: true });
 });
 
-test("a wire port's chooser puts it on another channel in place, firing tickwave-recipe, and back; the chooser stays where it was", async ({ page }) => {
+test("a wire port's chooser puts it on another channel in place, firing tickwave-recipe, and back; the chooser stays where it was; on the other port's channel, the tab says why nothing decodes", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const body = await tab(view);
   const recipe = () => view.evaluate((v) => (v as unknown as { recipe: string | null }).recipe ?? "");
@@ -466,9 +466,15 @@ test("a wire port's chooser puts it on another channel in place, firing tickwave
   await expect(body.getByRole("combobox", { name: "SWD: SWCLK" })).toHaveValue("SWDIO");
   expect((await recipes(page)).length).toBe(fired + 1);
   await expect.poll(() => box(body.getByRole("combobox", { name: "SWD: SWCLK" }))).toEqual(at);
+  // Both ports on SWDIO: nothing decodes, and the line under the count says why.
+  await expect(body.locator(".pass")).toHaveText("decoded: 0 items");
+  const why = body.locator("[data-why-none]");
+  await expect(why).toHaveText("SWCLK and SWDIO are on the same channel, SWDIO.");
+  await expect(why).toBeVisible();
   await body.getByRole("combobox", { name: "SWD: SWCLK" }).selectOption("SWCLK");
   await expect.poll(recipe).toContain('SWCLK = "SWCLK"');
   expect(await decoders(view)).toHaveLength(1);
+  await expect(why).toHaveCount(0);
 });
 
 test("each setting shows what it does beside it, and where it differs from the recording's tables, their value; the decoder and the record in plain words, the worker's on hover", async ({ page }) => {

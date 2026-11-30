@@ -339,6 +339,8 @@ fn a_session_binds_a_sidecars_tables_and_says_what_each_analysis_is() {
     // SWD's rows are a lane each; ADIv5's one row takes two, where two AP reads overlap.
     assert_eq!(analyses[0]["spans"], json!([]));
     assert_eq!(analyses[1]["spans"], json!([[0, 2]]));
+    // Bound as it should be: nothing to say of why it may decode nothing.
+    assert_eq!(analyses[0]["whyNone"], Value::Null);
     assert_eq!(a["record"], "read");
     assert_eq!(analyses[0]["record"], "decode record: in use");
     assert_eq!(analyses[0]["held"], true);
@@ -351,6 +353,69 @@ fn a_session_binds_a_sidecars_tables_and_says_what_each_analysis_is() {
     assert_eq!(a["tables"][0]["id"], "wire");
     assert!(a["presets"].as_array().unwrap().len() >= 3);
     assert_eq!(a["painted"], serde_json::json!([["SWDIO", 0]]));
+}
+
+/// SWD bound with SWDIO on SWCLK's channel says why it may decode nothing; ADIv5, reading it, has
+/// nothing of its own to say. On a recording whose SWDIO never changes, SWD says so.
+#[test]
+fn an_analysis_says_why_it_may_decode_nothing() {
+    const TWICE: &str = r#"
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWCLK" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "wire" } }
+"#;
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let s = Session::bind(held, &tables(TWICE), vec![]).unwrap();
+    let a = s.analyses();
+    let analyses = a["analyses"].as_array().unwrap();
+    assert_eq!(
+        analyses[0]["whyNone"],
+        "SWCLK and SWDIO are on the same channel, SWCLK."
+    );
+    assert_eq!(analyses[1]["whyNone"], Value::Null);
+    // A clock on SWCLK and nothing on SWDIO.
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let digital = |n: &str| DeclaredChannel {
+        name: n.into(),
+        source_name: n.to_lowercase(),
+        source: 0,
+        data: DeclaredKind::Digital { initial: false },
+        shaping: Shaping::default(),
+        overview_shift: None,
+        codec: None,
+        requires: Vec::new(),
+    };
+    let d = Declaration {
+        timebase,
+        channels: vec![digital("SWCLK"), digital("SWDIO")],
+        derived: vec![],
+        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        title: None,
+        meta: BTreeMap::new(),
+        overview_shift: 6,
+        requires: Vec::new(),
+    };
+    let mut wr = Writer::new(d, WriteOptions::default()).unwrap();
+    for k in 0..100 {
+        wr.edge(0, 10 + k * PERIOD / 2).unwrap();
+    }
+    let end = 100 * PERIOD;
+    let mut flat = wr.take_output();
+    flat.extend(&wr.finish(end, &[end; 2], Finish::default()).unwrap().tail);
+    let (_, held) = served(flat);
+    let s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    assert_eq!(
+        s.analyses()["analyses"][0]["whyNone"],
+        "SWDIO's channel, SWDIO, has no edges."
+    );
 }
 
 /// A crowded window over ADIv5's accesses, from a record, answers each of its rows by the lanes

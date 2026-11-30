@@ -1938,7 +1938,8 @@ fn a_time_setting_is_typed_with_its_unit_and_kept_in_ticks() {
     );
 }
 
-/// A wire port's chooser in the Decoders tab puts it on another channel in place.
+/// A wire port's chooser in the Decoders tab puts it on another channel in place. On the other
+/// port's channel, nothing decodes, and the tab says why.
 #[test]
 fn a_wire_ports_chooser_puts_it_on_another_channel() {
     use egui::accesskit::Role;
@@ -1970,6 +1971,14 @@ fn a_wire_ports_chooser_puts_it_on_another_channel() {
             recipe::Input::Channel("SWDIO".to_owned())
         )
     );
+    let t = Instant::now();
+    while h.query_all_by_label("decoded: 0 items").next().is_none() {
+        h.step();
+        assert!(t.elapsed() < Duration::from_secs(20), "decoded nothing");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(2);
+    h.get_by_label("SWCLK and SWDIO are on the same channel, SWDIO.");
 }
 
 /// An item its track marks says why in the Selected tab, and the List's toggle for such items
