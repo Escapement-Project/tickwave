@@ -434,6 +434,11 @@ export class TickwaveView extends TickwaveElement {
       forgetPointer: () => (this.#prober.pointer = null),
       hideProbe: () => this.#prober.hide(),
       hoverBox: () => this.#hoverBox,
+      hoverColumn: () => {
+        const c = this.#hoverColumn;
+        const track = c && this.#plot.layout?.decoded.find((r) => r.analysis === c.analysis);
+        return track ? { top: track.top, height: track.height } : null;
+      },
     });
     this.#prober = new Prober(
       this.#plot,
@@ -471,7 +476,7 @@ export class TickwaveView extends TickwaveElement {
     });
     this.#plot.onDraw = () => {
       this.#drawn();
-      this.#placeWash();
+      this.#rehover();
       this.#editor.placeTrims();
       this.#prober.probeIfMoved();
     };
@@ -2379,6 +2384,15 @@ export class TickwaveView extends TickwaveElement {
       this.#plot.hoverItem = item;
       this.#plot.invalidate();
     }
+  }
+
+  /** After a draw: what lies under a still pointer now, as the window moves or a track's answer
+   * lands, so the wash goes from a column the track now draws as boxes and follows the counts
+   * where it still draws them. */
+  #rehover(): void {
+    const p = this.#prober.pointer;
+    if (p && !this.#drag) this.#hover(p.x, p.y);
+    this.#placeWash();
   }
 
   /** The wash over `#hoverColumn`, across its track, where the plot draws them now. */

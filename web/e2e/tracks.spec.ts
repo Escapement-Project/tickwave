@@ -335,6 +335,40 @@ test("the crowded column under the pointer is washed across its track, and the p
   await expect(wash).toBeHidden();
 });
 
+test("over a column of counts the tip says a click zooms in; once the window moves under a still pointer, the wash covers only a column of counts under it", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}`);
+  const box = await canvasBox(view);
+  const wash = view.locator(".column-wash");
+  const tip = view.locator(".reading");
+  const y = box.y + (await laneTop(view, 0)) + 12;
+  const x = box.x + (await xOf(view, READ.start));
+  await page.mouse.move(x, y);
+  await expect(wash).toBeVisible();
+  await expect(tip).toHaveText("Click to zoom in");
+  /** The wash where it shows: a column wide, over the nearest column of counts within a click's
+   * reach of the pointer (COLUMN_PX), or gone. */
+  const fits = async () => {
+    const b = await wash.boundingBox();
+    return b === null || (b.x <= x + 4 && x - 4 <= b.x + b.width && b.width < 12) ? "fits" : `${x} not in ${JSON.stringify(b)}`;
+  };
+  // Ctrl+wheel, the pointer still: the counts under it are counted again, the wash with them.
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -240);
+  await page.keyboard.up("Control");
+  await settled(view);
+  await expect.poll(fits).toBe("fits");
+  // A click zooms in on the column: the wash keeps to a column of counts under the pointer, or
+  // goes where the track draws boxes there now.
+  const before = await windowOf(view);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(async () => (await windowOf(view)).end - (await windowOf(view)).start, { timeout: 20_000 }).toBeLessThan(before.end - before.start);
+  await settled(view);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await expect.poll(fits).toBe("fits");
+});
+
 test.describe("at 390 on a touch screen", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 

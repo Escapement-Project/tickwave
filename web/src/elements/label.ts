@@ -23,7 +23,12 @@ export interface LabelHost {
   hideProbe(): void;
   /** The decoded box under the pointer, if any. */
   hoverBox(): Box | null;
+  /** The track of the column of counts under the pointer, which a click zooms in on, if any. */
+  hoverColumn(): { top: number; height: number } | null;
 }
+
+/** The tip over a column of counts. */
+export const ZOOM_TIP = "Click to zoom in";
 
 export class PointerLabel {
   readonly #host: LabelHost;
@@ -53,6 +58,11 @@ export class PointerLabel {
     const item = this.#host.hoverBox();
     if (!r && item && p && l) {
       this.#showItem(item.hover.split("\n"), p, { top: item.y0, height: item.y1 - item.y0 });
+      return;
+    }
+    const column = this.#host.hoverColumn();
+    if (!r && column && p && l) {
+      this.#showItem([ZOOM_TIP], p, column);
       return;
     }
     if (!r || !p || !l) {
