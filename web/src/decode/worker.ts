@@ -439,20 +439,7 @@ function push(o: Open, changed: boolean, now: boolean): void {
   let moved = false;
   if (now || t - o.pushedAt >= PUSH_EVERY) {
     o.pushedAt = t;
-    const progress = o.session.progress();
-    const line = o.session.recordLine();
-    const listing = o.session.listing();
-    if (progress !== o.pushed.progress || line !== o.pushed.line || listing !== o.pushed.listing) {
-      [o.pushed.progress, o.pushed.line, o.pushed.listing] = [progress, line, listing];
-      moved = true;
-      post({
-        push: "progress",
-        key: o.key,
-        progress: JSON.parse(progress) as Progress[],
-        line: JSON.parse(line) as RecordLine | null,
-        listing: JSON.parse(listing) as SpanListed | null,
-      });
-    }
+    moved = pushProgress(o);
     const aliases = o.session.aliases();
     if (aliases !== o.pushed.aliases) {
       o.pushed.aliases = aliases;
@@ -467,6 +454,24 @@ function push(o: Open, changed: boolean, now: boolean): void {
   if ((changed || moved) && o.answered === o.gen && !o.session.deriving()) {
     post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answer()) as LaneAnswer[] });
   }
+}
+
+/** Pushes the passes' progress, the line on the decode record and where the List's span stands,
+ * where any changed since last pushed; whether it pushed. */
+function pushProgress(o: Open): boolean {
+  const progress = o.session.progress();
+  const line = o.session.recordLine();
+  const listing = o.session.listing();
+  if (progress === o.pushed.progress && line === o.pushed.line && listing === o.pushed.listing) return false;
+  [o.pushed.progress, o.pushed.line, o.pushed.listing] = [progress, line, listing];
+  post({
+    push: "progress",
+    key: o.key,
+    progress: JSON.parse(progress) as Progress[],
+    line: JSON.parse(line) as RecordLine | null,
+    listing: JSON.parse(listing) as SpanListed | null,
+  });
+  return true;
 }
 
 /** Steps `o`'s host a slice at a time while it has work or the panel's indexes are reading,
@@ -678,6 +683,10 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         else if (m.op === "useRecordingAll") o.session.useRecordingAll(m.on);
         else o.session.change(JSON.stringify(m.change));
         analyses = o.pushed.analyses = o.session.analyses();
+        // The line on the decode record as the change leaves it, before the answer: the view lays
+        // it out with the change, not a push later, so nothing moves after the view settles.
+        o.pushedAt = performance.now();
+        pushProgress(o);
       } finally {
         // Made, or refused part way through a recipe: the steps push the window answered last
         // once it is derived again, and the analyses where the answer won't carry them. They

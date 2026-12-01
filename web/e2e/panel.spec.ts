@@ -1468,6 +1468,39 @@ test("on a view with no annotations, the stepper comes with a selection and hold
   await expect(view.locator(".steps")).toBeHidden();
 });
 
+for (const width of [1280, 320]) {
+  test(`at ${width}, a recipe the page sets that the record no longer gives whole has its line on the record in place once the view settles, and nothing moves after`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const sessions = '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
+    const view = await open(page, `src=${RECORD}&window=377000000%20379000000`, true);
+    const placed = () =>
+      view.evaluate((v) => {
+        const line = v.shadowRoot!.querySelector<HTMLElement>(".record-line")!;
+        const plot = v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect();
+        return { shown: !line.hidden && line.style.visibility !== "hidden", plot: Math.round(plot.top) };
+      });
+    const before = await placed();
+    expect(before.shown).toBe(false);
+    // Whether the line is laid out as the view says the change is made.
+    await view.evaluate((v) => {
+      v.addEventListener("tickwave-decode", () => {
+        const line = v.shadowRoot!.querySelector<HTMLElement>(".record-line")!;
+        (window as unknown as { lined: boolean[] }).lined = [...((window as unknown as { lined?: boolean[] }).lined ?? []), !line.hidden && line.style.visibility !== "hidden"];
+      });
+    });
+    const recipe = await view.evaluate((v) => (v as unknown as { recipe: string }).recipe);
+    await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${recipe}\n${sessions}`);
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
+    expect(await page.evaluate(() => (window as unknown as { lined: boolean[] }).lined[0]), "laid out with the change").toBe(true);
+    await settled(view);
+    const at = await placed();
+    expect(at.shown, "the line on the record, with the change").toBe(true);
+    expect(at.plot).toBeGreaterThan(before.plot);
+    await page.waitForTimeout(400);
+    expect(await placed()).toEqual(at);
+  });
+}
+
 for (const width of [1280, 390, 320]) {
   test(`at ${width}, every control of the List's bar reads whole, the bar wrapping between its groups, never a control on a line alone`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
