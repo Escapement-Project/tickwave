@@ -20,7 +20,12 @@
 //! kinds, filtered as the reader types, each ticked while the List shows it, and "marked only",
 //! which shows the items holding a condition alone. A row the pointer rests on lights its span, and
 //! a click selects it. When the selection changes the list scrolls to it. Its ⋯ menu copies the
-//! rows shown, a row a line, the columns tab-separated (`Row::tabbed`).
+//! rows shown, a row a line, the columns tab-separated (`Row::tabbed`). Where a decode view gives
+//! the panel what it can list (`spans`), the List lists the window, or from its "Items over"
+//! dropdown the graph's selection, the span from the host's cursor A to its B, or the selected
+//! session: the decode decodes that span for the List alone, whatever the plot shows, and the List
+//! says how far it has come, that it waits for the pass to count the span, or that the span holds
+//! more items than it lists.
 //!
 //! The Text tab joins the bytes of an analysis whose schema declares a kind's text, chosen from a
 //! dropdown where several do, into lines, each after its start: a line ends at a newline, shown as
@@ -45,16 +50,20 @@
 //! passed it, and the Selected tab says what it shows may be missing.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use egui::{
     Align, Align2, Button, CollapsingHeader, ComboBox, Grid, Layout, Rect, Response, RichText,
     Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
+use escapement_tickwave_present::decoding::Listing;
+use escapement_tickwave_present::decoding::settings::grouped;
 use escapement_tickwave_present::selected::{self, Panelled, Selected, span_of};
 use escapement_tickwave_present::{self as present, Found, Index, Labels, Line, Row};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::readouts::format_interval;
 
 use crate::palette::Palette;
 
@@ -88,6 +97,83 @@ pub struct Analysis<'a> {
 struct Columns {
     kind: Option<f32>,
     label: f32,
+}
+
+/// What the List lists: the window, as the tracks draw it, or a span decoded for it alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Over {
+    Window,
+    Selection,
+    Cursors,
+    Item,
+}
+
+/// A span the List lists in place of the window.
+#[derive(Clone, Debug)]
+pub(crate) struct Spanned {
+    over: Over,
+    /// What the dropdown names it by while its item is no longer selected: "the session".
+    words: String,
+    /// On the axis.
+    axis: Range<i64>,
+    /// The analysis it was decoded for, by its place.
+    pub(crate) lane: usize,
+    /// The panel's reading of its items.
+    index: Index,
+}
+
+/// What the List can list besides the window, and where the span it lists stands: what a decode
+/// view gives the panel for the List's "Items over" dropdown (`Panel::spans`).
+pub(crate) struct Spans<'a> {
+    /// The graph's selection, on the axis.
+    pub selection: Option<Range<i64>>,
+    /// From the host's cursor A to its B, on the axis, where it has both apart.
+    pub cursors: Option<Range<i64>>,
+    /// The selected item, where it is a summary with a length: its kind's name, and its span on
+    /// the axis.
+    pub item: Option<(String, Range<i64>)>,
+    /// Where the span asked for stands (`Running::listed`), and its analysis's items over it once
+    /// decoded (`Running::listed_store`).
+    pub listing: Option<Listing>,
+    pub store: Option<&'a Store>,
+    /// The most items a span may hold (`Running::list_at_most`).
+    pub at_most: u64,
+    /// What the List asked of the decode this frame: a span of an analysis's chain decoded, or
+    /// with none, the span it decoded let go. A span the decode refuses puts the List back on the
+    /// window (`PanelState::span`).
+    pub ask: &'a mut Option<Option<(usize, Range<i64>)>>,
+}
+
+/// What the List says of its span in place of its rows: how far its decode has come, that it waits
+/// for the pass to count the span, or that the span holds more items than the List lists; none
+/// once its items are listed, `read` through. `length` is the span's, as a time reads.
+pub(crate) fn span_says(
+    listing: Option<Listing>,
+    read: bool,
+    length: &str,
+    at_most: u64,
+) -> Option<String> {
+    let decoding = |done: f64| {
+        let done = (done * 100.0).floor();
+        format!("Decoding {length} for the List: {done:.0} %")
+    };
+    Some(match listing {
+        Some(Listing::TooMany(n)) => format!(
+            "This span holds about {} items, and the List decodes {} at most: choose a shorter \
+             span.",
+            grouped(n),
+            grouped(at_most)
+        ),
+        Some(Listing::Waiting) => format!(
+            "Waiting for the decode to reach the end of the {length} span: until then nothing \
+             counts its items."
+        ),
+        Some(Listing::Decoding(done)) => decoding(done),
+        Some(Listing::Listed) if !read => decoding(1.0),
+        Some(Listing::Listed) => return None,
+        // Asked this frame: the decode takes it after the panel draws.
+        None => decoding(0.0),
+    })
 }
 
 /// The panel's tabs.
@@ -132,6 +218,8 @@ pub struct PanelState {
     indexes: Vec<Index>,
     /// The frame it last read them in: a frame of several passes reads once.
     read_at: Option<u64>,
+    /// The span the List lists in place of the window, where it lists one.
+    pub(crate) span: Option<Spanned>,
     /// What the Decoders tab keeps between frames.
     stack: StackState,
     /// The reader asked to zoom to the selected item; its host takes it.
@@ -163,6 +251,8 @@ pub struct Panel<'a> {
     map: Mapping,
     /// The analyses as bound, for the Decoders tab.
     stack: Option<Stack<'a>>,
+    /// What the List can list besides the window.
+    spans: Option<Spans<'a>>,
 }
 
 impl<'a> Panel<'a> {
@@ -190,12 +280,19 @@ impl<'a> Panel<'a> {
             timebase,
             map,
             stack: None,
+            spans: None,
         }
     }
 
     /// The analyses as bound, which the Decoders tab shows and changes.
     pub(crate) fn stack(mut self, stack: Stack<'a>) -> Self {
         self.stack = Some(stack);
+        self
+    }
+
+    /// What the List can list besides the window, for its "Items over" dropdown.
+    pub(crate) fn spans(mut self, spans: Spans<'a>) -> Self {
+        self.spans = Some(spans);
         self
     }
 
@@ -302,7 +399,19 @@ impl<'a> Panel<'a> {
                 left -= index.step(an.store, an.schema, an.reads.is_some(), left);
             }
         }
-        if self.state.indexes.iter().any(|i| !i.current()) {
+        let mut behind = self.state.indexes.iter().any(|i| !i.current());
+        // The List's span, once decoded, with what the analyses left, a few ids at least.
+        let decoded = (self.spans.as_ref())
+            .filter(|s| s.listing == Some(Listing::Listed))
+            .and_then(|s| s.store);
+        if let (Some(span), Some(store)) = (self.state.span.as_mut(), decoded)
+            && let Some(an) = self.analyses.get(span.lane)
+        {
+            span.index
+                .step(store, an.schema, an.reads.is_some(), left.max(1));
+            behind |= !span.index.current();
+        }
+        if behind {
             ctx.request_repaint();
         }
     }
@@ -324,6 +433,14 @@ impl<'a> Panel<'a> {
             .min(last);
         let schema = self.analyses[listed].schema;
         let mut copy = false;
+        let mut spans = self.spans.take();
+        // A span decoded for another analysis than the one listed now: decoded again for this one.
+        if let (Some(span), Some(spans)) = (self.state.span.as_mut(), spans.as_mut())
+            && span.lane != listed
+        {
+            (span.lane, span.index) = (listed, Index::default());
+            *spans.ask = Some(Some((listed, span.axis.clone())));
+        }
         ui.horizontal_wrapped(|ui| {
             if self.analyses.len() > 1 {
                 let mut chosen = listed;
@@ -340,6 +457,9 @@ impl<'a> Panel<'a> {
                     self.state.listed = Some(chosen);
                 }
             }
+            if let Some(spans) = spans.as_mut() {
+                self.span_dropdown(ui, listed, spans);
+            }
             self.kinds(ui, listed, schema);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button(self.text("⋯"), |ui| {
@@ -354,7 +474,22 @@ impl<'a> Panel<'a> {
             .filter(|(b, _)| *b == listed)
             .map(|&(_, k)| k)
             .collect();
-        let index = &self.state.indexes[listed];
+        let (index, store) = match (&self.state.span, &spans) {
+            (Some(span), Some(spans)) => {
+                let length =
+                    format_interval(span.axis.end - span.axis.start, self.timebase, Ratio::ONE);
+                let read = span.index.read();
+                if let Some(says) = span_says(spans.listing, read, &length, spans.at_most) {
+                    ui.label(self.quiet(says));
+                    return;
+                }
+                let Some(store) = spans.store else {
+                    return;
+                };
+                (&span.index, store)
+            }
+            _ => (&self.state.indexes[listed], self.analyses[listed].store),
+        };
         // Rows only once its store is read through, so none come in above those shown.
         if !index.read() {
             ui.label(self.quiet("Still reading the decode."));
@@ -365,7 +500,7 @@ impl<'a> Panel<'a> {
         let kinds = schema.kinds.len().saturating_sub(hidden.len()) > 1;
         if copy {
             let an = &self.analyses[listed];
-            let items = an.store.items();
+            let items = store.items();
             let (map, timebase) = (&self.map, self.timebase);
             let rows = (shown.rows(0..total).into_iter())
                 .filter_map(|id| items.get(&id))
@@ -377,7 +512,11 @@ impl<'a> Panel<'a> {
             ui.ctx().copy_text(text);
         }
         if total == 0 {
-            ui.label(self.quiet("No items here."));
+            let none = match self.state.span {
+                Some(_) => "No items in this span.",
+                None => "No items here.",
+            };
+            ui.label(self.quiet(none));
             return;
         }
         let gap = ui.spacing().item_spacing.y;
@@ -412,16 +551,68 @@ impl<'a> Panel<'a> {
             at.label += widest + 12.0;
         }
         let selected = self.state.selected;
-        let store = self.analyses[listed].store;
         scroll.show_rows(ui, ROW, total, |ui, range| {
             for id in shown.rows(range) {
                 let Some(item) = store.items().get(&id) else {
                     continue;
                 };
                 let on = selected == Some((listed, id));
-                self.row(ui, listed, item, at, on, lit, go);
+                self.row(ui, listed, store, item, at, on, lit, go);
             }
         });
+    }
+
+    /// The List's "Items over" dropdown: the window, and each span there is to list besides it, the
+    /// one listed while it is, whatever the marks do since. A span chosen is decoded for analysis
+    /// `a`; the window chosen lets the span go.
+    fn span_dropdown(&mut self, ui: &mut Ui, a: usize, spans: &mut Spans<'_>) {
+        let now = self.state.span.as_ref();
+        let over = now.map_or(Over::Window, |s| s.over);
+        let item = (spans.item.as_ref()).map(|(kind, span)| (format!("the {kind}"), span.clone()));
+        let mut options = vec![(Over::Window, "the window".to_owned())];
+        if spans.selection.is_some() || over == Over::Selection {
+            options.push((Over::Selection, "the selection".to_owned()));
+        }
+        if spans.cursors.is_some() || over == Over::Cursors {
+            options.push((Over::Cursors, "A to B".to_owned()));
+        }
+        match (&item, now) {
+            (Some((words, _)), _) => options.push((Over::Item, words.clone())),
+            (None, Some(s)) if s.over == Over::Item => options.push((Over::Item, s.words.clone())),
+            _ => {}
+        }
+        let says = (options.iter())
+            .find(|(o, _)| *o == over)
+            .map_or_else(String::new, |(_, w)| w.clone());
+        let mut chosen = over;
+        ComboBox::from_id_salt("panel list span")
+            .selected_text(self.text(says))
+            .show_ui(ui, |ui| {
+                for (o, words) in &options {
+                    ui.selectable_value(&mut chosen, *o, words);
+                }
+            })
+            .response
+            .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Items over"));
+        if chosen == over {
+            return;
+        }
+        let at = match chosen {
+            Over::Window => None,
+            Over::Selection => spans.selection.clone(),
+            Over::Cursors => spans.cursors.clone(),
+            Over::Item => item.as_ref().map(|(_, span)| span.clone()),
+        };
+        self.state.span = at.clone().map(|axis| Spanned {
+            over: chosen,
+            words: (item.as_ref())
+                .filter(|_| chosen == Over::Item)
+                .map_or_else(String::new, |(w, _)| w.clone()),
+            axis,
+            lane: a,
+            index: Index::default(),
+        });
+        *spans.ask = Some(at.map(|axis| (a, axis)));
     }
 
     /// The List's Kinds button: a list of analysis `a`'s kinds, filtered as typed, each ticked
@@ -482,13 +673,14 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// One list row: the item's start, its kind where `at` has a column for it, its label, and a
-    /// mark where it holds a condition.
+    /// One list row of analysis `a`'s, from `store`: the item's start, its kind where `at` has a
+    /// column for it, its label, and a mark where it holds a condition.
     #[expect(clippy::too_many_arguments, reason = "each is the row's own")]
     fn row(
         &self,
         ui: &mut Ui,
         a: usize,
+        store: &Store,
         item: &Item,
         at: Columns,
         selected: bool,
@@ -499,7 +691,7 @@ impl<'a> Panel<'a> {
         let an = &self.analyses[a];
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-        let (items, kinds) = (an.store.items(), at.kind.is_some());
+        let (items, kinds) = (store.items(), at.kind.is_some());
         let (map, timebase) = (&self.map, self.timebase);
         let row = Row::of(an.schema, an.labels, items, item, map, timebase, kinds);
         let named = row.line();
@@ -929,6 +1121,13 @@ impl Widget for Panel<'_> {
         let toggle = ui.put(control, Button::new(self.text(sign)).frame(false));
         if toggle.on_hover_text(hint).clicked() {
             self.state.collapsed = !self.state.collapsed;
+            // Put away, the List's span is let go.
+            if self.state.collapsed
+                && self.state.span.take().is_some()
+                && let Some(spans) = self.spans.as_mut()
+            {
+                *spans.ask = Some(None);
+            }
         }
         let mut lit = None;
         let mut go = None;

@@ -2,11 +2,12 @@
 //! recipe over a recording, as `present`'s `decoding::Running` holds it, and steps its host on a
 //! thread of its own. `Graph::decoded` draws the analyses under a graph, and its side panel's
 //! Decoders tab changes them: a setting changed decodes the analysis's chain again, a decoder
-//! added joins the host, and one removed binds the recipe again without it.
+//! added joins the host, and one removed binds the recipe again without it. A span the panel's
+//! List asks for is decoded on the same worker, in a chain of its own (`Running::list_span`).
 
 use crate::graph::{CitedLook, CitedMarker, DecodedPaint, Graph, Shown};
 use crate::palette::Palette;
-use crate::panel::{Analysis as PanelAnalysis, Configured, Panel, PanelState, Stack, Tab};
+use crate::panel::{Analysis as PanelAnalysis, Configured, Panel, PanelState, Spans, Stack, Tab};
 use crate::state::Window;
 use crate::track::{self, Track, decoder_roles, driver_paints, track_height};
 use egui::{Response, Ui, Widget};
@@ -25,9 +26,11 @@ use std::time::Instant;
 pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
-pub(crate) use escapement_tickwave_present::decoding::{Asked, Change, Running, bring, tab_added};
+pub(crate) use escapement_tickwave_present::decoding::{
+    Asked, Change, Running, Taking, bring, tab_added,
+};
 #[cfg(test)]
-pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Record, cite};
+pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
 
 /// Where decoding stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,9 +72,12 @@ pub(crate) struct Inner {
     shown: Option<Asked>,
     /// The analyses as the reader has them, which a reopen binds.
     recipe: Recipe,
-    /// The analyses as the decode was started with them: what the Decoders tab marks a setting
-    /// against.
+    /// The analyses as the decode was started with them, the recording's tables: what the Decoders
+    /// tab marks a setting against, and what its "Use the recording's settings" takes.
     started: Recipe,
+    /// The reader's analyses, kept while "Use the recording's settings" has the recording's in their
+    /// place, for "Use my settings" to put back. Any other change lets them go.
+    mine: Option<Recipe>,
     /// Why the last change the Decoders tab asked for was refused.
     refused: Option<String>,
 }
@@ -101,6 +107,7 @@ impl Decode {
                     shown: None,
                     started: recipe.clone(),
                     recipe,
+                    mine: None,
                     refused: None,
                 }),
                 wants: AtomicBool::new(false),
@@ -406,6 +413,7 @@ impl<'a> Graph<'a> {
             state,
             place: Place::Nowhere,
             painted: None,
+            cursors: None,
         }
     }
 }
@@ -423,6 +431,7 @@ pub struct DecodedGraph<'a> {
     state: &'a mut DecodeState,
     place: Place,
     painted: Option<&'a [String]>,
+    cursors: Option<Range<i64>>,
 }
 
 impl<'a> DecodedGraph<'a> {
@@ -437,6 +446,13 @@ impl<'a> DecodedGraph<'a> {
     /// where `channels` is empty.
     pub fn painted(mut self, channels: &'a [String]) -> Self {
         self.painted = Some(channels);
+        self
+    }
+
+    /// The host's cursors A and B on the axis, where it has both: the panel's List offers the span
+    /// between them, "A to B", where they are apart.
+    pub fn cursors(mut self, a: i64, b: i64) -> Self {
+        self.cursors = (a != b).then(|| a.min(b)..a.max(b));
         self
     }
 }
@@ -464,10 +480,16 @@ impl Widget for DecodedGraph<'_> {
             state,
             place,
             painted,
+            cursors,
         } = self;
         if let Some(window) = state.jump.take() {
             graph.state_mut().window = Window::At(window);
         }
+        // What the panel's List can list besides the window, as the graph had them last frame.
+        let marks = Marks {
+            selection: graph.state_mut().selection.clone(),
+            cursors,
+        };
         let (viewer, palette) = graph.borrows();
         let timebase = viewer.recording(|r| r.timebase());
         let place = match place {
@@ -484,7 +506,7 @@ impl Widget for DecodedGraph<'_> {
                         tracked(ui, graph, decode, state, painted)
                     }))
                     .inner;
-                    panel(ui, decode, state, palette, timebase, w, None);
+                    panel(ui, decode, state, palette, timebase, w, None, marks);
                     response
                 })
                 .inner
@@ -499,6 +521,7 @@ impl Widget for DecodedGraph<'_> {
                     timebase,
                     ui.available_width(),
                     Some(h),
+                    marks,
                 );
                 response
             }
@@ -677,8 +700,16 @@ fn zoomed(
     Some(z)
 }
 
+/// The marks on the graph the panel's List can list the span of: the graph's selection, and the
+/// host's cursors, from A to B.
+struct Marks {
+    selection: Option<Range<i64>>,
+    cursors: Option<Range<i64>>,
+}
+
 /// The side panel over what the tracks drew, `width` wide, beside the plot or `under` it; then
 /// what a control in it asked for.
+#[expect(clippy::too_many_arguments, reason = "each is the panel's own")]
 fn panel(
     ui: &mut Ui,
     decode: &Decode,
@@ -687,12 +718,14 @@ fn panel(
     timebase: Ratio,
     width: f32,
     under: Option<f32>,
+    marks: Marks,
 ) {
     let mut g = decode.lock();
     let Inner {
         phase,
         recipe,
         started,
+        mine,
         refused,
         ..
     } = &mut *g;
@@ -743,6 +776,7 @@ fn panel(
         })
         .collect();
     let mut change = None;
+    let mut switch = None;
     let registry = &decode.registry;
     let stack = Stack {
         analyses: configured,
@@ -753,9 +787,35 @@ fn panel(
         cited: r.cited_lines(),
         running: r,
         recipe,
+        mine: mine.is_some(),
+        tables: !started.analyses.is_empty(),
+        differs: r.recipe_differs(started, recipe),
+        switch: &mut switch,
+    };
+    // The selected item's span, where it is a summary with a length, as the List's dropdown offers
+    // it: a session, say.
+    let item = state.panel.selected.and_then(|(k, id)| {
+        let lane = r.lanes.get(k)?;
+        let kind = lane.schema.kind(id.kind).filter(|k| k.summary)?;
+        let item = analyses[k].store.items().get(&id)?;
+        let (start, end) = (item.start, item.end?);
+        let span = lane.map.axis_saturating(start)..lane.map.axis_saturating(end);
+        (span.end > span.start).then(|| (kind.name.to_string(), span))
+    });
+    let mut ask = None;
+    let spans = Spans {
+        selection: marks.selection,
+        cursors: marks.cursors,
+        item,
+        listing: r.listed(),
+        store: (state.panel.span.as_ref()).and_then(|s| r.listed_store(s.lane)),
+        at_most: r.list_at_most(),
+        ask: &mut ask,
     };
     let map = r.lanes.first().map_or(Mapping::IDENTITY, |l| l.map);
-    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase, map).stack(stack);
+    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase, map)
+        .stack(stack)
+        .spans(spans);
     let response = ui.add(match under {
         Some(h) => p.under(h),
         None => p,
@@ -763,9 +823,11 @@ fn panel(
     // An item a panel control chose, where the window does not show it whole: the window that
     // brings it into view, set before the graph draws again. The panel draws after the graph, so
     // this frame is drawn once more, which sends the new window's queries a frame sooner; a host
-    // that allows egui one pass gets it next frame.
+    // that allows egui one pass gets it next frame. A row of the List's span may lie outside the
+    // window's items.
     let chosen = Panel::went(&response).and_then(|(k, id)| {
-        let item = analyses.get(k)?.store.items().get(&id)?;
+        let item = (analyses.get(k)?.store.items().get(&id))
+            .or_else(|| r.listed_store(k)?.items().get(&id))?;
         let map = r.lanes[k].map;
         let end = item.end.unwrap_or(item.start);
         Some(map.axis_saturating(item.start)..map.axis_saturating(end))
@@ -794,6 +856,45 @@ fn panel(
         ui.ctx().request_discard("a panel control moved the window");
         ui.ctx().request_repaint();
     }
+    // The List's span, decoded on the worker; one the decode refuses puts the List back on the
+    // window.
+    if let Some(asked) = ask {
+        let listing = asked.is_some_and(|(k, axis)| r.list_span(k, axis).is_ok());
+        if !listing {
+            r.drop_list();
+            state.panel.span = None;
+        }
+        decode.wake();
+        ui.ctx().request_repaint();
+    }
+    // The recording's tables in place of the reader's analyses, or the reader's back.
+    if let Some(on) = switch {
+        let to = match on {
+            true => Some(started.clone()),
+            false => mine.clone(),
+        };
+        if let Some(to) = to {
+            let theirs = recipe.clone();
+            let afresh = take(r, recipe, &to, refused, registry);
+            if refused.is_none() {
+                match on {
+                    true => {
+                        mine.get_or_insert(theirs);
+                    }
+                    false => *mine = None,
+                }
+            }
+            drop(g);
+            if let Some(to) = afresh {
+                state.panel.forget();
+                decode.rebuild(to);
+            } else {
+                decode.wake();
+            }
+            ui.ctx().request_repaint();
+            return;
+        }
+    }
     let Some(change) = change else {
         return;
     };
@@ -809,16 +910,52 @@ fn panel(
         },
         other => other,
     };
-    if let Some(without) = r.apply(change, recipe, refused, &decode.registry) {
-        drop(g);
-        state.panel.forget();
-        decode.rebuild(without);
-        ui.ctx().request_repaint();
-        return;
+    let rebound = r.apply(change, recipe, refused, &decode.registry);
+    // A change of the reader's own lets go of what "Use the recording's settings" kept.
+    if refused.is_none() {
+        *mine = None;
     }
     drop(g);
-    decode.wake();
+    match rebound {
+        Some(without) => {
+            state.panel.forget();
+            decode.rebuild(without);
+        }
+        None => decode.wake(),
+    }
     ui.ctx().request_repaint();
+}
+
+/// Takes recipe `to` in place of `recipe`, the analyses as the reader has them, as the Decoders
+/// tab's "Use the recording's settings" does, every table checked first
+/// (`Running::recipe_changes`): the settings that differ and the analyses added a change at a time,
+/// or where `to` leaves one out or binds one otherwise, `to` back, for the host to bind afresh. Why
+/// it was refused goes in `refused`.
+fn take(
+    r: &mut Running,
+    recipe: &mut Recipe,
+    to: &Recipe,
+    refused: &mut Option<String>,
+    registry: &Registry,
+) -> Option<Recipe> {
+    *refused = None;
+    let changes = match r.recipe_changes(recipe, to) {
+        Ok(Taking::Changes(changes)) => changes,
+        Ok(Taking::Afresh) => return Some(to.clone()),
+        Err(why) => {
+            *refused = Some(why);
+            return None;
+        }
+    };
+    for change in changes {
+        if let Some(afresh) = r.apply(change, recipe, refused, registry) {
+            return Some(afresh);
+        }
+        if refused.is_some() {
+            break;
+        }
+    }
+    None
 }
 
 /// An alias's marker as the graph draws it.

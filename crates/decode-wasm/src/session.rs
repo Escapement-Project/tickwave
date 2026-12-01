@@ -341,17 +341,7 @@ impl Session {
     /// Whether the analyses as the reader has them differ from those the sidecar's tables bound:
     /// one added or left out, one bound otherwise, or settings that decode differently.
     fn differs(&self) -> bool {
-        // The same analyses, in whatever order: ids are unique in a recipe, and ports in a table.
-        let same = |a: &recipe::Analysis, b: &recipe::Analysis| {
-            (a.id == b.id && a.decoder == b.decoder && a.version == b.version)
-                && a.inputs.len() == b.inputs.len()
-                && a.inputs.iter().all(|i| b.inputs.contains(i))
-        };
-        let (now, bound) = (&self.recipe.analyses, &self.bound_recipe.analyses);
-        let shaped =
-            now.len() == bound.len() && now.iter().all(|a| bound.iter().any(|b| same(a, b)));
-        let r = &self.running;
-        !shaped || (0..r.lanes.len()).any(|k| r.differs(k, &self.bound_recipe, &self.recipe))
+        (self.running).recipe_differs(&self.bound_recipe, &self.recipe)
     }
 
     fn analysis(&self, k: usize) -> Json {

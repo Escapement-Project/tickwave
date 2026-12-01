@@ -3,7 +3,9 @@
 //! which opens its form under it, what it has decoded or why none, and × to remove it. A form gives
 //! each wire port a channel and each setting a value, and Save makes them one change: an analysis's
 //! form changes it, and one taken from "+ Add decoder" adds it, in place of the rows. A setting is
-//! named by its label, its key on hover, with its default beside it and what it does under it.
+//! named by its label, its key on hover, with its default beside it and what it does under it. The
+//! tab's ⋯ menu has "Use the recording's settings", which puts the recording's tables back in place
+//! of the reader's analyses, and reads "Use my settings" while it holds them, to put them back.
 
 use std::collections::BTreeMap;
 
@@ -70,6 +72,16 @@ pub(crate) struct Stack<'a> {
     /// order of (`Running::stack_order`), and what it offers to add (`Running::fits`, `not_bound`).
     pub running: &'a Running,
     pub recipe: &'a Recipe,
+    /// The reader's analyses are kept while the recording's tables are in their place.
+    pub mine: bool,
+    /// The recording has tables of its own.
+    pub tables: bool,
+    /// The analyses as the reader has them differ from the recording's tables
+    /// (`Running::recipe_differs`).
+    pub differs: bool,
+    /// The ⋯ menu's "Use the recording's settings" taken this frame, or with false, "Use my
+    /// settings".
+    pub switch: &'a mut Option<bool>,
 }
 
 /// What the tab keeps between frames.
@@ -184,7 +196,25 @@ impl Panel<'_> {
                 None => self.state.stack.form = None,
             }
         }
-        ui.horizontal(|ui| self.add_list(ui, &stack));
+        let mut switch = None;
+        ui.horizontal(|ui| {
+            self.add_list(ui, &stack);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let words = match stack.mine {
+                    true => "Use my settings",
+                    false => "Use the recording's settings",
+                };
+                // A recording without tables has no settings of its own to go back to.
+                let can = stack.mine || (stack.tables && stack.differs);
+                ui.menu_button(self.text("⋯"), |ui| {
+                    if ui.add_enabled(can, Button::new(words)).clicked() {
+                        switch = Some(!stack.mine);
+                    }
+                })
+                .response
+                .on_hover_text("More for the decoders");
+            });
+        });
         ui.separator();
         ScrollArea::vertical()
             .auto_shrink(false)
@@ -228,6 +258,10 @@ impl Panel<'_> {
             });
         if change.is_some() {
             *stack.change = change;
+        }
+        if switch.is_some() {
+            *stack.switch = switch;
+            self.state.stack.form = None;
         }
     }
 

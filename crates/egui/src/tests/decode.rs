@@ -1767,9 +1767,19 @@ struct Configuring {
     decode: Decode,
     decoded: DecodeState,
     lanes: Vec<usize>,
+    /// The host's cursors A and B, where it has them.
+    cursors: Option<(i64, i64)>,
 }
 
 fn configuring(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring> {
+    configuring_with(recipe, window, DecodeOptions::default())
+}
+
+fn configuring_with(
+    recipe: &str,
+    window: Range<i64>,
+    options: DecodeOptions,
+) -> Harness<'static, Configuring> {
     let rec = open();
     let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
     let ctx = egui::Context::default();
@@ -1778,12 +1788,14 @@ fn configuring(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring
         .build_ui_state(
             |ui, v: &mut Configuring| {
                 let palette = palette();
-                ui.add(
-                    Graph::lanes_only(&v.viewer, &mut v.state, &palette)
-                        .lanes(&v.lanes)
-                        .decoded(&v.decode, &mut v.decoded)
-                        .panel(Place::Beside(480.0)),
-                );
+                let mut g = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                    .lanes(&v.lanes)
+                    .decoded(&v.decode, &mut v.decoded)
+                    .panel(Place::Beside(480.0));
+                if let Some((a, b)) = v.cursors {
+                    g = g.cursors(a, b);
+                }
+                ui.add(g);
             },
             Configuring {
                 viewer: Viewer::open(&ctx, &fixture()).unwrap(),
@@ -1791,9 +1803,16 @@ fn configuring(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring
                     window: Window::At(window),
                     ..ViewState::default()
                 },
-                decode: decoding(&ctx, recipe),
+                decode: Decode::start(
+                    &ctx,
+                    options,
+                    registry(),
+                    Recipe::parse(recipe).unwrap(),
+                    opening(fixture()),
+                ),
                 decoded: DecodeState::default(),
                 lanes,
+                cursors: None,
             },
         )
 }
@@ -2061,6 +2080,390 @@ fn a_setting_says_what_it_does_and_the_recordings_value_where_it_differs() {
     h.get_by_label("▸ SWD").click();
     h.run_steps(2);
     assert!(h.query_by_label_contains("recording's: ").is_none());
+}
+
+/// The List's "Items over" dropdown, its choice taken: the dropdown opened, the option named
+/// `words` clicked, and the one frame that takes it in drawn.
+fn items_over(h: &mut Harness<'_, Configuring>, words: &str) {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    h.get(by().label("Items over").role(Role::ComboBox)).click();
+    h.run_steps(2);
+    (h.get_all_by_label(words))
+        .find(|n| n.accesskit_node().role() == Role::Button)
+        .unwrap_or_else(|| panic!("the dropdown's {words}"))
+        .click();
+    h.step();
+}
+
+/// The dropdown's options, opened and closed again.
+fn items_over_options(h: &mut Harness<'_, Configuring>) -> Vec<String> {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    h.get(by().label("Items over").role(Role::ComboBox)).click();
+    h.run_steps(2);
+    let words = [
+        "the window",
+        "the selection",
+        "A to B",
+        "the session",
+        "the group",
+        "the transfer",
+    ];
+    let shown = (words.iter())
+        .filter(|w| (h.query_all_by_label(w)).any(|n| n.accesskit_node().role() == Role::Button))
+        .map(|w| w.to_string())
+        .collect();
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    shown
+}
+
+/// Each item of SWD's kept host that meets `axis`, by id.
+fn meeting(axis: &Range<i64>) -> Vec<escapement_tickwave_decode::Id> {
+    let all = kept();
+    (all.store(all.index("swd").unwrap()).items().values())
+        .filter(|i| i.start < axis.end && axis.start <= i.end.unwrap_or(i.start))
+        .map(|i| i.id)
+        .collect()
+}
+
+/// The ids the List's span holds for lane `k`, once listed.
+fn listed(d: &Decode, k: usize) -> Option<Vec<escapement_tickwave_decode::Id>> {
+    match &d.lock().phase {
+        Phase::Running(r) => Some(r.listed_store(k)?.items().keys().copied().collect()),
+        _ => None,
+    }
+}
+
+/// Zoomed out to the whole capture, SWD's chain left to the counts, the List lists none of its
+/// items; the graph's selection chosen from "Items over", the decode decodes that span for the List
+/// alone and it lists every SWD item there, its line saying how far it has come until then. "A to
+/// B" is offered where the host has cursors apart. The window chosen again lets the span go.
+#[test]
+fn the_list_lists_the_selection_decoded_for_it_alone() {
+    use crate::decode::Listing;
+    let all = kept();
+    let first = (all.store(all.index("swd").unwrap()).items().values())
+        .next()
+        .unwrap()
+        .start;
+    let length = open().length();
+    let mut h = configuring(SWD, 0..length);
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.state_mut().decoded.panel.listed = Some(0);
+    h.run_steps(3);
+    h.get_by_label("No items here.");
+    // Nothing to list besides the window yet.
+    assert_eq!(items_over_options(&mut h), ["the window"]);
+    let selection = first - 1_000..first + 200_000;
+    h.state_mut().state.selection = Some(selection.clone());
+    h.state_mut().cursors = Some((first + 300_000, first + 100_000));
+    h.run_steps(2);
+    assert_eq!(
+        items_over_options(&mut h),
+        ["the window", "the selection", "A to B"]
+    );
+    items_over(&mut h, "the selection");
+    // Until listed, the line says how far its decode has come: in the frame it is chosen, before
+    // the decode has it, from none.
+    h.get_by_label_contains(" for the List: 0 %");
+    stepped(&mut h, "listed", |d| listed(d, 0).is_some());
+    h.run_steps(3);
+    let want = meeting(&selection);
+    assert!(want.len() >= 10, "{} items", want.len());
+    assert_eq!(listed(&h.state().decode, 0).unwrap(), want);
+    assert!(h.query_by_label_contains("for the List: ").is_none());
+    // Its rows, the first SWD transfer's among them, whatever the window draws.
+    let line = |d: &Decode| match &d.lock().phase {
+        Phase::Running(r) => {
+            let (lane, store) = (&r.lanes[0], r.listed_store(0).unwrap());
+            let item = &store.items()[&want[0]];
+            let tb = r.recording.timebase();
+            let row = escapement_tickwave_present::Row::of(
+                &lane.schema,
+                &lane.labels,
+                store.items(),
+                item,
+                &lane.map,
+                tb,
+                true,
+            );
+            row.line()
+        }
+        _ => unreachable!(),
+    };
+    let first_row = line(&h.state().decode);
+    h.get_by_label(&first_row);
+    // The selection moved since: the span listed stays.
+    h.state_mut().state.selection = None;
+    h.run_steps(2);
+    h.get_by_label(&first_row);
+    // The window again: the span let go.
+    items_over(&mut h, "the window");
+    h.run_steps(2);
+    let state = |d: &Decode| match &d.lock().phase {
+        Phase::Running(r) => r.listed(),
+        _ => Some(Listing::Waiting),
+    };
+    assert_eq!(state(&h.state().decode), None);
+    h.get_by_label("No items here.");
+    // A selection before the first item: a span with none.
+    h.state_mut().state.selection = Some(0..first / 2);
+    h.run_steps(2);
+    items_over(&mut h, "the selection");
+    stepped(&mut h, "listed", |d| listed(d, 0).is_some());
+    h.run_steps(3);
+    assert_eq!(listed(&h.state().decode, 0).unwrap(), []);
+    h.get_by_label("No items in this span.");
+    // The panel collapsed: the span let go.
+    h.get_by_label("⇥").click();
+    h.run_steps(2);
+    assert_eq!(state(&h.state().decode), None);
+}
+
+/// A span with more items than the List decodes is not decoded: the List says so, with about how
+/// many it holds.
+#[test]
+fn a_span_with_too_many_items_is_not_decoded_and_the_list_says_so() {
+    use egui_kittest::kittest::NodeT;
+    let length = open().length();
+    let options = DecodeOptions {
+        list_at_most: 10,
+        ..DecodeOptions::default()
+    };
+    let mut h = configuring_with(SWD, 0..length, options);
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.state_mut().decoded.panel.listed = Some(0);
+    h.state_mut().state.selection = Some(0..length);
+    h.run_steps(3);
+    items_over(&mut h, "the selection");
+    h.run_steps(3);
+    // The counts' figure: the items of SWD and ADIv5 that are no part of another.
+    let all = kept();
+    let top = |id: &str| {
+        (all.store(all.index(id).unwrap()).items().values())
+            .filter(|i| i.parent.is_none())
+            .count()
+    };
+    let items = top("swd") + top("adi");
+    let said = (h.query_all_by_label_contains("This span holds about "))
+        .next()
+        .expect("the List's line")
+        .accesskit_node()
+        .value()
+        .unwrap();
+    let n: u64 = (said.split(' ').nth(4).unwrap().replace(',', ""))
+        .parse()
+        .unwrap();
+    assert!(
+        said.ends_with("items, and the List decodes 10 at most: choose a shorter span."),
+        "{said}"
+    );
+    assert_eq!(n, items as u64, "{said}");
+    assert!(listed(&h.state().decode, 0).is_none(), "nothing decoded");
+}
+
+/// SWD, its sessions, and the clock on SWCLK, a chain of its own.
+const SESSIONS_CLOCK: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+
+[[decode]]
+id = "clock"
+decoder = "clock"
+version = 1
+inputs = { clock = "SWCLK" }
+"#;
+
+/// A selected session offers its span; chosen, the List lists the session's own items. Listing SWD
+/// instead lists its items over the span, and listing the clock, of a chain of its own, decodes the
+/// span again for the clock.
+#[test]
+fn the_list_lists_a_selected_sessions_span_for_the_analysis_it_lists() {
+    use escapement_tickwave_decoders::sessions::SESSION;
+    let mut all = (Recipe::parse(SESSIONS_CLOCK).unwrap())
+        .bind(
+            &registry(),
+            &open(),
+            recipe::window(&open()),
+            ALL,
+            HostOptions::default(),
+        )
+        .unwrap()
+        .host;
+    all.run_until(|_| false).unwrap();
+    let session = (all.store(all.index("sessions").unwrap()).items().values())
+        .find(|i| i.id.kind == SESSION)
+        .map(|i| (i.start, i.end.unwrap(), i.id))
+        .unwrap();
+    let meets = |id: &str| -> Vec<_> {
+        (all.store(all.index(id).unwrap()).items().values())
+            .filter(|i| i.start < session.1 && session.0 <= i.end.unwrap_or(i.start))
+            .map(|i| i.id)
+            .collect()
+    };
+    let mut h = configuring(SESSIONS_CLOCK, session.0 - 10_000..session.0 + 200_000);
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(3);
+    // A transfer selected, a kind of no summary: no span of its own offered.
+    let transfer = meets("swd")[0];
+    h.state_mut().decoded.panel.selected = Some((0, transfer));
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.run_steps(3);
+    assert_eq!(items_over_options(&mut h), ["the window"]);
+    h.state_mut().decoded.panel.selected = Some((1, session.2));
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.run_steps(3);
+    assert!(items_over_options(&mut h).contains(&"the session".to_owned()));
+    items_over(&mut h, "the session");
+    stepped(&mut h, "listed", |d| listed(d, 1).is_some());
+    h.run_steps(3);
+    let ours = listed(&h.state().decode, 1).unwrap();
+    assert!(ours.contains(&session.2), "the session itself");
+    assert_eq!(ours, meets("sessions"));
+    // SWD listed instead, of the same chain.
+    h.state_mut().decoded.panel.listed = Some(0);
+    h.run_steps(2);
+    stepped(&mut h, "listed for SWD", |d| listed(d, 0).is_some());
+    assert_eq!(listed(&h.state().decode, 0).unwrap(), meets("swd"));
+    // The clock: its chain decodes the span.
+    assert!(
+        listed(&h.state().decode, 2).is_none(),
+        "the clock's chain decodes no span yet"
+    );
+    h.state_mut().decoded.panel.listed = Some(2);
+    h.run_steps(2);
+    stepped(&mut h, "listed for the clock", |d| listed(d, 2).is_some());
+    let clock = meets("clock");
+    assert!(!clock.is_empty());
+    assert_eq!(listed(&h.state().decode, 2).unwrap(), clock);
+}
+
+/// The List's line on its span, for each state the decode gives it.
+#[test]
+fn the_lists_line_says_where_its_span_stands() {
+    use crate::decode::Listing;
+    let says = |l, read| crate::panel::span_says(l, read, "12\u{a0}ms", 150_000);
+    assert_eq!(
+        says(Some(Listing::Waiting), false).unwrap(),
+        "Waiting for the decode to reach the end of the 12\u{a0}ms span: until then nothing \
+         counts its items."
+    );
+    assert_eq!(
+        says(Some(Listing::TooMany(1_234_567)), false).unwrap(),
+        "This span holds about 1,234,567 items, and the List decodes 150,000 at most: choose a \
+         shorter span."
+    );
+    assert_eq!(
+        says(Some(Listing::Decoding(0.379)), false).unwrap(),
+        "Decoding 12\u{a0}ms for the List: 37 %"
+    );
+    assert_eq!(
+        says(Some(Listing::Listed), false).unwrap(),
+        "Decoding 12\u{a0}ms for the List: 100 %",
+        "listed, its items still being read"
+    );
+    assert_eq!(says(Some(Listing::Listed), true), None);
+    assert_eq!(
+        says(None, false).unwrap(),
+        "Decoding 12\u{a0}ms for the List: 0 %"
+    );
+}
+
+/// The Decoders tab's ⋯: "Use the recording's settings" puts the recording's tables back in place
+/// of the reader's analyses, a setting changed and a decoder added; it reads "Use my settings"
+/// until taken again, which puts the reader's back. It is disabled where the reader's analyses
+/// are the recording's, and where the recording has no tables.
+#[test]
+fn use_the_recordings_settings_and_use_mine_put_each_back() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    let mut h = configuring(SWD, 0..1_000_000);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    h.get_by_label("Decoders").click();
+    h.run_steps(2);
+    let item = |h: &mut Harness<'_, Configuring>, words: &str| -> bool {
+        h.get_by_label("⋯").click();
+        h.run_steps(2);
+        let enabled = !h
+            .get(by().label(words).role(Role::Button))
+            .accesskit_node()
+            .is_disabled();
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        enabled
+    };
+    assert!(
+        !item(&mut h, "Use the recording's settings"),
+        "nothing differs yet"
+    );
+    let bound = |d: &Decode| match &d.lock().phase {
+        Phase::Running(r) => (
+            r.host.settings(r.lanes[0].id).int(SettingId(0)),
+            r.lanes.len(),
+        ),
+        _ => (None, 0),
+    };
+    // ADIv5 removed, every setting as it was: they differ.
+    h.get_all_by_label("×").nth(1).expect("ADIv5's ×").click();
+    h.run_steps(2);
+    stepped(&mut h, "ADIv5 removed", |d| bound(d) == (Some(1), 1));
+    h.run_steps(2);
+    assert!(item(&mut h, "Use the recording's settings"));
+    super::add_from_list(&mut h, "Clock");
+    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
+    assert_eq!(bound(&h.state().decode), (Some(2), 2));
+    let mine = h.state().decode.recipe();
+    super::from_menu(&mut h, 0, "Use the recording's settings");
+    stepped(&mut h, "the recording's", |d| {
+        d.recipe() == Recipe::parse(SWD).unwrap()
+    });
+    stepped(&mut h, "bound", |d| bound(d) == (Some(1), 2));
+    h.run_steps(2);
+    assert!(item(&mut h, "Use my settings"));
+    super::from_menu(&mut h, 0, "Use my settings");
+    stepped(&mut h, "mine again", |d| d.recipe() == mine);
+    stepped(&mut h, "bound", |d| bound(d) == (Some(2), 2));
+    h.run_steps(2);
+    // Nothing kept: "Use the recording's settings" again.
+    assert!(item(&mut h, "Use the recording's settings"));
+    // Taken again, then a change of the reader's own: what it kept goes.
+    super::from_menu(&mut h, 0, "Use the recording's settings");
+    stepped(&mut h, "the recording's", |d| {
+        d.recipe() == Recipe::parse(SWD).unwrap()
+    });
+    stepped(&mut h, "bound", |d| bound(d) == (Some(1), 2));
+    h.run_steps(2);
+    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "3")]);
+    assert_eq!(bound(&h.state().decode), (Some(3), 2));
+    assert!(item(&mut h, "Use the recording's settings"));
+    // A recording without tables: nothing to go back to, a decoder added or not.
+    let mut h = configuring("", 0..1_000_000);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    h.get_by_label("Decoders").click();
+    h.run_steps(2);
+    super::add_from_list(&mut h, "Clock");
+    stepped(&mut h, "added", |d| bound(d).1 == 1);
+    h.run_steps(2);
+    assert!(!item(&mut h, "Use the recording's settings"));
 }
 
 /// "+ Add decoder" lists what can be added, filtered as typed: taken, a decoder's form opens in

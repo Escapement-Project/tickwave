@@ -578,6 +578,20 @@ impl Running {
             .any(|j| self.settings_in(j, from) != self.settings_in(j, to))
     }
 
+    /// Whether the analyses under recipe `to` differ from those under recipe `from`: one added or
+    /// left out, one bound otherwise, or settings that decode differently (`differs`).
+    pub fn recipe_differs(&self, from: &Recipe, to: &Recipe) -> bool {
+        // The same analyses, in whatever order: ids are unique in a recipe, and ports in a table.
+        let same = |a: &Planned, b: &Planned| {
+            (a.id == b.id && a.decoder == b.decoder && a.version == b.version)
+                && a.inputs.len() == b.inputs.len()
+                && a.inputs.iter().all(|i| b.inputs.contains(i))
+        };
+        let (now, then) = (&to.analyses, &from.analyses);
+        let shaped = now.len() == then.len() && now.iter().all(|a| then.iter().any(|b| same(a, b)));
+        !shaped || (0..self.lanes.len()).any(|k| self.differs(k, from, to))
+    }
+
     /// Why recipe `to` doesn't bind over this recording, if it doesn't: every table bound as the
     /// decode binds one (its decoder and version in the registry, each port's channel in the
     /// recording, the analysis it reads and the kinds it reads of it, its settings), in a host
