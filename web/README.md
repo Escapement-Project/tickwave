@@ -353,12 +353,14 @@ selection, and so does Clear, at the end of the readout's first line while eithe
 the keyboard brings the focus to the plot, it shows these keys over itself for a few seconds, or
 until a key is pressed there; the plot's accessible name gives them too. A zoom
 step, and an arrow key's move, eases into place over about 150 ms, and the rows read for where it
-goes at once. A key pressed during an ease goes on from where the last one was going, and the view
-eases there from where it is drawn, so a held arrow key glides. A reader who prefers reduced motion
-sees each step jump there. So does any reader while the view's last three draws each took longer
-than a frame at 60 Hz, and an ease under way then ends. A drag, a swipe and the wheel move the view
-at once, and so do Home, Fit and stepping to an annotation. A window the page sets ends an ease
-there, unless it is the window the ease is going to.
+goes at once. The decoded tracks, and the decode's paint on the wire, ask for where it goes at once
+too; outside that window they keep what they drew until the view is there. A key pressed
+during an ease goes on from where the last one was going, and the view eases there from where it
+is drawn, so a held arrow key glides. A reader who prefers reduced motion sees each step jump there.
+So does any reader while the view's last three draws each took longer than a frame at 60 Hz, and an
+ease under way then ends. A drag, a swipe and the wheel move the view at once, and so do Home, Fit
+and stepping to an annotation. A window the page sets ends an ease there, unless it is the window
+the ease is going to.
 
 Over an analog row's scale, Ctrl or Cmd with the wheel, or two fingers, zoom its values about the
 pointer instead, a drag moves them, and a double click fits them to the values in view. A scale takes
