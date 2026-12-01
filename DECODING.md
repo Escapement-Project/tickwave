@@ -393,8 +393,9 @@ from it, whatever the bound.
 tracks draw them: the worker lays each item on its lane, writes its labels fullest first and its
 parts, and says who drives the wire, through the same functions in `crates/present` the native
 renderer calls (`Lanes`, `driver_paint`, `selected`). The view asks for the window it is going to,
-counted in a column a CSS pixel, one window at a time: one asked meanwhile waits, and only the
-latest. Until an answer comes, the tracks draw the last one where it lies on the time axis.
+counted in a column a CSS pixel, as soon as it goes there, though another is still out: the worker
+drops the one it supersedes (below), so a run of pans decodes where the view went, not each window
+it passed. Until an answer comes, the tracks draw the last one where it lies on the time axis.
 
 The view's side panel asks the worker for the selected item in full, a page of an analysis's List
 or lines of its Text, and the item a citation names, each with its span on the axis. The words are
