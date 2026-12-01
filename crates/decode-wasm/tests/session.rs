@@ -860,6 +860,93 @@ fn the_add_list_offers_what_can_be_added_and_the_order_follows_the_stack() {
     assert_eq!(order(&s), json!([0, 1, 3, 2]), "MEM-AP right under ADIv5");
 }
 
+/// SWD with ADIv5 and its sessions on it, and the clock on SWCLK: two chains.
+const MOVING: &str = r#"
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "wire" } }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "wire" } }
+
+[[decode]]
+id = "clock"
+decoder = "clock"
+version = 1
+inputs = { clock = "SWCLK" }
+"#;
+
+/// A move takes an analysis among its siblings with everything stacked on it, its table and theirs
+/// together, so the tables read in the tracks' order. It decodes nothing again: each pass that had
+/// finished has still. The analyses differ from the recording's tables by their order alone, and
+/// "use the recording's settings" puts it back as moves, decoding nothing either.
+#[test]
+fn a_move_reorders_the_tracks_and_tables_and_decodes_nothing_again() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(MOVING), vec![]).unwrap();
+    passed(&mut s);
+    let order = |s: &Session| s.analyses()["order"].clone();
+    let ids = |s: &Session| -> Vec<String> {
+        (s.tables().iter())
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let finished = |s: &Session| -> Vec<Value> {
+        (s.progress().as_array().unwrap().iter())
+            .map(|p| p["finished"].clone())
+            .collect()
+    };
+    let done = finished(&s);
+    assert!(done.iter().all(|f| !f.is_null()));
+    assert_eq!(order(&s), json!([0, 1, 2, 3]));
+    assert_eq!(s.analyses()["differs"], false);
+    let moved = |s: &mut Session, k: u64, to: u64| {
+        s.change(&json!({"move": {"analysis": k, "to": to}}))
+            .unwrap();
+        assert_eq!(s.analyses()["refused"], Value::Null);
+    };
+    // The sessions above ADIv5, both on SWD.
+    moved(&mut s, 2, 0);
+    assert_eq!(order(&s), json!([0, 2, 1, 3]));
+    assert_eq!(ids(&s), ["wire", "sessions", "adi", "clock"]);
+    assert_eq!(finished(&s), done, "nothing decoded again");
+    assert_eq!(s.analyses()["differs"], true, "the order alone differs");
+    // The clock above SWD, its chain whole: SWD's block of three after it.
+    moved(&mut s, 3, 0);
+    assert_eq!(order(&s), json!([3, 0, 2, 1]));
+    assert_eq!(ids(&s), ["clock", "wire", "sessions", "adi"]);
+    assert!(s.recipe_text().find("id = \"clock\"") < s.recipe_text().find("id = \"wire\""));
+    // Past the end, it goes last; at its own place, nothing moves.
+    moved(&mut s, 3, 9);
+    assert_eq!(order(&s), json!([0, 2, 1, 3]));
+    moved(&mut s, 3, 1);
+    assert_eq!(order(&s), json!([0, 2, 1, 3]));
+    assert_eq!(finished(&s), done);
+    // The recording's order back, as moves.
+    s.use_recording_all(true).unwrap();
+    assert_eq!(order(&s), json!([0, 1, 2, 3]));
+    assert_eq!(ids(&s), ["wire", "adi", "sessions", "clock"]);
+    assert_eq!(finished(&s), done, "nothing decoded again");
+    assert_eq!(s.analyses()["mine"], true);
+    s.use_recording_all(false).unwrap();
+    assert_eq!(ids(&s), ["wire", "sessions", "adi", "clock"]);
+    assert_eq!(finished(&s), done);
+    // A move of no analysis is refused.
+    assert!(s.change(&json!({"move": {"analysis": 9, "to": 0}})).is_ok());
+    assert_eq!(s.analyses()["refused"], "no such analysis");
+}
+
 /// Without a record, over the whole recording, where the tracks draw their rows' density: an
 /// analysis added on SWD once its pass has finished decodes the chain again, and each lane's rows
 /// count their items as the pass goes, the one it reads as well as the one added.

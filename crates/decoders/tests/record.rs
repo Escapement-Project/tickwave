@@ -754,6 +754,43 @@ fn each_matching_rule_takes_or_leaves_its_part() {
     }
 }
 
+/// The record matches analyses by id, whatever order the tables come in: a record written for one
+/// order is taken whole for the recipe in another, two chains swapped and two siblings swapped, so
+/// no pass runs.
+#[test]
+fn a_record_is_taken_whole_for_its_tables_in_another_order() {
+    let (rec, recipe) = swd();
+    let reg = registry();
+    let w = written(&rec, &recipe, &reg);
+    let ids = |r: &Recipe| r.analyses.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&recipe), ["swd", "adi", "mem", "sessions", "clock"]);
+    let at = |r: &Recipe, id: &str| r.analyses.iter().position(|a| a.id == id).unwrap();
+    // The clock's chain first, and the sessions before ADIv5 and MEM-AP: both on SWD.
+    let mut other = recipe.clone();
+    let clock = other.analyses.remove(at(&other, "clock"));
+    other.analyses.insert(0, clock);
+    let sessions = other.analyses.remove(at(&other, "sessions"));
+    other.analyses.insert(at(&other, "adi"), sessions);
+    assert_eq!(ids(&other), ["clock", "swd", "sessions", "adi", "mem"]);
+    let h = bound(&rec, &other, &reg, &[]);
+    let r = Reading::new(
+        rec::Opened::open_whole(&w.record, &expect(&rec)).unwrap(),
+        &h,
+        &other,
+    );
+    for a in &other.analyses {
+        let id = h.index(&a.id).unwrap();
+        assert!(r.summaries(id).is_ok() && r.density(id).is_ok(), "{}", a.id);
+    }
+    let checkpoints = |n: &str| r.checkpoints(h.index(n).unwrap()).map(|c| c.len());
+    assert_eq!(
+        checkpoints("swd"),
+        Ok(w.stats.checkpoints),
+        "SWD's chain whole"
+    );
+    assert_eq!(checkpoints("clock"), Ok(0), "a chain of summaries has none");
+}
+
 /// The record's payload, as its record frames it.
 fn payload_of(record: &[u8]) -> Vec<u8> {
     record[5..record.len() - 8].to_vec()

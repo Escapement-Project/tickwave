@@ -2718,6 +2718,47 @@ fn decoders_are_added_stacked_and_removed_in_the_decoders_tab() {
     assert!(offered(&mut h, "SWD, ADIv5, MEM-AP"), "offered again");
 }
 
+/// A recipe that differs from the running one only in its tables' order takes moves, never
+/// binding afresh: each sibling group into its place, the tracks following, the lanes keeping
+/// their runs.
+#[test]
+fn a_recipe_in_another_order_is_taken_as_moves() {
+    use escapement_tickwave_present::decoding::{Change, Taking};
+    let open = opening(fixture());
+    let recipe = Recipe::parse(SESSIONS_CLOCK).unwrap();
+    let mut r = Running::bind(&open, &registry(), &recipe, &DecodeOptions::default()).unwrap();
+    let runs = |r: &Running| {
+        r.lanes
+            .iter()
+            .map(|l| r.host.run_id(l.id))
+            .collect::<Vec<_>>()
+    };
+    let before = runs(&r);
+    assert_eq!(r.stack_order(), [0, 1, 2]);
+    let mut other = recipe.clone();
+    other.analyses.rotate_right(1);
+    let ids: Vec<&str> = other.analyses.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["clock", "swd", "sessions"]);
+    let taking = r.recipe_changes(&recipe, &other).unwrap();
+    let Taking::Changes(changes) = &taking else {
+        panic!("{taking:?}");
+    };
+    assert!(
+        !changes.is_empty() && changes.iter().all(|c| matches!(c, Change::Move(..))),
+        "{changes:?}"
+    );
+    let (mut now, mut refused) = (recipe.clone(), None);
+    assert_eq!(
+        r.take_recipe(&mut now, &other, &mut refused, &registry()),
+        None
+    );
+    assert_eq!((refused, now), (None, other.clone()));
+    assert_eq!(r.stack_order(), [2, 0, 1]);
+    assert_eq!(runs(&r), before, "no pass starts again");
+    assert!(r.recipe_differs(&recipe, &other));
+    assert!(!r.recipe_differs(&other, &other));
+}
+
 /// Analyses added together stop at the first refused: it says why, and none after it joins,
 /// though it would bind alone. One added later that binds clears the refusal.
 #[test]

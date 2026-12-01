@@ -1312,8 +1312,9 @@ impl Session {
     }
 
     /// Makes a change the Decoders tab asked for: `{"settings": {"analysis", "values"}}`,
-    /// `{"edit": {"analysis", "inputs", "values"}}`, `{"add": tables}`, `{"remove": analysis}` or
-    /// `{"preset": name}`. A removal, or an edit that moves a port, binds the analyses afresh.
+    /// `{"edit": {"analysis", "inputs", "values"}}`, `{"add": tables}`, `{"remove": analysis}`,
+    /// `{"move": {"analysis", "to"}}`, its place among its siblings, or `{"preset": name}`. A
+    /// removal, or an edit that moves a port, binds the analyses afresh; a move decodes nothing.
     /// Why a change was refused shows in `analyses`.
     pub fn change(&mut self, change: &Json) -> Result<(), String> {
         self.refused_setting = None;
@@ -1363,6 +1364,10 @@ impl Session {
             Change::Add(Recipe::from_tables(&tables).map_err(|e| e.to_string())?)
         } else if let Some(k) = change.get("remove").and_then(Json::as_u64) {
             Change::Remove(k as usize)
+        } else if let Some(m) = change.get("move") {
+            let k = (m.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            let to = (m.get("to").and_then(Json::as_u64)).ok_or("no place to move it to")?;
+            Change::Move(k, usize::try_from(to).unwrap_or(usize::MAX))
         } else if let Some(i) = change.get("input") {
             let k = (i.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
             if k >= r.lanes.len() {

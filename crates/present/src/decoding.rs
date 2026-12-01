@@ -579,16 +579,17 @@ impl Running {
     }
 
     /// Whether the analyses under recipe `to` differ from those under recipe `from`: one added or
-    /// left out, one bound otherwise, or settings that decode differently (`differs`).
+    /// left out, one bound otherwise, the tables in another order, as a move leaves them, or
+    /// settings that decode differently (`differs`).
     pub fn recipe_differs(&self, from: &Recipe, to: &Recipe) -> bool {
-        // The same analyses, in whatever order: ids are unique in a recipe, and ports in a table.
+        // The same analyses, in the same order: ports in a table in whatever order.
         let same = |a: &Planned, b: &Planned| {
             (a.id == b.id && a.decoder == b.decoder && a.version == b.version)
                 && a.inputs.len() == b.inputs.len()
                 && a.inputs.iter().all(|i| b.inputs.contains(i))
         };
         let (now, then) = (&to.analyses, &from.analyses);
-        let shaped = now.len() == then.len() && now.iter().all(|a| then.iter().any(|b| same(a, b)));
+        let shaped = now.len() == then.len() && now.iter().zip(then).all(|(a, b)| same(a, b));
         !shaped || (0..self.lanes.len()).any(|k| self.differs(k, from, to))
     }
 
@@ -612,7 +613,8 @@ impl Running {
     }
 
     /// What takes the analyses bound under recipe `now` to recipe `to`, every table in `to`
-    /// checked first (`check`), so nothing is made where any is refused.
+    /// checked first (`check`), so nothing is made where any is refused. Tables only in another
+    /// order are moves, which decode nothing again.
     pub fn recipe_changes(&self, now: &Recipe, to: &Recipe) -> Result<Taking, String> {
         let order = self.check(to)?;
         let same = |a: &Planned, b: &Planned| {
@@ -630,6 +632,27 @@ impl Running {
             };
             if self.settings_in(k, now) != self.settings_in(k, to) {
                 changes.push(Change::Settings(k, self.settings_of(k, &a.settings)));
+            }
+        }
+        // Each group of siblings in `to`'s order: a move each, made in turn, puts each in place.
+        let place = |r: &Recipe, k: usize| {
+            let name = self.host.name(self.lanes[k].id);
+            r.analyses.iter().position(|a| a.id == name)
+        };
+        let mut parents: Vec<Option<usize>> = self.lanes.iter().map(|l| l.reads).collect();
+        parents.sort_unstable();
+        parents.dedup();
+        for parent in parents {
+            let mut now_order: Vec<usize> = (0..self.lanes.len())
+                .filter(|&k| self.lanes[k].reads == parent)
+                .collect();
+            now_order.sort_by_key(|&k| (place(now, k), k));
+            let mut to_order = now_order.clone();
+            to_order.sort_by_key(|&k| (place(to, k), k));
+            if to_order != now_order {
+                for (at, &k) in to_order.iter().enumerate() {
+                    changes.push(Change::Move(k, at));
+                }
             }
         }
         // `Change::Add` binds them in its order: each after the one it reads, as the check did.
@@ -1925,6 +1948,10 @@ pub enum Change {
     /// settings, every one it takes, made at once: every analysis bound afresh, or its chain
     /// decoded again where no port moves, as `Settings` does.
     Edit(usize, Vec<(String, Option<String>)>, Vec<(String, Setting)>),
+    /// The analysis at this place moved to this place among its siblings (those reading the
+    /// analysis it reads, or the wire analyses), with everything stacked on it: its table and
+    /// theirs go together before or after the sibling's. Nothing decodes again.
+    Move(usize, usize),
 }
 
 /// `added` without each analysis that one in `now` stands for already: the same decoder, of the
@@ -1998,23 +2025,82 @@ pub fn tab_added(recipe: &Recipe, added: &Recipe, registry: &Registry) -> Result
 
 impl Running {
     /// The lanes in the order their tracks show: each wire analysis's, then each analysis stacked
-    /// on it right under the one it reads, those on one in the order they were bound.
+    /// on it right under the one it reads, those on one in their tables' order.
     pub fn stack_order(&self) -> Vec<usize> {
-        fn under(lanes: &[Lane], k: usize, out: &mut Vec<usize>) {
+        fn under(lanes: &[Lane], by: &[usize], k: usize, out: &mut Vec<usize>) {
             out.push(k);
-            for (j, l) in lanes.iter().enumerate() {
-                if l.reads == Some(k) {
-                    under(lanes, j, out);
+            for &j in by {
+                if lanes[j].reads == Some(k) {
+                    under(lanes, by, j, out);
                 }
             }
         }
+        let by = self.in_table_order();
         let mut out = vec![];
-        for (k, l) in self.lanes.iter().enumerate() {
-            if l.reads.is_none() {
-                under(&self.lanes, k, &mut out);
+        for &k in &by {
+            if self.lanes[k].reads.is_none() {
+                under(&self.lanes, &by, k, &mut out);
             }
         }
         out
+    }
+
+    /// The lanes in their tables' order in the recipe as bound; one the recipe lacks last.
+    fn in_table_order(&self) -> Vec<usize> {
+        let place = |k: usize| {
+            let name = self.host.name(self.lanes[k].id);
+            (self.recipe.analyses.iter()).position(|a| a.id == name)
+        };
+        let mut by: Vec<usize> = (0..self.lanes.len()).collect();
+        by.sort_by_key(|&k| (place(k).is_none(), place(k), k));
+        by
+    }
+
+    /// Lane `k` and every lane stacked on it, near or far.
+    fn stacked_on(&self, k: usize) -> Vec<usize> {
+        (0..self.lanes.len())
+            .filter(|&j| self.decoded_from(j).contains(&k))
+            .collect()
+    }
+
+    /// Moves lane `k` to place `at` among its siblings in `recipe`, with everything stacked on it
+    /// (`Change::Move`): its block of tables goes before the block of the sibling it passes going
+    /// up, or after it going down. The lanes keep their items, and their passes go on.
+    fn move_lane(&mut self, k: usize, at: usize, recipe: &mut Recipe) -> Result<(), String> {
+        let lane = self.lanes.get(k).ok_or("no such analysis")?;
+        let parent = lane.reads;
+        let siblings: Vec<usize> = (self.in_table_order().into_iter())
+            .filter(|&j| self.lanes[j].reads == parent)
+            .collect();
+        let from = siblings
+            .iter()
+            .position(|&j| j == k)
+            .expect("among its siblings");
+        let at = at.min(siblings.len() - 1);
+        if at == from {
+            return Ok(());
+        }
+        let names = |lanes: Vec<usize>| -> Vec<String> {
+            (lanes.into_iter())
+                .map(|j| self.host.name(self.lanes[j].id).to_owned())
+                .collect()
+        };
+        let block = names(self.stacked_on(k));
+        let theirs = names(self.stacked_on(siblings[at]));
+        let (moving, mut rest): (Vec<Planned>, Vec<Planned>) =
+            (recipe.analyses.drain(..)).partition(|a| block.contains(&a.id));
+        let places = (rest.iter().enumerate())
+            .filter(|(_, a)| theirs.contains(&a.id))
+            .map(|(i, _)| i);
+        let to = match at < from {
+            true => places.min(),
+            false => places.max().map(|i| i + 1),
+        }
+        .unwrap_or(rest.len());
+        rest.splice(to..to, moving);
+        recipe.analyses = rest;
+        self.recipe = recipe.clone();
+        Ok(())
     }
 
     /// Each decoder in `registry` that can read an analysis here and doesn't already, under
@@ -2107,6 +2193,10 @@ impl Running {
             Change::Edit(k, inputs, settings) if inputs.is_empty() => {
                 return self.apply(Change::Settings(k, settings), recipe, refused, registry);
             }
+            Change::Move(k, at) => match self.move_lane(k, at, recipe) {
+                Ok(()) => *refused = None,
+                Err(why) => *refused = Some(why.to_owned()),
+            },
             Change::Edit(k, inputs, settings) => {
                 let def = self.host.definition(self.lanes[k].id);
                 for (port, channel) in &inputs {
@@ -2177,8 +2267,20 @@ impl Running {
                 return Some(afresh);
             }
             if refused.is_some() {
-                break;
+                return None;
             }
+        }
+        // The same tables now, in `to`'s order where the moves leave another one, as an analysis
+        // added last leaves it.
+        let ids = |r: &Recipe| {
+            let mut ids: Vec<String> = r.analyses.iter().map(|a| a.id.clone()).collect();
+            ids.sort_unstable();
+            ids
+        };
+        if ids(recipe) == ids(to) {
+            let place = |a: &Planned| to.analyses.iter().position(|b| b.id == a.id);
+            recipe.analyses.sort_by_key(place);
+            self.recipe = recipe.clone();
         }
         None
     }
