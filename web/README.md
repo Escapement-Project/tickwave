@@ -493,16 +493,16 @@ and the view grows by their rows.
 
 The pointer on a box, or within a few pixels of one too thin to aim at, washes it and shows its
 label and its time. A click or a tap selects its item, outlined in ink, and opens the panel under
-the rows, on Selected where it was on the Decoders tab. The List and the Text stay, showing the item
-among their rows. Zoomed out, the pointer on a column where a row's items start washes the column
-under a zoom-in cursor, with a tip that says a click zooms in, and a click or a tap there zooms in
-on it until the track draws those items as boxes. The wash follows the window as it moves under a
-still pointer, and goes where the track draws boxes. Where the panel then lies under the screen's
-foot, as it can on a phone, the page stays where it is and the plot says the item's details are
-below. A double click on a box zooms the plot to its item, as Zoom to it does (below). The toolbar's
-Panel button opens the panel at any time and puts it away again, the selection kept; opening it
-brings it into sight. Over a recording with nothing decoded, it opens on the Decoders tab, and
-nothing of decoding loads before it is pressed. Under the rows, the panel's content takes its own
+the rows on the tab it was on. The List and the Text show the item among their rows. Zoomed out, the
+pointer on a column where a row's items start washes the column under a zoom-in cursor, with a tip
+that says a click zooms in, and a click or a tap there zooms in on it until the track draws those
+items as boxes. The wash follows the window as it moves under a still pointer, and goes where the
+track draws boxes. Where the panel then lies under the screen's foot, as it can on a phone, the page
+stays where it is and the plot says the item's details are below. A double click on a box zooms the
+plot to its item, as Zoom to it does (below). The toolbar's Panel button opens the panel at any time
+and puts it away again, the selection kept; opening it brings it into sight. Over a recording with
+nothing decoded, Selected says to add a decoder with Add decoder… in the ⋯ menu beside Panel, and
+nothing of decoding loads before one is added. Under the rows, the panel's content takes its own
 height up to `--tickwave-panel-lines` lines, 24 where the page sets none, read again each time the
 view resizes.
 
@@ -525,10 +525,11 @@ know and why, its links, each named by its item's analysis, kind and label with 
 hover, and the items that read it, each a link that says how it reads the item. The menu holds Copy
 the citation, Copy as text, which copies the whole tab, and Zoom to it, which zooms the plot to the
 item, with a quarter of its length either side so its label shows; a double click on the item's box
-does the same. A change in the Decoders tab keeps the selection, and reads it again once the change
-has decoded its analysis over a window that holds it, so it shows the item as the change leaves it,
-its new readers among them. Until then, as where the decode only counts the window, it shows the
-item as it was. Selected says why the track marks an item that is one, in the ink it marks it with.
+does the same. A change in the decoder dialog keeps the selection, and reads it again once the
+change has decoded its analysis over a window that holds it, so it shows the item as the change
+leaves it, its new readers among them. Until then, as where the decode only counts the window, it
+shows the item as it was. Selected says why the track marks an item that is one, in the ink it marks
+it with.
 
 List shows one analysis's items as rows, the analysis chosen from a dropdown where the view has
 several. A second dropdown says what it lists. The window lists those the decode holds where the
@@ -558,38 +559,58 @@ rows under it, which give no time. Its ⋯ menu copies the text whole, a line a 
 then its text, tab-separated, or downloads the same as `mem.txt`, after the analysis's id. What the
 tabs say of the items comes from the decode, as the native renderer's panel has it.
 
-Decoders starts with "+ Add decoder" and the tab's ⋯ menu, on one line at every width. "+ Add
-decoder" opens a list, filtered as the reader types, of what can be added: a decoder reading the
-recording's channels, a decoder that reads an analysis already there, and a preset stack. The decode
-ranks what is typed, as the native renderer's lists rank it, and marks the letters that matched; with
-nothing typed, the picks made on the page come first. A decoder on an analysis is offered while it
-doesn't read it already, and a stack while not all of it is there. Picking one opens its form in
-place of the rows, from its top: "Add SWD", each port a dropdown of the recording's channels, each
-named with its edges in all, and each setting one control under its label, "Turnaround cycles", the
-key a recipe names it by on hover: a flag a checkbox, a choice a dropdown, a whole number, a time
-and each of a list's rows a field, with its default and what it does beside it. A stack's form has a
-section a decoder. A form starts each port on the channel of its name, and a decoder's clock (SWCLK,
-TCK, TCKC or clock) that no channel is named for on the channel with clearly the most edges, twice
-any other's at least. Save, which waits for every port that needs a channel, adds it, Enter in a
-field too; Cancel or Escape closes the form, and Reset puts every setting at its default. One added
-that is there already, the same decoder on the same inputs, is refused, saying so, and a stack's
-analyses that are there are the ones the rest of it reads.
+The decoders are set in the decoder dialog, which opens over the page: the toolbar's ⋯ menu holds
+Add decoder… after Fit and the zoom steps, and a decoded track's name opens its analysis's dialog.
+The dialog is at most the screen's width less 16 px either side. Its top stays where it is, so
+nothing in it moves as it grows or shrinks, and it scrolls inside itself where it is taller than the
+screen. It leaves the page's own scrolling and styles alone. As it opens, the focus goes to its
+first control; as it closes, the focus goes back to what opened it, brought into sight where the
+page has scrolled under the dialog. Escape closes a dropdown's open list first, then the dialog, as
+Cancel does.
 
-Each analysis is a row, under the one it reads: its name, what it has decoded, or while it has
-decoded nothing, why where its channels tell (two ports on the same channel, or a port's channel with
-no edges in the recording), and × to remove it, with every analysis reading it. Its name opens the
-same form under the row, "▸ SWD" reading "▾ SWD" while it is open, and pressed again it closes the
-form. The form also says the decoder and what the analysis takes from the decode record, in plain
-words with the worker's on hover, wrapped where the panel is narrow, and beside each setting that
-differs from the recording's tables, their value. Save makes the ports and settings changed one
-change. A value the decoder doesn't take is refused, naming the setting by its label and saying what
-it takes, and the form stays open with what was typed and the setting marked, to be put right. The
-tab keeps its height as a form closes, until the panel leaves the tab. Under the rows are the
-sidecar's aliases of decoded items, with where each stands. A track added later lies right under the
-one it reads, as the tab lists it. The ⋯ menu's "Use the recording's settings" puts the tables back
-as the view bound them, and reads "Use my settings" until taken again, which puts the reader's back;
-it shares what it keeps with a reference's control (below). A recording without tables has no
-settings of its own, so it is disabled there, and a setting changed from its decoder's default is
+Add decoder… opens the dialog on a list, filtered as the reader types, of what can be added: a
+decoder reading the recording's channels, a decoder that reads an analysis already there, and a
+preset stack. The decode ranks what is typed, as the native renderer's lists rank it, and marks the
+letters that matched; with nothing typed, the picks made on the page come first. A decoder on an
+analysis is offered while it doesn't read it already, and a stack while not all of it is there.
+Under the list are the sidecar's aliases of items whose analysis the view doesn't decode, with where
+each stands. Picking one shows its form in the same dialog: "Add SWD", each port a dropdown of the
+recording's channels, each named with its edges in all, and each setting one control under its
+label, "Turnaround cycles", the key a recipe names it by on hover: a flag a checkbox, a choice a
+dropdown, a whole number, a decimal, a time and each of a list's rows a field, with its default and
+what it does beside it. A stack's form has a section a decoder. A form starts each port on the
+channel of its name, and a decoder's clock (SWCLK, TCK, TCKC or clock) that no channel is named for
+on the channel with clearly the most edges, twice any other's at least. Save, which waits for every
+port that needs a channel, adds it, Enter in a field too; Cancel or Escape closes the dialog, and
+Reset puts every setting at its default. One added that is there already, the same decoder on the
+same inputs, is refused, saying so, and a stack's analyses that are there are the ones the rest of
+it reads.
+
+A track's name opens the dialog on its analysis's form. The form also says the decoder and what it
+reads; what the analysis takes from the decode record, in plain words with the worker's on hover;
+what it has decoded, or while it has decoded nothing, why where its channels tell (two ports on the
+same channel, or a port's channel with no edges in the recording); and beside each setting that
+differs from the recording's tables, their value. Under them are the sidecar's aliases of the
+analysis's items, with where each stands. Save makes the ports and settings changed one change. A
+value the decoder doesn't take is refused, naming the setting by its label and saying what it takes,
+and the dialog stays open with what was typed and the setting marked, to be put right.
+
+A decoded track's name is a button over its name in the names column. While it has the pointer or
+the focus, a grip (⠿) shows over the start of its row and a ⋯ after the name; the name keeps its
+width. On a touch screen a first tap on a name shows them, and the next opens its dialog. The ⋯
+holds Move up and Move down, each disabled at its end of the track's siblings, and Remove, which
+removes the track with every analysis reading it. A drag of the grip up or down moves the track, and
+so do the up and down arrows while the grip has the focus. A track moves among its siblings, those
+reading the same analysis or the wire analyses among themselves, with every track stacked on it, and
+its table moves in the recipe with theirs, so the sidecar lists the tables in the tracks' order. A
+move decodes nothing again. A track added later lies right under the one it reads. An inset's names
+are plain text.
+
+The toolbar's ⋯ also holds "Use the recording's settings", which puts the tables back as the view
+bound them, in their order, and reads "Use my settings" until taken again, which puts the reader's
+back; it shares what it keeps with a reference's control (below). It is offered where the reader's
+analyses differ from the recording's tables, their order included. A recording without tables has
+no settings of its own, so it is disabled there, and a setting changed from its decoder's default is
 marked in the form as one that differs from the recording's tables is. The window on screen decodes
 at once after a change, pale and dashed until the pass behind it reaches it. The panel keeps its
 place on screen: where a change adds a track or the line on the decode record above it, the page
@@ -610,14 +631,17 @@ its first or last item; the arrows, Home and End move along it, Enter takes an i
 closes it, giving the focus back to the button. Each ⋯ is named for its place to a screen reader:
 "More for the view", "More for the List" and so on. A filtered list takes the focus in its field:
 typing filters it, the arrows move along it, Enter takes the lit choice, and Escape closes it.
-Escape anywhere else in the panel gives the focus back to the plot.
+Escape anywhere else in the panel gives the focus back to the plot. Tab reaches each decoded track's
+name after the plot's row handles: Enter opens its dialog, Tab goes on to its ⋯, and Shift-Tab back
+to its grip. A key the dialog, a menu or a track's controls act on reaches the page marked as
+handled (`defaultPrevented`); none is stopped, so the page's own handlers still see it.
 
 Where the decode record doesn't give every analysis whole, a line between the toolbar and the plot
 says so from the first frame, with how far the passes have come:
 "decode record: none; decoding, 43 %", then "decoded" once they have finished. Once shown, the line
 keeps its room while the view decodes that recording. A change of settings that has the record give
-every analysis again empties it, and moves nothing. A change in the Decoders tab gives it its room
-at once, before the decode says what it holds.
+every analysis again empties it, and moves nothing. A reader's change gives it its room at once,
+before the decode says what it holds.
 
 An alias of a decoded item (ANNOTATIONS.md, "Decoded items") joins the lane, the steps, `window` and
 `show()` once the decode has bound, at its place among the sidecar's annotations. Its note and its
@@ -674,7 +698,7 @@ beside the buttons as the room does.
 | `tickwave-annotation` | an annotation's label is clicked: `{id}` |
 | `tickwave-item` | an item is selected, by a click, the panel or `selectedItem`, or the selection cleared: the `selectedItem`. Null where `selectedItem` was set to a citation the decode can't find, even where it was already null |
 | `tickwave-decode` | the view's decode binds, `decoders` changes, or every pass has finished: the `decoders` |
-| `tickwave-recipe` | the reader changes the view's decoders in the Decoders tab, or switches its settings from a reference's line (`<tickwave-ref>`, below): `{recipe}`, the view's `recipe` as it now is. Not where the change was refused |
+| `tickwave-recipe` | the reader changes the view's decoders in the decoder dialog, moves or removes a track from its name's controls, or switches its settings from the toolbar's ⋯ or a reference's line (`<tickwave-ref>`, below): `{recipe}`, the view's `recipe` as it stands. Not where the change was refused |
 | `tickwave-shape` | the reader moves, trims or reorders a channel, or moves a group: `{shape, aligns, channels, change, channel}`: the whole `shape` and `aligns`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, or `group` and its name for `"align"` |
 | `tickwave-ready` | the view has first drawn: `{height}` |
 | `tickwave-summary` | the view has the footer, and any stored view the facts wait on, and has compared the page's title and facts with it: the `summary`. Again if the page slots other text |
@@ -925,10 +949,12 @@ alone), `viewer`, `toolbar`, `key`, `plot`, `hint`, `reading` (the label at the 
 `row-handle`, `readout`, `steps`, `notice`, `record-line` (the line on the decode record), `panel`,
 `panel-bar` (its tabs), `panel-body` and `button` (each button, and the Download link). Each ⋯
 button is a `menu-button`, and its list a `menu`, each also named for its place: `toolbar-menu-button`
-and `toolbar-menu`, and likewise `selected-`, `list-`, `text-` and `decoders-`; the Download button is
-a `menu-button` too. Each button that opens a filtered list is a `picker-button`, and its list a
-`picker`: `list-picker-button` and `list-picker` (Kinds), `decoders-picker-button` and
-`decoders-picker` ("+ Add decoder").
+and `toolbar-menu`, and likewise `selected-`, `list-`, `text-` and `track-` (a decoded track's ⋯);
+the Download button is a `menu-button` too. Each button that opens a filtered list is a
+`picker-button`, and its list a `picker`: `list-picker-button` and `list-picker` (Kinds). A decoded
+track's controls over its name are a `track-name`, holding its `track-grip`, its `track-name-button`
+(the name, which opens its dialog) and its ⋯. The decoder dialog is `decoder-dialog`, its add list's
+field `decoder-dialog-find` and the list `decoder-dialog-options`.
 Inside `facts`, each fact is a `fact` and also `fact-length`, `fact-channels` or `fact-size`, with
 a `fact-separator` ("; ") between two. On the inset: `inset`, `label`, `text`, `frame`, `canvas`,
 `plot` (over the canvas, what the pointer and the keys reach), `foot`, `measure`, `reading` (what

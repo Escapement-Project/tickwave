@@ -265,16 +265,22 @@ the sidecar's file first.
 A change that would break one of the sidecar's checks is refused, and the form says why. The editor
 changes only what you change: the file keeps its comments, its order and its layout.
 
-The Panel button on a view's toolbar opens its panel, and its Decoders tab changes what the view
-decodes. On a recording that decodes nothing yet, such as a capture you have just converted, it
-opens there. "+ Add decoder" finds a decoder, or a stack of them, as you type its name, and opens
-its form: a channel for each input, each listed with how many edges it has, and each setting named
-in words, with its default beside it. Hover over a setting's name to see the key a recipe uses for
-it. A new decoder's clock starts on the channel with clearly the most edges. Save adds it. Each
-decoder added has a row, whose name opens the same form to change it, and × removes it. Where a
-decoder finds nothing, its row says why if the channels tell, such as two of its inputs on the same
-channel. On the Open page, a change you make there goes into the sidecar's `[[decode]]` tables too,
-so saving the sidecar keeps it.
+Add decoder…, in the ⋯ menu beside a view's Panel button, adds to what the view decodes. It finds a
+decoder, or a stack of them, as you type its name, and opens its form in a dialog: a channel for
+each input, each listed with how many edges it has, and each setting named in words, with its
+default beside it. Hover over a setting's name to see the key a recipe uses for it. A new decoder's
+clock starts on the channel with clearly the most edges. Save adds it, and its track joins the view.
+A decoded track's name opens the same dialog to change it. Where a decoder finds nothing, its dialog
+says why if the channels tell, such as two of its inputs on the same channel.
+
+Point at a track's name, or tab to it, and a grip shows at its left and a ⋯ menu after it. Drag the
+grip up or down to move the track among the tracks beside it, or press the up and down arrows while
+the grip has the focus. The ⋯ menu moves it a place up or down, and removes it with every decoder
+that reads it. On a touch screen, tap a name once to show them, and again to open its dialog. The ⋯
+menu beside Panel also has Use the recording's settings, which puts the view's decoders back as the
+recording's sidecar has them, and then Use my settings, which puts yours back. On the Open page, a
+change you make goes into the sidecar's `[[decode]]` tables too, in the tracks' order, so saving the
+sidecar keeps it.
 
 A page can cite an item the sidecar's `[[decode]]` tables decode, such as one SWD transfer, by the
 citation the panel shows for it, without an annotation of its own. Its inset shows the item under

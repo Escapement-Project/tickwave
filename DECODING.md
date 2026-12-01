@@ -337,29 +337,28 @@ and are never provisional. The overview says how many items start where but not 
 so a window with few enough items to draw apart is derived, for its items to say whether they
 are. Where a window holds a summary item open across its end, the view shows the record's closed
 one. A chain the record doesn't give whole decodes as without it, and so does a chain whose
-checkpoint breaks as a window fetches it. A change in the Decoders tab reads the record again for
-the analyses as changed: a chain changed runs its pass from the start, and changed back takes the
-record again. The tab says what each analysis takes from the record, and why not where it
-doesn't.
+checkpoint breaks as a window fetches it. A reader's change reads the record again for the analyses
+as changed: a chain changed runs its pass from the start, and changed back takes the record again.
+An analysis's decoder dialog says what it takes from the record, and why not where it doesn't.
 
 The sidecar's aliases of decoded items (ANNOTATIONS.md, "Decoded items") are markers, read from the
 sidecar bundled in the recording or one the host opens it with. Each resolves as `annotations check
 --decode` resolves it. A summary comes from the record. Any other item is derived in a window from
 the record's latest checkpoint before its anchor, and again in one twice as long while the item is
 open at the window's end. A chain the record doesn't give takes the item from its pass, which keeps
-each item at a cited anchor whole. A marker is current where its item comes from the record, or
-from a pass under the view's settings that has passed it. It is pending until then, drawn pale and
-dashed as a provisional window is, and missing where that result holds no item at the citation,
-dashed in the attention ink. The Decoders tab says which, and why. Settings changed back to the
-record's make the chain's markers current from the record again, with no pass. A marker keeps its
-label, and the label its row, in every state.
+each item at a cited anchor whole. A marker is current where its item comes from the record, or from
+a pass under the view's settings that has passed it. It is pending until then, drawn pale and dashed
+as a provisional window is, and missing where that result holds no item at the citation, dashed in
+the attention ink. The decoder dialog of the analysis cited says which, and why. Settings changed
+back to the record's make the chain's markers current from the record again, with no pass. A marker
+keeps its label, and the label its row, in every state.
 
 ## In the browser
 
 `crates/decode-wasm` is the same decoding compiled to WASM, `tickwave-decode.wasm`, run by a worker
 of its own, `tickwave-decode-worker.js`. Its sessions hold a recording's analyses as the native
 renderer's `Decode` does, through `crates/present`: the decode record, the window chains, the cited
-items and the Decoders tab's changes. A session takes the sidecar's `[[decode]]` tables and aliases
+items and a reader's changes. A session takes the sidecar's `[[decode]]` tables and aliases
 as the viewer reads them. Each answer is what a page draws as it is. For a window, that is how many
 of each row's items start in each column where they would crowd, else each item on its lane, with
 its labels fullest first, its parts, and who drives the wire. For the side panel, it is the selected
@@ -445,7 +444,7 @@ so each decoder and its version, each port's channel, the analysis each reads an
 of it, and every setting are checked as binding checks them, and the decode as it runs is left as it
 is. That binding reads nothing the decode doesn't hold. A table refused leaves the decode as it was,
 the session's words saying why. Then the settings that differ and the analyses added are made one at
-a time, as the Decoders tab makes them, each after the one it reads, and the other chains go on as
+a time, as the decoder dialog makes them, each after the one it reads, and the other chains go on as
 they were. Tables only in another order are moves (`Change::Move`): each analysis is moved among its
 siblings, those reading the same analysis or the wire analyses among themselves, with everything
 stacked on it, its table and theirs together. A move decodes nothing again and binds nothing afresh,
@@ -453,11 +452,11 @@ the passes going on, and the record, which matches analyses by id, is taken what
 tables come in. A recipe that leaves an analysis out, or gives an id another decoder, version or
 inputs, is bound afresh, as a removal binds what is left: every chain's pass starts again, or the
 record gives it, and an alias of an analysis replaced resolves against the new one or goes missing.
-The Decoders tab's add is checked the same way, so a preset refused at its second analysis adds
-nothing of its first. An analysis the tab adds that one bound stands for already, the same decoder
-and version on the same inputs whatever its settings, isn't added again (`decoding::tab_added`): the
-rest of what is added reads the one bound, and an add that leaves nothing is refused, saying what is
-there. A recipe adds every table it gives.
+The decoder dialog's add is checked the same way, so a preset refused at its second analysis adds
+nothing of its first. An analysis the dialog adds that one bound stands for already, the same
+decoder and version on the same inputs whatever its settings, isn't added again
+(`decoding::tab_added`): the rest of what is added reads the one bound, and an add that leaves
+nothing is refused, saying what is there. A recipe adds every table it gives.
 
 After a change the window on screen decodes at once, ahead of the pass. The pass has counted
 nothing yet, so the lane's estimate (the overview the record gave, or what the pass before counted)
@@ -467,39 +466,40 @@ the same way wherever the analysis takes the overview but not the checkpoints, a
 added joins the chain the record holds: a record of a sparse capture can hold all its items in
 one bucket.
 
-A reader's value for a setting, from the tab or typed, is held to its type in present
+A reader's value for a setting, from the dialog or typed, is held to its type in present
 (`settings::value`): a whole number in decimal, or in hex or binary with `0x` or `0b`, in its range;
-a list's rows so, at most as many as it takes; a choice's name; a time with its unit; a flag. Junk is
-refused, and nothing changes. The refusal names the setting as its form does, by its label where it
-has one, and says what it takes: "Turnaround cycles: A whole number from 1 to 4." Each setting's
-answer carries its value as the tab shows it, in its notation, and that sentence.
+a decimal with at most its places, in its range; a list's rows so, at most as many as it takes; a
+choice's name; a time with its unit; a flag. Junk is refused, and nothing changes. The refusal names
+the setting as its form does, by its label where it has one, and says what it takes: "Turnaround
+cycles: A whole number from 1 to 4." Each setting's answer carries its value as the dialog shows it,
+in its notation, and that sentence.
 
-A "use the recording's settings" control keeps the reader's recipe while it shows the recording's.
-A reference's line has one for the analyses its alias's item is decoded from (`use_recording`). The
-Decoders tab has one for every analysis (`use_recording_all`), which binds the sidecar's tables
-again whole, in their order: an order alone the reader changed goes back as moves, decoding nothing
-again. The two keep one recipe, and either's "use my settings" puts it back. Any other change lets
-it go, so that button undoes only its own control's change. The session tells the tab whether the
-reader's analyses differ from the tables' (`differs`): one added, left out or bound otherwise, the
-tables in another order, or a setting that decodes otherwise, so one set back to its default,
-written out or not, doesn't count.
+A "use the recording's settings" control keeps the reader's recipe while it shows the recording's. A
+reference's line has one for the analyses its alias's item is decoded from (`use_recording`). The
+view's toolbar ⋯ menu has one for every analysis (`use_recording_all`), which binds the sidecar's
+tables again whole, in their order: an order alone the reader changed goes back as moves, decoding
+nothing again. The two keep one recipe, and either's "use my settings" puts it back. Any other
+change lets it go, so that button undoes only its own control's change. The session tells the view
+whether the reader's analyses differ from the tables' (`differs`): one added, left out or bound
+otherwise, the tables in another order, or a setting that decodes otherwise, so one set back to its
+default, written out or not, doesn't count.
 
-The view's Decoders tab shows what the session's `analyses` answer gives: each analysis with its
+The view's decoder dialog shows what the session's `analyses` answer gives: each analysis with its
 settings, their values in their notation and the bounds a whole number's value is set as wide as,
 and what can be added (`add`): each wire decoder and each preset's tables on the recording's
 channels, as its form starts, and each decoder that reads an analysis here, a preset and a decoder
-on an analysis only while not all of it is there already (`Running::fits`). The analyses' `order`
-is the one their tracks and the tab show them in: each right under the one it reads, those on one
-analysis in their tables' order (`Running::stack_order`), which an analysis added joins last and a
-move changes. Its words for a decoder are the session's; the tab's own are its controls'. A change
-goes to the session as `change`, and a refusal comes back in `refused`, which the tab shows on a
-line of its own.
-
-On the Open page, a change in the tab reaches the sidecar's text: the editor puts the view's
-`recipe` in place of the file's `[[decode]]` tables, keeping the text of each table that doesn't
-change, and how each field that doesn't change is written (`format::edit`, `Op::Decode`), in the
-recipe's order, so a move reaches it too. A view handed that text keeps its decode, as its tables
-are the decode's own as the reader has them.
+on an analysis only while not all of it is there already (`Running::fits`). The analyses' `order` is
+the one their tracks show them in: each right under the one it reads, those on one analysis in their
+tables' order (`Running::stack_order`), which an analysis added joins last and a move changes. Its
+words for a decoder are the session's; the dialog's own are its controls'. A change goes to the
+session as `change`, and a refusal comes back in `refused`, which the dialog shows on a line of its
+own. A track's name in the view opens its analysis's dialog; its grip and its ⋯ move it among its
+siblings (`{"move": ...}`) and remove it. On the Open page, a change from the dialog or a track's
+name reaches the sidecar's text: the editor puts the view's `recipe` in place of the file's
+`[[decode]]` tables, keeping the text of each table that doesn't change, and how each field that
+doesn't change is written (`format::edit`, `Op::Decode`), in the recipe's order, so a move reaches
+it too. A view handed that text keeps its decode, as its tables are the decode's own as the reader
+has them.
 
 A reference's line asks the view's session where the cited alias stands, and whether
 the cited analysis, or one it reads down to the wire (`Running::decoded_from`), takes other
