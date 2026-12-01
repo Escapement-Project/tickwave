@@ -391,19 +391,19 @@ The side panel has four tabs:
   each channel with its edges; and each setting one control under its label, its key on hover, with
   its default beside it, what it does under it, and where it differs from the recording's tables,
   their value. Save, or Enter in a field, makes the ports and settings one change; Reset puts every
-  setting at its default, and Cancel or Escape closes the form. A value the decoder doesn't take is
-  refused: the refusal names the setting by its label, the setting is marked with what it takes, and
-  the form stays open. A setting changed decodes that analysis's chain again, and the window on
-  screen at once, provisional until the pass reaches it; changed back to what the record holds, the
-  chain takes the record again. Then each decoded item the sidecar cites, and whether it is current,
-  pending or missing, and why. "+ Add decoder" opens a list, filtered as you type, of what can be
-  added, the picks made first while nothing is typed: a decoder reading the recording's channels,
-  one reading an analysis already there, or a preset stack. Taking one opens its form in place of
-  the rows, a section a decoder for a stack, with each port on the channel of its name, and the
-  clock that no channel is named for on the channel with clearly the most edges. A decoder on an
-  analysis is offered while it doesn't read it already, and a stack while not all of it is there;
-  one added that is there already is refused, saying so. A track added later lies right under the
-  one it reads.
+  setting at its default, and Cancel or Escape closes the form, though Escape with one of its
+  dropdowns open closes the dropdown alone. A value the decoder doesn't take is refused: the refusal
+  names the setting by its label, the setting is marked with what it takes, and the form stays open.
+  A setting changed decodes that analysis's chain again, and the window on screen at once,
+  provisional until the pass reaches it; changed back to what the record holds, the chain takes the
+  record again. Then each decoded item the sidecar cites, and whether it is current, pending or
+  missing, and why. "+ Add decoder" opens a list, filtered as you type, of what can be added, the
+  picks made first while nothing is typed: a decoder reading the recording's channels, one reading
+  an analysis already there, or a preset stack. Taking one opens its form in place of the rows, a
+  section a decoder for a stack, with each port on the channel of its name, and the clock that no
+  channel is named for on the channel with clearly the most edges. A decoder on an analysis is
+  offered while it doesn't read it already, and a stack while not all of it is there; one added that
+  is there already is refused, saying so. A track added later lies right under the one it reads.
 
 `Decode::recipe` gives the recipe as the reader has changed it, for a host that saves it.
 
