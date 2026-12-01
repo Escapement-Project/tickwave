@@ -581,19 +581,20 @@ same form under the row, "▸ SWD" reading "▾ SWD" while it is open, and press
 form. The form also says the decoder and what the analysis takes from the decode record, in plain
 words with the worker's on hover, wrapped where the panel is narrow, and beside each setting that
 differs from the recording's tables, their value. Save makes the ports and settings changed one
-change. A value the decoder doesn't take is refused, with what it takes, and the form stays open
-with what was typed and the setting marked, to be put right. The tab keeps its height as a form
-closes, until the panel leaves the tab. Under the rows are the sidecar's aliases of decoded items,
-with where each stands. A track added later lies right under the one it reads, as the tab lists it.
-The ⋯ menu's "Use the recording's settings" puts the tables back as the view bound them, and reads
-"Use my settings" until taken again, which puts the reader's back; it shares what it keeps with a
-reference's control (below). A recording without tables has no settings of its own, so it is
-disabled there, and a setting changed from its decoder's default is marked in the form as one that
-differs from the recording's tables is. The window on screen decodes at once after a change, pale
-and dashed until the pass behind it reaches it. The panel keeps its place on screen: where a change
-adds a track or the line on the decode record above it, the page scrolls by what grew, and the view
-keeps out of the browser's scroll anchoring, which would make up for the same move again. The
-changes stay in the view until the page reloads; each fires `tickwave-recipe`.
+change. A value the decoder doesn't take is refused, naming the setting by its label and saying what
+it takes, and the form stays open with what was typed and the setting marked, to be put right. The
+tab keeps its height as a form closes, until the panel leaves the tab. Under the rows are the
+sidecar's aliases of decoded items, with where each stands. A track added later lies right under the
+one it reads, as the tab lists it. The ⋯ menu's "Use the recording's settings" puts the tables back
+as the view bound them, and reads "Use my settings" until taken again, which puts the reader's back;
+it shares what it keeps with a reference's control (below). A recording without tables has no
+settings of its own, so it is disabled there, and a setting changed from its decoder's default is
+marked in the form as one that differs from the recording's tables is. The window on screen decodes
+at once after a change, pale and dashed until the pass behind it reaches it. The panel keeps its
+place on screen: where a change adds a track or the line on the decode record above it, the page
+scrolls by what grew, and the view keeps out of the browser's scroll anchoring, which would make up
+for the same move again. The changes stay in the view until the page reloads; each fires
+`tickwave-recipe`.
 
 A row, the stepper's ‹ and ›, a link or a reader selects its item. Where the window doesn't show the
 item whole, the plot moves to it: the window keeps its span with the item in its middle, or fits an

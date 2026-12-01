@@ -459,8 +459,9 @@ one bucket.
 A reader's value for a setting, from the tab or typed, is held to its type in present
 (`settings::value`): a whole number in decimal, or in hex or binary with `0x` or `0b`, in its range;
 a list's rows so, at most as many as it takes; a choice's name; a time with its unit; a flag. Junk is
-refused with what the setting takes, "A whole number from 1 to 4.", and nothing changes. Each
-setting's answer carries its value as the tab shows it, in its notation, and that sentence.
+refused, and nothing changes. The refusal names the setting as its form does, by its label where it
+has one, and says what it takes: "Turnaround cycles: A whole number from 1 to 4." Each setting's
+answer carries its value as the tab shows it, in its notation, and that sentence.
 
 A "use the recording's settings" control keeps the reader's recipe while it shows the recording's.
 A reference's line has one for the analyses its alias's item is decoded from (`use_recording`). The
