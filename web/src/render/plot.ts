@@ -37,7 +37,7 @@ import {
   type DigitalColumns,
   type Grid,
 } from "./columns.ts";
-import { boxAt, DASH, drawTracks, PALE, trackGutter, trackHeight, type Box, type DecodedPaint, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
+import { boxAt, DASH, drawTracks, PALE, trackGutter, trackHeight, type Box, type DecodedPaint, type KeptAnswers, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
 import { fitName } from "./fit.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
@@ -376,6 +376,12 @@ export class Plot {
   trackOrder: readonly number[] | null = null;
   /** What each track draws, as the decode last answered for it. */
   trackAnswers: readonly (TrackAnswer | null)[] = [];
+  /** What the tracks drew before the last answer, drawn under it outside its window while the
+   * view eases out of what it drew, so it draws no less there than it did. */
+  trackKept: KeptAnswers | null = null;
+  /** Called as a frame draws with answers kept, with the window it draws: those still to keep,
+   * which leaves out each whose window a newer answer's holds the window drawn in. */
+  pruneKept: ((drawn: { start: number; end: number }) => KeptAnswers | null) | null = null;
   /** A decode is binding: the layout holds, as for an analog row's base, so the first frame has
    * every track's rows. */
   decodeHeld = false;
@@ -913,6 +919,8 @@ export class Plot {
 
     this.#drawRules(lane, revealX);
 
+    // Before the rows, whose paint leaves out what it drops.
+    if (this.trackKept && this.pruneKept) this.trackKept = this.pruneKept(this.view);
     // Rows, each group's under its head.
     this.#drawHeads();
     for (const r of l.rows) this.#drawRow(r, grid, revealX);
@@ -923,6 +931,7 @@ export class Plot {
             palette: p,
             rows: l.decoded,
             answers: this.trackAnswers,
+            kept: this.trackKept,
             plotLeft: l.plotLeft,
             plotRight: l.plotRight,
             view: this.view,

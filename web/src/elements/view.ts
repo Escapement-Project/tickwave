@@ -437,6 +437,12 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.onRecovered = (m) => this.forgetProblem(m);
     this.#plot.onStall = (ms) => this.waiting(ms);
     this.#plot.onTracksNeed = (w, width, columns) => this.#decode?.ask(w, width, columns);
+    this.#plot.pruneKept = (drawn) => {
+      const d = this.#decode;
+      if (!d) return null;
+      if (d.prune(drawn)) this.#plot.decodedPaint = d.paint;
+      return d.kept;
+    };
     // The tracks for the window, and no alias's item still deriving from a record's checkpoint.
     this.#plot.tracksSettled = () => (this.#decode?.settled(this.#plot.view) ?? true) && !(this.#decode?.aliases?.annotations ?? []).some((a) => a.deriving);
     this.#label = new PointerLabel({
@@ -1051,6 +1057,7 @@ export class TickwaveView extends TickwaveElement {
     plot.trackOrder = null;
     this.#trackIds = [];
     plot.trackAnswers = [];
+    plot.trackKept = null;
     plot.decodedPaint = new Map();
     plot.decodedRoles = [];
     plot.hoverItem = null;
@@ -1067,6 +1074,7 @@ export class TickwaveView extends TickwaveElement {
       changed: () => {
         if (this.#decode !== decode) return;
         plot.trackAnswers = decode.answers;
+        plot.trackKept = decode.kept;
         plot.decodedPaint = decode.paint;
         plot.invalidate();
         this.#panel.refresh();
@@ -1079,6 +1087,9 @@ export class TickwaveView extends TickwaveElement {
       },
       decoders: () => {
         if (this.#decode !== decode) return;
+        // What was drawn before a change of the analyses stands for none of them now.
+        plot.trackKept = decode.kept;
+        plot.decodedPaint = decode.paint;
         this.#tracksOf(decode);
         void this.#reselect(decode);
         this.#panel.analysesChanged();
@@ -1130,6 +1141,7 @@ export class TickwaveView extends TickwaveElement {
     plot.tracksShown = specs;
     plot.trackOrder = decode.order;
     plot.trackAnswers = decode.answers;
+    plot.trackKept = decode.kept;
     plot.decodedPaint = decode.paint;
     plot.decodedRoles = (decode.analyses?.analyses ?? []).flatMap((a) => a.roles);
     this.#trackIds = ids;

@@ -17,7 +17,7 @@ import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
 import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
 import { formatInterval, measureReading } from "../readouts.ts";
-import { laidOut, windowLayout, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
+import { laidOut, windowLayout, type KeptAnswers, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import { channelIndices, EASE_MS, Plot, trackColumns } from "../render/plot.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
@@ -206,6 +206,12 @@ export class TickwaveInset extends TickwaveElement {
     // While the alias's item is found, the window asked is the one it may lie in, not the plot's.
     this.#plot.onTracksNeed = (w, width, columns) => {
       if (!this.#plot.decodeHeld) this.#decode?.ask(w, width, columns);
+    };
+    this.#plot.pruneKept = (drawn) => {
+      const d = this.#decode;
+      if (!d) return null;
+      if (d.prune(drawn)) this.#plot.decodedPaint = d.paint;
+      return this.#keptOf(d);
     };
     this.#plot.tracksSettled = () => (this.#decode?.settled(this.#plot.view) ?? true) && !this.#state()?.deriving;
     this.#prober = new Prober(this.#plot, () => this.#loaded, (r) => this.#probed(r));
@@ -562,6 +568,7 @@ export class TickwaveInset extends TickwaveElement {
     const plot = this.#plot;
     plot.tracksShown = [];
     plot.trackAnswers = [];
+    plot.trackKept = null;
     plot.decodedPaint = new Map();
     plot.decodedRoles = [];
     plot.decodeHeld = alias !== null;
@@ -691,13 +698,26 @@ export class TickwaveInset extends TickwaveElement {
     });
   }
 
+  /** An answer for the cited analysis as the inset's track lays it out. */
+  #onLayout(a: TrackAnswer | null): TrackAnswer | null {
+    const laid = this.#laid;
+    return a && laid ? { ...a, lane: laidOut(a.lane, laid) } : a;
+  }
+
+  /** The answers `d` keeps under its last, the cited analysis's alone, laid out as the track is. */
+  #keptOf(d: ViewDecode): KeptAnswers | null {
+    const kept = d.kept;
+    if (!kept || this.#cited < 0) return null;
+    const layers = kept.layers.map((l) => ({ window: l.window, answers: [this.#onLayout(l.answers[this.#cited] ?? null)] }));
+    return { layers, under: kept.under };
+  }
+
   /** The decode answered: its track draws the cited analysis's answer. */
   #answers(): void {
     const d = this.#decode;
     if (!d) return;
-    const laid = this.#laid;
-    const onLayout = (a: TrackAnswer | null) => (a && laid ? { ...a, lane: laidOut(a.lane, laid) } : a);
-    this.#plot.trackAnswers = this.#cited >= 0 ? [onLayout(d.answers[this.#cited])] : [];
+    this.#plot.trackAnswers = this.#cited >= 0 ? [this.#onLayout(d.answers[this.#cited])] : [];
+    this.#plot.trackKept = this.#keptOf(d);
     this.#plot.decodedPaint = d.paint;
     this.#plot.invalidate();
     for (const f of [...this.#onAnswers]) f();

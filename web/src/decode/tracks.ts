@@ -5,7 +5,7 @@
 
 import type { Analysis, Waiting } from "../annotations.ts";
 import { isAbort } from "../source.ts";
-import type { DecodedPaint, TrackAnswer, TrackSpec } from "../render/decoded.ts";
+import type { Answered, DecodedPaint, KeptAnswers, TrackAnswer, TrackSpec } from "../render/decoded.ts";
 import { sourceFor } from "../registry.ts";
 import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm/client.ts";
 import { Decoding, type BindOptions } from "./client.ts";
@@ -13,6 +13,9 @@ import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Change, Cited,
 
 /** The most windows a citation's item is looked for in, each the decode's answer to the last. */
 export const CITE_ROUNDS = 3;
+
+/** The most answers kept under the last through an ease. */
+export const KEPT_AT_MOST = 4;
 
 /** A window an element shows, in ticks, over a plot `width` points wide. */
 export interface Shown {
@@ -56,6 +59,14 @@ export class ViewDecode {
   #progress: readonly Progress[] = [];
   #line: RecordLine | null = null;
   #answers: (TrackAnswer | null)[] = [];
+  /** The answers drawn before the last window answered, newest first, while the view may still
+   * show what they drew outside it; none once the analyses change. */
+  #kept: { readonly window: Answered; readonly answers: readonly (TrackAnswer | null)[] }[] = [];
+  /** Each change of the analyses, their bindings or their settings counts one: answers asked for
+   * before the last change, and those the decode held then, stand for a decode that is gone. */
+  #epoch = 0;
+  /** The count `#answers` were asked at. */
+  #answersEpoch = 0;
   /** The window last answered, and the one asked for and not yet answered. */
   #answered: Asked | null = null;
   #asking: Asked | null = null;
@@ -139,6 +150,30 @@ export class ViewDecode {
     return this.#answers;
   }
 
+  /** The answers drawn before the last, newest first, to draw under it outside the windows of
+   * those newer than each, until the window drawn lies inside a newer one's (`prune`). */
+  get kept(): KeptAnswers | null {
+    const a = this.#answered;
+    return this.#kept.length > 0 && a ? { layers: this.#kept, under: a.window } : null;
+  }
+
+  /** Lets go of each answer kept whose window a newer answer's holds `drawn`, the window the view
+   * draws: it shows nothing of it. Whether any went. */
+  prune(drawn: { start: number; end: number }): boolean {
+    const a = this.#answered;
+    if (!a || this.#kept.length === 0) return false;
+    const inside = (w: Answered) => drawn.start >= w.start && drawn.end <= w.end;
+    const newer: Answered[] = [a.window];
+    const kept = this.#kept.filter((layer) => {
+      const shows = !newer.some(inside);
+      newer.push(layer.window);
+      return shows;
+    });
+    if (kept.length === this.#kept.length) return false;
+    this.#kept = kept;
+    return true;
+  }
+
   /** Asks for what the tracks draw over `window`, `width` CSS pixels counted in `columns`. */
   ask(window: { start: number; end: number }, width: number, columns: Columns): void {
     const asked: Asked = { window: { start: window.start, end: window.end }, width, columns };
@@ -155,8 +190,9 @@ export class ViewDecode {
     const d = this.#decoding;
     if (!d || this.#closed) return;
     this.#asking = asked;
+    const epoch = this.#epoch;
     d.window({ start: Math.floor(asked.window.start), end: Math.ceil(asked.window.end), width: asked.width, columns: asked.columns }).then(
-      (lanes) => this.#answer(asked, lanes),
+      (lanes) => this.#answer(asked, lanes, epoch),
       (e) => {
         this.#asking = null;
         if (!isAbort(e) && !this.#closed) this.#hooks.failed(e);
@@ -165,9 +201,17 @@ export class ViewDecode {
     );
   }
 
-  #answer(asked: Asked, lanes: readonly LaneAnswer[]): void {
+  /** Takes in `lanes`, the answer for `asked`, asked for at change count `epoch`. */
+  #answer(asked: Asked, lanes: readonly LaneAnswer[], epoch: number): void {
     if (this.#closed) return;
     this.#asking = null;
+    const was = this.#answered?.window;
+    // What was drawn for another window is kept under this one, unless the analyses changed since
+    // it was asked for.
+    if (was && (was.start !== asked.window.start || was.end !== asked.window.end) && this.#answersEpoch === this.#epoch && this.#answers.some((a) => a !== null)) {
+      this.#kept = [{ window: was, answers: this.#answers }, ...this.#kept].slice(0, KEPT_AT_MOST);
+    }
+    this.#answersEpoch = epoch;
     this.#answered = asked;
     this.#answers = (this.#analyses?.analyses ?? []).map((_, k) => {
       const lane = lanes.find((l) => l.analysis === k);
@@ -224,7 +268,8 @@ export class ViewDecode {
       this.#early.push(p);
       return;
     }
-    if (p.push === "window" && this.#answered && !this.#asking) this.#answer(this.#answered, p.lanes);
+    // Pushed after the answer to any change it follows: decoded as the analyses now are.
+    if (p.push === "window" && this.#answered && !this.#asking) this.#answer(this.#answered, p.lanes, this.#epoch);
     else if (p.push === "failed") this.#hooks.failed(Object.assign(new Error(p.message), { name: p.name }));
     else if (p.push === "progress") {
       const was = this.finished;
@@ -258,10 +303,21 @@ export class ViewDecode {
   get paint(): ReadonlyMap<string, DecodedPaint> {
     const paint = new Map<string, DecodedPaint>();
     const analyses = this.#analyses;
+    const under = this.#answered?.window;
     for (const [channel, k] of analyses?.painted ?? []) {
       const lane = this.#answers[k]?.lane;
       const info = analyses?.analyses[k];
-      if (lane?.paint && info) paint.set(channel, { roles: info.roles, spans: lane.paint, provisional: lane.provisional });
+      if (!info) continue;
+      // What each answer kept painted outside the windows of those newer than it, oldest first,
+      // so a newer one's paint is drawn over an older one's where they meet.
+      const kept: (readonly [number, number, number])[][] = [];
+      const newer: Answered[] = under ? [under] : [];
+      for (const layer of this.#kept) {
+        kept.push(outside(layer.answers[k]?.lane.paint ?? [], newer));
+        newer.push(layer.window);
+      }
+      const spans = [...kept.reverse().flat(), ...(lane?.paint ?? [])];
+      if (spans.length > 0) paint.set(channel, { roles: info.roles, spans, provisional: lane?.provisional ?? false });
     }
     return paint;
   }
@@ -319,6 +375,10 @@ export class ViewDecode {
   #setAnalyses(a: Analyses): void {
     const ids = (x: Analyses | null) => x?.analyses.map((y) => `${y.id}\n${y.decoder}`).join("\n");
     if (ids(a) !== ids(this.#analyses)) this.#answers = a.analyses.map(() => null);
+    // A change of the analyses, their bindings or their settings: what was drawn before it stands
+    // for a decode that is gone.
+    this.#epoch++;
+    this.#kept = [];
     this.#analyses = a;
   }
 
@@ -374,6 +434,23 @@ export class ViewDecode {
     this.#decoding = null;
     if (d) void d.close().catch(() => {});
   }
+}
+
+/** The parts of paint `spans` ([role, start, end]) outside every window of `windows`. */
+function outside(spans: readonly (readonly [number, number, number])[], windows: readonly Answered[]): (readonly [number, number, number])[] {
+  const cuts = [...windows].sort((a, b) => a.start - b.start);
+  const out: (readonly [number, number, number])[] = [];
+  for (const [role, start, end] of spans) {
+    let from = start;
+    for (const w of cuts) {
+      if (w.end <= from) continue;
+      if (w.start >= end) break;
+      if (w.start > from) out.push([role, from, w.start]);
+      from = Math.max(from, w.end);
+    }
+    if (from < end) out.push([role, from, end]);
+  }
+  return out;
 }
 
 /** `target` with the viewer worker's copy of the file's end, where the page's source for it has

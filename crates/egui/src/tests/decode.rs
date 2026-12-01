@@ -17,11 +17,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-fn fixture() -> PathBuf {
+pub(super) fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures/identify-swd.tickwave")
 }
 
-const SWD: &str = r#"
+pub(super) const SWD: &str = r#"
 [[decode]]
 id = "swd"
 decoder = "swd"
@@ -71,7 +71,7 @@ fn opening(
 }
 
 /// A decode of `recipe` over the fixture, through this crate's tests' registry.
-fn decoding(ctx: &egui::Context, recipe: &str) -> Decode {
+pub(super) fn decoding(ctx: &egui::Context, recipe: &str) -> Decode {
     let recipe = Recipe::parse(recipe).unwrap();
     Decode::start(
         ctx,
@@ -90,7 +90,7 @@ fn until(what: &str, done: impl Fn() -> bool) {
     }
 }
 
-fn finished(d: &Decode) -> bool {
+pub(super) fn finished(d: &Decode) -> bool {
     matches!(d.progress(), Progress::Running(r) if r.iter().all(|x| x.finished.is_some()))
 }
 

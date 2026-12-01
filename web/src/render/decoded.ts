@@ -60,6 +60,20 @@ export interface TrackAnswer {
   readonly columns: Columns;
 }
 
+/** A window an answer is for, in ticks. */
+export interface Answered {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** The answers drawn before the one last answered, kept under it through an ease, newest first:
+ * each with the window it answered, and each analysis's answer by its place. Each draws only
+ * outside the windows of those newer than it, `under` the last answer's. */
+export interface KeptAnswers {
+  readonly layers: readonly { readonly window: Answered; readonly answers: readonly (TrackAnswer | null)[] }[];
+  readonly under: Answered;
+}
+
 /** A channel's paint by who drives it, from its analysis's items over the window answered: each
  * stretch its role, by its place among `roles`, and its span in ticks. */
 export interface DecodedPaint {
@@ -155,7 +169,10 @@ export function trackGutter(spec: TrackSpec, measure: (text: string) => number):
   return measure(spec.label) + rows;
 }
 
-export const sameKey = (a: ItemKey, b: ItemKey) => a.anchor === b.anchor && a.kind === b.kind && a.disc === b.disc;
+/** An item's key as a string, to hold items in a set by: two keys are the same item where their
+ * strings are equal. */
+export const keyId = (k: ItemKey): string => `${k.anchor} ${k.kind} ${k.disc}`;
+export const sameKey = (a: ItemKey, b: ItemKey) => keyId(a) === keyId(b);
 
 /** How near a column a pointer finds it, in CSS pixels: a crowded track's columns are a few wide. */
 const COLUMN_PX = 3;
@@ -183,6 +200,8 @@ export interface DrawTracks {
   readonly palette: Palette;
   readonly rows: readonly TrackRow[];
   readonly answers: readonly (TrackAnswer | null)[];
+  /** The answer drawn before, where the view still shows what it drew outside the last's window. */
+  readonly kept?: KeptAnswers | null;
   readonly plotLeft: number;
   readonly plotRight: number;
   readonly view: { readonly start: number; readonly end: number };
@@ -203,6 +222,56 @@ export function drawTracks(d: DrawTracks): Box[] {
   const boxes: Box[] = [];
   for (const row of d.rows) drawTrack(d, row.analysis, row, d.answers[row.analysis] ?? null, boxes);
   return boxes;
+}
+
+/** The parts of the plot, in x, outside every window of `windows`. */
+function outsideX(d: DrawTracks, windows: readonly Answered[]): [number, number][] {
+  const cuts = windows.map((w) => [d.xAt(w.start), d.xAt(w.end)] as const).sort((p, q) => p[0] - q[0]);
+  const out: [number, number][] = [];
+  let x = d.plotLeft;
+  for (const [a, b] of cuts) {
+    if (a > x) out.push([x, Math.min(a, d.plotRight)]);
+    x = Math.max(x, b);
+  }
+  if (x < d.plotRight) out.push([x, d.plotRight]);
+  return out.filter(([a, b]) => b > a);
+}
+
+/** What `kept`'s answers for analysis `k` drew, oldest first, each outside the windows of the
+ * answers newer than it: their counts, their items but those a newer answer holds, which it draws
+ * itself, and their lost input. Their boxes are found by the pointer where they show. */
+function keptTrack(d: DrawTracks, k: number, row: TrackRow, kept: KeptAnswers, answer: TrackAnswer | null, boxes: Box[]): void {
+  const held = new Set((answer?.lane.items ?? []).map((i) => keyId(i.key)));
+  const newer: Answered[] = [kept.under];
+  const layers: { old: TrackAnswer; newer: Answered[]; held: Set<string> }[] = [];
+  for (const layer of kept.layers) {
+    const old = layer.answers[k];
+    if (old) layers.push({ old, newer: [...newer], held: new Set(held) });
+    newer.push(layer.window);
+    for (const i of old?.lane.items ?? []) held.add(keyId(i.key));
+  }
+  const { ctx } = d;
+  for (const { old, newer, held } of layers.reverse()) {
+    const lane = { ...old.lane, items: old.lane.items?.filter((i) => !held.has(keyId(i.key))) };
+    for (const [x0, x1] of outsideX(d, newer)) {
+      const there = { ...d, plotLeft: x0, plotRight: x1 };
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, row.top, x1 - x0, row.height);
+      ctx.clip();
+      if (lane.provisional) ctx.globalAlpha = PALE;
+      if (lane.density) density(there, row, { ...old, lane });
+      if (lane.items) items(there, k, row, lane, boxes);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = d.palette.wash;
+      for (const [from, to] of lane.lost) {
+        const l = Math.max(x0, d.xAt(from));
+        const r = Math.min(x1, d.xAt(to));
+        if (r > l) ctx.fillRect(l, row.top, Math.max(1, r - l), row.height);
+      }
+      ctx.restore();
+    }
+  }
 }
 
 function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer | null, boxes: Box[]): void {
@@ -243,6 +312,7 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
   ctx.clip();
   const settledX = answer === null ? plotLeft : answer.lane.settled === null ? Infinity : Math.max(plotLeft, d.xAt(answer.lane.settled));
   if (settledX < plotRight) hatch(d, row, settledX);
+  if (d.kept) keptTrack(d, k, row, d.kept, answer, boxes);
   if (answer) {
     const a = answer.lane;
     ctx.save();
