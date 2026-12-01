@@ -360,39 +360,50 @@ The side panel has four tabs:
   its length either side.
 - **List**: an analysis's items as rows in time order, the analysis chosen from a dropdown where
   there are several: those the decode holds where the window is, the window's own decode zoomed in,
-  and zoomed out, the summaries the decode record holds or the pass keeps. Its Kinds button opens a
-  list of the analysis's kinds, filtered as you type and ranked as the web viewer's lists are, each
-  ticked while the List shows it, and "marked only" at its top, which shows the items their tracks
-  mark alone: those decoding cut short, or that hold a value it couldn't know. The button says how
-  many are shown, as "Kinds: 3 of 12", as wide as the widest it can say. A protocol's own errors,
-  such as SWD's WAIT, are kinds of their own. A click selects one. Its ⋯ menu's Copy the rows copies
-  the rows shown as text: a line naming each column, then a row a line, its start in milliseconds as
-  a plain number, its kind where the List names it, its label, and "!" where its track marks it,
-  tab-separated, as the web viewer's List copies them.
+  and zoomed out, the summaries the decode record holds or the pass keeps. A second dropdown, Items
+  over, says what it lists: the window, or the graph's selection, the span from the host's cursor A
+  to its B (`DecodedGraph::cursors`), or the selected session or other item of a summary kind, each
+  offered while it exists. A span is decoded for the List alone, exactly, wherever the window is, on
+  the decode's worker. The List says how far it has come, or that it waits for the pass to reach the
+  span's end, as nothing counts its items until then. A span of more than 150,000 items, every
+  analysis of its chain counted (`DecodeOptions::list_at_most`), isn't decoded: the List says about
+  how many it holds. Going back to the window, choosing another span or collapsing the panel lets
+  the span's decode go. Its Kinds button opens a list of the analysis's kinds, filtered as you type
+  and ranked as the web viewer's lists are, each ticked while the List shows it, and "marked only"
+  at its top, which shows the items their tracks mark alone: those decoding cut short, or that hold
+  a value it couldn't know. The button says how many are shown, as "Kinds: 3 of 12", as wide as the
+  widest it can say. A protocol's own errors, such as SWD's WAIT, are kinds of their own. A click
+  selects one. Its ⋯ menu's Copy the rows copies the rows shown as text: a line naming each column,
+  then a row a line, its start in milliseconds as a plain number, its kind where the List names it,
+  its label, and "!" where its track marks it, tab-separated, as the web viewer's List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
   analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
   bytes in memory order. Its ⋯ menu copies the lines, each after its start.
 - **Decoders**: "+ Add decoder", then each analysis as a row under the one it reads: its name, how
-  far its pass has come, and × to remove it with what reads it. While an analysis has decoded
-  nothing, its row says why where its channels tell: two ports on the same channel, or a port's
-  channel with no edges in the recording. Its name opens its form under it: the decoder and what it
-  takes from the decode record, in plain words with the worker's on hover, wrapped where the panel
-  is narrow; each wire port's channel, a dropdown naming each channel with its edges; and each
-  setting one control under its label, its key on hover, with its default beside it, what it does
-  under it, and where it differs from the recording's tables, their value. Save, or Enter in a
-  field, makes the ports and settings one change; Reset puts every setting at its default, and
-  Cancel or Escape closes the form. A value the decoder doesn't take is refused: the refusal names
-  the setting by its label, the setting is marked with what it takes, and the form stays open. A
-  setting changed decodes that analysis's chain again, and the window on screen at once, provisional
-  until the pass reaches it; changed back to what the record holds, the chain takes the record
-  again. Then each decoded item the sidecar cites, and whether it is current, pending or missing,
-  and why. "+ Add decoder" opens a list, filtered as you type, of what can be added, the picks made
-  first while nothing is typed: a decoder reading the recording's channels, one reading an analysis
-  already there, or a preset stack. Taking one opens its form in place of the rows, a section a
-  decoder for a stack, with each port on the channel of its name, and the clock that no channel is
-  named for on the channel with clearly the most edges. A decoder on an analysis is offered while it
-  doesn't read it already, and a stack while not all of it is there; one added that is there already
-  is refused, saying so. A track added later lies right under the one it reads.
+  far its pass has come, and × to remove it with what reads it. Its ⋯ menu's "Use the recording's
+  settings" puts the recording's tables back in place of the reader's analyses, and reads "Use my
+  settings" until taken again, which puts the reader's back; any other change lets the reader's go.
+  It is disabled where the recording has no tables, and where the reader's analyses are the
+  recording's. While an analysis has decoded nothing, its row says why where its channels tell: two
+  ports on the same channel, or a port's channel with no edges in the recording. Its name opens its
+  form under it: the decoder and what it takes from the decode record, in plain words with the
+  worker's on hover, wrapped where the panel is narrow; each wire port's channel, a dropdown naming
+  each channel with its edges; and each setting one control under its label, its key on hover, with
+  its default beside it, what it does under it, and where it differs from the recording's tables,
+  their value. Save, or Enter in a field, makes the ports and settings one change; Reset puts every
+  setting at its default, and Cancel or Escape closes the form. A value the decoder doesn't take is
+  refused: the refusal names the setting by its label, the setting is marked with what it takes, and
+  the form stays open. A setting changed decodes that analysis's chain again, and the window on
+  screen at once, provisional until the pass reaches it; changed back to what the record holds, the
+  chain takes the record again. Then each decoded item the sidecar cites, and whether it is current,
+  pending or missing, and why. "+ Add decoder" opens a list, filtered as you type, of what can be
+  added, the picks made first while nothing is typed: a decoder reading the recording's channels,
+  one reading an analysis already there, or a preset stack. Taking one opens its form in place of
+  the rows, a section a decoder for a stack, with each port on the channel of its name, and the
+  clock that no channel is named for on the channel with clearly the most edges. A decoder on an
+  analysis is offered while it doesn't read it already, and a stack while not all of it is there;
+  one added that is there already is refused, saying so. A track added later lies right under the
+  one it reads.
 
 `Decode::recipe` gives the recipe as the reader has changed it, for a host that saves it.
 

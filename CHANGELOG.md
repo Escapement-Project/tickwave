@@ -33,7 +33,9 @@ pointer as you drag, and holding it at the view's edge scrolls the view.
 The native renderer's side panel is reworked the same way: the List's and the Text's analysis from a
 dropdown, the List's kinds from a list you filter by typing, a ⋯ menu for each tab's other actions,
 and in the Decoders tab, "+ Add decoder" and a form for each decoder, which names its settings in
-words and saves them as one change. Its Selected tab keeps previous and next.
+words and saves them as one change. Its List can list the selection or the selected session, decoded
+for it, as a view's can, and the Decoders tab's ⋯ menu has Use the recording's settings. Its
+Selected tab keeps previous and next.
 
 A part's bits show once each of them fits, so they no longer overlap where one of them is wider.
 
