@@ -3,7 +3,7 @@
 // for byte, from the same capture and settings; the CLI runs through cargo.
 
 import { test, expect, type Page } from "@playwright/test";
-import { pick as pickFrom } from "./menus.ts";
+import { fromPageMenu, menuButton, menuItems, openTimes, pick as pickFrom } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,9 +68,9 @@ test("a Saleae export's folder: its channels in number order, named and converte
   expect(first.equals(cli(["saleae", join(DATA, "saleae/swd50-cut"), ...all])), "the first recording is the CLI's").toBe(true);
   // Saved, it opens as a recording; Shape again goes back to the capture.
   await expect(page.locator("#settings")).toBeHidden();
-  await page.getByRole("button", { name: "Shape again" }).click();
+  await fromPageMenu(page, "stage", "Shape again");
   await expect(page.locator("#source")).toHaveText("swd50-cut");
-  await expect(page.locator("#channels tr")).toHaveText([/^analog_0 analog, 50,000 samples/, /^analog_1 analog, 50,000 samples/, /^digital_4_0 digital, 0 edges/]);
+  await expect(page.locator("#channels tr[data-source]")).toHaveText([/^analog_0 analog, 50,000 samples/, /^analog_1 analog, 50,000 samples/, /^digital_4_0 digital, 0 edges/]);
   await expect(page.getByLabel("Unit for analog_0")).toHaveValue("V");
   await page.getByLabel("Name for analog_0").fill("VTREF");
   await page.getByLabel("Name for analog_1").fill("I");
@@ -85,7 +85,7 @@ test("a Saleae export's folder: its channels in number order, named and converte
   await expect(page.locator("#facts")).toContainText("VTREF (analog, V), I (analog, mA), SWCLK");
   await expect(page.locator("#stage tickwave-view")).toBeVisible();
   await expect(page.locator("#stage tickwave-view")).not.toHaveAttribute("shaping");
-  await page.getByRole("button", { name: "Shape again" }).click();
+  await fromPageMenu(page, "stage", "Shape again");
   await expect(page.getByLabel("Name for analog_0")).toHaveValue("VTREF");
   await expect(page.locator("#stage tickwave-view")).toHaveAttribute("shaping", "");
 });
@@ -97,7 +97,7 @@ test("a version 0 Saleae export: the page asks for the rate it doesn't record, i
   // The first conversion infers the rate; the table then asks for one.
   const inferred = await saveConverted(page);
   const channels = ["--channel", "digital_3_0=digital_3_0", "--channel", "digital_3_1=digital_3_1", "--channel", "digital_3_2=digital_3_2"];
-  await page.getByRole("button", { name: "Shape again" }).click();
+  await fromPageMenu(page, "stage", "Shape again");
   await expect(page.locator("#source")).toHaveText("identify-swd-v0");
   const rate = page.getByLabel("Sample rate");
   await expect(rate).toBeVisible();
@@ -188,7 +188,7 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   await page.locator("#files").setInputFiles([join(DATA, "saleae/identify-swd/digital_3_0.bin"), bad]);
   await converted(page);
   await expect(problem).toBeHidden();
-  await expect(page.locator("#channels tr")).toHaveCount(1);
+  await expect(page.locator("#channels tr[data-source]")).toHaveCount(1);
   await expect(page.locator("#skipped")).toHaveText("Left out: analog_9.bin: analog_9.bin: not a Saleae binary export.");
 
   await page.getByLabel("Name for digital_3_0").fill(" ");
@@ -289,7 +289,12 @@ test("a converted capture takes notes and decoders, and Save carries them into t
   await page.locator("#edit").click();
   await expect(page.locator("#editor")).toBeVisible();
   await expect(page.locator("#sidecar-name")).toHaveText("The notes go into the sidecar of the recording Save writes.");
-  await expect(page.getByRole("button", { name: "Download the sidecar" })).toBeHidden();
+  // While the notes go into the recording Save writes, there is no sidecar of its own to save, and
+  // none to save with it until it holds a note.
+  await menuButton(page.locator("body"), "save").click();
+  await expect(menuItems(page.locator("body"), "save")).toHaveText(["Save with its sidecar"]);
+  await expect(menuItems(page.locator("body"), "save")).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
   // Cursor A at the middle of the view, which a new note needs; its fields then take ticks.
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
@@ -298,7 +303,7 @@ test("a converted capture takes notes and decoders, and Save carries them into t
     await page.locator("#note-label").fill(label);
     await page.locator("#note-start").fill(start);
     await page.locator("#note-end").fill(end);
-    if (channel) await page.locator(`#note-channels input[value="libsigrok.${channel}"]`).check();
+    if (channel) await pickFrom(page.locator("body"), "note-channels", channel, `libsigrok.${channel}`);
     await page.locator("#note-apply").click();
     await expect(page.locator("#note-problem")).toBeHidden();
   };
@@ -330,6 +335,7 @@ test("a converted capture takes notes and decoders, and Save carries them into t
     ["Name for libsigrok.D1", "D1"],
     ["Name for libsigrok.D2", "D2"],
   ]) {
+    for (const c of ["libsigrok.D1", "libsigrok.D2"]) if (label.endsWith(`${c} by`) || label.endsWith(`${c} from`)) await openTimes(page, c);
     await page.getByLabel(label, { exact: true }).fill(value);
     await page.getByLabel(label, { exact: true }).press("Tab");
   }
@@ -351,11 +357,11 @@ test("a converted capture takes notes and decoders, and Save carries them into t
   await expect(page.locator("#found")).toContainText("The new sidecar holds 3 notes and 1 decoder from the capture, 1 outside what was kept. Left out: 1 decoder on channels not kept.");
   await expect(view).not.toHaveAttribute("shaping");
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id))).toEqual(["clock"]);
-  await expect(page.locator("#edit-state")).toHaveText("New sidecar, not saved yet");
+  await expect(page.locator("#edit-state")).toHaveText("New sidecar, not saved yet: Save with its sidecar puts it in the recording");
   await page.locator("#edit").click();
   await expect(page.locator("#notes li")).toHaveCount(3);
   const contentId = await page.locator("#facts dd").last().textContent();
-  const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
+  const [d] = await Promise.all([page.waitForEvent("download"), fromPageMenu(page, "save", "Download the sidecar")]);
   expect(d.suggestedFilename()).toBe("demo-logic.annotations.toml");
   // Everything 1 µs later where the recording now starts; D1's note moved back with D1; the clock
   // on D1 by its new name, in a file of the version that holds decoders.
@@ -368,9 +374,168 @@ test("a converted capture takes notes and decoders, and Save carries them into t
   );
 
   // Shaped again, the capture has its notes back.
-  await page.getByRole("button", { name: "Shape again" }).click();
+  await fromPageMenu(page, "stage", "Shape again");
   await expect(view).toHaveAttribute("shaping", "");
   await page.locator("#edit").click();
   await expect(page.locator("#notes li")).toHaveCount(3);
   await expect(pick("on-d1").locator(".when")).toHaveText(`${t(4990)} to ${t(5990)}`);
+});
+
+/** The CLI's bundle of `recording`, a file named `name`, with the sidecar `text` beside it, named
+ * after it. */
+function cliBundle(recording: Buffer, name: string, text: string): Buffer {
+  const dir = scratch("escapement-tickwave-bundle-");
+  const hand = join(dir, name.replace(/\.tickwave$/, ".annotations.toml"));
+  writeFileSync(join(dir, name), recording);
+  writeFileSync(hand, text);
+  const out = join(dir, "out.tickwave");
+  execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "bundle", join(dir, name), hand, "-o", out], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+  return readFileSync(out);
+}
+
+/** A note over cursor A, in the editor, labelled `label`. */
+async function noteAtA(page: Page, label: string): Promise<void> {
+  await page.locator("#stage tickwave-view .plot").focus();
+  await page.keyboard.press("Enter");
+  if ((await page.locator("#edit").getAttribute("aria-expanded")) !== "true") await page.locator("#edit").click();
+  await page.getByRole("button", { name: "New annotation" }).click();
+  await page.locator("#note-label").fill(label);
+  await page.locator("#note-apply").click();
+  await expect(page.locator("#note-problem")).toBeHidden();
+}
+
+test("the Open page's split controls: Choose files offers a folder in its menu, Save offers its sidecar's saves, the stage's ⋯ Trim and Shape again, each by the arrows, Escape giving the focus back; under Save, what each gives", async ({ page }) => {
+  const body = page.locator("body");
+  await page.goto(PAGE);
+  // Choose files' ▾: a folder, which opens the folder chooser.
+  await menuButton(body, "choose").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(menuItems(body, "choose")).toHaveText(["Choose a folder"]);
+  await expect(menuItems(body, "choose").first()).toBeFocused();
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), menuItems(body, "choose").first().click()]);
+  expect(await chooser.element().getAttribute("id")).toBe("folder");
+  await menuButton(body, "choose").click();
+  await page.keyboard.press("Escape");
+  await expect(menuButton(body, "choose")).toBeFocused();
+  await expect(body.locator('[part~="choose-menu"]')).toBeHidden();
+  // A capture converted: Save's ▾ and the stage's ⋯, and what each save gives.
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  await expect(page.locator("#save-says")).toHaveText(
+    "Save gives the recording alone: its decoders and annotations stay in its sidecar, demo-logic.annotations.toml. Save with its sidecar gives one file holding both, which opens with its notes and decoders anywhere.",
+  );
+  await menuButton(body, "save").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(menuItems(body, "save")).toHaveText(["Save with its sidecar"]);
+  await page.keyboard.press("Escape");
+  await expect(menuButton(body, "save")).toBeFocused();
+  await menuButton(body, "stage").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(menuItems(body, "stage")).toHaveText(["Shape again", "Trim every channel to the selection"]);
+  // Shaping: Trim is the one that applies, and the arrows reach only it.
+  await expect(menuItems(body, "stage").first()).toHaveAttribute("aria-disabled", "true");
+  await expect(menuItems(body, "stage").last()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menuButton(body, "stage")).toBeFocused();
+  // Save's line, what it says under it and the view under that keep their places on the page as a
+  // note comes, and with it a sidecar to save.
+  const where = () =>
+    page.locator("#saving, #save-says, #view").evaluateAll((es) =>
+      es.map((e) => {
+        const b = e.getBoundingClientRect();
+        return { x: Math.round(b.x + scrollX), y: Math.round(b.y + scrollY), width: Math.round(b.width) };
+      }),
+    );
+  const at = await where();
+  await noteAtA(page, "A note");
+  expect(await where()).toEqual(at);
+  await menuButton(body, "save").click();
+  await expect(menuItems(body, "save").first()).not.toHaveAttribute("aria-disabled");
+  await page.keyboard.press("Escape");
+});
+
+test("Save with its sidecar, after Save, gives the saved recording with its new sidecar in it, as tickwave bundle writes it; one from this computer as it came, from the editor's button", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  await noteAtA(page, "Kept");
+  const recording = await save(page);
+  await expect(page.locator("#edit-state")).toHaveText("New sidecar, not saved yet: Save with its sidecar puts it in the recording");
+  const [hand] = await Promise.all([page.waitForEvent("download"), fromPageMenu(page, "save", "Download the sidecar")]);
+  const text = readFileSync((await hand.path())!, "utf8");
+  const [bundled] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), fromPageMenu(page, "save", "Save with its sidecar")]);
+  expect(bundled.suggestedFilename()).toBe("demo-logic.tickwave");
+  const bytes = readFileSync((await bundled.path())!);
+  expect(bytes.equals(cliBundle(recording, "demo-logic.tickwave", text)), "the page's bundle is the CLI's").toBe(true);
+  // The one file opens with its note, from this computer as anywhere.
+  const dir = scratch("escapement-tickwave-bundled-");
+  writeFileSync(join(dir, "demo-logic.tickwave"), bytes);
+  await page.getByText("Open another recording").click();
+  await page.locator("#files").setInputFiles(join(dir, "demo-logic.tickwave"));
+  await page.locator("#edit").click();
+  await expect(page.locator("#notes .pick .what")).toHaveText([/^kept · Kept$/]);
+  // The plain recording with that sidecar beside it, as it came: the editor's own button saves the
+  // sidecar, and its ▾ puts it in the recording.
+  writeFileSync(join(dir, "plain.tickwave"), recording);
+  writeFileSync(join(dir, "plain.annotations.toml"), text.replace('recording = "demo-logic.tickwave"', 'recording = "plain.tickwave"'));
+  await page.getByText("Open another recording").click();
+  await page.locator("#files").setInputFiles([join(dir, "plain.tickwave"), join(dir, "plain.annotations.toml")]);
+  await expect(page.locator("#saving")).toBeHidden();
+  await page.locator("#edit").click();
+  await expect(page.getByRole("button", { name: "Download the sidecar", exact: true })).toBeVisible();
+  const [again] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), fromPageMenu(page, "sidecar", "Save with its sidecar")]);
+  expect(again.suggestedFilename()).toBe("plain.tickwave");
+  const one = readFileSync((await again.path())!);
+  expect(one.equals(cliBundle(recording, "plain.tickwave", readFileSync(join(dir, "plain.annotations.toml"), "utf8"))), "the page's bundle is the CLI's").toBe(true);
+});
+
+test("Save with its sidecar while the capture is shaped converts it first, and gives one file: the recording Save writes with the notes it carries in it", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  await noteAtA(page, "Carried");
+  const downloads: string[] = [];
+  page.on("download", (d) => downloads.push(d.suggestedFilename()));
+  const [bundled] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), fromPageMenu(page, "save", "Save with its sidecar")]);
+  const bytes = readFileSync((await bundled.path())!);
+  await expect(page.locator("#stage tickwave-view")).not.toHaveAttribute("shaping");
+  // The recording Save wrote, and its new sidecar, each saved alone: bundled, they are the file.
+  const recording = await save(page);
+  const [hand] = await Promise.all([page.waitForEvent("download"), fromPageMenu(page, "save", "Download the sidecar")]);
+  expect(downloads).toEqual(["demo-logic.tickwave", "demo-logic.tickwave", "demo-logic.annotations.toml"]);
+  expect(bytes.equals(cliBundle(recording, "demo-logic.tickwave", readFileSync((await hand.path())!, "utf8"))), "the page's bundle is the CLI's").toBe(true);
+});
+
+test("a channel's exact times are behind its Time, which opens and closes them as wide either way, and they follow the view's grips while closed", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const time = page.getByRole("button", { name: "Time of libsigrok.D1", exact: true });
+  const moved = page.getByLabel("Move libsigrok.D1 by", { exact: true });
+  await expect(time).toHaveAttribute("aria-expanded", "false");
+  await expect(moved).toBeHidden();
+  const width = (await time.boundingBox())!.width;
+  // A grip's keys move the channel: the closed field follows.
+  const view = page.locator("#stage tickwave-view");
+  await view.locator('.grip[aria-label^="Move libsigrok.D1,"]').focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(moved).not.toHaveValue("");
+  // Pressed, it stays where it was, and so does the row's name: the times open under them.
+  const at = () =>
+    page.locator('#channels tr[data-source="libsigrok.D1"]').evaluate((tr) =>
+      [tr.querySelector(".time")!, tr.querySelector("input.name")!].map((e) => {
+        const b = e.getBoundingClientRect();
+        return [Math.round(b.x + scrollX), Math.round(b.y + scrollY), Math.round(b.width)];
+      }),
+    );
+  const before = await at();
+  await time.click();
+  await expect(time).toHaveAttribute("aria-expanded", "true");
+  expect(await at()).toEqual(before);
+  await expect(time.locator(".swap > span:not(.off)")).toHaveText("Time ▾");
+  await expect(moved).toBeVisible();
+  expect((await time.boundingBox())!.width).toBe(width);
+  await time.click();
+  await expect(moved).toBeHidden();
+  await expect(time.locator(".swap > span:not(.off)")).toHaveText("Time ▸");
 });

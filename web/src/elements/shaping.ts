@@ -17,6 +17,10 @@ import type { Loaded } from "./base.ts";
 export const GRIP_PX = 14;
 /** How near another row's edge a grip, a trim or a cursor snaps onto it, in CSS pixels. */
 export const SNAP_PX = 6;
+/** How near another recording's edge a recording let go of lands on it, in CSS pixels. */
+export const RELEASE_SNAP_PX = 24;
+/** How near the plot's edge a recording dragged scrolls the window that way, in CSS pixels. */
+const EDGE_PX = 8;
 
 /** A channel's shape in the convert flow: the ticks it is moved by, and the part of its own data kept. */
 export interface ChannelShape {
@@ -48,6 +52,8 @@ export interface ShapingHost {
   snapped(x: number, row: number): number;
   /** Lays the view out again. */
   layout(): void;
+  /** Moves the window by `ticks`, at once, held to the recording. */
+  pan(ticks: number): void;
   /** The element's `channels` attribute, and setting it. */
   channels(): string | null;
   setChannels(names: string): void;
@@ -348,16 +354,16 @@ export class ShapingEditor {
 
   /** Group `name`'s alignment `to`, or the one that puts an edge of it shown nearest another
    * group's shown edge, or an ungrouped row's, on that edge. */
-  #snapGroup(name: string, to: number): number {
+  #snapGroup(name: string, to: number, px = SNAP_PX): number {
     const mine = new Set([...this.#groupOf].flatMap(([i, g]) => (g === name ? [i] : [])));
-    return to + (this.#snap(mine, to - (this.#aligns.get(name) ?? 0)) ?? 0);
+    return to + (this.#snap(mine, to - (this.#aligns.get(name) ?? 0), px) ?? 0);
   }
 
   /** The least further move that lands an edge shown of the rows `moving`, moved `by` ticks more
-   * than now, on an edge shown of another row within a few pixels; null where none is that near. */
-  #snap(moving: ReadonlySet<number>, by: number): number | null {
+   * than now, on an edge shown of another row within `px` pixels; null where none is that near. */
+  #snap(moving: ReadonlySet<number>, by: number, px = SNAP_PX): number | null {
     const { start, end } = this.#host.plot.view;
-    const limit = SNAP_PX * this.#host.plot.perPx;
+    const limit = px * this.#host.plot.perPx;
     let best: number | null = null;
     for (const m of this.#host.plot.tracks) {
       if (!moving.has(m.index) || m.tile?.kind !== "edges") continue;
@@ -544,37 +550,82 @@ export class ShapingEditor {
   }
 
   /** Group `name`'s grip, on its head band: a drag sideways moves every channel in the group in
-   * time, snapping an edge of it onto another group's. */
+   * time, snapping an edge of it onto another group's within a few pixels, and on release within
+   * `RELEASE_SNAP_PX`. Alt places it freely. Beside the pointer it says the alignment, and held at
+   * the plot's edge or past it, it scrolls the window that way at a plot's width a second. */
   #headGrip(name: string): HTMLElement {
     const g = Object.assign(document.createElement("div"), { className: "grip head", tabIndex: 0 });
     g.setAttribute("part", "grip head-grip");
     g.setAttribute("role", "group");
     g.setAttribute("aria-roledescription", "move grip");
-    let drag: { id: number; x: number; align: number } | null = null;
-    g.addEventListener("pointerdown", (e) => {
-      e.stopPropagation();
-      if (e.button !== 0 || !this.#shaped) return;
-      drag = { id: e.pointerId, x: e.clientX, align: this.#aligns.get(name) ?? 0 };
-      g.setPointerCapture(e.pointerId);
-      g.classList.add("dragging");
-      this.#host.hideProbe();
-    });
-    g.addEventListener("pointermove", (e) => {
-      e.stopPropagation();
-      if (drag?.id !== e.pointerId) return;
+    const plot = this.#host.plot;
+    /** Where the drag took hold, in the plot's box and as the tick under the pointer, and the
+     * alignment then; where the pointer is now; and the edge it is held at, -1 left, 1 right. */
+    let drag: { id: number; from: number; tick: number; align: number; x: number; y: number; alt: boolean; edge: number; frame: number; last: number } | null = null;
+    const says = Object.assign(document.createElement("div"), { className: "align-says" });
+    says.setAttribute("aria-hidden", "true");
+    /** The alignment under the pointer, snapped unless Alt is held, on the group, and said. */
+    const follow = () => {
+      if (!drag) return;
       const was = this.#aligns.get(name) ?? 0;
-      const to = Math.round(drag.align + (e.clientX - drag.x) * this.#host.plot.perPx);
-      // Alt moves it freely; else an edge of it lands on another group's edge within a few pixels.
-      this.#moveGroup(name, e.altKey ? to : this.#snapGroup(name, to));
+      const to = Math.round(drag.align + plot.tickAt(drag.x) - drag.tick);
+      const snapped = drag.alt ? to : this.#snapGroup(name, to);
+      this.#moveGroup(name, snapped);
       if ((this.#aligns.get(name) ?? 0) !== was) {
         this.place();
         this.#shapeChanged("align", name);
       }
+      this.#say(says, name, drag.x, drag.y, snapped !== to);
+    };
+    /** While the pointer is held at the plot's edge, the window moves that way a frame at a time. */
+    const scroll = (now: number) => {
+      if (!drag || drag.edge === 0) return;
+      const dt = Math.min(now - drag.last, 100) / 1000;
+      drag.last = now;
+      this.#host.pan(drag.edge * (plot.view.end - plot.view.start) * dt);
+      follow();
+      drag.frame = requestAnimationFrame(scroll);
+    };
+    g.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      if (e.button !== 0 || !this.#shaped) return;
+      const { x, y } = this.#host.local(e);
+      drag = { id: e.pointerId, from: x, tick: plot.tickAt(x), align: this.#aligns.get(name) ?? 0, x, y, alt: e.altKey, edge: 0, frame: 0, last: 0 };
+      g.setPointerCapture(e.pointerId);
+      g.classList.add("dragging");
+      this.#host.hideProbe();
+      this.#host.plotBox.append(says);
+    });
+    g.addEventListener("pointermove", (e) => {
+      e.stopPropagation();
+      if (drag?.id !== e.pointerId) return;
+      ({ x: drag.x, y: drag.y } = this.#host.local(e));
+      drag.alt = e.altKey;
+      // Toward an edge it is at or past: the grip itself sits past the left one, where a drag starts.
+      const l = plot.layout;
+      const edge = !l ? 0 : drag.x <= l.plotLeft + EDGE_PX && drag.x < drag.from ? -1 : drag.x >= l.plotRight - EDGE_PX && drag.x > drag.from ? 1 : 0;
+      if (edge !== drag.edge) {
+        cancelAnimationFrame(drag.frame);
+        drag.edge = edge;
+        drag.last = performance.now();
+        if (edge !== 0) drag.frame = requestAnimationFrame(scroll);
+      }
+      follow();
     });
     const end = (e: PointerEvent) => {
       e.stopPropagation();
       if (drag?.id !== e.pointerId) return;
+      cancelAnimationFrame(drag.frame);
+      // Let go short of an edge: within the wider reach, it lands on it.
+      const at = this.#aligns.get(name) ?? 0;
+      const landed = e.altKey ? at : this.#snapGroup(name, at, RELEASE_SNAP_PX);
+      if (landed !== at) {
+        this.#moveGroup(name, landed);
+        this.place();
+        this.#shapeChanged("align", name);
+      }
       drag = null;
+      says.remove();
       g.classList.remove("dragging");
     };
     g.addEventListener("pointerup", end);
@@ -588,6 +639,21 @@ export class ShapingEditor {
       this.#shapeChanged("align", name);
     });
     return g;
+  }
+
+  /** Group `name`'s alignment beside the point `x`, `y` of the plot's box, in the Merging table's
+   * words, at the recording's resolution: "on an edge" where it is snapped to one. */
+  #say(says: HTMLElement, name: string, x: number, y: number, snapped: boolean): void {
+    const l = this.#asLoaded;
+    if (!l) return;
+    const a = this.#aligns.get(name) ?? 0;
+    const mine = [...this.#groupOf].flatMap(([i, g]) => (g === name ? [i] : []));
+    says.textContent = `Aligned by ${formatInterval(a, l.info.timebase, readingStep(l.info, mine))}${snapped ? ", on an edge" : ""}`;
+    // Beside the pointer, on the side of it with room.
+    const box = this.#host.plotBox.clientWidth;
+    const left = x + 14 + says.offsetWidth > box ? x - 14 - says.offsetWidth : x + 14;
+    says.style.left = `${Math.max(0, left)}px`;
+    says.style.top = `${Math.max(0, y - 28)}px`;
   }
 
   /** Where channel `i`'s kept span starts or ends: a drag trims it, snapping to its own edges. */

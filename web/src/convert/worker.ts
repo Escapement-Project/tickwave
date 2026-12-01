@@ -1,9 +1,10 @@
 // The converter's worker: the WASM converter, reading the files the page posts a slice at a time.
-// It does one job, describing, converting or unzipping, and the page then ends it: a read that
-// fails throws through the module, which is not fit to run again after that. A worker the page
-// keeps for editing a sidecar's hand-written file takes only edits, which read no files.
+// It does one job, describing, converting, bundling or unzipping, and the page then ends it: a read
+// that fails throws through the module, which is not fit to run again after that. A worker the
+// page keeps for editing a sidecar's hand-written file takes only edits and rankings, which read
+// no files.
 
-import init, { convert, describe, editAnnotations, merge, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import init, { bundle, convert, describe, editAnnotations, merge, rank, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { handJson } from "../wasm/hand.ts";
 import { request, type FromWorker, type HandAnnotation, type Pass, type ToWorker } from "./protocol.ts";
 
@@ -60,6 +61,21 @@ scope.onmessage = async (e) => {
     }
     if (m.op === "unzip") {
       post({ op: "unzipped", files: unzipped(m.file, m.ends) });
+      return;
+    }
+    if (m.op === "rank") {
+      const { order, matched } = JSON.parse(rank(m.typed, JSON.stringify(m.choices))) as { order: number[]; matched: number[][] };
+      post({ op: "ranked", order, matched });
+      return;
+    }
+    if (m.op === "bundle") {
+      files = [m.file];
+      const out = bundle(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, files: m.files }));
+      const keep = out.keep;
+      const tail = out.tail;
+      out.free();
+      const buffer = tail.buffer as ArrayBuffer;
+      post({ op: "bundled", keep, tail: buffer }, [buffer]);
       return;
     }
     if (m.op === "merge") {

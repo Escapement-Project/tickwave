@@ -112,6 +112,10 @@ canvas { display: block; }
 .grip:hover, .grip.dragging { background-color: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .grip.dragging { cursor: grabbing; }
 .grip:focus-visible { outline-offset: -2px; }
+/* A recording's alignment beside the pointer while its grip is dragged. */
+.align-says { position: absolute; z-index: 3; pointer-events: none; white-space: nowrap; padding: 2px 6px; border-radius: 4px;
+  font: 12px/16px var(--font-figures, inherit); font-variant-numeric: tabular-nums; color: var(--ink, CanvasText);
+  background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); }
 .trim { position: absolute; width: 8px; margin-left: -4px; cursor: ew-resize; touch-action: none; }
 @media (pointer: coarse) { .trim { width: 24px; margin-left: -12px; } }
 .trim::after { content: ""; position: absolute; left: 50%; top: 2px; bottom: 2px; width: 2px; margin-left: -1px;
@@ -535,6 +539,7 @@ export class TickwaveView extends TickwaveElement {
       local: (e) => this.#local(e),
       snapped: (x, row) => this.#snapped(x, row),
       layout: () => this.#layout(true),
+      pan: (ticks) => this.#panBy(ticks),
       channels: () => this.getAttribute("channels"),
       setChannels: (names) => this.setAttribute("channels", names),
       emit: (name, detail) => this.emit(name, detail),

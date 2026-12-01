@@ -128,12 +128,20 @@ export type ToWorker =
   /** `edit` applied to `text`, or `text` only read when it is null. */
   | { op: "edit"; text: string; edit: Edit | null }
   /** The files in a zip whose names end in one of `ends` (lower case), out of their folders. */
-  | { op: "unzip"; file: File; ends: string[] };
+  | { op: "unzip"; file: File; ends: string[] }
+  /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it. */
+  | { op: "bundle"; file: File; files: Record<string, string> }
+  /** `choices` ranked against `typed`, as the viewer's filtered lists rank theirs. */
+  | { op: "rank"; typed: string; choices: string[] };
 
 export type FromWorker =
   | { op: "described"; described: Described }
   | { op: "edited"; text: string; hand: HandAnnotation[] }
   | { op: "unzipped"; files: File[] }
+  /** The bundled recording: `file`'s first `keep` bytes, then `tail`. */
+  | { op: "bundled"; keep: number; tail: ArrayBuffer }
+  /** The places of the choices that match, best first, and of each one's characters that matched. */
+  | { op: "ranked"; order: number[]; matched: number[][] }
   | { op: "start"; pass: Pass; channel: string; total: number }
   | { op: "step"; n: number }
   | { op: "converted"; file: ArrayBuffer; codes: [string, number | null][]; seconds: number }

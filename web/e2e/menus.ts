@@ -1,7 +1,9 @@
 // A view's ⋯ menus and filtered lists as a reader uses them: each ⋯ names its place in its part
-// (toolbar, selected, list, text, decoders), and so does its list.
+// (toolbar, selected, list, text, decoders), and so does its list. The Open page's menus and lists
+// are the view's, in its own document: `page.locator("body")` reaches them, by their places
+// (choose, save, stage, add, note, and the note-channels list).
 
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 /** The ⋯ button of `place` in `view`, and its menu's items. */
 export const menuButton = (view: Locator, place: string) => view.locator(`[part~="${place}-menu-button"]`);
@@ -17,6 +19,15 @@ export async function fromMenu(view: Locator, place: string, label: string | Reg
 export const pickerButton = (view: Locator, place: string) => view.locator(`[part~="${place}-picker-button"]`);
 export const pickerField = (view: Locator, place: string) => view.locator(`[part~="${place}-picker"] input`);
 export const pickerOptions = (view: Locator, place: string) => view.locator(`[part~="${place}-picker"] [role=option]`);
+
+/** On the Open page, the item `label` of the menu of `place` taken. */
+export const fromPageMenu = (page: Page, place: string, label: string | RegExp) => fromMenu(page.locator("body"), place, label);
+
+/** On the Open page, channel `channel`'s Time opened, which holds its exact times. */
+export async function openTimes(page: Page, channel: string): Promise<void> {
+  const b = page.getByRole("button", { name: `Time of ${channel}`, exact: true });
+  if ((await b.getAttribute("aria-expanded")) !== "true") await b.click();
+}
 
 /** Opens the filtered list of `place`, types `typed`, and takes the option `label` names. */
 export async function pick(view: Locator, place: string, typed: string, label: string | RegExp): Promise<void> {

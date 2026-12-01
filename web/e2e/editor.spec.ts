@@ -4,6 +4,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { fromPageMenu, menuButton, menuItems, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 
 const SITE = "/dist/site/";
 const IDENTIFY = `${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`;
@@ -162,7 +163,7 @@ test("a generator's annotation is read, not edited, and naming it adds a hand-wr
   await expect(page.locator("#note-title")).toHaveText(id);
   await expect(page.locator("#note-label")).toBeDisabled();
   await expect(page.locator("#note-apply")).toBeDisabled();
-  await page.getByRole("button", { name: "Name it" }).click();
+  await fromPageMenu(page, "note", "Name it");
   await expect(page.locator("#note-title")).toHaveText(`A name for ${id}`);
   await expect(page.locator("#note-start")).toBeDisabled();
   await page.locator("#note-label").fill("The probe's first request");
@@ -361,4 +362,57 @@ test("a recording's bundled sidecar reads as text, and that text, handed in with
   const text = read.text.replace('include = ["identify-swd.swd.jsonl"]', 'include = ["nope.jsonl"]');
   await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), text);
   await expect(view.locator('[part="notice"]')).toContainText("nope.jsonl");
+});
+
+test("a note's channels are one list filtered as typed, its measure one dropdown, and its other actions in its ⋯, each offered where it applies", async ({ page }) => {
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await page.locator("#edit").click();
+  const body = page.locator("body");
+  // A new note over the selection: its own, so it takes a span, but there is nothing to delete or
+  // name yet.
+  await select(page, view, 0.3, 0.6);
+  await page.getByRole("button", { name: "New annotation" }).click();
+  await menuButton(body, "note").click();
+  await expect(menuItems(body, "note")).toHaveText(["Take the selection", "Name it", "Delete"]);
+  expect(await menuItems(body, "note").evaluateAll((es) => es.map((e) => e.getAttribute("aria-disabled")))).toEqual([null, "true", "true"]);
+  await page.keyboard.press("Escape");
+  await expect(menuButton(body, "note")).toBeFocused();
+  // Channels: every one until chosen; typed, the list keeps those that match, the letters marked.
+  const channels = pickerButton(body, "note-channels");
+  await expect(channels).toHaveAccessibleName("Channels");
+  await expect(channels.locator(".held > span:not(.widest)")).toHaveText("Every channel ▾");
+  await channels.click();
+  await pickerField(body, "note-channels").fill("dio");
+  await expect(pickerOptions(body, "note-channels")).toHaveText(["SWDIO"]);
+  await expect(pickerOptions(body, "note-channels").locator(".matched")).toHaveText(["D", "I", "O"]);
+  await page.keyboard.press("Enter");
+  await pickerField(body, "note-channels").fill("");
+  await expect(pickerOptions(body, "note-channels")).toHaveText(["SWCLK", "✓SWDIO"]);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(channels).toBeFocused();
+  await expect(channels.locator(".held > span:not(.widest)")).toHaveText("2 channels ▾");
+  // As wide whatever it says.
+  const width = (await channels.boundingBox())!.width;
+  await channels.click();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(channels.locator(".held > span:not(.widest)")).toHaveText("SWDIO ▾");
+  expect((await channels.boundingBox())!.width).toBe(width);
+  // The measure: none, or one of each digital channel's.
+  await expect(page.locator("#note-measure option")).toHaveText(["none", "rate of SWCLK", "period of SWCLK", "duration of SWCLK", "rate of SWDIO", "period of SWDIO", "duration of SWDIO"]);
+  await page.locator("#note-measure").selectOption({ label: "period of SWCLK" });
+  await page.locator("#note-label").fill("A period");
+  await page.locator("#note-apply").click();
+  await expect(page.locator("#note-problem")).toBeHidden();
+  await expect.poll(() => handed(view)).toContain('label = "A period"');
+  const text = (await handed(view))!;
+  const added = text.slice(text.lastIndexOf("[[annotation]]"));
+  expect(added).toContain('channels = ["SWDIO"]');
+  expect(added).toContain('measure = { channel = "SWCLK", what = "period" }');
+  // The file's own now: Delete applies; Name it is for a decoder's.
+  await menuButton(body, "note").click();
+  expect(await menuItems(body, "note").evaluateAll((es) => es.map((e) => e.getAttribute("aria-disabled")))).toEqual([null, "true", null]);
+  await page.keyboard.press("Escape");
 });

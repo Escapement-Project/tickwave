@@ -6,7 +6,7 @@
 // SWCLK falls at 376,719,436, rises at 376,720,063 and falls at 376,720,710.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { fromMenu } from "./menus.ts";
+import { fromMenu, fromPageMenu, openTimes } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -296,13 +296,14 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   // A time typed in the table moves the channel in the view.
   const moved = page.getByLabel("Move digital_3_1 by");
+  await openTimes(page, "digital_3_1");
   await moved.fill("-40 ns");
   await moved.press("Tab");
   expect((await shape(view)).digital_3_1.offset).toBe(-40);
   // A grip's keys move it, and the table shows where to.
   await view.locator(".grip").nth(1).focus();
   await page.keyboard.press("ArrowUp");
-  await expect(page.locator("#channels tr").first()).toHaveAttribute("data-source", "digital_3_1");
+  await expect(page.locator("#channels tr[data-source]").first()).toHaveAttribute("data-source", "digital_3_1");
   // Every channel to the selection, each in its own time.
   await show(view, 376_700_000, 376_760_000);
   const box = (await view.locator(".plot").boundingBox())!;
@@ -311,7 +312,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await page.mouse.move(box.x + box.width * 0.6, box.y + box.height - 10, { steps: 6 });
   await page.mouse.up();
   const sel = (await view.evaluate((v) => (v as unknown as { selection: { start: number; end: number } }).selection))!;
-  await page.getByRole("button", { name: "Trim every channel to the selection" }).click();
+  await fromPageMenu(page, "stage", "Trim every channel to the selection");
   const s = await shape(view);
   expect(s.digital_3_0.keep).toEqual({ from: sel.start, to: sel.end });
   expect(s.digital_3_1.keep).toEqual({ from: sel.start + 40, to: sel.end + 40 });
@@ -328,5 +329,6 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await expect(view).not.toHaveAttribute("shaping");
   // Its ticks start at the cut: every channel was cut to the same span, after SWDIO's move.
   await expect(page.locator("#facts")).toContainText(/digital_3_1 \(moved 40\sns earlier for a known delay, source data from 0\sns to [\d.]+\sµs\), digital_3_0 \(source data from 0\sns to /);
-  await expect(page.getByRole("button", { name: "Shape again" })).toBeVisible();
+  await page.locator('[part~="stage-menu-button"]').click();
+  await expect(page.getByRole("menuitem", { name: "Shape again" })).not.toHaveAttribute("aria-disabled");
 });
