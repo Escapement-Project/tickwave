@@ -35,8 +35,6 @@ pub const ROW: f32 = 24.0;
 /// A provisional item's dashed outline: its dashes and the gaps between them, in points.
 const DASH: f32 = crate::draw::PROVISIONAL_DASH[0];
 const GAP: f32 = crate::draw::PROVISIONAL_DASH[1];
-/// A sequence's elements get their values once every cell is this wide.
-const BIT: f32 = 9.0;
 const PAD: f32 = 3.0;
 const HATCH: f32 = 6.0;
 /// Room in the gutter at either side of its names, and between a track's name and its rows'.
@@ -769,7 +767,7 @@ impl Track<'_> {
             let elements: &[Element] = seq.map_or(&[], |q| item.seq(q));
             let cell =
                 present::narrowest_cell(elements, &self.map).map_or(0.0, |w| (w / s.per) as f32);
-            if cell >= BIT {
+            if cell >= least.bit(&p.figures) {
                 for e in elements {
                     let (a, b) = (s.x(axis(e.cell.start)), s.x(axis(e.cell.end)));
                     if b < s.left || a > s.right {
@@ -827,10 +825,12 @@ impl Track<'_> {
 
 /// Whether a room holds any text: none is narrower than its font's narrowest glyph. That is
 /// measured for each font at most once a frame, and only for a room narrower than the font's size,
-/// which holds the narrowest glyph of any font.
+/// which holds the narrowest glyph of any font. And the least width a sequence's cell takes for its
+/// value to show, measured once a frame.
 struct Least<'u> {
     ui: &'u Ui,
     fonts: std::cell::RefCell<Vec<(egui::FontId, f32)>>,
+    bit: std::cell::OnceCell<f32>,
 }
 
 impl<'u> Least<'u> {
@@ -838,7 +838,22 @@ impl<'u> Least<'u> {
         Self {
             ui,
             fonts: Default::default(),
+            bit: Default::default(),
         }
+    }
+
+    /// The least width, in points, a sequence's cell takes for its value in `font` to show: the
+    /// wider of "0" and "1" by the ink they leave, not by their advance, and a pixel.
+    fn bit(&self, font: &egui::FontId) -> f32 {
+        *self.bit.get_or_init(|| {
+            let ink = |d: &str| {
+                let painter = self.ui.painter();
+                let galley =
+                    painter.layout_no_wrap(d.to_owned(), font.clone(), egui::Color32::BLACK);
+                galley.mesh_bounds.width()
+            };
+            ink("0").max(ink("1")) + 1.0 / self.ui.ctx().pixels_per_point()
+        })
     }
 
     fn holds(&self, room: f32, font: &egui::FontId) -> bool {
@@ -1380,5 +1395,21 @@ pub(crate) mod tests {
         };
         assert_eq!(digits(5.0), 0, "its first cell wide enough, the others not");
         assert_eq!(digits(2.0), 32);
+        // A cell as wide as a digit's ink and a pixel holds it, and a narrower one doesn't. (In
+        // this font a digit's ink and a pixel are wider than its advance.)
+        let (advance, ink) = {
+            let mut sizes = (0.0, 0.0);
+            let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+                let font = palette.figures.clone();
+                let g = (ui.painter()).layout_no_wrap("0".into(), font, egui::Color32::BLACK);
+                sizes = (g.size().x, g.mesh_bounds.width());
+            });
+            out.textures_delta.clear();
+            sizes
+        };
+        assert_eq!((ink, advance), (6.0, 6.625), "the figures font's 0");
+        assert_eq!(digits(20.0 / 8.0), 32, "8 points against 7");
+        assert_eq!(digits(20.0 / 7.0), 32, "7 points against 7");
+        assert_eq!(digits(20.0 / 6.75), 0, "6.75 points against 7");
     }
 }
