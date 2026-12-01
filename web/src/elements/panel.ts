@@ -226,6 +226,9 @@ export class DecodePanel {
    * while it decodes, as its progress says. */
   #spanState: SpanListed | null = null;
   #spanSeq = 0;
+  /** The analysis the span was decoded for: another listed since, by a dropdown or the selection
+   * moving to another analysis, has it decoded again for that one. */
+  #spanFor: number | null = null;
   #list: Paged<ListRow> = paged(0);
   /** The row the keys are on, and the selection's row where the list holds it. */
   #active = -1;
@@ -376,6 +379,7 @@ export class DecodePanel {
     this.#span = "window";
     this.#spanAt = null;
     this.#spanState = null;
+    this.#spanFor = null;
     this.#spanSeq++;
     this.#shown = "";
     this.#shownCitation = null;
@@ -723,6 +727,7 @@ export class DecodePanel {
     this.#body.replaceChildren(bar, note, rows);
     this.#renderSpans();
     this.#kindWidth();
+    if (this.#spanAt && this.#spanFor !== a) this.#askSpan();
     this.#relist();
     this.#refocus(focused);
   }
@@ -769,6 +774,7 @@ export class DecodePanel {
     this.#span = "window";
     this.#spanAt = null;
     this.#spanState = null;
+    this.#spanFor = null;
     this.#spanSeq++;
     void this.#host.listSpan(a, null).catch(() => {});
   }
@@ -780,7 +786,8 @@ export class DecodePanel {
     if (!at) return;
     const seq = ++this.#spanSeq;
     this.#spanState = { state: "decoding", done: 0, items: null, atMost: null };
-    void this.#host.listSpan(this.#listAnalysis(), at).then(
+    this.#spanFor = this.#listAnalysis();
+    void this.#host.listSpan(this.#spanFor, at).then(
       (got) => {
         if (seq !== this.#spanSeq) return;
         this.#spanState = got;

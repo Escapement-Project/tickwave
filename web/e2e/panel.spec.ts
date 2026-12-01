@@ -1406,6 +1406,42 @@ test("the List lists the selection's items, decoded for it whatever the window; 
   await expect.poll(async () => (await rowTimes()).every((t) => parseFloat(t) >= w.start / 1e6 - (w.end - w.start) / 1e6 - 0.01)).toBe(true);
 });
 
+test("the List's span is decoded again for the analysis it lists once the selection moves to another, not left reading", async ({ page }) => {
+  const sessions = '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
+  const view = await open(page, `src=${RECORD}&window=377000000%20379000000`);
+  const recipe = await view.evaluate((v) => (v as unknown as { recipe: string }).recipe);
+  await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${recipe}\n${sessions}`);
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
+  await settled(view);
+  // A selection across the plot's middle, by a Shift-drag.
+  const box = (await view.locator(".plot").boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.keyboard.down("Shift");
+  await page.mouse.move(box.x + box.width * 0.2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.8, y, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  expect(await view.evaluate((v) => (v as unknown as { selection: unknown }).selection)).not.toBeNull();
+  // A transfer selected, so the List lists SWD; its span the selection.
+  await clickTrack(page, view, 377_120_000);
+  await expect.poll(async () => (await item(view))?.kind).toBe("transfer");
+  await view.locator("[role=tab][data-tab=list]").click();
+  const body = view.locator(".panel .body");
+  await body.locator("select[data-key=span]").selectOption("selection");
+  const kinds = () => body.locator(".rows .row .kind").allTextContents();
+  await expect.poll(async () => (await kinds()).includes("transfer"), { timeout: 20_000 }).toBe(true);
+  // The sessions' item that reads the transfer, from the Selected tab: the List lists the sessions'
+  // items now, over the same span.
+  await view.locator("[role=tab][data-tab=selected]").click();
+  await body.locator('button.link[data-key^="reader "]').first().click();
+  await expect.poll(async () => (await item(view))?.citation).toMatch(/^sessions\//);
+  await view.locator("[role=tab][data-tab=list]").click();
+  await expect(body.locator("select[data-key=span]")).toHaveValue("selection");
+  await expect.poll(async () => (await kinds()).includes("session"), { timeout: 20_000 }).toBe(true);
+  await expect(body.locator(".tab-note")).toHaveText("");
+});
+
 test("on a view with no annotations, the stepper comes with a selection and holds its width as the selected item's kind changes", async ({ page }) => {
   const view = await open(page, `src=fixtures/identify-swd.tickwave&window=${READ.start}%20${READ.end}`);
   const swd = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
