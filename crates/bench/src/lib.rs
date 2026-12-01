@@ -8,7 +8,8 @@
 //! read from there after, so only the first run pays for writing it, under Valgrind.
 //!
 //! Verge's layout here (`declaration`, `edges`, `codes`, `marker`) is also what view's `synth`
-//! example and egui's demo write.
+//! example and egui's demo write. The `seek_budget` example's SWD and cJTAG wires, and the decode
+//! bench's cJTAG, come from here too.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -451,30 +452,33 @@ pub const SWD_PERIOD: i64 = 250;
 /// SwdLong's bits before its first read: the three writes and the idle before them.
 pub const SWD_BEFORE: i64 = 8 + 3 * 48;
 
+/// An SWD transfer's bits, one turnaround cycle and an OK acknowledge, then two idle bits: 48 in
+/// all.
+fn swd_transfer(bits: &mut Vec<bool>, ap: bool, read: bool, addr: u32, data: u32) {
+    let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);
+    let parity = ap ^ read ^ a2 ^ a3;
+    bits.extend([true, ap, read, a2, a3, parity, false, true]);
+    bits.extend([true, true, false, false]);
+    if !read {
+        bits.push(true);
+    }
+    bits.extend((0..32).map(|k| data >> k & 1 == 1));
+    bits.push(data.count_ones() % 2 == 1);
+    if read {
+        bits.push(true);
+    }
+    bits.extend([false, false]);
+}
+
 /// The bits of SWD writing SELECT, CSW and TAR, then reading DRW `reads` times, idle before and
-/// after each: 48 bits a transfer.
+/// after.
 fn swd_bits(reads: u32) -> Vec<bool> {
     let mut bits = vec![false; 8];
-    let mut put = |ap: bool, read: bool, addr: u32, data: u32| {
-        let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);
-        let parity = ap ^ read ^ a2 ^ a3;
-        bits.extend([true, ap, read, a2, a3, parity, false, true]);
-        bits.extend([true, true, false, false]);
-        if !read {
-            bits.push(true);
-        }
-        bits.extend((0..32).map(|k| data >> k & 1 == 1));
-        bits.push(data.count_ones() % 2 == 1);
-        if read {
-            bits.push(true);
-        }
-        bits.extend([false, false]);
-    };
-    put(false, false, 0x8, 0);
-    put(true, false, 0x0, 0x2300_0012);
-    put(true, false, 0x4, 0x2000_0000);
+    swd_transfer(&mut bits, false, false, 0x8, 0);
+    swd_transfer(&mut bits, true, false, 0x0, 0x2300_0012);
+    swd_transfer(&mut bits, true, false, 0x4, 0x2000_0000);
     for k in 0..reads {
-        put(true, true, 0xC, k.wrapping_mul(2_654_435_761));
+        swd_transfer(&mut bits, true, true, 0xC, k.wrapping_mul(2_654_435_761));
     }
     bits.extend([false; 8]);
     bits
@@ -501,6 +505,151 @@ fn swd_long() -> Vec<u8> {
     let (lines, end) = swd_long_lines();
     let d = digital_declaration(&["SWCLK", "SWDIO"], 1_000_000_000, "swd", 6);
     digital_file(d, &lines, end)
+}
+
+/// `swd_wires`'s timebase: a bit every 4 ticks is SWD at 10 MHz.
+pub const SWD_WIRES_HZ: u64 = 40_000_000;
+
+/// SWD on SWCLK and SWDIO, a bit every 4 ticks from tick 8: a line reset, DPIDR read, SELECT, CSW
+/// and TAR written, then DRW to `transfers` transfers in all, every third a read. Their edges,
+/// SWDIO set at a bit's start and SWCLK rising halfway through it and falling at its end, and the
+/// end, 8 ticks after the last bit.
+pub fn swd_wires(transfers: u32) -> ([Vec<i64>; 2], i64) {
+    let mut bits = vec![true; 60];
+    bits.extend([false; 8]);
+    swd_transfer(&mut bits, false, true, 0x0, 0x2ba0_1477);
+    swd_transfer(&mut bits, false, false, 0x8, 0);
+    swd_transfer(&mut bits, true, false, 0x0, 0x2300_0012);
+    swd_transfer(&mut bits, true, false, 0x4, 0x2000_0000);
+    for k in 4..transfers {
+        let data = k.wrapping_mul(2_654_435_761);
+        swd_transfer(&mut bits, true, k % 3 == 0, 0xC, data);
+    }
+    let mut lines = [Vec::new(), Vec::new()];
+    let mut level = false;
+    for (k, &b) in bits.iter().enumerate() {
+        let at = 8 + k as i64 * 4;
+        if b != level {
+            lines[1].push(at);
+            level = b;
+        }
+        lines[0].extend([at + 2, at + 4]);
+    }
+    (lines, 16 + bits.len() as i64 * 4)
+}
+
+/// `cjtag_wires`'s timebase: a bit every 50 ticks is 20 MHz.
+pub const CJTAG_WIRES_HZ: u64 = 1_000_000_000;
+
+/// TCKC and TMSC as the cJTAG tests build them: TMSC changes with TCKC low, and an escape toggles
+/// it with TCKC high.
+struct Cjtag {
+    t: i64,
+    line: bool,
+    edges: [Vec<i64>; 2],
+}
+
+impl Cjtag {
+    fn line_to(&mut self, v: bool) {
+        if self.line != v {
+            self.edges[1].push(self.t);
+            self.line = v;
+        }
+    }
+
+    fn bit(&mut self, value: bool, toggles: usize) {
+        self.t += 10;
+        self.line_to(value);
+        self.t += 15;
+        self.edges[0].push(self.t);
+        for _ in 0..toggles {
+            self.t += 2;
+            let v = !self.line;
+            self.line_to(v);
+        }
+        self.t += 25 - 2 * toggles as i64;
+        self.edges[0].push(self.t);
+    }
+
+    fn tms(&mut self, seq: &[u8]) {
+        for &b in seq {
+            self.bit(b == 1, 0);
+        }
+    }
+
+    fn oscan1(&mut self, tms: bool, tdi: bool, tdo: bool) {
+        self.bit(!tdi, 0);
+        self.bit(tms, 0);
+        self.bit(tdo, 0);
+    }
+
+    fn check(&mut self) {
+        for _ in 0..4 {
+            self.bit(false, 0);
+        }
+    }
+}
+
+/// A DR scan from Run-Test/Idle shifting `n` bits, back to Run-Test/Idle; zero-bit for 0.
+fn dr_scan(n: u32) -> Vec<u8> {
+    if n == 0 {
+        return vec![1, 0, 1, 1, 0];
+    }
+    let mut v = vec![1, 0, 0];
+    v.extend(std::iter::repeat_n(0, n as usize - 1));
+    v.extend([1, 1, 0]);
+    v
+}
+
+fn command(opcode: u8, operand: u8) -> Vec<u8> {
+    let mut v = dr_scan(u32::from(opcode));
+    v.extend(dr_scan(u32::from(operand)));
+    v
+}
+
+/// cJTAG on TCKC and TMSC at 20 MHz from tick 1,000: the probe's activation into OScan1, then JTAG
+/// clocks as Scan Packets, `scans` DR scans of a 36-bit width, as the project's captures hold, 43
+/// packets each. Their edges, and the end, 100 ticks after the last.
+pub fn cjtag_wires(scans: u64) -> ([Vec<i64>; 2], i64) {
+    let mut g = Cjtag {
+        t: 1_000,
+        line: false,
+        edges: Default::default(),
+    };
+    g.bit(true, 10);
+    let mut jscan = vec![1, 1, 1, 1, 1, 0];
+    jscan.extend([1, 0, 1, 1, 0, 1, 0, 1, 1, 0]);
+    jscan.extend(dr_scan(1));
+    jscan.extend(command(1, 1));
+    jscan.extend(command(3, 9));
+    g.tms(&jscan);
+    g.check();
+    for (opcode, operand) in [(0, 4), (7, 0), (0, 1)] {
+        for b in command(opcode, operand) {
+            g.oscan1(b == 1, false, true);
+        }
+        g.oscan1(false, false, true);
+        g.check();
+    }
+    // From Run-Test/Idle, where the activation leaves the TAPC: in the Advanced Protocol,
+    // Test-Logic-Reset would bring back the Standard Protocol.
+    for &b in &[0u8, 0] {
+        g.oscan1(b == 1, true, true);
+    }
+    for k in 0..scans {
+        for &b in &[1u8, 0, 0] {
+            g.oscan1(b == 1, true, true);
+        }
+        for i in 0..36 {
+            let v = (k * 2_654_435_761) >> (i % 32) & 1 == 1;
+            g.oscan1(i == 35, v, !v);
+        }
+        for &b in &[1u8, 0, 0, 0] {
+            g.oscan1(b == 1, true, true);
+        }
+    }
+    let end = g.t + 100;
+    (g.edges, end)
 }
 
 impl Capture {

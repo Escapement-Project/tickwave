@@ -21,6 +21,7 @@ use std::hint::black_box;
 use std::sync::atomic::AtomicBool;
 
 use egui::{Pos2, RawInput, Rect, vec2};
+use escapement_tickwave_bench::cjtag_wires;
 use escapement_tickwave_decode::{
     Host, InputSpec, Observed, Schema, Source, SourceError, Span, Store, Tick, TickLength, Window,
     name,
@@ -226,114 +227,10 @@ impl Source for Clock {
     }
 }
 
-/// TCKC and TMSC at 20 MHz with 1 ns ticks, as the cJTAG tests build them: TMSC changes with TCKC
-/// low, and an escape toggles it with TCKC high.
-struct Gen {
-    t: Tick,
-    line: bool,
-    edges: [Vec<Tick>; 2],
-}
-
-impl Gen {
-    fn line_to(&mut self, v: bool) {
-        if self.line != v {
-            self.edges[1].push(self.t);
-            self.line = v;
-        }
-    }
-
-    fn bit(&mut self, value: bool, toggles: usize) {
-        self.t += 10;
-        self.line_to(value);
-        self.t += 15;
-        self.edges[0].push(self.t);
-        for _ in 0..toggles {
-            self.t += 2;
-            let v = !self.line;
-            self.line_to(v);
-        }
-        self.t += 25 - 2 * toggles as Tick;
-        self.edges[0].push(self.t);
-    }
-
-    fn tms(&mut self, seq: &[u8]) {
-        for &b in seq {
-            self.bit(b == 1, 0);
-        }
-    }
-
-    fn oscan1(&mut self, tms: bool, tdi: bool, tdo: bool) {
-        self.bit(!tdi, 0);
-        self.bit(tms, 0);
-        self.bit(tdo, 0);
-    }
-
-    fn check(&mut self) {
-        for _ in 0..4 {
-            self.bit(false, 0);
-        }
-    }
-}
-
-/// A DR scan from Run-Test/Idle shifting `n` bits, back to Run-Test/Idle; zero-bit for 0.
-fn dr_scan(n: u32) -> Vec<u8> {
-    if n == 0 {
-        return vec![1, 0, 1, 1, 0];
-    }
-    let mut v = vec![1, 0, 0];
-    v.extend(std::iter::repeat_n(0, n as usize - 1));
-    v.extend([1, 1, 0]);
-    v
-}
-
-fn command(opcode: u8, operand: u8) -> Vec<u8> {
-    let mut v = dr_scan(u32::from(opcode));
-    v.extend(dr_scan(u32::from(operand)));
-    v
-}
-
-/// The probe's activation into OScan1, then JTAG clocks as Scan Packets: IR and DR scans of a
-/// 36-bit width, as the project's captures hold, about 2,700 packets in all.
+/// cJTAG's wires over 60 scans: about 2,700 Scan Packets.
 fn oscan1() -> Wires {
-    let mut g = Gen {
-        t: 1_000,
-        line: false,
-        edges: Default::default(),
-    };
-    g.bit(true, 10);
-    let mut jscan = vec![1, 1, 1, 1, 1, 0];
-    jscan.extend([1, 0, 1, 1, 0, 1, 0, 1, 1, 0]);
-    jscan.extend(dr_scan(1));
-    jscan.extend(command(1, 1));
-    jscan.extend(command(3, 9));
-    g.tms(&jscan);
-    g.check();
-    for (opcode, operand) in [(0, 4), (7, 0), (0, 1)] {
-        for b in command(opcode, operand) {
-            g.oscan1(b == 1, false, true);
-        }
-        g.oscan1(false, false, true);
-        g.check();
-    }
-    // From Run-Test/Idle, where the activation leaves the TAPC: in the Advanced Protocol,
-    // Test-Logic-Reset would bring back the Standard Protocol.
-    for &b in &[0u8, 0] {
-        g.oscan1(b == 1, true, true);
-    }
-    for k in 0..60u64 {
-        for &b in &[1u8, 0, 0] {
-            g.oscan1(b == 1, true, true);
-        }
-        for i in 0..36 {
-            let v = (k * 2_654_435_761) >> (i % 32) & 1 == 1;
-            g.oscan1(i == 35, v, !v);
-        }
-        for &b in &[1u8, 0, 0, 0] {
-            g.oscan1(b == 1, true, true);
-        }
-    }
-    let end = g.t + 100;
-    Wires::of(g.edges, end)
+    let (edges, end) = cjtag_wires(60);
+    Wires::of(edges, end)
 }
 
 /// cJTAG and JTAG over it, counting their items only.
