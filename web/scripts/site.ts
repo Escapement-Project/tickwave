@@ -50,7 +50,7 @@ for (const f of ["tokens.css", "base.css", "doc.css", "face.js", "header.js", "c
 cpSync(join(site, "fonts"), join(out, "fonts"), { recursive: true });
 
 // The overview's and the viewer's examples: committed fixtures, and the SWD annotations made from one.
-for (const f of ["identify-swd.tickwave", "identify-swd.annotations.toml", "swd50-cut.tickwave"]) {
+for (const f of ["identify-swd.tickwave", "identify-swd.annotations.toml", "session50-cut.tickwave"]) {
   copyFileSync(join(web, "fixtures", f), join(out, "fixtures", f));
 }
 execFileSync(process.execPath, ["scripts/swd-annotations.ts", "fixtures/identify-swd.tickwave", "--out", join(out, "fixtures/identify-swd.swd.jsonl")], { cwd: web });

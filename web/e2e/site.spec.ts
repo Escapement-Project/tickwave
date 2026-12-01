@@ -150,12 +150,12 @@ test.describe("the viewer", () => {
 
   test("opens a URL from the field, and puts it in the address", async ({ page }) => {
     await page.goto(`${SITE}open.html`);
-    await page.locator("#src").fill("fixtures/swd50-cut.tickwave");
+    await page.locator("#src").fill("fixtures/session50-cut.tickwave");
     await page.getByRole("button", { name: "Open" }).click();
     const f = await facts(page);
     expect(f.Channels).toBe("SWCLK (analog, V), SWDIO (analog, V), NRST");
     await viewReady(page);
-    expect(new URL(page.url()).searchParams.get("src")).toBe("fixtures/swd50-cut.tickwave");
+    expect(new URL(page.url()).searchParams.get("src")).toBe("fixtures/session50-cut.tickwave");
   });
 
   test("opens a local .tickwave through the file input", async ({ page }) => {
@@ -227,7 +227,7 @@ test("the overview: tickwave on its plate, the ways on, a capture beside them, a
   await expect(inset.locator(".measure")).toHaveText("SWCLK 999.93 kHz mean of 45 periods");
   // Each example has a way into the viewer beside it.
   await expect(page.locator(".product-figure p a")).toHaveAttribute("href", "open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
-  await expect(page.locator("#analog + p a")).toHaveAttribute("href", "open.html?src=fixtures/swd50-cut.tickwave");
+  await expect(page.locator("#analog + p a")).toHaveAttribute("href", "open.html?src=fixtures/session50-cut.tickwave");
   // Each section's heading leads to its doc, and the docs' rows are their groups on the docs' index.
   const heads = page.locator("section .head h2 a");
   await expect(heads).toHaveText(["Reading a capture", "Convert", "In your page", "Docs"]);
@@ -312,7 +312,7 @@ test("the overview's references, inset and views work", async ({ page }) => {
   await expect(capture.locator(".toggle")).toBeFocused();
   await page.locator("tickwave-ref[annotation=dpidr-ack]").click();
   await expect(capture).toHaveAttribute("open", "");
-  await expect(page.locator("#analog").locator(".summary .title")).toHaveText("swd50-cut.tickwave");
+  await expect(page.locator("#analog").locator(".summary .title")).toHaveText("session50-cut.tickwave");
 });
 
 test("on a phone, an example opens with its view in sight and focused, the forms folded and the details closed", async ({ page }) => {
@@ -331,7 +331,7 @@ test("on a phone, an example opens with its view in sight and focused, the forms
   await expect(page.locator("#facts")).toContainText("blake3:63773d56");
   // Unfolded, the forms open another.
   await page.getByText("Open another recording").click();
-  await page.locator("#src").fill("fixtures/swd50-cut.tickwave");
+  await page.locator("#src").fill("fixtures/session50-cut.tickwave");
   await page.locator("#annotations").fill("");
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page.locator("#stage tickwave-view .plot")).toBeFocused();

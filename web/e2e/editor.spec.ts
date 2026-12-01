@@ -172,7 +172,7 @@ test("a generator's annotation is read, not edited, and naming it adds a hand-wr
 });
 
 test("a recording with no sidecar starts one, and its annotation lane is there before the first annotation", async ({ page }) => {
-  await page.goto(`${SITE}open.html?src=fixtures/swd50-cut.tickwave`);
+  await page.goto(`${SITE}open.html?src=fixtures/session50-cut.tickwave`);
   const view = await viewReady(page);
   const plot = view.locator(".plot");
   const before = (await plot.boundingBox())!.height;
@@ -189,7 +189,7 @@ test("a recording with no sidecar starts one, and its annotation lane is there b
   const start = await page.locator("#note-start").inputValue();
   expect(start).toMatch(/^\d+(\.\d+)? (s|ms|µs|ns)$/);
   await expect(page.locator("#note-end")).toHaveValue("");
-  await page.locator("#note-label").fill("Reset released");
+  await page.locator("#note-label").fill("A write");
   await page.locator("#note-apply").click();
   await expect(page.locator("#notes li")).toHaveCount(1);
   // Firefox's box can be off by 2^-15 px from one measure to the next; a lane is whole pixels.
@@ -197,8 +197,8 @@ test("a recording with no sidecar starts one, and its annotation lane is there b
 
   const contentId = await page.locator("#facts dd").last().textContent();
   expect(await download(page)).toEqual({
-    name: "swd50-cut.annotations.toml",
-    text: `format = "tickwave-annotations/1"\nrecording = "swd50-cut.tickwave"\nrecording_id = "${contentId}"\n\n[[annotation]]\nid = "reset-released"\nstart = "${start}"\nlabel = "Reset released"\n`,
+    name: "session50-cut.annotations.toml",
+    text: `format = "tickwave-annotations/1"\nrecording = "session50-cut.tickwave"\nrecording_id = "${contentId}"\n\n[[annotation]]\nid = "a-write"\nstart = "${start}"\nlabel = "A write"\n`,
   });
 });
 
