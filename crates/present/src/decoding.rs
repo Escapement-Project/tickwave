@@ -2150,6 +2150,38 @@ impl Running {
         }
         None
     }
+
+    /// Takes recipe `to` in place of `recipe`, the analyses as the reader has them, every table in
+    /// `to` checked first (`recipe_changes`), so a refused one leaves the decode as it was: the
+    /// settings that differ and the analyses added a change at a time (`apply`), or where `to`
+    /// leaves one out or binds one otherwise, `to` back, for the host to bind afresh. Why it was
+    /// refused goes in `refused`.
+    pub fn take_recipe(
+        &mut self,
+        recipe: &mut Recipe,
+        to: &Recipe,
+        refused: &mut Option<String>,
+        registry: &Registry,
+    ) -> Option<Recipe> {
+        *refused = None;
+        let changes = match self.recipe_changes(recipe, to) {
+            Ok(Taking::Changes(changes)) => changes,
+            Ok(Taking::Afresh) => return Some(to.clone()),
+            Err(why) => {
+                *refused = Some(why);
+                return None;
+            }
+        };
+        for change in changes {
+            if let Some(afresh) = self.apply(change, recipe, refused, registry) {
+                return Some(afresh);
+            }
+            if refused.is_some() {
+                break;
+            }
+        }
+        None
+    }
 }
 
 #[cfg(test)]

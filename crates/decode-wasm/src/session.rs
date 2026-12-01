@@ -14,7 +14,7 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, Origin, Record,
-    Running, Taking, cite, held, not_bound, on_channels, settings, tab_added,
+    Running, cite, held, not_bound, on_channels, settings, tab_added,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -491,20 +491,15 @@ impl Session {
     /// that differ and the analyses added a change at a time, as the Decoders tab makes them, or
     /// where `to` leaves one out, `to` bound afresh.
     fn take(&mut self, to: &Recipe) -> Result<(), String> {
-        let taking = self.running.recipe_changes(&self.recipe, to);
-        let changes = match taking.inspect_err(|why| self.refused = Some(why.clone()))? {
-            Taking::Afresh => return self.afresh(to.clone()),
-            Taking::Changes(changes) => changes,
-        };
-        for change in changes {
-            // None is refused: each binds a table the check bound, through the same registry,
-            // over the same recording, with the same checks, after the one it reads.
-            self.change_to(change)?;
-            if let Some(why) = &self.refused {
-                return Err(why.clone());
-            }
+        let afresh =
+            (self.running).take_recipe(&mut self.recipe, to, &mut self.refused, &self.registry);
+        if let Some(why) = &self.refused {
+            return Err(why.clone());
         }
-        Ok(())
+        match afresh {
+            Some(to) => self.afresh(to),
+            None => self.ask_again(),
+        }
     }
 
     /// The analyses `recipe` gives, bound afresh in place of those running, as a removal binds

@@ -26,9 +26,7 @@ use std::time::Instant;
 pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
-pub(crate) use escapement_tickwave_present::decoding::{
-    Asked, Change, Running, Taking, bring, tab_added,
-};
+pub(crate) use escapement_tickwave_present::decoding::{Asked, Change, Running, bring, tab_added};
 #[cfg(test)]
 pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
 
@@ -875,7 +873,7 @@ fn panel(
         };
         if let Some(to) = to {
             let theirs = recipe.clone();
-            let afresh = take(r, recipe, &to, refused, registry);
+            let afresh = r.take_recipe(recipe, &to, refused, registry);
             if refused.is_none() {
                 match on {
                     true => {
@@ -924,38 +922,6 @@ fn panel(
         None => decode.wake(),
     }
     ui.ctx().request_repaint();
-}
-
-/// Takes recipe `to` in place of `recipe`, the analyses as the reader has them, as the Decoders
-/// tab's "Use the recording's settings" does, every table checked first
-/// (`Running::recipe_changes`): the settings that differ and the analyses added a change at a time,
-/// or where `to` leaves one out or binds one otherwise, `to` back, for the host to bind afresh. Why
-/// it was refused goes in `refused`.
-fn take(
-    r: &mut Running,
-    recipe: &mut Recipe,
-    to: &Recipe,
-    refused: &mut Option<String>,
-    registry: &Registry,
-) -> Option<Recipe> {
-    *refused = None;
-    let changes = match r.recipe_changes(recipe, to) {
-        Ok(Taking::Changes(changes)) => changes,
-        Ok(Taking::Afresh) => return Some(to.clone()),
-        Err(why) => {
-            *refused = Some(why);
-            return None;
-        }
-    };
-    for change in changes {
-        if let Some(afresh) = r.apply(change, recipe, refused, registry) {
-            return Some(afresh);
-        }
-        if refused.is_some() {
-            break;
-        }
-    }
-    None
 }
 
 /// An alias's marker as the graph draws it.
