@@ -254,7 +254,7 @@ pub fn definition() -> Arc<Definition> {
                     .label("Data stretch")
                     .about(
                         "How much longer than its group's typical data period a data period runs \
-                     to be a stretch.",
+                         to be a stretch.",
                     ),
             ]),
     )

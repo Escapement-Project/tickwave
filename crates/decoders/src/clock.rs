@@ -112,7 +112,7 @@ pub fn definition() -> Arc<Definition> {
                     .label("Group share, %")
                     .about(
                         "The least share of a session's periods, in percent, a group takes to have \
-                     an example.",
+                         an example.",
                     ),
             ]),
     )
