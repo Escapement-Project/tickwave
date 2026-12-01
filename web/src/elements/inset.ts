@@ -204,8 +204,8 @@ export class TickwaveInset extends TickwaveElement {
     this.#said = this.root.querySelector(".said")!;
     this.#note = this.root.querySelector(".decoded-note")!;
     // While the alias's item is found, the window asked is the one it may lie in, not the plot's.
-    this.#plot.onTracksNeed = (w, width, columns) => {
-      if (!this.#plot.decodeHeld) this.#decode?.ask(w, width, columns);
+    this.#plot.onTracksNeed = (w, width, columns, bit) => {
+      if (!this.#plot.decodeHeld) this.#decode?.ask(w, width, columns, bit);
     };
     this.#plot.pruneKept = (drawn) => {
       const d = this.#decode;
@@ -651,7 +651,7 @@ export class TickwaveInset extends TickwaveElement {
       () => shown,
       async (start, end) => {
         const columns: Columns = { x0: start, per: (end - start) / width, count: Math.ceil(width) };
-        decode.ask({ start, end }, width, columns);
+        decode.ask({ start, end }, width, columns, this.#plot.bitPx());
         await this.#answered(decode, { start, end });
         return this.#decode === decode;
       },
@@ -676,7 +676,7 @@ export class TickwaveInset extends TickwaveElement {
     const w = l && layout ? this.#window(l.info, this.#aliasAnnotation(false)) : null;
     if (!w || !layout) return;
     const width = layout.plotRight - layout.plotLeft;
-    decode.ask(w, width, trackColumns(w, width));
+    decode.ask(w, width, trackColumns(w, width), this.#plot.bitPx());
     await this.#answered(decode, w);
     const lane = this.#decode === decode ? decode.answers[this.#cited]?.lane : undefined;
     if (!lane || lane.skipped) return;

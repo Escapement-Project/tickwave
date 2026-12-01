@@ -33,8 +33,8 @@ use std::sync::Arc;
 /// What the view crate's cache of decoded blocks and index pages holds for a file's sessions.
 pub const CACHE: usize = 64 << 20;
 
-/// A sequence's elements are given once every cell is this many points wide, as egui's track draws
-/// them.
+/// A sequence's elements are given once every cell is this many points wide, where the page doesn't
+/// say (`Window::bit`).
 const BIT: f64 = 9.0;
 
 /// What a session binds with besides its tables and aliases.
@@ -80,6 +80,8 @@ pub struct Session {
     indexes: Vec<Index>,
     /// The window last asked for, and the columns to count it in.
     asked: Option<(Asked, Columns)>,
+    /// The least width a sequence's cell takes for its value to show, in points (`Window::bit`).
+    bit: f64,
     /// The List's reading of the span it decodes for itself: its analysis's place, and its store
     /// as the panel reads it.
     listed: Option<(usize, Index)>,
@@ -94,7 +96,9 @@ pub struct Columns {
 }
 
 /// A window a view shows: axis ticks `start..end` over a plot `width` points wide, counted, where
-/// it draws density, in `columns` (a point each from `start` where none are given).
+/// it draws density, in `columns` (a point each from `start` where none are given). `bit` is the
+/// least width, in points, a sequence's cell takes for its value to show: the page's widest digit's
+/// ink and a point, `BIT` where it gives none.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Window {
     pub start: i64,
@@ -102,6 +106,8 @@ pub struct Window {
     pub width: f32,
     #[serde(default)]
     pub columns: Option<Columns>,
+    #[serde(default)]
+    pub bit: Option<f64>,
 }
 
 /// An item, by its id, as the page names it back.
@@ -170,6 +176,7 @@ impl Session {
             running,
             indexes: vec![],
             asked: None,
+            bit: BIT,
             listed: None,
         };
         s.keep_record();
@@ -656,6 +663,7 @@ impl Session {
         });
         self.running.ask(&asked)?;
         self.asked = Some((asked, columns));
+        self.bit = w.bit.filter(|b| b.is_finite() && *b > 0.0).unwrap_or(BIT);
         Ok(())
     }
 
@@ -859,7 +867,7 @@ impl Session {
                     let first = label(&lane.schema, &lane.labels, store, item);
                     let hover = format!("{first}\n{}", when(&map, tb, item.start, item.end));
                     let parts = match lane.reads {
-                        None => parts_of(&lane.schema, &map, item, per),
+                        None => parts_of(&lane.schema, &map, item, per, self.bit),
                         Some(_) => vec![],
                     };
                     json!({
@@ -1678,9 +1686,9 @@ fn given(v: &Json) -> settings::Given<'_> {
 
 /// An item's spanned fields in a track's parts row: each one's stretch on the axis, the role
 /// that drives it by its place among the schema's, what its stretch tries to show, fullest
-/// first, and, where every cell of its sequence is at least `BIT` points wide at `per` axis
-/// ticks a point, its elements.
-fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64) -> Vec<Json> {
+/// first, and, where every cell of its sequence is at least `bit` points wide at `per` axis ticks
+/// a point, its elements.
+fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64, bit: f64) -> Vec<Json> {
     let axis = |t: Tick| map.axis_saturating(t) as f64;
     let kind = schema.kind(item.id.kind);
     (item.fields.iter())
@@ -1697,7 +1705,7 @@ fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64) -> Vec<Json> 
             });
             let elements = seq.map_or(&[][..], |q| item.seq(q));
             let cell = narrowest_cell(elements, map).map_or(0.0, |w| w / per);
-            let shown: Option<Vec<Json>> = (cell >= BIT).then(|| {
+            let shown: Option<Vec<Json>> = (cell >= bit).then(|| {
                 (elements.iter())
                     .map(|e| json!([axis(e.cell.start), axis(e.cell.end), e.value.to_string()]))
                     .collect()
@@ -1756,19 +1764,28 @@ mod tests {
         (schema, item)
     }
 
-    /// A part's bits are given only where its narrowest cell is `BIT` points wide: at 5 ticks a
+    /// A part's bits are given only where its narrowest cell is `bit` points wide: at 5 ticks a
     /// point its first cell is 16 points, its others 4, and its digits would overlap; at 2 ticks
-    /// a point every cell holds one.
+    /// a point every cell holds one. A cell of 8 points, narrower than a 9-point digit's advance,
+    /// holds one whose ink and a point take 7.5.
     #[test]
     fn a_parts_bits_are_given_once_its_narrowest_cell_holds_a_digit() {
         let (schema, item) = write();
-        let elements =
-            |per: f64| parts_of(&schema, &Mapping::IDENTITY, &item, per)[0]["elements"].clone();
+        let elements = |per: f64, bit: f64| {
+            parts_of(&schema, &Mapping::IDENTITY, &item, per, bit)[0]["elements"].clone()
+        };
         assert_eq!(
-            elements(5.0),
+            elements(5.0, BIT),
             Json::Null,
             "its first cell wide enough, the others not"
         );
-        assert_eq!(elements(2.0).as_array().map(Vec::len), Some(32));
+        assert_eq!(elements(2.0, BIT).as_array().map(Vec::len), Some(32));
+        assert_eq!(elements(2.5, BIT), Json::Null, "8 points against 9");
+        assert_eq!(
+            elements(2.5, 7.5).as_array().map(Vec::len),
+            Some(32),
+            "8 points against 7.5"
+        );
+        assert_eq!(elements(2.5, 8.5), Json::Null);
     }
 }

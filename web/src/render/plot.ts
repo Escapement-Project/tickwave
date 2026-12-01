@@ -394,7 +394,7 @@ export class Plot {
   decodedPaint: ReadonlyMap<string, DecodedPaint> = new Map();
   /** Called as the view is going to `window`, `width` CSS pixels of plot counted in `columns`: the
    * tracks' answer for it is asked for. */
-  onTracksNeed: ((window: { start: number; end: number }, width: number, columns: Columns) => void) | null = null;
+  onTracksNeed: ((window: { start: number; end: number }, width: number, columns: Columns, bit: number) => void) | null = null;
   /** Whether the tracks have their answer for where the view is: `settled` waits for it. */
   tracksSettled: () => boolean = () => true;
   /** The boxes the tracks drew last. */
@@ -512,6 +512,25 @@ export class Plot {
   set palette(p: Palette | null) {
     this.#palette = p;
     this.#measureCache.clear();
+  }
+
+  /** The least width, CSS px, a sequence's cell in a parts row takes for its value to show: the
+   * wider of "0" and "1" by the ink they leave in the figures font the row draws them in, not by
+   * their advance, and 1 px. */
+  bitPx(): number {
+    const font = this.#font(this.config.labelPx - 1, 400, this.palette?.fontFigures);
+    const key = `${font}\nbit`;
+    let w = this.#measureCache.get(key);
+    if (w === undefined) {
+      this.#ctx.font = font;
+      const ink = (d: string) => {
+        const m = this.#ctx.measureText(d);
+        return m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
+      };
+      w = Math.max(ink("0"), ink("1")) + 1;
+      this.#measureCache.set(key, w);
+    }
+    return w;
   }
 
   measure(text: string, font: string): number {
@@ -845,7 +864,7 @@ export class Plot {
     for (const t of this.tracks) t.need(to.start, to.end, (to.end - to.start) / ncols);
     if (this.onTracksNeed && this.tracksShown.length > 0) {
       const width = l.plotRight - l.plotLeft;
-      this.onTracksNeed(to, width, trackColumns(to, width));
+      this.onTracksNeed(to, width, trackColumns(to, width), this.bitPx());
     }
   }
 

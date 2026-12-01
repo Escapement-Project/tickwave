@@ -13,12 +13,15 @@ export interface Columns {
 }
 
 /** A window a view shows: axis ticks [start, end) over a plot `width` points wide, counted in
- * `columns` where it draws density (a point each from `start` where none are given). */
+ * `columns` where it draws density (a point each from `start` where none are given). `bit` is the
+ * least width, CSS px, a sequence's cell takes for its value to show (`Plot.bitPx`); 9 where it
+ * gives none. */
 export interface DecodeWindow {
   readonly start: number;
   readonly end: number;
   readonly width: number;
   readonly columns?: Columns | null;
+  readonly bit?: number;
 }
 
 /** An item, by its id. */

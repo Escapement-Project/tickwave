@@ -94,6 +94,39 @@ function pixels(view: Locator, x: number, y: number, w: number, h: number): Prom
 
 const inked = (px: number[][]) => px.filter((p) => p[3] > 40).length;
 
+test("a view asks for a part's bits at the width a digit's ink takes in the parts row's font, and a pixel, not its advance", async ({ page }) => {
+  // Each window the view asks of the decode worker, as it posts it.
+  await page.addInitScript(() => {
+    const asked: number[] = [];
+    (window as unknown as { bits: number[] }).bits = asked;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+      const w = (m as { op?: string; window?: { bit?: number } } | null)?.window;
+      if ((m as { op?: string } | null)?.op === "window" && w?.bit !== undefined) asked.push(w.bit);
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    } as typeof Worker.prototype.postMessage;
+  });
+  await page.goto(`${VIEW}?open&src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const view = page.locator("#v");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { bits: number[] }).bits.length), { timeout: 20_000 }).toBeGreaterThan(0);
+  const bit = await page.evaluate(() => (window as unknown as { bits: number[] }).bits.at(-1)!);
+  // The parts row's font: 11 px figures, as the view's palette resolves them.
+  const { ink, advance } = await view.evaluate((v) => {
+    const probe = document.createElement("span");
+    probe.style.fontFamily = "var(--font-figures, ui-monospace, monospace)";
+    v.shadowRoot!.append(probe);
+    const family = getComputedStyle(probe).fontFamily;
+    probe.remove();
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    ctx.font = `400 11px ${family}`;
+    const m = (d: string) => ctx.measureText(d);
+    const inked = (d: string) => m(d).actualBoundingBoxLeft + m(d).actualBoundingBoxRight;
+    return { ink: Math.max(inked("0"), inked("1")), advance: Math.max(m("0").width, m("1").width) };
+  });
+  expect(ink).toBeLessThan(advance);
+  expect(bit).toBeCloseTo(ink + 1, 5);
+});
+
 test("a decoded view lays its tracks out from its first frame, and its height holds to settled", async ({ page }) => {
   for (const query of [`src=${RECORD}`, `src=${BUNDLE}`, `src=${RECORD}&window=${READ.start}%20${READ.end}`]) {
     await page.goto("about:blank");

@@ -68,7 +68,7 @@ async function bound(): Promise<{ d: Decode; key: string }> {
 
 /** Asks `d` for window `w`; the request. */
 function ask(d: Decode, w: { start: number; end: number }): Message {
-  d.ask(w, 100, { x0: w.start, per: 1, count: 100 });
+  d.ask(w, 100, { x0: w.start, per: 1, count: 100 }, 9);
   return posted.at(-1)!;
 }
 

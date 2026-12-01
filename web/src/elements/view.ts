@@ -495,7 +495,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.onRange = () => this.#layout(true);
     this.#plot.onRecovered = (m) => this.forgetProblem(m);
     this.#plot.onStall = (ms) => this.waiting(ms);
-    this.#plot.onTracksNeed = (w, width, columns) => this.#decode?.ask(w, width, columns);
+    this.#plot.onTracksNeed = (w, width, columns, bit) => this.#decode?.ask(w, width, columns, bit);
     this.#plot.pruneKept = (drawn) => {
       const d = this.#decode;
       if (!d) return null;

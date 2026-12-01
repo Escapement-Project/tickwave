@@ -142,6 +142,31 @@ test("a crowded window answers how many of each row's items start in each column
   expect(lanes[0].paint!.length).toBeGreaterThan(0);
 });
 
+test("a part's bits are given where its narrowest cell is as wide as the bit width the page gives, 9 px where it gives none", async ({ page }) => {
+  await open(page);
+  await bind(page, "a", SWD, WIRE);
+  // The first read's parts, then far in on them, every part's bits: the narrowest cell of the first
+  // part that has them, in ticks.
+  const read = await ask<LaneAnswer[]>(page, "a", "window", READ);
+  const first = read[0].items!.find((i) => i.parts.length > 0)!;
+  const near: DecodeWindow = { start: first.start, end: first.end, width: 1200, bit: 0.01 };
+  const close = await ask<LaneAnswer[]>(page, "a", "window", near);
+  const part = close[0].items!.flatMap((i) => i.parts).find((p) => p.elements && p.elements.length > 1)!;
+  const cell = Math.min(...part.elements!.map(([s, e]) => e - s));
+  // The same part, its narrowest cell 8 px wide: no bits at the 9 px a digit's advance took, and
+  // its bits at a digit's ink and a pixel, 7.5 px.
+  const per = cell / 8;
+  const at = (bit?: number): DecodeWindow => ({ start: part.start - 100 * per, end: part.start + 1100 * per, width: 1200, ...(bit === undefined ? {} : { bit }) });
+  const bits = async (w: DecodeWindow) => {
+    const lanes = await ask<LaneAnswer[]>(page, "a", "window", w);
+    const same = lanes[0].items!.flatMap((i) => i.parts).find((p) => p.start === part.start && p.end === part.end);
+    return same?.elements?.length ?? 0;
+  };
+  expect(await bits(at())).toBe(0);
+  expect(await bits(at(8.5))).toBe(0);
+  expect(await bits(at(7.5))).toBe(part.elements!.length);
+});
+
 test("the panel's queries: an item selected, its analysis's List, and its Text", async ({ page }) => {
   await open(page);
   await bind(page, "a", SWD, WIRE);

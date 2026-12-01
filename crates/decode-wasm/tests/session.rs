@@ -307,6 +307,7 @@ fn window(start: i64, end: i64, width: f32) -> Window {
         end,
         width,
         columns: None,
+        bit: None,
     }
 }
 
@@ -479,6 +480,7 @@ fn a_crowded_window_answers_each_row_by_its_lanes_in_the_layout() {
             per: length as f64 / 400.0,
             count: 400,
         }),
+        bit: None,
     })
     .unwrap();
     let a = settled_answer(&mut s);
@@ -515,6 +517,7 @@ fn a_crowded_window_answers_density_in_its_columns_and_a_narrow_one_its_items() 
             per: 523_583_100.0 / 400.0,
             count: 400,
         }),
+        bit: None,
     };
     s.window(&whole).unwrap();
     let a = settled_answer(&mut s);

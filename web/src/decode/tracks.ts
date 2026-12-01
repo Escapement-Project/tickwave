@@ -47,6 +47,7 @@ interface Asked {
   readonly window: { readonly start: number; readonly end: number };
   readonly width: number;
   readonly columns: Columns;
+  readonly bit: number;
 }
 
 /** The recording a view reads, as the decode worker takes it: a local file, or a URL, with the
@@ -199,10 +200,12 @@ export class ViewDecode {
     return true;
   }
 
-  /** Asks for what the tracks draw over `window`, `width` CSS pixels counted in `columns`. */
-  ask(window: { start: number; end: number }, width: number, columns: Columns): void {
-    const asked: Asked = { window: { start: window.start, end: window.end }, width, columns };
-    const same = (a: Asked | null) => a !== null && a.window.start === asked.window.start && a.window.end === asked.window.end && a.width === asked.width;
+  /** Asks for what the tracks draw over `window`, `width` CSS pixels counted in `columns`, a
+   * sequence's values where every cell is `bit` pixels wide. */
+  ask(window: { start: number; end: number }, width: number, columns: Columns, bit: number): void {
+    const asked: Asked = { window: { start: window.start, end: window.end }, width, columns, bit };
+    const same = (a: Asked | null) =>
+      a !== null && a.window.start === asked.window.start && a.window.end === asked.window.end && a.width === asked.width && a.bit === asked.bit;
     if (same(this.#asking) || (this.#asking === null && same(this.#answered))) return;
     if (this.#asking) {
       this.#next = asked;
@@ -216,7 +219,7 @@ export class ViewDecode {
     if (!d || this.#closed) return;
     this.#asking = asked;
     const epoch = this.#epoch;
-    d.window({ start: Math.floor(asked.window.start), end: Math.ceil(asked.window.end), width: asked.width, columns: asked.columns }).then(
+    d.window({ start: Math.floor(asked.window.start), end: Math.ceil(asked.window.end), width: asked.width, columns: asked.columns, bit: asked.bit }).then(
       (lanes) => this.#answer(asked, lanes, epoch),
       (e) => {
         this.#asking = null;
