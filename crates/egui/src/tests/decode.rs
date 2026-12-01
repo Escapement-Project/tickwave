@@ -816,11 +816,9 @@ fn an_analysis_labelled_apart_from_its_id_is_cited_by_its_id() {
             _ => None,
         })
     };
-    h.get_by_label("copy").click();
-    h.step();
+    super::from_menu(&mut h, 0, "Copy the citation");
     assert_eq!(copied(&h).as_ref(), Some(&cite), "the citation copied");
-    h.get_by_label("copy item").click();
-    h.step();
+    super::from_menu(&mut h, 0, "Copy as text");
     let text = copied(&h).unwrap();
     assert!(
         text.lines().any(|l| l == cite),
@@ -1513,8 +1511,8 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     let back = crate::decode::bring(&moved, start..end).unwrap_or(moved);
     assert_eq!(h.state().state.window, Window::At(back));
     // Zoom to it: the fourth with a quarter of its length either side.
-    h.get_by_label("zoom to it").click();
-    h.run_steps(3);
+    super::from_menu(&mut h, 0, "Zoom to it");
+    h.run_steps(1);
     let length = end - start;
     let quarter = length / 4;
     assert_eq!(
@@ -1841,9 +1839,8 @@ fn a_setting_changed_in_the_decoders_tab_decodes_its_chain_again() {
     let old = runs(&h.state().decode);
     h.get_by_label("Decoders").click();
     h.run_steps(2);
-    // SWD's turnaround, a stepper: 1 to 2.
-    h.get_by_label("+").click();
-    h.step();
+    // SWD's turnaround in its form: 1 to 2, saved.
+    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
     let new = runs(&h.state().decode);
     assert!(
         old.iter().zip(&new).all(|(a, b)| a != b),
@@ -1871,8 +1868,7 @@ fn a_setting_changed_in_the_decoders_tab_decodes_its_chain_again() {
         "the count before goes once the pass is done"
     );
     // Back to the default: the recipe leaves it out, and the pass counts what it did.
-    h.get_by_label("−").click();
-    h.step();
+    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "1")]);
     assert_eq!(bound(&h.state().decode), Some(1));
     assert!(h.state().decode.recipe().analyses[0].settings.is_empty());
     stepped(&mut h, "decoded as at first", finished);
@@ -1910,18 +1906,11 @@ fn a_time_setting_is_typed_with_its_unit_and_kept_in_ticks() {
     };
     let (ticks, tick) = pause(&h.state().decode).unwrap();
     assert_eq!(Some(ticks), Time::ms(20).ticks(tick));
-    let typed = |h: &mut Harness<'_, Configuring>, from: &str, text: &str| {
-        let input = || {
-            let role = egui::accesskit::Role::TextInput;
-            egui_kittest::kittest::by().value(from).role(role)
-        };
-        h.get(input()).focus();
-        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-        h.get(input()).type_text(text);
-        h.key_press(egui::Key::Enter);
-        h.run_steps(2);
+    // Typed in the sessions' form and saved.
+    let typed = |h: &mut Harness<'_, Configuring>, text: &str| {
+        super::set_in_form(h, "SWD sessions", &[("Pause between sessions", text)]);
     };
-    typed(&mut h, "20 ms", "1.5 us");
+    typed(&mut h, "1.5 us");
     assert_eq!(
         pause(&h.state().decode).map(|p| p.0),
         Time::ns(1500).ticks(tick)
@@ -1930,14 +1919,16 @@ fn a_time_setting_is_typed_with_its_unit_and_kept_in_ticks() {
         h.state().decode.recipe().analyses[1].settings,
         [("pause".to_owned(), Setting::Time(Time::ns(1500)))]
     );
-    // Something it does not read leaves the setting as it was, and says what it takes.
-    typed(&mut h, "1500 ns", "soon");
+    // Something it does not read is refused: the setting as it was, the form open, saying what it
+    // takes beside the setting.
+    typed(&mut h, "soon");
     assert_eq!(
         pause(&h.state().decode).map(|p| p.0),
         Time::ns(1500).ticks(tick)
     );
     h.get_by_label("A number and its unit: s, ms, us, ns or ps.");
-    typed(&mut h, "soon", "20 ms");
+    h.get_by_label("Not done: pause: A number and its unit: s, ms, us, ns or ps.");
+    typed(&mut h, "20 ms");
     assert_eq!(
         pause(&h.state().decode).map(|p| p.0),
         Time::ms(20).ticks(tick)
@@ -1962,7 +1953,9 @@ fn a_wire_ports_chooser_puts_it_on_another_channel() {
     h.run_steps(2);
     h.get_by_label("Decoders").click();
     h.run_steps(2);
-    // The bound SWD's chooser for SWCLK, which shows the channel it is on.
+    h.get_by_label("▸ SWD").click();
+    h.run_steps(2);
+    // The bound SWD's chooser for SWCLK in its form, which shows the channel it is on.
     let clock = (h.get_all_by_role(Role::ComboBox))
         .find(|n| n.accesskit_node().value().as_deref() == Some("SWCLK"))
         .expect("SWCLK's chooser");
@@ -1973,6 +1966,8 @@ fn a_wire_ports_chooser_puts_it_on_another_channel() {
         .find(|n| n.accesskit_node().role() == Role::Button)
         .expect("the chooser's SWDIO")
         .click();
+    h.run_steps(2);
+    h.get_by_label("Save").click();
     h.run_steps(3);
     let inputs = h.state().decode.recipe().analyses[0].inputs.clone();
     assert_eq!(
@@ -1992,8 +1987,8 @@ fn a_wire_ports_chooser_puts_it_on_another_channel() {
     h.get_by_label("SWCLK and SWDIO are on the same channel, SWDIO.");
 }
 
-/// An item its track marks says why in the Selected tab, and the List's toggle for such items
-/// says what it shows.
+/// An item its track marks says why in the Selected tab, and the List's Kinds list offers those
+/// items alone, saying what it shows.
 #[test]
 fn an_item_its_track_marks_says_why_and_the_lists_toggle_says_what_it_shows() {
     use escapement_tickwave_decode::{Id, KindId};
@@ -2012,37 +2007,69 @@ fn an_item_its_track_marks_says_why_and_the_lists_toggle_says_what_it_shows() {
     );
     h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
     h.run_steps(3);
-    h.get_by_label("marked only");
+    h.get_by_label_contains("Kinds: all ").click();
+    h.run_steps(2);
+    h.get_by_label_contains("marked only").click();
+    h.run_steps(2);
+    // The button says the List shows the marked items alone.
+    h.get_by_label_contains("Marked: ");
 }
 
-/// Each setting says what it does beside it, and where it differs from the recording's tables,
-/// their value.
+/// Each setting in an analysis's form is named by its label, its key on hover, with its default
+/// beside it and what it does under it; and where the value differs from the recording's tables,
+/// theirs, as it is typed.
 #[test]
 fn a_setting_says_what_it_does_and_the_recordings_value_where_it_differs() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
     let mut h = configuring(SWD, 0..1_000_000);
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
     h.run_steps(2);
     h.get_by_label("Decoders").click();
+    h.run_steps(2);
+    h.get_by_label("▸ SWD").click();
     h.run_steps(2);
     h.get_by_label(
         "The turnaround in cycles where the recording starts, until a DLCR write or a line \
          reset changes it.",
     );
+    h.get_by_label("Turnaround cycles");
+    h.get_by_label("default 1");
+    assert!(
+        h.query_by_label("turnaround").is_none(),
+        "its key on hover alone"
+    );
     assert!(h.query_by_label_contains("recording's: ").is_none());
-    h.get_by_label("+").click();
+    // Typed, nothing comes or goes under the pointer: Save stays where it was.
+    let field = || by().label("Turnaround cycles").role(Role::TextInput);
+    let save = h.get_by_label("Save").rect();
+    h.get(field()).focus();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get(field()).type_text("2");
+    h.run_steps(2);
+    assert_eq!(h.get_by_label("Save").rect(), save);
+    assert!(h.query_by_label_contains("recording's: ").is_none());
+    // Saved, the form opened again says the recording's.
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("▸ SWD").click();
     h.run_steps(2);
     h.get_by_label("recording's: 1");
-    h.get_by_label("−").click();
+    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "1")]);
+    h.get_by_label("▸ SWD").click();
     h.run_steps(2);
     assert!(h.query_by_label_contains("recording's: ").is_none());
 }
 
-/// A wire decoder's form opens under its group's toggles, above what reads an analysis here, and
-/// a stack's under the stacks.
+/// "+ Add decoder" lists what can be added, filtered as typed: taken, a decoder's form opens in
+/// place of the rows, from the tab's top, and a stack's has a section a decoder. Cancel puts the
+/// rows back, and the list puts what it took first while nothing is typed.
 #[test]
-fn the_add_form_opens_under_the_group_of_its_toggle() {
+fn the_add_form_opens_in_place_of_the_rows() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
     let mut h = configuring(SWD, 0..1_000_000);
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
@@ -2050,23 +2077,53 @@ fn the_add_form_opens_under_the_group_of_its_toggle() {
     h.run_steps(2);
     h.get_by_label("Decoders").click();
     h.run_steps(2);
-    let top = |h: &Harness<'_, Configuring>, label: &str| h.get_by_label(label).rect().top();
-    h.get_all_by_label("SWD").last().unwrap().click();
+    h.get_by_label("▸ SWD");
+    let add = h.get_by_label("+ Add decoder").rect();
+    h.get_by_label("+ Add decoder").click();
     h.run_steps(2);
-    let (add, fits) = (top(&h, "add"), top(&h, "reading an analysis here"));
+    // Typed: those that match, the closest first.
+    h.get(by().role(Role::TextInput)).type_text("jtg");
+    h.run_steps(2);
+    let shown: Vec<String> = (h.get_all_by_role(Role::Button))
+        .filter_map(|n| n.accesskit_node().label())
+        .filter(|l| l.contains("JTAG"))
+        .collect();
+    assert_eq!(shown.first().map(String::as_str), Some("JTAG"), "{shown:?}");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get(by().role(Role::TextInput)).type_text("clock");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    h.get_by_label("Add Clock");
+    assert!(h.query_by_label("▸ SWD").is_none(), "in place of the rows");
     assert!(
-        add < fits,
-        "under the wire decoders: add at {add}, fits at {fits}"
+        h.get_by_label("Add Clock").rect().top() < add.bottom() + 40.0,
+        "from the tab's top"
     );
-    h.get_by_label("cancel").click();
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    h.get_by_label("▸ SWD");
+    // A stack's form: a section a decoder, by its name.
+    h.get_by_label("+ Add decoder").click();
     h.run_steps(2);
     h.get_by_label("SWD, ADIv5, MEM-AP").click();
     h.run_steps(2);
-    let (add, stacks) = (top(&h, "add"), top(&h, "a whole stack"));
-    assert!(
-        add > stacks,
-        "under the stacks: add at {add}, stacks at {stacks}"
-    );
+    h.get_by_label("Add SWD, ADIv5, MEM-AP");
+    for section in ["SWD", "ADIv5", "MEM-AP"] {
+        assert!(
+            h.query_all_by_label(section).next().is_some(),
+            "{section}'s section"
+        );
+    }
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    // Taken once, Clock comes first while nothing is typed.
+    h.get_by_label("+ Add decoder").click();
+    h.run_steps(2);
+    let first = (h.get_all_by_role(Role::Button))
+        .filter_map(|n| n.accesskit_node().label())
+        .find(|l| ["SWD", "JTAG", "cJTAG", "Clock"].contains(&l.as_str()));
+    assert_eq!(first.as_deref(), Some("Clock"));
 }
 
 /// The parts row under the wire analysis's own rows is named in the gutter, as they are; ADIv5,
@@ -2120,10 +2177,11 @@ fn a_row_of_more_than_one_lane_is_bracketed_beside_the_plot() {
     assert_eq!(rules, [41.0], "beside the plot, {names_end} on");
 }
 
-/// A form that opens past the panel's foot scrolls the panel to bring it on screen.
+/// An analysis's form that opens past the foot of the panel, which is as tall as the graph beside
+/// it, scrolls the panel to bring its foot, Save, into sight.
 #[test]
-fn an_add_form_opened_past_the_panels_foot_scrolls_into_view() {
-    const FOOT: f32 = 500.0;
+fn a_form_opened_past_the_panels_foot_scrolls_into_view() {
+    const FOOT: f32 = 300.0;
     let mut h = configuring(SWD, 0..1_000_000);
     h.set_size(egui::vec2(1400.0, FOOT));
     stepped(&mut h, "bound", |d| {
@@ -2132,16 +2190,15 @@ fn an_add_form_opened_past_the_panels_foot_scrolls_into_view() {
     h.run_steps(2);
     h.get_by_label("Decoders").click();
     h.run_steps(2);
-    // The last toggle, scrolled to the foot as a reader would.
-    h.get_by_label("SWD, ADIv5, MEM-AP").scroll_to_me();
-    h.run_steps(30);
-    h.get_by_label("SWD, ADIv5, MEM-AP").click();
+    h.get_by_label("▸ SWD").click();
+    // The frame the click lands, then the one the form is first drawn in.
     h.step();
-    let opened = h.get_by_label("add").rect().bottom();
+    h.step();
+    let opened = h.get_by_label("Save").rect().bottom();
     assert!(opened > FOOT, "the form opens past the foot: {opened}");
     h.run_steps(30);
-    let shown = h.get_by_label("add").rect().bottom();
-    assert!(shown <= FOOT, "the form on screen: its foot at {shown}");
+    let shown = h.get_by_label("Save").rect().bottom();
+    assert!(shown <= FOOT, "Save in sight: its foot at {shown}");
 }
 
 /// From nothing decoded: SWD added with its ports bound by name, ADIv5 stacked on it, each gone
@@ -2155,10 +2212,7 @@ fn decoders_are_added_stacked_and_removed_in_the_decoders_tab() {
     });
     // With nothing decoded, the panel opens at its Decoders tab.
     h.run_steps(2);
-    h.get_by_label("SWD").click();
-    h.run_steps(2);
-    h.get_by_label("add").click();
-    h.run_steps(2);
+    super::add_from_list(&mut h, "SWD");
     let recipe = h.state().decode.recipe();
     assert_eq!(recipe.analyses.len(), 1);
     assert_eq!(
@@ -2175,22 +2229,25 @@ fn decoders_are_added_stacked_and_removed_in_the_decoders_tab() {
         ],
         "each port bound to the channel of its name"
     );
-    // SWD again on the same channels: refused, saying so, and nothing added.
-    h.get_all_by_label("SWD").last().unwrap().click();
-    h.run_steps(2);
-    h.get_by_label("add").click();
-    h.run_steps(2);
+    // Whether "+ Add decoder" offers `words`, its list opened and put away again.
+    let offered = |h: &mut Harness<'_, Configuring>, words: &str| {
+        h.get_by_label("+ Add decoder").click();
+        h.run_steps(2);
+        let there = h.query_by_label(words).is_some();
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        there
+    };
+    // SWD again on the same channels: refused, saying so in its form, and nothing added.
+    super::add_from_list(&mut h, "SWD");
     h.get_by_label("Not done: SWD on SWCLK and SWDIO is here already");
     assert_eq!(h.state().decode.recipe().analyses.len(), 1);
-    h.get_by_label("ADIv5 on SWD").click();
+    h.get_by_label("Cancel").click();
     h.run_steps(2);
-    assert!(h.query_by_label("ADIv5 on SWD").is_none(), "offered once");
-    h.get_by_label("MEM-AP on ADIv5").click();
-    h.run_steps(2);
-    assert!(
-        h.query_by_label("MEM-AP on ADIv5").is_none(),
-        "offered once"
-    );
+    super::add_from_list(&mut h, "ADIv5 on SWD");
+    assert!(!offered(&mut h, "ADIv5 on SWD"), "offered once");
+    super::add_from_list(&mut h, "MEM-AP on ADIv5");
+    assert!(!offered(&mut h, "MEM-AP on ADIv5"), "offered once");
     let ids =
         |d: &Decode| -> Vec<String> { d.recipe().analyses.iter().map(|a| a.id.clone()).collect() };
     assert_eq!(ids(&h.state().decode), ["swd", "adiv5", "mem-ap"]);
@@ -2208,9 +2265,9 @@ fn decoders_are_added_stacked_and_removed_in_the_decoders_tab() {
     });
 
     // Each of the preset's decoders is here on its channels.
-    assert!(h.query_by_label("SWD, ADIv5, MEM-AP").is_none());
+    assert!(!offered(&mut h, "SWD, ADIv5, MEM-AP"));
     // ADIv5's remove control, after SWD's.
-    let removes = h.get_all_by_label("remove").collect::<Vec<_>>();
+    let removes = h.get_all_by_label("×").collect::<Vec<_>>();
     assert_eq!(removes.len(), 3);
     removes[1].click();
     h.run_steps(2);
@@ -2219,10 +2276,7 @@ fn decoders_are_added_stacked_and_removed_in_the_decoders_tab() {
     });
     assert_eq!(ids(&h.state().decode), ["swd"]);
     h.run_steps(2);
-    assert!(
-        h.query_by_label("SWD, ADIv5, MEM-AP").is_some(),
-        "offered again"
-    );
+    assert!(offered(&mut h, "SWD, ADIv5, MEM-AP"), "offered again");
 }
 
 /// Analyses added together stop at the first refused: it says why, and none after it joins,
@@ -2313,10 +2367,7 @@ fn added_at_run_time(window: Range<i64>) {
         matches!(d.progress(), Progress::Running(_))
     });
     h.run_steps(2);
-    h.get_by_label("SWD").click();
-    h.run_steps(2);
-    h.get_by_label("add").click();
-    h.run_steps(2);
+    super::add_from_list(&mut h, "SWD");
     // Boxes in the narrow window, density over the whole recording.
     let narrow = window.end - window.start < 10_000_000;
     let shows = |d: &Decode, lanes: usize| {
@@ -2325,8 +2376,7 @@ fn added_at_run_time(window: Range<i64>) {
             && (n.iter()).all(|&(items, rows)| if narrow { items > 0 } else { rows > 0 })
     };
     stepped(&mut h, "SWD draws", |d| finished(d) && shows(d, 1));
-    h.get_by_label("ADIv5 on SWD").click();
-    h.run_steps(2);
+    super::add_from_list(&mut h, "ADIv5 on SWD");
     let t = Instant::now();
     while !(finished(&h.state().decode) && shows(&h.state().decode, 2)) {
         h.step();

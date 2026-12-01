@@ -339,7 +339,6 @@ fn a_cited_summary_of_a_chain_of_summaries_alone_resolves_from_the_pass() {
 #[test]
 fn a_cited_item_of_an_analysis_added_in_the_decoders_tab_resolves() {
     use crate::panel::Tab;
-    use egui_kittest::kittest::Queryable;
     let swd = fixture("identify-swd.tickwave");
     let tables = TABLES
         .replace("id = \"sessions\"", "id = \"swd-sessions\"")
@@ -365,8 +364,7 @@ fn a_cited_item_of_an_analysis_added_in_the_decoders_tab_resolves() {
         panic!("{:?}", state(h.state()))
     };
     assert!(why.contains("\"swd-sessions\" isn't decoded"), "{why}");
-    h.get_by_label("SWD sessions on SWD").click();
-    h.run_steps(2);
+    super::add_from_list(&mut h, "SWD sessions on SWD");
     let ids: Vec<String> = (h.state().decode.recipe().analyses.iter())
         .map(|a| a.id.clone())
         .collect();
@@ -383,7 +381,6 @@ fn a_cited_item_of_an_analysis_added_in_the_decoders_tab_resolves() {
 #[test]
 fn the_pointer_resting_near_a_cited_marker_says_where_it_stands() {
     use crate::panel::Tab;
-    use egui_kittest::kittest::Queryable;
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, TABLES, SPACING);
     let cited = cited(&swd);
@@ -443,8 +440,7 @@ fn the_pointer_resting_near_a_cited_marker_says_where_it_stands() {
     assert!(now[0].starts_with("an SWD transfer: "), "{now:?}");
     rest(&mut h, x + 40.0);
     assert!(said(&h, &format!("{cite}: ")).is_empty());
-    h.get_all_by_label("+").next().unwrap().click();
-    h.run_steps(2);
+    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
     assert!(matches!(state(h.state()), Some(Cited::Pending(_))));
     rest(&mut h, x + 1.0);
     let now = said(&h, &format!("{cite}: "));
@@ -824,9 +820,7 @@ fn a_cited_marker_keeps_its_label_row_while_pending_and_draws_its_line_dashed() 
         h.query_by_label_contains("current, from the decode record")
             .is_some()
     );
-    h.get_all_by_label("+").next().unwrap().click();
-    h.step();
-    h.run_steps(2);
+    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
     let pending = {
         let g = h.state().decode.lock();
         matches!(&g.phase, Phase::Running(r) if matches!(r.cites[0].state, Cited::Pending(_)))

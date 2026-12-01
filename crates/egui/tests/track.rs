@@ -1132,7 +1132,8 @@ fn an_access_says_whether_it_reads_or_writes() {
     );
 }
 
-/// The Selected tab copies the item's citation, and what it shows as text, to the clipboard.
+/// The Selected tab's ⋯ menu copies the item's citation, and what it shows as text, to the
+/// clipboard.
 #[test]
 fn the_selected_items_citation_and_text_copy() {
     use egui_kittest::kittest::Queryable;
@@ -1149,11 +1150,15 @@ fn the_selected_items_citation_and_text_copy() {
     };
     let cite =
         escapement_tickwave_decode::citation(decoded[1].name, &decoded[1].schema, &access.id);
-    h.get_by_label("copy").click();
-    h.step();
+    let take = |h: &mut Harness<'_, PanelState>, item: &str| {
+        h.get_by_label("⋯").click();
+        h.run();
+        h.get_by_label(item).click();
+        h.step();
+    };
+    take(&mut h, "Copy the citation");
     assert_eq!(copied(&h).as_ref(), Some(&cite));
-    h.get_by_label("copy item").click();
-    h.step();
+    take(&mut h, "Copy as text");
     let text = copied(&h).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     // Its heading, time, status and citation, then its fields and links as the tab shows them.
@@ -1302,10 +1307,9 @@ fn read_as_lists_what_reads_it_and_a_link_selects_what_it_names() {
         .unwrap();
     let reader = reads(transfer)[0];
     let mut h = panel(&decoded, 0, transfer, map, &fixture());
+    // Among the links, by its title, which names how it reads it: a click selects it.
     assert_eq!(h.query_all_by_label_contains("read as ").count(), 1);
     h.get_by_label_contains("read as ").click();
-    h.run();
-    h.get_by_label("select it").click();
     h.run();
     assert_eq!(h.state().selected, Some((1, reader)));
     // The DP read's link to its transfer, in SWD below, named by its label, selects the transfer
@@ -1367,24 +1371,21 @@ fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
     assert!(h.query_by_label_contains(&time(last)).is_none());
 
     // ADIv5's rows, then without its DP writes, then only those holding a condition.
-    h.get_by_label(decoded[1].name).click();
-    h.run();
+    choose(&mut h, "Analysis", decoded[1].name);
     assert_eq!(h.state().listed, Some(1));
     let items: Vec<_> = decoded[1].store.items().values().collect();
     let write = *(items.iter())
         .find(|i| i.id.kind == adiv5::DP_WRITE)
         .unwrap();
     h.get_by_label_contains(&time(write));
-    h.get_by_label("dp-write").click();
-    h.run();
+    kinds(&mut h, &["dp-write"]);
     assert!(h.query_by_label_contains(&time(write)).is_none());
     let marked = (items.iter()).find(|i| escapement_tickwave_egui::track::condition(i));
     let plain = (items.iter())
         .find(|i| i.id.kind != adiv5::DP_WRITE && !escapement_tickwave_egui::track::condition(i))
         .unwrap();
     h.get_by_label_contains(&time(plain));
-    h.get_by_label("marked only").click();
-    h.run();
+    kinds(&mut h, &["marked only"]);
     assert!(h.query_by_label_contains(&time(plain)).is_none());
     let marked = marked.expect("an ADIv5 item holding a condition");
     h.get_by_label_contains(&time(marked));
@@ -1396,13 +1397,10 @@ fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
     let mut h = panel(&decoded, 1, write, map, &fixture());
     h.state_mut().tab = Tab::List;
     h.run();
-    h.get_by_label("dp-write");
+    h.get_by_label_contains("Kinds: all ");
     // Each row says its kind while more than one is shown.
     h.get_by_label_contains(&format!("{}dp-write  ", time(write)));
-    for other in ["context", "dp-read", "ap-write", "ap-read"] {
-        h.get_by_label(other).click();
-        h.run();
-    }
+    kinds(&mut h, &["context", "dp-read", "ap-write", "ap-read"]);
     h.get_by_label_contains(&time(write));
     assert!(
         h.query_by_label_contains(&format!("{}dp-write  ", time(write)))
@@ -1435,7 +1433,9 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
     let mut h = panel(&decoded, 0, t[0], map, &fixture());
     h.get_by_label("List").click();
     h.run();
-    h.get_by_label("copy rows").click();
+    h.get_by_label("⋯").click();
+    h.run();
+    h.get_by_label("Copy the rows").click();
     h.step();
     let text = copied(&h).expect("copy rows copies");
     // Each time a plain ASCII number of milliseconds; a label keeps its own characters, as a WAIT
@@ -1465,13 +1465,11 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
     );
 
     // ADIv5's rows without its DP writes, only those holding a condition: each marked.
-    h.get_by_label(decoded[1].name).click();
+    choose(&mut h, "Analysis", decoded[1].name);
+    kinds(&mut h, &["dp-write", "marked only"]);
+    h.get_by_label("⋯").click();
     h.run();
-    h.get_by_label("dp-write").click();
-    h.run();
-    h.get_by_label("marked only").click();
-    h.run();
-    h.get_by_label("copy rows").click();
+    h.get_by_label("Copy the rows").click();
     h.step();
     let text = copied(&h).unwrap();
     let marked = (decoded[1].store.items().values())
@@ -1482,11 +1480,10 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
     assert!(text.lines().skip(1).all(|l| l.ends_with("\t!")), "{text}");
 
     // One kind shown: no kind column.
-    for other in ["context", "dp-read", "ap-write"] {
-        h.get_by_label(other).click();
-        h.run();
-    }
-    h.get_by_label("copy rows").click();
+    kinds(&mut h, &["context", "dp-read", "ap-write"]);
+    h.get_by_label("⋯").click();
+    h.run();
+    h.get_by_label("Copy the rows").click();
     h.step();
     let text = copied(&h).unwrap();
     assert_eq!(text.lines().next(), Some("time (ms)\tlabel\tmarked"));
@@ -1636,8 +1633,7 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     h.state_mut().tab = Tab::Text;
     h.run();
     h.get_by_label_contains("  hi\\n");
-    h.get_by_label("frames").click();
-    h.run();
+    choose(&mut h, "Analysis", "frames");
     assert_eq!(h.state().texted, Some(1));
     h.get_by_label_contains("  x\\ry\\n");
     let wrapped = "a".repeat(escapement_tickwave_egui::panel::LINE_AT_MOST);
@@ -2144,4 +2140,32 @@ fn a_panel_reads_a_large_store_a_slice_a_frame() {
     h.get_by_label("\u{25c2} previous byte").click();
     h.run_steps(3);
     assert_eq!(h.state().selected, Some((0, ids[n - 2])));
+}
+
+/// `option` chosen from the panel's dropdown named `name`.
+fn choose(h: &mut Harness<'_, PanelState>, name: &str, option: &str) {
+    use egui_kittest::kittest::Queryable;
+    h.get_by_label(name).click();
+    h.run();
+    h.get_by_label(option).click();
+    h.run();
+}
+
+/// Each of `kinds` ticked or unticked in the List's Kinds list, which is put away after.
+fn kinds(h: &mut Harness<'_, PanelState>, kinds: &[&str]) {
+    use egui_kittest::kittest::Queryable;
+    // "Kinds: …", or "Marked: …" while the marked items alone show.
+    match h.query_by_label_contains("Kinds: ") {
+        Some(b) => b.click(),
+        None => h.get_by_label_contains("Marked: ").click(),
+    }
+    h.run();
+    for kind in kinds {
+        let role = egui::accesskit::Role::CheckBox;
+        h.get(egui_kittest::kittest::by().role(role).label_contains(kind))
+            .click();
+        h.run();
+    }
+    h.key_press(egui::Key::Escape);
+    h.run();
 }

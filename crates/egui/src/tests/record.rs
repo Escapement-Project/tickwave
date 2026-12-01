@@ -1051,22 +1051,18 @@ fn the_record_line_wraps_in_a_narrow_panel() {
     );
     h.state_mut().decoded.panel.tab = Tab::Decoders;
     h.run_steps(8);
+    // In MEM-AP's form, under the line naming its decoder.
+    h.get_by_label("▸ MEM-AP").click();
+    h.run_steps(2);
     let said = "From the pass, as the recording has no decode record.";
-    let lines: Vec<f32> = h
-        .get_all_by_label(said)
-        .map(|n| n.rect().height())
-        .collect();
+    let line = h.get_by_label(said).rect().height();
     let one = h
         .get_all_by_label_contains("decoder, version")
         .next()
         .unwrap()
         .rect()
         .height();
-    assert_eq!(lines.len(), 3, "a record line an analysis");
-    assert!(
-        lines.iter().any(|&t| t > 1.5 * one),
-        "{lines:?} against a line's {one}"
-    );
+    assert!(line > 1.5 * one, "{line} against a line's {one}");
 }
 
 /// A setting changed in the Decoders tab leaves its chain's part of the record stale: that chain
@@ -1090,13 +1086,11 @@ fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_r
         lanes(&h.state().decode)
     );
     assert_eq!(
-        h.query_all_by_label("From the recording's decode record.")
-            .count(),
-        3
+        super::record_lines(&mut h, &["SWD", "ADIv5", "SWD again"]),
+        ["From the recording's decode record."; 3]
     );
     // The second chain's turnaround, 1 to 2.
-    h.get_all_by_label("+").nth(1).unwrap().click();
-    h.step();
+    super::set_in_form(&mut h, "SWD again", &[("Turnaround cycles", "2")]);
     let l = lanes(&h.state().decode);
     assert!(
         l[0].0 && l[1].0 && l[0].2 == Tick::MIN,
@@ -1121,13 +1115,12 @@ fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_r
     stepped(&mut h, "the second chain's pass past the window", |v| {
         settled(v) && lanes(&v.decode)[2].2 > window.end
     });
-    assert!(
-        h.query_by_label("From the pass, as the decode record was made for other settings.")
-            .is_some()
+    assert_eq!(
+        super::record_lines(&mut h, &["SWD again"]),
+        ["From the pass, as the decode record was made for other settings."]
     );
     // Back to 1: the record is current for the chain again.
-    h.get_all_by_label("−").nth(1).unwrap().click();
-    h.step();
+    super::set_in_form(&mut h, "SWD again", &[("Turnaround cycles", "1")]);
     let l = lanes(&h.state().decode);
     assert!(all(&l), "the second chain held at its start again: {l:?}");
     assert!(
@@ -1386,8 +1379,7 @@ fn a_decoder_added_falls_back_for_its_chain_and_removed_takes_the_record_again()
     stepped(&mut h, "drawn from the record", settled);
     assert!(lanes(&h.state().decode).iter().all(|l| l.0 && l.1));
     assert!(!drawn(h.state()), "no window derived");
-    h.get_by_label("MEM-AP on ADIv5").click();
-    h.run_steps(2);
+    super::add_from_list(&mut h, "MEM-AP on ADIv5");
     let l = lanes(&h.state().decode);
     assert_eq!(l.len(), 3);
     assert!(
@@ -1406,7 +1398,7 @@ fn a_decoder_added_falls_back_for_its_chain_and_removed_takes_the_record_again()
         _ => 0,
     };
     assert!(counted(&h.state().decode) > 0, "MEM-AP decoded");
-    h.get_all_by_label("remove").nth(2).unwrap().click();
+    h.get_all_by_label("×").nth(2).unwrap().click();
     stepped(&mut h, "bound again", |v| lanes(&v.decode).len() == 2);
     let l = lanes(&h.state().decode);
     assert!(
@@ -1801,9 +1793,7 @@ fn shots() {
         matches!(v.decode.progress(), Progress::Running(_))
     });
     shoot(&mut h, "1-opened-nothing-decoded.png");
-    h.get_by_label("SWD, ADIv5, MEM-AP").click();
-    h.run_steps(2);
-    h.get_by_label("add").click();
+    super::add_from_list(&mut h, "SWD, ADIv5, MEM-AP");
     stepped(&mut h, "the preset from the record", |v| {
         lanes(&v.decode).len() == 3
     });
@@ -1825,8 +1815,7 @@ fn shots() {
     shoot(&mut h, "3-window-from-the-record.png");
     h.state_mut().decoded.panel.tab = Tab::Decoders;
     h.run_steps(2);
-    h.get_all_by_label("+").next().unwrap().click();
-    h.step();
+    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
     h.state_mut().decoded.panel.tab = Tab::Decoders;
     shoot(&mut h, "4-setting-changed-chain-without-the-record.png");
     let with = decoded(&swd, SESSIONS, SPACING);

@@ -860,3 +860,72 @@ pub fn texts(h: &Harness<'_, Host>) -> Vec<(String, Rect)> {
         })
         .collect()
 }
+
+/// In the Decoders tab: the form of the analysis `label` names opened, each setting `values`
+/// names by its label typed as given, and the form saved, as one change.
+#[cfg(feature = "decode")]
+pub fn set_in_form<S>(h: &mut Harness<'_, S>, label: &str, values: &[(&str, &str)]) {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{Queryable, by};
+    if h.query_by_label(&format!("▾ {label}")).is_none() {
+        h.get_by_label(&format!("▸ {label}")).click();
+        h.run_steps(2);
+    }
+    for (name, text) in values {
+        let field = || by().label(name).role(Role::TextInput);
+        h.get(field()).focus();
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.get(field()).type_text(text);
+        h.run_steps(1);
+    }
+    // Enter in the last field saves, as Save does.
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+}
+
+/// From the Decoders tab's "+ Add decoder": the choice `words` names taken, and its form saved.
+#[cfg(feature = "decode")]
+pub fn add_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
+    use egui_kittest::kittest::Queryable;
+    h.get_by_label("+ Add decoder").click();
+    h.run_steps(2);
+    h.get_by_label(words).click();
+    h.run_steps(2);
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+}
+
+/// A ⋯ menu's item `item` taken: the `nth` ⋯ on screen opened first.
+#[cfg(feature = "decode")]
+pub fn from_menu<S>(h: &mut Harness<'_, S>, nth: usize, item: &str) {
+    use egui_kittest::kittest::Queryable;
+    h.get_all_by_label("⋯")
+        .nth(nth)
+        .expect("the menu's ⋯")
+        .click();
+    h.run_steps(2);
+    h.get_by_label(item).click();
+    // One frame, whose output holds what the item copied.
+    h.step();
+}
+
+/// What each analysis `labels` names takes from the decode record, in plain words, as its form in
+/// the Decoders tab says it: each form opened in turn, and closed again.
+#[cfg(feature = "decode")]
+pub fn record_lines<S>(h: &mut Harness<'_, S>, labels: &[&str]) -> Vec<String> {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let mut out = vec![];
+    for label in labels {
+        h.get_by_label(&format!("▸ {label}")).click();
+        h.run_steps(2);
+        // A text's words are its node's value.
+        let said = (h.query_all_by_label_contains("From "))
+            .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Label)
+            .filter_map(|n| n.accesskit_node().value())
+            .collect::<Vec<_>>();
+        out.push(said.join(" | "));
+        h.get_by_label(&format!("▾ {label}")).click();
+        h.run_steps(2);
+    }
+    out
+}

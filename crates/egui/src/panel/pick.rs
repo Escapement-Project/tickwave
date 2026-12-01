@@ -1,0 +1,174 @@
+//! A button that opens a list of choices filtered as the reader types, ranked as the browser's
+//! lists rank theirs (`present::rank`): "+ Add decoder" and the List's kinds. The field takes the
+//! focus as the list opens; the arrows light a choice, Enter takes it, and Escape or a press off
+//! the list closes it. A list of several choices at once stays open as each is taken.
+
+use egui::text::LayoutJob;
+use egui::{
+    Button, Id, Key, Popup, PopupCloseBehavior, Response, RichText, TextEdit, TextFormat, Ui,
+};
+use escapement_tickwave_present::rank;
+
+use crate::palette::Palette;
+
+/// A choice in a filtered list: its words, whether it is ticked in a list of several choices at
+/// once, and words beside it.
+pub(crate) struct Choice<'a> {
+    pub label: &'a str,
+    pub ticked: Option<bool>,
+    pub hint: Option<&'a str>,
+}
+
+/// What a filtered list keeps between frames: what is typed in its field, and the choice lit.
+#[derive(Clone, Default)]
+struct Typed {
+    text: String,
+    lit: usize,
+}
+
+/// The list's width, whatever its choices: none coming or going as the reader types widens it.
+const WIDTH: f32 = 260.0;
+
+/// What a filtered list shows and how it takes a choice.
+pub(crate) struct Pick<'a> {
+    /// What it keeps between frames is kept under it.
+    pub id: Id,
+    /// The button's words, and the least width it keeps, so it holds its place as they change.
+    pub text: RichText,
+    pub width: f32,
+    /// The field's hint, which names the list.
+    pub name: &'a str,
+    pub choices: &'a [Choice<'a>],
+    /// With nothing typed, the choices at these places lead, in this order.
+    pub first: &'a [usize],
+    /// The list stays open as a choice is taken, for several at once.
+    pub multi: bool,
+}
+
+/// The button `p.text` names, and under it while it is open, the field and the choices that match
+/// what is typed there, best first. The place among the choices of the one taken this frame.
+pub(crate) fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<usize>) {
+    let Pick {
+        id,
+        width,
+        name,
+        choices,
+        first,
+        multi,
+        ..
+    } = *p;
+    let button = ui.add(Button::new(p.text.clone()).min_size(egui::vec2(width, 0.0)));
+    let opening = button.clicked() && !Popup::is_id_open(ui.ctx(), id.with("popup"));
+    let mut taken = None;
+    Popup::from_toggle_button_response(&button)
+        .id(id.with("popup"))
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .width(WIDTH)
+        .show(|ui| {
+            let mut t: Typed = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
+            if opening {
+                t = Typed::default();
+            }
+            // Named by the button that opened it, for assistive technology.
+            let field = ui
+                .add(
+                    TextEdit::singleline(&mut t.text)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(name),
+                )
+                .labelled_by(button.id);
+            if opening {
+                field.request_focus();
+            }
+            let labels: Vec<&str> = choices.iter().map(|c| c.label).collect();
+            let mut shown = rank(&t.text, &labels);
+            if t.text.trim().is_empty() {
+                let lead: Vec<_> = (first.iter())
+                    .filter_map(|&k| shown.iter().position(|(c, _)| *c == k))
+                    .collect();
+                let led: Vec<_> = lead.iter().map(|&p| shown[p].clone()).collect();
+                shown.retain(|(c, _)| !first.contains(c));
+                shown.splice(0..0, led);
+            }
+            t.lit = t.lit.min(shown.len().saturating_sub(1));
+            let (down, up, enter) = ui.input(|i| {
+                (
+                    i.key_pressed(Key::ArrowDown),
+                    i.key_pressed(Key::ArrowUp),
+                    i.key_pressed(Key::Enter),
+                )
+            });
+            if !shown.is_empty() {
+                if down {
+                    t.lit = (t.lit + 1) % shown.len();
+                }
+                if up {
+                    t.lit = (t.lit + shown.len() - 1) % shown.len();
+                }
+            }
+            if field.lost_focus() && enter {
+                taken = shown.get(t.lit).map(|(c, _)| *c);
+                field.request_focus();
+            }
+            egui::ScrollArea::vertical()
+                .max_height(280.0)
+                .show(ui, |ui| {
+                    if shown.is_empty() {
+                        ui.label(RichText::new("Nothing matches").color(palette.ink_2));
+                    }
+                    for (i, (c, matched)) in shown.iter().enumerate() {
+                        let choice = &choices[*c];
+                        let words = marked(palette, choice, matched);
+                        // A choice of several at once is a checkbox, ticked while it is chosen.
+                        // The one lit, by the pointer or the arrows, sits on the ink's wash.
+                        let fill = match i == t.lit {
+                            true => palette.wash,
+                            false => egui::Color32::TRANSPARENT,
+                        };
+                        let r = egui::Frame::new()
+                            .fill(fill)
+                            .corner_radius(4.0)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                match choice.ticked {
+                                    Some(mut on) => ui.checkbox(&mut on, words),
+                                    None => ui.add(Button::new(words).frame(false)),
+                                }
+                            })
+                            .inner;
+                        if r.hovered() {
+                            t.lit = i;
+                        }
+                        if r.clicked() {
+                            taken = Some(*c);
+                        }
+                    }
+                });
+            ui.data_mut(|d| d.insert_temp(id, t));
+        });
+    if taken.is_some() && !multi {
+        Popup::close_id(ui.ctx(), id.with("popup"));
+    }
+    (button, taken)
+}
+
+/// A choice's words, the characters of them that matched underlined, and its hint after.
+fn marked(palette: &Palette, choice: &Choice<'_>, matched: &[u32]) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let plain = TextFormat::simple(palette.labels.clone(), palette.ink);
+    for (k, ch) in choice.label.chars().enumerate() {
+        let mut f = plain.clone();
+        if matched.contains(&(k as u32)) {
+            f.underline = egui::Stroke::new(1.0, palette.ink);
+        }
+        job.append(&ch.to_string(), 0.0, f);
+    }
+    if let Some(hint) = choice.hint {
+        job.append(
+            hint,
+            12.0,
+            TextFormat::simple(palette.labels.clone(), palette.ink_2),
+        );
+    }
+    job
+}
