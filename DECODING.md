@@ -446,14 +446,18 @@ of it, and every setting are checked as binding checks them, and the decode as i
 is. That binding reads nothing the decode doesn't hold. A table refused leaves the decode as it was,
 the session's words saying why. Then the settings that differ and the analyses added are made one at
 a time, as the Decoders tab makes them, each after the one it reads, and the other chains go on as
-they were. A recipe that leaves an analysis out, or gives an id another decoder, version or inputs,
-is bound afresh, as a removal binds what is left: every chain's pass starts again, or the record
-gives it, and an alias of an analysis replaced resolves against the new one or goes missing. The
-Decoders tab's add is checked the same way, so a preset refused at its second analysis adds nothing
-of its first. An analysis the tab adds that one bound stands for already, the same decoder and
-version on the same inputs whatever its settings, isn't added again (`decoding::tab_added`): the
-rest of what is added reads the one bound, and an add that leaves nothing is refused, saying what
-is there. A recipe adds every table it gives.
+they were. Tables only in another order are moves (`Change::Move`): each analysis is moved among its
+siblings, those reading the same analysis or the wire analyses among themselves, with everything
+stacked on it, its table and theirs together. A move decodes nothing again and binds nothing afresh,
+the passes going on, and the record, which matches analyses by id, is taken whatever order the
+tables come in. A recipe that leaves an analysis out, or gives an id another decoder, version or
+inputs, is bound afresh, as a removal binds what is left: every chain's pass starts again, or the
+record gives it, and an alias of an analysis replaced resolves against the new one or goes missing.
+The Decoders tab's add is checked the same way, so a preset refused at its second analysis adds
+nothing of its first. An analysis the tab adds that one bound stands for already, the same decoder
+and version on the same inputs whatever its settings, isn't added again (`decoding::tab_added`): the
+rest of what is added reads the one bound, and an add that leaves nothing is refused, saying what is
+there. A recipe adds every table it gives.
 
 After a change the window on screen decodes at once, ahead of the pass. The pass has counted
 nothing yet, so the lane's estimate (the overview the record gave, or what the pass before counted)
@@ -472,11 +476,13 @@ answer carries its value as the tab shows it, in its notation, and that sentence
 
 A "use the recording's settings" control keeps the reader's recipe while it shows the recording's.
 A reference's line has one for the analyses its alias's item is decoded from (`use_recording`). The
-Decoders tab has one for every analysis (`use_recording_all`), which binds the sidecar's tables again
-whole. The two keep one recipe, and either's "use my settings" puts it back. Any other change lets it
-go, so that button undoes only its own control's change. The session tells the tab whether the
-reader's analyses differ from the tables' (`differs`): one added, left out or bound otherwise, or a
-setting that decodes otherwise, so one set back to its default, written out or not, doesn't count.
+Decoders tab has one for every analysis (`use_recording_all`), which binds the sidecar's tables
+again whole, in their order: an order alone the reader changed goes back as moves, decoding nothing
+again. The two keep one recipe, and either's "use my settings" puts it back. Any other change lets
+it go, so that button undoes only its own control's change. The session tells the tab whether the
+reader's analyses differ from the tables' (`differs`): one added, left out or bound otherwise, the
+tables in another order, or a setting that decodes otherwise, so one set back to its default,
+written out or not, doesn't count.
 
 The view's Decoders tab shows what the session's `analyses` answer gives: each analysis with its
 settings, their values in their notation and the bounds a whole number's value is set as wide as,
@@ -484,14 +490,16 @@ and what can be added (`add`): each wire decoder and each preset's tables on the
 channels, as its form starts, and each decoder that reads an analysis here, a preset and a decoder
 on an analysis only while not all of it is there already (`Running::fits`). The analyses' `order`
 is the one their tracks and the tab show them in: each right under the one it reads, those on one
-analysis in the order they were added (`Running::stack_order`). Its words for a decoder
-are the session's; the tab's own are its controls'. A change goes to the session as `change`, and a
-refusal comes back in `refused`, which the tab shows on a line of its own.
+analysis in their tables' order (`Running::stack_order`), which an analysis added joins last and a
+move changes. Its words for a decoder are the session's; the tab's own are its controls'. A change
+goes to the session as `change`, and a refusal comes back in `refused`, which the tab shows on a
+line of its own.
 
 On the Open page, a change in the tab reaches the sidecar's text: the editor puts the view's
 `recipe` in place of the file's `[[decode]]` tables, keeping the text of each table that doesn't
-change, and how each field that doesn't change is written (`format::edit`, `Op::Decode`). A view
-handed that text keeps its decode, as its tables are the decode's own as the reader has them.
+change, and how each field that doesn't change is written (`format::edit`, `Op::Decode`), in the
+recipe's order, so a move reaches it too. A view handed that text keeps its decode, as its tables
+are the decode's own as the reader has them.
 
 A reference's line asks the view's session where the cited alias stands, and whether
 the cited analysis, or one it reads down to the wire (`Running::decoded_from`), takes other
