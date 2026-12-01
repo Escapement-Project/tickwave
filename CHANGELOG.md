@@ -22,6 +22,14 @@ span, and a double click on a decoded item zooms to it. In a view at least 1200 
 opens beside the plot. A view that names its sidecar has one Download control, for the recording and
 its files.
 
+The Open page shows fewer controls too. Choose files and Add a capture or recording each offer a
+folder in a menu beside them. Save's menu has Save with its sidecar, which saves one file holding
+the recording and its sidecar, as `tickwave bundle` writes it, and Download the sidecar. Shape again
+and Trim every channel to the selection are in a menu beside Save. A channel's exact times are
+behind its Time, and a note's channels are in a list you filter by typing. Lining up recordings to
+merge, a recording let go within 24 px of another's edge lands on it, its alignment shows beside the
+pointer as you drag, and holding it at the view's edge scrolls the view.
+
 A part's bits show once each of them fits, so they no longer overlap where one of them is wider.
 
 ## v0.1.2

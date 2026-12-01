@@ -247,13 +247,17 @@ To add an annotation, drag along the time axis to select a span, or click to pla
 press New annotation. It covers the selection, or it is a point at cursor A. Give it a label, and
 its id follows the label until you type one of your own. A page cites it by its id.
 
-Choose an annotation from the list under the form, or click its label in the view, to change it or
-delete it. The arrows beside it move it up or down the list. Order matters: the view steps through
-the kind of the first annotation.
+Choose an annotation from the list under the form, or click its label in the view, to change it.
+The form's ⋯ menu deletes it, or takes the selection for its span. The arrows beside it move it up
+or down the list. Order matters: the view steps through the kind of the first annotation. Channels
+opens a list of the recording's channels, which you filter by typing: choose the ones the note is
+on, or none for every channel. Measure has one choice for each digital channel's rate, period and
+duration.
 
 A decoder writes its own annotations, and rewrites them each time it runs, so they can be read here
-but not changed. Name it adds a hand-written annotation that refers to one, for a page to cite by a
-name of your own. It takes the decoder's span and channels, and any field you leave empty.
+but not changed. Name it, in the form's ⋯ menu, adds a hand-written annotation that refers to one,
+for a page to cite by a name of your own. It takes the decoder's span and channels, and any field
+you leave empty.
 
 Paint offers the roles the sidecar declares. A paint must name one of them: declare a new role in
 the sidecar's file first.
@@ -279,4 +283,6 @@ the item's own label, decoded with the sidecar's settings.
 On this site, Download the sidecar saves the file to your downloads. When
 [`tickwave open`](converter.html#opening-a-recording) shows the recording, Save the sidecar writes
 it back beside the recording instead. Either says it is done beside Edit annotations, as "Saved"
-and the file's name, until the next change.
+and the file's name, until the next change. For a recording you opened from this computer, the
+menu beside Download the sidecar has Save with its sidecar, which saves one file holding the
+recording and its sidecar. For a capture you converted here, both are in Save's menu.
