@@ -1927,7 +1927,7 @@ fn a_time_setting_is_typed_with_its_unit_and_kept_in_ticks() {
         Time::ns(1500).ticks(tick)
     );
     h.get_by_label("A number and its unit: s, ms, us, ns or ps.");
-    h.get_by_label("Not done: pause: A number and its unit: s, ms, us, ns or ps.");
+    h.get_by_label("Not done: Pause between sessions: A number and its unit: s, ms, us, ns or ps.");
     typed(&mut h, "20 ms");
     assert_eq!(
         pause(&h.state().decode).map(|p| p.0),

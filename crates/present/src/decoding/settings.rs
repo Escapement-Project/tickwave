@@ -22,6 +22,11 @@ pub fn number(v: i64, notation: Option<Notation>, max: i64) -> String {
     }
 }
 
+/// Setting `decl` as a Decoders tab names it: its label, else its key.
+pub fn named(decl: &SettingDecl) -> &str {
+    decl.label.as_deref().unwrap_or(&decl.name)
+}
+
 /// Setting `decl`'s default; none for a type this version doesn't know.
 pub fn default_of(decl: &SettingDecl) -> Option<Setting> {
     Some(match &decl.ty {
@@ -197,8 +202,9 @@ mod tests {
         }
     }
 
-    /// A setting's default, and its value as a form holds it and as the tab says it: a whole number
-    /// in its notation, a list's rows so, a flag ticked and said on or off.
+    /// A setting's name, default, and value as a form holds it and as the tab says it: its label
+    /// else its key, a whole number in its notation, a list's rows so, a flag ticked and said on or
+    /// off.
     #[test]
     fn a_setting_is_held_as_typed_and_said_from_that() {
         let list =
@@ -223,6 +229,9 @@ mod tests {
         let gap = default_of(&time).unwrap();
         assert_eq!(typed(&time, &gap), Some(Typed::Text(said(&time, &gap))));
         assert_eq!(said(&time, &gap), Time::us(5).to_string());
+        // Named by its label, else its key.
+        assert_eq!(named(&flag), "on");
+        assert_eq!(named(&flag.label("Overrun detection")), "Overrun detection");
     }
 
     /// A reader's values held to each type: taken where they fit, else refused with what the

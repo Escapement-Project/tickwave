@@ -644,11 +644,7 @@ impl Panel<'_> {
         let mut entered = false;
         let enter =
             |r: &egui::Response| r.lost_focus() && r.ctx.input(|i| i.key_pressed(egui::Key::Enter));
-        let named = decl
-            .label
-            .as_deref()
-            .unwrap_or(decl.name.as_ref())
-            .to_owned();
+        let named = settings::named(decl).to_owned();
         let marked = refused
             .as_ref()
             .is_some_and(|(_, at)| at.as_ref() == Some(&key));
@@ -768,7 +764,7 @@ impl Panel<'_> {
                     continue;
                 };
                 let s = setting_of(decl, v)
-                    .map_err(|takes| (format!("{}: {takes}", decl.name), Some(key)))?;
+                    .map_err(|takes| (format!("{}: {takes}", settings::named(decl)), Some(key)))?;
                 settings.push((decl.name.to_string(), s));
             }
             given.push(settings);

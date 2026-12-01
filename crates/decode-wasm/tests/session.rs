@@ -2660,7 +2660,7 @@ fn a_readers_values_are_taken_typed_or_refused() {
     ] {
         let a = set(&mut s, 0, "turnaround", junk.clone());
         assert_eq!(
-            a["refused"], "turnaround: A whole number from 1 to 4.",
+            a["refused"], "Turnaround cycles: A whole number from 1 to 4.",
             "{junk}"
         );
         assert_eq!(s.recipe_text(), text, "nothing made: {junk}");
@@ -2672,7 +2672,7 @@ fn a_readers_values_are_taken_typed_or_refused() {
             a["refused"]
                 .as_str()
                 .unwrap()
-                .starts_with("idr: At most 256 whole numbers"),
+                .starts_with("APs' IDRs: At most 256 whole numbers"),
             "{junk}: {}",
             a["refused"]
         );
@@ -3068,7 +3068,10 @@ fn an_edit_moves_ports_and_sets_settings_as_one_change() {
     .unwrap();
     let a = s.analyses();
     assert!(
-        a["refused"].as_str().unwrap().starts_with("turnaround: "),
+        a["refused"]
+            .as_str()
+            .unwrap()
+            .starts_with("Turnaround cycles: "),
         "{}",
         a["refused"]
     );
@@ -3127,7 +3130,10 @@ fn an_added_tables_settings_start_at_their_defaults_and_are_taken_as_typed() {
     s.change(&json!({"add": [clock, table.clone()]})).unwrap();
     let a = s.analyses();
     assert!(
-        a["refused"].as_str().unwrap().starts_with("turnaround: "),
+        a["refused"]
+            .as_str()
+            .unwrap()
+            .starts_with("Turnaround cycles: "),
         "{}",
         a["refused"]
     );

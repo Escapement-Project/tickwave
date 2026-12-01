@@ -242,7 +242,7 @@ test("a setting typed, a flag ticked, a decoder added on SWD, a list's row typed
   const ap1 = body.getByRole("textbox", { name: "APs' IDRs: AP 1" });
   await ap1.fill("zz");
   await ap1.press("Enter");
-  await expect(body.locator(".decoders-bar .status")).toHaveText("Not done: idr: At most 256 whole numbers, each from -1 to 0xFFFFFFFF.");
+  await expect(body.locator(".decoders-bar .status")).toHaveText("Not done: APs' IDRs: At most 256 whole numbers, each from -1 to 0xFFFFFFFF.");
   await expect(body.getByRole("textbox", { name: "APs' IDRs: AP 1" })).toHaveValue("zz");
   await expect(body.getByRole("textbox", { name: "APs' IDRs: AP 1" })).toHaveAttribute("aria-invalid", "true");
   expect(await settings(view, 1)).toMatchObject({ idr: [0x24770011] });

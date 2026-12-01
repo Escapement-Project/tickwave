@@ -1281,7 +1281,7 @@ impl Session {
                 .ok_or_else(|| format!("{} takes no setting {name:?}", def.name))?;
             let value = match settings::value(decl, &given(v)) {
                 Ok(value) => value,
-                Err(takes) => return Ok(Err(Refused::setting(0, name, takes))),
+                Err(takes) => return Ok(Err(Refused::setting(0, decl, takes))),
             };
             match settings.iter_mut().find(|(n, _)| n == name) {
                 Some(slot) => slot.1 = value,
@@ -1310,7 +1310,7 @@ impl Session {
                         continue;
                     };
                     let value = settings::value(decl, &given(v))
-                        .map_err(|takes| Refused::setting(k, name, takes))?;
+                        .map_err(|takes| Refused::setting(k, decl, takes))?;
                     *v = setting_json(&value);
                 }
                 Ok(t)
@@ -1461,10 +1461,11 @@ struct Refused {
 }
 
 impl Refused {
-    fn setting(table: usize, name: &str, takes: impl std::fmt::Display) -> Self {
+    /// Setting `decl` of table `table` refused: named by its label, as its form names it.
+    fn setting(table: usize, decl: &SettingDecl, takes: impl std::fmt::Display) -> Self {
         Self {
-            why: format!("{name}: {takes}"),
-            setting: Some((table, name.to_owned())),
+            why: format!("{}: {takes}", settings::named(decl)),
+            setting: Some((table, decl.name.to_string())),
         }
     }
 }
