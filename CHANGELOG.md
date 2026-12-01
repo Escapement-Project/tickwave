@@ -34,11 +34,12 @@ merge, a recording let go within 24 px of another's edge lands on it, its alignm
 pointer as you drag, and holding it at the view's edge scrolls the view.
 
 The native renderer's side panel is reworked the same way: the List's and the Text's analysis from a
-dropdown, the List's kinds from a list you filter by typing, a ⋯ menu for each tab's other actions,
-and in the Decoders tab, "+ Add decoder" and a form for each decoder, which names its settings in
-words and saves them as one change. Its List can list the selection or the selected session, decoded
-for it, as a view's can, and the Decoders tab's ⋯ menu has Use the recording's settings. Its
-Selected tab keeps previous and next.
+dropdown, the List's kinds from a list you filter by typing, and a ⋯ menu for each tab's other
+actions. Decoders are set in a dialog, as in a view: a track's name opens its form, which names its
+settings in words and saves them as one change, and its grip and ⋯ menu move it among the tracks
+beside it. Add decoder… and Use the recording's settings go in a menu the host places
+(`Decode::menu`). Its List can list the selection or the selected session, decoded for it, as a
+view's can. Its Selected tab keeps previous and next.
 
 A part's bits show once each of them fits, so they no longer overlap where one of them is wider.
 

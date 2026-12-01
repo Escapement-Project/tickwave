@@ -339,16 +339,28 @@ SWDIO, is drawn in the look of the role that drives each part of its analysis's 
 plot, or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen`
 let go of the file and open it again, as the viewer's do.
 
+A host must place `Decode::menu` in a menu of its own, as the demo does in its top bar: it adds
+"Add decoder…" and "Use the recording's settings" to that menu, and nothing else adds a decoder.
+
 A track keeps its rows' height from the first frame. Its gutter names the analysis and each row.
 A row with more than one lane, where its items may overlap, has a bracket down its lanes beside the
 plot, so a lane under its name reads as part of that row.
 Lost input is shaded as the graph shades lost time, input not decoded yet is hatched, and decoded
 input with nothing in it is left bare. An item closed incomplete, or holding a value the decoder
 couldn't know, is marked at every zoom. The pointer resting on a box shows its fullest label,
-start and length, and a click selects it, outlined in ink, and turns the panel to Selected where it
-was on the Decoders tab.
+start and length, and a click selects it, outlined in ink.
 
-The side panel has four tabs:
+Where the side panel is placed, a track's name is a button that opens its analysis's decoder dialog
+(below). While the pointer is over the name's row, or one of its controls has the focus, a grip
+shows over the row's start and a ⋯ after the name, so the name keeps its width. A drag of the grip
+up or down moves the track among its siblings, those reading the same analysis or the wire analyses
+among themselves, and so do the up and down arrows while the grip has the focus. The ⋯ holds Move up
+and Move down, each disabled at its end of the siblings, and Remove, which removes the track with
+what reads it. A track moves with everything stacked on it, its table moving in the recipe with
+theirs, and nothing decodes again. With the tracks alone (`Place::Nowhere`), the names are plain
+text.
+
+The side panel holds the decode's results, in three tabs:
 
 - **Selected**: the selected item in full: its label, time, duration and status, its fields, its
   spanned fields as sections that open to their bits, the values it couldn't know and why, its
@@ -379,31 +391,44 @@ The side panel has four tabs:
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
   analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
   bytes in memory order. Its ⋯ menu copies the lines, each after its start.
-- **Decoders**: "+ Add decoder", then each analysis as a row under the one it reads: its name, how
-  far its pass has come, and × to remove it with what reads it. Its ⋯ menu's "Use the recording's
-  settings" puts the recording's tables back in place of the reader's analyses, and reads "Use my
-  settings" until taken again, which puts the reader's back; any other change lets the reader's go.
-  It is disabled where the recording has no tables, and where the reader's analyses are the
-  recording's. While an analysis has decoded nothing, its row says why where its channels tell: two
-  ports on the same channel, or a port's channel with no edges in the recording. Its name opens its
-  form under it: the decoder and what it takes from the decode record, in plain words with the
-  worker's on hover, wrapped where the panel is narrow; each wire port's channel, a dropdown naming
-  each channel with its edges; and each setting one control under its label, its key on hover, with
-  its default beside it, what it does under it, and where it differs from the recording's tables,
-  their value. Save, or Enter in a field, makes the ports and settings one change; Reset puts every
-  setting at its default, and Cancel or Escape closes the form, though Escape with one of its
-  dropdowns open closes the dropdown alone. A value the decoder doesn't take is refused: the refusal
-  names the setting by its label, the setting is marked with what it takes, and the form stays open.
-  A setting changed decodes that analysis's chain again, and the window on screen at once,
-  provisional until the pass reaches it; changed back to what the record holds, the chain takes the
-  record again. Then each decoded item the sidecar cites, and whether it is current, pending or
-  missing, and why. "+ Add decoder" opens a list, filtered as you type, of what can be added, the
-  picks made first while nothing is typed: a decoder reading the recording's channels, one reading
-  an analysis already there, or a preset stack. Taking one opens its form in place of the rows, a
-  section a decoder for a stack, with each port on the channel of its name, and the clock that no
-  channel is named for on the channel with clearly the most edges. A decoder on an analysis is
-  offered while it doesn't read it already, and a stack while not all of it is there; one added that
-  is there already is refused, saying so. A track added later lies right under the one it reads.
+
+With nothing decoded, Selected says to add a decoder with "Add decoder…".
+
+The decoder dialog (`egui::Modal`) holds a decoder's ports and settings, for adding and for
+editing. It is at most 480 points wide, 16 points in from either side of a narrower screen, its top
+fixed so nothing in it moves as it grows or shrinks, and it scrolls inside itself where it is taller
+than the screen. Its first control takes the focus as it opens, and what opened it takes the focus
+back as it closes. "Add decoder…" opens it on a list, filtered as you type and ranked as the web
+viewer's lists are, of what can be added, the picks made first while nothing is typed: a decoder
+reading the recording's channels, one reading an analysis already there, or a preset stack. A
+decoder on an analysis is offered while it doesn't read it already, and a stack while not all of it
+is there. Under the list are the sidecar's citations of items of analyses the recipe lacks, and
+where each stands. Taking one shows its form in the same dialog, a section a decoder for a stack,
+with each port on the channel of its name, and the clock that no channel is named for on the
+channel with clearly the most edges; one added that is there already is refused, saying so. A
+track added later lies right under the one it reads.
+
+A track's name opens its analysis's form, which says the decoder and what it reads; what it takes
+from the decode record, in plain words with the worker's on hover, wrapped where the dialog is
+narrow; what it has decoded, or while it has decoded nothing, why where its channels tell: two
+ports on the same channel, or a port's channel with no edges in the recording. Each wire port's
+channel is a dropdown naming each channel with its edges, and each setting one control under its
+label, its key on hover, with its default beside it, what it does under it, and where it differs
+from the recording's tables, their value. Under them, each of its items the sidecar cites, and
+whether it is current, pending or missing, and why.
+
+Save, or Enter in a field, makes the ports and settings one change; Reset puts every setting at its
+default, and Cancel or Escape closes the dialog, though Escape with one of its dropdowns open closes
+the dropdown alone. A value the decoder doesn't take is refused: the refusal names the setting by
+its label, the setting is marked with what it takes, and the dialog stays open. A setting changed
+decodes that analysis's chain again, and the window on screen at once, provisional until the pass
+reaches it; changed back to what the record holds, the chain takes the record again.
+
+"Use the recording's settings", in the host's menu, puts the recording's tables back in place of
+the reader's analyses, in their order, and reads "Use my settings" until taken again, which puts the
+reader's back; any other change lets the reader's go. It is offered where the reader's analyses
+differ from the recording's tables, their order included, and not where the recording has no
+tables.
 
 `Decode::recipe` gives the recipe as the reader has changed it, for a host that saves it.
 
@@ -429,7 +454,8 @@ frame though nothing changes. As it exits, the demo logs its peak resident set w
 gives one.
 
 `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, with the side panel
-beside the plot. `--decode` opens it with nothing decoded yet, the Decoders tab open to add some.
+beside the plot and the decoders' menu items (`Decode::menu`) in the ⋯ menu of its top bar.
+`--decode` opens it with nothing decoded yet, to add decoders from there.
 The decoders' recipes are in `crates/decoders/recipes/`:
 
 ```sh
