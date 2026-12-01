@@ -11,6 +11,8 @@
 
 #[cfg(feature = "decode")]
 mod decode;
+#[cfg(feature = "decode")]
+mod dialog;
 mod draw;
 mod graph;
 mod palette;

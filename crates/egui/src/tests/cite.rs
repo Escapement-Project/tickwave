@@ -334,11 +334,10 @@ fn a_cited_summary_of_a_chain_of_summaries_alone_resolves_from_the_pass() {
 }
 
 /// A sidecar citing an analysis the view doesn't decode: its marker is missing, and says why.
-/// Once the Decoders tab adds the analysis under the id the sidecar names, the marker resolves
+/// Once the decoder dialog adds the analysis under the id the sidecar names, the marker resolves
 /// from the pass.
 #[test]
-fn a_cited_item_of_an_analysis_added_in_the_decoders_tab_resolves() {
-    use crate::panel::Tab;
+fn a_cited_item_of_an_analysis_added_in_the_decoder_dialog_resolves() {
     let swd = fixture("identify-swd.tickwave");
     let tables = TABLES
         .replace("id = \"sessions\"", "id = \"swd-sessions\"")
@@ -351,7 +350,6 @@ fn a_cited_item_of_an_analysis_added_in_the_decoders_tab_resolves() {
     let only = tables[..tables.find("\n[[decode]]\nid = \"swd-sessions\"").unwrap()].to_owned();
     let bytes: Arc<dyn escapement_tickwave_view::Bytes> = Arc::new(Arc::<[u8]>::from(&swd[..]));
     let mut h = view_with(bytes, Some(hand), &only, &["SWCLK", "SWDIO"], 0..MS, 1400.0);
-    h.state_mut().decoded.panel.tab = Tab::Decoders;
     let state = |v: &View| {
         let g = v.decode.lock();
         match &g.phase {
@@ -364,6 +362,14 @@ fn a_cited_item_of_an_analysis_added_in_the_decoders_tab_resolves() {
         panic!("{:?}", state(h.state()))
     };
     assert!(why.contains("\"swd-sessions\" isn't decoded"), "{why}");
+    // The add list says where it stands, as adding its decoder resolves it.
+    {
+        use egui_kittest::kittest::Queryable;
+        super::from_host(&mut h, "Add decoder…");
+        assert!(h.query_by_label_contains("missing, ").is_some());
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+    }
     super::add_from_list(&mut h, "SWD sessions on SWD");
     let ids: Vec<String> = (h.state().decode.recipe().analyses.iter())
         .map(|a| a.id.clone())
@@ -380,7 +386,6 @@ fn a_cited_item_of_an_analysis_added_in_the_decoders_tab_resolves() {
 /// Further off, nothing.
 #[test]
 fn the_pointer_resting_near_a_cited_marker_says_where_it_stands() {
-    use crate::panel::Tab;
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, TABLES, SPACING);
     let cited = cited(&swd);
@@ -395,7 +400,6 @@ fn the_pointer_resting_near_a_cited_marker_says_where_it_stands() {
         window,
         1400.0,
     );
-    h.state_mut().decoded.panel.tab = Tab::Decoders;
     let state = |v: &View| {
         let g = v.decode.lock();
         match &g.phase {
@@ -740,10 +744,9 @@ fn a_cited_summary_that_does_not_hold_its_anchor_is_missing() {
 /// The cited marker draws its label from the first frame its alias resolves, in the band the graph
 /// keeps above the lanes, and keeps it in its row while it is pending after a setting changes:
 /// the alias's own label, at the same height. Its line is solid while current and dashed while
-/// pending. The Decoders tab says where it stands.
+/// pending. SWD's dialog says where it stands.
 #[test]
 fn a_cited_marker_keeps_its_label_row_while_pending_and_draws_its_line_dashed() {
-    use crate::panel::Tab;
     use egui_kittest::kittest::Queryable;
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, TABLES, SPACING);
@@ -759,7 +762,6 @@ fn a_cited_marker_keeps_its_label_row_while_pending_and_draws_its_line_dashed() 
         window,
         1400.0,
     );
-    h.state_mut().decoded.panel.tab = Tab::Decoders;
     let current = |v: &View| {
         let g = v.decode.lock();
         matches!(&g.phase, Phase::Running(r) if matches!(r.cites[0].state, Cited::Current { .. }))
@@ -816,6 +818,8 @@ fn a_cited_marker_keeps_its_label_row_while_pending_and_draws_its_line_dashed() 
         lane.is_some_and(|l| l > y),
         "the first lane at {lane:?}, the label at {y}"
     );
+    // SWD's dialog says where the transfer it cites stands.
+    super::open_form(&mut h, "SWD");
     assert!(
         h.query_by_label_contains("current, from the decode record")
             .is_some()
@@ -837,9 +841,16 @@ fn a_cited_marker_keeps_its_label_row_while_pending_and_draws_its_line_dashed() 
         ("an SWD transfer", y),
         "its own label, in its row"
     );
+    // SWD's dialog again: the transfer stands on the pass with these settings now, pending or,
+    // where the pass has passed it as the dialog opened, current.
+    super::open_form(&mut h, "SWD");
     assert!(
-        h.query_by_label_contains("pending, the pass with these settings")
+        h.query_by_label_contains("the pass with these settings")
             .is_some()
+    );
+    assert!(
+        h.query_by_label_contains("from the decode record")
+            .is_none()
     );
 }
 

@@ -11,7 +11,7 @@
 //!   List tab's rows, its text joined into lines, and the items that read an item.
 //! - `decoding`: a recipe's analyses bound over a recording as a view decodes them: the record,
 //!   the forward pass, the window chains a view derives, the sidecar's aliases of decoded items,
-//!   and the Decoders tab's changes. The host runs it on a thread or in a worker of its own.
+//!   and a reader's changes. The host runs it on a thread or in a worker of its own.
 //! - Layout: the lanes a track lays its items on (`Lanes`), and the stretches of a wire a decode
 //!   paints by who drives them (`driver_paint`).
 //! - `selected`: the side panel's Selected tab, as text.

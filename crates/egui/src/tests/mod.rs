@@ -861,15 +861,74 @@ pub fn texts(h: &Harness<'_, Host>) -> Vec<(String, Rect)> {
         .collect()
 }
 
-/// In the Decoders tab: the form of the analysis `label` names opened, each setting `values`
+/// The label a test host gives the menu it places a decode view's items in (`Decode::menu`).
+#[cfg(feature = "decode")]
+pub const HOST_MENU: &str = "Host";
+
+/// The menu a test host places, over the screen's foot at its left so it moves nothing of the
+/// decode view and stays in sight: a button `HOST_MENU` names, which holds a decode view's items.
+#[cfg(feature = "decode")]
+pub fn host_menu(ui: &mut egui::Ui, decode: &crate::Decode, state: &mut crate::DecodeState) {
+    let id = ui.make_persistent_id("test host menu");
+    egui::Area::new(id)
+        .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(4.0, -4.0))
+        .show(ui.ctx(), |ui| {
+            ui.menu_button(HOST_MENU, |ui| decode.menu(ui, state));
+        });
+}
+
+/// Whether the decoder dialog shows a form: its Save.
+#[cfg(feature = "decode")]
+pub fn form_open<S>(h: &Harness<'_, S>) -> bool {
+    use egui_kittest::kittest::Queryable;
+    h.query_by_label("Save").is_some()
+}
+
+/// The frames a click on what opens the decoder dialog takes to show it: the one that takes the
+/// click, the dialog's first, which only sizes it, and the one that shows it.
+#[cfg(feature = "decode")]
+pub const DIALOG_STEPS: usize = 3;
+
+/// The decoder dialog opened on the form of the analysis `label` names, from its track's name.
+#[cfg(feature = "decode")]
+pub fn open_form<S>(h: &mut Harness<'_, S>, label: &str) {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{Queryable, by};
+    h.get(by().label(label).role(Role::Button)).click();
+    h.run_steps(DIALOG_STEPS);
+}
+
+/// Track `label`'s ⋯ menu, shown by the focus on its name: the item `item` taken.
+#[cfg(feature = "decode")]
+pub fn from_track_menu<S>(h: &mut Harness<'_, S>, label: &str, item: &str) {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{Queryable, by};
+    h.get(by().label(label).role(Role::Button)).focus();
+    h.run_steps(2);
+    h.get_by_label(&format!("More for {label}")).click();
+    h.run_steps(2);
+    h.get_by_label(item).click();
+    h.run_steps(2);
+}
+
+/// The test host's menu's item `item` taken.
+#[cfg(feature = "decode")]
+pub fn from_host<S>(h: &mut Harness<'_, S>, item: &str) {
+    use egui_kittest::kittest::Queryable;
+    h.get_by_label(HOST_MENU).click();
+    h.run_steps(2);
+    h.get_by_label(item).click();
+    h.run_steps(DIALOG_STEPS);
+}
+
+/// In the decoder dialog: the form of the analysis `label` names opened, each setting `values`
 /// names by its label typed as given, and the form saved, as one change.
 #[cfg(feature = "decode")]
 pub fn set_in_form<S>(h: &mut Harness<'_, S>, label: &str, values: &[(&str, &str)]) {
     use egui::accesskit::Role;
     use egui_kittest::kittest::{Queryable, by};
-    if h.query_by_label(&format!("▾ {label}")).is_none() {
-        h.get_by_label(&format!("▸ {label}")).click();
-        h.run_steps(2);
+    if !form_open(h) {
+        open_form(h, label);
     }
     for (name, text) in values {
         let field = || by().label(name).role(Role::TextInput);
@@ -883,14 +942,24 @@ pub fn set_in_form<S>(h: &mut Harness<'_, S>, label: &str, values: &[(&str, &str
     h.run_steps(3);
 }
 
-/// From the Decoders tab's "+ Add decoder": the choice `words` names taken, and its form saved.
+/// The decoder dialog's add list, opened from the test host's menu: the choice `words` names taken,
+/// the last of its name, as a track's may be too.
+#[cfg(feature = "decode")]
+pub fn take_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
+    use egui_kittest::kittest::Queryable;
+    from_host(h, "Add decoder…");
+    (h.get_all_by_label(words))
+        .last()
+        .unwrap_or_else(|| panic!("the list's {words}"))
+        .click();
+    h.run_steps(2);
+}
+
+/// From the test host's "Add decoder…": the choice `words` names taken, and its form saved.
 #[cfg(feature = "decode")]
 pub fn add_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
     use egui_kittest::kittest::Queryable;
-    h.get_by_label("+ Add decoder").click();
-    h.run_steps(2);
-    h.get_by_label(words).click();
-    h.run_steps(2);
+    take_from_list(h, words);
     h.get_by_label("Save").click();
     h.run_steps(2);
 }
@@ -909,22 +978,21 @@ pub fn from_menu<S>(h: &mut Harness<'_, S>, nth: usize, item: &str) {
     h.step();
 }
 
-/// What each analysis `labels` names takes from the decode record, in plain words, as its form in
-/// the Decoders tab says it: each form opened in turn, and closed again.
+/// What each analysis `labels` names takes from the decode record, in plain words, as its decoder
+/// dialog says it: each opened in turn, and closed again.
 #[cfg(feature = "decode")]
 pub fn record_lines<S>(h: &mut Harness<'_, S>, labels: &[&str]) -> Vec<String> {
     use egui_kittest::kittest::{NodeT, Queryable};
     let mut out = vec![];
     for label in labels {
-        h.get_by_label(&format!("▸ {label}")).click();
-        h.run_steps(2);
+        open_form(h, label);
         // A text's words are its node's value.
         let said = (h.query_all_by_label_contains("From "))
             .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Label)
             .filter_map(|n| n.accesskit_node().value())
             .collect::<Vec<_>>();
         out.push(said.join(" | "));
-        h.get_by_label(&format!("▾ {label}")).click();
+        h.get_by_label("Cancel").click();
         h.run_steps(2);
     }
     out

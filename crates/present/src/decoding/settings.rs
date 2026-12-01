@@ -1,4 +1,4 @@
-//! A Decoders tab's words for settings and what can be added, for egui's tab and the browser's:
+//! A decoder dialog's words for settings and what can be added, for egui's and the browser's:
 //! a setting's default, and its value as a form holds it; a setting's number in its notation, and
 //! a number a reader types read back; a reader's value for a setting taken, or refused with what
 //! the setting takes; a count with its thousands grouped; and which port a decoder reads another's
@@ -22,7 +22,7 @@ pub fn number(v: i64, notation: Option<Notation>, max: i64) -> String {
     }
 }
 
-/// Setting `decl` as a Decoders tab names it: its label, else its key.
+/// Setting `decl` as a decoder dialog names it: its label, else its key.
 pub fn named(decl: &SettingDecl) -> &str {
     decl.label.as_deref().unwrap_or(&decl.name)
 }
@@ -53,7 +53,7 @@ pub fn as_held(decl: &SettingDecl, v: Setting) -> Setting {
     }
 }
 
-/// A setting's value as a Decoders tab's form holds it: a flag, or what a reader types for it.
+/// A setting's value as a decoder dialog's form holds it: a flag, or what a reader types for it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Typed {
     Flag(bool),
@@ -80,8 +80,8 @@ pub fn typed(decl: &SettingDecl, v: &Setting) -> Option<Typed> {
     })
 }
 
-/// Setting value `v` of `decl` as the Decoders tab says it: as a form holds it (`typed`), a flag as
-/// on or off and a list's rows joined.
+/// Setting value `v` of `decl` as the decoder dialog says it: as a form holds it (`typed`), a flag
+/// as on or off and a list's rows joined.
 pub fn said(decl: &SettingDecl, v: &Setting) -> String {
     match typed(decl, v) {
         Some(Typed::Flag(b)) => if b { "on" } else { "off" }.to_owned(),

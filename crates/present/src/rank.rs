@@ -1,4 +1,4 @@
-//! A filtered list's ranking of its choices against what a reader typed: the Decoders tab's
+//! A filtered list's ranking of its choices against what a reader typed: the decoder dialog's
 //! decoders and presets, the List's kinds. The page asks the decode worker for it and egui calls
 //! it, so a choice ranks the same in both.
 

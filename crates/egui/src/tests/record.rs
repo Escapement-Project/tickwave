@@ -281,6 +281,7 @@ pub(super) fn view_with(
                         .panel(Place::Beside(360.0)),
                 );
                 v.plot = Graph::shown(&r).map(|s| s.layout.plot);
+                super::host_menu(ui, &v.decode, &mut v.decoded);
             },
             View {
                 viewer,
@@ -511,17 +512,27 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
                 differ(&x, &y)
             );
         }
-        // The Decoders tab: what each analysis decoded, but for what it takes from the record.
-        for h in [&mut a, &mut b] {
-            h.state_mut().decoded.panel.tab = crate::panel::Tab::Decoders;
-            h.run_steps(3);
-        }
+        // Each analysis's dialog: what it decoded, but for what it takes from the record.
         let status = |h: &Harness<'_, View>| -> Vec<String> {
             (super::texts_of(&h.output().shapes).into_iter())
                 .filter(|t| !t.starts_with("From the ") && !t.starts_with("Its counts from the "))
                 .collect()
         };
-        assert_eq!(status(&a), status(&b), "case {k}: the Decoders tab");
+        let labels: Vec<String> = match &a.state().decode.lock().phase {
+            Phase::Running(r) => r.lanes.iter().map(|l| l.name.clone()).collect(),
+            _ => vec![],
+        };
+        for label in &labels {
+            for h in [&mut a, &mut b] {
+                super::open_form(h, label);
+                h.run_steps(3);
+            }
+            assert_eq!(status(&a), status(&b), "case {k}: {label}'s dialog");
+            for h in [&mut a, &mut b] {
+                h.get_by_label("Cancel").click();
+                h.run_steps(2);
+            }
+        }
     }
 }
 
@@ -1029,12 +1040,11 @@ fn said(d: &Decode) -> Vec<String> {
     (0..r.lanes.len()).map(|k| r.recorded(k)).collect()
 }
 
-/// The Decoders tab's record line wraps where the panel is too narrow for it, rather than lose its
-/// end: MEM-AP's, under SWD and ADIv5, from the pass, on a recording with no record, takes two
-/// lines of the panel's width.
+/// An analysis's dialog's record line wraps where the screen is too narrow for it, rather than lose
+/// its end: MEM-AP's, under SWD and ADIv5, from the pass, on a recording with no record, takes two
+/// lines of a phone's width.
 #[test]
-fn the_record_line_wraps_in_a_narrow_panel() {
-    use crate::panel::Tab;
+fn the_record_line_wraps_in_a_narrow_dialog() {
     use egui_kittest::kittest::Queryable;
     let swd = fixture("identify-swd.tickwave");
     let recipe = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
@@ -1047,17 +1057,15 @@ fn the_record_line_wraps_in_a_narrow_panel() {
         recipe,
         &["SWCLK", "SWDIO"],
         378_200_000..378_500_000,
-        1280.0,
+        320.0,
     );
-    h.state_mut().decoded.panel.tab = Tab::Decoders;
     h.run_steps(8);
-    // In MEM-AP's form, under the line naming its decoder.
-    h.get_by_label("▸ MEM-AP").click();
-    h.run_steps(2);
+    // In MEM-AP's dialog, against the line on what its pass has decoded.
+    super::open_form(&mut h, "MEM-AP");
     let said = "From the pass, as the recording has no decode record.";
     let line = h.get_by_label(said).rect().height();
     let one = h
-        .get_all_by_label_contains("decoder, version")
+        .get_all_by_label_contains(" items")
         .next()
         .unwrap()
         .rect()
@@ -1065,18 +1073,16 @@ fn the_record_line_wraps_in_a_narrow_panel() {
     assert!(line > 1.5 * one, "{line} against a line's {one}");
 }
 
-/// A setting changed in the Decoders tab leaves its chain's part of the record stale: that chain
+/// A setting changed in the decoder dialog leaves its chain's part of the record stale: that chain
 /// decodes from its start with its forward pass, its window provisional until the pass is past
 /// it, while the other chain keeps the record, held. Changed back, the chain takes the record
 /// again and is held at its start.
 #[test]
 fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_record_again() {
-    use crate::panel::Tab;
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, &two(1), SPACING);
     let window = 378_200_000..378_500_000;
     let mut h = view(&with, &two(1), &["SWCLK", "SWDIO"], window.clone(), 1600.0);
-    h.state_mut().decoded.panel.tab = Tab::Decoders;
     stepped(&mut h, "drawn from the record", settled);
     let all =
         |l: &[(bool, bool, Tick)]| l.iter().all(|&(held, o, at)| held && o && at == Tick::MIN);
@@ -1159,7 +1165,7 @@ fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_r
 }
 
 /// A record whose stamps differ from what the recipe binds decodes as without one, as a file
-/// with none does, and the Decoders tab says which.
+/// with none does, and each analysis's dialog says which.
 #[test]
 fn a_stale_or_missing_record_decodes_as_without_one() {
     let swd = fixture("identify-swd.tickwave");
@@ -1257,7 +1263,7 @@ fn a_broken_record_leaves_its_part_and_the_rest_stands() {
     let c = r.chains[0].drawn.as_ref().expect("a window derived");
     assert!(c.provisional, "ahead of the pass, from the window's start");
     // Bound again with the settings it has, and the record read again, as a setting changed
-    // and changed back in the Decoders tab leave it: its chain takes none of them still.
+    // and changed back in the decoder dialog leave it: its chain takes none of them still.
     r.rebind(0, &[]).unwrap();
     r.reread(&Recipe::parse(SWD).unwrap(), &[0]);
     assert!(!r.held(0));
@@ -1364,18 +1370,16 @@ fn a_chain_of_summaries_alone_draws_its_pass_without_a_record() {
     }
 }
 
-/// A decoder added in the Decoders tab to a chain the record gives whole, which the record
+/// A decoder added from the decoder dialog to a chain the record gives whole, which the record
 /// lacks, has the chain decode from its start, the analyses there before keeping their overview;
 /// removed again, the recipe binds again and the chain takes the record whole. Zoomed out over a
 /// plot too narrow to draw the transfers apart, so no window is derived and nothing else has the
 /// host decode the chain again.
 #[test]
 fn a_decoder_added_falls_back_for_its_chain_and_removed_takes_the_record_again() {
-    use crate::panel::Tab;
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, SWD, SPACING);
     let mut h = view(&with, SWD, &["SWCLK", "SWDIO"], 0..523_583_100, 900.0);
-    h.state_mut().decoded.panel.tab = Tab::Decoders;
     stepped(&mut h, "drawn from the record", settled);
     assert!(lanes(&h.state().decode).iter().all(|l| l.0 && l.1));
     assert!(!drawn(h.state()), "no window derived");
@@ -1398,7 +1402,7 @@ fn a_decoder_added_falls_back_for_its_chain_and_removed_takes_the_record_again()
         _ => 0,
     };
     assert!(counted(&h.state().decode) > 0, "MEM-AP decoded");
-    h.get_all_by_label("×").nth(2).unwrap().click();
+    super::from_track_menu(&mut h, "MEM-AP", "Remove");
     stepped(&mut h, "bound again", |v| lanes(&v.decode).len() == 2);
     let l = lanes(&h.state().decode);
     assert!(
@@ -1728,7 +1732,7 @@ fn pan_to_drawn() {
 }
 
 /// Pictures of a view of the SWD fixture holding the record of the SWD, ADIv5 and MEM-AP preset,
-/// as the demo's `--decode` opens it: nothing decoded; the preset added in the Decoders tab, the
+/// as the demo's `--decode` opens it: nothing decoded; the preset added from the dialog, the
 /// record in use; a transfer selected in a window from the record's checkpoint; SWD's turnaround
 /// changed, its chain decoding without the record, the window provisional; and the same with
 /// SWD's sessions, a transfer's label reading its group's count from the record.
@@ -1773,6 +1777,7 @@ fn shots() {
                             .decoded(&v.decode, &mut v.decoded)
                             .panel(Place::Beside(400.0)),
                     );
+                    super::host_menu(ui, &v.decode, &mut v.decoded);
                 },
                 View {
                     viewer,
@@ -1813,11 +1818,11 @@ fn shots() {
     h.state_mut().decoded.panel.selected = Some((0, id));
     h.state_mut().decoded.panel.tab = Tab::Selected;
     shoot(&mut h, "3-window-from-the-record.png");
-    h.state_mut().decoded.panel.tab = Tab::Decoders;
-    h.run_steps(2);
     super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
-    h.state_mut().decoded.panel.tab = Tab::Decoders;
+    // Its dialog again, which says what the chain takes from the record now.
+    super::open_form(&mut h, "SWD");
     shoot(&mut h, "4-setting-changed-chain-without-the-record.png");
+    h.get_by_label("Cancel").click();
     let with = decoded(&swd, SESSIONS, SPACING);
     let mut h = shown(&with, SESSIONS);
     let inside = 380_300_000..380_500_000;

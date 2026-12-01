@@ -13,8 +13,8 @@
 //! current, as "Using a record" says: read head first, an analysis's density overview draws
 //! zoomed out and its summaries at once, a chain's windows derive from the record's checkpoints,
 //! fetched as a window needs one, and a chain the record gives whole is held at its start, so no
-//! forward pass runs over it. A chain it doesn't give whole runs the pass, and a change in the
-//! Decoders tab reads the record again for the analyses as changed.
+//! forward pass runs over it. A chain it doesn't give whole runs the pass, and a reader's change
+//! reads the record again for the analyses as changed.
 
 pub mod cite;
 pub mod settings;
@@ -413,7 +413,7 @@ impl Running {
     }
 
     /// Reads the record again for the analyses `recipe` gives, as the host binds them, after a
-    /// change in the Decoders tab.
+    /// reader's change.
     pub fn reread(&mut self, recipe: &Recipe, fresh: &[usize]) {
         self.record = match std::mem::replace(&mut self.record, Record::None) {
             Record::Read {
@@ -529,8 +529,8 @@ impl Running {
     }
 
     /// The settings lane `k` takes from the table of its id in `bound`, as `settings_of` gives
-    /// them: what the recording's tables set, which the Decoders tab marks a setting against. None
-    /// where `bound` holds no analysis of its id, as for one the reader added.
+    /// them: what the recording's tables set, which the decoder dialog marks a setting against.
+    /// None where `bound` holds no analysis of its id, as for one the reader added.
     pub fn settings_in_bound(&self, k: usize, bound: &Recipe) -> Option<Vec<(String, Setting)>> {
         let id = self.host.name(self.lanes[k].id);
         let table = bound.analyses.iter().find(|a| a.id == id)?;
@@ -779,7 +779,7 @@ impl Running {
         }
     }
 
-    /// What lane `k` takes from the decode record, as the Decoders tab says it to the curious:
+    /// What lane `k` takes from the decode record, as the decoder dialog says it to the curious:
     /// `recorded_plainly` says it to the rest.
     pub fn recorded(&self, k: usize) -> String {
         let short = |why: &Short| match why {
@@ -1932,7 +1932,7 @@ pub enum Taking {
     Afresh,
 }
 
-/// A change the reader asked for in the Decoders tab.
+/// A change the reader asked for: in the decoder dialog, or from a track's name.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     /// The analysis at this place bound with these settings, every one it takes.
@@ -2014,7 +2014,7 @@ pub fn not_bound(now: &Recipe, added: &Recipe, registry: &Registry) -> Result<Re
     Err(format!("{label} on {} is here already", on.join(" and ")))
 }
 
-/// What the Decoders tab adds of `added`, beside `recipe`, the analyses as the reader has them:
+/// What the decoder dialog adds of `added`, beside `recipe`, the analyses as the reader has them:
 /// `added` renamed apart from them (`Recipe::fresh`), without each analysis one bound stands for
 /// already (`not_bound`); why not, where that leaves none. A recipe a page sets adds every table it
 /// gives.

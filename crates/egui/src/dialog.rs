@@ -1,15 +1,22 @@
-//! The Decoders tab: "+ Add decoder", which opens a list of what can be added, filtered as the
-//! reader types, and each analysis as bound as a compact row under the one it reads: its name,
-//! which opens its form under it, what it has decoded or why none, and × to remove it. A form gives
-//! each wire port a channel and each setting a value, and Save makes them one change: an analysis's
-//! form changes it, and one taken from "+ Add decoder" adds it, in place of the rows. A setting is
-//! named by its label, its key on hover, with its default beside it and what it does under it. The
-//! tab's ⋯ menu has "Use the recording's settings", which puts the recording's tables back in place
-//! of the reader's analyses, and reads "Use my settings" while it holds them, to put them back.
+//! The decoder dialog: one modal dialog for a decoder's ports and settings, adding and editing.
+//! "Add decoder…" in the host's menu (`Decode::menu`) opens it on a list of what can be added,
+//! filtered as the reader types; taking one shows its form in the same dialog. A track's name opens
+//! it on that analysis's form, which also says what the analysis is, where its result comes from,
+//! what it has decoded or why none, and where each of the sidecar's citations of its items stands.
+//! A form gives each wire port a channel and each setting a value, and Save makes them one change:
+//! an analysis's form changes it, and one taken from the list adds it. A setting is named by its
+//! label, its key on hover, with its default beside it and what it does under it. A refusal keeps
+//! the dialog open, saying why and marking the setting it names.
+//!
+//! The focus goes to its first control as it opens, and back to what opened it as it closes.
+//! Escape closes a dropdown open in it first, then the dialog, as Cancel does.
 
 use std::collections::BTreeMap;
 
-use egui::{Align, Button, ComboBox, Grid, Layout, Popup, ScrollArea, TextEdit, Ui};
+use egui::{
+    Align, Align2, Button, ComboBox, Frame, Grid, Id, Key, Layout, Modal, Modifiers, Response,
+    RichText, ScrollArea, TextEdit, Ui, vec2,
+};
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
 use escapement_tickwave_decode::{Bound, Definition, InputId, Setting, SettingDecl, SettingType};
 use escapement_tickwave_present::decoding::settings::{
@@ -17,8 +24,8 @@ use escapement_tickwave_present::decoding::settings::{
 };
 use escapement_tickwave_present::decoding::{Change, Running, held, not_bound, on_channels};
 
-use super::Panel;
-use super::pick::{self, Choice, Pick};
+use crate::palette::Palette;
+use crate::panel::pick::{self, Choice, Pick};
 
 /// A channel as a port's chooser names it: with its edges in all where they are known.
 fn channel_named(running: &Running, c: &str) -> String {
@@ -29,7 +36,7 @@ fn channel_named(running: &Running, c: &str) -> String {
     }
 }
 
-/// One analysis as the Decoders tab shows it.
+/// One analysis as the dialog shows it.
 pub(crate) struct Configured<'a> {
     /// Its id in the recipe, and what its recipe table binds each port to.
     pub id: &'a str,
@@ -38,7 +45,7 @@ pub(crate) struct Configured<'a> {
     pub label: &'a str,
     pub definition: &'a Definition,
     pub bound: &'a Bound,
-    /// The analysis it reads, by its place among the tab's.
+    /// The analysis it reads, by its place among the dialog's.
     pub reads: Option<usize>,
     /// How far its pass has come: the share of the recording behind it, until it finishes.
     pub done: Option<f64>,
@@ -51,12 +58,12 @@ pub(crate) struct Configured<'a> {
     pub record_said: String,
     /// Why it may decode nothing, where its inputs and the recording say (`Running::why_none`).
     pub why_none: Option<String>,
-    /// The settings the recording's tables give it, which the tab marks each that differs
+    /// The settings the recording's tables give it, which the form marks each that differs
     /// against: none for an analysis the reader added.
     pub recorded: Vec<(String, Setting)>,
 }
 
-/// What the Decoders tab shows and changes.
+/// What the dialog shows and changes.
 pub(crate) struct Stack<'a> {
     pub analyses: Vec<Configured<'a>>,
     pub registry: &'a Registry,
@@ -64,41 +71,86 @@ pub(crate) struct Stack<'a> {
     pub channels: &'a [String],
     /// Why the last change asked for was refused.
     pub refused: Option<&'a str>,
-    pub change: &'a mut Option<Change>,
     /// Each decoded item the sidecar cites, and where it stands: current, pending or missing,
     /// and why.
     pub cited: Vec<(String, String)>,
-    /// The analyses as they run, and as the reader has them: what the tab lists them in the
-    /// order of (`Running::stack_order`), and what it offers to add (`Running::fits`, `not_bound`).
+    /// The analyses as they run, and as the reader has them: what the list offers to add
+    /// (`Running::fits`, `not_bound`).
     pub running: &'a Running,
     pub recipe: &'a Recipe,
-    /// The reader's analyses are kept while the recording's tables are in their place.
-    pub mine: bool,
-    /// The recording has tables of its own.
-    pub tables: bool,
-    /// The analyses as the reader has them differ from the recording's tables
-    /// (`Running::recipe_differs`).
-    pub differs: bool,
-    /// The ⋯ menu's "Use the recording's settings" taken this frame, or with false, "Use my
-    /// settings".
-    pub switch: &'a mut Option<bool>,
 }
 
-/// What the tab keeps between frames.
+/// What the dialog keeps between frames, and what a track's name or the host's menu asks of the
+/// decode.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct StackState {
-    /// The form open, where one is.
+pub(crate) struct DialogState {
+    /// Shown: on the list of what can be added while it has no form, else on the form.
+    open: bool,
     form: Option<Form>,
-    /// The form was just opened: the next frame scrolls it into sight.
-    bring: bool,
-    /// What "+ Add decoder" took, by its words, latest first: what it offers first while nothing
-    /// is typed.
+    /// The analysis whose form a track's name asked for, by its id: built the frame it shows.
+    asked: Option<String>,
+    /// Opened this frame: its first control takes the focus.
+    opening: bool,
+    /// What opened it, which takes the focus back as it closes; and what is to take it back once
+    /// no modal layer stands over it, as egui lets no widget under one hold the focus.
+    opener: Option<Id>,
+    refocus: Option<Id>,
+    /// What the list took, by its words, latest first: what it offers first while nothing is
+    /// typed.
     recent: Vec<String>,
-    /// A dropdown, list or menu was open as this frame began: Escape closes it, and not the form.
-    popped: bool,
+    /// The host's menu, as it last drew: its pass, and what had the focus outside it as it opened.
+    pub(crate) menu: Option<(u64, Option<Id>)>,
+    /// A move or a removal from a track's name, made once the tracks have drawn.
+    pub(crate) change: Option<Change>,
+    /// The host's menu's "Use the recording's settings" taken, or with false, "Use my settings".
+    pub(crate) switch: Option<bool>,
 }
 
-/// A form: an analysis's, under its row, or what is being added, in place of the rows.
+impl DialogState {
+    /// Opened on the list of what can be added; the focus goes back to `opener` as it closes.
+    pub(crate) fn add(&mut self, opener: Option<Id>) {
+        self.open = true;
+        self.opening = true;
+        self.opener = opener;
+        self.form = None;
+        self.asked = None;
+    }
+
+    /// Opened on the form of the analysis `id` names; the focus goes back to `opener` as it
+    /// closes.
+    pub(crate) fn edit(&mut self, id: &str, opener: Id) {
+        self.open = true;
+        self.opening = true;
+        self.opener = Some(opener);
+        self.form = None;
+        self.asked = Some(id.to_owned());
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Put away; the focus goes back to what opened it once the dialog's layer is gone (`refocus`).
+    fn close(&mut self) {
+        self.open = false;
+        self.form = None;
+        self.asked = None;
+        self.refocus = self.opener.take();
+    }
+
+    /// The focus back on what opened the dialog, where it has closed, once egui counts no modal
+    /// layer from the frame before.
+    pub(crate) fn refocus(&mut self, ctx: &egui::Context) {
+        if ctx.memory(|m| m.top_modal_layer()).is_some() {
+            return;
+        }
+        if let Some(id) = self.refocus.take() {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+    }
+}
+
+/// A form: an analysis's, or what is being added.
 #[derive(Clone, Debug)]
 struct Form {
     /// The analysis it changes, by its id; none for what it adds.
@@ -111,12 +163,15 @@ struct Form {
     values: BTreeMap<(usize, String), Typed>,
     /// Why Save was refused, and the setting it names, by table and name, where it names one.
     refused: Option<(String, Option<(usize, String)>)>,
-    /// Save was pressed: the next frame closes the form, unless the decode refused the change.
+    /// Save was pressed: the next frame closes the dialog, unless the decode refused the change.
     saved: bool,
 }
 
-/// How far an analysis stacked on another sits in from it, in points.
-const INDENT: f32 = 12.0;
+/// The dialog's widest, in points: on a narrower screen, its width less `GUTTER` either side. Its
+/// top at `TOP` of the screen's height down, `GUTTER` at least.
+const WIDTH: f32 = 480.0;
+const GUTTER: f32 = 16.0;
+const TOP: f32 = 0.08;
 /// A whole number, a time or a list's row as typed, wide enough for a 32-bit word in hex.
 const TYPED: f32 = 96.0;
 
@@ -165,113 +220,151 @@ fn input_of(def: &Definition, t: &Planned, tables: &[Planned], recipe: &Recipe) 
     }
 }
 
-/// How many analyses the one at `k` is stacked above.
-fn depth(analyses: &[Configured<'_>], k: usize) -> usize {
-    let mut n = 0;
-    let mut at = analyses[k].reads;
-    while let Some(up) = at.filter(|_| n < analyses.len()) {
-        n += 1;
-        at = analyses[up].reads;
-    }
-    n
+/// The analysis a citation names: its first part, `swd` of `swd/transfer/412093311`.
+fn cited_id(citation: &str) -> &str {
+    citation.split('/').next().unwrap_or(citation)
 }
 
-/// What "+ Add decoder" offers: its words, and the tables its form starts with.
+/// The focus to `r` where `first` still asks for it: the dialog's first control as it opens.
+fn first(first: &mut bool, r: &Response) {
+    if std::mem::take(first) {
+        r.request_focus();
+    }
+}
+
+/// What the list offers: its words, and the tables its form starts with.
 struct Offer {
     words: String,
     tables: Recipe,
 }
 
-impl Panel<'_> {
-    /// The Decoders tab: "+ Add decoder", then each analysis, or the form of what is being added.
-    pub(super) fn decoders_tab(&mut self, ui: &mut Ui) {
-        let Some(stack) = self.stack.take() else {
-            ui.label(self.quiet("Nothing here decodes."));
-            return;
-        };
-        let mut change = None;
-        // Before any of the tab's own close on this frame's Escape.
-        self.state.stack.popped = Popup::is_any_open(ui.ctx());
-        // A form saved last frame closes, unless the decode refused its change.
-        if let Some(form) = self.state.stack.form.as_mut().filter(|f| f.saved) {
+/// The dialog over `stack`, drawn where its state has it open.
+pub(crate) struct Dialog<'a> {
+    palette: &'a Palette,
+    state: &'a mut DialogState,
+}
+
+impl<'a> Dialog<'a> {
+    pub(crate) fn new(palette: &'a Palette, state: &'a mut DialogState) -> Self {
+        Self { palette, state }
+    }
+
+    fn text(&self, t: impl Into<String>) -> RichText {
+        RichText::new(t)
+            .font(self.palette.labels.clone())
+            .color(self.palette.ink)
+    }
+
+    fn quiet(&self, t: impl Into<String>) -> RichText {
+        RichText::new(t)
+            .font(self.palette.labels.clone())
+            .color(self.palette.ink_2)
+    }
+
+    fn figures(&self, t: impl Into<String>) -> RichText {
+        RichText::new(t)
+            .font(self.palette.figures.clone())
+            .color(self.palette.ink)
+    }
+
+    /// The dialog, where open, over `ui`'s screen: the change Save asked for this frame.
+    pub(crate) fn show(mut self, ui: &Ui, stack: &Stack<'_>) -> Option<Change> {
+        let ctx = ui.ctx();
+        if !self.state.open {
+            return None;
+        }
+        // A form saved last frame closes the dialog, unless the decode refused its change.
+        if let Some(form) = self.state.form.as_mut().filter(|f| f.saved) {
             form.saved = false;
             match stack.refused {
                 Some(why) => form.refused = Some((why.to_owned(), None)),
-                None => self.state.stack.form = None,
+                None => {
+                    self.state.close();
+                    return None;
+                }
             }
         }
-        let mut switch = None;
-        ui.horizontal(|ui| {
-            self.add_list(ui, &stack);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let words = match stack.mine {
-                    true => "Use my settings",
-                    false => "Use the recording's settings",
-                };
-                // A recording without tables has no settings of its own to go back to.
-                let can = stack.mine || (stack.tables && stack.differs);
-                ui.menu_button(self.text("⋯"), |ui| {
-                    if ui.add_enabled(can, Button::new(words)).clicked() {
-                        switch = Some(!stack.mine);
-                    }
-                })
-                .response
-                .on_hover_text("More for the decoders");
-            });
-        });
-        ui.separator();
-        ScrollArea::vertical()
-            .auto_shrink(false)
-            .id_salt("panel decoders")
-            .show(ui, |ui| {
-                // What is being added, in place of the rows, from its top.
-                if self
-                    .state
-                    .stack
-                    .form
-                    .as_ref()
-                    .is_some_and(|f| f.edits.is_none())
-                {
-                    self.form_here(ui, &stack, &mut change);
-                    return;
-                }
-                if stack.analyses.is_empty() {
-                    ui.label(self.quiet("Nothing decoded yet: add a decoder with + Add decoder."));
-                }
-                // Each row under an id of its own, so a form opening above it, or a line coming and
-                // going, leaves its controls' ids as they were.
-                for k in stack.running.stack_order() {
-                    let depth = depth(&stack.analyses, k);
-                    ui.push_id(("panel analysis", stack.analyses[k].id), |ui| {
-                        ui.horizontal_top(|ui| {
-                            ui.add_space(depth as f32 * INDENT);
-                            ui.vertical(|ui| self.analysis_row(ui, &stack, k, &mut change));
-                        });
-                    });
-                    ui.add_space(4.0);
-                }
-                // A line each, whatever it says, so a change of state moves nothing.
-                if !stack.cited.is_empty() {
-                    ui.add_space(6.0);
-                    ui.label(self.text("Cited").strong());
-                    for (citation, state) in &stack.cited {
-                        ui.add(egui::Label::new(self.figures(citation.clone())).truncate());
-                        ui.add(egui::Label::new(self.quiet(state.clone())).truncate());
-                    }
-                }
-            });
-        if change.is_some() {
-            *stack.change = change;
+        if let Some(id) = self.state.asked.take() {
+            self.state.form = self.edit_form(stack, &id);
+            // An analysis gone before its form showed: nothing to edit.
+            if self.state.form.is_none() {
+                self.state.close();
+                return None;
+            }
         }
-        if switch.is_some() {
-            *stack.switch = switch;
-            self.state.stack.form = None;
+        let mut opening = std::mem::take(&mut self.state.opening);
+        let screen = ctx.content_rect();
+        let width = (screen.width() - 2.0 * GUTTER).min(WIDTH);
+        let frame = Frame::popup(&ctx.global_style())
+            .fill(self.palette.surface)
+            .stroke(egui::Stroke::new(1.0, self.palette.hair));
+        // Its top fixed, so nothing in it moves as what it holds grows or shrinks: what is left under
+        // it, less the gutter, its frame's margin and its stroke, is for it to scroll in.
+        let top = (screen.height() * TOP).max(GUTTER);
+        let room = screen.height() - top - GUTTER - frame.total_margin().sum().y;
+        let add = ui.make_persistent_id("tickwave decoder dialog add");
+        let id = ui.make_persistent_id("tickwave decoder dialog");
+        let area = Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0.0, top));
+        let shown = Modal::new(id)
+            .area(area)
+            .backdrop_color(self.palette.ink.gamma_multiply(0.3))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(width - frame.total_margin().sum().x);
+                // The room under its top, not the height it last had, which an area keeps for its
+                // content: else a page taller than the one before scrolls in the old one's height.
+                ui.set_max_height(room);
+                ScrollArea::vertical()
+                    .max_height(room)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| match self.state.form.take() {
+                        Some(mut form) => {
+                            let act = self.form(ui, &mut form, stack, &mut opening);
+                            self.state.form = Some(form);
+                            act
+                        }
+                        None => self.add_page(ui, stack, add, &mut opening),
+                    })
+                    .inner
+            });
+        // A dropdown open as the frame began takes Escape itself; else Escape cancels.
+        let escaped = shown.is_top_modal
+            && !shown.any_popup_open
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        match shown.inner {
+            Act::Cancel => self.state.close(),
+            Act::Keep if escaped => self.state.close(),
+            Act::Keep => {}
+            Act::Save(c) => {
+                if let Some(form) = self.state.form.as_mut() {
+                    form.saved = true;
+                    form.refused = None;
+                }
+                return Some(c);
+            }
         }
+        None
     }
 
-    /// "+ Add decoder": a list of what can be added, filtered as typed, the recent picks first.
-    /// Taking one opens its form, its ports on the channels a form starts them on.
-    fn add_list(&mut self, ui: &mut Ui, stack: &Stack<'_>) {
+    /// The form of the analysis `id` names, as it is bound.
+    fn edit_form(&self, stack: &Stack<'_>, id: &str) -> Option<Form> {
+        let a = stack.analyses.iter().find(|a| a.id == id)?;
+        let table = (stack.recipe.analyses.iter()).find(|t| t.id == a.id)?;
+        let tables = vec![table.clone()];
+        Some(Form {
+            edits: Some(a.id.to_owned()),
+            title: a.label.to_owned(),
+            values: self.values(&tables, stack, Some(a)),
+            tables,
+            refused: None,
+            saved: false,
+        })
+    }
+
+    /// The list of what can be added, filtered as typed, the recent picks first; under it, the
+    /// citations of analyses the tables lack, which adding their decoder resolves; then Cancel.
+    /// Taking one shows its form, its ports on the channels a form starts them on.
+    fn add_page(&mut self, ui: &mut Ui, stack: &Stack<'_>, id: Id, opening: &mut bool) -> Act {
         let registry = stack.registry;
         let started = |recipe: &Recipe| {
             on_channels(recipe, registry, stack.channels, |c| {
@@ -329,31 +422,33 @@ impl Panel<'_> {
                 hint: None,
             })
             .collect();
-        let first: Vec<usize> = (self.state.stack.recent.iter())
+        let first: Vec<usize> = (self.state.recent.iter())
             .filter_map(|w| offers.iter().position(|o| o.words == *w))
             .collect();
-        let (button, taken) = pick::pick(
+        ui.label(self.text("Add decoder").strong());
+        let taken = pick::filtered(
             ui,
             self.palette,
             &Pick {
-                id: ui.make_persistent_id("panel add"),
-                text: self.text("+ Add decoder"),
+                id,
+                text: self.text("Add decoder"),
                 width: 0.0,
                 name: "Find a decoder or a stack",
                 choices: &choices,
                 first: &first,
                 multi: false,
             },
+            std::mem::take(opening),
+            None,
         );
-        button.on_hover_text("Add a decoder, or a stack of them");
         if let Some(c) = taken {
             let o = &offers[c];
-            let recent = &mut self.state.stack.recent;
+            let recent = &mut self.state.recent;
             recent.retain(|w| *w != o.words);
             recent.insert(0, o.words.clone());
             recent.truncate(3);
             let values = self.values(&o.tables.analyses, stack, None);
-            self.state.stack.form = Some(Form {
+            self.state.form = Some(Form {
                 edits: None,
                 title: format!("Add {}", o.words),
                 tables: o.tables.analyses.clone(),
@@ -361,10 +456,38 @@ impl Panel<'_> {
                 refused: None,
                 saved: false,
             });
-            self.state.stack.bring = true;
+            // The form's first control takes the focus, as the field had it.
+            self.state.opening = true;
+            return Act::Keep;
         }
-        if let Some(why) = stack.refused.filter(|_| self.state.stack.form.is_none()) {
-            ui.label(self.quiet(format!("Not done: {why}")));
+        // Citations of analyses the tables lack: here, where adding their decoder resolves them.
+        let orphans: Vec<_> = (stack.cited.iter())
+            .filter(|(c, _)| !stack.analyses.iter().any(|a| a.id == cited_id(c)))
+            .collect();
+        self.cited(ui, &orphans);
+        if let Some(why) = stack.refused {
+            ui.add(egui::Label::new(self.text(format!("Not done: {why}"))).wrap());
+        }
+        let mut act = Act::Keep;
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.button("Cancel").clicked() {
+                act = Act::Cancel;
+            }
+        });
+        act
+    }
+
+    /// Each citation of `lines` and where it stands, a line each, whatever it says, so a change of
+    /// state moves nothing.
+    fn cited(&self, ui: &mut Ui, lines: &[&(String, String)]) {
+        if lines.is_empty() {
+            return;
+        }
+        ui.add_space(6.0);
+        ui.label(self.text("Cited").strong());
+        for (citation, state) in lines {
+            ui.add(egui::Label::new(self.figures(citation.clone())).truncate());
+            ui.add(egui::Label::new(self.quiet(state.clone())).truncate());
         }
     }
 
@@ -400,99 +523,11 @@ impl Panel<'_> {
         out
     }
 
-    /// One analysis's row: its name, which opens its form under it, what it has decoded or why
-    /// none, and × to remove it.
-    fn analysis_row(
-        &mut self,
-        ui: &mut Ui,
-        stack: &Stack<'_>,
-        k: usize,
-        change: &mut Option<Change>,
-    ) {
-        let a = &stack.analyses[k];
-        let open =
-            (self.state.stack.form.as_ref()).is_some_and(|f| f.edits.as_deref() == Some(a.id));
-        ui.horizontal(|ui| {
-            let sign = if open { "▾" } else { "▸" };
-            let name = ui.add(Button::new(self.text(format!("{sign} {}", a.label))).frame(false));
-            if name.on_hover_text("Its ports and settings").clicked() {
-                self.state.stack.form = match open {
-                    true => None,
-                    false => {
-                        let table = (stack.recipe.analyses.iter())
-                            .find(|t| t.id == a.id)
-                            .cloned();
-                        table.map(|table| {
-                            let tables = vec![table];
-                            Form {
-                                edits: Some(a.id.to_owned()),
-                                title: a.label.to_owned(),
-                                values: self.values(&tables, stack, Some(a)),
-                                tables,
-                                refused: None,
-                                saved: false,
-                            }
-                        })
-                    }
-                };
-                self.state.stack.bring = self.state.stack.form.is_some();
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let remove = ui.add(Button::new(self.text("×")).frame(false));
-                if remove
-                    .on_hover_text(format!(
-                        "Remove {}, and every decoder that reads it",
-                        a.label
-                    ))
-                    .clicked()
-                {
-                    *change = Some(Change::Remove(k));
-                    self.state.stack.form = None;
-                }
-            });
-        });
-        let items = grouped(a.items);
-        let pass = match a.done {
-            None => format!("decoded: {items} items"),
-            Some(done) => format!(
-                "decoding, {:.0} %: {items} items so far",
-                (done * 100.0).floor()
-            ),
-        };
-        ui.label(self.figures(pass));
-        // Why it may decode nothing, while it has decoded none.
-        if let Some(why) = a.why_none.as_deref().filter(|_| a.items == 0) {
-            ui.add(egui::Label::new(self.quiet(why)).wrap());
-        }
-        if open {
-            ui.add_space(4.0);
-            self.form_here(ui, stack, change);
-        }
-    }
-
-    /// The form open, scrolled into sight the frame it opens, its foot, Save, first.
-    fn form_here(&mut self, ui: &mut Ui, stack: &Stack<'_>, change: &mut Option<Change>) {
-        let Some(mut form) = self.state.stack.form.take() else {
-            return;
-        };
-        let shown = ui.scope(|ui| self.form(ui, &mut form, stack));
-        if std::mem::take(&mut self.state.stack.bring) {
-            ui.scroll_to_rect(shown.response.rect, Some(Align::Max));
-        }
-        match shown.inner {
-            Act::Keep => self.state.stack.form = Some(form),
-            Act::Cancel => {}
-            Act::Save(c) => {
-                *change = Some(c);
-                form.saved = true;
-                form.refused = None;
-                self.state.stack.form = Some(form);
-            }
-        }
-    }
-
-    /// The form: for each table, its ports and its settings; then Reset, Cancel and Save.
-    fn form(&self, ui: &mut Ui, form: &mut Form, stack: &Stack<'_>) -> Act {
+    /// The form: for an analysis's, what it is, where its result comes from and what it has
+    /// decoded; for each table, its ports and its settings; for an analysis's, the citations of its
+    /// items; then why Save was refused, and Reset, Cancel and Save. `opening` focuses its first
+    /// control.
+    fn form(&self, ui: &mut Ui, form: &mut Form, stack: &Stack<'_>, opening: &mut bool) -> Act {
         let registry = stack.registry;
         let edited =
             (form.edits.as_deref()).and_then(|id| stack.analyses.iter().position(|a| a.id == id));
@@ -511,10 +546,23 @@ impl Panel<'_> {
             );
             ui.add(egui::Label::new(self.quiet(said)).wrap())
                 .on_hover_text(format!("{} {}", def.name, def.version));
-            // In plain words, wrapped where the panel is narrow rather than cut; the worker's on
+            // In plain words, wrapped where the dialog is narrow rather than cut; the worker's on
             // hover.
             ui.add(egui::Label::new(self.quiet(a.record_said.clone())).wrap())
                 .on_hover_text(format!("{}\n{}", a.record_said, a.record));
+            let items = grouped(a.items);
+            let pass = match a.done {
+                None => format!("decoded: {items} items"),
+                Some(done) => format!(
+                    "decoding, {:.0} %: {items} items so far",
+                    (done * 100.0).floor()
+                ),
+            };
+            ui.label(self.figures(pass));
+            // Why it may decode nothing, while it has decoded none.
+            if let Some(why) = a.why_none.as_deref().filter(|_| a.items == 0) {
+                ui.add(egui::Label::new(self.quiet(why)).wrap());
+            }
         }
         let mut ready = true;
         // Enter in a field saves, as Save does.
@@ -531,7 +579,7 @@ impl Panel<'_> {
             }
             let stacked = (table.inputs.iter()).any(|(_, i)| matches!(i, Input::Analysis(_)));
             if !stacked && def.wire_input().is_some() {
-                ready &= self.ports(ui, table, def, stack);
+                ready &= self.ports(ui, table, def, stack, opening);
             }
             let input = input_of(def, table, &tables, stack.recipe);
             // Where the analysis as bound differs from the recording's tables, their value: what
@@ -551,24 +599,34 @@ impl Panel<'_> {
                     .map(|(_, v)| settings::said(decl, v))
                     .filter(|v| now.as_ref() != Some(v));
                 entered |= ui
-                    .push_id(("panel form setting", t, name), |ui| {
-                        self.setting(ui, &mut form.values, t, decl, was, &form.refused)
+                    .push_id(("dialog form setting", t, name), |ui| {
+                        self.setting(ui, &mut form.values, t, decl, was, &form.refused, opening)
                     })
                     .inner;
             }
+        }
+        if let Some(k) = edited {
+            let id = stack.analyses[k].id;
+            let lines: Vec<_> = (stack.cited.iter())
+                .filter(|(c, _)| cited_id(c) == id)
+                .collect();
+            self.cited(ui, &lines);
         }
         if let Some((why, _)) = &form.refused {
             ui.add(egui::Label::new(self.text(format!("Not done: {why}"))).wrap());
         }
         let mut act = Act::Keep;
         // Under an id of their own, as the lines over them come and go.
-        ui.push_id("panel form buttons", |ui| {
+        ui.push_id("dialog form buttons", |ui| {
             ui.horizontal(|ui| {
-                if ui
+                let reset = ui
                     .button("Reset")
-                    .on_hover_text("Every setting at its default")
-                    .clicked()
-                {
+                    .on_hover_text("Every setting at its default");
+                let cancel = ui.button("Cancel");
+                let save = ui.add_enabled(ready, Button::new("Save"));
+                // A form with no port or setting: Save takes the focus, or Cancel where it waits.
+                first(opening, if ready { &save } else { &cancel });
+                if reset.clicked() {
                     for (t, table) in form.tables.iter().enumerate() {
                         let Some(entry) = registry.find(&table.decoder, table.version) else {
                             continue;
@@ -583,10 +641,10 @@ impl Panel<'_> {
                         }
                     }
                 }
-                if ui.button("Cancel").clicked() {
+                if cancel.clicked() {
                     act = Act::Cancel;
                 }
-                if ui.add_enabled(ready, Button::new("Save")).clicked() || (entered && ready) {
+                if save.clicked() || (entered && ready) {
                     act = match self.saved(form, edited, stack) {
                         Ok(c) => Act::Save(c),
                         Err(refused) => {
@@ -597,18 +655,21 @@ impl Panel<'_> {
                 }
             })
         });
-        let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        if escaped && !self.state.stack.popped && matches!(act, Act::Keep) {
-            act = Act::Cancel;
-        }
         act
     }
 
     /// Table `table`'s wire ports, each a chooser of the recording's channels named with their
     /// edges, "none" for an optional one. Whether each port that needs a channel has one.
-    fn ports(&self, ui: &mut Ui, table: &mut Planned, def: &Definition, stack: &Stack<'_>) -> bool {
+    fn ports(
+        &self,
+        ui: &mut Ui,
+        table: &mut Planned,
+        def: &Definition,
+        stack: &Stack<'_>,
+        opening: &mut bool,
+    ) -> bool {
         let mut ready = true;
-        Grid::new(("panel form ports", table.id.clone()))
+        Grid::new(("dialog form ports", table.id.clone()))
             .num_columns(2)
             .show(ui, |ui| {
                 for p in &def.ports {
@@ -627,8 +688,8 @@ impl Panel<'_> {
                         Input::Analysis(_) => None,
                     });
                     let mut pick = chosen.clone();
-                    ComboBox::from_id_salt((
-                        "panel form port",
+                    let chooser = ComboBox::from_id_salt((
+                        "dialog form port",
                         table.id.clone(),
                         p.name.to_string(),
                     ))
@@ -646,8 +707,9 @@ impl Panel<'_> {
                         }
                     })
                     .response
-                    .labelled_by(port.id)
-                    .on_hover_text(named);
+                    .labelled_by(port.id);
+                    first(opening, &chooser);
+                    chooser.on_hover_text(named);
                     if pick != chosen {
                         if let Some(k) = at {
                             table.inputs.remove(k);
@@ -665,8 +727,9 @@ impl Panel<'_> {
 
     /// Setting `decl` of table `t`: its label, its key on hover; one control of its type at the
     /// form's value; its default beside it, and `was`, the recording's tables' value where the
-    /// analysis differs from them; what it does under it. Marked where Save was refused for it. Whether Enter was
-    /// pressed in its field.
+    /// analysis differs from them; what it does under it. Marked where Save was refused for it.
+    /// Whether Enter was pressed in its field.
+    #[expect(clippy::too_many_arguments, reason = "each is the setting's own")]
     fn setting(
         &self,
         ui: &mut Ui,
@@ -675,6 +738,7 @@ impl Panel<'_> {
         decl: &SettingDecl,
         was: Option<String>,
         refused: &Option<(String, Option<(usize, String)>)>,
+        opening: &mut bool,
     ) -> bool {
         let key = (t, decl.name.to_string());
         let Some(value) = values.get_mut(&key) else {
@@ -696,18 +760,20 @@ impl Panel<'_> {
             let id = label.id;
             match (&decl.ty, value) {
                 (SettingType::Flag { .. }, Typed::Flag(on)) => {
-                    ui.checkbox(on, "").labelled_by(id);
+                    first(opening, &ui.checkbox(on, "").labelled_by(id));
                 }
                 (SettingType::Choice { names, .. }, Typed::Text(chosen)) => {
-                    ComboBox::from_id_salt(("panel form setting", t, decl.name.to_string()))
-                        .selected_text(self.text(chosen.clone()))
-                        .show_ui(ui, |ui| {
-                            for n in names {
-                                ui.selectable_value(chosen, n.to_string(), n.as_ref());
-                            }
-                        })
-                        .response
-                        .labelled_by(id);
+                    let r =
+                        ComboBox::from_id_salt(("dialog form setting", t, decl.name.to_string()))
+                            .selected_text(self.text(chosen.clone()))
+                            .show_ui(ui, |ui| {
+                                for n in names {
+                                    ui.selectable_value(chosen, n.to_string(), n.as_ref());
+                                }
+                            })
+                            .response
+                            .labelled_by(id);
+                    first(opening, &r);
                 }
                 (SettingType::List { at_most, .. }, Typed::Rows(rows)) => {
                     let entry = decl
@@ -734,6 +800,7 @@ impl Panel<'_> {
                                     .add(field)
                                     .labelled_by(which.id)
                                     .on_hover_text(format!("{named}: {entry} {r}"));
+                                first(opening, &typed);
                                 entered |= enter(&typed);
                                 let remove = ui.add(Button::new(self.quiet("×")).frame(false));
                                 if remove
@@ -753,7 +820,9 @@ impl Panel<'_> {
                     let field = TextEdit::singleline(text)
                         .font(self.palette.figures.clone())
                         .desired_width(TYPED);
-                    entered |= enter(&ui.add(field).labelled_by(id));
+                    let typed = ui.add(field).labelled_by(id);
+                    first(opening, &typed);
+                    entered |= enter(&typed);
                 }
                 _ => {
                     ui.label(self.quiet("not shown here"));

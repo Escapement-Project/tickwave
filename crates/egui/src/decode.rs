@@ -1,16 +1,22 @@
 //! A decode view's analyses on a worker thread, and the widget that draws them. `Decode` binds a
 //! recipe over a recording, as `present`'s `decoding::Running` holds it, and steps its host on a
-//! thread of its own. `Graph::decoded` draws the analyses under a graph, and its side panel's
-//! Decoders tab changes them: a setting changed decodes the analysis's chain again, a decoder
-//! added joins the host, and one removed binds the recipe again without it. A span the panel's
-//! List asks for is decoded on the same worker, in a chain of its own (`Running::list_span`).
+//! thread of its own. `Graph::decoded` draws the analyses under a graph, and the decoder dialog
+//! changes them, opened from a track's name or the host's menu (`Decode::menu`): a setting changed
+//! decodes the analysis's chain again, a decoder added joins the host, and one removed binds the
+//! recipe again without it. A track's name also moves its analysis among its siblings, which
+//! decodes nothing again. A span the panel's List asks for is decoded on the same worker, in a
+//! chain of its own (`Running::list_span`).
 
+use crate::dialog::{Configured, Dialog, DialogState, Stack};
 use crate::graph::{CitedLook, CitedMarker, DecodedPaint, Graph, Shown};
 use crate::palette::Palette;
-use crate::panel::{Analysis as PanelAnalysis, Configured, Panel, PanelState, Spans, Stack, Tab};
+use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans};
 use crate::state::Window;
 use crate::track::{self, Track, decoder_roles, driver_paints, track_height};
-use egui::{Response, Ui, Widget};
+use egui::{
+    Button, CursorIcon, EventFilter, Key, Modifiers, Popup, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
+};
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_present::decoding::Open;
 use escapement_tickwave_present::decoding::cite::{Look, Marker};
@@ -70,13 +76,13 @@ pub(crate) struct Inner {
     shown: Option<Asked>,
     /// The analyses as the reader has them, which a reopen binds.
     recipe: Recipe,
-    /// The analyses as the decode was started with them, the recording's tables: what the Decoders
-    /// tab marks a setting against, and what its "Use the recording's settings" takes.
+    /// The analyses as the decode was started with them, the recording's tables: what the decoder
+    /// dialog marks a setting against, and what "Use the recording's settings" takes.
     started: Recipe,
-    /// The reader's analyses, kept while "Use the recording's settings" has the recording's in their
-    /// place, for "Use my settings" to put back. Any other change lets them go.
+    /// The reader's analyses, kept while "Use the recording's settings" has the recording's in
+    /// their place, for "Use my settings" to put back. Any other change lets them go.
     mine: Option<Recipe>,
-    /// Why the last change the Decoders tab asked for was refused.
+    /// Why the last change the reader asked for was refused.
     refused: Option<String>,
 }
 
@@ -181,7 +187,7 @@ impl Decode {
         }
     }
 
-    /// The recipe as the reader has it: the one started with, as the Decoders tab changed it.
+    /// The recipe as the reader has it: the one started with, as the reader changed it.
     pub fn recipe(&self) -> Recipe {
         self.lock().recipe.clone()
     }
@@ -352,6 +358,8 @@ fn lock(shared: &Shared) -> MutexGuard<'_, Inner> {
 #[derive(Clone, Debug, Default)]
 pub struct DecodeState {
     pub panel: PanelState,
+    /// The decoder dialog, and what a track's name or the host's menu asked of the decode.
+    pub(crate) dialog: DialogState,
     /// What the graph drew last frame, where this frame's decoded paint comes from.
     shown: Option<Shown>,
     /// The window a panel control asked for, to bring its item into view: set on the graph's view
@@ -494,14 +502,16 @@ impl Widget for DecodedGraph<'_> {
             Place::Beside(w) if !Panel::fits_beside(ui.available_width(), w) => Place::Under(UNDER),
             p => p,
         };
-        match place {
+        // A track's name has its controls where the panel shows: the tracks alone keep it plain.
+        let named = place != Place::Nowhere;
+        let response = match place {
             Place::Beside(w) => {
                 ui.horizontal_top(|ui| {
                     let reserved = Panel::reserved(&state.panel, w);
                     let gap = ui.spacing().item_spacing.x;
                     let response = (ui.vertical(|ui| {
                         ui.set_width(ui.available_width() - reserved - gap);
-                        tracked(ui, graph, decode, state, painted)
+                        tracked(ui, graph, decode, state, painted, named)
                     }))
                     .inner;
                     panel(ui, decode, state, palette, timebase, w, None, marks);
@@ -510,7 +520,7 @@ impl Widget for DecodedGraph<'_> {
                 .inner
             }
             Place::Under(h) => {
-                let response = tracked(ui, graph, decode, state, painted);
+                let response = tracked(ui, graph, decode, state, painted, named);
                 panel(
                     ui,
                     decode,
@@ -523,18 +533,22 @@ impl Widget for DecodedGraph<'_> {
                 );
                 response
             }
-            Place::Nowhere => tracked(ui, graph, decode, state, painted),
-        }
+            Place::Nowhere => tracked(ui, graph, decode, state, painted, named),
+        };
+        dialog(ui, decode, state, palette);
+        response
     }
 }
 
-/// The graph, then a track for each analysis on its time axis.
+/// The graph, then a track for each analysis on its time axis, its name's controls over it where
+/// `named`.
 fn tracked(
     ui: &mut Ui,
     graph: Graph<'_>,
     decode: &Decode,
     state: &mut DecodeState,
     painted: Option<&[String]>,
+    named: bool,
 ) -> Response {
     let (viewer, palette) = graph.borrows();
     let (mut gutter, mut cited, mut sets) = (0.0f32, vec![], vec![]);
@@ -600,7 +614,11 @@ fn tracked(
     );
     let g = decode.lock();
     if let Phase::Running(r) = &g.phase {
-        for k in r.stack_order() {
+        let order = r.stack_order();
+        // Each track's rect, and a grip let go: its lane, and where the pointer was.
+        let mut rects: Vec<(usize, Rect)> = vec![];
+        let mut dropped = None;
+        for &k in &order {
             let lane = &r.lanes[k];
             let src = r.source(k, &shown.window);
             let selected = (state.panel.selected)
@@ -625,22 +643,46 @@ fn tracked(
             .selected(selected)
             .lit(state.panel.lit)
             .timebase(tb);
-            let r = ui.add(track);
-            if let Some(id) = Track::clicked(&r) {
+            let t = ui.add(track);
+            if let Some(id) = Track::clicked(&t) {
                 state.panel.selected = Some((k, id));
-                // The Decoders tab shows nothing of an item; the List and the Text follow the
-                // selection where they show.
-                if state.panel.tab == Tab::Decoders {
-                    state.panel.tab = Tab::Selected;
-                }
             }
-            if let Some(at) = Track::zoomed(&r) {
+            if let Some(at) = Track::zoomed(&t) {
                 state.zoom = Some(Zoom {
                     lane: k,
                     at,
                     left: ZOOM_ROUNDS,
                     shown: Some(shown.window.clone()),
                 });
+            }
+            if named {
+                let siblings = siblings(r, &order, k);
+                let at = (siblings.iter().position(|&j| j == k), siblings.len());
+                let id = r.host.name(lane.id);
+                let asked = name_controls(ui, palette, t.rect, &lane.name, id, at, state);
+                match asked {
+                    Some(Named::Move(to)) => state.dialog.change = Some(Change::Move(k, to)),
+                    Some(Named::Remove) => state.dialog.change = Some(Change::Remove(k)),
+                    Some(Named::Dropped(y)) => dropped = Some((k, y)),
+                    None => {}
+                }
+            }
+            rects.push((k, t.rect));
+        }
+        // A grip let go: its track takes the place among its siblings of the tracks whose middles
+        // the pointer is past.
+        if let Some((k, y)) = dropped {
+            let middle = |j: usize| {
+                (rects.iter())
+                    .find(|(i, _)| *i == j)
+                    .map(|(_, r)| r.center().y)
+            };
+            let siblings = siblings(r, &order, k);
+            let to = (siblings.iter())
+                .filter(|&&j| j != k && middle(j).is_some_and(|m| m < y))
+                .count();
+            if siblings.iter().position(|&j| j == k) != Some(to) {
+                state.dialog.change = Some(Change::Move(k, to));
             }
         }
         if let Some(z) = state.zoom.take() {
@@ -719,24 +761,12 @@ fn panel(
     marks: Marks,
 ) {
     let mut g = decode.lock();
-    let Inner {
-        phase,
-        recipe,
-        started,
-        mine,
-        refused,
-        ..
-    } = &mut *g;
-    let Phase::Running(r) = phase else {
+    let Phase::Running(r) = &mut g.phase else {
         return;
     };
     let Some(window) = state.shown.as_ref().map(|s| s.window.clone()) else {
         return;
     };
-    // With nothing decoded, the only tab with anything to show.
-    if r.lanes.is_empty() {
-        state.panel.tab = Tab::Decoders;
-    }
     let analyses: Vec<_> = (0..r.lanes.len())
         .map(|k| {
             let lane = &r.lanes[k];
@@ -750,46 +780,6 @@ fn panel(
             }
         })
         .collect();
-    let configured = (r.lanes.iter().enumerate())
-        .map(|(k, l)| {
-            let id = r.host.name(l.id);
-            let inputs =
-                (recipe.analyses.iter().find(|a| a.id == id)).map_or(&[][..], |a| &a.inputs);
-            let done = r.done(k);
-            let items = r.items(k);
-            Configured {
-                id,
-                inputs,
-                label: &l.name,
-                definition: r.host.definition(l.id),
-                bound: r.host.settings(l.id),
-                reads: l.reads,
-                done,
-                items,
-                record: r.recorded(k),
-                record_said: r.recorded_plainly(k),
-                why_none: r.why_none(k),
-                recorded: r.settings_in_bound(k, started).unwrap_or_default(),
-            }
-        })
-        .collect();
-    let mut change = None;
-    let mut switch = None;
-    let registry = &decode.registry;
-    let stack = Stack {
-        analyses: configured,
-        registry,
-        channels: &r.channels,
-        refused: refused.as_deref(),
-        change: &mut change,
-        cited: r.cited_lines(),
-        running: r,
-        recipe,
-        mine: mine.is_some(),
-        tables: !started.analyses.is_empty(),
-        differs: r.recipe_differs(started, recipe),
-        switch: &mut switch,
-    };
     // The selected item's span, where it is a summary with a length, as the List's dropdown offers
     // it: a session, say.
     let item = state.panel.selected.and_then(|(k, id)| {
@@ -811,9 +801,7 @@ fn panel(
         ask: &mut ask,
     };
     let map = r.lanes.first().map_or(Mapping::IDENTITY, |l| l.map);
-    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase, map)
-        .stack(stack)
-        .spans(spans);
+    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase, map).spans(spans);
     let response = ui.add(match under {
         Some(h) => p.under(h),
         None => p,
@@ -865,8 +853,63 @@ fn panel(
         decode.wake();
         ui.ctx().request_repaint();
     }
+}
+
+/// The decoder dialog where open, then what it, a track's name or the host's menu asked of the
+/// decode this frame: the recording's tables in place of the reader's analyses or the reader's
+/// back, a change from the dialog, or a move or a removal.
+fn dialog(ui: &mut Ui, decode: &Decode, state: &mut DecodeState, palette: &Palette) {
+    let mut g = decode.lock();
+    let Inner {
+        phase,
+        recipe,
+        started,
+        mine,
+        refused,
+        ..
+    } = &mut *g;
+    let Phase::Running(r) = phase else {
+        return;
+    };
+    let registry = &decode.registry;
+    let mut change = None;
+    state.dialog.refocus(ui.ctx());
+    if state.dialog.is_open() {
+        let configured = (r.lanes.iter().enumerate())
+            .map(|(k, l)| {
+                let id = r.host.name(l.id);
+                let inputs =
+                    (recipe.analyses.iter().find(|a| a.id == id)).map_or(&[][..], |a| &a.inputs);
+                Configured {
+                    id,
+                    inputs,
+                    label: &l.name,
+                    definition: r.host.definition(l.id),
+                    bound: r.host.settings(l.id),
+                    reads: l.reads,
+                    done: r.done(k),
+                    items: r.items(k),
+                    record: r.recorded(k),
+                    record_said: r.recorded_plainly(k),
+                    why_none: r.why_none(k),
+                    recorded: r.settings_in_bound(k, started).unwrap_or_default(),
+                }
+            })
+            .collect();
+        let stack = Stack {
+            analyses: configured,
+            registry,
+            channels: &r.channels,
+            refused: refused.as_deref(),
+            cited: r.cited_lines(),
+            running: r,
+            recipe,
+        };
+        change = Dialog::new(palette, &mut state.dialog).show(ui, &stack);
+    }
+    let change = change.or_else(|| state.dialog.change.take());
     // The recording's tables in place of the reader's analyses, or the reader's back.
-    if let Some(on) = switch {
+    if let Some(on) = state.dialog.switch.take() {
         let to = match on {
             true => Some(started.clone()),
             false => mine.clone(),
@@ -908,7 +951,7 @@ fn panel(
         },
         other => other,
     };
-    let rebound = r.apply(change, recipe, refused, &decode.registry);
+    let rebound = r.apply(change, recipe, refused, registry);
     // A change of the reader's own lets go of what "Use the recording's settings" kept.
     if refused.is_none() {
         *mine = None;
@@ -922,6 +965,218 @@ fn panel(
         None => decode.wake(),
     }
     ui.ctx().request_repaint();
+}
+
+impl Decode {
+    /// "Add decoder…", then "Use the recording's settings", or "Use my settings" while the
+    /// recording's tables stand in for the reader's analyses: items for a menu the host owns, as a
+    /// page's view has them in its toolbar's ⋯ menu. A host must place them, for nothing else adds
+    /// a decoder; `state` is the decode view's. "Add decoder…" opens the decoder dialog on what can
+    /// be added, and gives the focus back, as it closes, to what had it as the menu opened.
+    /// "Use the recording's settings" is offered where the reader's analyses differ from the
+    /// recording's tables, their order included; a recording without tables has none to go back
+    /// to. Each takes effect as the decode view next draws.
+    pub fn menu(&self, ui: &mut Ui, state: &mut DecodeState) {
+        let g = self.lock();
+        let Phase::Running(r) = &g.phase else {
+            ui.add_enabled(false, Button::new("Add decoder…"));
+            return;
+        };
+        let mine = g.mine.is_some();
+        let can =
+            mine || (!g.started.analyses.is_empty() && r.recipe_differs(&g.started, &g.recipe));
+        drop(g);
+        // What had the focus outside the menu as it opened: kept while the menu shows.
+        let pass = ui.ctx().cumulative_pass_nr();
+        let outside = (ui.memory(|m| m.focused()))
+            .filter(|id| (ui.ctx().read_response(*id)).is_none_or(|r| r.layer_id != ui.layer_id()));
+        let opener = match state.dialog.menu {
+            Some((seen, kept)) if seen + 1 >= pass => kept.or(outside),
+            _ => outside,
+        };
+        state.dialog.menu = Some((pass, opener));
+        if ui.button("Add decoder…").clicked() {
+            state.dialog.add(opener);
+            ui.ctx().request_repaint();
+        }
+        let words = match mine {
+            true => "Use my settings",
+            false => "Use the recording's settings",
+        };
+        if ui.add_enabled(can, Button::new(words)).clicked() {
+            state.dialog.switch = Some(!mine);
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// The analyses `order` lists that read what analysis `k` reads, its own place among them: those
+/// reading the same analysis, or the wire analyses.
+fn siblings(r: &Running, order: &[usize], k: usize) -> Vec<usize> {
+    let reads = r.lanes[k].reads;
+    (order.iter().copied())
+        .filter(|&j| r.lanes[j].reads == reads)
+        .collect()
+}
+
+/// What a track's name's controls asked for this frame: a move to a place among its siblings, its
+/// removal, or its grip let go with the pointer this high.
+enum Named {
+    Move(usize),
+    Remove,
+    Dropped(f32),
+}
+
+/// A track's grip and ⋯ over its name's row, in points wide.
+const GRIP: f32 = 14.0;
+const MORE: f32 = 24.0;
+
+/// Track `label`'s controls over its name, the track drawn at `rect`, its analysis's id `id`: the
+/// name, a button that opens its dialog; a grip before it, which a drag up or down moves among its
+/// siblings, as do the up and down arrows while it has the focus; and a ⋯ after it with Move up and
+/// Move down, each disabled at its end of the siblings, and Remove. `at` is its place among them,
+/// where known, and how many they are. The grip and the ⋯ show over the name's row while the
+/// pointer is over it, or a control of the three has the focus, so the name keeps its width.
+fn name_controls(
+    ui: &mut Ui,
+    palette: &Palette,
+    rect: Rect,
+    label: &str,
+    id: &str,
+    at: (Option<usize>, usize),
+    state: &mut DecodeState,
+) -> Option<Named> {
+    let name = track::name_rect(ui, palette, rect, label);
+    let row = Rect::from_min_max(
+        pos2(rect.left(), name.center().y - track::ROW / 2.0),
+        pos2(
+            name.right() + 2.0 + MORE,
+            name.center().y + track::ROW / 2.0,
+        ),
+    );
+    let base = ui.make_persistent_id(("tickwave track name", id));
+    let (grip_id, more_id) = (base.with("grip"), base.with("more"));
+    let ctx = ui.ctx().clone();
+    let shown = ui.rect_contains_pointer(row)
+        || ui.memory(|m| [base, grip_id, more_id].iter().any(|&i| m.has_focus(i)))
+        || Popup::is_id_open(&ctx, more_id.with("popup"))
+        || ctx.is_being_dragged(grip_id);
+    let mut asked = None;
+    let n = ui.interact(name.expand2(vec2(2.0, 1.0)), base, Sense::click());
+    n.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    // Hue-free: the ink's wash under the pointer, an ink ring for the focus.
+    if n.hovered() {
+        ui.painter().rect_filled(n.rect, 4.0, palette.wash);
+    }
+    if n.has_focus() {
+        let ring = Stroke::new(1.5, palette.ink);
+        ui.painter()
+            .rect_stroke(n.rect, 4.0, ring, StrokeKind::Outside);
+    }
+    let n = n.on_hover_text(format!("{label}: its ports and settings"));
+    if n.clicked() {
+        state.dialog.edit(id, base);
+    }
+    if !shown {
+        return None;
+    }
+    let (place, count) = at;
+    // On the surface, so the name under it doesn't show through; its sign drawn, not set in the
+    // host's font, which may lack the grip's dots.
+    let control = |r: Rect, grip: bool| {
+        let p = ui.painter();
+        p.rect_filled(r, 4.0, palette.surface);
+        p.rect_stroke(r, 4.0, Stroke::new(1.0, palette.hair), StrokeKind::Inside);
+        let dots: &[(f32, f32)] = match grip {
+            true => &[
+                (-2.0, -4.0),
+                (2.0, -4.0),
+                (-2.0, 0.0),
+                (2.0, 0.0),
+                (-2.0, 4.0),
+                (2.0, 4.0),
+            ],
+            false => &[(-4.0, 0.0), (0.0, 0.0), (4.0, 0.0)],
+        };
+        for &(x, y) in dots {
+            p.circle_filled(r.center() + vec2(x, y), 1.0, palette.ink);
+        }
+    };
+    let inset = |r: Rect| r.shrink2(vec2(0.0, 2.0));
+    let grip_rect = inset(Rect::from_min_max(
+        row.left_top(),
+        pos2(row.left() + GRIP, row.bottom()),
+    ));
+    let g = ui.interact(grip_rect, grip_id, Sense::click_and_drag());
+    g.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Move {label}")));
+    control(grip_rect, true);
+    if g.has_focus() {
+        let ring = Stroke::new(1.5, palette.ink);
+        ui.painter()
+            .rect_stroke(grip_rect, 4.0, ring, StrokeKind::Outside);
+        // The arrows move the track, not the focus.
+        let filter = EventFilter {
+            vertical_arrows: true,
+            ..EventFilter::default()
+        };
+        ui.memory_mut(|m| m.set_focus_lock_filter(grip_id, filter));
+        let (up, down) = ui.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
+            )
+        });
+        if let Some(k) = place {
+            if up && k > 0 {
+                asked = Some(Named::Move(k - 1));
+            }
+            if down && k + 1 < count {
+                asked = Some(Named::Move(k + 1));
+            }
+        }
+    }
+    if g.dragged() {
+        ctx.set_cursor_icon(CursorIcon::Grabbing);
+    } else if g.hovered() {
+        ctx.set_cursor_icon(CursorIcon::Grab);
+    }
+    if g.drag_stopped()
+        && let Some(p) = g.interact_pointer_pos()
+    {
+        asked = Some(Named::Dropped(p.y));
+    }
+    g.on_hover_text(format!("Move {label}: drag it up or down, or press ↑ or ↓"));
+    let more_rect = inset(Rect::from_min_max(
+        pos2(name.right() + 2.0, row.top()),
+        row.right_bottom(),
+    ));
+    let m = ui.interact(more_rect, more_id, Sense::click());
+    m.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("More for {label}")));
+    control(more_rect, false);
+    if m.has_focus() {
+        let ring = Stroke::new(1.5, palette.ink);
+        ui.painter()
+            .rect_stroke(more_rect, 4.0, ring, StrokeKind::Outside);
+    }
+    Popup::menu(&m).show(|ui| {
+        let up = place.is_some_and(|k| k > 0);
+        let down = place.is_some_and(|k| k + 1 < count);
+        if ui.add_enabled(up, Button::new("Move up")).clicked() {
+            asked = place.map(|k| Named::Move(k - 1));
+        }
+        if ui.add_enabled(down, Button::new("Move down")).clicked() {
+            asked = place.map(|k| Named::Move(k + 1));
+        }
+        let remove = ui.button("Remove");
+        if remove
+            .on_hover_text(format!("Remove {label}, and every decoder that reads it"))
+            .clicked()
+        {
+            asked = Some(Named::Remove);
+        }
+    });
+    m.on_hover_text(format!("More for {label}"));
+    asked
 }
 
 /// An alias's marker as the graph draws it.

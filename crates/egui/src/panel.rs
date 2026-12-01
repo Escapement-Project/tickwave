@@ -34,12 +34,9 @@
 //! know as ·: characters a host's fonts all hold. The character under the pointer lights its item's
 //! span, and a click selects that item. Its ⋯ menu copies the lines, each after its start.
 //!
-//! The Decoders tab, where a decode view gives the panel its analyses as bound (`stack`), shows
-//! each analysis as a row under the one it reads, with how far its pass has come; its name opens
-//! its form under it, its ports and settings, saved as one change. "+ Add decoder" opens a list,
-//! filtered as the reader types, of what can be added: a decoder reading the recording's channels,
-//! one reading an analysis there, or a preset stack; taking one opens its form in place of the
-//! rows. Its host acts on what the reader changes there.
+//! The panel holds the decode's results alone: the decoders are set in the decoder dialog, which a
+//! track's name and the host's menu open (`Decode::menu`). With nothing decoded, Selected says how
+//! to add a decoder.
 //!
 //! The panel keeps its own reading of each analysis's store, and its tabs draw from that, so a
 //! selection, a filter or another analysis chosen costs a few lookups, however many items the
@@ -67,12 +64,9 @@ use escapement_tickwave_view::readouts::format_interval;
 
 use crate::palette::Palette;
 
-mod pick;
-mod stack;
+pub(crate) mod pick;
 
 pub use escapement_tickwave_present::{LINE_AT_MOST, READ_AT_MOST};
-use stack::StackState;
-pub(crate) use stack::{Configured, Stack};
 
 /// The collapse control's size, and the height of the row it heads.
 const CONTROL: f32 = 24.0;
@@ -186,8 +180,6 @@ pub enum Tab {
     List,
     /// One analysis's text, joined into lines.
     Text,
-    /// The analyses as bound, their settings, and what can be added.
-    Decoders,
 }
 
 /// What the panel shows and keeps between frames. Its host owns it, as it owns a graph's
@@ -220,8 +212,6 @@ pub struct PanelState {
     read_at: Option<u64>,
     /// The span the List lists in place of the window, where it lists one.
     pub(crate) span: Option<Spanned>,
-    /// What the Decoders tab keeps between frames.
-    stack: StackState,
     /// The reader asked to zoom to the selected item; its host takes it.
     pub(crate) frame: bool,
 }
@@ -233,7 +223,6 @@ impl PanelState {
         *self = PanelState {
             tab: self.tab,
             collapsed: self.collapsed,
-            stack: std::mem::take(&mut self.stack),
             ..PanelState::default()
         };
     }
@@ -249,8 +238,6 @@ pub struct Panel<'a> {
     under: Option<f32>,
     timebase: Ratio,
     map: Mapping,
-    /// The analyses as bound, for the Decoders tab.
-    stack: Option<Stack<'a>>,
     /// What the List can list besides the window.
     spans: Option<Spans<'a>>,
 }
@@ -279,15 +266,8 @@ impl<'a> Panel<'a> {
             under: None,
             timebase,
             map,
-            stack: None,
             spans: None,
         }
-    }
-
-    /// The analyses as bound, which the Decoders tab shows and changes.
-    pub(crate) fn stack(mut self, stack: Stack<'a>) -> Self {
-        self.stack = Some(stack);
-        self
     }
 
     /// What the List can list besides the window, for its "Items over" dropdown.
@@ -884,6 +864,9 @@ impl<'a> Panel<'a> {
         });
         let Some((a, item)) = found else {
             let note = match self.state.selected {
+                None if self.analyses.is_empty() => {
+                    "Nothing decoded yet: add a decoder with Add decoder…."
+                }
                 None => "Select an item on a track to see it here.",
                 Some(_) => "The item selected is not decoded here.",
             };
@@ -1145,13 +1128,8 @@ impl Widget for Panel<'_> {
                     (Tab::Selected, "Selected"),
                     (Tab::List, "List"),
                     (Tab::Text, "Text"),
-                    (Tab::Decoders, "Decoders"),
                 ];
-                let stacked = self.stack.is_some();
-                for (tab, name) in tabs
-                    .into_iter()
-                    .filter(|(t, _)| stacked || *t != Tab::Decoders)
-                {
+                for (tab, name) in tabs {
                     if self.toggle(ui, self.state.tab == tab, name).clicked() {
                         self.state.tab = tab;
                     }
@@ -1167,7 +1145,6 @@ impl Widget for Panel<'_> {
                     Tab::Selected => self.selected_tab(ui, &mut lit, &mut go),
                     Tab::List => self.list_tab(ui, &mut lit, &mut go),
                     Tab::Text => self.text_tab(ui, &mut lit, &mut go),
-                    Tab::Decoders => self.decoders_tab(ui),
                 }
             });
         }

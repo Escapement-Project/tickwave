@@ -1555,7 +1555,7 @@ fn setting_json(v: &Setting) -> Json {
     }
 }
 
-/// Setting `d` as the Decoders tab shows it: its label, its type's bounds, its default, the value
+/// Setting `d` as the decoder dialog shows it: its label, its type's bounds, its default, the value
 /// `held`, and, where it differs from them, the recording's value in words (`recorded`) or, where
 /// the recording names no analysis of its id, its decoder's default (`by_default`).
 fn setting_info(
@@ -1656,7 +1656,7 @@ fn table_json(a: &recipe::Analysis) -> Json {
     json!({"id": a.id, "decoder": a.decoder, "version": a.version, "label": a.label, "inputs": inputs, "settings": settings})
 }
 
-/// A setting's value as a Decoders tab's form holds it (`settings::typed`).
+/// A setting's value as a decoder dialog's form holds it (`settings::typed`).
 fn setting_text(decl: &SettingDecl, v: &Setting) -> Json {
     match settings::typed(decl, v) {
         Some(Typed::Flag(b)) => json!(b),

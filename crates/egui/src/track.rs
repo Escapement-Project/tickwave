@@ -81,6 +81,15 @@ pub fn gutter(ui: &Ui, palette: &Palette, name: &str, schema: &Schema) -> f32 {
     (2.0 * GUTTER_PAD + measure(name.to_owned()) + widest).ceil()
 }
 
+/// Where a track drawn at `rect` draws its analysis's name, `name`: at the gutter's left, across
+/// its first row's middle.
+pub(crate) fn name_rect(ui: &Ui, palette: &Palette, rect: Rect, name: &str) -> Rect {
+    let galley =
+        (ui.painter()).layout_no_wrap(name.to_owned(), palette.labels.clone(), palette.ink);
+    let at = pos2(rect.left() + GUTTER_PAD, rect.top() + ROW / 2.0);
+    Align2::LEFT_CENTER.anchor_size(at, galley.size())
+}
+
 /// The roles a decoder declares, as a graph takes them: named, labelled with their names, with
 /// no look of their own, so the host's or the sidecar's look for the name draws them.
 pub fn decoder_roles(schema: &Schema) -> Vec<Role> {
@@ -295,7 +304,7 @@ impl Widget for Track<'_> {
         };
         // The analysis's name at the gutter's left, and each named row's beside it, as a lane's.
         painter.text(
-            pos2(rect.left() + GUTTER_PAD, row(0).center().y),
+            name_rect(ui, p, rect, self.name).left_center(),
             Align2::LEFT_CENTER,
             self.name,
             p.labels.clone(),

@@ -58,7 +58,7 @@ pub struct Aliased {
     pub analysis: Option<usize>,
     pub anchor: i64,
     pub look: Look,
-    /// Where it stands, as the Decoders tab says it.
+    /// Where it stands, as the decoder dialog says it.
     pub state: String,
     pub deriving: bool,
     pub annotation: Annotation,
@@ -579,7 +579,7 @@ impl Running {
         }
     }
 
-    /// Each alias's id and where it stands, as the Decoders tab says it.
+    /// Each alias's id and where it stands, as the decoder dialog says it.
     pub fn cited_lines(&self) -> Vec<(String, String)> {
         (self.cites.iter())
             .filter(|c| !c.watched)
@@ -588,7 +588,7 @@ impl Running {
     }
 }
 
-/// Where a cited item stands, as the Decoders tab says it.
+/// Where a cited item stands, as the decoder dialog says it.
 fn state_of(state: &Cited) -> String {
     match state {
         Cited::Current { record: true, .. } => "current, from the decode record".into(),
