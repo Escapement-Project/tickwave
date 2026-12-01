@@ -690,8 +690,10 @@ async function citeFirst(page: Page, citation: string, strip: boolean): Promise<
   );
 }
 
-/** The item selected once the citation settles, or the panel's note on why none is. */
-const citedOrWhy = async (view: Locator) => (await item(view))?.citation ?? (await view.locator(".panel .note").textContent());
+/** The item selected once the citation settles, or the panel's note on why none is: read at once,
+ * as a selection made between two reads takes the note away and a wait for it would never end. */
+const citedOrWhy = (view: Locator) =>
+  view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation ?? v.shadowRoot!.querySelector(".panel .note")?.textContent ?? null);
 
 // swd-long's record draws a window of 12 ms, which a citation from the whole recording answers for
 // 1000 points, at the plot's 257 points: the decode derives none of it.
@@ -1439,14 +1441,17 @@ for (const width of [1280, 390, 320]) {
     await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${recipe}\n${sessions}`);
     await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
     await settled(view);
-    // A selection, so the span dropdown offers it.
+    // A selection, so the span dropdown offers it. Across the plot's middle: the line on the decode
+    // record can come in above the plot after the view has settled, moving it down.
     const box = (await view.locator(".plot").boundingBox())!;
+    const y = box.y + box.height / 2;
     await page.keyboard.down("Shift");
-    await page.mouse.move(box.x + box.width * 0.5, box.y + 20);
+    await page.mouse.move(box.x + box.width * 0.5, y);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width * 0.7, box.y + 20, { steps: 4 });
+    await page.mouse.move(box.x + box.width * 0.7, y, { steps: 4 });
     await page.mouse.up();
     await page.keyboard.up("Shift");
+    expect(await view.evaluate((v) => (v as unknown as { selection: unknown }).selection), "Shift-drag selected a span").not.toBeNull();
     await panelButton(view).click();
     await view.locator("[role=tab][data-tab=list]").click();
     const bar = view.locator(".panel .tab-bar");
