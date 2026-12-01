@@ -476,12 +476,13 @@ together, since a part lies inside its item. A row of summary kinds, such as SWD
 groups, keeps its boxes at every zoom beside the other rows' bands, from the decode record or as the
 pass hands them over, wherever few enough fall in the window to stand 3 px apart; they select as any
 box does. Zoomed in, each item is a box with its fullest label that fits, and the parts row shows
-each part, in the colour of the role that drives it, with its value or, once they're wide enough,
-its bits. A channel on a port that several drivers take turns on, such as SWD's SWDIO or cJTAG's
-TMSC, is drawn in the look of the role that drives each part of its analysis's items. Input not
-decoded yet is hatched, and lost input shaded. A condition is outlined in the attention ink, and a
-window decoded ahead of the pass is pale and dashed, its paint on the wire too. After a change of
-settings the window on screen decodes so at once, and is exact once the pass has passed it.
+each part, in the colour of the role that drives it, with its value or, once every cell of its bits
+is as wide as a digit's ink and a pixel, its bits. A channel on a port that several drivers take
+turns on, such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the role that drives each
+part of its analysis's items. Input not decoded yet is hatched, and lost input shaded. A condition
+is outlined in the attention ink, and a window decoded ahead of the pass is pale and dashed, its
+paint on the wire too. After a change of settings the window on screen decodes so at once, and is
+exact once the pass has passed it.
 
 A recording whose bundle has the tables can lay its tracks out from its first frame when the page
 gives neither `annotations` nor `annotationsText`. A bundle that holds a decode record (DECODING.md,
