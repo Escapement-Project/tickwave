@@ -2006,6 +2006,42 @@ fn a_wire_ports_chooser_puts_it_on_another_channel() {
     h.get_by_label("SWCLK and SWDIO are on the same channel, SWDIO.");
 }
 
+/// Escape in a form while one of its dropdowns is open closes the dropdown alone; pressed again, it
+/// closes the form.
+#[test]
+fn escape_closes_a_forms_open_dropdown_before_the_form() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    let mut h = configuring(SWD, 0..1_000_000);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    h.get_by_label("Decoders").click();
+    h.run_steps(2);
+    h.get_by_label("▸ SWD").click();
+    h.run_steps(2);
+    (h.get_all_by_role(Role::ComboBox))
+        .find(|n| n.accesskit_node().value().as_deref() == Some("SWCLK"))
+        .expect("SWCLK's chooser")
+        .click();
+    h.run_steps(2);
+    let open = |h: &Harness<'_, Configuring>| {
+        (h.query_all_by_label("SWDIO (1,874 edges)"))
+            .any(|n| n.accesskit_node().role() == Role::Button)
+    };
+    assert!(open(&h), "the chooser's list open");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(!open(&h), "the list closed");
+    h.get_by_label("▾ SWD");
+    h.get_by_label("Save");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.get_by_label("▸ SWD");
+    assert!(h.query_by_label("Save").is_none(), "the form closed");
+}
+
 /// An item its track marks says why in the Selected tab, and the List's Kinds list offers those
 /// items alone, saying what it shows.
 #[test]

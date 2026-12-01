@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Align, Button, ComboBox, Grid, Layout, ScrollArea, TextEdit, Ui};
+use egui::{Align, Button, ComboBox, Grid, Layout, Popup, ScrollArea, TextEdit, Ui};
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
 use escapement_tickwave_decode::{Bound, Definition, InputId, Setting, SettingDecl, SettingType};
 use escapement_tickwave_present::decoding::settings::{
@@ -94,6 +94,8 @@ pub(crate) struct StackState {
     /// What "+ Add decoder" took, by its words, latest first: what it offers first while nothing
     /// is typed.
     recent: Vec<String>,
+    /// A dropdown, list or menu was open as this frame began: Escape closes it, and not the form.
+    popped: bool,
 }
 
 /// A form: an analysis's, under its row, or what is being added, in place of the rows.
@@ -188,6 +190,8 @@ impl Panel<'_> {
             return;
         };
         let mut change = None;
+        // Before any of the tab's own close on this frame's Escape.
+        self.state.stack.popped = Popup::is_any_open(ui.ctx());
         // A form saved last frame closes, unless the decode refused its change.
         if let Some(form) = self.state.stack.form.as_mut().filter(|f| f.saved) {
             form.saved = false;
@@ -593,7 +597,8 @@ impl Panel<'_> {
                 }
             })
         });
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) && matches!(act, Act::Keep) {
+        let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if escaped && !self.state.stack.popped && matches!(act, Act::Keep) {
             act = Act::Cancel;
         }
         act
