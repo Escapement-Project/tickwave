@@ -10,6 +10,20 @@ WAITs, how long they lasted, and how the retry was answered, or that none came. 
 its run, and a transfer's acknowledge part says its acknowledge. A recording's decode record from
 an earlier version is stale until `tickwave decode --record` writes it again.
 
+A view shows fewer controls, one for each job. Fit and the zoom steps are in the toolbar's ⋯ menu,
+which names their keys, and each tab of the side panel keeps its other actions in a ⋯ menu of its
+own. The List picks its analysis and what it lists from dropdowns, and its kinds from a list you
+filter by typing. It can list the selection, the span from cursor A to B, or the selected session:
+the decoder decodes that span for it, whatever the plot shows. "+ Add decoder" finds a decoder or a
+stack as you type and opens its form, which names each setting in words, with the name a recipe
+gives it on hover. An added decoder opens the same form, and Save makes its changes at once. The
+stepper on the toolbar steps through the selected item's kind. Shift-drag on the plot selects a
+span, and a double click on a decoded item zooms to it. In a view at least 1200 px wide, the panel
+opens beside the plot. A view that names its sidecar has one Download control, for the recording and
+its files.
+
+A part's bits show once each of them fits, so they no longer overlap where one of them is wider.
+
 ## v0.1.2
 
 Protocol decoding, in the native renderer. Decoders for SWD, JTAG and cJTAG, with JTAG-DP, ADIv5

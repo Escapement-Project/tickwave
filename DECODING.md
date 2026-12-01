@@ -258,8 +258,8 @@ A definition gives three versions of the decoder, besides the contract version i
   within it.
 - **Output**: within a major, raised each time the items it emits for some input change, or its
   schema's kinds, fields, sequences, links, roles, reasons, needs or causes do. A label's wording, a
-  row's name, a sentence about a setting or a port's saying that drivers share it changes no
-  output.
+  row's name, a setting's label or a sentence about it, or a port's saying that drivers share it
+  changes no output.
 - **State**: raised each time the bytes it writes for its state change, for some input, or what it
   makes of them. 0 where it writes no state.
 

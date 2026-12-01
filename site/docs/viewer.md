@@ -36,10 +36,10 @@ the span it opens at, and the trace's colour. The view starts that way wherever 
 nothing else. Bundled into the recording, the sidecar goes with it, so a recording downloaded from
 a page opens here as the page showed it.
 
-A view on a page may offer Download beside Open, and Annotations where it has a sidecar. Download
-saves the recording as the page serves it, its bundled sidecar with it. Annotations opens a list
-of the sidecar's files: the hand-written file, then each file it includes. Each link saves one
-file under its own name.
+A view on a page may offer Download beside Open. It saves the recording as the page serves it, its
+bundled sidecar with it. Where the page names a sidecar of its own, Download opens a list instead:
+the recording, then the sidecar's files, the hand-written file first, then each file it includes.
+Each link saves one file under its own name.
 
 A recording can hold a channel this viewer can't read, such as one a newer tool wrote in a way
 this version doesn't know. Its row keeps its place and says it is unavailable, and nothing of it
@@ -74,18 +74,21 @@ frame at 60 Hz.
 
 Zoomed out, a decoder's track shades the columns where its items start. The pointer on one washes it
 and its tip says a click zooms in. Click or tap one to zoom in on it until its items show as boxes.
-Click or tap a box to select its item and see it in full in the panel. There, "zoom to it" zooms in
-until the item fills most of the view and its label shows.
+Click or tap a box to select its item and see it in full in the panel. Double-click the box, or
+choose Zoom to it from the ⋯ menu beside the item's citation, to zoom in until the item fills most
+of the view and its label shows.
 
 With the view focused, the left and right arrow keys move it, an eighth of the span shown at a
 time, or half with Shift. Each move glides into place as a zoom step does, and a key held down
-glides on. The up and down arrows, or plus and minus, zoom in and out. Home and the Fit button
-show the whole capture, and every analog channel's whole range. Escape clears the cursors and the
+glides on. The up and down arrows, or plus and minus, zoom in and out. Home shows the whole capture,
+and every analog channel's whole range. The ⋯ menu beside the Panel button does these too: Fit the
+whole capture, Zoom in and Zoom out. Escape clears the cursors and the
 selection. Tab to the view, and it shows these keys for a few seconds. A key held with Alt, Ctrl or
 Cmd is left to the browser, so Alt with an arrow still goes back or forward.
 
-The toolbar, with zoom, Fit and the Panel button, stays at the top of the window while any of the
-plot is on screen.
+The toolbar, with the Panel button, its ⋯ menu and the stepper, stays at the top of the window while
+any of the plot is on screen. In a view at least 1200 px wide, the panel opens beside the plot rather
+than under it, and the plot keeps its scale as it does: its right end comes in.
 
 ## Reading a channel
 
@@ -190,8 +193,8 @@ minus zoom it. Enter fits it to the values in view, and Home shows its whole ran
 A click places cursor A, and the next click cursor B. A tap does the same, and the readout under the
 view says so after the first. With the view focused, Enter places them at
 the middle of the view. On a view with a decoder's tracks, Enter selects the decoded item under
-cursor A instead, placing A at the middle first if there is none, and opens the panel. Previous and
-next in the panel step on from there. Shift+Enter places cursor B at the middle of the view. A
+cursor A instead, placing A at the middle first if there is none, and opens the panel. The
+stepper's ‹ and › step on from there. Shift+Enter places cursor B at the middle of the view. A
 cursor snaps to an edge within a few pixels on the row clicked. A click on the annotation lane at
 the top, between its notes, places one too.
 
@@ -203,29 +206,35 @@ line, removes the cursors and the selection, as Escape does. The readout keeps t
 taken, so once a selection has shown its lines, a new one, Clear or a cursor moves nothing on the
 page.
 
-Drag along the time axis to select a span. The plot says so as the pointer comes onto the axis,
-until you have done it once. The readout gives its length and counts each channel's edges in it. For
+Drag along the time axis to select a span, or hold Shift and drag anywhere on the plot. The plot
+says so as the pointer comes onto the axis, until you have done it once. The readout gives its
+length and counts each channel's edges in it. For
 one channel it measures the clock: how many periods there are, their least, median and greatest, and
 the running clock. That is the clock's rate and period with the pauses left out. A span with more
 than 2,097,152 different periods, far more than a clock has, gets no median, and its running clock
 is the mean of every period, the pauses with them. The readout says so.
+
+The panel's List can list the items in the selection, between cursors A and B, or in a selected
+session, wherever the view is: choose which from its dropdown, and the decoder decodes that span for
+it. It decodes at most 150,000 items at a time, and says so where a span holds more.
 
 ## Annotations
 
 A recording can come with annotations, from its sidecar: named spans and points, shown above the
 channels. Click an annotation's label to show its span.
 
-The menu beside the zoom buttons steps through one kind of annotation, such as every WAIT a target
+The stepper at the toolbar's end steps through one kind of annotation, such as every WAIT a target
 answered. It starts at the kind of the annotation the view opened at, or else the kind of the
-sidecar's first one. From the whole recording, next goes to the first and previous to the last.
-Zoomed in, next goes to the first that starts in view or after it, and previous to the last that
-starts in view or before it. With a decoded item selected that one of them names, such as a
-session, the steps go on from it.
+sidecar's first one. From the whole recording, › goes to the first and ‹ to the last. Zoomed in, ›
+goes to the first that starts in view or after it, and ‹ to the last that starts in view or before
+it. With a decoded item selected that one of them names, such as a session, the steps go on from
+it. With one selected that none names, the stepper shows the item's kind, and ‹ and › step through
+that kind's items, looking past the view where it holds no other.
 
 An annotation can paint its channels in a role, such as who drives a line: the probe, the target,
 or neither. The line takes the role's colour, weight and dash over the annotation's span. The
 sidecar declares its roles, each with a label and a look of its own, which a page can restyle. A
-key beside the zoom buttons lists every role, as its lines are drawn.
+key on the toolbar lists every role, as its lines are drawn.
 
 ## Editing annotations
 
@@ -254,11 +263,14 @@ changes only what you change: the file keeps its comments, its order and its lay
 
 The Panel button on a view's toolbar opens its panel, and its Decoders tab changes what the view
 decodes. On a recording that decodes nothing yet, such as a capture you have just converted, it
-opens there, with the list of decoders to add in sight. Each channel you can give a decoder is
-listed with how many edges it has, and a new decoder's clock starts on the channel with clearly the
-most. Where a decoder finds nothing, the tab says why if the channels tell, such as two of its
-inputs on the same channel. On the Open page, a change you make there goes into the sidecar's
-`[[decode]]` tables too, so saving the sidecar keeps it.
+opens there. "+ Add decoder" finds a decoder, or a stack of them, as you type its name, and opens
+its form: a channel for each input, each listed with how many edges it has, and each setting named
+in words, with its default beside it. Hover over a setting's name to see the key a recipe uses for
+it. A new decoder's clock starts on the channel with clearly the most edges. Save adds it. Each
+decoder added has a row, whose name opens the same form to change it, and × removes it. Where a
+decoder finds nothing, its row says why if the channels tell, such as two of its inputs on the same
+channel. On the Open page, a change you make there goes into the sidecar's `[[decode]]` tables too,
+so saving the sidecar keeps it.
 
 A page can cite an item the sidecar's `[[decode]]` tables decode, such as one SWD transfer, by the
 citation the panel shows for it, without an annotation of its own. Its inset shows the item under

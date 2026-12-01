@@ -22,7 +22,8 @@ whatever reads the recording takes it over each item's span, as an inset takes a
 value as a label writes it. A label may name a field of the item a link points to, which it shows
 once that item has closed: `Schema::heading_with` takes a lookup of the closed items. A time
 setting (`SettingDecl::time`) is given with its unit and binds to the nearest whole number of the
-timeline's ticks, which `Bound::time` reads; `Source::tick` says how long a tick is.
+timeline's ticks, which `Bound::time` reads; `Source::tick` says how long a tick is. A setting's
+`label` is the words a form names it by; a recipe, a sidecar and a record give it by its name.
 
 The `Decoder` a definition's factory makes runs a turn at a time. A turn takes the input that is
 ready and emits operations: it opens items, gives them fields and sequences, links them to other

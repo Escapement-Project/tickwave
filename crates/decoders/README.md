@@ -143,7 +143,8 @@ where bursts mix lengths, they centre on none of them.
 ## Settings
 
 Each setting gives what a decoder can't learn from a recording that starts partway through a
-session, or a choice the wire leaves open:
+session, or a choice the wire leaves open. A recipe names each by its key, below; a form shows its
+label, "Turnaround cycles" for `turnaround`:
 
 - `swd`: `turnaround`, one to four cycles, and `orundetect`, as they stand where the recording
   starts. Writes to DLCR and CTRL/STAT on the wire change both from there.
