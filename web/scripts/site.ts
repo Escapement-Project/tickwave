@@ -227,17 +227,23 @@ const footer = shaped("footer.html", [["</div></footer>", 1]]).replace(
 );
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** Each page's published address, in the order written, for the sitemap. */
+const addresses: string[] = [];
+
 function page(path: string, opts: { title: string; description: string; kind: string; content: string }): void {
   const root = path.includes("/") ? "../" : "";
+  // Where the page is published: a directory's index by the directory, as search shows it.
+  const url = `${PUBLISHED}/tickwave/${path.replace(/(^|\/)index\.html$/, "$1")}`;
+  addresses.push(url);
   const html = layout.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
     switch (key) {
       case "title":
         return esc(opts.title);
       case "description":
         return esc(opts.description);
-      // Where the page is published, which a link preview names.
+      // Where the page is published, which a link preview names and the canonical link gives.
       case "url":
-        return esc(`${PUBLISHED}/tickwave/${path === "index.html" ? "" : path}`);
+        return esc(url);
       // The link preview's card, which the site's design/build.py draws.
       case "card":
         return esc(`${PUBLISHED}/tickwave/card-tickwave.png`);
@@ -278,9 +284,9 @@ function highlightBlocks(html: string, name: string): string {
   });
 }
 
-// HTML pages say their description and kind in comments at the top. A page's title is its name in
-// the header's group, and tickwave's main page is tickwave's. A code block marked with its language
-// is highlighted.
+// HTML pages say their description and kind in comments at the top, and may say their title. A
+// page's title is otherwise its name in the header's group, and tickwave's main page is tickwave's.
+// A code block marked with its language is highlighted.
 for (const name of ["index.html", "open.html"]) {
   const text = readFileSync(join(site, "pages", name), "utf8");
   const meta = (key: string) => {
@@ -288,7 +294,7 @@ for (const name of ["index.html", "open.html"]) {
     if (!m) throw new Error(`site/pages/${name}: no ${key}`);
     return m[1];
   };
-  const title = titled(name === GROUP[0].href ? null : GROUP.find((g) => g.href === name)!.name);
+  const title = /<!-- title: (.*?) -->/.exec(text)?.[1] ?? titled(name === GROUP[0].href ? null : GROUP.find((g) => g.href === name)!.name);
   const content = highlightBlocks(text, name)
     .replace(/^<!-- \w+: .*? -->\n/gm, "")
     .replace("<!-- mark -->", () => plateMark)
@@ -427,5 +433,15 @@ ${DOCS.filter((d) => d.group === g.id)
 </div>
 </div>`,
 });
+
+// The sitemap: every page, by the address its canonical link gives.
+writeFileSync(
+  join(out, "sitemap.xml"),
+  `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${addresses.map((a) => `<url><loc>${esc(a)}</loc></url>`).join("\n")}
+</urlset>
+`,
+);
 
 console.log(`site: ${out}`);

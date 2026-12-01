@@ -441,10 +441,10 @@ test("the docs' index lists each doc with what it covers, in the project's marku
   await expect(page).toHaveURL(/docs\/format\.html$/);
 });
 
-test("each page is titled by its name, tickwave's and the project's", async ({ page }) => {
+test("each page is titled by its name, tickwave's and the project's, and the Open page by its task", async ({ page }) => {
   for (const [path, title] of [
     ["index.html", "tickwave – Escapement Project"],
-    ["open.html", "Open – tickwave – Escapement Project"],
+    ["open.html", "Open sigrok, VCD and Saleae captures in your browser – tickwave"],
     ["docs/index.html", "Docs – tickwave – Escapement Project"],
     ["docs/annotations.html", "Sidecar – tickwave – Escapement Project"],
   ]) {
@@ -453,15 +453,17 @@ test("each page is titled by its name, tickwave's and the project's", async ({ p
   }
 });
 
-test("each page names itself to a link preview, by its title, its description, its published address and the card", async ({ request, baseURL }) => {
+test("each page names itself to a link preview and to search, by its title, its description, its published address and the card", async ({ request, baseURL }) => {
   for (const [path, url] of [
     ["index.html", "https://escapement-project.github.io/tickwave/"],
     ["open.html", "https://escapement-project.github.io/tickwave/open.html"],
+    ["docs/index.html", "https://escapement-project.github.io/tickwave/docs/"],
     ["docs/format.html", "https://escapement-project.github.io/tickwave/docs/format.html"],
   ]) {
     const html = await (await request.get(new URL(`${SITE}${path}`, baseURL).href)).text();
     const meta = (attr: string, key: string) => new RegExp(`<meta ${attr}="${key}" content="([^"]*)">`).exec(html)?.[1];
     const title = /<title>([^<]*)<\/title>/.exec(html)?.[1];
+    expect([...html.matchAll(/<link rel="canonical" href="([^"]*)">/g)].map((m) => m[1]), path).toEqual([url]);
     expect(meta("property", "og:title"), path).toBe(title);
     expect(meta("property", "og:description"), path).toBe(meta("name", "description"));
     expect(meta("property", "og:description")?.length, path).toBeGreaterThan(20);
@@ -477,6 +479,22 @@ test("each page names itself to a link preview, by its title, its description, i
   expect(card.ok()).toBe(true);
   const png = await card.body();
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+});
+
+test("the sitemap lists every page once, by the address its canonical link gives", async ({ request, baseURL }) => {
+  const PUBLISHED = "https://escapement-project.github.io/tickwave/";
+  const xml = await (await request.get(new URL(`${SITE}sitemap.xml`, baseURL).href)).text();
+  expect(xml).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>\n<urlset xmlns="http:\/\/www.sitemaps.org\/schemas\/sitemap\/0.9">\n/);
+  const locs = [...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
+  expect(new Set(locs).size).toBe(locs.length);
+  // The overview, the Open page, the docs' index and each doc the search knows.
+  const { docs } = (await (await request.get(new URL(`${SITE}docs/search.json`, baseURL).href)).json()) as { docs: [string, string][] };
+  expect([...locs].sort()).toEqual([PUBLISHED, `${PUBLISHED}open.html`, `${PUBLISHED}docs/`, ...docs.map(([, href]) => `${PUBLISHED}docs/${href}`)].sort());
+  for (const loc of locs) {
+    const path = loc.slice(PUBLISHED.length).replace(/(^|\/)$/, "$1index.html");
+    const html = await (await request.get(new URL(`${SITE}${path}`, baseURL).href)).text();
+    expect(/<link rel="canonical" href="([^"]*)">/.exec(html)?.[1], path).toBe(loc);
+  }
 });
 
 test("a doc's headings link to themselves from h2 down, and its source line names the file it comes from", async ({ page, request }) => {
