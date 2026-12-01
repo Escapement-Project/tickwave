@@ -252,20 +252,25 @@ test("zoomed out, the List says to zoom in, its menu's Copy and Download disable
   await expect(menuButton(view, "list")).toBeFocused();
 });
 
-test("over a recording with nothing to decode, the Panel button opens the Decoders tab, which adds a decoder; no decode loads before it", async ({ page }) => {
+test("over a recording with nothing to decode, the Panel button says where to add a decoder, and the toolbar's Add decoder… adds one; no decode loads before it", async ({ page }) => {
   const asked: string[] = [];
   page.on("request", (r) => asked.push(r.url()));
   const view = await open(page, "src=fixtures/identify-swd.tickwave");
   expect(asked.filter((u) => u.includes("tickwave-decode"))).toEqual([]);
   await panelButton(view).click();
-  await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Decoders");
+  await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Selected");
   const body = view.locator(".panel .body");
-  await expect(body).toContainText("Nothing decoded yet: add a decoder with + Add decoder.");
-  await pick(view, "decoders", "swd", /^SWD$/);
-  await body.locator(".form").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(body).toContainText("Nothing decoded yet: add a decoder with Add decoder… in the ⋯ menu beside Panel.");
+  expect(asked.filter((u) => u.includes("tickwave-decode"))).toEqual([]);
+  await fromMenu(view, "toolbar", "Add decoder…");
+  const d = view.locator("dialog.decoder-dialog");
+  await d.locator("input.find").fill("swd");
+  await d.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SWD$/ }) }).click();
+  await d.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { decoder: string }[] }).decoders.map((d) => d.decoder))).toEqual(["swd"]);
-  await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Decoders");
-  await expect(body.locator(".analysis .open")).toHaveText(["▸ SWD"]);
+  await expect(d).toBeHidden();
+  await expect(view.locator(".track-name > button.name")).toHaveAttribute("aria-label", "SWD");
+  await expect(body).toContainText("Select an item on a track to see it here.");
 });
 
 test.describe("on a phone", () => {
@@ -391,15 +396,15 @@ test("the tabs are a tablist the arrows move along; Tab reaches it after the plo
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   await view.locator(".plot").focus();
-  // Past the plot's own controls, its rows' handles, and before the readout.
+  // Past the plot's own controls, its rows' handles and its tracks' names, and before the readout.
   const stops: (string | null)[] = [];
   for (let k = 0; k < 20 && stops.at(-1) !== "tab:Selected"; k++) {
     await page.keyboard.press("Tab");
     stops.push(await active(view));
   }
   expect(stops.at(-1)).toBe("tab:Selected");
-  expect(stops.slice(0, -1).every((s) => s?.startsWith("separator:") || s?.startsWith("scale"))).toBe(true);
-  for (const [key, tab] of [["ArrowRight", "List"], ["ArrowRight", "Text"], ["ArrowRight", "Decoders"], ["ArrowRight", "Selected"], ["End", "Decoders"], ["ArrowLeft", "Text"], ["Home", "Selected"]]) {
+  expect(stops.slice(0, -1).every((s) => s?.startsWith("separator:") || s?.startsWith("scale") || s === "name:" || s === "menu-button:⋯")).toBe(true);
+  for (const [key, tab] of [["ArrowRight", "List"], ["ArrowRight", "Text"], ["ArrowRight", "Selected"], ["End", "Text"], ["ArrowLeft", "List"], ["Home", "Selected"]]) {
     await page.keyboard.press(key);
     expect(await active(view)).toBe(`tab:${tab}`);
     await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText(tab);
@@ -776,25 +781,24 @@ test("Enter on ‹ back to the first item, and again there, where it looks past 
 test.describe("at 390", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("in the Decoders tab, an analysis's decoder and record lines in its form wrap rather than lose their ends", async ({ page }) => {
+  test("in an analysis's dialog, its decoder and record lines wrap rather than lose their ends", async ({ page }) => {
     const recipe =
       '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n' +
       '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n\n' +
       '[[decode]]\nid = "mem"\ndecoder = "mem-ap"\nversion = 1\ninputs = { accesses = { analysis = "adi" } }\n';
     const view = await open(page, "src=fixtures/identify-swd.tickwave");
     await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), recipe);
-    await view.locator(".toolbar button.panel-open").click();
-    await view.locator("[role=tab][data-tab=decoders]").click();
-    const rows = view.locator(".panel .analysis .open");
-    await expect(rows).toHaveCount(3, { timeout: 20_000 });
+    const names = view.locator(".track-name > button.name");
+    await expect(names).toHaveCount(3, { timeout: 20_000 });
+    const d = view.locator("dialog.decoder-dialog");
     for (let k = 0; k < 3; k++) {
-      await rows.nth(k).click();
-      const lines = view.locator(".panel .form .quiet.line");
+      await names.nth(k).click();
+      const lines = d.locator(".quiet.line");
       await expect(lines.filter({ hasText: "From the pass" })).toHaveCount(1, { timeout: 20_000 });
       const cut = await lines.evaluateAll((ls) => ls.filter((l) => l.scrollWidth > l.clientWidth + 1).map((l) => l.textContent));
       expect(cut).toEqual([]);
-      await rows.nth(k).click();
-      await expect(view.locator(".panel .form")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(d).toBeHidden();
     }
   });
 
@@ -1201,12 +1205,14 @@ test("every ⋯ menu opens from its button by the arrows, moves by them, takes a
     return a?.getAttribute("role") === "menuitem" ? a.querySelector(".label")!.textContent : (a?.getAttribute("part") ?? null);
   });
   for (const [place, tab, first, last, name] of [
-    ["toolbar", null, "Fit the whole capture", "Zoom out", "More for the view"],
+    ["toolbar", null, "Fit the whole capture", "Add decoder…", "More for the view"],
     ["selected", "selected", "Copy the citation", "Zoom to it", "More for the selected item"],
     ["list", "list", "Copy the rows", "Download as wire.tsv", "More for the List"],
-    ["decoders", "decoders", "Use the recording's settings", "Use the recording's settings", "More for the decoders"],
+    ["track", null, "Remove", "Remove", "More for SWD"],
   ] as const) {
     if (tab) await view.locator(`[role=tab][data-tab=${tab}]`).click();
+    // A track's ⋯ shows while its name has the focus.
+    if (place === "track") await view.locator(".track-name > button.name").first().focus();
     const button = menuButton(view, place);
     await expect(button).toHaveAccessibleName(name);
     await expect(button).toHaveAttribute("aria-haspopup", "menu");
@@ -1233,7 +1239,7 @@ test("every ⋯ menu opens from its button by the arrows, moves by them, takes a
   // The toolbar's items name their keys, and Enter takes one: Zoom in narrows the window.
   await menuButton(view, "toolbar").focus();
   await page.keyboard.press("ArrowDown");
-  expect(await menuItems(view, "toolbar").evaluateAll((es) => es.map((e) => e.getAttribute("aria-keyshortcuts")))).toEqual(["Home", "ArrowUp", "ArrowDown"]);
+  expect(await menuItems(view, "toolbar").evaluateAll((es) => es.map((e) => e.getAttribute("aria-keyshortcuts")))).toEqual(["Home", "ArrowUp", "ArrowDown", null, null]);
   expect(await menuItems(view, "toolbar").locator(".keys").allTextContents()).toEqual(["Home", "↑", "↓"]);
   const before = await win(view);
   await page.keyboard.press("ArrowDown");
@@ -1271,13 +1277,11 @@ test.describe("at 390, every menu and list", () => {
     await pickerButton(view, "list").click();
     await inside('[part~="list-picker"]');
     await page.keyboard.press("Escape");
-    await view.locator("[role=tab][data-tab=decoders]").click();
-    await pickerButton(view, "decoders").click();
-    await inside('[part~="decoders-picker"]');
+    // A track's ⋯, beside its name in the names column.
+    await view.locator(".track-name > button.name").first().focus();
+    await menuButton(view, "track").first().click();
+    await inside('[part~="track-menu"]:not([hidden])');
     await page.keyboard.press("Escape");
-    // "+ Add decoder" and the ⋯ on one line.
-    const [add, more] = await Promise.all([pickerButton(view, "decoders").boundingBox(), menuButton(view, "decoders").boundingBox()]);
-    expect(Math.abs(add!.y - more!.y)).toBeLessThan(2);
   });
 });
 

@@ -31,9 +31,10 @@ export interface ItemKey {
   readonly disc: number;
 }
 
-/** What the Decoders tab changes: an analysis's settings, analyses added as `[[decode]]` tables
- * or as a preset's stack on the recording's channels, an analysis removed with whatever reads it,
- * or an analysis's wire port put on another channel, or on none. */
+/** What a reader changes: an analysis's settings, analyses added as `[[decode]]` tables or as a
+ * preset's stack on the recording's channels, an analysis removed with whatever reads it, an
+ * analysis's wire port put on another channel, or on none, or an analysis moved among its
+ * siblings. */
 export type Change =
   | { readonly settings: { readonly analysis: number; readonly values: Readonly<Record<string, unknown>> } }
   | { readonly add: readonly Analysis[] }
@@ -48,7 +49,10 @@ export type Change =
         readonly inputs: Readonly<Record<string, string | null>>;
         readonly values: Readonly<Record<string, unknown>>;
       };
-    };
+    }
+  /** The analysis moved to place `to` among its siblings, with everything stacked on it: nothing
+   * decodes again. */
+  | { readonly move: { readonly analysis: number; readonly to: number } };
 
 export type DecodeRequest =
   /** Binds a sidecar's `[[decode]]` tables and its aliases of decoded items, as the viewer's
@@ -236,7 +240,7 @@ export interface AnalysisInfo {
   readonly whyNone: string | null;
 }
 
-/** What the Decoders tab can add: a wire decoder or a preset, each its tables on the recording's
+/** What the decoder dialog can add: a wire decoder or a preset, each its tables on the recording's
  * channels as a form starts them, and each decoder that reads an analysis here, by its place; each
  * table with its settings as its form starts them, at their defaults. A decoder is its place among
  * `decoders`. */

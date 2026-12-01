@@ -1,63 +1,65 @@
-// The panel's Decoders tab: "+ Add decoder", a list filtered as the reader types over the wire
-// decoders, the decoders that read an analysis here and the preset stacks; each analysis as bound
-// as a row, right under the one it reads, with what it has decoded or why nothing, a disclosure to
-// its form and its remove; and where each of the sidecar's aliases of decoded items stands. Adding
-// and editing open the same form, in place of the rows: each port a channel dropdown with its
-// edges, each setting one control with its default beside it, then Reset, Cancel and Save, which
-// makes the change at once. Every word of decoding comes from the decode worker's answers, which
-// also say why a change was refused; the tab sets its own controls' words.
+// The decoder dialog: one modal dialog for a decoder's ports and settings, adding and editing.
+// "Add decoder…" opens it on a list filtered as the reader types over the wire decoders, the
+// decoders that read an analysis here and the preset stacks; a pick shows its form in the same
+// dialog. A track's name opens it on that analysis's form, which also says what the analysis is,
+// where its result comes from, what it has decoded or why nothing, and where each alias of its items
+// stands. The form gives each port a channel dropdown with its edges and each setting one control
+// with its default beside it, then Reset, Cancel and Save, which makes the change at once. Every
+// word of decoding comes from the decode worker's answers, which also say why a change was refused;
+// the dialog sets its own controls' words.
 
 import type { Analysis } from "../annotations.ts";
 import type { Aliases, Analyses, AnalysisInfo, Change, Progress, Ranked, SettingInfo } from "../decode/protocol.ts";
 import { el } from "./dom.ts";
-import { Menu, Picker, type Choice } from "./menu.ts";
 
-/** What the tab asks of the view it sits in. */
+/** What the dialog asks of the view it opens over. */
 export interface DecodersHost {
   /** The analyses as bound, the aliases, and each pass's progress, as last told. */
   decoding(): { readonly analyses: Analyses | null; readonly aliases: Aliases | null; readonly progress: readonly Progress[] };
   /** Makes a change: answered once it is made, or refused with why in the analyses' `refused`. */
   change(change: Change): Promise<void>;
-  /** Every analysis on the recording's settings, the reader's kept, or back on the reader's. */
-  useRecordingAll(on: boolean): Promise<void>;
   /** `choices` ranked against `typed`, as every filtered list ranks them. */
   rank(typed: string, choices: readonly string[]): Promise<Ranked>;
-  /** What a list or a menu of the panel's stays inside: the view. */
-  boundary(): Element | null;
 }
 
-/** How far an analysis stacked on another sits in from it, CSS pixels. */
-const INDENT = 12;
-const USE = ["Use the recording's settings", "Use my settings"] as const;
-
-export const DECODERS_CSS = `
-.panel .decoders-bar { display: flex; align-items: center; gap: 6px; padding-bottom: 4px; }
-.panel .decoders-bar .status { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  color: var(--ink-2, GrayText); }
-.panel .decoders-bar button { flex: none; }
-.panel .analysis { display: flex; align-items: baseline; gap: 8px; }
-.panel .analysis .open { border: 0; padding: 0 2px; min-height: 0; font-weight: 600; flex: none; max-width: 50%; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; text-align: start; }
-.panel .analysis .said { flex: 1 1 auto; min-width: 0; }
-.panel .analysis .remove { border: 0; padding: 0 4px; min-height: 0; flex: none; }
-.panel .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.panel .line.wraps { white-space: normal; overflow-wrap: anywhere; }
-.panel .section { font-weight: 600; padding-top: 4px; }
-.panel .form { padding: 2px 0 6px; }
-.panel .form .title { font-weight: 600; }
-.panel .form .grid { grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; row-gap: 4px; }
-.panel .form select, .panel .form input { font: inherit; max-width: 100%; box-sizing: border-box; }
-.panel .form input[type=text] { font-family: var(--font-figures, ui-monospace, monospace); font-variant-numeric: tabular-nums;
+// Its top fixed, so nothing in it moves as what it holds grows or shrinks.
+export const DIALOG_CSS = `
+.decoder-dialog { box-sizing: border-box; width: min(34em, calc(100vw - 32px)); max-width: calc(100vw - 32px);
+  max-height: calc(100vh - max(16px, 8vh) - 16px); overflow: auto; overscroll-behavior: contain;
+  margin: max(16px, 8vh) auto auto; padding: 12px 16px;
+  border: 1px solid var(--hair, GrayText); border-radius: 8px; background: var(--raised, var(--page, Canvas));
+  color: var(--ink, CanvasText); font: 13px/18px var(--font-text, system-ui, sans-serif); }
+/* A plain colour first: custom properties reach the backdrop only in recent engines. */
+.decoder-dialog::backdrop { background: rgba(0, 0, 0, 0.3); background: color-mix(in srgb, var(--ink, CanvasText) 30%, transparent); }
+.decoder-dialog .title { font-weight: 600; margin-bottom: 4px; }
+.decoder-dialog .quiet { color: var(--ink-2, GrayText); }
+.decoder-dialog .line { overflow-wrap: anywhere; }
+.decoder-dialog .section { font-weight: 600; padding-top: 6px; }
+.decoder-dialog .grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; align-items: baseline;
+  margin: 6px 0; }
+.decoder-dialog select, .decoder-dialog input { font: inherit; max-width: 100%; box-sizing: border-box; }
+.decoder-dialog input[type=text] { font-family: var(--font-figures, ui-monospace, monospace); font-variant-numeric: tabular-nums;
   padding: 2px 4px; border: 1px solid var(--rule, GrayText); border-radius: 4px; background: var(--page, Canvas); color: inherit; }
-.panel .form input[aria-invalid=true] { outline: 1px solid var(--attention-ink, CanvasText); }
-.panel .form .setting { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
-.panel .form .default { color: var(--ink-2, GrayText); }
-.panel .form label.differs { color: var(--ink, CanvasText); }
-.panel .form .about { flex-basis: 100%; color: var(--ink-2, GrayText); font-size: 12px; line-height: 16px; }
-.panel .form .rows-of { display: grid; gap: 2px; }
-.panel .form .rows-of .typed { display: flex; gap: 4px; align-items: baseline; }
-.panel .form .rows-of button { min-height: 22px; padding: 0 7px; }
-.panel .form .buttons { display: flex; gap: 6px; justify-content: flex-end; padding-top: 6px; }
+.decoder-dialog input.find { width: 100%; font-family: inherit; padding: 3px 6px; }
+.decoder-dialog input[aria-invalid=true] { outline: 1px solid var(--attention-ink, CanvasText); }
+.decoder-dialog :focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 1px; }
+.decoder-dialog .setting { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.decoder-dialog .default { color: var(--ink-2, GrayText); }
+.decoder-dialog label.differs { color: var(--ink, CanvasText); }
+.decoder-dialog .about { flex-basis: 100%; color: var(--ink-2, GrayText); font-size: 12px; line-height: 16px; }
+.decoder-dialog .rows-of { display: grid; gap: 2px; }
+.decoder-dialog .rows-of .typed { display: flex; gap: 4px; align-items: baseline; }
+.decoder-dialog .rows-of button { min-height: 22px; padding: 0 7px; }
+.decoder-dialog .options { display: grid; margin: 6px 0; max-height: 18em; overflow-y: auto; overscroll-behavior: contain; }
+.decoder-dialog [role=option] { display: flex; justify-content: space-between; align-items: baseline; gap: 18px; padding: 3px 8px;
+  border-radius: 4px; cursor: pointer; }
+.decoder-dialog [role=option].lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.decoder-dialog [role=option] .matched { font-weight: 600; }
+.decoder-dialog [role=option] .aside { color: var(--ink-2, GrayText); }
+.decoder-dialog .none { padding: 3px 8px; color: var(--ink-2, GrayText); }
+/* One line whatever it says, so a refusal moves nothing. */
+.decoder-dialog .status { min-height: 18px; color: var(--ink-2, GrayText); overflow-wrap: anywhere; }
+.decoder-dialog .buttons { display: flex; gap: 6px; justify-content: flex-end; padding-top: 6px; }
 `;
 
 const button = (word: string, key: string, click: (e: MouseEvent) => void): HTMLButtonElement => {
@@ -68,13 +70,13 @@ const button = (word: string, key: string, click: (e: MouseEvent) => void): HTML
   return b;
 };
 
-/** A pass's progress as the tab says it: decoded, or how far, with the items so far. */
+/** A pass's progress as the dialog says it: decoded, or how far, with the items so far. */
 function pass(p: Progress | undefined): string {
   const items = (p?.items ?? 0).toLocaleString("en-US");
   return p?.done === null || p?.done === undefined ? `decoded: ${items} items` : `decoding, ${Math.floor(p.done * 100)} %: ${items} items so far`;
 }
 
-/** What an analysis's row says: what it decoded, or why it may decode nothing while it has none. */
+/** What an analysis has decoded, or why it may decode nothing while it has none. */
 const said = (p: Progress | undefined, whyNone: string | null): string => ((p?.items ?? 0) === 0 && whyNone ? whyNone : pass(p));
 
 /** A port's choices: each channel by name, with its edges in all where they are known. */
@@ -93,7 +95,10 @@ function words(v: unknown): string {
 
 const find = (root: ParentNode, key: string) => [...root.querySelectorAll<HTMLElement>("[data-key]")].find((e) => e.dataset.key === key) ?? null;
 
-/** What can be added, as the "+" list offers it: its words, and what picking it opens. */
+/** The analysis a citation names, by its id: the citation's first segment. */
+const citedId = (citation: string) => citation.split("/")[0];
+
+/** What can be added, as the list offers it: its words, and what picking it opens. */
 interface Addable {
   /** Stays the same while what it adds does, so a recent pick is found again. */
   readonly id: string;
@@ -104,13 +109,19 @@ interface Addable {
   readonly settings: readonly (readonly SettingInfo[])[];
 }
 
+/** A choice in the list: what it adds, and the characters of its words the filter matched. */
+interface Shown {
+  readonly add: Addable;
+  readonly matched: readonly number[];
+}
+
 /** The picks made on this page, the latest first: listed first while nothing is typed. */
 const recent: string[] = [];
 /** How many recent picks lead the list. */
 const RECENT_AT_MOST = 3;
 
-/** The form open in place of the rows: adding `tables`, or editing analysis `analysis`. Each
- * table's ports as chosen, and each setting as the reader gave it, by name, until saved. */
+/** The form: adding `tables`, or editing analysis `analysis`. Each table's ports as chosen, and
+ * each setting as the reader gave it, by name, until saved. */
 interface Form {
   readonly key: string;
   readonly title: string;
@@ -123,166 +134,182 @@ interface Form {
   readonly bound: Readonly<Record<string, string | null>>;
 }
 
-export class DecodersTab {
+export class DecoderDialog {
+  readonly el: HTMLDialogElement;
   readonly #host: DecodersHost;
-  /** Draws the tab again where it shows. */
-  readonly #redraw: () => void;
+  /** What opened it, which takes the focus back once it closes. */
+  #opener: () => HTMLElement | null = () => null;
+  /** Adding: the list, until a pick opens its form. */
+  #adding = false;
   #form: Form | null = null;
+  #typed = "";
+  #shown: readonly Shown[] = [];
+  #lit = 0;
+  #asked = 0;
   /** The form's control whose value was refused last. */
   #refusedKey: string | null = null;
   /** The control the next drawing focuses, by its key. */
   #focus: string | null = null;
-  /** The bar brought into sight once drawn: the Panel button opened the tab on a recording with
-   * nothing decoded. */
-  #bringAdd = false;
-  /** What the tab was last drawn from, the passes' progress aside. */
+  /** What the dialog was last drawn from, the passes' progress aside; and the add page's, its list
+   * aside. */
   #drawn = "";
-  /** The tab's scroll as last drawn, and the height it keeps once a form closes, until the panel
-   * leaves the tab: a shorter tab at the page's end would have the page scroll, moving the panel. */
-  #scroll: HTMLElement | null = null;
-  #hold = 0;
-  readonly #bar: HTMLElement;
-  readonly #status: HTMLElement;
-  readonly #add: Picker;
-  readonly #more: Menu;
+  #page = "";
+  /** The add list's field and its options, kept as the reader types, so no keystroke is lost to a
+   * field drawn again under it. */
+  readonly #find: HTMLInputElement;
+  readonly #options: HTMLElement;
 
-  constructor(host: DecodersHost, redraw: () => void, boundary: () => Element | null) {
+  constructor(host: DecodersHost) {
     this.#host = host;
-    this.#redraw = redraw;
-    this.#bar = el("div", "decoders-bar");
-    this.#add = new Picker("decoders", "Add a decoder", (typed) => this.#choices(typed), (c) => this.#pick(c), boundary);
-    this.#add.say("+ Add decoder");
-    this.#add.button.dataset.key = "add";
-    this.#more = new Menu(
-      "decoders",
-      "More for the decoders",
-      () => {
-        const a = this.#host.decoding().analyses;
-        return [
-          {
-            label: a?.mine ? USE[1] : USE[0],
-            // A recording without tables has no settings of its own to go back to.
-            disabled: !a || (!a.differs && !a.mine) || (!a.recordingTables && !a.mine),
-            run: () => {
-              if (a) void this.#act("menu", () => this.#host.useRecordingAll(!a.mine));
-            },
-          },
-        ];
-      },
-      boundary,
-    );
-    this.#more.button.dataset.key = "menu";
-    // One line whatever it says, so a refusal moves nothing.
-    this.#status = el("span", "status");
-    this.#status.setAttribute("aria-live", "polite");
-    this.#bar.append(this.#add.button, this.#status, this.#more.button);
+    this.el = el("dialog", "decoder-dialog");
+    this.el.setAttribute("part", "decoder-dialog");
+    this.#find = this.#findField();
+    this.#options = el("div", "options");
+    this.#options.id = "decoder-dialog-options";
+    this.#options.setAttribute("role", "listbox");
+    this.#options.setAttribute("aria-label", "Decoders and stacks");
+    this.#options.setAttribute("part", "decoder-dialog-options");
+    // Escape closes the dialog. A dropdown's open list takes its own Escape: the page never sees it.
+    this.el.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      this.close();
+    });
+    this.el.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      this.close();
+    });
   }
 
-  /** The tab's lists over the page, for the panel to hold. */
-  get lists(): HTMLElement[] {
-    return [this.#add.list, this.#more.list];
+  get open(): boolean {
+    return this.el.open;
   }
 
-  closeLists(): void {
-    this.#add.close(false);
-    this.#more.close(false);
+  /** Opened on the list of what can be added, its field focused. */
+  openAdd(opener: () => HTMLElement | null): void {
+    this.#opener = opener;
+    this.#adding = true;
+    this.#form = null;
+    this.#typed = "";
+    this.#lit = 0;
+    this.#refusedKey = null;
+    this.#focus = "find";
+    this.#show();
+    void this.#filter();
   }
 
-  /** The panel left the tab: it takes its own height again when next drawn. */
-  release(): void {
-    this.#hold = 0;
-    if (this.#scroll) this.#scroll.style.minHeight = "";
+  /** Opened on analysis `k`'s form, as its ports and settings are bound, its first control focused. */
+  openEdit(k: number, opener: () => HTMLElement | null): void {
+    const a = this.#host.decoding().analyses;
+    const info = a?.analyses[k];
+    if (!a || !info) return;
+    this.#opener = opener;
+    this.#adding = false;
+    const inputs = Object.fromEntries(info.inputs.map(([p, c]) => [p, c]));
+    const table: Analysis = { id: info.id, decoder: info.decoder, version: info.version, label: info.label, inputs, settings: {} };
+    const bound = Object.fromEntries(info.inputs.flatMap(([p, c]) => (typeof c === "string" ? [[p, c] as const] : [])));
+    const decoder = a.decoders.find((d) => d.name === info.decoder && d.version === info.version);
+    for (const p of decoder?.ports ?? []) if (!(p.name in bound)) (bound as Record<string, string | null>)[p.name] = null;
+    this.#form = { key: `edit ${info.id}`, title: info.label, analysis: k, tables: [table], settings: [info.settings], given: [{}], bound };
+    this.#refusedKey = null;
+    this.#focus = "form first";
+    this.#show();
   }
 
-  /** What a page's other tables stood for is gone: the form and what was typed in it. */
-  reset(): void {
-    this.release();
-    this.#drawn = "";
+  /** Put away, the focus back on what opened it, scrolled into sight where it has scrolled away. */
+  close(): void {
+    if (!this.el.open) return;
+    this.el.close();
+    this.#adding = false;
     this.#form = null;
     this.#refusedKey = null;
-    this.#focus = null;
-    this.#bringAdd = false;
-    this.closeLists();
+    this.#drawn = "";
+    this.#page = "";
+    const back = this.#opener();
+    if (back?.isConnected) {
+      back.focus({ preventScroll: true });
+      back.scrollIntoView({ block: "nearest" });
+    }
   }
 
-  /** The bar brought into sight once it is drawn, with "+ Add decoder". */
-  bringAdd(): void {
-    this.#bringAdd = true;
-  }
-
-  /** The tab drawn afresh into `body`. The control with the focus keeps it, or `fallback` takes
-   * it where that control is gone. */
-  render(body: HTMLElement, fallback: HTMLElement): void {
-    const was = body.querySelector<HTMLElement>(".decoders-scroll");
-    const active = (body.getRootNode() as ShadowRoot | Document).activeElement as HTMLElement | null;
-    const focused = this.#focus ?? (active && body.contains(active) ? (active.dataset.key ?? null) : null);
-    const caret = active instanceof HTMLInputElement && active.type === "text" ? ([active.selectionStart, active.selectionEnd] as const) : null;
-    const scrolled = was?.scrollTop ?? 0;
-    const { analyses: a, aliases } = this.#host.decoding();
-    // Drawn from the same, it stays as it is: a control the pointer is pressing keeps its element.
-    const drawn = JSON.stringify([a, aliases?.lines ?? [], this.#form, this.#refusedKey]);
-    if (was && drawn === this.#drawn && this.#focus === null) return;
-    this.#drawn = drawn;
-    const status = a?.refused ? `Not done: ${a.refused}` : "";
-    if (this.#status.textContent !== status) this.#status.textContent = status;
-    this.#status.title = status;
-    this.#add.button.disabled = !a;
-    const scroll = el("div", "scroll decoders-scroll");
+  /** What the decode holds changed: drawn again where open, the passes' progress in place. */
+  refresh(): void {
+    if (!this.el.open) return;
+    // An analysis the dialog edits that is gone: nothing left to edit.
+    const a = this.#host.decoding().analyses;
     const form = this.#form;
-    // Adding, the form stands in place of the rows; editing, it opens under its analysis's row.
-    if (form && a && form.analysis === null) scroll.append(this.#formOf(a, form));
-    else {
-      if (!a) scroll.append(el("p", "note", "Nothing decoded."));
-      else if (a.analyses.length === 0) scroll.append(el("p", "note", "Nothing decoded yet: add a decoder with + Add decoder."));
-      for (const k of a?.order ?? []) {
-        scroll.append(this.#row(a!, k, a!.analyses[k]));
-        if (form?.analysis === k) scroll.append(this.#formOf(a!, form));
-      }
-      // A line each, whatever it says, so a change of state moves nothing.
-      const lines = aliases?.lines ?? [];
-      if (lines.length > 0) {
-        scroll.append(el("div", "section", "Cited"));
-        for (const [citation, state] of lines) {
-          const s = el("div", "quiet line", state);
-          s.title = state;
-          scroll.append(el("div", "figures line", citation), s);
-        }
-      }
+    if (form && form.analysis !== null && a?.analyses[form.analysis]?.id !== form.tables[0].id) {
+      this.close();
+      return;
     }
-    if (this.#hold > 0) scroll.style.minHeight = `${this.#hold}px`;
-    this.#scroll = scroll;
-    body.replaceChildren(this.#bar, scroll);
-    scroll.scrollTop = form?.analysis === null ? 0 : scrolled;
-    if (this.#bringAdd) {
-      this.#bringAdd = false;
-      this.#bar.scrollIntoView({ block: "nearest" });
-    }
-    this.#focus = null;
-    if (focused === null) return;
-    // A list's setting by its first row.
-    const again = find(body, focused) ?? find(body, `${focused} 0`);
-    if (again && !(again as HTMLButtonElement).disabled) {
-      again.focus({ preventScroll: true });
-      if (caret && again instanceof HTMLInputElement) again.setSelectionRange(caret[0], caret[1]);
-    } else fallback.focus({ preventScroll: true });
-  }
-
-  /** The passes' progress said again in place: nothing else of the tab changes. */
-  progressed(body: HTMLElement): void {
+    this.#render();
     const progress = this.#host.decoding().progress;
-    for (const e of body.querySelectorAll<HTMLElement>("[data-pass]")) {
+    for (const e of this.el.querySelectorAll<HTMLElement>("[data-pass]")) {
       const now = said(progress[Number(e.dataset.pass)], e.dataset.whyNone ?? null);
       if (e.textContent !== now) e.textContent = now;
     }
   }
 
-  /** Makes a change from control `key`, which keeps the focus; where it was refused, the form
-   * stays open with why. */
-  async #act(key: string, make: () => Promise<void>): Promise<void> {
-    await make();
+  #show(): void {
+    const key = this.#focus;
+    this.#drawn = "";
+    this.#render();
+    // Showing it focuses its first control of its own; the one asked for takes it after.
+    if (!this.el.open) this.el.showModal();
     this.#focus = key;
-    this.#redraw();
+    this.#refocus();
   }
+
+  /** The dialog drawn afresh. The control with the focus keeps it. */
+  #render(): void {
+    const { analyses: a, aliases } = this.#host.decoding();
+    const active = (this.el.getRootNode() as ShadowRoot | Document).activeElement as HTMLElement | null;
+    const focused = this.#focus ?? (active && this.el.contains(active) ? (active.dataset.key ?? null) : null);
+    const caret = active instanceof HTMLInputElement && active.type === "text" ? ([active.selectionStart, active.selectionEnd] as const) : null;
+    // Drawn from the same, it stays as it is: a control the pointer is pressing keeps its element.
+    const drawn = JSON.stringify([a, aliases?.lines ?? [], this.#form, this.#refusedKey, this.#adding, this.#shown.map((s) => [s.add.id, s.matched]), this.#lit]);
+    if (drawn === this.#drawn) return;
+    // The add list as typed: its options drawn again, the field left as it is.
+    const page = JSON.stringify([a?.add, aliases?.lines ?? [], a?.refused, this.#adding, this.#form]);
+    if (this.#adding && !this.#form && this.el.contains(this.#find) && page === this.#page) {
+      this.#drawn = drawn;
+      this.#fillOptions();
+      return;
+    }
+    this.#drawn = drawn;
+    this.#page = page;
+    const parts: HTMLElement[] = [];
+    if (!a) parts.push(el("p", "quiet", "Nothing decoded."));
+    else if (this.#form) parts.push(...this.#formOf(a, aliases, this.#form));
+    else if (this.#adding) parts.push(...this.#addList(a, aliases));
+    this.el.replaceChildren(...parts);
+    this.el.setAttribute("aria-label", this.#form ? (this.#form.analysis === null ? this.#form.title : `${this.#form.title}: its ports and settings`) : "Add decoder");
+    if (focused !== null) {
+      this.#focus = focused;
+      this.#refocus(caret);
+    }
+  }
+
+  /** The control `#focus` names focused, its caret kept: a list's setting by its first row. */
+  #refocus(caret: readonly [number | null, number | null] | null = null): void {
+    const key = this.#focus;
+    this.#focus = null;
+    if (key === null) return;
+    const again = find(this.el, key) ?? find(this.el, `${key} 0`);
+    if (!again || (again as HTMLButtonElement).disabled) return;
+    again.focus({ preventScroll: true });
+    if (caret && again instanceof HTMLInputElement) again.setSelectionRange(caret[0], caret[1]);
+  }
+
+  /** The decoder's words for the status line: why the last change was refused. */
+  #status(a: Analyses): HTMLElement {
+    const status = el("div", "status");
+    status.setAttribute("aria-live", "polite");
+    status.textContent = a.refused ? `Not done: ${a.refused}` : "";
+    return status;
+  }
+
+  // Adding ---------------------------------------------------------------------------------------
 
   /** What can be added: each wire decoder, each decoder that reads an analysis here, and each
    * preset stack, with its tables on the recording's channels as a form starts them. */
@@ -297,28 +324,115 @@ export class DecodersTab {
     return [...wire, ...fits, ...presets];
   }
 
-  /** The "+" list's choices for what was typed: ranked as every filter ranks, or, with nothing
-   * typed, the recent picks first. */
-  async #choices(typed: string): Promise<Choice[]> {
+  /** The list's choices for what is typed: ranked as every filter ranks, or, with nothing typed,
+   * the recent picks first. */
+  async #filter(): Promise<void> {
+    const asked = ++this.#asked;
     const a = this.#host.decoding().analyses;
     const all = a ? this.#addable(a) : [];
-    const choice = (x: Addable, matched?: readonly number[]): Choice => ({ id: x.id, label: x.label, hint: x.hint, matched });
-    if (typed.trim() === "") {
+    let shown: Shown[];
+    if (this.#typed.trim() === "") {
       const first = recent.flatMap((id) => all.filter((x) => x.id === id));
-      return [...first, ...all.filter((x) => !first.includes(x))].map((x) => choice(x));
+      shown = [...first, ...all.filter((x) => !first.includes(x))].map((add) => ({ add, matched: [] }));
+    } else {
+      const ranked = await this.#host.rank(this.#typed, all.map((x) => x.label));
+      if (asked !== this.#asked) return;
+      shown = ranked.order.map((k, i) => ({ add: all[k], matched: ranked.matched[i] }));
     }
-    const ranked = await this.#host.rank(typed, all.map((x) => x.label));
-    return ranked.order.map((k, i) => choice(all[k], ranked.matched[i]));
+    if (asked !== this.#asked || !this.#adding) return;
+    this.#shown = shown;
+    this.#lit = 0;
+    this.#render();
   }
 
-  /** A pick opens its form, in place of the rows. */
-  #pick(c: Choice): void {
-    const a = this.#host.decoding().analyses;
-    const x = a && this.#addable(a).find((y) => y.id === c.id);
-    if (!x) return;
-    recent.splice(0, recent.length, c.id, ...recent.filter((id) => id !== c.id).slice(0, RECENT_AT_MOST - 1));
+  /** The add list's field, which filters it as the reader types; the arrows light a choice and
+   * Enter takes it. */
+  #findField(): HTMLInputElement {
+    const field = el("input", "find");
+    field.type = "text";
+    field.dataset.key = "find";
+    field.spellcheck = false;
+    field.setAttribute("role", "combobox");
+    field.setAttribute("aria-label", "Find a decoder or a stack");
+    field.setAttribute("aria-autocomplete", "list");
+    field.setAttribute("aria-controls", "decoder-dialog-options");
+    field.setAttribute("part", "decoder-dialog-find");
+    field.addEventListener("input", () => {
+      this.#typed = field.value;
+      void this.#filter();
+    });
+    field.addEventListener("keydown", (e) => {
+      const n = this.#shown.length;
+      if (e.key === "ArrowDown" && n > 0) this.#light((this.#lit + 1) % n);
+      else if (e.key === "ArrowUp" && n > 0) this.#light((this.#lit + n - 1) % n);
+      else if (e.key === "Enter") this.#pick(this.#lit);
+      else return;
+      e.preventDefault();
+    });
+    return field;
+  }
+
+  /** The add list's options for what is typed, the one lit marked. */
+  #fillOptions(): void {
+    const field = this.#find;
+    const rows = this.#shown.map((s, i) => {
+      const o = el("div", null);
+      o.setAttribute("role", "option");
+      o.id = `decoder-dialog-option-${i}`;
+      const label = el("span", "label");
+      const hit = new Set(s.matched);
+      [...s.add.label].forEach((ch, k) => label.append(hit.has(k) ? el("span", "matched", ch) : ch));
+      o.append(label);
+      if (s.add.hint) o.append(el("span", "aside", s.add.hint));
+      // The field keeps the focus.
+      o.addEventListener("pointerdown", (e) => e.preventDefault());
+      o.addEventListener("click", () => this.#pick(i));
+      o.addEventListener("pointermove", () => this.#light(i));
+      return o;
+    });
+    this.#options.replaceChildren(...(rows.length > 0 ? rows : [el("div", "none", "Nothing matches")]));
+    const lit = rows[this.#lit];
+    lit?.classList.add("lit");
+    if (lit) field.setAttribute("aria-activedescendant", lit.id);
+    else field.removeAttribute("aria-activedescendant");
+  }
+
+  /** The add page: a field that filters the list, the list, and Cancel. The citations of
+   * analyses the tables lack say where they stand here, where adding their decoder resolves them. */
+  #addList(a: Analyses, aliases: Aliases | null): HTMLElement[] {
+    if (this.#find.value !== this.#typed) this.#find.value = this.#typed;
+    this.#fillOptions();
+    const out: HTMLElement[] = [el("div", "title", "Add decoder"), this.#find, this.#options];
+    // Citations of analyses the tables lack.
+    const ids = new Set(a.analyses.map((x) => x.id));
+    const orphans = (aliases?.lines ?? []).filter(([c]) => !ids.has(citedId(c)));
+    if (orphans.length > 0) out.push(...this.#cited(orphans));
+    out.push(this.#status(a));
+    const buttons = el("div", "buttons");
+    buttons.append(button("Cancel", "cancel", () => this.close()));
+    out.push(buttons);
+    return out;
+  }
+
+  /** Choice `i` lit, and brought into the list's sight: the list's own scroll. */
+  #light(i: number): void {
+    this.#lit = i;
+    const rows = [...this.el.querySelectorAll<HTMLElement>("[role=option]")];
+    rows.forEach((r, k) => r.classList.toggle("lit", k === i));
+    const lit = rows[i];
+    const field = this.el.querySelector<HTMLInputElement>("input.find");
+    if (lit) field?.setAttribute("aria-activedescendant", lit.id);
+    lit?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** A pick opens its form, in the same dialog. */
+  #pick(i: number): void {
+    const x = this.#shown[i]?.add;
+    if (!x || !this.#adding) return;
+    recent.splice(0, recent.length, x.id, ...recent.filter((id) => id !== x.id).slice(0, RECENT_AT_MOST - 1));
+    this.#adding = false;
     this.#form = {
-      key: c.id,
+      key: x.id,
       title: x.title,
       analysis: null,
       tables: x.tables.map((t) => ({ ...t, inputs: { ...t.inputs }, settings: { ...t.settings } })),
@@ -328,76 +442,37 @@ export class DecodersTab {
     };
     this.#refusedKey = null;
     this.#focus = "form first";
-    this.#redraw();
+    this.#drawn = "";
+    this.#render();
   }
 
-  /** Opens analysis `k`'s form, as its ports and settings are bound. */
-  #edit(a: Analyses, k: number, info: AnalysisInfo): void {
-    const inputs = Object.fromEntries(info.inputs.map(([p, c]) => [p, c]));
-    const table: Analysis = { id: info.id, decoder: info.decoder, version: info.version, label: info.label, inputs, settings: {} };
-    const bound = Object.fromEntries(info.inputs.flatMap(([p, c]) => (typeof c === "string" ? [[p, c] as const] : [])));
-    const decoder = a.decoders.find((d) => d.name === info.decoder && d.version === info.version);
-    for (const p of decoder?.ports ?? []) if (!(p.name in bound)) (bound as Record<string, string | null>)[p.name] = null;
-    this.#form = { key: `edit ${info.id}`, title: info.label, analysis: k, tables: [table], settings: [info.settings], given: [{}], bound };
-    this.#refusedKey = null;
-    this.#focus = "form first";
-    this.#redraw();
+  /** Each citation of `lines` and where it stands, a line each, whatever it says. */
+  #cited(lines: readonly (readonly [string, string])[]): HTMLElement[] {
+    const out = [el("div", "section", "Cited")];
+    for (const [citation, state] of lines) out.push(el("div", "figures line", citation), el("div", "quiet line", state));
+    return out;
   }
 
-  /** Closes the form, the focus back on what opened it, the tab as tall as it was. */
-  #close(): void {
-    this.#hold = Math.max(this.#hold, this.#scroll?.getBoundingClientRect().height ?? 0);
-    const form = this.#form;
-    this.#form = null;
-    this.#refusedKey = null;
-    this.#focus = form?.analysis !== null && form ? `open ${form.tables[0].id}` : "add";
-    this.#redraw();
-  }
+  // The form -------------------------------------------------------------------------------------
 
-  /** One analysis's row: its name, which opens its form, what it has decoded or why nothing, and
-   * its remove. */
-  #row(a: Analyses, k: number, info: AnalysisInfo): HTMLElement {
-    let depth = 0;
-    for (let up = info.reads; up !== null && up !== undefined && depth < a.analyses.length; up = a.analyses[up]?.reads ?? null) depth++;
-    const row = el("div", "analysis");
-    row.style.marginLeft = `${depth * INDENT}px`;
-    const shown = this.#form?.analysis === k;
-    const open = button(`${shown ? "▾" : "▸"} ${info.label}`, `open ${info.id}`, () => (shown ? this.#close() : this.#edit(a, k, info)));
-    open.className = "open";
-    open.setAttribute("aria-expanded", String(shown));
-    open.setAttribute("aria-label", `${info.label}: its ports and settings`);
-    const from = info.reads === null ? null : (a.analyses[info.reads]?.label ?? "an analysis");
-    // The decoder in words, the worker's on hover.
-    open.title = `${info.decoder} decoder, version ${info.version}${from === null ? "" : `, reading ${from}`}`;
-    const progress = this.#host.decoding().progress[k];
-    const what = el("span", "quiet line said figures", said(progress, info.whyNone));
-    what.dataset.pass = String(k);
-    if (info.whyNone !== null) what.dataset.whyNone = info.whyNone;
-    what.title = `${info.recordSaid}\n${info.record}`;
-    const remove = button("×", `remove ${info.id}`, () => void this.#act("add", () => this.#host.change({ remove: k })));
-    remove.className = "remove";
-    remove.title = "Remove it, and every decoder that reads it";
-    remove.setAttribute("aria-label", `Remove ${info.label}`);
-    row.append(open, what, remove);
-    return row;
-  }
-
-  /** The form: its title, and for each table its ports and its settings, then Reset, Cancel and
-   * Save. Escape cancels it. */
-  #formOf(a: Analyses, form: Form): HTMLElement {
-    const box = el("div", "form");
-    box.setAttribute("role", "group");
-    box.setAttribute("aria-label", form.analysis === null ? form.title : `${form.title}: its ports and settings`);
-    if (form.analysis === null) box.append(el("div", "title", form.title));
-    const info = form.analysis === null ? null : a.analyses[form.analysis];
-    if (info) {
+  /** The form: its title; editing, what the analysis is, where its result comes from and what it
+   * has decoded; for each table its ports and its settings; editing, its citations; then why a
+   * change was refused, and Reset, Cancel and Save. */
+  #formOf(a: Analyses, aliases: Aliases | null, form: Form): HTMLElement[] {
+    const out: HTMLElement[] = [el("div", "title", form.title)];
+    const info: AnalysisInfo | null = form.analysis === null ? null : (a.analyses[form.analysis] ?? null);
+    if (info && form.analysis !== null) {
       const from = info.reads === null ? null : (a.analyses[info.reads]?.label ?? "an analysis");
       // The decoder and the record in plain words, the worker's on hover.
-      const what = el("div", "quiet line wraps", `${info.decoder} decoder, version ${info.version}${from === null ? "" : `, reading ${from}`}`);
+      const what = el("div", "quiet line", `${info.decoder} decoder, version ${info.version}${from === null ? "" : `, reading ${from}`}`);
       what.title = `${info.decoder} ${info.version}`;
-      const record = el("div", "quiet line wraps", info.recordSaid);
+      const record = el("div", "quiet line", info.recordSaid);
       record.title = `${info.recordSaid}\n${info.record}`;
-      box.append(what, record);
+      const progress = this.#host.decoding().progress[form.analysis];
+      const decoded = el("div", "quiet line figures", said(progress, info.whyNone));
+      decoded.dataset.pass = String(form.analysis);
+      if (info.whyNone !== null) decoded.dataset.whyNone = info.whyNone;
+      out.push(what, record, decoded);
     }
     let ready = true;
     let first = true;
@@ -409,7 +484,7 @@ export class DecodersTab {
     for (const [t, table] of form.tables.entries()) {
       const decoder = a.decoders.find((d) => d.name === table.decoder && d.version === table.version);
       const name = table.label ?? decoder?.label ?? table.decoder;
-      if (form.tables.length > 1) box.append(el("div", "section", name));
+      if (form.tables.length > 1) out.push(el("div", "section", name));
       const grid = el("div", "grid");
       const reads = Object.values(table.inputs).find((i) => typeof i !== "string");
       if (reads && typeof reads !== "string") {
@@ -432,7 +507,7 @@ export class DecodersTab {
             else delete inputs[p.name];
             form.tables[t] = { ...form.tables[t], inputs };
             this.#focus = select.dataset.key!;
-            this.#redraw();
+            this.#render();
           });
           ready &&= typeof chosen === "string" || p.optional;
           grid.append(port, select);
@@ -453,28 +528,28 @@ export class DecodersTab {
         if (s.about) cell.append(el("span", "about", s.about));
         grid.append(label, cell);
       }
-      box.append(grid);
+      out.push(grid);
     }
+    if (info) {
+      const lines = (aliases?.lines ?? []).filter(([c]) => citedId(c) === info.id);
+      if (lines.length > 0) out.push(...this.#cited(lines));
+    }
+    out.push(this.#status(a));
     const buttons = el("div", "buttons");
     const reset = button("Reset", "form reset", () => {
       for (const [t, list] of form.settings.entries()) for (const s of list) form.given[t][s.name] = s.defaultText ?? s.default;
       this.#refusedKey = null;
       this.#focus = "form reset";
-      this.#redraw();
+      this.#drawn = "";
+      this.#render();
     });
     reset.title = "Every setting back to its default";
-    const cancel = button("Cancel", "form cancel", () => this.#close());
+    const cancel = button("Cancel", "form cancel", () => this.close());
     const save = button("Save", "form save", () => void this.#save(form));
     save.disabled = !ready;
     buttons.append(reset, cancel, save);
-    box.append(buttons);
-    box.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      this.#close();
-    });
-    return box;
+    out.push(buttons);
+    return out;
   }
 
   /** Setting `s` of the form's table `t` as one control of its type, at what the reader gave,
@@ -495,6 +570,7 @@ export class DecodersTab {
       input.setAttribute("aria-label", label);
       input.setAttribute("aria-invalid", String(invalid));
       input.addEventListener("input", () => take(input.value));
+      // Enter saves, as Save does.
       input.addEventListener("keydown", (e) => {
         if (e.key !== "Enter") return;
         e.preventDefault();
@@ -557,7 +633,8 @@ export class DecodersTab {
             const remove = button("×", `${key} ${r} remove`, () => {
               set(rows.filter((_, i) => i !== r));
               this.#focus = `${key} ${Math.max(0, r - 1)}`;
-              this.#redraw();
+              this.#drawn = "";
+              this.#render();
             });
             remove.title = "Remove this row";
             remove.setAttribute("aria-label", `${named}: remove ${entry} ${r}`);
@@ -596,13 +673,14 @@ export class DecodersTab {
     if (this.#form !== form) return;
     const refused = this.#host.decoding().analyses?.refused ?? null;
     if (refused === null) {
-      this.#close();
+      this.close();
       return;
     }
     // The setting it refused a value of, where it was one, marked.
     const which = this.#host.decoding().analyses?.refusedSetting ?? null;
     this.#refusedKey = which ? `form ${which.table} ${which.name}` : null;
     this.#focus = this.#refusedKey ?? "form save";
-    this.#redraw();
+    this.#drawn = "";
+    this.#render();
   }
 }

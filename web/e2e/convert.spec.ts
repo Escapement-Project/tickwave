@@ -2,8 +2,8 @@
 // channel, and Save converts it again with the table's settings when they change anything. Each conversion's saved file must be the CLI's, byte
 // for byte, from the same capture and settings; the CLI runs through cargo.
 
-import { test, expect, type Page } from "@playwright/test";
-import { fromPageMenu, menuButton, menuItems, openTimes, pick as pickFrom } from "./menus.ts";
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { fromMenu, fromPageMenu, menuButton, menuItems, openTimes, pick as pickFrom } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -262,20 +262,29 @@ test("a channel renamed in the table shows under its new name in the view as it 
   expect(await says()).toBe("Take none");
 });
 
-test("a converted capture's Panel button opens the Decoders tab, which adds a decoder to it", async ({ page }) => {
+/** The view's "Add decoder…", its list filtered by `typed`, and the option `label` names taken:
+ * its form in the decoder dialog. */
+async function addFrom(view: Locator, typed: string, label: RegExp): Promise<Locator> {
+  await view.locator('[part~="toolbar-menu-button"]').evaluate((b) => b.scrollIntoView({ block: "start" }));
+  await fromMenu(view, "toolbar", "Add decoder…");
+  const d = view.locator("dialog.decoder-dialog");
+  await d.locator("input.find").fill(typed);
+  await d.locator("[role=option]").filter({ has: view.page().locator(".label", { hasText: label }) }).first().click();
+  return d;
+}
+
+test("a converted capture's Panel says where to add a decoder, and Add decoder… adds one to it", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
   await converted(page);
   const view = page.locator("#stage tickwave-view");
   await view.locator(".toolbar button.panel-open").click();
-  await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Decoders");
   const body = view.locator(".panel .body");
-  await expect(body).toContainText("Nothing decoded yet: add a decoder with + Add decoder.");
+  await expect(body).toContainText("Nothing decoded yet: add a decoder with Add decoder… in the ⋯ menu beside Panel.");
   // A clock on the capture's first channel.
-  await pickFrom(view, "decoders", "clock", /^Clock$/);
-  const port = body.locator(".form select").first();
-  await port.selectOption({ index: 1 });
-  await body.locator(".form").getByRole("button", { name: "Save", exact: true }).click();
+  const d = await addFrom(view, "clock", /^Clock$/);
+  await d.locator("select").first().selectOption({ index: 1 });
+  await d.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { decoder: string }[] }).decoders.map((d) => d.decoder))).toEqual(["clock"]);
 });
 
@@ -316,13 +325,11 @@ test("a converted capture takes notes and decoders, and Save carries them into t
   await expect(page.locator("#note-start")).toHaveValue("5000");
 
   // A clock on D1, and one on D7, which Save leaves out.
-  await view.locator(".toolbar button.panel-open").click();
-  const body = view.locator(".panel .body");
   for (const channel of ["libsigrok.D1", "libsigrok.D7"]) {
-    await pickFrom(view, "decoders", "clock", /^Clock$/);
-    await body.locator(".form select").first().selectOption(channel);
-    await body.locator(".form").getByRole("button", { name: "Save", exact: true }).click();
-    await expect(body.locator(".form")).toHaveCount(0);
+    const d = await addFrom(view, "clock", /^Clock$/);
+    await d.locator("select").first().selectOption(channel);
+    await d.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(d).toBeHidden();
   }
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
   await page.getByLabel("Take libsigrok.D7", { exact: true }).uncheck();

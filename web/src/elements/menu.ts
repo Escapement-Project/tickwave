@@ -15,6 +15,8 @@ export interface MenuItem {
   readonly shows?: string;
   readonly gesture?: string;
   readonly disabled?: boolean;
+  /** Said on hover: more of what it does. */
+  readonly title?: string;
   run(): void;
 }
 
@@ -113,15 +115,16 @@ abstract class Popover {
     this.focusIn(at);
   }
 
-  /** Put away; the focus back on the button where `focus`. */
+  /** Put away; the focus back on the button where `focus`, before the button stops saying its list
+   * is open: a button shown only while it has the focus, or its list is open, stays shown. */
   close(focus: boolean): void {
     if (!this.shown) return;
+    if (focus) this.button.focus();
     this.list.hidden = true;
     this.button.setAttribute("aria-expanded", "false");
     this.#stop?.();
     this.#stop = null;
     document.removeEventListener("pointerdown", this.#outside, true);
-    if (focus) this.button.focus();
   }
 
   protected abstract fill(): void;
@@ -132,7 +135,6 @@ abstract class Popover {
   protected buttonKeys(e: KeyboardEvent): void {
     if (e.key === "Escape" && this.shown) {
       e.preventDefault();
-      e.stopPropagation();
       this.close(true);
       return;
     }
@@ -181,6 +183,7 @@ export class Menu extends Popover {
         e.setAttribute("aria-keyshortcuts", item.keys);
       } else if (item.gesture) e.append(el("span", "keys", item.gesture));
       if (item.disabled) e.setAttribute("aria-disabled", "true");
+      if (item.title) e.title = item.title;
       const run = () => {
         if (item.disabled) return;
         this.close(true);
@@ -216,8 +219,9 @@ export class Menu extends Popover {
     else if (e.key === "Escape") this.close(true);
     else if (e.key === "Tab") return this.close(false);
     else return;
+    // Acted on: prevented, so a page's and the view's own keys leave it be. Never stopped, so a
+    // page's handlers still see it.
     e.preventDefault();
-    e.stopPropagation();
   }
 }
 
@@ -363,7 +367,8 @@ export class Picker extends Popover {
     else if (e.key === "Escape") this.close(true);
     else if (e.key === "Tab") return this.close(false);
     else return;
+    // Acted on: prevented, so a page's and the view's own keys leave it be. Never stopped, so a
+    // page's handlers still see it.
     e.preventDefault();
-    e.stopPropagation();
   }
 }

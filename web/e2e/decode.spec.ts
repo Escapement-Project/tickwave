@@ -186,7 +186,7 @@ test("the panel's queries: an item selected, its analysis's List, and its Text",
   expect(await ask<TextPage>(page, "a", "text", 0, [0, 10])).toEqual({ reading: false, total: 0, lines: [] });
 });
 
-test("the Decoders tab's changes: a setting changed and set back, a decoder and a preset added, one removed, and one refused", async ({ page }) => {
+test("a reader's changes: a setting changed and set back, a decoder and a preset added, one removed, and one refused", async ({ page }) => {
   await open(page);
   const bound = await bind(page, "a", SWD, WIRE);
   await ask(page, "a", "window", READ);

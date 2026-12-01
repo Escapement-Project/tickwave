@@ -37,7 +37,7 @@ import {
   type DigitalColumns,
   type Grid,
 } from "./columns.ts";
-import { boxAt, DASH, drawTracks, PALE, trackGutter, trackHeight, type Box, type DecodedPaint, type KeptAnswers, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
+import { boxAt, DASH, drawTracks, PALE, trackGutter, trackHeight, trackName, type Box, type DecodedPaint, type KeptAnswers, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
 import { fitName } from "./fit.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
@@ -512,6 +512,15 @@ export class Plot {
   set palette(p: Palette | null) {
     this.#palette = p;
     this.#measureCache.clear();
+  }
+
+  /** How wide a decoded track's name draws in the names column, CSS px, as much of it as fits. */
+  trackNameWidth(spec: TrackSpec): number {
+    const l = this.layout;
+    if (!l) return 0;
+    const font = this.#font(this.config.labelPx, 500);
+    const { label, room } = trackName(spec, l.plotLeft, (s) => this.measure(s, font));
+    return label ? Math.min(this.measure(label, font), room) : 0;
   }
 
   /** The least width, CSS px, a sequence's cell in a parts row takes for its value to show: the

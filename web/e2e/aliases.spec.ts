@@ -348,7 +348,7 @@ test("a view of a recording its first read holds whole decodes it with no read o
   expect(log.filter((r) => r.url.startsWith("/fixtures/")).map((r) => r.range)).toEqual(["bytes=-32768", `bytes=0-${last}`]);
 });
 
-test("an alias's inset draws the track of the analysis it cites", async ({ page }) => {
+test("an alias's inset draws the track of the analysis it cites, its name plain", async ({ page }) => {
   // The capture's first read as SWD's transfer and as ADIv5's access, which reads that transfer.
   const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", "fixtures/identify-swd.tickwave"], { encoding: "utf8" }))![0];
   const sidecar = [
@@ -370,6 +370,8 @@ test("an alias's inset draws the track of the analysis it cites", async ({ page 
     const inset = page.locator("#i");
     await settled(inset);
     shown.push({ label: (await annotation(inset))?.label ?? null, height: await inset.evaluate((i) => i.shadowRoot!.querySelector("canvas")!.style.height) });
+    // Its decoded tracks' names stay plain text: no dialog, grip or ⋯ in an inset.
+    await expect(inset.locator(".track-name, dialog")).toHaveCount(0);
   }
   expect(shown.map((s) => s.label)).toEqual(["The transfer: Read DP 0x00: OK, 0x6BA02477", "The access: DP read DPIDR 0x6BA02477"]);
   // SWD's track and ADIv5's lay out their own rows.

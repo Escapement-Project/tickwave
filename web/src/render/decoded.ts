@@ -274,25 +274,36 @@ function keptTrack(d: DrawTracks, k: number, row: TrackRow, kept: KeptAnswers, a
   }
 }
 
+/** Where a track draws its analysis's name, at the names column's left, `NAME_LEFT` from it: as
+ * much of it as fits the room left of its first lane's row name (`fitName`), and that room. The
+ * column can be narrower than they are: a row's name fits the column where it alone overflows it,
+ * so neither runs into the other. */
+export function trackName(spec: TrackSpec, plotLeft: number, measure: (s: string) => number): { label: string | null; room: number } {
+  const column = plotLeft - 12;
+  const rows = namedRows(spec).map(([lane, name]) => [lane, fitName(name, column, measure)] as const);
+  const first = rows.find(([lane]) => lane === 0)?.[1];
+  const room = first ? column - Math.min(measure(first), column) - NAME_GAP : column;
+  return { label: fitName(spec.label, room, measure), room };
+}
+
+/** How far right of the names column's left a track's name starts. */
+export const NAME_LEFT = 6;
+
 function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer | null, boxes: Box[]): void {
   const { ctx, palette: p, plotLeft, plotRight } = d;
   const spec = row.spec;
   const laneTop = (l: number) => row.top + l * LANE_PX;
-  // The analysis's name at the names column's left, and each named row's beside the plot. The
-  // column can be narrower than they are: a row's name fits the column (fitName) where it alone
-  // overflows it, and the analysis's name the room left of its first lane's row name, so neither
-  // runs into the other.
+  // The analysis's name at the names column's left (`trackName`), and each named row's beside the
+  // plot.
   const labelFont = d.font(d.labelPx, 500);
   ctx.font = labelFont;
   const measure = (s: string) => d.measure(s, labelFont);
   const column = plotLeft - 12;
   const rows = namedRows(spec).map(([lane, name]) => [lane, fitName(name, column, measure)] as const);
-  const first = rows.find(([lane]) => lane === 0)?.[1];
-  const room = first ? column - Math.min(measure(first), column) - NAME_GAP : column;
-  const label = fitName(spec.label, room, measure);
+  const { label, room } = trackName(spec, plotLeft, measure);
   ctx.textAlign = "left";
   ctx.fillStyle = p.ink;
-  if (label) ctx.fillText(label, 6, laneTop(0) + LANE_PX / 2 + 4, room);
+  if (label) ctx.fillText(label, NAME_LEFT, laneTop(0) + LANE_PX / 2 + 4, room);
   ctx.textAlign = "right";
   ctx.fillStyle = p.ink2;
   for (const [lane, name] of rows) if (name) ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4, column);

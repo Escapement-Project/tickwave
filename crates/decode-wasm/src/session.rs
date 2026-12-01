@@ -64,7 +64,7 @@ pub struct Session {
     held: Arc<Held>,
     with: BindWith,
     registry: Registry,
-    /// The analyses as the reader has them: the tables bound, as the Decoders tab changed them.
+    /// The analyses as the reader has them: the tables bound, as the reader changed them.
     recipe: Recipe,
     /// The analyses as the sidecar's tables bound them, and the reader's, kept while a chain
     /// takes the recording's settings again (`use_recording`).
@@ -196,7 +196,7 @@ impl Session {
         &self.running
     }
 
-    /// The analyses as bound, for the page to lay out its tracks and its Decoders tab.
+    /// The analyses as bound, for the page to lay out its tracks and its decoder dialog.
     pub fn analyses(&self) -> Json {
         let r = &self.running;
         let analyses: Vec<Json> = (0..r.lanes.len()).map(|k| self.analysis(k)).collect();
@@ -215,7 +215,7 @@ impl Session {
         // A form starts a wire decoder's clock on the channel with clearly the most edges.
         let started =
             |recipe: &Recipe| on_channels(recipe, &self.registry, &r.channels, |c| r.edges_of(c));
-        // What the Decoders tab can add: a wire decoder or a preset, each its tables on the
+        // What the decoder dialog can add: a wire decoder or a preset, each its tables on the
         // recording's channels as a form starts them, and each decoder that reads an analysis
         // here, at once.
         let wire: Vec<Json> = (self.registry.decoders.iter().enumerate())
@@ -298,7 +298,7 @@ impl Session {
         })
     }
 
-    /// The settings of each of `tables`, as its form in the Decoders tab starts them: every
+    /// The settings of each of `tables`, as its form in the decoder dialog starts them: every
     /// setting its decoder takes on the input it reads, at the value the table gives, else at
     /// its default. A table's input is the wire, or the analysis it reads, among `tables` or those
     /// bound; none for a decoder the registry lacks.
@@ -488,7 +488,7 @@ impl Session {
 
     /// Takes recipe `to`, every table checked before anything is made
     /// (`Running::recipe_changes`), so a refused one leaves the decode as it was: the settings
-    /// that differ and the analyses added a change at a time, as the Decoders tab makes them, or
+    /// that differ and the analyses added a change at a time, as the decoder dialog makes them, or
     /// where `to` leaves one out, `to` bound afresh.
     fn take(&mut self, to: &Recipe) -> Result<(), String> {
         let afresh =
@@ -528,7 +528,7 @@ impl Session {
 
     /// With `on`, every analysis takes the recording's settings again, and the analyses the
     /// sidecar's tables give come back as they bound them, those added gone; the reader's kept.
-    /// Without, the reader's back. The Decoders tab's control, beside a reference's: they keep
+    /// Without, the reader's back. The toolbar's control, beside a reference's: they keep
     /// the reader's as one.
     pub fn use_recording_all(&mut self, on: bool) -> Result<(), String> {
         let to = match on {
@@ -1311,7 +1311,7 @@ impl Session {
             .collect()
     }
 
-    /// Makes a change the Decoders tab asked for: `{"settings": {"analysis", "values"}}`,
+    /// Makes a change the reader asked for: `{"settings": {"analysis", "values"}}`,
     /// `{"edit": {"analysis", "inputs", "values"}}`, `{"add": tables}`, `{"remove": analysis}`,
     /// `{"move": {"analysis", "to"}}`, its place among its siblings, or `{"preset": name}`. A
     /// removal, or an edit that moves a port, binds the analyses afresh; a move decodes nothing.

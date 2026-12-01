@@ -391,7 +391,7 @@ export class ViewDecode {
     this.#hooks.decoders?.();
   }
 
-  /** A change from the Decoders tab: made, or refused with why in the analyses' `refused`. */
+  /** A reader's change: made, or refused with why in the analyses' `refused`. */
   async change(change: Change): Promise<void> {
     if (!this.#decoding) return;
     this.#askedAgain = null;

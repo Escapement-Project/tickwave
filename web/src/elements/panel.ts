@@ -1,12 +1,12 @@
 // A decoded view's side panel, under its rows or beside them: the selected item in full, an
-// analysis's items as a list, its text, and the Decoders tab. Every word of decoding in it comes
-// from the decode worker's answers; the panel sets them and its own controls' words, and fits them
-// to its rows. Each tab's secondary actions are in its ⋯ menu, and each choice among several is
-// one control: a dropdown, or a list filtered as the reader types.
+// analysis's items as a list, and its text: the decode's results. The decoders themselves are
+// configured in the decoder dialog (decoders.ts), from the tracks' names and the toolbar's ⋯ menu.
+// Every word of decoding in it comes from the decode worker's answers; the panel sets them and its
+// own controls' words, and fits them to its rows. Each tab's secondary actions are in its ⋯ menu,
+// and each choice among several is one control: a dropdown, or a list filtered as the reader types.
 
-import type { AnalysisInfo, ItemAt, ItemKey, ListPage, Selected, SpanListed, TextPage } from "../decode/protocol.ts";
+import type { AnalysisInfo, ItemAt, ItemKey, ListPage, Ranked, Selected, SpanListed, TextPage } from "../decode/protocol.ts";
 import { sameKey } from "../render/decoded.ts";
-import { DECODERS_CSS, DecodersTab, type DecodersHost } from "./decoders.ts";
 import { el, held } from "./dom.ts";
 import { Menu, Picker, type Choice } from "./menu.ts";
 
@@ -83,7 +83,7 @@ export const PANEL_CSS = `
 .panel .row .char:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 /* The selected item's characters, outlined in ink as its box is on the track. */
 .panel .row .char.picked { outline: 1px solid var(--ink, CanvasText); outline-offset: -1px; border-radius: 2px; }
-${DECODERS_CSS}`;
+`;
 
 const HTML = `
 <div class="bar" part="panel-bar">
@@ -91,12 +91,11 @@ const HTML = `
     <button type="button" role="tab" id="panel-tab-selected" aria-controls="panel-body" data-tab="selected">Selected</button>
     <button type="button" role="tab" id="panel-tab-list" aria-controls="panel-body" data-tab="list">List</button>
     <button type="button" role="tab" id="panel-tab-text" aria-controls="panel-body" data-tab="text">Text</button>
-    <button type="button" role="tab" id="panel-tab-decoders" aria-controls="panel-body" data-tab="decoders">Decoders</button>
   </div>
 </div>
 <div class="body" id="panel-body" role="tabpanel" part="panel-body"></div>`;
 
-type Tab = "selected" | "list" | "text" | "decoders";
+type Tab = "selected" | "list" | "text";
 
 /** What the List lists: the window, as the tracks draw it, or a span decoded for it alone. */
 type ListedSpan = "window" | "selection" | "cursors" | "item";
@@ -110,7 +109,13 @@ export interface ListSpans {
 }
 
 /** What the panel asks of the view it sits in. */
-export interface PanelHost extends DecodersHost {
+export interface PanelHost {
+  /** `choices` ranked against `typed`, as every filtered list ranks them. */
+  rank(typed: string, choices: readonly string[]): Promise<Ranked>;
+  /** What a list or a menu of the panel's stays inside: the view. */
+  boundary(): Element | null;
+  /** Whether the view decodes anything: with nothing decoded, the panel says where to add a decoder. */
+  decodes(): boolean;
   /** The analyses as bound. */
   analyses(): readonly AnalysisInfo[];
   /** Rows of an analysis's List, over the span `listSpan` decoded where `span`, else the window. */
@@ -249,7 +254,6 @@ export class DecodePanel {
   /** When the List or the Text was last read again, and a read waiting for its turn. */
   #refreshedAt = -Infinity;
   #refreshTimer = 0;
-  readonly #decoders: DecodersTab;
   readonly #selectedMenu: Menu;
   readonly #listMenu: Menu;
   readonly #textMenu: Menu;
@@ -265,7 +269,6 @@ export class DecodePanel {
     this.#body = this.el.querySelector(".body")!;
     this.#tabs = [...this.el.querySelectorAll<HTMLButtonElement>("[role=tab]")];
     const boundary = () => host.boundary();
-    this.#decoders = new DecodersTab(host, () => this.#drawDecoders(), boundary);
     for (const t of this.#tabs) t.addEventListener("click", () => this.#choose(t.dataset.tab as Tab, false));
     this.el.querySelector("[role=tablist]")!.addEventListener("keydown", (e) => this.#tabKey(e as KeyboardEvent));
     this.el.addEventListener("keydown", (e) => {
@@ -320,7 +323,7 @@ export class DecodePanel {
     this.#textMenu.button.dataset.key = "menu";
     this.#kinds = new Picker("list", "Kinds", (typed) => this.#kindChoices(typed), (c) => this.#takeKind(c), boundary, true);
     this.#kinds.button.dataset.key = "kinds";
-    this.el.append(this.#selectedMenu.list, this.#listMenu.list, this.#textMenu.list, this.#kinds.list, ...this.#decoders.lists);
+    this.el.append(this.#selectedMenu.list, this.#listMenu.list, this.#textMenu.list, this.#kinds.list);
     this.#renderBar();
   }
 
@@ -341,25 +344,15 @@ export class DecodePanel {
     this.#host.shown(true);
   }
 
-  /** Opened for an item the reader picked on the plot: on Selected where it was on the Decoders
-   * tab, which shows nothing of an item. The List and the Text follow the selection. */
+  /** Opened for an item the reader picked on the plot. The List and the Text follow the selection. */
   openForItem(): void {
-    this.open(this.#tab === "decoders" ? "selected" : null);
-  }
-
-  /** The Decoders tab's Add list brought into sight once drawn: the tab, opened on a recording
-   * with nothing decoded, has nothing else to do. */
-  bringAdd(): void {
-    this.#decoders.bringAdd();
-    this.#drawDecoders();
+    this.open(null);
   }
 
   /** Put away, as it was, until opened again. The List's span is let go. */
   close(): void {
     this.el.hidden = true;
     for (const p of [this.#selectedMenu, this.#listMenu, this.#textMenu, this.#kinds]) p.close(false);
-    this.#decoders.closeLists();
-    this.#decoders.release();
     this.#toWindow();
     this.#host.shown(false);
   }
@@ -383,7 +376,6 @@ export class DecodePanel {
     this.#spanSeq++;
     this.#shown = "";
     this.#shownCitation = null;
-    this.#decoders.reset();
     this.#body.replaceChildren();
     this.#renderBar();
     this.#host.shown(false);
@@ -409,15 +401,13 @@ export class DecodePanel {
     if (!this.el.hidden) this.#render();
   }
 
-  /** The analyses as bound changed: the Decoders tab says so where it shows. */
+  /** The analyses as bound changed: Selected says where to add a decoder while none is bound. */
   analysesChanged(): void {
-    this.#drawDecoders();
+    if (this.#tab === "selected" && !this.el.hidden && !this.#selected) this.#renderSelected();
   }
 
-  /** The passes went on, or an alias's state changed: the Decoders tab says so where it shows,
-   * and the List how far its span has decoded. */
+  /** The passes went on: the List says how far its span has decoded. */
   progressed(): void {
-    if (this.#decodersShown()) this.#decoders.progressed(this.#body);
     if (this.#spanAt && this.#listShown()) {
       const now = this.#host.listing();
       const s = this.#spanState;
@@ -427,20 +417,8 @@ export class DecodePanel {
     }
   }
 
-  aliased(): void {
-    this.#drawDecoders();
-  }
-
-  #decodersShown(): boolean {
-    return this.#tab === "decoders" && !this.el.hidden;
-  }
-
   #listShown(): boolean {
     return this.#tab === "list" && !this.el.hidden;
-  }
-
-  #drawDecoders(): void {
-    if (this.#decodersShown()) this.#decoders.render(this.#body, this.#tabs.find((t) => t.dataset.tab === "decoders")!);
   }
 
   /** The item selected, in full, or why there is none. */
@@ -522,7 +500,6 @@ export class DecodePanel {
 
   #choose(tab: Tab, focus: boolean): void {
     if (tab !== this.#tab) {
-      if (this.#tab === "decoders") this.#decoders.release();
       this.#tab = tab;
       this.#renderBar();
       this.#render();
@@ -531,7 +508,7 @@ export class DecodePanel {
   }
 
   #tabKey(e: KeyboardEvent): void {
-    const order: Tab[] = ["selected", "list", "text", "decoders"];
+    const order: Tab[] = ["selected", "list", "text"];
     const at = order.indexOf(this.#tab);
     const to =
       e.key === "ArrowRight" ? order[(at + 1) % order.length]
@@ -548,8 +525,7 @@ export class DecodePanel {
     this.#rowsEl = null;
     if (this.#tab === "selected") this.#renderSelected();
     else if (this.#tab === "list") this.#renderList();
-    else if (this.#tab === "text") this.#renderText();
-    else this.#drawDecoders();
+    else this.#renderText();
   }
 
   /** `words` on the shown tab's line for `COPIED_MS`, as a copy or a download says it is done. */
@@ -603,7 +579,8 @@ export class DecodePanel {
     const scroll = el("div", "scroll");
     if (!s) {
       this.#selectedMenu.close(false);
-      scroll.append(el("p", "note", this.#why ?? "Select an item on a track to see it here."));
+      const none = this.#host.decodes() ? "Select an item on a track to see it here." : "Nothing decoded yet: add a decoder with Add decoder… in the ⋯ menu beside Panel.";
+      scroll.append(el("p", "note", this.#why ?? none));
       this.#body.replaceChildren(scroll);
       this.#refocus(focused);
       return;

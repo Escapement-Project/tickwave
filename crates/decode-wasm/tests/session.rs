@@ -1,7 +1,7 @@
 //! The decode worker's session, natively, over tickwave's own SWD capture and the decoders'
 //! synthetic JTAG and cJTAG recordings, each with a decode record written in as `tickwave decode
 //! --record` writes it: binding, the open's two rounds, a window's plan and answer, the panel's
-//! queries, changes from the Decoders tab, aliases, and a read that fails.
+//! queries, a reader's changes, aliases, and a read that fails.
 
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::record::{self, Options};
@@ -2510,7 +2510,7 @@ fn an_alias_looks_at_the_analysis_it_cites_and_those_it_reads() {
 /// Tables refused, wherever in them: a decoder or version the registry hasn't, a channel the
 /// recording hasn't, a port with none, a decoder stacked on one it can't read, and settings a
 /// decoder refuses, though the tables before them are fine. Every table is checked before any is
-/// made, so the decode is left as it was; so is an add through the Decoders tab's change whose
+/// made, so the decode is left as it was; so is an add through the decoder dialog's change whose
 /// second analysis is refused.
 #[test]
 fn a_recipe_refused_changes_nothing() {
@@ -2604,7 +2604,7 @@ fn a_table_replaced_under_its_id_takes_its_aliases_with_it() {
 }
 
 /// The reader's settings a "use the recording's settings" control keeps go with any other
-/// change, so "use my settings" undoes only that control's change. The Decoders tab's control
+/// change, so "use my settings" undoes only that control's change. The toolbar's control
 /// takes the tables back whole, an analysis the reader added gone, and keeps the reader's as the
 /// reference's does: either control puts them back.
 #[test]
@@ -2648,7 +2648,7 @@ fn another_change_lets_go_of_the_readers_settings_a_control_kept() {
     assert_eq!(s.recipe_text(), readers);
 }
 
-/// The Decoders tab's control is told whether the reader's analyses differ from those the tables
+/// The toolbar's control is told whether the reader's analyses differ from those the tables
 /// bound: a setting that decodes otherwise, one added or one left out does; a setting put back,
 /// even written out where the tables left it to its default, doesn't. While the control holds the
 /// reader's, it says so.
@@ -2952,7 +2952,7 @@ fn a_changed_setting_decodes_the_window_at_once_provisional() {
     assert!(!a[0]["items"].as_array().unwrap().is_empty());
 }
 
-/// What the Decoders tab can add, from the registry and the analyses there: each wire decoder and
+/// What the decoder dialog can add, from the registry and the analyses there: each wire decoder and
 /// preset as tables on the recording's channels, and each decoder reading an analysis here that
 /// doesn't already; and a recipe that adds two, the reader before the one it reads, binds each
 /// after the one it reads.

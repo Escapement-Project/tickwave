@@ -19,11 +19,13 @@ import { GRIP_PX, SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape }
 import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
-import { countedAt, sameKey, type Box, type Picked } from "../render/decoded.ts";
+import { countedAt, LANE_PX, NAME_LEFT, sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, RecordLine, Selected } from "../decode/protocol.ts";
 import { rank } from "../decode/client.ts";
 import { BESIDE_LINES, DecodePanel, PANEL_CSS, PANEL_ROW } from "./panel.ts";
+import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
+import { el } from "./dom.ts";
 import { PointerLabel } from "./label.ts";
 import { Readout } from "./readout.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
@@ -32,6 +34,12 @@ import { roleLook, swatch, type Colour } from "../roles.ts";
 import type { Palette } from "../palette.ts";
 import { SUMMARY_CSS } from "./summary-style.ts";
 import { shownExtent, shownStart, summaryFacts } from "../summary.ts";
+
+/** A decoded track's grip and ⋯ over its name's row, CSS pixels wide, and the least its name
+ * takes, so the grip over its start leaves its middle to the pointer. */
+const TRACK_GRIP_PX = 14;
+const TRACK_MORE_PX = 24;
+const TRACK_NAME_PX = 28;
 
 /** The width of a row's move grip, at the names column's left, while the view shapes. */
 
@@ -112,6 +120,23 @@ canvas { display: block; }
 .grip:hover, .grip.dragging { background-color: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .grip.dragging { cursor: grabbing; }
 .grip:focus-visible { outline-offset: -2px; }
+/* A decoded track's name opens its decoder dialog; its grip and its ⋯ show over its row while the
+   name has the pointer or the focus, so the name keeps its width. */
+.track-name { position: absolute; left: 0; }
+.track-name > button { position: absolute; top: 2px; bottom: 2px; min-height: 0; min-width: 0; margin: 0; box-sizing: border-box; }
+.track-name > .name { left: ${NAME_LEFT}px; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.track-name > .name:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+/* Over the name's start and end, where they show. */
+.track-name > .track-grip, .track-name > .menu-button { visibility: hidden; z-index: 1; padding: 0 3px; line-height: 1; letter-spacing: 0;
+  border: 1px solid var(--hair, GrayText); border-radius: 4px; background: var(--page, Canvas); color: var(--ink, CanvasText); }
+.track-name > .track-grip { left: 0; width: ${TRACK_GRIP_PX}px; cursor: grab; touch-action: none; }
+.track-name > .track-grip.dragging { cursor: grabbing; }
+.track-name > .menu-button { width: ${TRACK_MORE_PX}px; }
+/* And while its menu is open, whose list lies outside it, so the focus can come back to the ⋯. */
+.track-name:hover > .track-grip, .track-name:focus-within > .track-grip, .track-name.moving > .track-grip,
+.track-name:has(> [aria-expanded=true]) > .track-grip,
+.track-name:hover > .menu-button, .track-name:focus-within > .menu-button, .track-name.moving > .menu-button,
+.track-name:has(> [aria-expanded=true]) > .menu-button { visibility: visible; }
 /* A recording's alignment beside the pointer while its grip is dragged. */
 .align-says { position: absolute; z-index: 3; pointer-events: none; white-space: nowrap; padding: 2px 6px; border-radius: 4px;
   font: 12px/16px var(--font-figures, inherit); font-variant-numeric: tabular-nums; color: var(--ink, CanvasText);
@@ -143,7 +168,8 @@ ${MENU_CSS}
    figures tabular so a count going up moves nothing. */
 .record-line { padding: 0 14px 4px; font-size: 12px; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-${PANEL_CSS}`;
+${PANEL_CSS}
+${DIALOG_CSS}`;
 
 const HTML = `
 <div class="summary" part="summary">
@@ -363,8 +389,8 @@ export class TickwaveView extends TickwaveElement {
   /** The tables of each `tickwave-recipe` the decode has fired, `ordered`, from the first that no
    * sidecar's text has named since. */
   #recipes: string[] = [];
-  /** The recording the Panel button opened the panel over with no tables to decode: it binds a
-   * decode of none, which the Decoders tab adds to. */
+  /** The recording with no tables to decode that "Add decoder…" or a recipe set bound a decode of
+   * none over, which the reader's decoders join. */
   #bareFor: string | null = null;
   /** The item selected on a track, and the box the pointer is on. */
   #selectedItem: SelectedItem | null = null;
@@ -399,6 +425,12 @@ export class TickwaveView extends TickwaveElement {
   /** What a reference has asked to hear of alias changes (`WATCH`). */
   readonly #watchers = new Set<() => void>();
   readonly #panel: DecodePanel;
+  /** The decoder dialog: adding a decoder, and an analysis's ports and settings. */
+  readonly #dialog: DecoderDialog;
+  /** The toolbar's ⋯ menu: what opens the dialog to add a decoder gets the focus back. */
+  #more: Menu | null = null;
+  /** Each decoded track's controls over its name, by its analysis's id. */
+  readonly #trackNames = new Map<string, { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu }>();
   readonly #recordLine: HTMLElement;
   #key!: HTMLElement;
   /** What the key shows: the roles it was built from, and the palette. */
@@ -478,11 +510,15 @@ export class TickwaveView extends TickwaveElement {
       listSpan: (a, span) => this.#decode?.listSpan(a, span) ?? Promise.resolve(null),
       listing: () => this.#decode?.listing ?? null,
       rank: (typed, choices) => rank(typed, choices),
-      decoding: () => ({ analyses: this.#decode?.analyses ?? null, aliases: this.#decode?.aliases ?? null, progress: this.#decode?.progress ?? [] }),
-      change: (c) => this.#readerChange((d) => d.change(c)),
-      useRecordingAll: (on) => this.#readerChange((d) => d.useRecordingAll(on)),
+      decodes: () => (this.#decode?.analyses?.analyses.length ?? 0) > 0,
     });
     this.root.querySelector(".readout")!.before(this.#panel.el);
+    this.#dialog = new DecoderDialog({
+      decoding: () => ({ analyses: this.#decode?.analyses ?? null, aliases: this.#decode?.aliases ?? null, progress: this.#decode?.progress ?? [] }),
+      change: (c) => this.#readerChange((d) => d.change(c)),
+      rank: (typed, choices) => rank(typed, choices),
+    });
+    this.root.append(this.#dialog.el);
     this.#plot = new Plot(this.root.querySelector("canvas")!, {
       axis: true,
       lanes: 3,
@@ -566,17 +602,31 @@ export class TickwaveView extends TickwaveElement {
       this.update();
     });
     // Fit and the zoom steps, which the plot's keys and the wheel also make, in the toolbar's menu
-    // beside Panel: the two keep one line however the toolbar wraps.
+    // beside Panel: the two keep one line however the toolbar wraps. Then adding a decoder, and the
+    // recording's settings in place of the reader's, and back.
     const more = new Menu(
       "toolbar",
       "More for the view",
-      () => [
-        { label: "Fit the whole capture", keys: "Home", run: () => this.#fit() },
-        { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#zoomBy(1 / 1.6, null) },
-        { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#zoomBy(1.6, null) },
-      ],
+      () => {
+        const a = this.#decode?.analyses ?? null;
+        return [
+          { label: "Fit the whole capture", keys: "Home", run: () => this.#fit() },
+          { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#zoomBy(1 / 1.6, null) },
+          { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#zoomBy(1.6, null) },
+          { label: "Add decoder…", disabled: !this.#loaded, run: () => void this.#addDecoder() },
+          {
+            label: a?.mine ? "Use my settings" : "Use the recording's settings",
+            // A recording without tables has no settings of its own to go back to.
+            disabled: !a || (!a.differs && !a.mine) || (!a.recordingTables && !a.mine),
+            run: () => {
+              if (a) void this.#readerChange((d) => d.useRecordingAll(!a.mine));
+            },
+          },
+        ];
+      },
       () => this.#viewer,
     );
+    this.#more = more;
     this.root.querySelector(".toolbar .group")!.append(more.button);
     this.root.append(more.list);
     on(".panel-open", () => this.#togglePanel());
@@ -1104,7 +1154,8 @@ export class TickwaveView extends TickwaveElement {
    */
   #decodeFor(l: Loaded): void {
     const d = l.annotations.decode;
-    const none = d.analyses.length === 0 && this.#bareFor !== l.src.href;
+    // No tables decode nothing, unless a decode of none was asked for, or a recipe waits for one.
+    const none = d.analyses.length === 0 && this.#bareFor !== l.src.href && this.#pendingRecipe === null;
     // The aliases without their places, which move as more of a bundled sidecar is read and bind
     // nothing: the lane takes them from the annotations as read (`#annotationsOf`).
     const aliases = JSON.stringify(d.pending.map((w) => w.alias));
@@ -1158,6 +1209,7 @@ export class TickwaveView extends TickwaveElement {
         this.#showRecordLine(decode.line);
         this.#panel.refresh();
         this.#panel.progressed();
+        this.#dialog.refresh();
       },
       decoders: () => {
         if (this.#decode !== decode) return;
@@ -1165,8 +1217,10 @@ export class TickwaveView extends TickwaveElement {
         plot.trackKept = decode.kept;
         plot.decodedPaint = decode.paint;
         this.#tracksOf(decode);
+        this.#placeTrackNames();
         void this.#reselect(decode);
         this.#panel.analysesChanged();
+        this.#dialog.refresh();
         this.#renderKinds();
         this.emit("tickwave-decode", this.decoders);
         for (const w of this.#watchers) w();
@@ -1264,7 +1318,7 @@ export class TickwaveView extends TickwaveElement {
       this.#renderKinds();
       this.#renderSteps();
     }
-    this.#panel.aliased();
+    this.#dialog.refresh();
     for (const w of this.#watchers) w();
   }
 
@@ -1278,7 +1332,20 @@ export class TickwaveView extends TickwaveElement {
 
   set recipe(text: string) {
     this.#pendingRecipe = String(text);
+    // Over a recording with no tables and nothing decoded yet, a decode of none to take it.
+    const l = this.#loaded;
+    if (l && !this.#decode) this.#bareDecode(l);
     void this.#applyRecipe();
+  }
+
+  /** Binds a decode of no tables over `l`, a recording with none, where none is bound, as a recipe
+   * set or a decoder added needs one: the panel stays as it was. */
+  #bareDecode(l: Loaded): void {
+    if (this.#decode || l.annotations.decode.analyses.length > 0) return;
+    const shown = this.#panel.shown;
+    this.#bareFor = l.src.href;
+    this.#decodeFor(l);
+    if (shown) this.#panel.open();
   }
 
   async #applyRecipe(): Promise<void> {
@@ -1305,10 +1372,10 @@ export class TickwaveView extends TickwaveElement {
     return decode.aliasState(id);
   }
 
-  /** A reader's change, from the Decoders tab: fires `tickwave-recipe` once made. One refused
-   * changes nothing, and the tab says why. The panel keeps its place on screen: the record line
-   * takes its room at once, as the change may have the record give less, and the page scrolls by
-   * what grew above the panel, a track added or the line. */
+  /** A reader's change, from the decoder dialog or a track's name: fires `tickwave-recipe` once
+   * made. One refused changes nothing, and the dialog says why. The panel keeps its place on
+   * screen: the record line takes its room at once, as the change may have the record give less,
+   * and the page scrolls by what grew above the panel, a track added or the line. */
   async #readerChange(make: (d: ViewDecode) => Promise<void>): Promise<void> {
     const decode = this.#decode;
     if (!decode?.bound) return;
@@ -1430,26 +1497,26 @@ export class TickwaveView extends TickwaveElement {
     }
   }
 
-  /** The Panel button: opens the panel, or puts it away, and the page brings it into sight. Opened
-   * over a recording with nothing decoded, it binds a decode of no tables where there is none, and
-   * opens on the Decoders tab with its Add list in sight. */
+  /** The Panel button: opens the panel, or puts it away, and the page brings it into sight. With
+   * nothing decoded, it says where to add a decoder. */
   #togglePanel(): void {
     if (this.#panel.shown) {
       this.#panel.close();
       return;
     }
+    this.#panel.open();
+    this.#panel.el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+  }
+
+  /** "Add decoder…": the decoder dialog on the list of what can be added. Over a recording with
+   * nothing decoded, it binds a decode of no tables first, where there is none. */
+  async #addDecoder(): Promise<void> {
     const l = this.#loaded;
-    if (l && !this.#decode && l.annotations.decode.analyses.length === 0) {
-      this.#bareFor = l.src.href;
-      this.#decodeFor(l);
-    }
-    if (this.#decode?.analyses?.analyses.length) {
-      this.#panel.open();
-      this.#panel.el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
-      return;
-    }
-    this.#panel.open("decoders");
-    this.#panel.bringAdd();
+    if (!l) return;
+    this.#bareDecode(l);
+    const decode = this.#decode;
+    if (!decode || !(await decode.ready) || this.#decode !== decode) return;
+    this.#dialog.openAdd(() => this.#more?.button ?? null);
   }
 
   /** Clears the selection, or selects the item in `box`, which stays where it is drawn: where the
@@ -1857,10 +1924,170 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.resize(this.#size.width, given);
     this.#describeLane();
     this.#placeHandles();
+    this.#placeTrackNames();
     this.#placeScales();
     this.#editor.place();
     this.#clampView();
     this.#plot.invalidate();
+  }
+
+  // Decoded tracks' names -----------------------------------------------------------------------
+
+  /**
+   * Each decoded track's controls over its name in the names column: the name, a button that opens
+   * its decoder dialog; a grip before it, which a drag up or down, or ArrowUp and ArrowDown, moves
+   * among its siblings; and a ⋯ after it with Move up, Move down and Remove. The grip and the ⋯
+   * show over the row while the name has the pointer or the focus, so the name keeps its width; on
+   * a touch screen a first tap on a name shows them, and the next opens its dialog.
+   */
+  #placeTrackNames(): void {
+    const l = this.#plot.layout;
+    const a = this.#decode?.analyses ?? null;
+    const seen = new Set<string>();
+    for (const row of a && l ? l.decoded : []) {
+      const info = a!.analyses[row.analysis];
+      if (!info) continue;
+      seen.add(info.id);
+      let t = this.#trackNames.get(info.id);
+      if (!t) {
+        t = this.#trackName(info.id);
+        this.#trackNames.set(info.id, t);
+        this.#plotBox.append(t.box);
+        this.root.append(t.more.list);
+      }
+      const width = Math.max(this.#plot.trackNameWidth(row.spec), TRACK_NAME_PX);
+      t.box.style.top = `${row.top}px`;
+      t.box.style.height = `${LANE_PX}px`;
+      t.box.style.width = `${NAME_LEFT + width + 2 + TRACK_MORE_PX}px`;
+      t.box.dataset.analysis = info.id;
+      t.name.style.width = `${width}px`;
+      t.name.setAttribute("aria-label", info.label);
+      t.name.title = `${info.label}: its ports and settings`;
+      t.grip.setAttribute("aria-label", `Move ${info.label}`);
+      t.grip.title = `Move ${info.label}: drag it up or down, or press ↑ or ↓`;
+      t.more.button.style.left = `${NAME_LEFT + width + 2}px`;
+      t.more.button.setAttribute("aria-label", `More for ${info.label}`);
+      t.more.list.setAttribute("aria-label", `More for ${info.label}`);
+    }
+    for (const [id, t] of this.#trackNames) {
+      if (seen.has(id)) continue;
+      t.more.close(false);
+      t.box.remove();
+      t.more.list.remove();
+      this.#trackNames.delete(id);
+    }
+  }
+
+  /** Analysis `id`'s place among the analyses as bound, and its siblings' in their tracks' order:
+   * those reading the analysis it reads, or the wire analyses. */
+  #siblingsOf(id: string): { k: number; siblings: number[] } | null {
+    const a = this.#decode?.analyses;
+    const k = a?.analyses.findIndex((x) => x.id === id) ?? -1;
+    if (!a || k < 0) return null;
+    const reads = a.analyses[k].reads;
+    return { k, siblings: a.order.filter((j) => a.analyses[j]?.reads === reads) };
+  }
+
+  /** Moves analysis `id` to place `to` among its siblings, as a reader's change. */
+  async #moveTrack(id: string, to: number): Promise<void> {
+    const at = this.#siblingsOf(id);
+    if (!at) return;
+    const from = at.siblings.indexOf(at.k);
+    const place = Math.max(0, Math.min(at.siblings.length - 1, to));
+    if (place === from) return;
+    await this.#readerChange((d) => d.change({ move: { analysis: at.k, to: place } }));
+  }
+
+  #trackName(id: string): { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu } {
+    const box = el("div", "track-name");
+    box.setAttribute("part", "track-name");
+    const grip = el("button", "track-grip", "⠿");
+    grip.type = "button";
+    grip.setAttribute("part", "button track-grip");
+    const name = el("button", "name");
+    name.type = "button";
+    name.setAttribute("part", "button track-name-button");
+    const more = new Menu(
+      "track",
+      "More for the track",
+      () => {
+        const at = this.#siblingsOf(id);
+        const label = (at && this.#decode?.analyses?.analyses[at.k]?.label) ?? id;
+        const i = at ? at.siblings.indexOf(at.k) : -1;
+        return [
+          { label: "Move up", disabled: !at || i <= 0, run: () => void this.#moveTrack(id, i - 1) },
+          { label: "Move down", disabled: !at || i < 0 || i >= at.siblings.length - 1, run: () => void this.#moveTrack(id, i + 1) },
+          {
+            label: "Remove",
+            title: `Remove ${label}, and every decoder that reads it`,
+            disabled: !at,
+            run: () => {
+              if (at) void this.#readerChange((d) => d.change({ remove: at.k }));
+            },
+          },
+        ];
+      },
+      () => this.#viewer,
+    );
+    box.append(grip, name, more.button);
+    // The plot's own handlers pan, measure and zoom: none of that on a name's controls.
+    box.addEventListener("pointerdown", (e) => e.stopPropagation());
+    box.addEventListener("dblclick", (e) => e.stopPropagation());
+    const open = () => {
+      const at = this.#siblingsOf(id);
+      if (at) this.#dialog.openEdit(at.k, () => this.#trackNames.get(id)?.name ?? null);
+    };
+    // A first tap shows the grip and the ⋯ by the focus it gives the name; the next opens it.
+    let reveal = false;
+    name.addEventListener("pointerdown", (e) => (reveal = e.pointerType === "touch" && !box.matches(":focus-within")));
+    name.addEventListener("click", () => {
+      if (reveal) {
+        reveal = false;
+        name.focus();
+        return;
+      }
+      open();
+    });
+    name.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      open();
+    });
+    grip.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      const at = this.#siblingsOf(id);
+      if (at) void this.#moveTrack(id, at.siblings.indexOf(at.k) + (e.key === "ArrowUp" ? -1 : 1));
+    });
+    // A drag up or down: let go, it takes the place among its siblings of the rows the pointer is
+    // past, by their middles.
+    let drag: number | null = null;
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      drag = e.pointerId;
+      grip.setPointerCapture(e.pointerId);
+      grip.classList.add("dragging");
+      box.classList.add("moving");
+    });
+    const end = (e: PointerEvent) => {
+      if (drag !== e.pointerId) return;
+      drag = null;
+      grip.classList.remove("dragging");
+      box.classList.remove("moving");
+      const at = this.#siblingsOf(id);
+      const l = this.#plot.layout;
+      if (!at || !l || e.type === "pointercancel") return;
+      const y = e.clientY - this.#plotBox.getBoundingClientRect().top;
+      const middle = (k: number) => {
+        const r = l.decoded.find((x) => x.analysis === k);
+        return r ? r.top + r.height / 2 : Infinity;
+      };
+      const to = at.siblings.filter((k) => k !== at.k && middle(k) < y).length;
+      void this.#moveTrack(id, to);
+    };
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
+    return { box, grip, name, more };
   }
 
   // Row heights ----------------------------------------------------------------------------------
@@ -2628,7 +2855,8 @@ export class TickwaveView extends TickwaveElement {
       if (box.matches(":focus-visible")) this.#say(KEYS_SAID, 5000);
     });
     box.addEventListener("keydown", (e) => {
-      if (browserKey(e)) return;
+      // A key a control in the plot acted on, or one on a track name's controls, is theirs.
+      if (browserKey(e) || e.defaultPrevented || (e.target as Element).closest?.(".track-name")) return;
       this.#unsay(KEYS_SAID);
       const span = this.#plot.target.end - this.#plot.target.start;
       switch (e.key) {
