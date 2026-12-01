@@ -17,8 +17,8 @@ use escapement_tickwave_present::decoding::{
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
-    Found, Index, Lanes, READ_AT_MOST, Row, candidates, driver_paint, label, part_texts, spans,
-    summary_rows, when,
+    Found, Index, Lanes, READ_AT_MOST, Row, candidates, driver_paint, label, narrowest_cell,
+    part_texts, spans, summary_rows, when,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -32,7 +32,7 @@ use std::sync::Arc;
 /// What the view crate's cache of decoded blocks and index pages holds for a file's sessions.
 pub const CACHE: usize = 64 << 20;
 
-/// A sequence's elements are given once a cell is this many points wide, as egui's track draws
+/// A sequence's elements are given once every cell is this many points wide, as egui's track draws
 /// them.
 const BIT: f64 = 9.0;
 
@@ -1442,8 +1442,8 @@ fn given(v: &Json) -> settings::Given<'_> {
 
 /// An item's spanned fields in a track's parts row: each one's stretch on the axis, the role
 /// that drives it by its place among the schema's, what its stretch tries to show, fullest
-/// first, and, where its sequence's cells are at least `BIT` points wide at `per` axis ticks a
-/// point, its elements.
+/// first, and, where every cell of its sequence is at least `BIT` points wide at `per` axis
+/// ticks a point, its elements.
 fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64) -> Vec<Json> {
     let axis = |t: Tick| map.axis_saturating(t) as f64;
     let kind = schema.kind(item.id.kind);
@@ -1460,8 +1460,7 @@ fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64) -> Vec<Json> 
                     .map(|i| SeqId(i as u16))
             });
             let elements = seq.map_or(&[][..], |q| item.seq(q));
-            let cell =
-                (elements.first()).map_or(0.0, |e| (axis(e.cell.end) - axis(e.cell.start)) / per);
+            let cell = narrowest_cell(elements, map).map_or(0.0, |w| w / per);
             let shown: Option<Vec<Json>> = (cell >= BIT).then(|| {
                 (elements.iter())
                     .map(|e| json!([axis(e.cell.start), axis(e.cell.end), e.value.to_string()]))
@@ -1484,5 +1483,56 @@ fn look_name(look: cite::Look) -> &'static str {
         cite::Look::Current => "current",
         cite::Look::Pending => "pending",
         cite::Look::Missing => "missing",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use escapement_tickwave_decode::{
+        Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, Observation, SeqDecl,
+        Span, Value,
+    };
+
+    /// A write's data part, its sequence's first cell 80 ticks, as after a turnaround held, and
+    /// its other 31 cells 20 ticks each.
+    fn write() -> (Schema, Item) {
+        let schema = Schema::new(vec![
+            KindDecl::new("transfer")
+                .with_fields(vec![FieldDecl::new("data", FieldType::Word { bits: 32 })])
+                .with_sequences(vec![SeqDecl::new("data", ElementType::Bit)]),
+        ]);
+        let mut item = Item::new(Id::new(KindId(0), 0), 0);
+        item.end = Some(700);
+        let mut f = Field::new(
+            FieldId(0),
+            Value::Word {
+                value: 0x0008_0027,
+                bits: 32,
+            },
+        );
+        f.span = Some(Span { start: 0, end: 700 });
+        item.fields = vec![f];
+        let cell = |start, end| Element::new(1, Observation::Wire(start), Span { start, end });
+        let cells =
+            std::iter::once(cell(0, 80)).chain((0..31).map(|i| cell(80 + i * 20, 100 + i * 20)));
+        item.seqs = vec![(SeqId(0), cells.collect())];
+        (schema, item)
+    }
+
+    /// A part's bits are given only where its narrowest cell is `BIT` points wide: at 5 ticks a
+    /// point its first cell is 16 points, its others 4, and its digits would overlap; at 2 ticks
+    /// a point every cell holds one.
+    #[test]
+    fn a_parts_bits_are_given_once_its_narrowest_cell_holds_a_digit() {
+        let (schema, item) = write();
+        let elements =
+            |per: f64| parts_of(&schema, &Mapping::IDENTITY, &item, per)[0]["elements"].clone();
+        assert_eq!(
+            elements(5.0),
+            Json::Null,
+            "its first cell wide enough, the others not"
+        );
+        assert_eq!(elements(2.0).as_array().map(Vec::len), Some(32));
     }
 }

@@ -35,7 +35,7 @@ pub const ROW: f32 = 24.0;
 /// A provisional item's dashed outline: its dashes and the gaps between them, in points.
 const DASH: f32 = crate::draw::PROVISIONAL_DASH[0];
 const GAP: f32 = crate::draw::PROVISIONAL_DASH[1];
-/// A sequence's elements get their values once a cell is this wide.
+/// A sequence's elements get their values once every cell is this wide.
 const BIT: f32 = 9.0;
 const PAD: f32 = 3.0;
 const HATCH: f32 = 6.0;
@@ -767,9 +767,8 @@ impl Track<'_> {
                     .map(|i| escapement_tickwave_decode::SeqId(i as u16))
             });
             let elements: &[Element] = seq.map_or(&[], |q| item.seq(q));
-            let cell = elements
-                .first()
-                .map_or(0.0, |e| s.x(axis(e.cell.end)) - s.x(axis(e.cell.start)));
+            let cell =
+                present::narrowest_cell(elements, &self.map).map_or(0.0, |w| (w / s.per) as f32);
             if cell >= BIT {
                 for e in elements {
                     let (a, b) = (s.x(axis(e.cell.start)), s.x(axis(e.cell.end)));
@@ -1323,5 +1322,63 @@ pub(crate) mod tests {
         assert_eq!(ticks, 0, "the selection outlined, not ticked");
         let (bands, boxes, ticks) = drawn(None);
         assert_eq!((bands, boxes, ticks), ([0, 1].into(), vec![], 1));
+    }
+
+    /// A part's bits draw in its cells only once its narrowest cell holds a digit: a write's data,
+    /// its first cell 80 ticks as after a turnaround held and its other 31 cells 20 ticks, at 5
+    /// ticks a point draws no digit, at 2 ticks a point all 32.
+    #[test]
+    fn a_parts_bits_draw_once_its_narrowest_cell_holds_a_digit() {
+        use escapement_tickwave_decode::{
+            Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, Observation,
+            SeqDecl, SeqId, Value,
+        };
+        let schema = Schema::new(vec![
+            KindDecl::new("transfer")
+                .with_fields(vec![FieldDecl::new("data", FieldType::Word { bits: 32 })])
+                .with_sequences(vec![SeqDecl::new("data", ElementType::Bit)]),
+        ]);
+        let mut item = Item::new(Id::new(KindId(0), 0), 0);
+        item.end = Some(700);
+        let mut f = Field::new(
+            FieldId(0),
+            Value::Word {
+                value: 0x0008_0027,
+                bits: 32,
+            },
+        );
+        f.span = Some(Span { start: 0, end: 700 });
+        item.fields = vec![f];
+        let cell = |start, end| Element::new(1, Observation::Wire(start), Span { start, end });
+        let cells =
+            std::iter::once(cell(0, 80)).chain((0..31).map(|i| cell(80 + i * 20, 100 + i * 20)));
+        item.seqs = vec![(SeqId(0), cells.collect())];
+        let items: std::collections::BTreeMap<Id, Item> = [(item.id, item)].into();
+        let map = Mapping::IDENTITY;
+        let density = Density::of(&schema, &items, &map, condition);
+        let (labels, palette) = (
+            Labels::default(),
+            Palette::from_visuals(&egui::Visuals::default()),
+        );
+        let digits = |per: f32| {
+            let shown = Shown::new(0..(per * 400.0) as i64, 0.0..400.0);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 100.0))),
+                ..egui::RawInput::default()
+            };
+            let mut out = egui::Context::default().run_ui(input, |ui| {
+                let track = Track::new(
+                    &shown, "t", &schema, &items, &density, &labels, &palette, map,
+                )
+                .parts(true);
+                ui.add(track);
+            });
+            out.textures_delta.clear();
+            (out.shapes.iter())
+                .filter(|c| matches!(&c.shape, Shape::Text(t) if t.galley.text() == "1"))
+                .count()
+        };
+        assert_eq!(digits(5.0), 0, "its first cell wide enough, the others not");
+        assert_eq!(digits(2.0), 32);
     }
 }

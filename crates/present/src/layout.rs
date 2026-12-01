@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use escapement_tickwave_decode::recipe::Input;
-use escapement_tickwave_decode::{Definition, Id, Item, KindId, Schema, Tick};
+use escapement_tickwave_decode::{Definition, Element, Id, Item, KindId, Schema, Tick};
 use escapement_tickwave_view::format::mapping::Mapping;
 
 use crate::Density;
@@ -60,6 +60,15 @@ pub fn spans(rows: &[Range<usize>]) -> Vec<Range<usize>> {
     spans.sort_unstable();
     spans.dedup();
     spans.into_iter().map(|(start, end)| start..end).collect()
+}
+
+/// The narrowest of a sequence's cells, on the axis: its values fit in its cells only where this
+/// one holds its digit, as every cell is drawn at once. None for no cells.
+pub fn narrowest_cell(elements: &[Element], map: &Mapping) -> Option<f64> {
+    let axis = |t: Tick| map.axis_saturating(t) as f64;
+    (elements.iter())
+        .map(|e| axis(e.cell.end) - axis(e.cell.start))
+        .reduce(f64::min)
 }
 
 /// The channels a decode paints by who drives them, each with the analysis whose items paint it,
@@ -177,6 +186,24 @@ mod rows {
         let rows = [0..1, 5..7, 1..4, 4..5, 1..4];
         assert_eq!(spans(&rows), [1..4, 5..7]);
         assert_eq!(spans(&[0..1, 1..2]), []);
+    }
+}
+
+#[cfg(test)]
+mod cells {
+    use super::*;
+    use escapement_tickwave_decode::{Observation, Span};
+
+    /// The narrowest cell decides, wherever it lies: a write's data whose first cell runs long,
+    /// as after a turnaround held, has 31 cells a quarter of it.
+    #[test]
+    fn the_narrowest_cell_is_the_least_of_them_not_the_first() {
+        let cell = |start, end| Element::new(1, Observation::Wire(start), Span { start, end });
+        let cells: Vec<Element> = std::iter::once(cell(0, 80))
+            .chain((0..31).map(|i| cell(80 + i * 20, 100 + i * 20)))
+            .collect();
+        assert_eq!(narrowest_cell(&cells, &Mapping::IDENTITY), Some(20.0));
+        assert_eq!(narrowest_cell(&[], &Mapping::IDENTITY), None);
     }
 }
 
