@@ -6,7 +6,7 @@
 // window derives, the frame and blocks its plan names. The sessions of one recording share what
 // it fetched. The host steps in slices, so an abort or a newer window gets in between.
 
-import init, { DecodeFile, DecodeSession } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
+import init, { DecodeFile, DecodeSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named } from "../source.ts";
 import { FileBytes, HttpBytes, type Bytes, type Fetch } from "../wasm/bytes.ts";
 import type { FileTail } from "../wasm/client.ts";
@@ -25,7 +25,9 @@ import {
   type LaneAnswer,
   type ListPage,
   type Progress,
+  type Ranked,
   type RecordLine,
+  type SpanListed,
   type Stretch,
   type TextPage,
   type ToDecodeWorker,
@@ -196,7 +198,9 @@ interface Open extends Fetching {
   closed: boolean;
   waiters: Set<Waiter>;
   pushedAt: number;
-  pushed: { progress: string; line: string; aliases: string; analyses: string };
+  pushed: { progress: string; line: string; listing: string; aliases: string; analyses: string };
+  /** The List's spans asked for so far: a later one lets an earlier one's wait go. */
+  listed: number;
   last: Fetched["lastWindow"];
 }
 
@@ -412,7 +416,8 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
     closed: false,
     waiters: new Set(),
     pushedAt: -Infinity,
-    pushed: { progress: "", line: "", aliases: "", analyses: "" },
+    pushed: { progress: "", line: "", listing: "null", aliases: "", analyses: "" },
+    listed: 0,
     last: null,
   };
 }
@@ -436,10 +441,17 @@ function push(o: Open, changed: boolean, now: boolean): void {
     o.pushedAt = t;
     const progress = o.session.progress();
     const line = o.session.recordLine();
-    if (progress !== o.pushed.progress || line !== o.pushed.line) {
-      [o.pushed.progress, o.pushed.line] = [progress, line];
+    const listing = o.session.listing();
+    if (progress !== o.pushed.progress || line !== o.pushed.line || listing !== o.pushed.listing) {
+      [o.pushed.progress, o.pushed.line, o.pushed.listing] = [progress, line, listing];
       moved = true;
-      post({ push: "progress", key: o.key, progress: JSON.parse(progress) as Progress[], line: JSON.parse(line) as RecordLine | null });
+      post({
+        push: "progress",
+        key: o.key,
+        progress: JSON.parse(progress) as Progress[],
+        line: JSON.parse(line) as RecordLine | null,
+        listing: JSON.parse(listing) as SpanListed | null,
+      });
     }
     const aliases = o.session.aliases();
     if (aliases !== o.pushed.aliases) {
@@ -604,7 +616,34 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     case "list": {
       const o = await opened(m.key);
       await until(o, () => !o.reading, signal);
-      return JSON.parse(o.session.list(m.analysis, Uint16Array.from(m.hidden), m.conditions, m.rows[0], m.rows[1], JSON.stringify(m.item))) as ListPage;
+      return JSON.parse(o.session.list(m.analysis, Uint16Array.from(m.hidden), m.conditions, m.rows[0], m.rows[1], JSON.stringify(m.item), m.span)) as ListPage;
+    }
+    case "listSpan": {
+      const o = await opened(m.key);
+      const mine = ++o.listed;
+      const dropped: SpanListed = { state: "dropped", done: null, items: null, atMost: null };
+      if (!m.span) {
+        o.session.listSpan(m.analysis, undefined);
+        return dropped;
+      }
+      const span = JSON.stringify(m.span);
+      // Fetched ahead as a window's derive is, where the pass has counted the span already; a
+      // derive that waits for the pass reads as it goes.
+      for (let round = 0; round < ROUNDS; round++) {
+        const plan = JSON.parse(o.session.listPlan(m.analysis, span)) as { ready: boolean; ranges: [number, number][] };
+        await fetchAhead(o, plan.ranges, signal);
+        if (plan.ready) break;
+      }
+      if (mine !== o.listed) return dropped;
+      o.session.listSpan(m.analysis, span);
+      const state = () => JSON.parse(o.session.listing()) as SpanListed | null;
+      const settled = (s: SpanListed | null) => !s || (s.state !== "decoding" && s.state !== "waiting");
+      await until(o, () => mine !== o.listed || settled(state()), signal);
+      return mine !== o.listed ? dropped : (state() ?? dropped);
+    }
+    case "rank": {
+      await load();
+      return JSON.parse(rank(m.typed, JSON.stringify(m.choices))) as Ranked;
     }
     case "text": {
       const o = await opened(m.key);

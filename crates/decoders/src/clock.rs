@@ -103,13 +103,17 @@ pub fn definition() -> Arc<Definition> {
             .with_ports([PortDecl::new("clock").about("The clock, read at its rises.")])
             .with_settings(vec![
                 SettingDecl::time("pause", Time::ms(20))
+                    .label("Pause between sessions")
                     .about("A pause between rises longer than this ends a session."),
                 SettingDecl::time("gap", Time::us(5))
+                    .label("Gap between bursts")
                     .about("The shortest gap between rises that ends a burst."),
-                SettingDecl::int("share", 0..=100, 2).about(
-                    "The least share of a session's periods, in percent, a group takes to have \
+                SettingDecl::int("share", 0..=100, 2)
+                    .label("Group share, %")
+                    .about(
+                        "The least share of a session's periods, in percent, a group takes to have \
                      an example.",
-                ),
+                    ),
             ]),
     )
 }

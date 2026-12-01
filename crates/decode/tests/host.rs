@@ -2827,6 +2827,10 @@ fn a_definition_whose_settings_or_ports_clash_is_refused() {
         schema(SchemaError::BadPhrase)
     );
     assert_eq!(
+        refused(vec![SettingDecl::flag("n", false).label("")]),
+        schema(SchemaError::BadPhrase)
+    );
+    assert_eq!(
         refused(vec![SettingDecl::list("n", 0..=1, 4, vec![]).entries("")]),
         schema(SchemaError::BadName)
     );

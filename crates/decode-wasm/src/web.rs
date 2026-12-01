@@ -111,6 +111,17 @@ impl DecodeFile {
     }
 }
 
+/// `choices`, a JSON array of strings, ranked against `typed` as a filtered list does
+/// (`present::rank`): `{order, matched}`, the places of those that match, best first, and the
+/// places of each one's characters that matched.
+#[wasm_bindgen]
+pub fn rank(typed: &str, choices: &str) -> Result<String, JsError> {
+    let choices: Vec<String> = serde_json::from_str(choices).map_err(err)?;
+    let ranked = escapement_tickwave_present::rank(typed, &choices);
+    let (order, matched): (Vec<usize>, Vec<Vec<u32>>) = ranked.into_iter().unzip();
+    Ok(serde_json::json!({"order": order, "matched": matched}).to_string())
+}
+
 /// An alias of a decoded item and its place in sidecar order, as the viewer's sidecar read gives
 /// them.
 #[derive(Deserialize)]
@@ -144,6 +155,7 @@ impl DecodeSession {
         let with = BindWith {
             cache: file.cache.clone(),
             ladders,
+            list_at_most: escapement_tickwave_present::decoding::LIST_ITEMS_AT_MOST,
         };
         let s = Session::bind_with(Arc::clone(&file.held), &tables, aliases, with).map_err(err)?;
         Ok(DecodeSession { s })
@@ -265,7 +277,9 @@ impl DecodeSession {
     }
 
     /// Rows `from..to` of an analysis's List, and the row of `item`, a key or null, where it
-    /// lists it (`Session::list`).
+    /// lists it: over the span decoded for the List where `span`, else the window
+    /// (`Session::list`).
+    #[expect(clippy::too_many_arguments, reason = "each is the List's own")]
     pub fn list(
         &self,
         analysis: usize,
@@ -274,12 +288,44 @@ impl DecodeSession {
         from: usize,
         to: usize,
         item: &str,
+        span: bool,
     ) -> Result<String, JsError> {
         let item: Option<Key> = serde_json::from_str(item).map_err(err)?;
         Ok(self
             .s
-            .list(analysis, &hidden, conditions, from..to, item)
+            .list(analysis, &hidden, conditions, from..to, item, span)
             .to_string())
+    }
+
+    /// The bytes decoding `span`, `[start, end]` on the axis, of analysis `analysis`'s chain for
+    /// the List reads that the file doesn't hold yet (`Session::list_plan`).
+    #[wasm_bindgen(js_name = listPlan)]
+    pub fn list_plan(&self, analysis: usize, span: &str) -> Result<String, JsError> {
+        let [a, b]: [f64; 2] = serde_json::from_str(span).map_err(err)?;
+        Ok(self
+            .s
+            .list_plan(analysis, a as i64..b as i64)
+            .map_err(err)?
+            .to_string())
+    }
+
+    /// Has analysis `analysis`'s chain decode `span`, `[start, end]` on the axis, for the List,
+    /// or with none lets it go (`Session::list_span`).
+    #[wasm_bindgen(js_name = listSpan)]
+    pub fn list_span(&mut self, analysis: usize, span: Option<String>) -> Result<(), JsError> {
+        let span = match span {
+            Some(s) => {
+                let [a, b]: [f64; 2] = serde_json::from_str(&s).map_err(err)?;
+                Some(a as i64..b as i64)
+            }
+            None => None,
+        };
+        self.s.list_span(analysis, span).map_err(err)
+    }
+
+    /// Where the List's span stands (`Session::listing`).
+    pub fn listing(&self) -> String {
+        self.s.listing().to_string()
     }
 
     pub fn text(&self, analysis: usize, from: usize, to: usize, columns: usize) -> String {

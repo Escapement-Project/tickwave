@@ -378,11 +378,11 @@ pub fn definition() -> Arc<Definition> {
                     .shared(),
             ])
             .with_settings(vec![
-                SettingDecl::int("turnaround", 1..=4, 1).about(
+                SettingDecl::int("turnaround", 1..=4, 1).label("Turnaround cycles").about(
                     "The turnaround in cycles where the recording starts, until a DLCR write or \
                      a line reset changes it.",
                 ),
-                SettingDecl::flag("orundetect", false).about(
+                SettingDecl::flag("orundetect", false).label("Overrun detection").about(
                     "Whether overrun detection is on where the recording starts, until a \
                      CTRL/STAT write changes it.",
                 ),

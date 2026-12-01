@@ -2,6 +2,7 @@
 // Expected figures are hand-derived from the export (see test/), never read back from the code.
 
 import { test, expect, type Page, type Locator } from "@playwright/test";
+import { fromMenu } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { blockRows, layout, leaves, levelRows, partRows, range } from "../test/layout.ts";
@@ -126,7 +127,7 @@ test.describe("stress fixtures zoomed fully out and fully in", () => {
       await waitReady(page, [id]);
       const view = page.locator(`#${id}`);
       await view.scrollIntoViewIfNeeded();
-      await view.locator(".fit").click();
+      await fromMenu(view, "toolbar", /^Fit the whole capture/);
       await settle(view);
       mkdirSync("screenshots", { recursive: true });
       await view.screenshot({ path: `screenshots/${info.project.name}-${id}-out.png` });
@@ -705,7 +706,7 @@ test.describe("the identify view", () => {
     const [axis, row] = [box.y + box.height - 10, box.y + box.height - 26 - 14];
     await page.mouse.move(box.x + 300, row);
     await page.mouse.move(box.x + 300, axis);
-    await expect(hint).toHaveText("Drag along the time axis to select a span");
+    await expect(hint).toHaveText("Drag along the time axis, or Shift-drag on the plot, to select a span");
     await expect(hint).toHaveClass(/shown/);
     await page.mouse.down();
     await page.mouse.move(box.x + 500, axis, { steps: 4 });
@@ -975,7 +976,7 @@ test.describe("at 390 on a touch screen", () => {
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     const box = (await view.locator(".plot").boundingBox())!;
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height - 10);
-    await expect(view.locator(".hint")).toHaveText("Drag along the time axis to select a span");
+    await expect(view.locator(".hint")).toHaveText("Drag along the time axis, or Shift-drag on the plot, to select a span");
     await expect(view.locator(".hint")).toHaveClass(/shown/);
   });
 });

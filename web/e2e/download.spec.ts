@@ -1,6 +1,7 @@
-// A view's download links (the `download` attribute): the recording as served, and with an
-// `annotations` attribute a button that lists its sidecar's files over the page, beside Open in
-// the summary line, which keeps its height and Open's place with them or without, open or closed.
+// A view's download control (the `download` attribute): the recording as served, or with an
+// `annotations` attribute one Download button that lists it and its sidecar's files over the page,
+// beside Open in the summary line, which keeps its height and Open's place with them or without,
+// open or closed.
 
 import { readFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
@@ -19,9 +20,9 @@ function boxes(view: Locator) {
   });
 }
 
-/** The links in the Annotations list once every one is in: each one's text, which is its download
+/** The links in the Download list once every one is in: each one's text, which is its download
  * name, its path, and its part. */
-async function links(view: Locator, count = 2): Promise<{ name: string; href: string; part: string | null }[]> {
+async function links(view: Locator, count = 3): Promise<{ name: string; href: string; part: string | null }[]> {
   const list = view.locator(".files a");
   await expect(list).toHaveCount(count);
   return list.evaluateAll((as) =>
@@ -40,26 +41,28 @@ async function summary(page: Page, query: string): Promise<Locator> {
   return view;
 }
 
-test("download links: the recording and its sidecar, by their names, only with the attribute", async ({ page }) => {
-  let view = await summary(page, "&download&annotations=fixtures/identify-swd.annotations.toml");
-  const [file, sidecar] = [view.locator(".download").first(), view.locator(".download.annotations")];
+test("download: the recording's link alone, or with its sidecar named, one Download control listing the recording and the sidecar's files by their names; only with the attribute", async ({ page }) => {
+  let view = await summary(page, "&download");
+  const file = view.locator("a.download");
   await expect(file).toBeVisible();
   await expect(file).toHaveText("Download");
   await expect(file).toHaveAttribute("download", "identify-swd.tickwave");
-  expect(await file.evaluate((a) => (a as HTMLAnchorElement).href)).toMatch(/\/fixtures\/identify-swd\.tickwave$/);
-  await expect(sidecar).toHaveText("Annotations");
-  await sidecar.click();
-  expect(await links(view)).toEqual([
-    { name: "identify-swd.annotations.toml", href: "/fixtures/identify-swd.annotations.toml", part: "annotations-download-link" },
-    { name: "identify-swd.swd.jsonl", href: "/fixtures/identify-swd.swd.jsonl", part: "annotations-download-link" },
-  ]);
   await expect(file).toHaveAttribute("part", "button download-button");
-  await expect(sidecar).toHaveAttribute("part", "button download-button annotations-download-button");
-  await expect(view.locator(".files")).toHaveAttribute("part", "annotations-download-list");
-  // No sidecar named: the recording's link alone.
-  view = await summary(page, "&download");
-  await expect(view.locator(".download").first()).toBeVisible();
+  expect(await file.evaluate((a) => (a as HTMLAnchorElement).href)).toMatch(/\/fixtures\/identify-swd\.tickwave$/);
   await expect(view.locator(".download.annotations")).toBeHidden();
+  // A sidecar named: one control, its list the recording first.
+  view = await summary(page, "&download&annotations=fixtures/identify-swd.annotations.toml");
+  const control = view.locator(".download.annotations");
+  await expect(view.locator("a.download")).toBeHidden();
+  await expect(control).toHaveText("Download ▾");
+  await control.click();
+  expect(await links(view)).toEqual([
+    { name: "identify-swd.tickwave", href: "/fixtures/identify-swd.tickwave", part: "download-link" },
+    { name: "identify-swd.annotations.toml", href: "/fixtures/identify-swd.annotations.toml", part: "download-link" },
+    { name: "identify-swd.swd.jsonl", href: "/fixtures/identify-swd.swd.jsonl", part: "download-link" },
+  ]);
+  await expect(control).toHaveAttribute("part", "button download-button menu-button download-menu-button");
+  await expect(view.locator(".files")).toHaveAttribute("part", "menu download-menu");
   // Without the attribute, neither.
   view = await summary(page, "&annotations=fixtures/identify-swd.annotations.toml");
   await expect(view.locator(".download").first()).toBeHidden();
@@ -70,7 +73,7 @@ test("the summary line keeps its height and Open its place with the links or wit
   for (const open of ["", "&open"]) {
     const without = await boxes(await summary(page, `&annotations=fixtures/identify-swd.annotations.toml${open}`));
     const view = await summary(page, `&download&annotations=fixtures/identify-swd.annotations.toml${open}`);
-    await expect(view.locator(".download").first()).toBeVisible();
+    await expect(view.locator(".download:not([hidden])")).toBeVisible();
     expect(await boxes(view)).toEqual(without);
   }
 });
@@ -91,24 +94,22 @@ test("Chromium's accessibility tree: each link named for the recording, as Open 
         return `${n.role!.value}: ${n.name!.value}${expanded === undefined ? "" : `, expanded ${expanded}`}`;
       });
   const view = await summary(page, "&download&annotations=fixtures/identify-swd.annotations.toml");
-  await expect
-    .poll(names)
-    .toEqual(["link: Download identify-swd.tickwave", "button: Download the annotations of identify-swd.tickwave, expanded false", "button: Open identify-swd.tickwave"]);
+  await expect.poll(names).toEqual(["button: Download identify-swd.tickwave, or its annotations, expanded false", "button: Open identify-swd.tickwave"]);
   await view.locator(".download.annotations").click();
   // The links the list adds come at the tree's end, whatever their place in the document.
   await expect.poll(async () => (await names()).sort()).toEqual([
-    "button: Download the annotations of identify-swd.tickwave, expanded true",
+    "button: Download identify-swd.tickwave, or its annotations, expanded true",
     "button: Open identify-swd.tickwave",
     "link: Download identify-swd.annotations.toml, from the annotations of identify-swd.tickwave",
     "link: Download identify-swd.swd.jsonl, from the annotations of identify-swd.tickwave",
     "link: Download identify-swd.tickwave",
   ]);
   // The list is a group named for the recording.
-  await expect.poll(async () => (await nodes()).filter((n) => n.role?.value === "group").map((n) => n.name?.value)).toContain("The annotations of identify-swd.tickwave");
+  await expect.poll(async () => (await nodes()).filter((n) => n.role?.value === "group").map((n) => n.name?.value)).toContain("identify-swd.tickwave and its annotations");
   await summary(page, "&download&annotations=fixtures/identify-swd.annotations.toml&title=The first read");
-  await expect
-    .poll(names)
-    .toEqual(["link: Download The first read", "button: Download the annotations of The first read, expanded false", "button: Open The first read"]);
+  await expect.poll(names).toEqual(["button: Download The first read, or its annotations, expanded false", "button: Open The first read"]);
+  await summary(page, "&download&title=The first read");
+  await expect.poll(names).toEqual(["link: Download The first read", "button: Open The first read"]);
 });
 
 test("a local file the page registers links its blob under its own name; a merge preview links nothing", async ({ page }) => {
@@ -142,7 +143,8 @@ test("a local file the page registers links its blob under its own name; a merge
   expect(got[1].hidden).toBe(true);
 });
 
-// The Annotations button's list: the sidecar's hand-written file, then each file it includes.
+// The Download control's list: the recording, the sidecar's hand-written file, then each file it
+// includes.
 
 const ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 
@@ -159,7 +161,7 @@ async function serve(page: Page, name: string, toml: string | null): Promise<() 
 /** The element in the view's shadow root that has the focus: its text. */
 const focused = (view: Locator) => view.evaluate((v) => v.shadowRoot!.activeElement?.textContent ?? null);
 
-test("the Annotations list: the hand-written file, then each it includes in its order, read when the list first opens", async ({ page }) => {
+test("the Download list: the recording, the hand-written file, then each it includes in its order, read when the list first opens", async ({ page }) => {
   // Out of name order, so the list's order can only be the include's.
   const reads = await serve(page, "two.annotations.toml", `format = "tickwave-annotations/1"\nrecording_id = "${ID}"\ninclude = ["z-first.jsonl", "a-second.jsonl"]\n`);
   // A page that names the channels: the collapsed view reads nothing of its sidecar for its facts.
@@ -169,14 +171,14 @@ test("the Annotations list: the hand-written file, then each it includes in its 
   await page.waitForTimeout(500);
   expect(reads()).toBe(0);
   await button.click();
-  expect(await links(view, 3)).toEqual(
-    ["two.annotations.toml", "z-first.jsonl", "a-second.jsonl"].map((name) => ({ name, href: `/fixtures/${name}`, part: "annotations-download-link" })),
+  expect(await links(view, 4)).toEqual(
+    ["identify-swd.tickwave", "two.annotations.toml", "z-first.jsonl", "a-second.jsonl"].map((name) => ({ name, href: `/fixtures/${name}`, part: "download-link" })),
   );
   expect(reads()).toBe(1);
   // Closed and opened again, the same list, read once.
   await button.click();
   await button.click();
-  await expect(view.locator(".files a")).toHaveCount(3);
+  await expect(view.locator(".files a")).toHaveCount(4);
   expect(reads()).toBe(1);
 });
 
@@ -186,7 +188,7 @@ test("a view that has read its sidecar lists its files without reading the hand-
   const view = await summary(page, "&download&annotations=fixtures/identify-swd.annotations.toml");
   await expect.poll(reads).toBe(1);
   await view.locator(".download.annotations").click();
-  expect((await links(view)).map((l) => l.name)).toEqual(["identify-swd.annotations.toml", "identify-swd.swd.jsonl"]);
+  expect((await links(view)).map((l) => l.name)).toEqual(["identify-swd.tickwave", "identify-swd.annotations.toml", "identify-swd.swd.jsonl"]);
   expect(reads()).toBe(1);
 });
 
@@ -209,10 +211,10 @@ test("pressed again, or with Escape, the list closes; the button keeps its width
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
   await expect(button).toHaveAttribute("aria-expanded", "false");
-  expect(await focused(view)).toBe("Annotations");
+  expect(await focused(view)).toBe("Download ▾");
   // A press inside the list but on no link leaves it open; one anywhere else closes it.
   await button.click();
-  await expect(view.locator(".files a")).toHaveCount(2);
+  await expect(view.locator(".files a")).toHaveCount(3);
   const at = await list.evaluate((l) => l.getBoundingClientRect().toJSON());
   await page.mouse.click(at.left + at.width / 2, at.top + 2);
   await expect(list).toBeVisible();
@@ -220,31 +222,39 @@ test("pressed again, or with Escape, the list closes; the button keeps its width
   await expect(list).toBeHidden();
 });
 
-test("the list takes the focus at its first link, and gives it back to the button", async ({ page }) => {
+test("the list takes the focus at its first link, the arrows move along it, and it gives the focus back to the button", async ({ page }) => {
   const view = await summary(page, "&download&annotations=fixtures/identify-swd.annotations.toml");
   const [button, list] = [view.locator(".download.annotations"), view.locator(".files")];
   await button.focus();
   await page.keyboard.press("Enter");
   await expect(list).toBeVisible();
+  expect(await focused(view)).toBe("identify-swd.tickwave");
+  await expect(view.locator(".files a")).toHaveCount(3);
+  await page.keyboard.press("ArrowDown");
   expect(await focused(view)).toBe("identify-swd.annotations.toml");
-  await expect(view.locator(".files a")).toHaveCount(2);
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("End");
+  expect(await focused(view)).toBe("identify-swd.swd.jsonl");
+  await page.keyboard.press("ArrowDown");
+  expect(await focused(view)).toBe("identify-swd.tickwave");
+  await page.keyboard.press("ArrowUp");
   expect(await focused(view)).toBe("identify-swd.swd.jsonl");
   // Escape in the list closes it and gives the button the focus.
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
-  expect(await focused(view)).toBe("Annotations");
-  // Back to the button, the list stays open; Escape closes it there.
-  await page.keyboard.press("Enter");
-  expect(await focused(view)).toBe("identify-swd.annotations.toml");
+  expect(await focused(view)).toBe("Download ▾");
+  // The button's down arrow opens it too. Back to the button, the list stays open; Escape closes
+  // it there.
+  await page.keyboard.press("ArrowDown");
+  expect(await focused(view)).toBe("identify-swd.tickwave");
   await page.keyboard.press("Shift+Tab");
-  expect(await focused(view)).toBe("Annotations");
+  expect(await focused(view)).toBe("Download ▾");
   await expect(list).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
-  expect(await focused(view)).toBe("Annotations");
+  expect(await focused(view)).toBe("Download ▾");
   // Tab past the last link: on to Open, and the list closes behind it.
   await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   expect(await focused(view)).toBe("Open");
@@ -260,7 +270,7 @@ test("with the list open, the summary and the page around the view stay where th
     });
   const [boxesClosed, aroundClosed] = [await boxes(view), await around()];
   await view.locator(".download.annotations").click();
-  await expect(view.locator(".files a")).toHaveCount(2);
+  await expect(view.locator(".files a")).toHaveCount(3);
   // Over the page: below the button, and painted above what is there.
   const [list, button] = await Promise.all([".files", ".download.annotations"].map((s) => view.locator(s).evaluate((e) => e.getBoundingClientRect().toJSON())));
   expect(list.top).toBeGreaterThan(button.bottom);
@@ -273,8 +283,10 @@ test("a hand-written file that doesn't read is listed alone, with why its includ
   const view = await summary(page, "&download&channels=SWDIO&annotations=fixtures/gone.annotations.toml");
   await view.locator(".download.annotations").click();
   await expect(view.locator(".files .note")).toHaveText("The files it includes can't be listed: /fixtures/gone.annotations.toml: HTTP 404");
-  await expect(view.locator(".files .note")).toHaveAttribute("part", "annotations-download-note");
-  expect(await links(view, 1)).toEqual([{ name: "gone.annotations.toml", href: "/fixtures/gone.annotations.toml", part: "annotations-download-link" }]);
+  await expect(view.locator(".files .note")).toHaveAttribute("part", "download-note");
+  expect(await links(view, 2)).toEqual(
+    ["identify-swd.tickwave", "gone.annotations.toml"].map((name) => ({ name, href: `/fixtures/${name}`, part: "download-link" })),
+  );
 });
 
 test("a local file registered with its sidecar lists the sidecar's files, as their blobs under their names", async ({ page }) => {
@@ -296,8 +308,8 @@ test("a local file registered with its sidecar lists the sidecar's files, as the
   });
   const view = page.locator("#local");
   await view.locator(".download.annotations").click();
-  expect(await links(view)).toEqual(["identify-swd.annotations.toml", "identify-swd.swd.jsonl"].map((name) => ({ name, href: "blob:", part: "annotations-download-link" })));
-  const [saved] = await Promise.all([page.waitForEvent("download"), view.locator(".files a").nth(1).click()]);
+  expect(await links(view)).toEqual(["my capture.tickwave", "identify-swd.annotations.toml", "identify-swd.swd.jsonl"].map((name) => ({ name, href: "blob:", part: "download-link" })));
+  const [saved] = await Promise.all([page.waitForEvent("download"), view.locator(".files a").nth(2).click()]);
   expect(saved.suggestedFilename()).toBe("identify-swd.swd.jsonl");
   expect(readFileSync((await saved.path())!, "utf8")).toBe(readFileSync("fixtures/identify-swd.swd.jsonl", "utf8"));
 });

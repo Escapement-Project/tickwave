@@ -6,6 +6,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { fromMenu, menuButton, menuItems, pick, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const RECORD = "fixtures/decoding.record.tickwave";
@@ -37,10 +38,13 @@ async function listen(page: Page): Promise<void> {
 
 const seen = <T>(page: Page, what: "items" | "decodes" | "copied") => page.evaluate((k) => (window as unknown as Record<string, unknown[]>)[k], what) as Promise<T[]>;
 
-async function open(page: Page, query: string): Promise<Locator> {
+/** The view `query` sets up, open and drawn. Its panel opens under the plot, as these tests
+ * measure it, unless `beside`. */
+async function open(page: Page, query: string, beside = false): Promise<Locator> {
   await listen(page);
   await page.goto(`${VIEW}?open&${query}`);
   const view = page.locator("#v");
+  if (!beside) await view.evaluate((v) => (v as HTMLElement).style.setProperty("--tickwave-panel-beside", "none"));
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
   await settled(view);
   return view;
@@ -90,28 +94,23 @@ test("a click on a box opens the panel under the rows at the item, which stays p
   expect(await view.evaluate((v) => (v as HTMLElement).offsetHeight)).toBeGreaterThan(height + 12 * 18);
   expect(await win(view)).toEqual(READ);
   expect(await item(view)).toMatchObject({ citation, label: READ_LABEL });
-  await panel.getByRole("button", { name: "copy", exact: true }).click();
-  await panel.getByRole("button", { name: "copy item" }).click();
+  await fromMenu(view, "selected", "Copy the citation");
+  await fromMenu(view, "selected", "Copy as text");
   const copied = await seen<string>(page, "copied");
   expect(copied[0]).toBe(citation);
   expect(copied[1].split("\n")).toContain(citation);
   expect(copied[1].split("\n")[0]).toBe(READ_LABEL);
 });
 
-test("Close collapses the panel to its tabs and becomes Open where it was; the selection stays, and a click on a box opens it again", async ({ page }) => {
+test("the Panel button puts the panel away where a click on a box opened it, staying where it was; the selection stays, and a click on a box opens it again", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
-  const control = view.locator(".panel .collapse");
-  const word = control.locator(".shown");
-  await expect(word).toHaveText("Close");
-  await expect(control).toHaveAccessibleName("Close the panel");
+  const control = view.locator(".toolbar button.panel-open");
+  await expect(control).toHaveAttribute("aria-expanded", "true");
   const at = await control.boundingBox();
   await control.click();
-  await expect(word).toHaveText("Open");
-  await expect(control).toHaveAccessibleName("Open the panel");
   await expect(control).toHaveAttribute("aria-expanded", "false");
-  await expect(view.locator(".panel .body")).toBeHidden();
-  await expect(view.locator("[role=tablist]")).toBeVisible();
+  await expect(view.locator(".panel")).toBeHidden();
   expect(await control.boundingBox()).toEqual(at);
   expect((await item(view))?.label).toBe(READ_LABEL);
   await control.click();
@@ -119,7 +118,7 @@ test("Close collapses the panel to its tabs and becomes Open where it was; the s
   await control.click();
   await clickTrack(page, view, 377_120_000);
   await expect(view.locator(".panel .body")).toBeVisible();
-  await expect(word).toHaveText("Close");
+  await expect(control).toHaveAttribute("aria-expanded", "true");
 });
 
 test("--tickwave-panel-lines sets the panel's lines, read again as the view resizes", async ({ page }) => {
@@ -174,18 +173,17 @@ test("the Panel button opens the panel and puts it away, the selection kept and 
   await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
 });
 
-test("the List's Copy copies the rows it shows as text, a header naming each column and then a row a line, the time a plain number of milliseconds, its columns tab-separated, and says it copied; Download saves the same; a filter leaves rows out of both", async ({ page }) => {
+test("the List's menu copies the rows it shows as text, a header naming each column and then a row a line, the time a plain number of milliseconds, its columns tab-separated, and says it copied; Download saves the same; a kind left out of the Kinds list leaves its rows out of both", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=377000000%20379000000`);
   await clickTrack(page, view, 377_120_000);
   await view.locator("[role=tab][data-tab=list]").click();
   const body = view.locator(".panel .body");
   const picked = body.locator(".row.picked");
   await expect(picked).toBeVisible();
-  const copy = body.getByRole("button", { name: "Copy", exact: true });
-  await copy.click();
+  await fromMenu(view, "list", "Copy the rows");
   await expect.poll(async () => (await seen<string>(page, "copied")).length).toBe(1);
-  await expect(body.locator("[data-key='copy rows'] .held > span:not(.widest)")).toHaveText("Copied");
   const text = (await seen<string>(page, "copied"))[0];
+  await expect(body.locator(".tab-bar .grow")).toHaveText(`Copied ${(text.split("\n").length - 2).toLocaleString("en-US")} rows`);
   const lines = text.split("\n").slice(0, -1);
   expect(lines[0]).toBe("time (ms)\tkind\tlabel\tmarked");
   // Each time a plain ASCII number of milliseconds; a label keeps its own characters, as a WAIT
@@ -203,41 +201,55 @@ test("the List's Copy copies the rows it shows as text, a header naming each col
   expect(lines[Number(await picked.getAttribute("aria-posinset"))].split("\t")).toEqual(columns);
   expect(columns[columns.length - 2]).toBe(READ_LABEL);
   const download = page.waitForEvent("download");
-  await body.getByRole("button", { name: "Download", exact: true }).click();
+  await fromMenu(view, "list", "Download as wire.tsv");
   const saved = await download;
   expect(saved.suggestedFilename()).toBe("wire.tsv");
   expect(readFileSync((await saved.path())!, "utf8")).toBe(text);
   // Transfers left out: the copy holds the other kinds' rows alone.
-  await body.getByRole("button", { name: "transfer", exact: true }).click();
-  await body.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect(pickerButton(view, "list")).toHaveAccessibleName(/^Kinds: all \d+: /);
+  await pick(view, "list", "transfer", /^transfer$/);
+  await page.keyboard.press("Escape");
+  await expect(pickerButton(view, "list")).toHaveAccessibleName(/^Kinds: \d+ of \d+: /);
+  await fromMenu(view, "list", "Copy the rows");
   await expect.poll(async () => (await seen<string>(page, "copied")).length).toBe(2);
   const rest = (await seen<string>(page, "copied"))[1].split("\n").slice(0, -1);
   expect(rest.length > 1 && rest.length < lines.length, `${rest.length} of ${lines.length}`).toBe(true);
   expect(rest.filter((l) => l.split("\t")[1] === "transfer")).toEqual([]);
 });
 
-test("zoomed out, the List says to zoom in, its Copy and Download disabled; a chip toggled with the keys keeps the focus, and Tab goes on to the next", async ({ page }) => {
+test("zoomed out, the List says to zoom in, its menu's Copy and Download disabled; a kind toggled with the keys in the Kinds list keeps it open, Escape gives the focus back to Kinds, and Tab goes on to the menu", async ({ page }) => {
   // swd-long's whole recording, whose transfers the window counts.
   const view = await open(page, "src=fixtures/swd-long.record.tickwave");
   await view.locator(".toolbar button.panel-open").click();
   await view.locator("[role=tab][data-tab=list]").click();
   const body = view.locator(".panel .body");
   await expect(body.locator(".note")).toHaveText("Zoom in to list items.");
-  await expect(body.getByRole("button", { name: "Copy", exact: true })).toBeDisabled();
-  await expect(body.getByRole("button", { name: "Download", exact: true })).toBeDisabled();
+  await menuButton(view, "list").click();
+  await expect(menuItems(view, "list")).toHaveCount(2);
+  for (const k of [0, 1]) await expect(menuItems(view, "list").nth(k)).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(47_981_626, 48_041_626));
   await settled(view);
-  await expect(body.getByRole("button", { name: "Copy", exact: true })).toBeEnabled();
-  const chips = body.locator("button[data-key^='chip ']");
-  const names = await chips.evaluateAll((bs) => bs.map((b) => (b as HTMLElement).dataset.key!));
-  const at = names.indexOf("chip transfer");
-  expect(at).toBeGreaterThan(-1);
-  await chips.nth(at).focus();
+  await menuButton(view, "list").click();
+  await expect(menuItems(view, "list").first()).not.toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  await expect(menuButton(view, "list")).toBeFocused();
+  // The Kinds list by the keys: down opens it, typing filters it, Enter ticks and it stays.
+  const kinds = pickerButton(view, "list");
+  await kinds.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(pickerField(view, "list")).toBeFocused();
+  await page.keyboard.type("transfer");
+  await expect(pickerOptions(view, "list").first()).toHaveText(/^✓transfer$/);
   await page.keyboard.press("Enter");
-  await expect(body.locator("button[data-key='chip transfer']")).toHaveAttribute("aria-pressed", "false");
-  expect(await view.evaluate((v) => (v.shadowRoot!.activeElement as HTMLElement | null)?.dataset.key)).toBe("chip transfer");
+  await expect(pickerOptions(view, "list").first()).toHaveAttribute("aria-selected", "false");
+  await expect(pickerField(view, "list")).toBeFocused();
+  await expect(kinds).toHaveAccessibleName(/^Kinds: 11 of 12: /);
+  await page.keyboard.press("Escape");
+  await expect(kinds).toBeFocused();
+  await expect(kinds).toHaveAttribute("aria-expanded", "false");
   await page.keyboard.press("Tab");
-  expect(await view.evaluate((v) => (v.shadowRoot!.activeElement as HTMLElement | null)?.dataset.key)).toBe(names[at + 1] ?? "chip marked only");
+  await expect(menuButton(view, "list")).toBeFocused();
 });
 
 test("over a recording with nothing to decode, the Panel button opens the Decoders tab, which adds a decoder; no decode loads before it", async ({ page }) => {
@@ -248,12 +260,12 @@ test("over a recording with nothing to decode, the Panel button opens the Decode
   await panelButton(view).click();
   await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Decoders");
   const body = view.locator(".panel .body");
-  await expect(body).toContainText("Nothing decoded yet: add a decoder below.");
-  await body.locator("button[data-key='add wire 0']").click();
-  await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+  await expect(body).toContainText("Nothing decoded yet: add a decoder with + Add decoder.");
+  await pick(view, "decoders", "swd", /^SWD$/);
+  await body.locator(".form").getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { decoder: string }[] }).decoders.map((d) => d.decoder))).toEqual(["swd"]);
   await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Decoders");
-  await expect(body.locator(".analysis .name")).toHaveText(["SWD"]);
+  await expect(body.locator(".analysis .open")).toHaveText(["▸ SWD"]);
 });
 
 test.describe("on a phone", () => {
@@ -298,12 +310,12 @@ for (const width of [1280, 390]) {
     const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-bottom: 1500px; --tickwave-toolbar-top: 40px")}`);
     await view.locator(".toolbar button.panel-open").click();
     await expect(view.locator(".panel")).toBeVisible();
-    const [bar, fit] = [await rectOf(view, ".toolbar"), await rectOf(view, ".fit")];
+    const [bar, fit] = [await rectOf(view, ".toolbar"), await rectOf(view, ".toolbar .menu-button")];
     // The view's top 100 px past the offset: the toolbar at the offset, the plot still under it.
     await page.evaluate((y) => window.scrollBy(0, y), bar.top - 40 + 100);
     const stuck = await rectOf(view, ".toolbar");
     expect([stuck.top, stuck.height]).toEqual([40, bar.height]);
-    expect((await rectOf(view, ".fit")).top - stuck.top).toBe(fit.top - bar.top);
+    expect((await rectOf(view, ".toolbar .menu-button")).top - stuck.top).toBe(fit.top - bar.top);
     expect((await rectOf(view, ".plot")).bottom).toBeGreaterThan(stuck.bottom);
     // The plot's foot 50 px past the toolbar's: the toolbar goes with it, hiding none of its rows.
     await page.evaluate((y) => window.scrollBy(0, y), (await rectOf(view, ".plot")).bottom - stuck.bottom + 50);
@@ -394,7 +406,7 @@ test("the tabs are a tablist the arrows move along; Tab reaches it after the plo
     await expect(view.locator("[role=tabpanel]")).toHaveAttribute("aria-labelledby", `panel-tab-${tab.toLowerCase()}`);
   }
   await page.keyboard.press("Tab");
-  expect(await active(view)).toMatch(/^collapse/);
+  expect(await active(view)).toBe("menu-button:⋯");
   await page.keyboard.press("Escape");
   expect(await active(view)).toMatch(/^group:/);
   // The Text tab, where no analysis declares its text.
@@ -406,7 +418,7 @@ test("in List, up and down move along the rows and Enter selects one, the plot m
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   await view.locator("[role=tab]", { hasText: "List" }).click();
-  const rows = view.locator("[role=listbox]");
+  const rows = view.locator(".panel .rows");
   await expect(rows.locator("[role=option][aria-selected=true]")).toHaveAttribute("aria-label", new RegExp(READ_LABEL.replace(/[()]/g, "\\$&")));
   await rows.focus();
   // The selection's row, then down to the first row past the window: a row's time is its start.
@@ -433,12 +445,13 @@ test("in List, up and down move along the rows and Enter selects one, the plot m
   expect(row.label).toContain(it.label);
 });
 
-test("next and previous step through the kind, moving the plot to an item off screen; a click on a track never moves it", async ({ page }) => {
+test("the stepper's › and ‹ step through the selected item's kind, moving the plot to an item off screen; a click on a track never moves it", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   const first = await picked(view);
   expect(await win(view)).toEqual(READ);
-  const next = view.locator(".panel .next");
+  await expect(view.locator(".steps .kind option:checked")).toHaveText("transfer");
+  const next = view.locator(".steps .next");
   const place = await next.boundingBox();
   await next.click();
   await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(READ.end);
@@ -446,9 +459,9 @@ test("next and previous step through the kind, moving the plot to an item off sc
   const w = await win(view);
   expect(w.end - w.start).toBeCloseTo(READ.end - READ.start, 0);
   expect((second.start + second.end) / 2).toBeCloseTo((w.start + w.end) / 2, -1);
-  // Previous and next stay where they were pressed.
+  // ‹ and › stay where they were pressed.
   expect(await next.boundingBox()).toEqual(place);
-  await view.locator(".panel .previous").click();
+  await view.locator(".steps .prev").click();
   await expect.poll(async () => (await item(view))?.citation).toBe(first.citation);
   expect((await win(view)).start).toBeLessThanOrEqual(first.start);
   // A click on a box the window cuts off, as a panel action would bring into view, moves nothing.
@@ -485,10 +498,10 @@ test("a reader and a link select the item they name: a transfer's ADIv5 access, 
   await clickTrack(page, view, 8_000);
   const transfer = await picked(view);
   expect(transfer.citation).toMatch(/^wire\/transfer\//);
-  const reader = view.locator(".panel details.reader");
+  const reader = view.locator(".panel .links button.link.whole");
   await expect(reader).toHaveCount(1);
-  await reader.locator("summary").click();
-  await reader.getByRole("button", { name: "select it" }).click();
+  await expect(reader).toHaveText(/^read as .+ \(ADIv5, its /);
+  await reader.click();
   await expect.poll(async () => (await item(view))?.citation).toMatch(/^adi\//);
   const link = view.locator(".panel .links button.link").filter({ has: page.locator(`[title="${transfer.citation}"]`) });
   await expect(link).toHaveText(`the SWD transfer ${transfer.label}`);
@@ -500,10 +513,10 @@ test("a reader and a link select the item they name: a transfer's ADIv5 access, 
 test("selectedItem set to a citation selects it, moving the plot there; one naming nothing, or nothing at its anchor, leaves it null, tells the page, and the panel says why", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
-  await view.locator(".panel .next").click();
+  await view.locator(".steps .next").click();
   await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(READ.end);
   const second = (await item(view))!;
-  await view.locator(".panel .previous").click();
+  await view.locator(".steps .prev").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(second.citation);
   await settled(view);
   const items = (await seen(page, "items")).length;
@@ -591,8 +604,11 @@ test("without a record, a line between the toolbar and the plot says so with the
   const frames = await page.evaluate(() => (window as unknown as { frames: [string, number][] }).frames);
   expect(frames[0][0]).toMatch(/^(Decoding from the start, \d+ %|Decoded from the start), as the recording has no decode record$/);
   expect(new Set(frames.map(([, h]) => h)).size).toBe(1);
-  // Between the toolbar and the plot.
-  const order = await plain.evaluate((v) => [...v.shadowRoot!.querySelector(".stage")!.children].map((c) => c.className.split(" ")[0]));
+  // Between the toolbar and the plot: the stage's, its column's laid out as its own.
+  const order = await plain.evaluate((v) => {
+    const flat = (e: Element): Element[] => [...e.children].flatMap((c) => (getComputedStyle(c).display === "contents" ? flat(c) : [c]));
+    return flat(v.shadowRoot!.querySelector(".stage")!).map((c) => c.className.split(" ")[0]);
+  });
   expect(order.indexOf("record-line")).toBe(order.indexOf("toolbar") + 1);
   expect(order.indexOf("plot")).toBe(order.indexOf("record-line") + 1);
 });
@@ -718,7 +734,7 @@ test("selectedItem takes another view's selectedItem, and keeps its value while 
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   const first = await picked(view);
-  await view.locator(".panel .next").click();
+  await view.locator(".steps .next").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
   const second = (await item(view))!;
   // The previous one back, as the object the getter gave: until it is found, the getter gives the
@@ -732,33 +748,33 @@ test("selectedItem takes another view's selectedItem, and keeps its value while 
   await expect.poll(async () => (await item(view))?.citation).toBe(first.citation);
 });
 
-test("Enter on previous back to the first item, and again there, where it looks past the window and finds none: previous is disabled, the plot says so, the window is as it was, and the focus is on the Selected tab", async ({ page }) => {
+test("Enter on ‹ back to the first item, and again there, where it looks past the window and finds none: ‹ is disabled, the plot says so, the window is as it was, and the focus is on the stepper's kind", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   const first = await picked(view);
-  await view.locator(".panel .next").click();
+  await view.locator(".steps .next").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
   const there = await win(view);
-  await view.locator(".panel .previous").focus();
+  await view.locator(".steps .prev").focus();
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await item(view))?.citation).toBe(first.citation);
   await settled(view);
   // Its row holds a line reset and a select before it, so previous may find one.
-  await expect(view.locator(".panel .previous")).toBeEnabled();
+  await expect(view.locator(".steps .prev")).toBeEnabled();
   const back = await win(view);
   await page.keyboard.press("Enter");
-  await expect(view.locator(".panel .previous")).toBeDisabled({ timeout: 20_000 });
+  await expect(view.locator(".steps .prev")).toBeDisabled({ timeout: 20_000 });
   await expect(view.locator(".hint")).toHaveText("No previous transfer found past this one");
   expect(await win(view)).toEqual(back);
   expect(there).not.toEqual(back);
   expect((await item(view))?.citation).toBe(first.citation);
-  expect(await active(view)).toBe("tab:Selected");
+  await expect(view.locator(".steps .kind")).toBeFocused();
 });
 
 test.describe("at 390", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("in the Decoders tab, an analysis's decoder and record lines wrap rather than lose their ends", async ({ page }) => {
+  test("in the Decoders tab, an analysis's decoder and record lines in its form wrap rather than lose their ends", async ({ page }) => {
     const recipe =
       '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n' +
       '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n\n' +
@@ -767,10 +783,17 @@ test.describe("at 390", () => {
     await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), recipe);
     await view.locator(".toolbar button.panel-open").click();
     await view.locator("[role=tab][data-tab=decoders]").click();
-    const lines = view.locator(".panel .analysis .quiet.line");
-    await expect(lines.filter({ hasText: "From the pass" })).toHaveCount(3, { timeout: 20_000 });
-    const cut = await lines.evaluateAll((ls) => ls.filter((l) => l.scrollWidth > l.clientWidth + 1).map((l) => l.textContent));
-    expect(cut).toEqual([]);
+    const rows = view.locator(".panel .analysis .open");
+    await expect(rows).toHaveCount(3, { timeout: 20_000 });
+    for (let k = 0; k < 3; k++) {
+      await rows.nth(k).click();
+      const lines = view.locator(".panel .form .quiet.line");
+      await expect(lines.filter({ hasText: "From the pass" })).toHaveCount(1, { timeout: 20_000 });
+      const cut = await lines.evaluateAll((ls) => ls.filter((l) => l.scrollWidth > l.clientWidth + 1).map((l) => l.textContent));
+      expect(cut).toEqual([]);
+      await rows.nth(k).click();
+      await expect(view.locator(".panel .form")).toHaveCount(0);
+    }
   });
 
   test("the Text tab wraps a long line onto the rows under it, which carry no time, and no row runs past the panel's edge", async ({ page }) => {
@@ -851,13 +874,13 @@ test("previous and next reach past a narrow window's items: next finds the follo
   const selected = () => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string; kind: string; start: number } | null }).selectedItem);
   await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), wait.citation);
   await expect.poll(async () => (await selected())?.citation).toBe(wait.citation);
-  const next = view.locator(".panel button[data-key=next]");
+  const next = view.locator(".steps .next");
   await expect(next).toBeEnabled();
   await next.click();
   await expect.poll(async () => (await selected())?.start ?? 0, { timeout: 20_000 }).toBeGreaterThan(wait.start);
   expect((await selected())?.kind).toBe("wait");
   await settled(view);
-  const previous = view.locator(".panel button[data-key=previous]");
+  const previous = view.locator(".steps .prev");
   await expect(previous).toBeEnabled();
   await previous.click();
   await expect.poll(async () => (await selected())?.citation, { timeout: 20_000 }).toBe(wait.citation);
@@ -894,21 +917,21 @@ async function seekMoves(page: Page, src: string, pass: boolean): Promise<Record
   };
   const counts: Record<string, number> = {};
   let { view, moves } = await at(`${READ.start}%20${READ.end}`, "wire/transfer/377095057");
-  await view.locator(".panel button[data-key=next]").click();
+  await view.locator(".steps .next").click();
   await expect.poll(() => selected(view)).toBe("wire/transfer/377230978");
   counts.held = await moves();
   ({ view, moves } = await at("380382000%20380397000", "wire/wait/380384379"));
-  await view.locator(".panel button[data-key=next]").click();
+  await view.locator(".steps .next").click();
   await expect.poll(() => selected(view), { timeout: 20_000 }).toBe("wire/wait/380563955");
   counts.neighbour = await moves();
   ({ view, moves } = await at("384291000%20384306000", "wire/wait/384293088"));
-  await view.locator(".panel button[data-key=next]").click();
+  await view.locator(".steps .next").click();
   await expect.poll(() => selected(view), { timeout: 20_000 }).toBe("wire/wait/387544040");
   counts.wait = await moves();
   ({ view, moves } = await at(`${READ.start}%20${READ.end}`, "wire/transfer/377095057"));
   const back = await win(view);
-  await view.locator(".panel button[data-key=previous]").click();
-  await expect(view.locator(".panel button[data-key=previous]")).toBeDisabled({ timeout: 20_000 });
+  await view.locator(".steps .prev").click();
+  await expect(view.locator(".steps .prev")).toBeDisabled({ timeout: 20_000 });
   await expect(view.locator(".hint")).toHaveText("No previous transfer found past this one");
   expect(await win(view)).toEqual(back);
   counts.first = await moves();
@@ -943,7 +966,7 @@ test("Enter on the plot selects the decoded item under cursor A, placing A at th
   await page.keyboard.press("Shift+Enter");
   await expect(view.locator(".readout")).toContainText("B 377.120000 ms");
   expect((await item(view))?.label).toBe(READ_LABEL);
-  await view.locator(".panel .next").click();
+  await view.locator(".steps .next").click();
   await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(first.start);
   // The whole capture: cursor A at its middle, where nothing is decoded.
   await page.goto("about:blank");
@@ -976,7 +999,7 @@ test("Enter on next steps item to item, the focus staying on next; an answer equ
   const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020060000`);
   await clickTrack(page, view, 20_030_000);
   const starts = [(await picked(view)).start];
-  await view.locator(".panel .next").focus();
+  await view.locator(".steps .next").focus();
   for (let k = 0; k < 3; k++) {
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(starts.at(-1)!);
@@ -1005,7 +1028,7 @@ test("an item longer than the window is fitted with a quarter of its length eith
   const short = Math.round((first.end - first.start) / 10);
   await view.evaluate((v, [a, b]) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(a, b), [first.start, first.start + short]);
   await settled(view);
-  await view.locator(".panel .next").click();
+  await view.locator(".steps .next").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
   const next = (await item(view))!;
   const quarter = (next.end - next.start) / 4;
@@ -1014,7 +1037,7 @@ test("an item longer than the window is fitted with a quarter of its length eith
   expect(w.end).toBeCloseTo(next.end + quarter, -1);
 });
 
-test("zoom to it fits the window to the selected item, a quarter of its length either side, where its box shows its fullest label", async ({ page }) => {
+test("Zoom to it, in the Selected menu, fits the window to the selected item, a quarter of its length either side, where its box shows its fullest label", async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as unknown as { drawn: Set<string> };
     w.drawn = new Set();
@@ -1032,7 +1055,7 @@ test("zoom to it fits the window to the selected item, a quarter of its length e
   const drawn = () => page.evaluate(() => [...(window as unknown as { drawn: Set<string> }).drawn]);
   expect(await drawn()).not.toContain(READ_LABEL);
   const it = (await item(view))!;
-  await view.locator(".panel").getByRole("button", { name: "zoom to it" }).click();
+  await fromMenu(view, "selected", "Zoom to it");
   await settled(view);
   const quarter = (it.end - it.start) / 4;
   const w = await win(view);
@@ -1046,7 +1069,7 @@ test("the List follows a pan, its kinds' column one width whatever the kind, and
   await clickTrack(page, view, 20_030_000);
   await picked(view);
   await view.locator("[role=tab]", { hasText: "List" }).click();
-  const rows = view.locator("[role=listbox]");
+  const rows = view.locator(".panel .rows");
   const firstRow = () => rows.locator("[role=option]").first().getAttribute("aria-label");
   await expect.poll(firstRow).not.toBeNull();
   const before = await firstRow();
@@ -1081,18 +1104,381 @@ test("the List follows a pan, its kinds' column one width whatever the kind, and
   expect(parseFloat((await firstRow())!)).toBeGreaterThan(39);
 });
 
-test("previous and next keep their places across kinds, and the record line's figures are tabular", async ({ page }) => {
+test("the stepper keeps its places across kinds, and the record line's figures are tabular", async ({ page }) => {
   const view = await open(page, `src=${BUNDLE}&window=${READ.start}%20${READ.end}`);
   expect(await view.locator(".record-line").evaluate((l) => getComputedStyle(l).fontVariantNumeric)).toBe("tabular-nums");
   await clickTrack(page, view, 377_120_000);
   await picked(view);
-  const boxes = () => Promise.all([view.locator(".panel .previous").boundingBox(), view.locator(".panel .next").boundingBox()]);
+  const boxes = () => Promise.all([".steps .kind", ".steps .prev", ".steps .next"].map((s) => view.locator(s).boundingBox()));
   const transfer = await boxes();
   // A part of another kind, from the List.
   await view.locator("[role=tab]", { hasText: "List" }).click();
-  await view.locator("[role=option]").filter({ has: page.locator(".kind", { hasText: /^ack$/ }) }).first().click();
+  await view.locator(".panel .rows [role=option]").filter({ has: page.locator(".kind", { hasText: /^ack$/ }) }).first().click();
   await expect.poll(async () => (await item(view))?.kind).toBe("ack");
-  await view.locator("[role=tab]", { hasText: "Selected" }).click();
-  await expect(view.locator(".panel .next .held > span").first()).toHaveText("next ack ▸");
+  await expect(view.locator(".steps .kind option:checked")).toHaveText("ack");
   expect(await boxes()).toEqual(transfer);
 });
+
+test("a double click on an item's box zooms to it, a quarter of its length either side, as the Selected menu's Zoom to it does", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  const it = await picked(view);
+  expect(it.label).toBe(READ_LABEL);
+  await expect(menuItems(view, "selected")).toHaveCount(0);
+  await menuButton(view, "selected").click();
+  await expect(view.getByRole("menuitem", { name: /^Zoom to it/ })).toContainText("double-click");
+  await page.keyboard.press("Escape");
+  const at = await view.evaluate((v, t) => {
+    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const handles = [...v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')];
+    const x = (v as unknown as { tickAt(x: number): number }).tickAt(c.x + 100);
+    const y = (v as unknown as { tickAt(x: number): number }).tickAt(c.x + 200);
+    return { x: c.x + 100 + ((t - x) / (y - x)) * 100, y: c.y + handles.at(-1)!.offsetTop + 16 };
+  }, 377_120_000);
+  await page.mouse.dblclick(at.x, at.y);
+  await settled(view);
+  const quarter = (it.end - it.start) / 4;
+  await expect.poll(async () => (await win(view)).start).toBeCloseTo(it.start - quarter, -1);
+  expect((await win(view)).end).toBeCloseTo(it.end + quarter, -1);
+  expect((await item(view))?.citation).toBe(it.citation);
+});
+
+test("Shift-drag on the plot selects a span, as a drag on the time axis does, the window staying; a Shift-press that moves less than a drag places a cursor; a plain drag that can't pan says how to select", async ({ page }) => {
+  const view = await open(page, "src=fixtures/identify-swd.tickwave&window=377000000%20377150000");
+  const selection = () => view.evaluate((v) => (v as unknown as { selection: { start: number; end: number } | null }).selection);
+  const cursors = () => view.evaluate((v) => (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors);
+  const box = (await view.locator(".plot").boundingBox())!;
+  const tickAt = (x: number) => view.evaluate((v, x) => (v as unknown as { tickAt(x: number): number }).tickAt(x), x);
+  const y = box.y + 20;
+  const [x0, x1] = [box.x + box.width * 0.4, box.x + box.width * 0.7];
+  const w = await win(view);
+  await page.keyboard.down("Shift");
+  await page.mouse.move(x0, y);
+  await page.mouse.down();
+  await page.mouse.move((x0 + x1) / 2, y, { steps: 4 });
+  await page.mouse.move(x1, y, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  const s = (await selection())!;
+  expect(s).not.toBeNull();
+  expect(Math.abs(s.start - (await tickAt(x0)))).toBeLessThan(2_000);
+  expect(Math.abs(s.end - (await tickAt(x1)))).toBeLessThan(2_000);
+  expect(await win(view)).toEqual(w);
+  await expect(view.locator(".readout")).toContainText("Selection");
+  // Under a drag's few pixels, a click: cursor A.
+  await page.keyboard.press("Escape");
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Escape");
+  await page.keyboard.down("Shift");
+  await page.mouse.move(x0, y);
+  await page.mouse.down();
+  await page.mouse.move(x0 + 2, y);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  expect(await selection()).toBeNull();
+  expect((await cursors()).a).not.toBeNull();
+  // The whole capture, which a plain drag can't pan: it says how to select.
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(0, 1e12));
+  await settled(view);
+  const whole = await win(view);
+  await page.mouse.move(x0, y);
+  await page.mouse.down();
+  await page.mouse.move(x1, y, { steps: 6 });
+  await page.mouse.up();
+  expect(await win(view)).toEqual(whole);
+  await expect(view.locator(".hint")).toHaveText("Shift-drag to select a span");
+  expect(await view.locator(".plot").getAttribute("aria-label")).toContain("Shift-drag on the plot");
+});
+
+test("every ⋯ menu opens from its button by the arrows, moves by them, takes an item with Enter, and Escape closes it, giving the focus back to its button; each item names its key", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  await picked(view);
+  const focused = () => view.evaluate((v) => {
+    const a = v.shadowRoot!.activeElement as HTMLElement | null;
+    return a?.getAttribute("role") === "menuitem" ? a.querySelector(".label")!.textContent : (a?.getAttribute("part") ?? null);
+  });
+  for (const [place, tab, first, last, name] of [
+    ["toolbar", null, "Fit the whole capture", "Zoom out", "More for the view"],
+    ["selected", "selected", "Copy the citation", "Zoom to it", "More for the selected item"],
+    ["list", "list", "Copy the rows", "Download as wire.tsv", "More for the List"],
+    ["decoders", "decoders", "Use the recording's settings", "Use the recording's settings", "More for the decoders"],
+  ] as const) {
+    if (tab) await view.locator(`[role=tab][data-tab=${tab}]`).click();
+    const button = menuButton(view, place);
+    await expect(button).toHaveAccessibleName(name);
+    await expect(button).toHaveAttribute("aria-haspopup", "menu");
+    await button.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(button).toHaveAttribute("aria-expanded", "true");
+    await expect(view.locator(`[part~="${place}-menu"]`)).toHaveAttribute("role", "menu");
+    await expect(view.locator(`[part~="${place}-menu"]`)).toHaveAccessibleName(name);
+    const live = await menuItems(view, place).evaluateAll((es) => es.filter((e) => e.getAttribute("aria-disabled") !== "true").length);
+    if (live > 0) {
+      expect(await focused(), place).toBe(first);
+      await page.keyboard.press("End");
+      expect(await focused(), place).toBe(last);
+      await page.keyboard.press("ArrowDown");
+      expect(await focused(), place).toBe(first);
+    }
+    await page.keyboard.press("Escape");
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+    await expect(button).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    if (live > 0) expect(await focused(), place).toBe(last);
+    await page.keyboard.press("Escape");
+  }
+  // The toolbar's items name their keys, and Enter takes one: Zoom in narrows the window.
+  await menuButton(view, "toolbar").focus();
+  await page.keyboard.press("ArrowDown");
+  expect(await menuItems(view, "toolbar").evaluateAll((es) => es.map((e) => e.getAttribute("aria-keyshortcuts")))).toEqual(["Home", "ArrowUp", "ArrowDown"]);
+  expect(await menuItems(view, "toolbar").locator(".keys").allTextContents()).toEqual(["Home", "↑", "↓"]);
+  const before = await win(view);
+  await page.keyboard.press("ArrowDown");
+  expect(await focused()).toBe("Zoom in");
+  await page.keyboard.press("Enter");
+  await expect(menuButton(view, "toolbar")).toHaveAttribute("aria-expanded", "false");
+  await expect(menuButton(view, "toolbar")).toBeFocused();
+  await expect.poll(async () => { const w = await win(view); return w.end - w.start; }).toBeLessThan(before.end - before.start);
+  // A press off the menu closes it.
+  await menuButton(view, "toolbar").click();
+  await page.mouse.click(5, 5);
+  await expect(menuButton(view, "toolbar")).toHaveAttribute("aria-expanded", "false");
+});
+
+test.describe("at 390, every menu and list", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("opens inside the view, toward the side with room, the List's ⋯ at the panel's right edge too", async ({ page }) => {
+    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+    await clickTrack(page, view, 377_120_000);
+    await picked(view);
+    const viewer = await view.evaluate((v) => v.shadowRoot!.querySelector(".viewer")!.getBoundingClientRect().toJSON() as DOMRect);
+    // Placed again as its choices come and widen it: inside once it has settled.
+    const inside = async (sel: string) => {
+      const rect = () => view.evaluate((v, s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect, sel);
+      await expect.poll(async () => { const r = await rect(); return r.width > 0 && r.left >= viewer.left && r.right <= viewer.right; }, { message: sel }).toBe(true);
+    };
+    await menuButton(view, "toolbar").click();
+    await inside('[part~="toolbar-menu"]');
+    await page.keyboard.press("Escape");
+    await view.locator("[role=tab][data-tab=list]").click();
+    await menuButton(view, "list").click();
+    await inside('[part~="list-menu"]');
+    await page.keyboard.press("Escape");
+    await pickerButton(view, "list").click();
+    await inside('[part~="list-picker"]');
+    await page.keyboard.press("Escape");
+    await view.locator("[role=tab][data-tab=decoders]").click();
+    await pickerButton(view, "decoders").click();
+    await inside('[part~="decoders-picker"]');
+    await page.keyboard.press("Escape");
+    // "+ Add decoder" and the ⋯ on one line.
+    const [add, more] = await Promise.all([pickerButton(view, "decoders").boundingBox(), menuButton(view, "decoders").boundingBox()]);
+    expect(Math.abs(add!.y - more!.y)).toBeLessThan(2);
+  });
+});
+
+test.describe("at 1280, a view wider than --tickwave-panel-beside", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+  const rect = (view: Locator, sel: string) => view.evaluate((v, s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect, sel);
+  /** Axis ticks a point of the plot's traces. */
+  const scale = (view: Locator) => view.evaluate((v) => {
+    const w = (v as unknown as { window: { start: number; end: number } }).window;
+    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const at = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
+    return { per: at(c.width / 2 + 100) - at(c.width / 2), start: w.start, end: w.end };
+  });
+
+  test("opens the panel beside the plot, reserving no column before: the plot keeps its start and scale, its end coming in; the readout under the plot, the toolbar across the view; put away, the end goes back out", async ({ page }) => {
+    // The read starts 15 µs in: it stays whole however far the end comes in.
+    const view = await open(page, "src=fixtures/decoding.record.tickwave&window=377080000%20377230000", true);
+    const width = await view.evaluate((v) => v.getBoundingClientRect().width);
+    expect(width).toBeGreaterThanOrEqual(1200);
+    const plotBefore = await rect(view, ".plot");
+    const before = await scale(view);
+    await clickTrack(page, view, 377_120_000);
+    await picked(view);
+    await expect(view.locator(".viewer")).toHaveClass(/beside/);
+    const [plot, panel, toolbar, viewer, readout] = await Promise.all([".plot", ".panel", ".toolbar", ".viewer", ".readout"].map((s) => rect(view, s)));
+    expect(panel.left).toBeGreaterThanOrEqual(plot.right);
+    // A third of the view, 360 to 480 px: its column, the panel and its margins.
+    const margins = await view.locator(".panel").evaluate((p) => parseFloat(getComputedStyle(p).marginLeft) + parseFloat(getComputedStyle(p).marginRight));
+    expect(Math.round(panel.width + margins)).toBe(Math.round(Math.min(480, Math.max(360, width / 3))));
+    expect(plot.width).toBeLessThan(plotBefore.width - 300);
+    expect(readout.top).toBeGreaterThanOrEqual(plot.bottom - 1);
+    expect(readout.right).toBeLessThanOrEqual(panel.left + 1);
+    expect(toolbar.width).toBeGreaterThan(viewer.width - 30);
+    // At least 12 lines, sticking under the toolbar.
+    expect(await view.locator(".panel .body").evaluate((b) => parseFloat(getComputedStyle(b).maxHeight))).toBeGreaterThanOrEqual(12 * 18);
+    expect(await view.locator(".panel").evaluate((p) => getComputedStyle(p).position)).toBe("sticky");
+    const after = await scale(view);
+    expect(after.start).toBe(before.start);
+    expect(Math.abs(after.per - before.per) / before.per).toBeLessThan(0.01);
+    expect(after.end).toBeLessThan(before.end);
+    // The read stays whole: it began in the window's first part.
+    const it = (await item(view))!;
+    expect(it.end).toBeLessThanOrEqual(after.end);
+    // Put away: under no more, the end back out, the start as it was.
+    await panelButton(view).click();
+    await expect(view.locator(".viewer")).not.toHaveClass(/beside/);
+    const back = await scale(view);
+    expect(back.start).toBe(before.start);
+    expect(Math.abs(back.end - before.end) / (before.end - before.start)).toBeLessThan(0.01);
+  });
+
+  test("a selected item the narrower window would cut moves the window just enough to keep it whole", async ({ page }) => {
+    // The read ends near the window's end: beside, the end comes in past it.
+    const view = await open(page, "src=fixtures/decoding.record.tickwave&window=377000000%20377150000", true);
+    const before = await scale(view);
+    await clickTrack(page, view, 377_120_000);
+    const it = await picked(view);
+    await expect(view.locator(".viewer")).toHaveClass(/beside/);
+    const after = await scale(view);
+    expect(after.end).toBeGreaterThanOrEqual(it.end);
+    expect(after.start).toBeGreaterThan(before.start);
+    expect(after.start).toBeLessThanOrEqual(it.start);
+    expect(Math.abs(after.per - before.per) / before.per).toBeLessThan(0.01);
+  });
+
+  test("--tickwave-panel-beside: none keeps the panel under the plot, as a length past the view's width does", async ({ page }) => {
+    for (const value of ["none", "2000px"]) {
+      const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent(`--tickwave-panel-beside: ${value}`)}`, true);
+      await clickTrack(page, view, 377_120_000);
+      await picked(view);
+      await expect(view.locator(".viewer")).not.toHaveClass(/beside/);
+      const [plot, panel] = await Promise.all([".plot", ".panel"].map((s) => rect(view, s)));
+      expect(panel.top, value).toBeGreaterThanOrEqual(plot.bottom);
+      await page.goto("about:blank");
+    }
+  });
+});
+
+test("the List lists the selection's items, decoded for it whatever the window; a row selects its item, bringing it into view; back on the window, the span is let go", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=377000000%20379000000`);
+  // A selection from 377.5 to 378.5 ms by a Shift-drag across the plot.
+  const box = (await view.locator(".plot").boundingBox())!;
+  const xAt = (t: number) => view.evaluate((v, t) => {
+    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const at = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
+    const [a, b] = [c.width * 0.4, c.width * 0.6];
+    return c.x + a + ((t - at(a)) / (at(b) - at(a))) * (b - a);
+  }, t);
+  const [x0, x1] = [await xAt(377_500_000), await xAt(378_500_000)];
+  await page.keyboard.down("Shift");
+  await page.mouse.move(x0, box.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(x1, box.y + 20, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  const sel = (await view.evaluate((v) => (v as unknown as { selection: { start: number; end: number } | null }).selection))!;
+  expect(sel).not.toBeNull();
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(385_000_000, 386_000_000));
+  await settled(view);
+  await panelButton(view).click();
+  await view.locator("[role=tab][data-tab=list]").click();
+  const body = view.locator(".panel .body");
+  const span = body.locator("select[data-key=span]");
+  await expect(span.locator("option")).toHaveText(["the window", "the selection"]);
+  const rowTimes = () => body.locator(".rows .row .time").allTextContents();
+  await expect.poll(async () => (await rowTimes()).length).toBeGreaterThan(0);
+  // The window's: its chain's, a window's width either side of it.
+  const windowRows = await rowTimes();
+  expect(windowRows.every((t) => parseFloat(t) >= 384)).toBe(true);
+  await span.selectOption("selection");
+  await expect.poll(async () => { const t = await rowTimes(); return t.length > 0 && t.every((x) => parseFloat(x) < 379); }, { timeout: 20_000 }).toBe(true);
+  await expect(body.locator(".tab-note")).toHaveText("");
+  const times = (await rowTimes()).map(parseFloat);
+  expect(times.every((t) => t >= sel.start / 1e6 - 0.2 && t <= sel.end / 1e6)).toBe(true);
+  // The plot didn't move for it.
+  expect((await win(view)).start).toBe(385_000_000);
+  // A row selects its item, bringing it into view.
+  await body.locator(".rows .row").nth(2).click();
+  await expect.poll(async () => (await item(view))?.start ?? Infinity, { timeout: 20_000 }).toBeLessThan(379_000_000);
+  const w = await win(view);
+  const it = (await item(view))!;
+  expect(it.start).toBeGreaterThanOrEqual(w.start);
+  expect(it.end).toBeLessThanOrEqual(w.end);
+  // Back on the window.
+  await span.selectOption("window");
+  await expect.poll(async () => (await rowTimes()).every((t) => parseFloat(t) >= w.start / 1e6 - (w.end - w.start) / 1e6 - 0.01)).toBe(true);
+});
+
+test("on a view with no annotations, the stepper comes with a selection and holds its width as the selected item's kind changes", async ({ page }) => {
+  const view = await open(page, `src=fixtures/identify-swd.tickwave&window=${READ.start}%20${READ.end}`);
+  const swd = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
+  // No tables: the Panel button binds a decode of none, which the recipe then sets.
+  await panelButton(view).click();
+  await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), swd);
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(1);
+  await settled(view);
+  await expect(view.locator(".steps")).toBeHidden();
+  await clickTrack(page, view, 377_120_000);
+  await expect.poll(async () => (await item(view))?.kind).toBe("transfer");
+  await expect(view.locator(".steps .kind option:checked")).toHaveText("transfer");
+  await expect(view.locator(".steps .count")).toHaveText("–");
+  const boxes = () => Promise.all([".steps .kind", ".steps .prev", ".steps .next"].map((s) => view.locator(s).boundingBox()));
+  const transfer = await boxes();
+  // A kind of a shorter name, from the List: the stepper as wide as it was.
+  await view.locator("[role=tab]", { hasText: "List" }).click();
+  await view.locator(".panel .rows [role=option]").filter({ has: page.locator(".kind", { hasText: /^ack$/ }) }).first().click();
+  await expect.poll(async () => (await item(view))?.kind).toBe("ack");
+  await expect(view.locator(".steps .kind option:checked")).toHaveText("ack");
+  expect(await boxes()).toEqual(transfer);
+  // No selection: no kind to step, and the stepper goes.
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: string | null }).selectedItem = null));
+  await expect(view.locator(".steps")).toBeHidden();
+});
+
+for (const width of [1280, 390, 320]) {
+  test(`at ${width}, every control of the List's bar reads whole, the bar wrapping between its groups, never a control on a line alone`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const sessions = '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
+    const view = await open(page, `src=${RECORD}&window=377000000%20379000000`, true);
+    const recipe = await view.evaluate((v) => (v as unknown as { recipe: string }).recipe);
+    await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${recipe}\n${sessions}`);
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
+    await settled(view);
+    // A selection, so the span dropdown offers it.
+    const box = (await view.locator(".plot").boundingBox())!;
+    await page.keyboard.down("Shift");
+    await page.mouse.move(box.x + box.width * 0.5, box.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.7, box.y + 20, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await panelButton(view).click();
+    await view.locator("[role=tab][data-tab=list]").click();
+    const bar = view.locator(".panel .tab-bar");
+    await expect(bar.locator("select[data-key=span] option")).toHaveText(["the window", "the selection"]);
+    const laid = await bar.evaluate((b) => {
+      const within = b.getBoundingClientRect();
+      const controls = [...b.querySelectorAll<HTMLElement>("select, button")];
+      return controls.map((c) => {
+        const r = c.getBoundingClientRect();
+        // What the control takes left to itself: a copy of it laid out with nothing to fit.
+        const free = c.cloneNode(true) as HTMLElement;
+        free.style.cssText = "position: absolute; visibility: hidden; flex: none; width: auto; max-width: none; min-width: 0";
+        b.append(free);
+        const natural = free.getBoundingClientRect().width;
+        free.remove();
+        // Inside the bar, and the bar inside the page: none runs out past its end.
+        const inside = r.left >= within.left - 0.5 && r.right <= Math.min(within.right, document.documentElement.clientWidth) + 0.5;
+        return { name: c.getAttribute("aria-label") ?? c.textContent!.trim(), width: r.width, natural, top: r.top, bottom: r.bottom, cut: c.scrollWidth > c.clientWidth + 1, inside };
+      });
+    });
+    for (const c of laid) {
+      expect(c.width, `${c.name} at ${width}`).toBeGreaterThanOrEqual(c.natural - 0.5);
+      expect(c.cut, `${c.name} at ${width}`).toBe(false);
+      expect(c.inside, `${c.name} at ${width}, inside the bar`).toBe(true);
+    }
+    // Controls by line: each line holds two at least.
+    const lines: (typeof laid)[] = [];
+    for (const c of laid) {
+      const line = lines.find((l) => c.top < l[0].bottom && l[0].top < c.bottom);
+      if (line) line.push(c);
+      else lines.push([c]);
+    }
+    expect(lines.map((l) => l.length).every((n) => n >= 2), JSON.stringify(lines.map((l) => l.map((c) => c.name)))).toBe(true);
+  });
+}

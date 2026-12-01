@@ -248,11 +248,14 @@ pub fn definition() -> Arc<Definition> {
                 .about("SWD's transfers, with their bits, and their errors.")])
             .with_settings(vec![
                 SettingDecl::time("pause", Time::ms(20))
+                    .label("Pause between sessions")
                     .about("A pause between transfers longer than this ends a session."),
-                SettingDecl::time("stretch", Time::ns(4)).about(
-                    "How much longer than its group's typical data period a data period runs \
+                SettingDecl::time("stretch", Time::ns(4))
+                    .label("Data stretch")
+                    .about(
+                        "How much longer than its group's typical data period a data period runs \
                      to be a stretch.",
-                ),
+                    ),
             ]),
     )
 }

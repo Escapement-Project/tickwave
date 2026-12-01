@@ -153,7 +153,7 @@ test.describe("about 257 px wide", () => {
     await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
     await setRecipe(view, text + ADI);
     await expect.poll(() => decoders(view)).toHaveLength(2);
-    await expect(panel.locator("details.reader")).toHaveCount(1);
+    await expect(panel.locator(".links button.link.whole")).toHaveCount(1);
     expect(await selected(view)).toBe(TRANSFER);
     await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
   });

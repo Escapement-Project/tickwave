@@ -15,6 +15,7 @@
 //! - Layout: the lanes a track lays its items on (`Lanes`), and the stretches of a wire a decode
 //!   paints by who drives them (`driver_paint`).
 //! - `selected`: the side panel's Selected tab, as text.
+//! - `rank`: a filtered list's choices ranked against what a reader typed.
 //!
 //! A view fits the text to its widths and draws it. Where a choice turns on a width, as whether a
 //! window is too crowded to draw items apart, the width is in points.
@@ -28,12 +29,14 @@ pub mod decoding;
 mod density;
 mod index;
 mod layout;
+mod rank;
 pub mod selected;
 mod text;
 
 pub use density::{Density, RowScale, SummaryRows, summary_rows};
 pub use index::{Found, Index, LINE_AT_MOST, Line, READ_AT_MOST, Shown};
 pub use layout::{Driven, Lanes, driver_paint, narrowest_cell, painted, spans};
+pub use rank::rank;
 pub use text::{
     Labels, Row, candidates, field_name, flat_fields, heading, label, link_role, part_texts,
     part_title, status, time, unknowns, when,

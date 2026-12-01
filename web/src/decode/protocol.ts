@@ -36,7 +36,16 @@ export type Change =
   | { readonly add: readonly Analysis[] }
   | { readonly preset: string }
   | { readonly remove: number }
-  | { readonly input: { readonly analysis: number; readonly port: string; readonly channel: string | null } };
+  | { readonly input: { readonly analysis: number; readonly port: string; readonly channel: string | null } }
+  /** The analysis's ports and settings as its form gives them, made at once: a port by name on a
+   * channel, or on none where null; a setting by name, typed or not, as `settings` takes it. */
+  | {
+      readonly edit: {
+        readonly analysis: number;
+        readonly inputs: Readonly<Record<string, string | null>>;
+        readonly values: Readonly<Record<string, unknown>>;
+      };
+    };
 
 export type DecodeRequest =
   /** Binds a sidecar's `[[decode]]` tables and its aliases of decoded items, as the viewer's
@@ -78,8 +87,27 @@ export type DecodeRequest =
    * row of kind `kind` counts items, by its record's overview or its pass's tally: `Stretch`. */
   | { id: number; op: "stretch"; key: string; analysis: number; kind: number; at: number; next: boolean }
   /** Rows [a, b) of an analysis's List, its kinds `hidden` left out, or only the items holding a
-   * condition, and the row of `item` where it lists it: `ListPage`. */
-  | { id: number; op: "list"; key: string; analysis: number; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number]; item: ItemKey | null }
+   * condition, and the row of `item` where it lists it: `ListPage`. With `span`, the rows of the
+   * span `listSpan` decoded, else the window's. */
+  | {
+      id: number;
+      op: "list";
+      key: string;
+      analysis: number;
+      hidden: readonly number[];
+      conditions: boolean;
+      rows: readonly [number, number];
+      item: ItemKey | null;
+      span: boolean;
+    }
+  /** Has analysis `analysis`'s chain decode axis ticks [a, b) for the List alone, exactly that
+   * span, or with null lets the one it decoded go. Answers `SpanListed` once the span is decoded,
+   * holds more items than the List decodes, or is let go; the progress pushes say how far it is
+   * meanwhile. */
+  | { id: number; op: "listSpan"; key: string; analysis: number; span: readonly [number, number] | null }
+  /** `choices` ranked against `typed` as a fuzzy filter does, best first, those it doesn't match
+   * left out: `Ranked`. Every choice in order where `typed` is empty. */
+  | { id: number; op: "rank"; typed: string; choices: readonly string[] }
   /** Lines [a, b) of an analysis's text: `TextPage`. */
   | { id: number; op: "text"; key: string; analysis: number; lines: readonly [number, number]; columns: number }
   /** Where alias `alias` stands in this decode, and whether its chain's settings differ from the
@@ -110,9 +138,9 @@ export type DecodeReply = { id: number; ok: true; value: unknown } | { id: numbe
 
 /** What the worker sends unasked, as a bound recording's passes run. */
 export type DecodePush =
-  /** How far each analysis's pass has gone, and the view's line on the decode record, at most
-   * every 100 ms while one runs. */
-  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null }
+  /** How far each analysis's pass has gone, the view's line on the decode record, and where the
+   * List's span stands, at most every 100 ms while one runs. */
+  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null; listing: SpanListed | null }
   /** The aliases, when one's state changes. */
   | { push: "aliases"; key: string; aliases: Aliases }
   /** The analyses, when what they take from the record changes. */
@@ -130,6 +158,8 @@ export const READ_TIMEOUT = 20_000;
 /** A setting a decoder takes, its type's bounds, and the value bound. */
 export interface SettingInfo {
   readonly name: string;
+  /** What a form calls it, where its decoder gives words for it; `name` is its key. */
+  readonly label: string | null;
   readonly about: string | null;
   readonly notation: string | null;
   readonly entries: string | null;
@@ -147,6 +177,8 @@ export interface SettingInfo {
   readonly takes: string;
   readonly type: "flag" | "int" | "choice" | "list" | "time" | "other";
   readonly default?: unknown;
+  /** The default as `text` gives a value: in its notation, a list's rows so, a time as it reads. */
+  readonly defaultText?: unknown;
   readonly min?: number;
   readonly max?: number;
   readonly names?: readonly string[];
@@ -200,12 +232,13 @@ export interface AnalysisInfo {
 }
 
 /** What the Decoders tab can add: a wire decoder or a preset, each its tables on the recording's
- * channels as a form starts them, and each decoder that reads an analysis here, by its place,
- * at once. A decoder is its place among `decoders`. */
+ * channels as a form starts them, and each decoder that reads an analysis here, by its place; each
+ * table with its settings as its form starts them, at their defaults. A decoder is its place among
+ * `decoders`. */
 export interface Adding {
-  readonly wire: readonly { readonly decoder: number; readonly label: string; readonly tables: readonly Analysis[] }[];
-  readonly presets: readonly { readonly name: string; readonly tables: readonly Analysis[] }[];
-  readonly fits: readonly { readonly analysis: number; readonly decoder: number; readonly table: Analysis }[];
+  readonly wire: readonly { readonly decoder: number; readonly label: string; readonly tables: readonly Analysis[]; readonly settings: readonly (readonly SettingInfo[])[] }[];
+  readonly presets: readonly { readonly name: string; readonly tables: readonly Analysis[]; readonly settings: readonly (readonly SettingInfo[])[] }[];
+  readonly fits: readonly { readonly analysis: number; readonly decoder: number; readonly table: Analysis; readonly settings: readonly SettingInfo[] }[];
 }
 
 export interface DecoderInfo {
@@ -214,6 +247,24 @@ export interface DecoderInfo {
   readonly label: string;
   readonly wire: boolean;
   readonly ports: readonly { readonly name: string; readonly optional: boolean; readonly about: string | null }[];
+}
+
+/** Where the List's span stands in the decode (`listSpan`): decoding it, with the share done;
+ * waiting for the pass to reach its end, before which nothing counts its items; listed; holding
+ * about `items` items, more than the List decodes at once; or let go. */
+export interface SpanListed {
+  readonly state: "decoding" | "waiting" | "listed" | "too many" | "dropped";
+  readonly done: number | null;
+  readonly items: number | null;
+  /** The most items a span the List decodes may hold; null where the span was let go. */
+  readonly atMost: number | null;
+}
+
+/** Choices ranked against what was typed: their places, best first, and the characters of each
+ * that matched, by their places in it. */
+export interface Ranked {
+  readonly order: readonly number[];
+  readonly matched: readonly (readonly number[])[];
 }
 
 export interface Analyses {
@@ -225,6 +276,9 @@ export interface Analyses {
   readonly record: "read" | { readonly ignored: string } | null;
   /** Why the last change was refused. */
   readonly refused: string | null;
+  /** Where it refused a value a form gave a setting, which: the table's place among those the
+   * change gave (0 for an analysis's own form), and the setting's name. */
+  readonly refusedSetting: { readonly table: number; readonly name: string } | null;
   /** Whether the analyses as the reader has them differ from those the tables bound. */
   readonly differs: boolean;
   /** Whether a "use the recording's settings" control holds the reader's, to put back. */
@@ -380,6 +434,8 @@ export interface Selected {
   readonly end: number;
   /** Its kind's name, which previous and next step through. */
   readonly kind: string;
+  /** Whether its kind is a summary kind, as a session is: what the List can list the span of. */
+  readonly summary: boolean;
   readonly heading: string;
   readonly when: string;
   readonly status: string;

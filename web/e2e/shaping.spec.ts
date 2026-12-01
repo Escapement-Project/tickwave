@@ -6,6 +6,7 @@
 // SWCLK falls at 376,719,436, rises at 376,720,063 and falls at 376,720,710.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { fromMenu } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -186,7 +187,7 @@ test("a moved channel reads where it is drawn, and a channel moved before the ca
   expect(await readingAt(page, view, 1, 376_858_682)).toMatch(/^high 4\.494 µs/);
   // Moved 400 ms earlier, SWCLK's data starts before tick 0, and Fit shows it.
   await setShape(view, { SWCLK: { offset: -400_000_000, keep: null } });
-  await view.locator(".fit").click();
+  await fromMenu(view, "toolbar", /^Fit the whole capture/);
   expect((await view.evaluate((v) => (v as unknown as { window: { start: number } }).window)).start).toBe(-400_000_000);
 });
 

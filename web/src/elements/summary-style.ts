@@ -65,9 +65,9 @@ export function viewSheet(): string {
   // the button side by side: their words on a line, once with Open's and once with Close's, each
   // word apart from the next by a right-to-left mark, which takes no room and keeps the two from
   // kerning into each other as they don't in boxes of their own. Each side of each box's padding is
-  // taken once by ::after's padding, once by its border and, with three boxes, once by its margin;
-  // an empty column after the words, the 1 px borders and the 6 px between boxes. No taller than
-  // nothing: ::before keeps the button's height.
+  // taken once by ::after's padding and once by its border; an empty column after the words, the
+  // 1 px borders and the 6 px between boxes. No taller than nothing: ::before keeps the button's
+  // height. A page naming a sidecar too has one Download control, whose menu holds its files.
   const pad = v("--tickwave-open-button-padding");
   const links = (attributes: string, words: string[], extra: string) => {
     const line = words.map((w) => `${w}\\200F `).join("");
@@ -86,6 +86,6 @@ ${UNDEFINED}::before, ${UNDEFINED}::after { ${BUTTON}
 ${UNDEFINED}::before { content: "${WORDS[0]}"; }
 ${UNDEFINED}::after { content: "${WORDS[1]}"; }
 ${links("[download]", ["Download"], "")}
-${links("[download][annotations]", ["Download", "Annotations"], `margin: ${pad}; margin-top: 0; margin-bottom: 0; `)}
+${links("[download][annotations]", ["Download ▾"], "")}
 `;
 }

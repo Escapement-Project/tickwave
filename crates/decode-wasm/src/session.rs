@@ -12,8 +12,8 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::{
-    Asked, BindFailure, Change, DecodeOptions, Origin, Record, Running, Taking, cite, held,
-    not_bound, on_channels, settings, tab_added,
+    Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, Origin, Record,
+    Running, Taking, cite, held, not_bound, on_channels, settings, tab_added,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -45,6 +45,8 @@ pub struct BindWith {
     /// Whether the record's density overviews are built as ladders (`DecodeOptions::ladders`):
     /// an inset's session, which shows a few items, builds their finest levels alone.
     pub ladders: bool,
+    /// The most items a span the List decodes for itself may hold (`DecodeOptions::list_at_most`).
+    pub list_at_most: u64,
 }
 
 impl Default for BindWith {
@@ -52,6 +54,7 @@ impl Default for BindWith {
         Self {
             cache: Cache::new(CACHE),
             ladders: true,
+            list_at_most: LIST_ITEMS_AT_MOST,
         }
     }
 }
@@ -67,13 +70,18 @@ pub struct Session {
     bound_recipe: Recipe,
     mine: Option<Recipe>,
     aliases: Vec<(usize, Pending)>,
-    /// Why the last change asked for was refused.
+    /// Why the last change asked for was refused, and where a value a form gave for a setting
+    /// was, which: the table's place among those the change gave, and the setting's name.
     refused: Option<String>,
+    refused_setting: Option<(usize, String)>,
     running: Running,
     /// Each analysis's store as the panel reads it, by the analysis's place.
     indexes: Vec<Index>,
     /// The window last asked for, and the columns to count it in.
     asked: Option<(Asked, Columns)>,
+    /// The List's reading of the span it decodes for itself: its analysis's place, and its store
+    /// as the panel reads it.
+    listed: Option<(usize, Index)>,
 }
 
 /// Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`.
@@ -157,9 +165,11 @@ impl Session {
             recipe,
             aliases,
             refused: None,
+            refused_setting: None,
             running,
             indexes: vec![],
             asked: None,
+            listed: None,
         };
         s.keep_record();
         Ok(s)
@@ -197,9 +207,6 @@ impl Session {
         // A form starts a wire decoder's clock on the channel with clearly the most edges.
         let started =
             |recipe: &Recipe| on_channels(recipe, &self.registry, &r.channels, |c| r.edges_of(c));
-        let on = |recipe: &Recipe| -> Vec<Json> {
-            started(recipe).analyses.iter().map(table_json).collect()
-        };
         // What the Decoders tab can add: a wire decoder or a preset, each its tables on the
         // recording's channels as a form starts them, and each decoder that reads an analysis
         // here, at once.
@@ -215,16 +222,28 @@ impl Session {
                     inputs: vec![],
                     settings: vec![],
                 };
-                let tables = on(&Recipe {
+                let tables = started(&Recipe {
                     analyses: vec![one],
                 });
-                json!({"decoder": k, "label": e.label, "tables": tables})
+                json!({
+                    "decoder": k,
+                    "label": e.label,
+                    "tables": tables.analyses.iter().map(table_json).collect::<Vec<_>>(),
+                    "settings": self.forms(&tables.analyses),
+                })
             })
             .collect();
         // A stack while it holds a decoder not here already, on the channels a form starts it on.
         let stacks: Vec<Json> = (self.registry.presets.iter())
             .filter(|p| not_bound(&self.recipe, &started(&p.recipe), &self.registry).is_ok())
-            .map(|p| json!({"name": p.name, "tables": on(&p.recipe)}))
+            .map(|p| {
+                let tables = started(&p.recipe);
+                json!({
+                    "name": p.name,
+                    "tables": tables.analyses.iter().map(table_json).collect::<Vec<_>>(),
+                    "settings": self.forms(&tables.analyses),
+                })
+            })
             .collect();
         let fits: Vec<Json> = (r.fits(&self.registry, &self.recipe).into_iter())
             .map(|(k, e, port)| {
@@ -240,7 +259,8 @@ impl Session {
                     )],
                     settings: vec![],
                 };
-                json!({"analysis": k, "decoder": e, "table": table_json(&one)})
+                let settings = self.forms(std::slice::from_ref(&one)).pop();
+                json!({"analysis": k, "decoder": e, "table": table_json(&one), "settings": settings})
             })
             .collect();
         let record = match &r.record {
@@ -254,6 +274,9 @@ impl Session {
             "painted": r.painted(),
             "record": record,
             "refused": self.refused,
+            "refusedSetting": (self.refused.as_ref())
+                .and(self.refused_setting.as_ref())
+                .map(|(table, name)| json!({"table": table, "name": name})),
             "differs": self.differs(),
             "recordingTables": !self.bound_recipe.analyses.is_empty(),
             "mine": self.mine.is_some(),
@@ -265,6 +288,45 @@ impl Session {
             "order": r.stack_order(),
             "tables": self.tables(),
         })
+    }
+
+    /// The settings of each of `tables`, as its form in the Decoders tab starts them: every
+    /// setting its decoder takes on the input it reads, at the value the table gives, else at
+    /// its default. A table's input is the wire, or the analysis it reads, among `tables` or those
+    /// bound; none for a decoder the registry lacks.
+    fn forms(&self, tables: &[recipe::Analysis]) -> Vec<Json> {
+        let decoder_of = |id: &str| {
+            (tables.iter().chain(&self.recipe.analyses))
+                .find(|t| t.id == id)
+                .map(|t| t.decoder.as_str())
+        };
+        (tables.iter())
+            .map(|t| {
+                let Some(e) = self.registry.find(&t.decoder, t.version) else {
+                    return json!([]);
+                };
+                let def = &e.definition;
+                let read = (t.inputs.iter()).find_map(|(_, i)| match i {
+                    recipe::Input::Analysis(x) => Some(x.as_str()),
+                    recipe::Input::Channel(_) => None,
+                });
+                let input = match read {
+                    Some(x) => decoder_of(x)
+                        .and_then(|d| def.upstream_input(d))
+                        .map(|(i, _)| i),
+                    None => def.wire_input(),
+                };
+                let settings: Vec<Json> = (def.settings.iter())
+                    .filter(|d| input.is_none_or(|i| d.applies_to(i)))
+                    .map(|d| {
+                        let given = t.settings.iter().find(|(n, _)| *n == d.name.as_ref());
+                        let value = given.map(|(_, v)| v.clone()).or_else(|| default_of(&d.ty));
+                        setting_info(d, value.as_ref(), None, None)
+                    })
+                    .collect();
+                json!(settings)
+            })
+            .collect()
     }
 
     /// The analyses as the reader has them, as `[[decode]]` tables: what a page writes into the
@@ -294,13 +356,6 @@ impl Session {
         let lane = &r.lanes[k];
         let def = r.host.definition(lane.id);
         let bound = r.host.settings(lane.id);
-        // A whole number's least and greatest in its notation: what its value is set as wide as.
-        let bounds = |d: &SettingDecl, min: i64, max: i64| {
-            json!([
-                settings::number(min, d.notation, max),
-                settings::number(max, d.notation, max)
-            ])
-        };
         let (lanes, rows) = lane.schema.layout();
         let mut named: Vec<(usize, &str)> = (lane.schema.kinds.iter().zip(&rows))
             .filter_map(|(kind, l)| Some((l.start, lane.schema.rows.get(kind.row)?.as_ref())))
@@ -319,7 +374,6 @@ impl Session {
             .filter(|d| d.applies_to(bound.input()))
             .map(|d| {
                 let held = values.get(d.name.as_ref());
-                let value = held.map(setting_json);
                 // The recording's value in words, where this differs from it.
                 let differs = |w: &String| held.map(|v| settings::said(d, v)).as_ref() != Some(w);
                 let was = (recorded.get(d.name.as_ref()))
@@ -331,58 +385,7 @@ impl Session {
                     .flatten()
                     .map(|v| settings::said(d, &v))
                     .filter(differs);
-                let mut s = json!({
-                    "name": d.name.as_ref(),
-                    "about": d.about.as_deref(),
-                    "notation": d.notation.map(|n| format!("{n:?}").to_lowercase()),
-                    "entries": d.entries.as_deref(),
-                    "value": value,
-                    "text": held.map(|v| setting_text(d, v)),
-                    "recorded": was,
-                    "byDefault": by_default,
-                    "takes": settings::takes(d),
-                });
-                let o = s.as_object_mut().expect("an object");
-                match &d.ty {
-                    SettingType::Flag { default } => {
-                        o.insert("type".into(), json!("flag"));
-                        o.insert("default".into(), json!(default));
-                    }
-                    SettingType::Int { min, max, default } => {
-                        o.insert("type".into(), json!("int"));
-                        o.insert("default".into(), json!(default));
-                        o.insert("min".into(), json!(min));
-                        o.insert("max".into(), json!(max));
-                        o.insert("bounds".into(), bounds(d, *min, *max));
-                    }
-                    SettingType::Choice { names, default } => {
-                        let names: Vec<&str> = names.iter().map(|n| n.as_ref()).collect();
-                        o.insert("type".into(), json!("choice"));
-                        o.insert("default".into(), json!(names.get(*default)));
-                        o.insert("names".into(), json!(names));
-                    }
-                    SettingType::List {
-                        min,
-                        max,
-                        at_most,
-                        default,
-                    } => {
-                        o.insert("type".into(), json!("list"));
-                        o.insert("default".into(), json!(default));
-                        o.insert("min".into(), json!(min));
-                        o.insert("max".into(), json!(max));
-                        o.insert("bounds".into(), bounds(d, *min, *max));
-                        o.insert("atMost".into(), json!(at_most));
-                    }
-                    SettingType::Time { default } => {
-                        o.insert("type".into(), json!("time"));
-                        o.insert("default".into(), json!(default.to_string()));
-                    }
-                    _ => {
-                        o.insert("type".into(), json!("other"));
-                    }
-                }
-                s
+                setting_info(d, held, was, by_default)
             })
             .collect();
         let name = r.host.name(lane.id);
@@ -477,6 +480,7 @@ impl Session {
         let tables = escapement_tickwave_view::format::annotations::recipe(text)
             .map_err(|problems| problems.join("; "))?;
         let to = Recipe::from_tables(&tables).map_err(|e| e.to_string())?;
+        self.refused_setting = None;
         self.take(&to)?;
         self.mine = None;
         Ok(())
@@ -522,6 +526,8 @@ impl Session {
         self.recipe = recipe;
         self.refused = None;
         self.indexes.clear();
+        // The List's span went with the analyses it was decoded for.
+        self.listed = None;
         self.ask_again()
     }
 
@@ -543,6 +549,7 @@ impl Session {
     /// Takes `to` for a "use the recording's settings" control: with `on`, the reader's recipe
     /// kept where nothing has kept it yet; without, the kept one let go once taken.
     fn switch(&mut self, on: bool, to: &Recipe) -> Result<(), String> {
+        self.refused_setting = None;
         let mine = self.recipe.clone();
         self.take(to)?;
         match on {
@@ -726,7 +733,8 @@ impl Session {
             }
         }
         self.read_indexes();
-        let reading = self.indexes.iter().any(|i| !i.current());
+        let listing = self.listed.as_ref().is_some_and(|(_, i)| !i.current());
+        let reading = self.indexes.iter().any(|i| !i.current()) || listing;
         Ok(json!({"ran": ran, "changed": changed, "reading": reading}))
     }
 
@@ -757,6 +765,59 @@ impl Session {
                 left -= index.step(src.store, &lane.schema, lane.reads.is_some(), left);
             }
         }
+        // The List's span, once decoded, with what the window's left over.
+        if let Some((k, index)) = &mut self.listed
+            && let (Some(lane), Some(store)) = (r.lanes.get(*k), r.listed_store(*k))
+        {
+            index.step(store, &lane.schema, lane.reads.is_some(), left.max(1));
+        }
+    }
+
+    /// The bytes decoding `span` of analysis `a`'s chain for the List reads that the file doesn't
+    /// hold yet, as `plan` gives a window's.
+    pub fn list_plan(&self, a: usize, span: Range<i64>) -> Result<Json, String> {
+        self.held.planning();
+        let planned = self.running.plan_list(a, &span);
+        let missed = self.held.planned();
+        match planned {
+            Ok(ranges) => Ok(json!({"ready": true, "ranges": self.joined(ranges)})),
+            Err(_) if !missed.is_empty() => {
+                Ok(json!({"ready": false, "ranges": self.joined(missed)}))
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    /// Has analysis `a`'s chain decode exactly `span` for the List (`Running::list_span`), or with
+    /// none lets the span it decoded go.
+    pub fn list_span(&mut self, a: usize, span: Option<Range<i64>>) -> Result<(), String> {
+        self.listed = None;
+        match span {
+            None => self.running.drop_list(),
+            Some(span) => {
+                self.running.list_span(a, span)?;
+                self.listed = Some((a, Index::default()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the List's span stands: `{state, done, items}`, the share done while it decodes and
+    /// about how many items where it holds too many; null where the List lists the window. Listed
+    /// once the List has read its items too.
+    pub fn listing(&self) -> Json {
+        let Some(state) = self.running.listed() else {
+            return Json::Null;
+        };
+        let read = self.listed.as_ref().is_some_and(|(_, i)| i.read());
+        let (state, done, items) = match state {
+            Listing::Waiting => ("waiting", None, None),
+            Listing::TooMany(n) => ("too many", None, Some(n)),
+            Listing::Decoding(d) => ("decoding", Some(d), None),
+            Listing::Listed if !read => ("decoding", Some(1.0), None),
+            Listing::Listed => ("listed", None, None),
+        };
+        json!({"state": state, "done": done, "items": items, "atMost": self.running.list_at_most()})
     }
 
     /// What each analysis draws over the window last asked for: how many of each row's items
@@ -967,6 +1028,7 @@ impl Session {
             "start": start,
             "end": end,
             "kind": sel.kind,
+            "summary": lane.schema.kind(item.id.kind).is_some_and(|k| k.summary),
             "heading": sel.heading,
             "when": sel.when,
             "status": sel.status,
@@ -1075,6 +1137,7 @@ impl Session {
     /// Rows `from..to` of analysis `a`'s List, its kinds `hidden` left out, or only the items
     /// holding a condition, and the row of `item` where it lists it: none while its store is
     /// still being read.
+    /// With `span`, the rows of the span decoded for the List (`list_span`), while it is listed.
     pub fn list(
         &self,
         a: usize,
@@ -1082,10 +1145,20 @@ impl Session {
         conditions: bool,
         rows: Range<usize>,
         item: Option<Key>,
+        span: bool,
     ) -> Json {
         let r = &self.running;
         let reading = json!({"reading": true, "total": 0, "rows": [], "row": null, "header": null});
-        let (Some(index), Some(lane)) = (self.indexes.get(a), r.lanes.get(a)) else {
+        let Some(lane) = r.lanes.get(a) else {
+            return reading;
+        };
+        let read = match span {
+            true => (self.listed.as_ref())
+                .filter(|(k, _)| *k == a)
+                .and_then(|(_, i)| Some((i, r.listed_store(a)?.items()))),
+            false => (self.indexes.get(a)).map(|i| (i, r.source(a, &self.window_asked()).items)),
+        };
+        let Some((index, items)) = read else {
             return reading;
         };
         if !index.read() {
@@ -1097,15 +1170,14 @@ impl Session {
             .collect();
         let shown = index.shown(&hidden, conditions);
         let kinds = lane.schema.kinds.len().saturating_sub(hidden.len()) > 1;
-        let src = r.source(a, &self.window_asked());
         let tb = r.recording.timebase();
         let out: Vec<Json> = (shown.rows(rows).into_iter())
             .filter_map(|id| {
-                let item = src.items.get(&id)?;
+                let item = items.get(&id)?;
                 let row = Row::of(
                     &lane.schema,
                     &lane.labels,
-                    src.items,
+                    items,
                     item,
                     &lane.map,
                     tb,
@@ -1188,39 +1260,110 @@ impl Session {
         json!({"reading": false, "total": rows.len(), "lines": out})
     }
 
+    /// Analysis `k`'s settings as bound, each of `values` in place of its own: a value the reader
+    /// gave, typed or not. Where one isn't a value its setting takes, that setting, and why, with
+    /// what it takes.
+    fn given_settings(
+        &self,
+        k: usize,
+        values: &serde_json::Map<String, Json>,
+    ) -> Result<Result<Vec<(String, Setting)>, Refused>, String> {
+        let r = &self.running;
+        let lane = r.lanes.get(k).ok_or("no such analysis")?;
+        let def = r.host.definition(lane.id);
+        let mut settings = held(def, r.host.settings(lane.id));
+        for (name, v) in values {
+            let decl = (def.settings.iter())
+                .find(|d| d.name.as_ref() == name.as_str())
+                .ok_or_else(|| format!("{} takes no setting {name:?}", def.name))?;
+            let value = match settings::value(decl, &given(v)) {
+                Ok(value) => value,
+                Err(takes) => return Ok(Err(Refused::setting(0, name, takes))),
+            };
+            match settings.iter_mut().find(|(n, _)| n == name) {
+                Some(slot) => slot.1 = value,
+                None => settings.push((name.clone(), value)),
+            }
+        }
+        Ok(Ok(settings))
+    }
+
+    /// `tables` with each setting a page gave, typed or not, as a table writes it, held to its
+    /// decoder's setting: where one isn't a value its setting takes, that setting of that table,
+    /// and why, with what it takes.
+    fn given_tables(&self, tables: Vec<Table>) -> Result<Vec<Table>, Refused> {
+        (tables.into_iter().enumerate())
+            .map(|(k, mut t)| {
+                let Some(e) = self.registry.find(&t.decoder, t.version) else {
+                    return Ok(t);
+                };
+                for (name, v) in t.settings.iter_mut() {
+                    let Some(decl) = e
+                        .definition
+                        .settings
+                        .iter()
+                        .find(|d| d.name.as_ref() == name)
+                    else {
+                        continue;
+                    };
+                    let value = settings::value(decl, &given(v))
+                        .map_err(|takes| Refused::setting(k, name, takes))?;
+                    *v = setting_json(&value);
+                }
+                Ok(t)
+            })
+            .collect()
+    }
+
     /// Makes a change the Decoders tab asked for: `{"settings": {"analysis", "values"}}`,
-    /// `{"add": tables}`, `{"remove": analysis}` or `{"preset": name}`. A removal binds the
-    /// analyses left afresh. Why a change was refused shows in `analyses`.
+    /// `{"edit": {"analysis", "inputs", "values"}}`, `{"add": tables}`, `{"remove": analysis}` or
+    /// `{"preset": name}`. A removal, or an edit that moves a port, binds the analyses afresh.
+    /// Why a change was refused shows in `analyses`.
     pub fn change(&mut self, change: &Json) -> Result<(), String> {
+        self.refused_setting = None;
         let r = &self.running;
         let change = if let Some(s) = change.get("settings") {
             let k = (s.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
-            let lane = r.lanes.get(k).ok_or("no such analysis")?;
-            let def = r.host.definition(lane.id);
-            let mut settings = held(def, r.host.settings(lane.id));
             let values = (s.get("values").and_then(Json::as_object)).ok_or("no values")?;
-            for (name, v) in values {
-                let decl = (def.settings.iter())
-                    .find(|d| d.name.as_ref() == name.as_str())
-                    .ok_or_else(|| format!("{} takes no setting {name:?}", def.name))?;
-                // A value the reader gave, typed or not: one its setting doesn't take is refused
-                // with what it takes.
-                let value = match settings::value(decl, &given(v)) {
-                    Ok(value) => value,
-                    Err(takes) => {
-                        self.refused = Some(format!("{name}: {takes}"));
-                        return Ok(());
-                    }
-                };
-                match settings.iter_mut().find(|(n, _)| n == name) {
-                    Some(slot) => slot.1 = value,
-                    None => settings.push((name.clone(), value)),
+            // A value the reader gave, typed or not: one its setting doesn't take is refused with
+            // what it takes.
+            match self.given_settings(k, values)? {
+                Ok(settings) => Change::Settings(k, settings),
+                Err(r) => {
+                    self.refuse(r);
+                    return Ok(());
                 }
             }
-            Change::Settings(k, settings)
+        } else if let Some(e) = change.get("edit") {
+            let k = (e.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            let none = serde_json::Map::new();
+            let values = e.get("values").and_then(Json::as_object).unwrap_or(&none);
+            let inputs: Vec<(String, Option<String>)> = (e.get("inputs").and_then(Json::as_object))
+                .unwrap_or(&none)
+                .iter()
+                .map(|(port, c)| (port.clone(), c.as_str().map(str::to_owned)))
+                .collect();
+            let settings = match values.is_empty() {
+                true => vec![],
+                false => match self.given_settings(k, values)? {
+                    Ok(settings) => settings,
+                    Err(r) => {
+                        self.refuse(r);
+                        return Ok(());
+                    }
+                },
+            };
+            Change::Edit(k, inputs, settings)
         } else if let Some(t) = change.get("add") {
             let tables: Vec<Table> =
                 serde_json::from_value(t.clone()).map_err(|e| format!("the tables: {e}"))?;
+            let tables = match self.given_tables(tables) {
+                Ok(tables) => tables,
+                Err(r) => {
+                    self.refuse(r);
+                    return Ok(());
+                }
+            };
             Change::Add(Recipe::from_tables(&tables).map_err(|e| e.to_string())?)
         } else if let Some(k) = change.get("remove").and_then(Json::as_u64) {
             Change::Remove(k as usize)
@@ -1278,6 +1421,12 @@ impl Session {
         Ok(())
     }
 
+    /// Refused, and the setting where a form's value for one was.
+    fn refuse(&mut self, r: Refused) {
+        self.refused = Some(r.why);
+        self.refused_setting = r.setting;
+    }
+
     /// Makes `change`: why not where the running analyses refuse it. The window asked last is
     /// asked again, so `answer` gives it as the change leaves it.
     fn change_to(&mut self, change: Change) -> Result<(), String> {
@@ -1298,6 +1447,22 @@ impl Session {
         }
         self.keep_record();
         Ok(())
+    }
+}
+
+/// Why a change was refused, and where a value a form gave a setting was: the table's place among
+/// those the change gave, and the setting's name.
+struct Refused {
+    why: String,
+    setting: Option<(usize, String)>,
+}
+
+impl Refused {
+    fn setting(table: usize, name: &str, takes: impl std::fmt::Display) -> Self {
+        Self {
+            why: format!("{name}: {takes}"),
+            setting: Some((table, name.to_owned())),
+        }
     }
 }
 
@@ -1363,6 +1528,7 @@ fn bound(
         &DecodeOptions {
             cite_on_bind,
             ladders: with.ladders,
+            list_at_most: with.list_at_most,
             ..DecodeOptions::default()
         },
         Some(aliases.to_vec()),
@@ -1391,6 +1557,78 @@ fn default_of(ty: &SettingType) -> Option<Setting> {
         &SettingType::Time { default, .. } => Setting::Time(default),
         _ => return None,
     })
+}
+
+/// Setting `d` as the Decoders tab shows it: its label, its type's bounds, its default, the value
+/// `held`, and, where it differs from them, the recording's value in words (`recorded`) or, where
+/// the recording names no analysis of its id, its decoder's default (`by_default`).
+fn setting_info(
+    d: &SettingDecl,
+    held: Option<&Setting>,
+    recorded: Option<String>,
+    by_default: Option<String>,
+) -> Json {
+    // A whole number's least and greatest in its notation: what its value is set as wide as.
+    let bounds = |min: i64, max: i64| {
+        json!([
+            settings::number(min, d.notation, max),
+            settings::number(max, d.notation, max)
+        ])
+    };
+    let mut s = json!({
+        "name": d.name.as_ref(),
+        "label": d.label.as_deref(),
+        "about": d.about.as_deref(),
+        "notation": d.notation.map(|n| format!("{n:?}").to_lowercase()),
+        "entries": d.entries.as_deref(),
+        "value": held.map(setting_json),
+        "text": held.map(|v| setting_text(d, v)),
+        "defaultText": default_of(&d.ty).map(|v| setting_text(d, &v)),
+        "recorded": recorded,
+        "byDefault": by_default,
+        "takes": settings::takes(d),
+    });
+    let o = s.as_object_mut().expect("an object");
+    match &d.ty {
+        SettingType::Flag { default } => {
+            o.insert("type".into(), json!("flag"));
+            o.insert("default".into(), json!(default));
+        }
+        SettingType::Int { min, max, default } => {
+            o.insert("type".into(), json!("int"));
+            o.insert("default".into(), json!(default));
+            o.insert("min".into(), json!(min));
+            o.insert("max".into(), json!(max));
+            o.insert("bounds".into(), bounds(*min, *max));
+        }
+        SettingType::Choice { names, default } => {
+            let names: Vec<&str> = names.iter().map(|n| n.as_ref()).collect();
+            o.insert("type".into(), json!("choice"));
+            o.insert("default".into(), json!(names.get(*default)));
+            o.insert("names".into(), json!(names));
+        }
+        SettingType::List {
+            min,
+            max,
+            at_most,
+            default,
+        } => {
+            o.insert("type".into(), json!("list"));
+            o.insert("default".into(), json!(default));
+            o.insert("min".into(), json!(min));
+            o.insert("max".into(), json!(max));
+            o.insert("bounds".into(), bounds(*min, *max));
+            o.insert("atMost".into(), json!(at_most));
+        }
+        SettingType::Time { default } => {
+            o.insert("type".into(), json!("time"));
+            o.insert("default".into(), json!(default.to_string()));
+        }
+        _ => {
+            o.insert("type".into(), json!("other"));
+        }
+    }
+    s
 }
 
 /// A `[[decode]]` table as a page reads it.

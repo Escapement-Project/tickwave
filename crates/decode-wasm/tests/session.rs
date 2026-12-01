@@ -569,7 +569,7 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
     let a = settled_answer(&mut s);
     settle(&mut s, |s| {
-        s.list(0, &[], false, 0..1, None)["reading"] == false
+        s.list(0, &[], false, 0..1, None, false)["reading"] == false
     });
     let transfer = (a[0]["items"].as_array().unwrap().iter())
         .find(|i| !i["parts"].as_array().unwrap().is_empty())
@@ -589,7 +589,7 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     assert!(!sel["parts"].as_array().unwrap().is_empty());
     assert!(sel["parts"][0]["title"].is_string());
     assert!(sel["readers"].as_array().unwrap().len() <= 32);
-    let list = s.list(0, &[], false, 0..10, None);
+    let list = s.list(0, &[], false, 0..10, None, false);
     assert_eq!(list["reading"], false);
     // The line Copy writes first: SWD's rows each name their kind, and with one kind left, none.
     assert_eq!(list["header"], "time (ms)\tkind\tlabel\tmarked");
@@ -597,7 +597,7 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
         .as_array()
         .unwrap()
         .len() as u16;
-    let one = s.list(0, &(1..n).collect::<Vec<_>>(), false, 0..1, None);
+    let one = s.list(0, &(1..n).collect::<Vec<_>>(), false, 0..1, None, false);
     assert_eq!(one["header"], "time (ms)\tlabel\tmarked");
     assert!(list["total"].as_u64().unwrap() >= 1);
     let row = &list["rows"][0];
@@ -609,8 +609,8 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     );
     // The row of the item selected, as the List scrolls to it.
     let fifth: Key = serde_json::from_value(list["rows"][4]["key"].clone()).unwrap();
-    assert_eq!(s.list(0, &[], false, 0..1, Some(fifth))["row"], 4);
-    let conditions = s.list(0, &[], true, 0..1000, None);
+    assert_eq!(s.list(0, &[], false, 0..1, Some(fifth), false)["row"], 4);
+    let conditions = s.list(0, &[], true, 0..1000, None, false);
     assert!(conditions["total"].as_u64().unwrap() <= list["total"].as_u64().unwrap());
     // SWD declares no text: the tab answers none.
     assert_eq!(s.text(0, 0..10, 0)["total"], 0);
@@ -1874,7 +1874,7 @@ fn a_citation_finds_its_item_with_its_span_or_says_why_not() {
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
     let a = settled_answer(&mut s);
     settle(&mut s, |s| {
-        s.list(0, &[], false, 0..1, None)["reading"] == false
+        s.list(0, &[], false, 0..1, None, false)["reading"] == false
     });
     let items = a[0]["items"].as_array().unwrap();
     // A transfer with one before and after it in the window.
@@ -2906,4 +2906,264 @@ fn a_rows_nearest_stretch_comes_from_the_records_overview() {
     assert!(a <= first as f64 && (first as f64) < b, "{before}");
     let past = s.stretch(0, kind("wait"), 389_400_000, true);
     assert_eq!(past, json!({"stretch": null, "whole": true}));
+}
+
+/// Every row of analysis `a`'s List, over the span decoded for it where `span`, else the window:
+/// each row's key and its start and end on the axis.
+fn rows_of(s: &Session, a: usize, span: bool) -> Vec<(Value, f64, f64)> {
+    let total = s.list(a, &[], false, 0..1, None, span)["total"]
+        .as_u64()
+        .unwrap() as usize;
+    let list = s.list(a, &[], false, 0..total, None, span);
+    (list["rows"].as_array().unwrap().iter())
+        .map(|r| {
+            (
+                r["key"].clone(),
+                r["start"].as_f64().unwrap(),
+                r["end"].as_f64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// The List over a span decoded for it alone lists the items that meet that span, as a window
+/// over it lists them, whatever window the view shows; and lists the window again once the span
+/// is let go.
+#[test]
+fn the_list_lists_a_span_decoded_for_it_whatever_the_window() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let span = 380_000_000..381_000_000;
+    // What a window over the span lists of it: decoded with a width either side.
+    s.window(&window(span.start, span.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    settle(&mut s, |s| {
+        s.list(0, &[], false, 0..1, None, false)["reading"] == false
+    });
+    let meets =
+        |r: &(Value, f64, f64)| r.1 < span.end as f64 && r.2.max(r.1 + 1.0) > span.start as f64;
+    let expected: Vec<Value> = rows_of(&s, 0, false)
+        .into_iter()
+        .filter(meets)
+        .map(|r| r.0)
+        .collect();
+    assert!(expected.len() > 10, "{} items in the span", expected.len());
+    // The view elsewhere, at the first read; the span asked for the List.
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    settle(&mut s, |s| {
+        s.list(0, &[], false, 0..1, None, false)["reading"] == false
+    });
+    let shown = rows_of(&s, 0, false);
+    s.list_span(0, Some(span.clone())).unwrap();
+    assert_ne!(
+        s.listing()["state"],
+        "listed",
+        "decoded on request, not at once"
+    );
+    assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    assert_eq!(s.listing()["state"], "listed");
+    let listed = rows_of(&s, 0, true);
+    assert!(listed.iter().all(meets), "every row meets the span");
+    assert_eq!(
+        listed.into_iter().map(|r| r.0).collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(rows_of(&s, 0, false), shown, "the window's List as it was");
+    s.list_span(0, None).unwrap();
+    assert_eq!(s.listing(), Value::Null);
+    assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
+    // An analysis there is none of: nothing listed, either way.
+    for span in [false, true] {
+        assert_eq!(s.list(9, &[], false, 0..1, None, span)["reading"], true);
+    }
+}
+
+/// A span the counts say holds more items than the List decodes is decoded not at all, and says
+/// about how many it holds.
+#[test]
+fn a_span_holding_more_items_than_the_list_decodes_says_how_many_and_decodes_none() {
+    let (served, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let with = BindWith {
+        list_at_most: 100,
+        ..BindWith::default()
+    };
+    let mut s = Session::bind_with(held, &tables(SWD), vec![], with).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    let reads = served.count.load(Ordering::Relaxed);
+    s.list_span(0, Some(370_000_000..400_000_000)).unwrap();
+    let said = s.listing();
+    assert_eq!(said["state"], "too many", "{said}");
+    assert!(said["items"].as_u64().unwrap() > 100, "{said}");
+    assert_eq!(said["atMost"], 100, "the bound, as the List says it");
+    settle(&mut s, |_| false);
+    assert_eq!(s.listing()["state"], "too many");
+    assert_eq!(
+        served.count.load(Ordering::Relaxed),
+        reads,
+        "nothing read for it"
+    );
+    assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
+    // A short span within the bound lists.
+    s.list_span(0, Some(377_000_000..377_300_000)).unwrap();
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    assert!(!rows_of(&s, 0, true).is_empty());
+}
+
+/// Without a record, a span the pass hasn't reached waits for it, nothing counting its items
+/// before then, and lists once it has.
+#[test]
+fn a_span_ahead_of_the_pass_waits_for_it_then_lists() {
+    let (_, held) = served(synthetic(2000, false));
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+    s.list_span(0, Some(MIDDLE)).unwrap();
+    assert_eq!(s.listing()["state"], "waiting");
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    assert_eq!(s.listing()["state"], "listed");
+    let listed = rows_of(&s, 0, true);
+    assert!(!listed.is_empty());
+    assert!(
+        listed
+            .iter()
+            .all(|r| r.1 < MIDDLE.end as f64 && r.2.max(r.1 + 1.0) > MIDDLE.start as f64)
+    );
+}
+
+/// An analysis's form saves its ports and settings as one change: both made, or the whole
+/// refused, saying why, the analysis as it was. A form that moves no port changes the settings
+/// alone.
+#[test]
+fn an_edit_moves_ports_and_sets_settings_as_one_change() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    let edit = |inputs: Value, values: Value| json!({"edit": {"analysis": 0, "inputs": inputs, "values": values}});
+    s.change(&edit(
+        json!({"SWCLK": "SWDIO", "SWDIO": "SWCLK"}),
+        json!({"turnaround": "2"}),
+    ))
+    .unwrap();
+    let a = s.analyses();
+    assert_eq!(a["refused"], Value::Null);
+    assert_eq!(
+        a["tables"][0]["inputs"],
+        json!({"SWCLK": "SWDIO", "SWDIO": "SWCLK"})
+    );
+    assert_eq!(a["tables"][0]["settings"]["turnaround"], 2);
+    assert_eq!(
+        a["analyses"].as_array().unwrap().len(),
+        2,
+        "ADIv5 still on it"
+    );
+    // A value its setting doesn't take: refused whole, the port not moved either, and the
+    // setting named.
+    s.change(&edit(
+        json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"}),
+        json!({"turnaround": "nine"}),
+    ))
+    .unwrap();
+    let a = s.analyses();
+    assert!(
+        a["refused"].as_str().unwrap().starts_with("turnaround: "),
+        "{}",
+        a["refused"]
+    );
+    assert_eq!(
+        a["refusedSetting"],
+        json!({"table": 0, "name": "turnaround"})
+    );
+    assert_eq!(
+        a["tables"][0]["inputs"],
+        json!({"SWCLK": "SWDIO", "SWDIO": "SWCLK"})
+    );
+    s.change(&edit(json!({"SWCLK": "NOPE"}), json!({})))
+        .unwrap();
+    assert_eq!(s.analyses()["refused"], "the recording has no channel NOPE");
+    assert_eq!(s.analyses()["refusedSetting"], Value::Null, "no setting's");
+    // The settings alone: the ports stay, the turnaround back at its default.
+    s.change(&edit(json!({}), json!({"turnaround": 1})))
+        .unwrap();
+    let a = s.analyses();
+    assert_eq!(a["refused"], Value::Null);
+    assert_eq!(
+        a["tables"][0]["inputs"],
+        json!({"SWCLK": "SWDIO", "SWDIO": "SWCLK"})
+    );
+    assert_eq!(a["tables"][0]["settings"].get("turnaround"), None);
+}
+
+/// The Add list gives each table its form's settings, every one its decoder takes on its input,
+/// at its default; added, a table's settings are taken as typed, as an edit takes them, or
+/// refused, saying why, nothing added.
+#[test]
+fn an_added_tables_settings_start_at_their_defaults_and_are_taken_as_typed() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &[], vec![]).unwrap();
+    let a = s.analyses();
+    let swd = (a["add"]["wire"].as_array().unwrap().iter())
+        .find(|w| w["label"] == "SWD")
+        .unwrap()
+        .clone();
+    let form = swd["settings"][0].as_array().unwrap();
+    let names: Vec<&str> = form.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    let labels: Vec<&str> = form.iter().map(|x| x["label"].as_str().unwrap()).collect();
+    assert_eq!(labels, ["Turnaround cycles", "Overrun detection"]);
+    assert!(
+        names.contains(&"turnaround") && names.contains(&"orundetect"),
+        "{names:?}"
+    );
+    for x in form {
+        assert_eq!(x["value"], x["default"], "{x}");
+        assert!(!x["defaultText"].is_null(), "{x}");
+    }
+    let mut table = swd["tables"][0].clone();
+    table["settings"] = json!({"turnaround": "nine"});
+    // Second of two: the setting refused is named with its table's place among them.
+    let clock = json!({"id": "clock", "decoder": "clock", "version": 1, "label": null, "inputs": {"clock": "SWCLK"}, "settings": {}});
+    s.change(&json!({"add": [clock, table.clone()]})).unwrap();
+    let a = s.analyses();
+    assert!(
+        a["refused"].as_str().unwrap().starts_with("turnaround: "),
+        "{}",
+        a["refused"]
+    );
+    assert_eq!(
+        a["refusedSetting"],
+        json!({"table": 1, "name": "turnaround"})
+    );
+    assert_eq!(a["analyses"].as_array().unwrap().len(), 0);
+    table["settings"] = json!({"turnaround": "2", "orundetect": true});
+    s.change(&json!({"add": [table]})).unwrap();
+    let a = s.analyses();
+    assert_eq!(a["refused"], Value::Null);
+    assert_eq!(
+        a["tables"][0]["settings"],
+        json!({"turnaround": 2, "orundetect": true})
+    );
+    // A decoder on an analysis here: its form's settings, for that input.
+    let fits = a["add"]["fits"].as_array().unwrap();
+    assert!(!fits.is_empty());
+    assert!(fits.iter().all(|f| f["settings"].is_array()));
+}
+
+/// The Selected tab says whether an item is of a summary kind, as a session is: what the List
+/// can list the span of.
+#[test]
+fn a_session_selected_is_a_summary_and_a_transfer_isnt() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    settle(&mut s, |s| {
+        s.list(1, &[], false, 0..1, None, false)["reading"] == false
+    });
+    let key =
+        |k: usize| -> Key { serde_json::from_value(a[k]["items"][0]["key"].clone()).unwrap() };
+    assert_eq!(s.select(0, key(0))["summary"], false);
+    let session = s.select(1, key(1));
+    assert_eq!(session["summary"], true, "{}", session["kind"]);
 }

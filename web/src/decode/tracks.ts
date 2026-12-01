@@ -9,7 +9,26 @@ import type { Answered, DecodedPaint, KeptAnswers, TrackAnswer, TrackSpec } from
 import { sourceFor } from "../registry.ts";
 import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm/client.ts";
 import { Decoding, type BindOptions } from "./client.ts";
-import type { Aliases, AliasState, Analyses, AnalysisInfo, Bound, Change, Cited, Columns, DecodePush, ItemKey, LaneAnswer, ListPage, Progress, RecordLine, Selected, Stretch, TextPage } from "./protocol.ts";
+import type {
+  Aliases,
+  AliasState,
+  Analyses,
+  AnalysisInfo,
+  Bound,
+  Change,
+  Cited,
+  Columns,
+  DecodePush,
+  ItemKey,
+  LaneAnswer,
+  ListPage,
+  Progress,
+  RecordLine,
+  Selected,
+  SpanListed,
+  Stretch,
+  TextPage,
+} from "./protocol.ts";
 
 /** The most windows a citation's item is looked for in, each the decode's answer to the last. */
 export const CITE_ROUNDS = 3;
@@ -58,6 +77,7 @@ export class ViewDecode {
   #aliases: Aliases | null = null;
   #progress: readonly Progress[] = [];
   #line: RecordLine | null = null;
+  #listing: SpanListed | null = null;
   #answers: (TrackAnswer | null)[] = [];
   /** The answers drawn before the last window answered, newest first, while the view may still
    * show what they drew outside it; none once the analyses change. */
@@ -129,6 +149,11 @@ export class ViewDecode {
   /** How far each analysis's pass has gone, and its items, as last told. */
   get progress(): readonly Progress[] {
     return this.#progress;
+  }
+
+  /** Where the List's span stands, as last told; null where the List lists the window. */
+  get listing(): SpanListed | null {
+    return this.#listing;
   }
 
   /** Whether every analysis's pass has finished, or the record gives it whole. */
@@ -275,6 +300,7 @@ export class ViewDecode {
       const was = this.finished;
       this.#progress = p.progress;
       this.#line = p.line;
+      this.#listing = p.listing;
       this.#hooks.progressed?.();
       if (!was && this.finished) this.#hooks.decoders?.();
       this.#askAgain();
@@ -420,8 +446,20 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.stretch(analysis, kind, Math.round(at), next) : Promise.resolve(null);
   }
 
-  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<ListPage | null> {
-    return this.#decoding ? this.#decoding.list(analysis, hidden, conditions, rows, item) : Promise.resolve(null);
+  /** Rows of analysis `analysis`'s List, over the span `listSpan` decoded where `span`, else over
+   * the window. */
+  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null, span = false): Promise<ListPage | null> {
+    return this.#decoding ? this.#decoding.list(analysis, hidden, conditions, rows, item, span) : Promise.resolve(null);
+  }
+
+  /** Has analysis `analysis`'s chain decode axis ticks `span` for the List alone, or with null
+   * lets that go: where it stands once decoded, too large, or let go; null before the bind. */
+  async listSpan(analysis: number, span: readonly [number, number] | null): Promise<SpanListed | null> {
+    if (!this.#decoding) return null;
+    const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
+    const got = await this.#decoding.listSpan(analysis, at);
+    this.#listing = span ? got : null;
+    return got;
   }
 
   text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null> {

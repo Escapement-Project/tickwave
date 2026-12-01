@@ -91,7 +91,7 @@ for (const style of links ? ["", "verge"] : ["", "verge", "bench"]) {
       expect(lines > 1).toBe(width === 390);
       expect(await page.evaluate(() => (document.getElementById("v") as HTMLElement & { summary: unknown }).summary)).toEqual({ title: TITLE, facts: OWN_FACTS, matches: true });
       // The links are there once it is defined, and the button where it was.
-      if (links) await expect(page.locator("#v").locator(".download").first()).toBeVisible();
+      if (links) await expect(page.locator("#v").locator(".download:not([hidden])")).toBeVisible();
       expect(warnings).toEqual([]);
     });
   }

@@ -195,6 +195,9 @@ pub struct SettingDecl {
     pub inputs: Vec<InputId>,
     /// A sentence saying what it is, for a form that binds it.
     pub about: Option<Name>,
+    /// What a form calls it, in words, where the name is a key ("Overrun detection" for
+    /// `orundetect`). A recipe, a sidecar and a record give it by its name alone.
+    pub label: Option<Name>,
     /// How a form shows a whole number or a list's: decimal where None.
     pub notation: Option<Notation>,
     /// What each entry of a list is, a form numbering them from 0: "AP" for "AP 0", "AP 1".
@@ -713,6 +716,7 @@ impl Definition {
         for s in &self.settings {
             named(&s.name)?;
             phrase(s.about.as_ref())?;
+            phrase(s.label.as_ref())?;
             if let Some(e) = &s.entries {
                 named(e)?;
             }
@@ -825,6 +829,11 @@ impl SettingDecl {
         self
     }
 
+    pub fn label(mut self, label: impl Into<Name>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
     pub fn notation(mut self, notation: Notation) -> Self {
         self.notation = Some(notation);
         self
@@ -846,6 +855,7 @@ impl SettingDecl {
             ty,
             inputs: vec![],
             about: None,
+            label: None,
             notation: None,
             entries: None,
         }

@@ -506,7 +506,8 @@ test("the decode paints SWDIO in the look of who drives each part of its transfe
 });
 
 test("the pointer washes the box it is on, and a click selects the item, outlined in ink, with tickwave-item", async ({ page }) => {
-  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  // The panel the click opens under the rows, so the plot keeps its width and the outline its place.
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("--tickwave-panel-beside: none")}`);
   const box = await canvasBox(view);
   const x = await xOf(view, 377_120_000);
   const top = await laneTop(view, 0);

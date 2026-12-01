@@ -311,12 +311,14 @@ pub fn definition() -> Arc<Definition> {
             ])
             .with_settings(vec![
                 SettingDecl::choice("tdo_edge", TdoEdge::NAMES, 2)
+                    .label("TDO read at")
                     .for_inputs([FROM_WIRE])
                     .about(
                         "The TCK edge TDO is read at: the rise, the fall after it, or whichever \
                          the IR scans' captures show.",
                     ),
                 SettingDecl::list("chain", 1..=IR_AT_MOST, CHAIN_AT_MOST, vec![])
+                    .label("IR lengths")
                     .about(
                         "Each TAP's IR length, the TAP nearest TDO first, to cut each scan into \
                          its TAPs' parts.",

@@ -19,7 +19,9 @@ import type {
   ItemKey,
   LaneAnswer,
   ListPage,
+  Ranked,
   Selected,
+  SpanListed,
   Stretch,
   TextPage,
 } from "./protocol.ts";
@@ -93,6 +95,12 @@ export interface BindOptions {
   readonly signal?: AbortSignal;
 }
 
+/** `choices` ranked against `typed`, as every fuzzy filter of a page's ranks them: in the decode
+ * worker, by the same matcher egui's filters call. */
+export function rank(typed: string, choices: readonly string[], signal?: AbortSignal): Promise<Ranked> {
+  return call({ op: "rank", typed, choices }, signal);
+}
+
 /** A recording's analyses, bound in the decode worker. */
 export class Decoding {
   readonly key: string;
@@ -159,8 +167,23 @@ export class Decoding {
     return call({ op: "stretch", key: this.key, analysis, kind, at, next }, signal);
   }
 
-  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null = null, signal?: AbortSignal): Promise<ListPage> {
-    return call({ op: "list", key: this.key, analysis, hidden, conditions, rows, item }, signal);
+  /** Rows `rows` of analysis `analysis`'s List: over the span `listSpan` decoded where `span`,
+   * else over the window. */
+  list(
+    analysis: number,
+    hidden: readonly number[],
+    conditions: boolean,
+    rows: readonly [number, number],
+    item: ItemKey | null = null,
+    span = false,
+    signal?: AbortSignal,
+  ): Promise<ListPage> {
+    return call({ op: "list", key: this.key, analysis, hidden, conditions, rows, item, span }, signal);
+  }
+
+  /** Has analysis `analysis`'s chain decode `span` for the List, or with null lets it go. */
+  listSpan(analysis: number, span: readonly [number, number] | null, signal?: AbortSignal): Promise<SpanListed> {
+    return call({ op: "listSpan", key: this.key, analysis, span }, signal);
   }
 
   /** Rows `lines` of analysis `analysis`'s text, each line as rows of `columns` characters at most

@@ -74,9 +74,11 @@ pub fn definition() -> Arc<Definition> {
                 .from(["jtag"])
                 .with_kinds(["instruction", "data"])
                 .about("JTAG's instructions and data, cut by its chain setting.")])
-            .with_settings(vec![SettingDecl::int("tap", 0..=7, 0).about(
-                "The DP's place in JTAG's chain, counting from the TAP nearest TDO.",
-            )]),
+            .with_settings(vec![
+                SettingDecl::int("tap", 0..=7, 0)
+                    .label("DP's TAP")
+                    .about("The DP's place in JTAG's chain, counting from the TAP nearest TDO."),
+            ]),
     )
 }
 

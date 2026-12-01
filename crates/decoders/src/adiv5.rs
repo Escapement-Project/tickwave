@@ -240,6 +240,7 @@ pub fn adi_definition() -> Arc<Definition> {
             }))
             .with_settings(vec![
                 SettingDecl::list("idr", IDR_NOT_GIVEN..=0xFFFF_FFFF, 256, vec![])
+                    .label("APs' IDRs")
                     .about(
                         "Each AP's IDR where the recording starts, AP 0 first, until an IDR read \
                          gives it; -1 for an AP left out.",

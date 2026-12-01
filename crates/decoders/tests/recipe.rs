@@ -290,3 +290,24 @@ fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds()
         ]
     );
 }
+
+/// A form names each setting by its label: every registered decoder labels every one, in words of
+/// its own, not its key.
+#[test]
+fn every_decoders_every_setting_has_a_label() {
+    let mut unlabelled = vec![];
+    for e in &registry().decoders {
+        let d = &e.definition;
+        for s in &d.settings {
+            match s.label.as_deref() {
+                Some(l) if !l.is_empty() && l != s.name.as_ref() => {}
+                _ => unlabelled.push(format!("{} {}", d.name, s.name)),
+            }
+        }
+    }
+    assert_eq!(unlabelled, Vec::<String>::new());
+    let settings: usize = (registry().decoders.iter())
+        .map(|e| e.definition.settings.len())
+        .sum();
+    assert!(settings >= 16, "{settings} settings");
+}

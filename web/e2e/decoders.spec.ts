@@ -6,6 +6,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fromMenu, menuButton, menuItems, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 
 const VIEW = "/e2e/pages/view.html";
 /** The SWD capture with its sidecar's table, and a record of it. */
@@ -22,7 +23,8 @@ const SITE = "/dist/site/";
 
 test.skip(![RECORD, LONG, "dist/site/open.html"].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it, and the site built");
 
-/** Opens a view, counting each `tickwave-recipe` it fires with its recipe. */
+/** Opens a view, counting each `tickwave-recipe` it fires with its recipe. Its panel opens under
+ * the plot, as these tests measure it. */
 async function open(page: Page, query: string): Promise<Locator> {
   await page.addInitScript(() => {
     const w = window as unknown as { recipes: string[] };
@@ -33,10 +35,51 @@ async function open(page: Page, query: string): Promise<Locator> {
   });
   await page.goto(`${VIEW}?open&${query}`);
   const view = page.locator("#v");
+  await view.evaluate((v) => (v as HTMLElement).style.setProperty("--tickwave-panel-beside", "none"));
   await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
   await settled(view);
   return view;
 }
+
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** "+ Add decoder"'s list opened and filtered by `typed`, and the option `label` names taken: its
+ * form opens in the tab. */
+async function pickToAdd(view: Locator, typed: string, label: string): Promise<Locator> {
+  if ((await pickerButton(view, "decoders").getAttribute("aria-expanded")) !== "true") await pickerButton(view, "decoders").click();
+  await pickerField(view, "decoders").fill(typed);
+  await pickerOptions(view, "decoders").filter({ has: view.page().locator(".label", { hasText: new RegExp(`^${escaped(label)}$`) }) }).first().click();
+  const form = view.locator(".panel .form");
+  await expect(form).toBeVisible();
+  return form;
+}
+
+/** Adds `label` from "+ Add decoder", its ports as its form starts them but those `ports` names,
+ * and saves it: one change. */
+async function addDecoder(view: Locator, typed: string, label: string, ports: Record<string, string> = {}): Promise<void> {
+  const form = await pickToAdd(view, typed, label);
+  for (const [name, channel] of Object.entries(ports)) await form.getByRole("combobox", { name, exact: true }).selectOption(channel);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+}
+
+/** Analysis `label`'s row in the Decoders tab, whose ▸ opens its form under it. */
+const row = (view: Locator, label: string) => view.locator(".panel .analysis .open", { hasText: new RegExp(`^[▸▾] ${escaped(label)}$`) });
+
+/** Opens analysis `label`'s form, sets `values` in it, a whole number, time or list's row typed and
+ * a flag ticked or not, and its ports `ports` names; and saves them as one change. */
+async function edit(view: Locator, label: string, values: Record<string, string | boolean>, ports: Record<string, string> = {}): Promise<void> {
+  const form = view.locator(".panel .form");
+  if ((await form.count()) === 0) await row(view, label).click();
+  for (const [name, channel] of Object.entries(ports)) await form.getByRole("combobox", { name, exact: true }).selectOption(channel);
+  for (const [name, v] of Object.entries(values)) {
+    if (typeof v === "boolean") await form.getByRole("checkbox", { name, exact: true }).setChecked(v);
+    else await form.getByRole("textbox", { name, exact: true }).fill(v);
+  }
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+}
+
+/** "Use the recording's settings", or "Use my settings", from the Decoders tab's menu. */
+const useRecording = (view: Locator) => fromMenu(view, "decoders", /^Use (the recording's|my) settings$/);
 
 const settled = (view: Locator) => view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
 const decoders = (view: Locator) => view.evaluate((v) => (v as unknown as { decoders: { id: string; from: string }[] }).decoders.map((d) => [d.id, d.from]));
@@ -88,9 +131,9 @@ async function placed(l: Locator): Promise<NonNullable<Awaited<ReturnType<typeof
 
 test("a decoder the reader added stays, with the panel and the selection, when a wider window reads more of the bundled sidecar, and the sidecar's alias keeps its place", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
-  const body = await tab(view);
+  await tab(view);
   const ids = async () => (await decoders(view)).map(([id]) => id);
-  await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
+  await addDecoder(view, "adi", "ADIv5 on SWD");
   await expect.poll(ids).toEqual(["wire", "adiv5"]);
   await settled(view);
   const item = await selected(view);
@@ -110,13 +153,13 @@ test("a decoder the reader added stays, with the panel and the selection, when a
   expect(await selected(view)).toEqual(item);
 });
 
-/** A decoder added from the Decoders tab, by a click or a tap, with nothing on the page after the
- * view and the page scrolled to its end: the panel's top on screen at every frame from just before
- * the press until the change has decoded. */
+/** A decoder added from the Decoders tab, by a click or a tap on its form's Save, with nothing on
+ * the page after the view and the page, taller than the screen, scrolled to its end: the panel's
+ * top on screen at every frame from just before the press until the change has decoded. */
 async function addedAtTheEnd(page: Page, tap: boolean): Promise<number[]> {
-  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&last`);
-  const body = await tab(view);
-  const fit = body.getByRole("button", { name: "ADIv5 on SWD" });
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&last&style=${encodeURIComponent("margin-top: 900px")}`);
+  await tab(view);
+  const fit = (await pickToAdd(view, "adi", "ADIv5 on SWD")).getByRole("button", { name: "Save", exact: true });
   await placed(fit);
   await page.evaluate(() => window.scrollTo(0, document.scrollingElement!.scrollHeight));
   await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -155,56 +198,57 @@ test.describe("at 390 on a touch screen", () => {
   });
 });
 
-test("a setting stepped, a flag turned, a decoder added on SWD, a list's row typed and the decoder removed: each fires tickwave-recipe once and leaves its control where it was", async ({ page }) => {
+test("a setting typed, a flag ticked, a decoder added on SWD, a list's row typed and the decoder removed: each saved fires tickwave-recipe once, and the rows and + Add decoder stay where they were", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const body = await tab(view);
-  const more = body.getByRole("button", { name: "turnaround: one more" });
-  const at = await placed(more);
-  await more.click();
+  const swd = row(view, "SWD");
+  const at = await placed(swd);
+  await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
-  await expect(body.locator(".stepper .held > span:not(.widest)").first()).toHaveText("2");
-  await expect.poll(() => box(more)).toEqual(at);
+  await expect(body.locator(".form")).toHaveCount(0);
+  await expect(swd).toBeFocused();
+  await expect.poll(() => box(swd)).toEqual(at);
   expect((await recipes(page)).length).toBe(1);
   expect((await recipes(page))[0]).toContain("turnaround = 2");
-  const on = body.locator("button[data-key='wire orundetect on']");
-  const onAt = await placed(on);
-  await on.click();
+  // The form opens on the settings as bound.
+  await swd.click();
+  await expect(body.locator(".form").getByRole("textbox", { name: "Turnaround cycles", exact: true })).toHaveValue("2");
+  await edit(view, "SWD", { "Overrun detection": true });
   await expect.poll(() => settings(view)).toMatchObject({ orundetect: true });
-  await expect(on).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(() => box(on)).toEqual(onAt);
+  await expect.poll(() => box(swd)).toEqual(at);
   expect((await recipes(page)).length).toBe(2);
-  // A decoder reading SWD's transfers, at once: the panel stays on the tab. The button goes, as
-  // there is nothing more to add of it, and the line over its group stays where it was, as
-  // ADIv5's track comes in above the panel and its settings above the button.
-  const fit = body.getByRole("button", { name: "ADIv5 on SWD" });
-  await placed(fit);
-  const fits = body.locator("[data-key='add fits']");
-  const fitsAt = await box(fits);
-  await fit.click();
+  // A decoder reading SWD's transfers: the panel stays on the tab, and "+ Add decoder" where it
+  // was, as ADIv5's track comes in above the panel.
+  const add = pickerButton(view, "decoders");
+  const addAt = await placed(add);
+  await addDecoder(view, "adi", "ADIv5 on SWD");
   await expect.poll(() => decoders(view)).toEqual([
     ["wire", "pass"],
     ["adiv5", "pass"],
   ]);
   await expect(view.locator("[role=tab][data-tab=decoders]")).toHaveAttribute("aria-selected", "true");
-  await expect(fit).toHaveCount(0);
-  await expect.poll(() => box(fits)).toEqual(fitsAt);
+  await expect.poll(() => box(add)).toEqual(addAt);
   expect((await recipes(page)).length).toBe(3);
-  // A list's row, typed in hex and taken on Enter, shows as typed.
-  const row = body.getByRole("textbox", { name: "idr: AP 0" });
-  await row.fill("0x2477_0011");
-  await row.press("Enter");
+  // A list's row, typed in hex and saved with Enter, shows as typed.
+  await row(view, "ADIv5").click();
+  const ap0 = body.getByRole("textbox", { name: "APs' IDRs: AP 0" });
+  await ap0.fill("0x2477_0011");
+  await ap0.press("Enter");
   await expect.poll(() => settings(view, 1)).toMatchObject({ idr: [0x24770011] });
-  await expect(body.getByRole("textbox", { name: "idr: AP 0" })).toHaveValue("0x24770011");
+  await row(view, "ADIv5").click();
+  await expect(body.getByRole("textbox", { name: "APs' IDRs: AP 0" })).toHaveValue("0x24770011");
   expect((await recipes(page)).length).toBe(4);
-  // Junk is refused in the decoders' words: nothing changes, the row keeps what was typed.
-  const next = body.getByRole("textbox", { name: "idr: AP 1" });
-  await next.fill("zz");
-  await next.press("Enter");
+  // Junk is refused in the decoders' words: nothing changes, and the form stays with what was typed.
+  const ap1 = body.getByRole("textbox", { name: "APs' IDRs: AP 1" });
+  await ap1.fill("zz");
+  await ap1.press("Enter");
   await expect(body.locator(".decoders-bar .status")).toHaveText("Not done: idr: At most 256 whole numbers, each from -1 to 0xFFFFFFFF.");
-  await expect(body.getByRole("textbox", { name: "idr: AP 1" })).toHaveValue("zz");
-  await expect(body.getByRole("textbox", { name: "idr: AP 1" })).toHaveAttribute("aria-invalid", "true");
+  await expect(body.getByRole("textbox", { name: "APs' IDRs: AP 1" })).toHaveValue("zz");
+  await expect(body.getByRole("textbox", { name: "APs' IDRs: AP 1" })).toHaveAttribute("aria-invalid", "true");
   expect(await settings(view, 1)).toMatchObject({ idr: [0x24770011] });
   expect((await recipes(page)).length).toBe(4);
+  await body.locator(".form").getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(body.locator(".form")).toHaveCount(0);
   // Removed, and every decoder reading it with it.
   await body.getByRole("button", { name: "Remove ADIv5" }).click();
   await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
@@ -212,49 +256,43 @@ test("a setting stepped, a flag turned, a decoder added on SWD, a list's row typ
   await expect(body.locator(".decoders-bar .status")).toHaveText("");
 });
 
-test("a wire decoder and a preset added through their forms, a toggle closing its form, and the tab's control putting the recording's settings back and the reader's again", async ({ page }) => {
+test("a wire decoder and a preset added through their forms, Cancel and Escape closing a form, and the tab's menu putting the recording's settings back and the reader's again", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const body = await tab(view);
-  // A form opens under the toggles, and its toggle closes it again.
-  const swd = body.locator("button[data-key='add wire 0']");
-  await swd.click();
-  await expect(swd).toHaveAttribute("aria-pressed", "true");
-  await expect(body.locator(".adding")).toBeVisible();
-  await swd.click();
-  await expect(swd).toHaveAttribute("aria-pressed", "false");
-  await expect(body.locator(".adding")).toHaveCount(0);
-  // JTAG's TMS and TDI match no channel by name: add waits for them.
-  const jtag = body.getByRole("button", { name: "JTAG", exact: true });
-  await jtag.click();
-  const add = body.locator(".adding").getByRole("button", { name: "add", exact: true });
-  await expect(add).toBeDisabled();
-  await jtag.click();
+  // A form opens in place of the rows, titled for what it adds; Cancel closes it, and Escape too.
+  const form = await pickToAdd(view, "swd", "SWD");
+  await expect(form.locator(".title")).toHaveText("Add SWD");
+  await expect(body.locator(".analysis")).toHaveCount(0);
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(body.locator(".form")).toHaveCount(0);
+  await expect(pickerButton(view, "decoders")).toBeFocused();
+  await pickToAdd(view, "swd", "SWD");
+  await page.keyboard.press("Escape");
+  await expect(body.locator(".form")).toHaveCount(0);
+  // JTAG's TMS and TDI match no channel by name: Save waits for them.
+  const jtag = await pickToAdd(view, "jtag", "JTAG");
+  await expect(jtag.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await jtag.getByRole("button", { name: "Cancel", exact: true }).click();
   // The clock's port matches no channel by name: it starts on SWCLK, with clearly the most edges.
-  const clock = body.getByRole("button", { name: "Clock", exact: true });
-  await clock.click();
-  await expect(body.getByRole("combobox", { name: "Clock: clock" })).toHaveValue("SWCLK");
-  await expect(add).toBeEnabled();
-  await body.getByRole("combobox", { name: "Clock: clock" }).selectOption("SWDIO");
-  await add.click();
+  const clock = await pickToAdd(view, "clock", "Clock");
+  await expect(clock.getByRole("combobox", { name: "Clock: clock" })).toHaveValue("SWCLK");
+  await expect(clock.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  await clock.getByRole("combobox", { name: "Clock: clock" }).selectOption("SWDIO");
+  await clock.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => decoders(view)).toEqual([
     ["wire", "record"],
     ["clock", "pass"],
   ]);
-  await expect(body.locator(".adding")).toHaveCount(0);
-  await expect(clock).toHaveAttribute("aria-pressed", "false");
+  await expect(body.locator(".form")).toHaveCount(0);
   expect((await recipes(page)).at(-1)).toContain('clock = "SWDIO"');
-  // A whole number from 0 to 100, set as wide as 100: stepped to 10, its + stays where it was.
-  const share = body.getByRole("button", { name: "share: one more" });
-  const shareAt = await placed(share);
-  for (let n = 3; n <= 10; n++) {
-    await share.click();
-    await expect.poll(() => settings(view, 1)).toMatchObject({ share: n });
-  }
-  await expect.poll(() => box(share)).toEqual(shareAt);
+  // A whole number from 0 to 100, typed.
+  await edit(view, "Clock", { "Group share, %": "10" });
+  await expect.poll(() => settings(view, 1)).toMatchObject({ share: 10 });
   // A preset's stack, its ports on the channels of their names: its SWD is the one there, which
-  // the rest of it reads.
-  await body.getByRole("button", { name: "SWD, ADIv5, MEM-AP" }).click();
-  await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+  // the rest of it reads. Its form has a section a decoder.
+  const stack = await pickToAdd(view, "mem", "SWD, ADIv5, MEM-AP");
+  await expect(stack.locator(".section")).toHaveText(["SWD", "ADIv5", "MEM-AP"]);
+  await stack.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => decoders(view)).toEqual([
     ["wire", "pass"],
     ["clock", "pass"],
@@ -262,20 +300,19 @@ test("a wire decoder and a preset added through their forms, a toggle closing it
     ["mem", "pass"],
   ]);
   expect((await recipes(page)).at(-1)).toContain('analysis = "wire"');
-  expect((await recipes(page)).length).toBe(10);
+  expect((await recipes(page)).length).toBe(3);
   // The tables back whole, the reader's kept; then the reader's back.
-  const use = body.locator("button[data-key=use]");
-  const useAt = await placed(use);
-  await expect(use).toHaveText(/^Use the recording's settings/);
-  await use.click();
+  await menuButton(view, "decoders").click();
+  await expect(menuItems(view, "decoders")).toHaveText(["Use the recording's settings"]);
+  await page.keyboard.press("Escape");
+  await useRecording(view);
   await expect.poll(() => decoders(view)).toEqual([["wire", "record"]]);
-  await expect(use.locator(".held > span:not(.widest)")).toHaveText("Use my settings");
-  await expect(use).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(() => box(use)).toEqual(useAt);
-  await use.click();
-  await expect.poll(() => (decoders(view))).toHaveLength(4);
-  await expect(use.locator(".held > span:not(.widest)")).toHaveText("Use the recording's settings");
-  expect((await recipes(page)).length).toBe(12);
+  await menuButton(view, "decoders").click();
+  await expect(menuItems(view, "decoders")).toHaveText(["Use my settings"]);
+  await page.keyboard.press("Escape");
+  await useRecording(view);
+  await expect.poll(() => decoders(view)).toHaveLength(4);
+  expect((await recipes(page)).length).toBe(5);
 });
 
 test("a decoder change keeps the panel open on its tab, and the selection where its analysis stays bound; an analysis left out takes its selection with it", async ({ page }) => {
@@ -285,12 +322,12 @@ test("a decoder change keeps the panel open on its tab, and the selection where 
   const cited = async () => (await view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem))?.citation ?? null;
   const recipe = (r: string) => view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), r);
   await expect.poll(cited).toBe(TRANSFER);
-  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
   await on("decoders");
   expect(await cited()).toBe(TRANSFER);
   // An analysis added from the tab, on SWD.
-  await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
+  await addDecoder(view, "adi", "ADIv5 on SWD");
   await expect.poll(() => decoders(view)).toHaveLength(2);
   await on("decoders");
   expect(await cited()).toBe(TRANSFER);
@@ -312,7 +349,7 @@ test("a decoder change keeps the panel open on its tab, and the selection where 
   expect(await cited()).toBe(TRANSFER);
   // An item of ADIv5's selected, then ADIv5 left out: the selection goes, the panel stays.
   await view.locator("[role=tab][data-tab=decoders]").click();
-  await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
+  await addDecoder(view, "adi", "ADIv5 on SWD");
   await expect.poll(() => decoders(view)).toHaveLength(2);
   await settled(view);
   // The tracks back on screen, where the click on the Add list scrolled the page past them.
@@ -352,40 +389,80 @@ async function trackNames(page: Page): Promise<void> {
 
 const drawnNames = (page: Page) => page.evaluate(() => (window as unknown as { names: [string, number][] }).names.toSorted((a, b) => a[1] - b[1]).map(([t]) => t));
 
-test("the Add list offers a decoder on an analysis, and a stack, only while it can be added; the worker refuses one that is there already; a track added later sits under the one it reads", async ({ page }) => {
+test("the + list offers a decoder on an analysis, and a stack, only while it can be added; the worker refuses one that is there already; a track added later sits under the one it reads", async ({ page }) => {
   await trackNames(page);
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const body = await tab(view);
   const status = body.locator(".decoders-bar .status");
-  const stack = body.getByRole("button", { name: "SWD, ADIv5, MEM-AP" });
-  await expect(stack).toHaveCount(1);
-  await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
+  /** The + list's options, with nothing typed. */
+  const offered = async () => {
+    await pickerButton(view, "decoders").click();
+    const all = await pickerOptions(view, "decoders").locator(".label").allTextContents();
+    await page.keyboard.press("Escape");
+    return all;
+  };
+  expect(await offered()).toContain("SWD, ADIv5, MEM-AP");
+  await addDecoder(view, "adi", "ADIv5 on SWD");
   await expect.poll(() => decoders(view)).toHaveLength(2);
-  await expect(body.getByRole("button", { name: "ADIv5 on SWD" })).toHaveCount(0);
-  await body.getByRole("button", { name: "MEM-AP on ADIv5" }).click();
+  expect(await offered()).not.toContain("ADIv5 on SWD");
+  await addDecoder(view, "mem", "MEM-AP on ADIv5");
   await expect.poll(() => decoders(view)).toHaveLength(3);
-  await expect(body.getByRole("button", { name: "MEM-AP on ADIv5" })).toHaveCount(0);
   // Each of the stack's decoders is here: it goes too.
-  await expect(stack).toHaveCount(0);
-  // SWD on the channels it reads already: refused, in the worker's words.
-  await body.locator("button[data-key='add wire 0']").click();
-  await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+  const now = await offered();
+  expect(now).not.toContain("MEM-AP on ADIv5");
+  expect(now).not.toContain("SWD, ADIv5, MEM-AP");
+  // SWD on the channels it reads already: refused, in the worker's words, its form still open.
+  await addDecoder(view, "swd", "SWD");
   await expect(status).toHaveText("Not done: SWD on SWCLK and SWDIO is here already");
   expect(await decoders(view)).toHaveLength(3);
-  await body.locator(".adding").getByRole("button", { name: "cancel", exact: true }).click();
-  // SWD's sessions on SWD, then MEM-AP removed and added again: its track and its place in the
-  // tab come right under ADIv5's, which it reads, above the sessions'.
-  await body.getByRole("button", { name: "SWD sessions on SWD" }).click();
+  await body.locator(".form").getByRole("button", { name: "Cancel", exact: true }).click();
+  // SWD's sessions on SWD, then MEM-AP removed and added again: its track and its row come right
+  // under ADIv5's, which it reads, above the sessions'.
+  await addDecoder(view, "sessions", "SWD sessions on SWD");
   await expect.poll(() => decoders(view)).toHaveLength(4);
   await body.getByRole("button", { name: "Remove MEM-AP" }).click();
   await expect.poll(() => decoders(view)).toHaveLength(3);
-  await body.getByRole("button", { name: "MEM-AP on ADIv5" }).click();
+  await addDecoder(view, "mem", "MEM-AP on ADIv5");
   await expect.poll(() => decoders(view)).toHaveLength(4);
   expect((await decoders(view)).map(([id]) => id)).toEqual(["wire", "adiv5", "swd-sessions", "mem-ap"]);
   await settled(view);
   const names = ["SWD", "ADIv5", "MEM-AP", "SWD sessions"];
   await expect.poll(async () => (await drawnNames(page)).filter((n) => names.includes(n))).toEqual(names);
-  await expect(body.locator(".analysis .name")).toHaveText(names);
+  await expect(body.locator(".analysis .open")).toHaveText(names.map((n) => `▸ ${n}`));
+});
+
+test("the + list ranks what is typed, its matched letters marked, and lists the picks made on the page first while nothing is typed; the keys move along it and Enter opens the form", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await tab(view);
+  const labels = () => pickerOptions(view, "decoders").locator(".label").allTextContents();
+  const button = pickerButton(view, "decoders");
+  await expect(button).toHaveText("+ Add decoder ▾");
+  await button.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(pickerField(view, "decoders")).toBeFocused();
+  const all = await labels();
+  expect(all.length).toBeGreaterThan(5);
+  // Typed: those that match, best first, the letters matched marked.
+  await page.keyboard.type("jtg");
+  await expect.poll(async () => (await labels()).length).toBeLessThan(all.length);
+  const typed = await labels();
+  expect(typed[0]).toBe("JTAG");
+  await expect(pickerOptions(view, "decoders").first().locator(".matched")).toHaveText(["J", "T", "G"]);
+  // The keys: down to the next, Enter opens its form.
+  await page.keyboard.press("ArrowDown");
+  const lit = await pickerField(view, "decoders").getAttribute("aria-activedescendant");
+  expect(lit).toBe("decoders-picker-options-1");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(view.locator(".panel .form .title")).toHaveText("Add JTAG");
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  // Nothing typed: the pick just made comes first, then the rest in their order.
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(labels).toEqual(["JTAG", ...all.filter((l) => l !== "JTAG")]);
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute("aria-expanded", "false");
 });
 
 /** The names column's pixels drawn opaque enough to read, from x0 to the plot's left, over the
@@ -439,113 +516,128 @@ test("a row of more than one lane is bracketed in the names column down its lane
   for (const [name, y, lane] of single) expect(await namesInked(view, plotLeft - 5, plotLeft, y, lane), `${name}'s lane ${lane}`).toBe(0);
 });
 
-test("a wire decoder's form opens under the toggles of its group, and a stack's under theirs, each brought into sight in a panel of 8 lines", async ({ page }) => {
+test("a wire decoder's form, and a stack's, opens in place of the rows, from its top, in sight in a panel of 8 lines", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("--tickwave-panel-lines: 8")}`);
   const body = await tab(view);
   const scroll = body.locator(".decoders-scroll");
-  // The form's place among the tab's parts, and whether the panel shows it: its top inside the
-  // scroller's box.
-  const placed = () =>
+  // Whether the panel shows the form's title: its top inside the scroller's box.
+  const shown = () =>
     scroll.evaluate((s) => {
-      const form = s.querySelector(".adding");
-      const before = form?.previousElementSibling;
-      const [box, f] = [s.getBoundingClientRect(), form?.getBoundingClientRect()];
-      return { after: before?.querySelector("button")?.dataset.key ?? null, shown: !!f && f.top >= box.top && f.top < box.bottom };
+      const title = s.querySelector(".form .title");
+      const [box, f] = [s.getBoundingClientRect(), title?.getBoundingClientRect()];
+      return !!f && f.top >= box.top && f.top < box.bottom;
     });
-  await body.locator("button[data-key='add wire 0']").click();
-  await expect.poll(placed).toEqual({ after: "add wire 0", shown: true });
-  await body.locator("button[data-key='add wire 0']").click();
-  await body.locator("button[data-key='add preset 0']").click();
-  await expect.poll(placed).toEqual({ after: "add preset 0", shown: true });
+  await pickToAdd(view, "swd", "SWD");
+  await expect.poll(shown).toBe(true);
+  await page.keyboard.press("Escape");
+  await pickToAdd(view, "mem", "SWD, ADIv5, MEM-AP");
+  await expect.poll(shown).toBe(true);
 });
 
-test("a wire port's chooser puts it on another channel in place, firing tickwave-recipe, and back; the chooser stays where it was; on the other port's channel, the tab says why nothing decodes", async ({ page }) => {
+test("a wire port's dropdown in its analysis's form puts it on another channel, firing tickwave-recipe once saved, and back; the row stays where it was; on the other port's channel, the row says why nothing decodes", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const body = await tab(view);
   const recipe = () => view.evaluate((v) => (v as unknown as { recipe: string | null }).recipe ?? "");
-  const clock = body.getByRole("combobox", { name: "SWD: SWCLK" });
-  await expect(clock).toHaveValue("SWCLK");
-  const at = await box(clock);
+  const swd = row(view, "SWD");
+  const at = await box(swd);
+  await swd.click();
+  await expect(swd).toHaveAttribute("aria-expanded", "true");
+  await expect(body.getByRole("combobox", { name: "SWD: SWCLK" })).toHaveValue("SWCLK");
   const fired = (await recipes(page)).length;
-  await clock.selectOption("SWDIO");
+  await edit(view, "SWD", {}, { "SWD: SWCLK": "SWDIO" });
   await expect.poll(recipe).toContain('SWCLK = "SWDIO"');
-  await expect(body.getByRole("combobox", { name: "SWD: SWCLK" })).toHaveValue("SWDIO");
   expect((await recipes(page)).length).toBe(fired + 1);
-  await expect.poll(() => box(body.getByRole("combobox", { name: "SWD: SWCLK" }))).toEqual(at);
-  // Both ports on SWDIO: nothing decodes, and the line under the count says why.
-  await expect(body.locator(".pass")).toHaveText("decoded: 0 items");
-  const why = body.locator("[data-why-none]");
-  await expect(why).toHaveText("SWCLK and SWDIO are on the same channel, SWDIO.");
-  await expect(why).toBeVisible();
-  await body.getByRole("combobox", { name: "SWD: SWCLK" }).selectOption("SWCLK");
+  await expect.poll(() => box(swd)).toEqual(at);
+  // Both ports on SWDIO: nothing decodes, and the row says why.
+  const said = body.locator(".analysis .said").first();
+  await expect(said).toHaveText("SWCLK and SWDIO are on the same channel, SWDIO.");
+  await edit(view, "SWD", {}, { "SWD: SWCLK": "SWCLK" });
   await expect.poll(recipe).toContain('SWCLK = "SWCLK"');
   expect(await decoders(view)).toHaveLength(1);
-  await expect(why).toHaveCount(0);
+  await expect(said).toHaveText(/^decoded: [\d,]+ items$/);
 });
 
-test("each setting shows what it does beside it, and where it differs from the recording's tables, their value; the decoder and the record in plain words, the worker's on hover", async ({ page }) => {
+test("each setting in the form shows what it does and its default beside it, and where it differs from the recording's tables, their value; the decoder and the record in plain words, the worker's on hover", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const body = await tab(view);
-  const lines = body.locator(".analysis .quiet.line");
+  await row(view, "SWD").click();
+  const lines = body.locator(".form .quiet.line");
   await expect(lines.first()).toHaveText("swd decoder, version 1");
   await expect(lines.first()).toHaveAttribute("title", "swd 1");
   await expect(lines.nth(1)).toHaveText("From the recording's decode record.");
   await expect(lines.nth(1)).toHaveAttribute("title", "From the recording's decode record.\ndecode record: in use");
-  const turnaround = body.locator(".settings dd").filter({ has: page.getByRole("button", { name: "turnaround: one more" }) });
+  const turnaround = body.locator(".form .setting").filter({ has: page.getByRole("textbox", { name: "Turnaround cycles", exact: true }) });
   await expect(turnaround.locator(".about")).toHaveText(/./);
+  await expect(turnaround.locator(".default").first()).toHaveText("default 1");
+  // Named by its label, its key on hover.
+  const named = body.locator(".form label", { hasText: "Turnaround cycles" });
+  await expect(named).toHaveAttribute("title", "turnaround");
   await expect(turnaround.locator(".recorded")).toHaveCount(0);
-  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
+  await row(view, "SWD").click();
   await expect(turnaround.locator(".recorded")).toHaveText("recording's: 1");
-  await expect(body.locator(".settings dt.differs")).toHaveText(["turnaround"]);
-  await body.getByRole("button", { name: "turnaround: one less" }).click();
+  await expect(body.locator(".form label.differs")).toHaveText(["Turnaround cycles"]);
+  await edit(view, "SWD", { "Turnaround cycles": "1" });
+  await row(view, "SWD").click();
   await expect(turnaround.locator(".recorded")).toHaveCount(0);
-  await expect(body.locator(".settings dt.differs")).toHaveCount(0);
-  // A flag in the words its toggles use.
-  const on = "button[data-key='wire orundetect on']";
-  const orundetect = body.locator(".settings dd").filter({ has: page.locator(on) });
-  await body.locator(on).click();
+  await expect(body.locator(".form label.differs")).toHaveCount(0);
+  // A flag in the words a reader says it: on or off.
+  await edit(view, "SWD", { "Overrun detection": true });
   await expect.poll(() => settings(view)).toMatchObject({ orundetect: true });
+  await row(view, "SWD").click();
+  const orundetect = body.locator(".form .setting").filter({ has: page.getByRole("checkbox", { name: "Overrun detection", exact: true }) });
   await expect(orundetect.locator(".recorded")).toHaveText("recording's: off");
-  await expect(body.locator(".settings dt.differs")).toHaveText(["orundetect"]);
+  await expect(orundetect.locator(".default").first()).toHaveText("default off");
+  await expect(body.locator(".form label.differs")).toHaveText(["Overrun detection"]);
+  // Reset puts every setting at its default, saved as one change.
+  await body.locator(".form").getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(body.getByRole("checkbox", { name: "Overrun detection", exact: true })).not.toBeChecked();
+  await body.locator(".form").getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => settings(view)).toMatchObject({ orundetect: false, turnaround: 1 });
 });
 
-test("a double click's second press on the Add list, landing on the entry that closed up under the pointer, adds nothing", async ({ page }) => {
+test("a double click on an option of the + list opens its form once and adds nothing", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
-  const body = await tab(view);
+  await tab(view);
   const ids = async () => (await decoders(view)).map(([id]) => id);
-  const entry = body.getByRole("button", { name: "ADIv5 on SWD" });
-  await entry.scrollIntoViewIfNeeded();
-  const at = (await entry.boundingBox())!;
-  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
-  await expect.poll(ids).toEqual(["wire", "adiv5"]);
-  // The next entry now sits under the pointer: a double click's second press lands on it.
-  await page.mouse.down({ clickCount: 2 });
-  await page.mouse.up({ clickCount: 2 });
+  await pickerButton(view, "decoders").click();
+  await pickerField(view, "decoders").fill("adi");
+  const option = pickerOptions(view, "decoders").first();
+  await expect(option.locator(".label")).toHaveText("ADIv5 on SWD");
+  // Where the list has settled: its second press lands where the list was.
+  await option.dblclick();
+  await expect(view.locator(".panel .form .title")).toHaveText("Add ADIv5 on SWD");
   await page.waitForTimeout(800);
   await settled(view);
-  expect(await ids()).toEqual(["wire", "adiv5"]);
+  expect(await ids()).toEqual(["wire"]);
+  await expect(view.locator(".panel .form")).toHaveCount(1);
 });
 
-test("on a recording with no decode tables, a changed setting says its decoder's default, and nothing offers the recording's settings, which it hasn't", async ({ page }) => {
+test("on a recording with no decode tables, a changed setting is marked as differing from its decoder's default, and the menu offers no recording's settings, which it hasn't", async ({ page }) => {
   const view = await open(page, "src=fixtures/identify-swd.tickwave");
   await view.locator(".toolbar button.panel-open").click();
   const body = view.locator(".panel .body");
-  await body.getByRole("button", { name: "SWD, ADIv5, MEM-AP" }).click();
-  await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+  await addDecoder(view, "mem", "SWD, ADIv5, MEM-AP");
   await expect.poll(async () => (await decoders(view)).map(([id]) => id)).toHaveLength(3);
-  await expect(view.locator(".panel button[data-key=use]")).toBeHidden();
-  const turnaround = body.locator(".settings dd").filter({ has: page.getByRole("button", { name: "turnaround: one more" }) });
-  await expect(turnaround.locator(".recorded")).toHaveCount(0);
-  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await menuButton(view, "decoders").click();
+  await expect(menuItems(view, "decoders")).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  await row(view, "SWD").click();
+  await expect(body.locator(".form .recorded")).toHaveCount(0);
+  await expect(body.locator(".form label.differs")).toHaveCount(0);
+  await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
-  await expect(turnaround.locator(".recorded")).toHaveText("default: 1");
-  await expect(body.locator(".settings dt.differs")).toHaveText(["turnaround"]);
-  await expect(view.locator(".panel button[data-key=use]")).toBeHidden();
+  await row(view, "SWD").click();
+  await expect(body.locator(".form label.differs")).toHaveText(["Turnaround cycles"]);
+  await expect(body.locator(".form .recorded")).toHaveCount(0);
+  await menuButton(view, "decoders").click();
+  await expect(menuItems(view, "decoders")).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
   expect(await decoders(view)).toHaveLength(3);
 });
 
-test("an item its track marks says why in the panel, and the List's toggle for such items says what it shows", async ({ page }) => {
+test("an item its track marks says why in the panel, and the Kinds list's choice of such items says what it shows", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=378800000%20379100000`);
   const adi = '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
   await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${WIRE_TABLE}\n${adi}`);
@@ -555,8 +647,11 @@ test("an item its track marks says why in the panel, and the List's toggle for s
   await expect(view.locator(".panel .heading")).toHaveText("AP read 0x00 0x00080027");
   await expect(view.locator(".panel .marked")).toHaveText(/^Marked on its track: .+\.$/);
   await view.locator("[role=tab][data-tab=list]").click();
-  const toggle = view.locator(".panel .choosers button", { hasText: "marked only" });
-  await expect(toggle).toHaveAttribute("title", "Only the items marked on their tracks: those decoding cut short, or that hold a value it couldn't know");
+  await pickerButton(view, "list").click();
+  const marked = pickerOptions(view, "list").filter({ has: page.locator(".label", { hasText: /^marked only$/ }) });
+  await expect(marked.locator(".aside")).toHaveText("items marked on their tracks");
+  await expect(marked.locator(".aside")).toBeVisible();
+  await page.keyboard.press("Escape");
   // An item no track marks says nothing of it.
   await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), TRANSFER);
   await view.locator("[role=tab][data-tab=selected]").click();
@@ -566,9 +661,9 @@ test("an item its track marks says why in the panel, and the List's toggle for s
 
 test("an item of a decoder the tab added selects when clicked on its track, and the panel turns from the Decoders tab to Selected; the List stays on a click", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
-  const body = await tab(view);
+  await tab(view);
   const on = (t: string) => expect(view.locator(`[role=tab][data-tab=${t}]`)).toHaveAttribute("aria-selected", "true");
-  await body.getByRole("button", { name: "ADIv5 on SWD" }).click();
+  await addDecoder(view, "adi", "ADIv5 on SWD");
   await expect.poll(() => decoders(view)).toHaveLength(2);
   await settled(view);
   await on("decoders");
@@ -620,7 +715,7 @@ test("a change from the tab decodes the window at once, pale and dashed until th
     };
     requestAnimationFrame(sample);
   });
-  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
   // The worker's words, on hover, end with how far the pass has come.
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>('[part="record-line"]')!.title), { timeout: 20_000 }).toMatch(/decoded$/);
@@ -635,33 +730,37 @@ test("a change from the tab decodes the window at once, pale and dashed until th
   const provisional = frames.findIndex(([whole, pale]) => whole === 0 && pale > 0);
   expect(provisional, JSON.stringify(frames.slice(0, 40))).toBeGreaterThan(0);
   expect(frames.at(-1)![0], JSON.stringify(frames.at(-1))).toBeGreaterThan(0);
-  // The pass has finished: the tab says so, with its count.
-  await expect(body.locator(".pass")).toHaveText(/^decoded: [\d,]+ items$/);
+  // The pass has finished: the row says so, with its count.
+  await expect(body.locator(".analysis .said")).toHaveText(/^decoded: [\d,]+ items$/);
   // Set back: the record gives the chain whole again, no pass runs, and the line keeps its room.
-  await body.getByRole("button", { name: "turnaround: one less" }).click();
+  await edit(view, "SWD", { "Turnaround cycles": "1" });
   await expect.poll(() => decoders(view)).toEqual([["wire", "record"]]);
   const line = view.locator('[part="record-line"]');
   await expect(line).toHaveCSS("visibility", "hidden");
   expect(await line.evaluate((l) => (l as HTMLElement).hidden)).toBe(false);
 });
 
-test("the keys: Tab steps through the tab's controls, Enter turns a toggle, and Escape gives the focus back to the plot", async ({ page }) => {
+test("the keys: Tab steps through the tab's controls, Enter opens a row's form, the focus on its first control, Escape closes it, the focus back on the row, and Escape again gives the focus back to the plot", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await tab(view);
   const focused = () => view.evaluate((v) => (v.shadowRoot!.activeElement as HTMLElement | null)?.dataset.key ?? v.shadowRoot!.activeElement?.className ?? null);
   await view.locator("[role=tab][data-tab=decoders]").focus();
-  // Use the recording's settings has nothing to do, and turnaround is at its least: both skipped.
   // Firefox stops on the tab's scrolling region too, as it does on any.
   const order: (string | null)[] = [];
-  while (order.length < 7) {
+  while (order.length < 4) {
     await page.keyboard.press("Tab");
     const at = await focused();
     if (at !== "scroll decoders-scroll") order.push(at);
   }
-  expect(order).toEqual(["collapse", "remove wire", "port wire SWCLK", "port wire SWDIO", "wire turnaround more", "wire orundetect off", "wire orundetect on"]);
+  expect(order).toEqual(["add", "menu", "open wire", "remove wire"]);
+  await page.keyboard.press("Shift+Tab");
+  expect(await focused()).toBe("open wire");
   await page.keyboard.press("Enter");
-  await expect.poll(() => settings(view)).toMatchObject({ orundetect: true });
-  await expect.poll(focused).toBe("wire orundetect on");
+  await expect.poll(focused).toBe("form first");
+  await expect(view.locator(".panel .form")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(view.locator(".panel .form")).toHaveCount(0);
+  await expect.poll(focused).toBe("open wire");
   await page.keyboard.press("Escape");
   expect(await focused()).toBe("plot");
 });
@@ -685,7 +784,7 @@ const OPEN_SIDECAR = readFileSync("fixtures/identify-swd.annotations.toml", "utf
   .replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"')
   .replace('include = ["identify-swd.swd.jsonl"]\n', 'include = ["identify-swd.swd.jsonl"]\n\n# The wire.\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n');
 
-test("on the Open page, a capture's port choosers give each channel's edges and start the clock on the busiest; a port on a channel with no edges says why nothing decodes", async ({ page }) => {
+test("on the Open page, a capture's port dropdowns give each channel's edges and start the clock on the busiest; a port on a channel with no edges says why nothing decodes", async ({ page }) => {
   // The capture walked in the walks: SWCLK, SWDIO and a line that never moves, by Logic's names.
   const capture = join(new URL("../..", import.meta.url).pathname, "testdata/saleae/identify-swd");
   await page.goto(`${SITE}open.html`);
@@ -695,22 +794,20 @@ test("on the Open page, a capture's port choosers give each channel's edges and 
   await settled(view);
   await view.locator(".panel-open").click();
   const body = view.locator(".panel .body");
-  await body.locator("button[data-key='add wire 0']").click();
+  await pickToAdd(view, "swd", "SWD");
   const port = (p: string) => body.getByRole("combobox", { name: `SWD: ${p}` });
   await expect(port("SWCLK")).toHaveValue("digital_3_0");
   await expect(port("SWDIO")).toHaveValue("");
   const options = await port("SWCLK").locator("option").allTextContents();
   expect(options).toEqual(["none", "digital_3_0 (15,286 edges)", "digital_3_1 (1,874 edges)", "digital_3_2 (0 edges)"]);
   await port("SWDIO").selectOption("digital_3_2");
-  await body.getByRole("button", { name: "add", exact: true }).click();
+  await body.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => decoders(view)).toHaveLength(1);
-  await expect(body.locator(".pass")).toHaveText("decoded: 0 items");
-  await expect(body.locator("[data-why-none]")).toHaveText("SWDIO's channel, digital_3_2, has no edges.");
-  await expect(body.locator("[data-why-none]")).toBeVisible();
+  const said = body.locator(".analysis .said");
+  await expect(said).toHaveText("SWDIO's channel, digital_3_2, has no edges.");
   // On its data line, it decodes, and says nothing of why not.
-  await port("SWDIO").selectOption("digital_3_1");
-  await expect(body.locator(".pass")).toHaveText("decoded: 191 items", { timeout: 20_000 });
-  await expect(body.locator("[data-why-none]")).toHaveCount(0);
+  await edit(view, "SWD", {}, { "SWD: SWDIO": "digital_3_1" });
+  await expect(said).toHaveText("decoded: 191 items", { timeout: 20_000 });
 });
 
 /** Whether `l` lies whole on screen and inside the Decoders tab's scroll. */
@@ -725,7 +822,7 @@ for (const [width, height] of [
   [1280, 800],
   [390, 844],
 ]) {
-  test(`at ${width}, on the Open page, Panel over a capture just converted brings the Add list into sight; once a stack's form adds, the tab shows its top, the first analysis in sight`, async ({ page }) => {
+  test(`at ${width}, on the Open page, Panel over a capture just converted brings "+ Add decoder" into sight; once a stack's form adds, the tab shows its top, the first analysis in sight`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     const capture = join(new URL("../..", import.meta.url).pathname, "testdata/saleae/identify-swd");
     await page.goto(`${SITE}open.html`);
@@ -735,17 +832,16 @@ for (const [width, height] of [
     await settled(view);
     await view.locator(".panel-open").click();
     const body = view.locator(".panel .body");
-    const stack = body.getByRole("button", { name: "SWD, ADIv5, MEM-AP" });
-    await expect.poll(() => stack.count()).toBe(1);
-    await expect.poll(() => inSight(stack)).toBe(true);
-    await expect.poll(() => inSight(body.locator("[data-key='add']"))).toBe(true);
-    await stack.click();
-    await body.getByRole("combobox", { name: "SWD: SWDIO" }).selectOption("digital_3_1");
-    await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+    const add = pickerButton(view, "decoders");
+    await expect.poll(() => add.evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= window.innerHeight;
+    })).toBe(true);
+    await addDecoder(view, "mem", "SWD, ADIv5, MEM-AP", { "SWD: SWDIO": "digital_3_1" });
     await expect.poll(() => decoders(view)).toHaveLength(3);
     await settled(view);
     await expect.poll(() => body.locator(".decoders-scroll").evaluate((s) => s.scrollTop)).toBe(0);
-    await expect.poll(() => inSight(body.locator(".analysis .name").first())).toBe(true);
+    await expect.poll(() => inSight(body.locator(".analysis .open").first())).toBe(true);
   });
 }
 
@@ -776,9 +872,9 @@ test("on the Open page a change in the tab goes into the sidecar's text, which t
     });
   });
   const texts = () => page.evaluate(() => (window as unknown as { texts: (string | null)[] }).texts);
-  const body = await tab(view);
+  await tab(view);
   const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
-  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await edit(view, "SWD", { "Turnaround cycles": "2" });
   const changed = OPEN_SIDECAR.replace('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n', 'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\nsettings = { turnaround = 2 }\n');
   await expect.poll(handed).toBe(changed);
   await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
@@ -789,11 +885,10 @@ test("on the Open page a change in the tab goes into the sidecar's text, which t
   expect(await binds()).toBe(1);
   await expect(view.locator("[role=tab][data-tab=decoders]")).toHaveAttribute("aria-selected", "true");
   // The recording's settings again: the file as it was read, so nothing to save.
-  const use = body.locator("button[data-key=use]");
-  await use.click();
+  await useRecording(view);
   await expect.poll(handed).toBe(OPEN_SIDECAR);
   await expect(page.locator("#edit-state")).toHaveText("");
-  await use.click();
+  await useRecording(view);
   await expect.poll(handed).toBe(changed);
   expect(await binds()).toBe(1);
   // Saved, it is the text the editor holds, and the page opens with the same decoders.
@@ -853,10 +948,10 @@ test("on the Open page the text the editor writes for a reader's change, read on
   await settled(view);
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
   await settled(view);
-  const body = await tab(view);
+  await tab(view);
   const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
   const changed = OPEN_SIDECAR.replace('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n', 'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\nsettings = { turnaround = 2 }\n');
-  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(handed).toBe(changed);
   await settled(view);
   expect(await binds()).toBe(1);
@@ -872,11 +967,10 @@ test("on the Open page the text the editor writes for a reader's change, read on
     },
     [OPEN_SIDECAR, changed],
   );
-  const use = body.locator("button[data-key=use]");
-  await use.click();
+  await useRecording(view);
   await expect.poll(handed).toBe(OPEN_SIDECAR);
   await expect.poll(() => holds([OPEN_SIDECAR])).toBe(1);
-  await use.click();
+  await useRecording(view);
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
   await expect.poll(() => holds([changed])).toBe(1);
   // The recording's text read now, a change behind the decode; then the reader's.
@@ -918,8 +1012,8 @@ test("on the Open page a recording that bundles its sidecar: the editor starts f
   expect(await page.locator("#notes li").count()).toBeGreaterThan(600);
   await expect(page.locator("#edit-state")).toHaveText("");
   // A decoder change from the tab.
-  const body = await tab(view);
-  await body.getByRole("button", { name: "turnaround: one more" }).click();
+  await tab(view);
+  await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
   await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
   await settled(view);
@@ -927,8 +1021,12 @@ test("on the Open page a recording that bundles its sidecar: the editor starts f
   await expect(view.locator(".panel")).toBeVisible();
   await expect(view.locator("[role=tab][data-tab=decoders]")).toHaveAttribute("aria-selected", "true");
   expect(await view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation)).toBe(TRANSFER);
-  await expect(body.locator("button[data-key=use]")).toBeEnabled();
-  // The annotations and the alias stay.
+  await menuButton(view, "decoders").click();
+  await expect(menuItems(view, "decoders")).not.toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  // The annotations and the alias stay: the stepper, on the selected transfer's kind since it was
+  // selected, back on the WAITs.
+  await view.locator(".kind").selectOption("wait");
   await expect(waits).toHaveText(/ of 16$/);
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("first-read"));
   expect(await errors()).toEqual([]);
@@ -983,9 +1081,9 @@ test("a view handed the tables of a reader's change binds nothing while the read
   const binds = await countBinds(page);
   const view = await open(page, `src=fixtures/identify-swd.tickwave&annotations=fixtures/c6b.annotations.toml&window=${READ.start}%20${READ.end}`);
   await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
-  let body = await tab(view);
-  const step = async (way: "more" | "less", n: number) => {
-    await body.getByRole("button", { name: `turnaround: one ${way}` }).click();
+  await tab(view);
+  const step = async (n: number) => {
+    await edit(view, "SWD", { "Turnaround cycles": String(n) });
     await expect.poll(() => settings(view)).toMatchObject({ turnaround: n });
   };
   const turned = (n: number) => OPEN_SIDECAR.replace(WIRE_TABLE, `${WIRE_TABLE}settings = { turnaround = ${n} }\n`);
@@ -996,9 +1094,9 @@ test("a view handed the tables of a reader's change binds nothing while the read
   };
   // Three changes, the third back to the first's tables, and their texts read after all three:
   // the decode goes on with the third.
-  await step("more", 2);
-  await step("more", 3);
-  await step("less", 2);
+  await step(2);
+  await step(3);
+  await step(2);
   for (const [n, kind] of [
     [2, "first"],
     [3, "second"],
@@ -1013,8 +1111,8 @@ test("a view handed the tables of a reader's change binds nothing while the read
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 3 });
   expect(await binds()).toBe(2);
   // A change no text names, then other tables bound: the change's tables bind too.
-  body = await tab(view);
-  await step("more", 4);
+  await tab(view);
+  await step(4);
   await hand(turned(2), "other");
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
   expect(await binds()).toBe(3);
@@ -1058,14 +1156,14 @@ test("on the Open page a sidecar whose tables the editor can't write takes no ch
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
   await settled(view);
   await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
-  const body = await tab(view);
+  await tab(view);
   const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
   const state = page.locator("#edit-state");
   // While the editor reads the file, and once it has: the line emptied between, so the second
   // change has to say it again.
   for (const n of [2, 3]) {
     await state.evaluate((e) => (e.textContent = ""));
-    await body.getByRole("button", { name: "turnaround: one more" }).click();
+    await edit(view, "SWD", { "Turnaround cycles": String(n) });
     await expect(state).toHaveText("The decoders' change can't go into the sidecar");
     await expect.poll(handed).toBe(inline);
     await expect.poll(() => settings(view)).toMatchObject({ turnaround: n });

@@ -3,6 +3,7 @@
 // for byte, from the same capture and settings; the CLI runs through cargo.
 
 import { test, expect, type Page } from "@playwright/test";
+import { pick as pickFrom } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -269,12 +270,12 @@ test("a converted capture's Panel button opens the Decoders tab, which adds a de
   await view.locator(".toolbar button.panel-open").click();
   await expect(view.locator("[role=tab][aria-selected=true]")).toHaveText("Decoders");
   const body = view.locator(".panel .body");
-  await expect(body).toContainText("Nothing decoded yet: add a decoder below.");
+  await expect(body).toContainText("Nothing decoded yet: add a decoder with + Add decoder.");
   // A clock on the capture's first channel.
-  await body.getByRole("button", { name: "Clock", exact: true }).click();
-  const port = body.locator(".adding select").first();
+  await pickFrom(view, "decoders", "clock", /^Clock$/);
+  const port = body.locator(".form select").first();
   await port.selectOption({ index: 1 });
-  await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+  await body.locator(".form").getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { decoder: string }[] }).decoders.map((d) => d.decoder))).toEqual(["clock"]);
 });
 
@@ -313,9 +314,10 @@ test("a converted capture takes notes and decoders, and Save carries them into t
   await view.locator(".toolbar button.panel-open").click();
   const body = view.locator(".panel .body");
   for (const channel of ["libsigrok.D1", "libsigrok.D7"]) {
-    await body.getByRole("button", { name: "Clock", exact: true }).click();
-    await body.locator(".adding select").first().selectOption(channel);
-    await body.locator(".adding").getByRole("button", { name: "add", exact: true }).click();
+    await pickFrom(view, "decoders", "clock", /^Clock$/);
+    await body.locator(".form select").first().selectOption(channel);
+    await body.locator(".form").getByRole("button", { name: "Save", exact: true }).click();
+    await expect(body.locator(".form")).toHaveCount(0);
   }
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
   await page.getByLabel("Take libsigrok.D7", { exact: true }).uncheck();

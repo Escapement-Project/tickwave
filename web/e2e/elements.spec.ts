@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { fromMenu } from "./menus.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const SIDECAR = "../../fixtures/identify-swd.annotations.toml";
@@ -116,11 +117,11 @@ test("a view showing some of a recording's channels goes only as far as they end
   await view.evaluate((v) => v.setAttribute("channels", "SWCLK SWDIO"));
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });
   // Zooming out stops there, and Home comes back to it.
-  await view.locator(".zoom-in").click();
-  await view.locator(".zoom-out").click();
-  await view.locator(".zoom-out").click();
+  await fromMenu(view, "toolbar", /^Zoom in/);
+  await fromMenu(view, "toolbar", /^Zoom out/);
+  await fromMenu(view, "toolbar", /^Zoom out/);
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });
-  await view.locator(".zoom-in").click();
+  await fromMenu(view, "toolbar", /^Zoom in/);
   await view.locator(".plot").focus();
   await page.keyboard.press("Home");
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });

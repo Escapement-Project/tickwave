@@ -49,6 +49,39 @@ pub const WINDOW_ITEMS_AT_MOST: u64 = 50_000;
 /// cannot say how many items a window it has not reached holds, so a longer one waits for it.
 pub const AHEAD_AT_MOST: Duration = Duration::from_millis(10);
 
+/// The most items a span the List decodes for itself may hold, every analysis of its chain counted
+/// together: about 95 MB of a decode worker's memory, at the 650 bytes an item held that the
+/// 30 MHz session measured.
+pub const LIST_ITEMS_AT_MOST: u64 = 150_000;
+
+/// Where a span the List decodes for itself stands (`Running::list_span`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Listing {
+    /// The counts don't reach the span's end yet, so nothing says how many items it holds: its
+    /// derive waits for the pass.
+    Waiting,
+    /// About this many items, more than `DecodeOptions::list_at_most`: it decodes none.
+    TooMany(u64),
+    /// Being decoded, this share of the span done.
+    Decoding(f64),
+    /// Decoded: `Running::listed_store` holds its items.
+    Listed,
+}
+
+/// A span the List decodes for itself, over lane `lane`'s chain: exactly `axis`, which is `span`
+/// on the chain's timeline.
+struct ListChain {
+    lane: usize,
+    axis: Range<i64>,
+    span: Span,
+    /// The window chain deriving it, once one does. Nothing draws it.
+    chain: Option<WindowId>,
+    /// Where the chain is of summaries alone, which derives no window: its items that meet the
+    /// span.
+    summaries: Option<Store>,
+    state: Listing,
+}
+
 /// The window a view shows, on the axis, over a plot `width` points wide, its ticks
 /// `per_second` a second.
 #[derive(Clone, Debug)]
@@ -58,8 +91,8 @@ pub struct Asked {
     pub per_second: f64,
 }
 
-/// How a decode runs. `Default`: a 64 MiB checkpoint budget, and a repaint at most every 100 ms
-/// while the pass runs.
+/// How a decode runs. `Default`: a 64 MiB checkpoint budget, a repaint at most every 100 ms while
+/// the pass runs, and `LIST_ITEMS_AT_MOST` items in a span the List decodes.
 #[derive(Clone, Debug)]
 pub struct DecodeOptions {
     /// What the checkpoints may hold, in bytes.
@@ -74,6 +107,8 @@ pub struct DecodeOptions {
     /// false: each overview is its finest level alone, which counts a window's items as the ladder
     /// does, without the coarser levels' memory or the building of them.
     pub ladders: bool,
+    /// The most items a span the List decodes for itself may hold (`Running::list_span`).
+    pub list_at_most: u64,
 }
 
 impl Default for DecodeOptions {
@@ -83,6 +118,7 @@ impl Default for DecodeOptions {
             repaint_every: Duration::from_millis(100),
             cite_on_bind: true,
             ladders: true,
+            list_at_most: LIST_ITEMS_AT_MOST,
         }
     }
 }
@@ -162,6 +198,8 @@ pub struct Running {
     budget: usize,
     /// Whether the record's overviews are built as ladders (`DecodeOptions::ladders`).
     ladders: bool,
+    /// The most items a span the List decodes may hold (`DecodeOptions::list_at_most`).
+    list_at_most: u64,
     /// What the panel reads where no chain meets the window, as the tracks draw nothing there.
     empty: Store,
     pub record: Record,
@@ -173,6 +211,8 @@ pub struct Running {
     pub skipped: Vec<Option<Range<i64>>>,
     /// The sidecar's aliases of decoded items, each as the decode resolves it into a marker.
     pub cites: Vec<cite::Cite>,
+    /// The span the List decodes for itself, where it lists one.
+    listing: Option<ListChain>,
     /// The analyses as bound, and the registry they bind through: what an alias's channels and
     /// measure come from.
     recipe: Recipe,
@@ -334,11 +374,13 @@ impl Running {
             channels,
             budget: options.checkpoint_budget,
             ladders: options.ladders,
+            list_at_most: options.list_at_most,
             empty: Store::default(),
             record: Record::None,
             broken: BTreeMap::new(),
             skipped: vec![],
             cites: vec![],
+            listing: None,
             recipe: recipe.clone(),
             registry: registry.clone(),
         };
@@ -872,6 +914,198 @@ impl Running {
             l.run = self.host.run_id(l.id);
         }
         self.chains[root] = Chains::default();
+        // The host retired the List's chain with the others: its span waits to decode again.
+        if let Some(l) = self.listing.as_mut()
+            && self.lanes[l.lane].root == root
+        {
+            (l.chain, l.summaries, l.state) = (None, None, Listing::Waiting);
+        }
+    }
+
+    /// Has lane `k`'s chain decode exactly `axis` for the List, in a window chain of its own that
+    /// nothing draws, in place of the span it decoded before. It waits for the pass where the
+    /// counts don't reach the span's end yet, and decodes nothing where they count more than
+    /// `DecodeOptions::list_at_most` items in it, every analysis of the chain together.
+    pub fn list_span(&mut self, k: usize, axis: Range<i64>) -> Result<Listing, String> {
+        self.drop_list();
+        let root = self.lanes.get(k).ok_or("no such analysis")?.root;
+        let map = self.lanes[root].map;
+        let span = Span {
+            start: map.first_at(axis.start),
+            end: map.first_at(axis.end),
+        };
+        self.listing = Some(ListChain {
+            lane: k,
+            axis,
+            span,
+            chain: None,
+            summaries: None,
+            state: Listing::Waiting,
+        });
+        self.list_on()?;
+        Ok(self.listed().unwrap_or(Listing::Waiting))
+    }
+
+    /// The most items a span the List decodes may hold (`DecodeOptions::list_at_most`).
+    pub fn list_at_most(&self) -> u64 {
+        self.list_at_most
+    }
+
+    /// Lets the List's span go, its chain retired.
+    pub fn drop_list(&mut self) {
+        if let Some(id) = self.listing.take().and_then(|l| l.chain) {
+            self.host.retire(id);
+        }
+    }
+
+    /// Where the List's span stands; none where the List lists the window.
+    pub fn listed(&self) -> Option<Listing> {
+        let l = self.listing.as_ref()?;
+        let (Listing::Decoding(_), Some(id)) = (l.state, l.chain) else {
+            return Some(l.state);
+        };
+        let root = self.lanes[l.lane].root;
+        let at = (self.host.window_run(id, self.lanes[root].id)).map_or(l.span.start, |r| match r
+            .finished()
+        {
+            Some(_) => l.span.end,
+            None => r.start_frontier(),
+        });
+        let done = at.saturating_sub(l.span.start) as f64;
+        let all = l.span.end.saturating_sub(l.span.start).max(1) as f64;
+        Some(Listing::Decoding((done / all).clamp(0.0, 1.0)))
+    }
+
+    /// Lane `k`'s items over the List's span, once it is decoded: none before, or for a lane of
+    /// another chain.
+    pub fn listed_store(&self, k: usize) -> Option<&Store> {
+        let l = self
+            .listing
+            .as_ref()
+            .filter(|l| l.state == Listing::Listed)?;
+        if let Some(s) = &l.summaries {
+            return (l.lane == k).then_some(s);
+        }
+        let lane = self.lanes.get(k)?;
+        if lane.root != self.lanes[l.lane].root {
+            return None;
+        }
+        Some(self.host.window_run(l.chain?, lane.id)?.store())
+    }
+
+    /// The bytes decoding the span `axis` of lane `k`'s chain for the List reads, as `plan` gives
+    /// a window's: none where it would wait for the pass or hold too many items.
+    pub fn plan_list(&self, k: usize, axis: &Range<i64>) -> Result<Vec<(u64, u32)>, String> {
+        let root = self.lanes.get(k).ok_or("no such analysis")?.root;
+        let map = self.lanes[root].map;
+        let span = Span {
+            start: map.first_at(axis.start),
+            end: map.first_at(axis.end),
+        };
+        let mut out = vec![];
+        let mut failed = None;
+        let few = |n: u64| n <= self.list_at_most;
+        if !self.summary_chain(root) && self.list_items(root, axis, span).is_some_and(few) {
+            let recorded = self.checkpoints(root).is_some();
+            self.plan_derive(root, span, recorded, &mut out, &mut failed);
+        }
+        planned(out, failed)
+    }
+
+    /// How many items wire analysis lane `root`'s chain holds over `axis`, by its counts: none
+    /// while they don't reach `span`'s end.
+    fn list_items(&self, root: usize, axis: &Range<i64>, span: Span) -> Option<u64> {
+        let id = self.lanes[root].id;
+        let counted = self.host.finished(id).is_some()
+            || self.host.consumed(id) >= span.end
+            || self.lanes[root].overview.is_some();
+        counted.then(|| {
+            (self.lanes.iter().filter(|l| l.root == root))
+                .map(|l| l.counting(true).count(axis.start, axis.end, 0.0).0)
+                .sum()
+        })
+    }
+
+    /// Starts the List's span where it waits and the counts reach it now: it derives, or holds
+    /// too many items. A chain of summaries alone lists its summaries in the span once they are
+    /// whole.
+    fn list_on(&mut self) -> Result<(), String> {
+        let Some(l) = &self.listing else {
+            return Ok(());
+        };
+        if l.state != Listing::Waiting {
+            return Ok(());
+        }
+        let (k, axis, span) = (l.lane, l.axis.clone(), l.span);
+        let root = self.lanes[k].root;
+        if self.summary_chain(root) {
+            let lane = &self.lanes[k];
+            if lane.summaries.is_none() && self.host.finished(lane.id).is_none() {
+                return Ok(());
+            }
+            let mut meeting = Store::default();
+            for item in self
+                .summaries_of(k)
+                .map(|s| s.items().values())
+                .into_iter()
+                .flatten()
+            {
+                let start = lane.map.axis_saturating(item.start);
+                let end = item.end.map_or(i64::MAX, |e| lane.map.axis_saturating(e));
+                if start < axis.end && axis.start < end.max(start.saturating_add(1)) {
+                    meeting.put_closed(item.clone());
+                }
+            }
+            let l = self.listing.as_mut().expect("the List's span");
+            (l.summaries, l.state) = (Some(meeting), Listing::Listed);
+            return Ok(());
+        }
+        let Some(items) = self.list_items(root, &axis, span) else {
+            return Ok(());
+        };
+        if items > self.list_at_most {
+            self.listing.as_mut().expect("the List's span").state = Listing::TooMany(items);
+            return Ok(());
+        }
+        let derived = match self.checkpoints(root).is_some() {
+            true => self.derive_recorded(root, span)?,
+            false => (self.host.derive(self.lanes[root].id, span)).map_err(|e| e.to_string())?,
+        };
+        let l = self.listing.as_mut().expect("the List's span");
+        (l.chain, l.state) = (Some(derived.window), Listing::Decoding(0.0));
+        Ok(())
+    }
+
+    /// After a step: the List's span starts where it waited and the counts reach it now, and one
+    /// decoding is listed once no analysis of its chain will emit an item starting before its
+    /// end, its summaries closed as a drawn chain's are.
+    fn list_step(&mut self) -> Result<(), String> {
+        self.list_on()?;
+        let Some(l) = &self.listing else {
+            return Ok(());
+        };
+        let (Listing::Decoding(_), Some(id)) = (l.state, l.chain) else {
+            return Ok(());
+        };
+        let root = self.lanes[l.lane].root;
+        let end = l.span.end;
+        let done = (self.lanes.iter().filter(|x| x.root == root)).all(|x| {
+            (self.host.window_run(id, x.id))
+                .is_some_and(|r| r.finished().is_some() || r.start_frontier() >= end)
+        });
+        if !done {
+            return Ok(());
+        }
+        if let Record::Read { reading, .. } = &self.record {
+            reading.close_summaries(&mut self.host, id);
+        }
+        let lanes = &self.lanes;
+        self.host.close_open(id, |a, item| {
+            let lane = lanes.iter().find(|l| l.id == a)?;
+            lane.passed.items().get(&item).cloned()
+        });
+        self.listing.as_mut().expect("the List's span").state = Listing::Listed;
+        Ok(())
     }
 
     /// Takes in the window the view shows: each wire analysis whose items there are few enough
@@ -1252,6 +1486,10 @@ impl Running {
             }
         }
         let cited = self.cite();
+        // A span that fails to derive is let go, and the List lists the window again.
+        if self.list_step().is_err() {
+            self.drop_list();
+        }
         swapped || cited
     }
 
@@ -1678,6 +1916,10 @@ pub enum Change {
     /// The analysis at this place with its wire port of this name on this channel, or on none:
     /// every analysis bound afresh.
     Input(usize, String, Option<String>),
+    /// The analysis at this place with each wire port named on its channel, or on none, and these
+    /// settings, every one it takes, made at once: every analysis bound afresh, or its chain
+    /// decoded again where no port moves, as `Settings` does.
+    Edit(usize, Vec<(String, Option<String>)>, Vec<(String, Setting)>),
 }
 
 /// `added` without each analysis that one in `now` stands for already: the same decoder, of the
@@ -1850,32 +2092,52 @@ impl Running {
             }
             Change::Remove(k) => return Some(recipe.without(self.host.name(self.lanes[k].id))),
             Change::Input(k, port, channel) => {
+                return self.apply(
+                    Change::Edit(k, vec![(port, channel)], vec![]),
+                    recipe,
+                    refused,
+                    registry,
+                );
+            }
+            Change::Edit(k, inputs, settings) if inputs.is_empty() => {
+                return self.apply(Change::Settings(k, settings), recipe, refused, registry);
+            }
+            Change::Edit(k, inputs, settings) => {
                 let def = self.host.definition(self.lanes[k].id);
-                let Some(decl) = def.ports.iter().find(|p| p.name == port.as_str()) else {
-                    *refused = Some(format!("{} has no port {port}", def.name));
-                    return None;
-                };
-                match &channel {
-                    Some(c) if !self.channels.contains(c) => {
-                        *refused = Some(format!("the recording has no channel {c}"));
+                for (port, channel) in &inputs {
+                    let Some(decl) = def.ports.iter().find(|p| p.name == port.as_str()) else {
+                        *refused = Some(format!("{} has no port {port}", def.name));
                         return None;
+                    };
+                    match channel {
+                        Some(c) if !self.channels.contains(c) => {
+                            *refused = Some(format!("the recording has no channel {c}"));
+                            return None;
+                        }
+                        None if !decl.optional => {
+                            *refused = Some(format!("{port} needs a channel"));
+                            return None;
+                        }
+                        _ => {}
                     }
-                    None if !decl.optional => {
-                        *refused = Some(format!("{port} needs a channel"));
-                        return None;
-                    }
-                    _ => {}
                 }
                 *refused = None;
                 let id = self.host.name(self.lanes[k].id);
+                let tick = self.host.settings(self.lanes[k].id).tick();
                 let mut to = recipe.clone();
                 if let Some(a) = to.analyses.iter_mut().find(|a| a.id == id) {
-                    let at = a.inputs.iter().position(|(n, _)| *n == port);
-                    match (at, channel) {
-                        (Some(at), Some(c)) => a.inputs[at].1 = recipe::Input::Channel(c),
-                        (Some(at), None) => drop(a.inputs.remove(at)),
-                        (None, Some(c)) => a.inputs.push((port, recipe::Input::Channel(c))),
-                        (None, None) => {}
+                    for (port, channel) in inputs {
+                        let at = a.inputs.iter().position(|(n, _)| *n == port);
+                        match (at, channel) {
+                            (Some(at), Some(c)) => a.inputs[at].1 = recipe::Input::Channel(c),
+                            (Some(at), None) => drop(a.inputs.remove(at)),
+                            (None, Some(c)) => a.inputs.push((port, recipe::Input::Channel(c))),
+                            (None, None) => {}
+                        }
+                    }
+                    // Only where the form gave them: a port alone keeps the settings as they are.
+                    if !settings.is_empty() {
+                        a.settings = not_default(def, settings, tick);
                     }
                 }
                 return Some(to);

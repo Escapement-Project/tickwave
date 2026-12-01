@@ -1,21 +1,28 @@
-// A decoded view's side panel, under its rows: the selected item in full, an analysis's items as
-// a list, its text, and the Decoders tab. Every word of decoding in it comes from the decode
-// worker's answers; the panel sets them and its own controls' words, and fits them to its rows.
+// A decoded view's side panel, under its rows or beside them: the selected item in full, an
+// analysis's items as a list, its text, and the Decoders tab. Every word of decoding in it comes
+// from the decode worker's answers; the panel sets them and its own controls' words, and fits them
+// to its rows. Each tab's secondary actions are in its ⋯ menu, and each choice among several is
+// one control: a dropdown, or a list filtered as the reader types.
 
-import type { AnalysisInfo, ItemAt, ItemKey, ListPage, Selected, TextPage } from "../decode/protocol.ts";
+import type { AnalysisInfo, ItemAt, ItemKey, ListPage, Selected, SpanListed, TextPage } from "../decode/protocol.ts";
 import { sameKey } from "../render/decoded.ts";
 import { DECODERS_CSS, DecodersTab, type DecodersHost } from "./decoders.ts";
 import { el, held } from "./dom.ts";
+import { Menu, Picker, type Choice } from "./menu.ts";
 
 /** A list row's and a line of text's height, CSS pixels: what `--tickwave-panel-lines` counts. */
 export const PANEL_ROW = 18;
 /** The most lines the panel's content takes where the page sets none. */
 const LINES = 24;
+/** The fewest lines the panel beside the plot takes, however short the plot. */
+export const BESIDE_LINES = 12;
 /** Rows asked for at a time, past those on screen. */
 const PAGE = 64;
 /** The least time between two reads of the List or the Text as the decode's answers come, ms: a
  * pan's answers come a frame apart. */
 const REFRESH_MS = 100;
+/** How long a tab's line says it copied, ms. */
+const COPIED_MS = 2000;
 
 export const PANEL_CSS = `
 .panel { margin: 6px 10px 0 14px; font-size: 13px; line-height: ${PANEL_ROW}px; }
@@ -32,27 +39,34 @@ export const PANEL_CSS = `
 .panel .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .panel .quiet { color: var(--ink-2, GrayText); }
 .panel .note { color: var(--ink-2, GrayText); }
-.panel .steps-row { display: flex; justify-content: space-between; gap: 6px; padding-bottom: 4px; }
-.panel .steps-row .held { justify-items: start; }
-.panel .steps-row .next .held { justify-items: end; }
 .panel button.link { border: 0; padding: 0 2px; min-height: 0; text-decoration: underline; text-underline-offset: .2em; }
 /* A link in a grid reads from its column's start, as the values beside it do, not from its middle. */
 .panel .grid > button.link { justify-self: start; text-align: start; }
+/* A reader's link runs across the grid: its words name its role. */
+.panel .grid > button.link.whole { grid-column: 1 / -1; }
 .panel .heading { font-weight: 600; }
 /* Why the track marks it, in the ink it marks it with. */
 .panel .marked { color: var(--attention-ink, CanvasText); }
-.panel .cite { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
-.panel .cite button { border: 0; padding: 0 2px; min-height: 0; color: var(--ink-2, GrayText); text-decoration: underline;
-  text-underline-offset: .2em; }
+.panel .cite { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; }
+.panel .cite .citation { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .panel dl, .panel .grid { display: grid; grid-template-columns: max-content 1fr; gap: 0 12px; margin: 4px 0; }
 .panel dt { color: var(--ink-2, GrayText); }
 .panel dd { margin: 0; }
 .panel .elements { display: grid; grid-template-columns: max-content max-content 1fr; gap: 0 12px; }
 .panel details > summary { cursor: pointer; }
 .panel details > :not(summary) { margin-left: 14px; }
-.panel .choosers { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 4px; }
-.panel .choosers button { min-height: 22px; padding: 0 7px; font-size: 12px; }
-.panel .choosers button[aria-pressed=true] { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); border-color: var(--ink, CanvasText); }
+/* A tab's own controls: its choices, then what it last did and its menu at the line's end. Each
+   group keeps a line, and the bar wraps between groups where they don't fit side by side, so every
+   control reads whole and none goes to a line alone. */
+.panel .tab-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-bottom: 4px; }
+.panel .tab-bar .group { display: flex; align-items: center; gap: 6px; flex: none; }
+.panel .tab-bar .group.end { flex: 1 0 auto; }
+.panel .tab-bar .grow { flex: 1 1 0; min-width: 0; text-align: end; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--ink-2, GrayText); }
+.panel .tab-bar select, .panel .tab-bar button { flex: none; }
+.panel .tab-bar .spans { display: contents; }
+.panel .cite .menu-button { min-height: 22px; padding: 0 7px; }
+.panel .tab-note { min-height: ${PANEL_ROW}px; }
 .panel .rows { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .panel .rows:focus-visible { outline-offset: -2px; }
 .panel .spacer { position: relative; }
@@ -79,26 +93,36 @@ const HTML = `
     <button type="button" role="tab" id="panel-tab-text" aria-controls="panel-body" data-tab="text">Text</button>
     <button type="button" role="tab" id="panel-tab-decoders" aria-controls="panel-body" data-tab="decoders">Decoders</button>
   </div>
-  <button type="button" class="collapse" part="button" aria-controls="panel-body"><span class="held"><span class="shown"></span><span class="widest" aria-hidden="true">Close</span><span class="widest" aria-hidden="true">Open</span></span></button>
 </div>
 <div class="body" id="panel-body" role="tabpanel" part="panel-body"></div>`;
 
 type Tab = "selected" | "list" | "text" | "decoders";
 
+/** What the List lists: the window, as the tracks draw it, or a span decoded for it alone. */
+type ListedSpan = "window" | "selection" | "cursors" | "item";
+
+/** The spans the List can list besides the window, each null where there is none: the selection,
+ * from cursor A to B, and the selected item's where it is a summary, as a session is. */
+export interface ListSpans {
+  readonly selection: readonly [number, number] | null;
+  readonly cursors: readonly [number, number] | null;
+  readonly item: { readonly kind: string; readonly span: readonly [number, number] } | null;
+}
+
 /** What the panel asks of the view it sits in. */
 export interface PanelHost extends DecodersHost {
   /** The analyses as bound. */
   analyses(): readonly AnalysisInfo[];
-  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<ListPage | null>;
+  /** Rows of an analysis's List, over the span `listSpan` decoded where `span`, else the window. */
+  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null, span: boolean): Promise<ListPage | null>;
   /** Rows `lines` of the analysis's text, each line as rows of `columns` characters at most. */
   text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null>;
   /** Selects the item, bringing it into view where the window doesn't show it whole. */
   go(at: ItemAt): void;
   /** The recording's length as a time reads, at its finest step: as wide as an item's time gets. */
   widestTime(): string | null;
-  /** The selected item's previous or next of its kind, where the window's items hold none: whether
-   * one was found and selected. */
-  seek(which: "previous" | "next"): Promise<boolean>;
+  /** A span's length as a time reads. */
+  spanTime(start: number, end: number): string;
   /** Zooms the plot to the selected item, so its label shows. */
   frame(): void;
   /** Gives the focus back to the plot. */
@@ -108,16 +132,19 @@ export interface PanelHost extends DecodersHost {
   counted(analysis: number): boolean;
   /** The panel was shown, or put away. */
   shown(open: boolean): void;
+  /** The spans the List can list besides the window. */
+  spans(): ListSpans;
+  /** Has the decode decode `span` of the analysis's chain for the List, or with null lets that go:
+   * where it stands once decoded, too large, or let go. */
+  listSpan(analysis: number, span: readonly [number, number] | null): Promise<SpanListed | null>;
+  /** Where the List's span stands as the decode last said, while it decodes. */
+  listing(): SpanListed | null;
 }
 
 /** A row's gap between its time and its text, and its padding at either side, in CSS pixels, as
  * the panel's styles set them. */
 const TEXT_GAP = 12;
 const TEXT_PAD = 4;
-
-/** The List's Copy, and what it says once it has copied, for `COPIED_MS`. */
-const COPY = ["Copy", "Copied"] as const;
-const COPIED_MS = 2000;
 
 /** A virtual list's rows: those on screen drawn, fetched a page at a time. A higher version
  * drops the answers asked for before it. */
@@ -157,14 +184,32 @@ function moved(s: Selected, place: (k: number) => number | null): Selected | nul
   };
 }
 
+/** Saves `text` as a file named `name`, as a download, from a link put in `into` for the click. */
+function download(into: HTMLElement, name: string, text: string, type: string): void {
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  into.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 0);
+}
+
+/** A dropdown of a tab's bar, named for assistive tech, its options `[value, words]`. */
+function dropdown(key: string, name: string, options: readonly (readonly [string, string])[], value: string, change: (v: string) => void): HTMLSelectElement {
+  const s = el("select", null);
+  s.dataset.key = key;
+  s.setAttribute("aria-label", name);
+  s.append(...options.map(([v, words]) => new Option(words, v)));
+  s.value = value;
+  s.addEventListener("change", () => change(s.value));
+  return s;
+}
+
 export class DecodePanel {
   readonly el: HTMLElement;
   readonly #host: PanelHost;
   readonly #body: HTMLElement;
   readonly #tabs: HTMLButtonElement[];
-  readonly #collapse: HTMLButtonElement;
   #tab: Tab = "selected";
-  #collapsed = false;
   #selected: Selected | null = null;
   /** Why nothing is selected, where a selection asked for found nothing: Rust's words. */
   #why: string | null = null;
@@ -173,6 +218,14 @@ export class DecodePanel {
   #listed: number | null = null;
   #hidden = new Map<number, Set<number>>();
   #conditions = false;
+  /** The span the List lists: the window, or one decoded for it, from where to where. */
+  #span: ListedSpan = "window";
+  #spanAt: readonly [number, number] | null = null;
+  #spanWords = "";
+  /** Where the List's span stands: as the decode answered it, once decoded, too large or let go;
+   * while it decodes, as its progress says. */
+  #spanState: SpanListed | null = null;
+  #spanSeq = 0;
   #list: Paged<ListRow> = paged(0);
   /** The row the keys are on, and the selection's row where the list holds it. */
   #active = -1;
@@ -184,18 +237,20 @@ export class DecodePanel {
    * and the citation of the item it showed. */
   #shown = "";
   #shownCitation: string | null = null;
-  /** The List's Copy and Download, while it shows. */
-  #saving: HTMLButtonElement[] = [];
-  #copiedTimer = 0;
+  /** What a tab's line says it did, until `#saidUntil`. */
+  #said = "";
+  #saidUntil = 0;
+  #saidTimer = 0;
   /** The characters a Text row holds, as the panel was wide when the tab was drawn. */
   #columns = 0;
-  #copiedUntil = 0;
-  /** The steps a seek past the window found nothing for, for the item shown. */
-  #seekedNone = new Set<"previous" | "next">();
   /** When the List or the Text was last read again, and a read waiting for its turn. */
   #refreshedAt = -Infinity;
   #refreshTimer = 0;
   readonly #decoders: DecodersTab;
+  readonly #selectedMenu: Menu;
+  readonly #listMenu: Menu;
+  readonly #textMenu: Menu;
+  readonly #kinds: Picker;
 
   constructor(host: PanelHost) {
     this.#host = host;
@@ -206,16 +261,63 @@ export class DecodePanel {
     this.el.innerHTML = HTML;
     this.#body = this.el.querySelector(".body")!;
     this.#tabs = [...this.el.querySelectorAll<HTMLButtonElement>("[role=tab]")];
-    this.#collapse = this.el.querySelector(".collapse")!;
-    this.#decoders = new DecodersTab(host, () => this.#drawDecoders());
+    const boundary = () => host.boundary();
+    this.#decoders = new DecodersTab(host, () => this.#drawDecoders(), boundary);
     for (const t of this.#tabs) t.addEventListener("click", () => this.#choose(t.dataset.tab as Tab, false));
     this.el.querySelector("[role=tablist]")!.addEventListener("keydown", (e) => this.#tabKey(e as KeyboardEvent));
-    this.#collapse.addEventListener("click", () => this.#setCollapsed(!this.#collapsed));
     this.el.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
       this.#host.back();
     });
+    this.#selectedMenu = new Menu(
+      "selected",
+      "More for the selected item",
+      () => {
+        const s = this.#selected;
+        return [
+          { label: "Copy the citation", disabled: !s, run: () => s && this.#host.copy(s.citation) },
+          { label: "Copy as text", disabled: !s, run: () => s && this.#host.copy(s.text) },
+          { label: "Zoom to it", gesture: "double-click", disabled: !s, run: () => this.#host.frame() },
+        ];
+      },
+      boundary,
+    );
+    this.#selectedMenu.button.dataset.key = "menu";
+    this.#listMenu = new Menu(
+      "list",
+      "More for the List",
+      () => {
+        const l = this.#list;
+        const none = !l.answered || l.reading || l.total === 0;
+        const id = this.#host.analyses()[this.#listAnalysis()]?.id ?? "items";
+        return [
+          { label: "Copy the rows", disabled: none, run: () => void this.#copyRows() },
+          { label: `Download as ${id}.tsv`, disabled: none, run: () => void this.#saveRows(`${id}.tsv`) },
+        ];
+      },
+      boundary,
+    );
+    this.#listMenu.button.dataset.key = "menu";
+    this.#textMenu = new Menu(
+      "text",
+      "More for the text",
+      () => {
+        const t = this.#text;
+        const none = !t.answered || t.reading || t.total === 0;
+        const a = this.#textAnalysis();
+        const id = (a !== null && this.#host.analyses()[a]?.id) || "text";
+        return [
+          { label: "Copy the text", disabled: none, run: () => void this.#copyText() },
+          { label: `Download as ${id}.txt`, disabled: none, run: () => void this.#saveText(`${id}.txt`) },
+        ];
+      },
+      boundary,
+    );
+    this.#textMenu.button.dataset.key = "menu";
+    this.#kinds = new Picker("list", "Kinds", (typed) => this.#kindChoices(typed), (c) => this.#takeKind(c), boundary, true);
+    this.#kinds.button.dataset.key = "kinds";
+    this.el.append(this.#selectedMenu.list, this.#listMenu.list, this.#textMenu.list, this.#kinds.list, ...this.#decoders.lists);
     this.#renderBar();
   }
 
@@ -223,11 +325,10 @@ export class DecodePanel {
     return !this.el.hidden;
   }
 
-  /** The panel shown and expanded, as a selection opens it, on tab `tab` where given. */
+  /** The panel shown, as a selection opens it, on tab `tab` where given. */
   open(tab: Tab | null = null): void {
-    const was = !this.el.hidden && !this.#collapsed && (tab === null || tab === this.#tab);
+    const was = !this.el.hidden && (tab === null || tab === this.#tab);
     this.el.hidden = false;
-    this.#collapsed = false;
     if (tab !== null) this.#tab = tab;
     this.#renderBar();
     if (!was) {
@@ -250,9 +351,13 @@ export class DecodePanel {
     this.#drawDecoders();
   }
 
-  /** Put away, as it was, until opened again. */
+  /** Put away, as it was, until opened again. The List's span is let go. */
   close(): void {
     this.el.hidden = true;
+    for (const p of [this.#selectedMenu, this.#listMenu, this.#textMenu, this.#kinds]) p.close(false);
+    this.#decoders.closeLists();
+    this.#decoders.release();
+    this.#toWindow();
     this.#host.shown(false);
   }
 
@@ -261,7 +366,6 @@ export class DecodePanel {
     clearTimeout(this.#refreshTimer);
     this.#refreshTimer = 0;
     this.el.hidden = true;
-    this.#collapsed = false;
     this.#tab = "selected";
     this.#selected = null;
     this.#why = null;
@@ -269,6 +373,10 @@ export class DecodePanel {
     this.#texted = null;
     this.#hidden.clear();
     this.#conditions = false;
+    this.#span = "window";
+    this.#spanAt = null;
+    this.#spanState = null;
+    this.#spanSeq++;
     this.#shown = "";
     this.#shownCitation = null;
     this.#decoders.reset();
@@ -279,7 +387,8 @@ export class DecodePanel {
 
   /** The analyses were added, left out or bound afresh: the selection, and the analyses the List
    * and the Text show, keep what they stood for at `place` of their place before, which is null
-   * for one left out; one left out goes. The panel stays as it is, on its tab. */
+   * for one left out; one left out goes. The List's span is decoded again for the analyses as
+   * they are. The panel stays as it is, on its tab. */
   tracksChanged(place: (k: number) => number | null): void {
     const s = this.#selected;
     this.#selected = s && moved(s, place);
@@ -292,7 +401,8 @@ export class DecodePanel {
     this.#shown = "";
     this.#list = paged(this.#list.version + 1);
     this.#text = paged(this.#text.version + 1);
-    if (!this.el.hidden && !this.#collapsed) this.#render();
+    if (this.#spanAt) this.#askSpan();
+    if (!this.el.hidden) this.#render();
   }
 
   /** The analyses as bound changed: the Decoders tab says so where it shows. */
@@ -300,9 +410,17 @@ export class DecodePanel {
     this.#drawDecoders();
   }
 
-  /** The passes went on, or an alias's state changed: the Decoders tab says so where it shows. */
+  /** The passes went on, or an alias's state changed: the Decoders tab says so where it shows,
+   * and the List how far its span has decoded. */
   progressed(): void {
     if (this.#decodersShown()) this.#decoders.progressed(this.#body);
+    if (this.#spanAt && this.#listShown()) {
+      const now = this.#host.listing();
+      const s = this.#spanState;
+      // The answer once final; until then the pushes say how far.
+      if (now && (!s || s.state === "decoding" || s.state === "waiting")) this.#spanState = now;
+      this.#drawList();
+    }
   }
 
   aliased(): void {
@@ -310,7 +428,11 @@ export class DecodePanel {
   }
 
   #decodersShown(): boolean {
-    return this.#tab === "decoders" && !this.el.hidden && !this.#collapsed;
+    return this.#tab === "decoders" && !this.el.hidden;
+  }
+
+  #listShown(): boolean {
+    return this.#tab === "list" && !this.el.hidden;
   }
 
   #drawDecoders(): void {
@@ -324,18 +446,28 @@ export class DecodePanel {
     const listed = this.#listAnalysis();
     this.#selected = s;
     this.#why = s ? null : why;
-    if (this.el.hidden || this.#collapsed) return;
+    if (this.el.hidden) return;
     if (this.#tab === "selected") {
       if (JSON.stringify([s, this.#why]) !== this.#shown) this.#renderSelected();
     } else if (this.#tab === "list" && listed !== this.#listAnalysis()) this.#renderList();
-    else if (this.#tab === "list" && moved) this.#fetchList(true, true);
-    else if (this.#tab === "text") this.#drawRows();
+    else if (this.#tab === "list" && moved) {
+      // The span choices follow the selection: the selected session's comes and goes with it.
+      this.#renderSpans();
+      this.#fetchList(true, true);
+    } else if (this.#tab === "text") this.#drawRows();
+  }
+
+  /** The selection, or the cursors, moved: the List's span choices follow them. */
+  marksChanged(): void {
+    if (this.#listShown()) this.#renderSpans();
   }
 
   /** What the decode holds changed: the list and the text read again where they show, at most
    * every `REFRESH_MS`, and once more after the last change. */
   refresh(): void {
-    if (this.el.hidden || this.#collapsed || (this.#tab !== "list" && this.#tab !== "text") || this.#refreshTimer) return;
+    if (this.el.hidden || (this.#tab !== "list" && this.#tab !== "text") || this.#refreshTimer) return;
+    // A span decoded for the List alone changes with no window.
+    if (this.#tab === "list" && this.#spanAt) return;
     const wait = this.#refreshedAt + REFRESH_MS - performance.now();
     if (wait > 0) {
       this.#refreshTimer = window.setTimeout(() => {
@@ -356,21 +488,23 @@ export class DecodePanel {
     }
   }
 
-  /** The most the content takes, from `--tickwave-panel-lines`, read through the cascade each
-   * layout: under it, the content's own height. */
-  layout(): void {
-    const lines = Math.round(parseFloat(getComputedStyle(this.el).getPropertyValue("--tickwave-panel-lines")));
-    const n = Number.isFinite(lines) && lines >= 1 ? Math.min(lines, 200) : LINES;
-    if (n === this.#lines && this.#body.style.maxHeight) return;
-    this.#lines = n;
-    this.#body.style.maxHeight = `${n * PANEL_ROW}px`;
+  /** The most the content takes: under the plot, from `--tickwave-panel-lines`, read through the
+   * cascade each layout, the content's own height under it; beside the plot, `height`, the room
+   * the view gives it, at least `BESIDE_LINES` lines. */
+  layout(height: number | null = null): void {
+    let px: number;
+    if (height !== null) {
+      px = Math.max(BESIDE_LINES * PANEL_ROW, Math.floor(height));
+      this.#lines = Math.floor(px / PANEL_ROW);
+    } else {
+      const lines = Math.round(parseFloat(getComputedStyle(this.el).getPropertyValue("--tickwave-panel-lines")));
+      this.#lines = Number.isFinite(lines) && lines >= 1 ? Math.min(lines, 200) : LINES;
+      px = this.#lines * PANEL_ROW;
+    }
+    const max = `${px}px`;
+    if (this.#body.style.maxHeight === max) return;
+    this.#body.style.maxHeight = max;
     if (!this.el.hidden) this.#drawRows();
-  }
-
-  #setCollapsed(collapsed: boolean): void {
-    this.#collapsed = collapsed;
-    this.#renderBar();
-    if (!collapsed) this.#render();
   }
 
   #renderBar(): void {
@@ -379,17 +513,12 @@ export class DecodePanel {
       t.setAttribute("aria-selected", String(on));
       t.tabIndex = on ? 0 : -1;
     }
-    this.#body.hidden = this.#collapsed;
     this.#body.setAttribute("aria-labelledby", `panel-tab-${this.#tab}`);
-    const word = this.#collapsed ? "Open" : "Close";
-    this.#collapse.setAttribute("aria-expanded", String(!this.#collapsed));
-    this.#collapse.setAttribute("aria-label", `${word} the panel`);
-    this.#collapse.querySelector(".shown")!.textContent = word;
   }
 
   #choose(tab: Tab, focus: boolean): void {
-    if (this.#collapsed) this.#setCollapsed(false);
     if (tab !== this.#tab) {
+      if (this.#tab === "decoders") this.#decoders.release();
       this.#tab = tab;
       this.#renderBar();
       this.#render();
@@ -419,6 +548,42 @@ export class DecodePanel {
     else this.#drawDecoders();
   }
 
+  /** `words` on the shown tab's line for `COPIED_MS`, as a copy or a download says it is done. */
+  #say(words: string): void {
+    this.#said = words;
+    this.#saidUntil = performance.now() + COPIED_MS;
+    const line = () => this.#body.querySelector<HTMLElement>(".tab-bar .grow");
+    const l = line();
+    if (l) l.textContent = words;
+    clearTimeout(this.#saidTimer);
+    this.#saidTimer = window.setTimeout(() => {
+      const now = line();
+      if (now && now.textContent === words) now.textContent = "";
+    }, COPIED_MS);
+  }
+
+  /** The line a tab's bar says what it last did on, empty unless it has just done it. */
+  #saidLine(): HTMLElement {
+    const g = el("span", "grow", performance.now() < this.#saidUntil ? this.#said : "");
+    g.setAttribute("role", "status");
+    return g;
+  }
+
+  /** The control with the focus in the body, by its key, before the body is drawn again. */
+  #focusedKey(): string | null {
+    const active = (this.el.getRootNode() as ShadowRoot | Document).activeElement as HTMLElement | null;
+    return active && this.#body.contains(active) ? (active.dataset.key ?? null) : null;
+  }
+
+  /** The focus back on the control of key `key`, drawn again; where it is gone or disabled, on
+   * the tab, rather than falling to the page. */
+  #refocus(key: string | null): void {
+    if (key === null) return;
+    const again = [...this.#body.querySelectorAll<HTMLElement>("[data-key]")].find((e) => e.dataset.key === key);
+    const tab = this.#tabs.find((t) => t.dataset.tab === this.#tab)!;
+    (again && !(again as HTMLButtonElement).disabled ? again : tab).focus({ preventScroll: true });
+  }
+
   // Selected -------------------------------------------------------------------------------------
 
   /** Selected drawn afresh. The control the focus is on keeps it, by its name, and for the same
@@ -426,61 +591,21 @@ export class DecodePanel {
   #renderSelected(): void {
     const s = this.#selected;
     const same = s !== null && s.citation === this.#shownCitation;
-    if (!same) this.#seekedNone.clear();
     this.#shown = JSON.stringify([s, this.#why]);
     this.#shownCitation = s?.citation ?? null;
-    const active = (this.el.getRootNode() as ShadowRoot | Document).activeElement as HTMLElement | null;
-    const focused = active && this.#body.contains(active) ? (active.dataset.key ?? null) : null;
+    const focused = this.#focusedKey();
     const opened = new Set(same ? [...this.#body.querySelectorAll<HTMLElement>("details[open] > summary")].map((e) => e.dataset.key) : []);
     const scrolled = same ? (this.#body.querySelector(".scroll")?.scrollTop ?? 0) : 0;
-    const kinds = s ? (this.#host.analyses()[s.analysis]?.kinds ?? [s.kind]) : [];
-    const step = (which: "previous" | "next") => {
-      const at = s?.[which] ?? null;
-      const word = (k: string) => (which === "previous" ? `◂ previous ${k}` : `next ${k} ▸`);
-      const b = el("button", which);
-      b.dataset.key = which;
-      b.type = "button";
-      b.append(held(word(s?.kind ?? ""), kinds.map(word)));
-      // Where the window's items hold no other of its kind, the step looks past the window, if the
-      // decode's tally of the whole recording says its row has one there.
-      b.disabled = s === null || (at === null && (!s.beyond[which] || this.#seekedNone.has(which)));
-      b.addEventListener("click", () => {
-        if (at) this.#host.go(at);
-        else
-          void this.#host.seek(which).then((found) => {
-            if (found) return;
-            this.#seekedNone.add(which);
-            // Drawn again, so the focus on it goes to the tab as the step is disabled.
-            this.#renderSelected();
-          });
-      });
-      return b;
-    };
-    const steps = el("div", "steps-row");
-    steps.append(step("previous"), step("next"));
     const scroll = el("div", "scroll");
     if (!s) {
+      this.#selectedMenu.close(false);
       scroll.append(el("p", "note", this.#why ?? "Select an item on a track to see it here."));
       this.#body.replaceChildren(scroll);
+      this.#refocus(focused);
       return;
     }
     const cite = el("div", "cite");
-    const copy = el("button", null, "copy");
-    copy.dataset.key = "copy";
-    copy.type = "button";
-    copy.title = "Copy the citation";
-    copy.addEventListener("click", () => this.#host.copy(s.citation));
-    const all = el("button", null, "copy item");
-    all.dataset.key = "copy item";
-    all.type = "button";
-    all.title = "Copy this tab as text";
-    all.addEventListener("click", () => this.#host.copy(s.text));
-    const zoom = el("button", null, "zoom to it");
-    zoom.dataset.key = "zoom to it";
-    zoom.type = "button";
-    zoom.title = "Zoom the plot to this item, so its label shows";
-    zoom.addEventListener("click", () => this.#host.frame());
-    cite.append(el("span", "quiet citation", s.citation), copy, all, zoom);
+    cite.append(el("span", "quiet citation", s.citation), this.#selectedMenu.button);
     scroll.append(el("div", "heading", s.heading), el("div", "figures when", s.when), el("div", "status", s.status));
     if (s.marked) scroll.append(el("div", "marked", s.marked));
     scroll.append(cite);
@@ -501,7 +626,7 @@ export class DecodePanel {
       scroll.append(d);
     }
     for (const u of s.unknowns) scroll.append(el("p", "quiet", u));
-    if (s.links.length > 0) {
+    if (s.links.length > 0 || s.readers.length > 0) {
       const g = el("div", "grid links");
       for (const l of s.links) {
         g.append(el("span", "quiet", l.role));
@@ -518,19 +643,16 @@ export class DecodePanel {
           g.append(b);
         } else g.append(named);
       }
+      // Each item that reads it, by its title, which names how; selecting it shows its fields.
+      for (const r of s.readers) {
+        const b = el("button", "link whole", r.title);
+        b.dataset.key = `reader ${r.title}`;
+        b.type = "button";
+        b.title = r.fields.map(([n, v]) => `${n}: ${v}`).join("\n");
+        b.addEventListener("click", () => this.#host.go(r.at));
+        g.append(b);
+      }
       scroll.append(g);
-    }
-    for (const r of s.readers) {
-      const d = el("details", "reader");
-      const summary = el("summary", null, r.title);
-      summary.dataset.key = `reader ${r.title}`;
-      d.append(summary, this.#grid(r.fields));
-      const b = el("button", null, "select it");
-      b.dataset.key = `select ${r.title}`;
-      b.type = "button";
-      b.addEventListener("click", () => this.#host.go(r.at));
-      d.append(b);
-      scroll.append(d);
     }
     if (s.moreReaders) scroll.append(el("p", "quiet", s.moreReaders));
     // Last, so it moves nothing when it goes.
@@ -538,14 +660,9 @@ export class DecodePanel {
     for (const summary of scroll.querySelectorAll<HTMLElement>("details > summary")) {
       if (opened.has(summary.dataset.key)) (summary.parentElement as HTMLDetailsElement).open = true;
     }
-    this.#body.replaceChildren(steps, scroll);
+    this.#body.replaceChildren(scroll);
     scroll.scrollTop = scrolled;
-    if (focused === null) return;
-    // Where that control is gone or disabled, as previous is at the first item, the focus stays in
-    // the panel on its tab rather than falling to the page.
-    const again = [...this.#body.querySelectorAll<HTMLElement>("[data-key]")].find((e) => e.dataset.key === focused);
-    const tab = this.#tabs.find((t) => t.dataset.tab === "selected")!;
-    (again && !(again as HTMLButtonElement).disabled ? again : tab).focus({ preventScroll: true });
+    this.#refocus(focused);
   }
 
   #grid(fields: readonly (readonly [string, string])[]): HTMLElement {
@@ -563,65 +680,38 @@ export class DecodePanel {
     return Math.min(a, Math.max(0, n - 1));
   }
 
-  /** The List drawn afresh, for its analysis and its filters as they are. */
+  /** The List drawn afresh, for its analysis, span and filters as they are. */
   #renderList(): void {
+    const focused = this.#focusedKey();
     const analyses = this.#host.analyses();
     const a = this.#listAnalysis();
     const info = analyses[a];
-    const choosers = el("div", "choosers");
+    const bar = el("div", "tab-bar");
     if (analyses.length > 1) {
-      for (const [k, an] of analyses.entries()) {
-        choosers.append(this.#toggle(an.label, k === a, () => {
-          this.#listed = k;
-          this.#renderList();
-        }));
-      }
+      bar.append(
+        dropdown(
+          "analysis",
+          "Analysis",
+          analyses.map((x, k) => [String(k), x.label] as const),
+          String(a),
+          (v) => {
+            this.#listed = Number(v);
+            if (this.#spanAt) this.#askSpan();
+            this.#renderList();
+          },
+        ),
+      );
     }
-    const hidden = this.#hidden.get(a) ?? new Set<number>();
-    for (const [k, name] of (info?.kinds ?? []).entries()) {
-      choosers.append(this.#toggle(name, !hidden.has(k), () => {
-        const h = new Set(hidden);
-        if (h.has(k)) h.delete(k);
-        else h.add(k);
-        this.#hidden.set(a, h);
-        this.#renderList();
-      }));
-    }
-    const marked = this.#toggle("marked only", this.#conditions, () => {
-      this.#conditions = !this.#conditions;
-      this.#renderList();
-    });
-    marked.title = "Only the items marked on their tracks: those decoding cut short, or that hold a value it couldn't know";
-    // As wide as "Copied", so the word that says it copied moves nothing.
-    const copy = el("button", null);
-    // A List drawn again while it says it copied says so still.
-    copy.append(held(performance.now() < this.#copiedUntil ? COPY[1] : COPY[0], COPY));
-    copy.type = "button";
-    copy.dataset.key = "copy rows";
-    copy.title = "Copy the rows shown as text, a header and then a row a line, the columns tab-separated";
-    copy.addEventListener("click", () =>
-      void this.#rowsText().then((t) => {
-        if (t === null) return;
-        this.#host.copy(t);
-        const words = () => this.#body.querySelector("[data-key='copy rows'] .held > span:not(.widest)");
-        words()!.textContent = COPY[1];
-        this.#copiedUntil = performance.now() + COPIED_MS;
-        clearTimeout(this.#copiedTimer);
-        this.#copiedTimer = window.setTimeout(() => {
-          const w = words();
-          if (w) w.textContent = COPY[0];
-        }, COPIED_MS);
-      }),
-    );
-    const save = el("button", null, "Download");
-    save.type = "button";
-    save.dataset.key = "download rows";
-    save.title = "Download the rows shown as a tab-separated text file, a header first";
-    save.addEventListener("click", () => void this.#rowsText().then((t) => t !== null && this.#download(`${info?.id ?? "items"}.tsv`, t)));
-    // Nothing to copy until the List holds a row.
-    copy.disabled = save.disabled = true;
-    this.#saving = [copy, save];
-    choosers.append(marked, copy, save);
+    // Two groups that each keep a line: what the List lists, and how; the bar wraps between them.
+    const spans = el("span", "spans");
+    const which = el("span", "group");
+    which.append(...bar.childNodes, spans);
+    const how = el("span", "group end");
+    how.append(this.#kinds.button, this.#saidLine(), this.#listMenu.button);
+    bar.append(which, how);
+    this.#sayKinds();
+    const note = el("div", "note tab-note");
+    note.setAttribute("aria-live", "polite");
     const rows = el("div", "rows");
     rows.tabIndex = 0;
     rows.setAttribute("role", "listbox");
@@ -630,18 +720,144 @@ export class DecodePanel {
     rows.addEventListener("scroll", () => this.#drawRows());
     rows.addEventListener("keydown", (e) => this.#listKey(e));
     this.#rowsEl = rows;
-    this.#body.replaceChildren(choosers, rows);
-    const kinds = info?.kinds ?? [];
-    if (kinds.length > 1) {
-      const widest = held(kinds[0], kinds);
-      rows.append(widest);
-      rows.style.setProperty("--kind-width", `${Math.ceil(widest.getBoundingClientRect().width)}px`);
-      widest.remove();
+    this.#body.replaceChildren(bar, note, rows);
+    this.#renderSpans();
+    this.#kindWidth();
+    this.#relist();
+    this.#refocus(focused);
+  }
+
+  /** The span dropdown: the window, and each span there is to list besides it; the one listed
+   * stays while it is, whatever the marks do since. */
+  #renderSpans(): void {
+    const into = this.#body.querySelector<HTMLElement>(".tab-bar .spans");
+    if (!into) return;
+    const { selection, cursors, item } = this.#host.spans();
+    const options: [string, string][] = [["window", "the window"]];
+    if (selection || this.#span === "selection") options.push(["selection", "the selection"]);
+    if (cursors || this.#span === "cursors") options.push(["cursors", "A to B"]);
+    if (item) options.push(["item", `the ${item.kind}`]);
+    else if (this.#span === "item") options.push(["item", this.#spanWords]);
+    const had = into.querySelector("select");
+    const focus = had && (had.getRootNode() as ShadowRoot | Document).activeElement === had;
+    const s = dropdown("span", "Items over", options, this.#span, (v) => this.#chooseSpan(v as ListedSpan));
+    into.replaceChildren(s);
+    if (focus) s.focus({ preventScroll: true });
+  }
+
+  /** Lists `span`: the window again, its own chain let go, or a span decoded for the List. */
+  #chooseSpan(span: ListedSpan): void {
+    if (span === "window") {
+      this.#toWindow();
+      this.#relist();
+      return;
     }
+    const { selection, cursors, item } = this.#host.spans();
+    const at = span === "selection" ? selection : span === "cursors" ? cursors : (item?.span ?? null);
+    if (!at) return;
+    this.#span = span;
+    this.#spanAt = at;
+    this.#spanWords = span === "item" && item ? `the ${item.kind}` : "";
+    this.#askSpan();
+    this.#relist();
+  }
+
+  /** The List back on the window, the span decoded for it let go. */
+  #toWindow(): void {
+    if (!this.#spanAt) return;
+    const a = this.#listAnalysis();
+    this.#span = "window";
+    this.#spanAt = null;
+    this.#spanState = null;
+    this.#spanSeq++;
+    void this.#host.listSpan(a, null).catch(() => {});
+  }
+
+  /** Asks the decode for the List's span over the analysis listed; once it is listed, or too
+   * large, the List shows it. */
+  #askSpan(): void {
+    const at = this.#spanAt;
+    if (!at) return;
+    const seq = ++this.#spanSeq;
+    this.#spanState = { state: "decoding", done: 0, items: null, atMost: null };
+    void this.#host.listSpan(this.#listAnalysis(), at).then(
+      (got) => {
+        if (seq !== this.#spanSeq) return;
+        this.#spanState = got;
+        if (got?.state === "dropped") this.#toWindow();
+        if (this.#listShown()) this.#relist();
+      },
+      () => {
+        if (seq !== this.#spanSeq) return;
+        this.#toWindow();
+        if (this.#listShown()) this.#renderList();
+      },
+    );
+  }
+
+  /** The List read afresh: its rows asked for again, from the top or the selection's row. */
+  #relist(): void {
     this.#list = paged(this.#list.version + 1);
     this.#active = -1;
     this.#picked = null;
+    if (this.#spanAt && this.#spanState?.state !== "listed") {
+      this.#drawList();
+      return;
+    }
     this.#fetchList(true, true);
+  }
+
+  /** The kinds' column as wide as the analysis's widest kind. */
+  #kindWidth(): void {
+    const rows = this.#rowsEl;
+    const kinds = this.#host.analyses()[this.#listAnalysis()]?.kinds ?? [];
+    if (!rows || kinds.length < 2) return;
+    const widest = held(kinds[0], kinds);
+    rows.append(widest);
+    rows.style.setProperty("--kind-width", `${Math.ceil(widest.getBoundingClientRect().width)}px`);
+    widest.remove();
+  }
+
+  /** The Kinds button's words: how many kinds are listed, and whether only the marked items,
+   * set as wide as the widest it can say. */
+  #sayKinds(): void {
+    const kinds = this.#host.analyses()[this.#listAnalysis()]?.kinds ?? [];
+    const n = kinds.length;
+    const hidden = this.#hidden.get(this.#listAnalysis())?.size ?? 0;
+    // "Marked" for "Kinds" where the List shows only the marked items of those kinds.
+    const words = (shown: number, marked: boolean) => `${marked ? "Marked" : "Kinds"}: ${shown === n ? `all ${n}` : `${shown} of ${n}`}`;
+    const forms = [true, false].flatMap((m) => [words(n, m), ...(n > 1 ? [words(n - 1, m)] : [])]);
+    this.#kinds.say(words(n - hidden, this.#conditions), forms);
+    const named = `${words(n - hidden, false)}${this.#conditions ? ", marked only" : ""}`;
+    this.#kinds.button.setAttribute("aria-label", `${named}: choose which the List shows`);
+  }
+
+  /** The Kinds list's choices for what was typed, ranked as every filter ranks: "marked only",
+   * then each kind, ticked where the List shows it. */
+  async #kindChoices(typed: string): Promise<Choice[]> {
+    const a = this.#listAnalysis();
+    const kinds = this.#host.analyses()[a]?.kinds ?? [];
+    const hidden = this.#hidden.get(a) ?? new Set<number>();
+    const all: Choice[] = [
+      { id: "marked", label: "marked only", hint: "items marked on their tracks", checked: this.#conditions },
+      ...kinds.map((k, i) => ({ id: `kind ${i}`, label: k, checked: !hidden.has(i) })),
+    ];
+    const ranked = await this.#host.rank(typed, all.map((c) => c.label));
+    return ranked.order.map((k, i) => ({ ...all[k], matched: ranked.matched[i] }));
+  }
+
+  #takeKind(c: Choice): void {
+    const a = this.#listAnalysis();
+    if (c.id === "marked") this.#conditions = !this.#conditions;
+    else {
+      const k = Number(c.id.slice(5));
+      const h = new Set(this.#hidden.get(a) ?? []);
+      if (h.has(k)) h.delete(k);
+      else h.add(k);
+      this.#hidden.set(a, h);
+    }
+    this.#sayKinds();
+    this.#relist();
   }
 
   /** Every row the List shows, as its kinds and "marked only" leave them, as text: a header that
@@ -651,37 +867,28 @@ export class DecodePanel {
   async #rowsText(): Promise<string | null> {
     const a = this.#listAnalysis();
     const hidden = [...(this.#hidden.get(a) ?? [])];
-    const first = await this.#host.list(a, hidden, this.#conditions, [0, 1], null);
+    const span = this.#spanAt !== null;
+    const first = await this.#host.list(a, hidden, this.#conditions, [0, 1], null, span);
     if (!first || first.reading) return null;
-    const page = await this.#host.list(a, hidden, this.#conditions, [0, first.total], null);
+    const page = await this.#host.list(a, hidden, this.#conditions, [0, first.total], null, span);
     if (!page || page.reading || page.header === null) return null;
     // Rows and header as present writes them, as egui's List copies them.
     return [page.header, ...page.rows.map((r) => r.tabbed)].map((l) => `${l}\n`).join("");
   }
 
-  /** Saves `text` as a file named `name`, as a download. */
-  #download(name: string, text: string): void {
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type: "text/tab-separated-values" })), download: name });
-    this.#body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 0);
+  async #copyRows(): Promise<void> {
+    const t = await this.#rowsText();
+    if (t === null) return;
+    this.#host.copy(t);
+    const n = t.split("\n").length - 2;
+    this.#say(`Copied ${n.toLocaleString("en-US")} ${n === 1 ? "row" : "rows"}`);
   }
 
-  /** A chip of the List's: pressed, the List is drawn again, the focus on the chip as it was. */
-  #toggle(text: string, on: boolean, click: () => void): HTMLButtonElement {
-    const b = el("button", null, text);
-    b.type = "button";
-    b.dataset.key = `chip ${text}`;
-    b.setAttribute("aria-pressed", String(on));
-    b.addEventListener("click", () => {
-      const had = (b.getRootNode() as ShadowRoot | Document).activeElement === b;
-      click();
-      if (!had) return;
-      const again = [...this.#body.querySelectorAll<HTMLElement>("[data-key]")].find((e) => e.dataset.key === b.dataset.key);
-      again?.focus({ preventScroll: true });
-    });
-    return b;
+  async #saveRows(name: string): Promise<void> {
+    const t = await this.#rowsText();
+    if (t === null) return;
+    download(this.#body, name, t, "text/tab-separated-values");
+    this.#say(`Saved ${name}`);
   }
 
   /** Asks for the rows on screen and a page past them not held yet. With `find`, also where the
@@ -690,6 +897,8 @@ export class DecodePanel {
   #fetchList(find = false, scroll = false): void {
     const a = this.#listAnalysis();
     const hidden = [...(this.#hidden.get(a) ?? [])];
+    const span = this.#spanAt !== null;
+    if (span && this.#spanState?.state !== "listed") return;
     const s = this.#selected;
     const item = find && s && s.analysis === a ? s.key : null;
     const [from, to] = this.#onScreen();
@@ -698,7 +907,7 @@ export class DecodePanel {
     const list = this.#list;
     const version = list.version;
     for (let i = start; i < start + PAGE; i++) list.asked.add(i);
-    void this.#host.list(a, hidden, this.#conditions, [start, start + PAGE], item).then((page) => {
+    void this.#host.list(a, hidden, this.#conditions, [start, start + PAGE], item, span).then((page) => {
       if (!page || this.#list.version !== version || this.#tab !== "list") return;
       list.answered = true;
       list.total = page.total;
@@ -738,24 +947,42 @@ export class DecodePanel {
 
   /** The rows on screen, those held drawn; any not held asked for. */
   #drawRows(): void {
-    const r = this.#rowsEl;
-    if (!r) return;
-    if (this.#tab === "list") this.#drawList(r);
-    else if (this.#tab === "text") this.#drawText(r);
+    if (this.#tab === "list") this.#drawList();
+    else if (this.#tab === "text" && this.#rowsEl) this.#drawText(this.#rowsEl);
   }
 
-  #drawList(r: HTMLElement): void {
+  /** What the List's line says: how its span stands while it isn't listed, else why it shows no
+   * rows; empty while it shows them. */
+  #listSays(): string {
     const list = this.#list;
+    const at = this.#spanAt;
+    const s = this.#spanState;
+    if (at && s?.state !== "listed") {
+      const length = this.#host.spanTime(at[0], at[1]);
+      if (s?.state === "too many") {
+        const [n, most] = [s.items ?? 0, s.atMost ?? 0].map((x) => x.toLocaleString("en-US"));
+        return `This span holds about ${n} items, and the List decodes ${most} at most: choose a shorter span.`;
+      }
+      if (s?.state === "waiting") return `Waiting for the decode to reach the end of the ${length} span: until then nothing counts its items.`;
+      const done = s?.done ?? 0;
+      return `Decoding ${length} for the List: ${Math.floor(done * 100)} %`;
+    }
+    if (list.reading) return "Still reading the decode.";
+    if (!list.answered || list.total > 0) return "";
+    // Zoomed out, the window counts the items rather than holding them.
+    if (at) return "No items in this span.";
+    return this.#host.counted(this.#listAnalysis()) ? "Zoom in to list items." : "No items here.";
+  }
+
+  #drawList(): void {
+    const r = this.#rowsEl;
+    if (!r) return;
+    const list = this.#list;
+    const note = this.#body.querySelector<HTMLElement>(".tab-note");
+    const say = this.#listSays();
+    if (note && note.textContent !== say) note.textContent = say;
     const spacer = r.querySelector<HTMLElement>(".spacer")!;
     spacer.style.height = `${list.total * PANEL_ROW}px`;
-    const note = this.#body.querySelector(".note");
-    // Zoomed out, the window counts the items rather than holding them.
-    const empty = this.#host.counted(this.#listAnalysis()) ? "Zoom in to list items." : "No items here.";
-    const say = list.reading ? "Still reading the decode." : list.answered && list.total === 0 ? empty : null;
-    for (const b of this.#saving) b.disabled = !list.answered || list.reading || list.total === 0;
-    if (say && !note) this.#body.append(el("p", "note", say));
-    else if (say && note) note.textContent = say;
-    else note?.remove();
     const [from, to] = this.#onScreen();
     const shown: HTMLElement[] = [];
     for (let i = from; i < Math.min(to, list.total); i++) {
@@ -848,24 +1075,32 @@ export class DecodePanel {
   }
 
   #renderText(): void {
+    const focused = this.#focusedKey();
     const a = this.#textAnalysis();
     if (a === null) {
+      this.#textMenu.close(false);
       this.#body.replaceChildren(el("p", "note", "No analysis here reads as text."));
+      this.#refocus(focused);
       return;
     }
     const analyses = this.#host.analyses();
     const texted = analyses.flatMap((x, k) => (x.text ? [k] : []));
-    const parts: HTMLElement[] = [];
+    const bar = el("div", "tab-bar");
     if (texted.length > 1) {
-      const choosers = el("div", "choosers");
-      for (const k of texted) {
-        choosers.append(this.#toggle(analyses[k].label, k === a, () => {
-          this.#texted = k;
-          this.#renderText();
-        }));
-      }
-      parts.push(choosers);
+      bar.append(
+        dropdown(
+          "analysis",
+          "Analysis",
+          texted.map((k) => [String(k), analyses[k].label] as const),
+          String(a),
+          (v) => {
+            this.#texted = Number(v);
+            this.#renderText();
+          },
+        ),
+      );
     }
+    bar.append(this.#saidLine(), this.#textMenu.button);
     const rows = el("div", "rows");
     rows.tabIndex = 0;
     rows.setAttribute("role", "list");
@@ -874,11 +1109,13 @@ export class DecodePanel {
     rows.addEventListener("scroll", () => this.#drawRows());
     rows.classList.add("text");
     this.#rowsEl = rows;
-    parts.push(rows);
-    this.#body.replaceChildren(...parts);
+    const note = el("div", "note tab-note");
+    note.setAttribute("aria-live", "polite");
+    this.#body.replaceChildren(bar, note, rows);
     this.#columns = this.#textColumns(rows);
     this.#text = paged(this.#text.version + 1);
     this.#fetchText();
+    this.#refocus(focused);
   }
 
   /** How many of a line's characters a row of `rows` holds beside its time, so a long line wraps
@@ -900,6 +1137,33 @@ export class DecodePanel {
     rows.style.setProperty("--time-width", `${time}px`);
     const room = rows.clientWidth - time - TEXT_GAP - 2 * TEXT_PAD;
     return char > 0 && room > 0 ? Math.max(8, Math.floor(room / char)) : 0;
+  }
+
+  /** The analysis's text whole, a line a line: its start's time, then its text as the tab shows
+   * it, tab-separated. Null while the decode is still being read. */
+  async #textText(): Promise<string | null> {
+    const a = this.#textAnalysis();
+    if (a === null) return null;
+    const first = await this.#host.text(a, [0, 1], 0);
+    if (!first || first.reading) return null;
+    const all = await this.#host.text(a, [0, first.total], 0);
+    if (!all || all.reading) return null;
+    return all.lines.map((l) => `${l.time}\t${l.text}\n`).join("");
+  }
+
+  async #copyText(): Promise<void> {
+    const t = await this.#textText();
+    if (t === null) return;
+    this.#host.copy(t);
+    const n = t.split("\n").length - 1;
+    this.#say(`Copied ${n.toLocaleString("en-US")} ${n === 1 ? "line" : "lines"}`);
+  }
+
+  async #saveText(name: string): Promise<void> {
+    const t = await this.#textText();
+    if (t === null) return;
+    download(this.#body, name, t, "text/plain");
+    this.#say(`Saved ${name}`);
   }
 
   #fetchText(): void {
@@ -928,11 +1192,9 @@ export class DecodePanel {
     if (a === null) return;
     const spacer = r.querySelector<HTMLElement>(".spacer")!;
     spacer.style.height = `${text.total * PANEL_ROW}px`;
-    const note = this.#body.querySelector(".note");
-    const say = text.reading ? "Still reading the decode." : text.answered && text.total === 0 ? "No text decoded here yet." : null;
-    if (say && !note) this.#body.append(el("p", "note", say));
-    else if (say && note) note.textContent = say;
-    else note?.remove();
+    const note = this.#body.querySelector<HTMLElement>(".tab-note");
+    const say = text.reading ? "Still reading the decode." : text.answered && text.total === 0 ? "No text decoded here yet." : "";
+    if (note && note.textContent !== say) note.textContent = say;
     const [from, to] = this.#onScreen();
     const s = this.#selected;
     const shown: HTMLElement[] = [];

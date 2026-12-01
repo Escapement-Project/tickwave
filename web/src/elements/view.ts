@@ -22,10 +22,12 @@ import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tra
 import { countedAt, sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, RecordLine, Selected } from "../decode/protocol.ts";
-import { DecodePanel, PANEL_CSS } from "./panel.ts";
+import { rank } from "../decode/client.ts";
+import { BESIDE_LINES, DecodePanel, PANEL_CSS, PANEL_ROW } from "./panel.ts";
 import { PointerLabel } from "./label.ts";
 import { Readout } from "./readout.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
+import { Menu, MENU_CSS } from "./menu.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
 import type { Palette } from "../palette.ts";
 import { SUMMARY_CSS } from "./summary-style.ts";
@@ -79,6 +81,8 @@ canvas { display: block; }
   color: var(--ink, CanvasText); text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 .readout .clear:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; border-radius: 4px; }
 .steps { display: flex; gap: 4px; align-items: center; }
+/* As wide as the widest kind it can show, so the stepper holds its width as the selection moves. */
+.steps .kind { min-width: var(--kind-width, auto); }
 .steps .count { min-width: 5.5em; text-align: center; color: var(--ink-2, GrayText); font-size: 13px; }
 /* "or more" while some annotations are still to read: its room kept, so the count stays put. */
 .steps .count::after { content: "+"; visibility: hidden; }
@@ -123,6 +127,14 @@ canvas { display: block; }
 .files a:focus-visible { outline-offset: -2px; }
 .files:focus { outline: none; }
 .files .note { margin: 4px 8px; font-size: 12px; color: var(--ink-2, GrayText); }
+${MENU_CSS}
+/* Under the toolbar: the record line and the plot, as one column with the stage's; where the view
+   is wide enough, the panel beside them in a column of its own and the readout under the plot. */
+.split, .main { display: contents; }
+.viewer.beside .split { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel-width, 400px); align-items: start;
+  flex: 1 1 auto; min-height: 0; }
+.viewer.beside .main { display: flex; flex-direction: column; min-width: 0; }
+.viewer.beside .panel { position: sticky; top: var(--panel-top, 0px); margin: 6px 10px 0 4px; }
 /* Why the decode record doesn't give every analysis, and the passes' progress: one line, its
    figures tabular so a count going up moves nothing. */
 .record-line { padding: 0 14px 4px; font-size: 12px; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums;
@@ -132,15 +144,12 @@ ${PANEL_CSS}`;
 const HTML = `
 <div class="summary" part="summary">
   <span class="title" part="title"><slot name="title"></slot></span><span class="facts" part="facts"><slot name="facts"></slot></span>
-  <span class="actions"><a class="download" part="button download-button" hidden>Download</a><button type="button" class="download annotations" part="button download-button annotations-download-button" aria-expanded="false" aria-controls="annotation-files" hidden>Annotations</button><div class="files" id="annotation-files" part="annotations-download-list" role="group" tabindex="-1" hidden></div><button type="button" class="toggle" part="button open-button">Open</button></span>
+  <span class="actions"><a class="download" part="button download-button" hidden>Download</a><button type="button" class="download annotations" part="button download-button menu-button download-menu-button" aria-expanded="false" aria-controls="annotation-files" hidden>Download ▾</button><div class="files" id="annotation-files" part="menu download-menu" role="group" tabindex="-1" hidden></div><button type="button" class="toggle" part="button open-button">Open</button></span>
 </div>
 <div class="viewer box" part="viewer" hidden>
   <div class="stage">
   <div class="toolbar" part="toolbar">
     <div class="group">
-      <button type="button" class="zoom-out" part="button" aria-label="Zoom out">−</button>
-      <button type="button" class="zoom-in" part="button" aria-label="Zoom in">+</button>
-      <button type="button" class="fit" part="button">Fit</button>
       <button type="button" class="panel-open" part="button" aria-controls="panel" aria-expanded="false">Panel</button>
     </div>
     <div class="key" part="key"></div>
@@ -151,8 +160,10 @@ const HTML = `
       <button type="button" class="next" part="button" aria-label="Next">›</button>
     </div>
   </div>
+  <div class="split"><div class="main">
   <div class="record-line" part="record-line" hidden></div>
   <div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas aria-hidden="true"></canvas><div class="column-wash" aria-hidden="true" hidden></div><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div>
+  </div></div>
   </div>
   <div class="readout" part="readout" aria-live="polite"></div>
 </div>
@@ -169,10 +180,17 @@ const DETAILS_BELOW = "The item's details are below";
 const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears";
 
 /** What the plot says where the time axis is, until a reader has selected there on this page. */
-const AXIS_SELECTS = "Drag along the time axis to select a span";
-/** The most windows the panel's previous and next move the view through past its own for an item
- * of their kind. */
+const AXIS_SELECTS = "Drag along the time axis, or Shift-drag on the plot, to select a span";
+/** What the plot says to a drag that can't pan, the whole capture shown. */
+const SHIFT_SELECTS = "Shift-drag to select a span";
+/** The most windows the stepper's ‹ and › move the view through past its own for an item of the
+ * selected one's kind. */
 const SEEK_MOVES = 24;
+/** The kind dropdown's value while it shows the selected item's kind: no annotation kind's. */
+const ITEM_KIND = "\u0000item";
+/** The view's width at which the panel opens beside the plot, where the page sets no
+ * `--tickwave-panel-beside`. */
+const BESIDE_AT = "1200px";
 /** Whether a reader has selected a span by dragging along a view's time axis on this page. */
 let axisSelected = false;
 /** Why nothing is selected where a decoder change left the selected item undecoded. */
@@ -188,6 +206,8 @@ interface Drag {
   readonly x: number;
   readonly y: number;
   readonly area: "row" | "axis" | "lane" | "track" | "none";
+  /** Held with Shift: on the plot, it selects a span as a drag on the time axis does. */
+  readonly selects: boolean;
   readonly row: number;
   readonly view: { start: number; end: number };
   /** The values of a zoomed-in analog row under a mouse or pen, which the drag moves too. */
@@ -344,6 +364,21 @@ export class TickwaveView extends TickwaveElement {
   #bareFor: string | null = null;
   /** The item selected on a track, and the box the pointer is on. */
   #selectedItem: SelectedItem | null = null;
+  /** The selected item in full, as the panel shows it: what the stepper steps from. */
+  #selectedFull: Selected | null = null;
+  /** The steps the stepper looked past the window for and found nothing, for the item selected. */
+  #seekedNone = new Set<"previous" | "next">();
+  /** The annotation kind the stepper went back to once no item is selected. */
+  #annotationKind = "";
+  /** What the kind dropdown is held as wide as, and the width that gives it. */
+  #kindForms = "";
+  /** Whether the panel stands beside the plot; and the page's `--tickwave-panel-beside` as last
+   * read, with the view's width it gives in pixels, null for never. */
+  #beside = false;
+  /** The item a select opens the panel for, which the plot keeps whole as the panel moves beside. */
+  #opening: { readonly start: number; readonly end: number } | null = null;
+  #besideSaid = "";
+  #besidePx: number | null = null;
   #hoverBox: Box | null = null;
   /** The column a crowded track counts under the pointer, which a click zooms in on: its analysis,
    * and its ticks. */
@@ -406,19 +441,39 @@ export class TickwaveView extends TickwaveElement {
     this.#recordLine = this.root.querySelector(".record-line")!;
     this.#panel = new DecodePanel({
       analyses: () => this.#decode?.analyses?.analyses ?? [],
-      list: (a, hidden, conditions, rows, item) => this.#decode?.list(a, hidden, conditions, rows, item) ?? Promise.resolve(null),
+      list: (a, hidden, conditions, rows, item, span) => this.#decode?.list(a, hidden, conditions, rows, item, span) ?? Promise.resolve(null),
       text: (a, lines, columns) => this.#decode?.text(a, lines, columns) ?? Promise.resolve(null),
       go: (at) => void this.#select(at, true),
       widestTime: () => {
         const l = this.#loaded;
         return l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : null;
       },
-      seek: (which) => this.#seek(which),
+      spanTime: (start, end) => {
+        const l = this.#loaded;
+        return l ? formatInterval(end - start, l.info.timebase, readingStep(l.info)) : "";
+      },
       frame: () => this.#frameSelected(),
       back: () => this.#plotBox.focus(),
       copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
       counted: (a) => !!this.#plot.trackAnswers[a]?.lane.density,
-      shown: (open) => this.#panelButton.setAttribute("aria-expanded", String(open)),
+      shown: (open) => {
+        this.#panelButton.setAttribute("aria-expanded", String(open));
+        this.#placePanel();
+      },
+      boundary: () => this.#viewer,
+      spans: () => {
+        const sel = this.#plot.selection;
+        const { a, b } = this.#plot.cursors;
+        const item = this.#selectedFull;
+        return {
+          selection: sel ? [Math.min(sel.start, sel.end), Math.max(sel.start, sel.end)] : null,
+          cursors: a !== null && b !== null && a !== b ? [Math.min(a, b), Math.max(a, b)] : null,
+          item: item?.summary && item.end > item.start ? { kind: item.kind, span: [item.start, item.end] } : null,
+        };
+      },
+      listSpan: (a, span) => this.#decode?.listSpan(a, span) ?? Promise.resolve(null),
+      listing: () => this.#decode?.listing ?? null,
+      rank: (typed, choices) => rank(typed, choices),
       decoding: () => ({ analyses: this.#decode?.analyses ?? null, aliases: this.#decode?.aliases ?? null, progress: this.#decode?.progress ?? [] }),
       change: (c) => this.#readerChange((d) => d.change(c)),
       useRecordingAll: (on) => this.#readerChange((d) => d.useRecordingAll(on)),
@@ -505,13 +560,25 @@ export class TickwaveView extends TickwaveElement {
       this.open = !this.open;
       this.update();
     });
-    on(".zoom-in", () => this.#zoomBy(1 / 1.6, null));
-    on(".zoom-out", () => this.#zoomBy(1.6, null));
-    on(".fit", () => this.#fit());
+    // Fit and the zoom steps, which the plot's keys and the wheel also make, in the toolbar's menu
+    // beside Panel: the two keep one line however the toolbar wraps.
+    const more = new Menu(
+      "toolbar",
+      "More for the view",
+      () => [
+        { label: "Fit the whole capture", keys: "Home", run: () => this.#fit() },
+        { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#zoomBy(1 / 1.6, null) },
+        { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#zoomBy(1.6, null) },
+      ],
+      () => this.#viewer,
+    );
+    this.root.querySelector(".toolbar .group")!.append(more.button);
+    this.root.append(more.list);
     on(".panel-open", () => this.#togglePanel());
-    on(".prev", () => this.#step(-1));
-    on(".next", () => this.#step(1));
+    on(".prev", () => this.#stepBy(-1));
+    on(".next", () => this.#stepBy(1));
     this.#kind.addEventListener("change", () => {
+      if (this.#kind.value !== ITEM_KIND) this.#annotationKind = this.#kind.value;
       this.#stepIndex = -1;
       this.#renderSteps();
     });
@@ -946,13 +1013,15 @@ export class TickwaveView extends TickwaveElement {
       a.download = url.protocol === "blob:" ? (registeredName(url) ?? "") : name(url);
       a.setAttribute("aria-label", label);
     };
-    show(file, on ? src : null, `Download ${title}`);
     const annotations = this.getAttribute("annotations");
     const local = src.protocol === "blob:" ? registeredSidecar(src) : [];
     let files: SidecarFiles | null = null;
     if (on && annotations !== null) files = { kind: "served", toml: absolute(annotations), recording: src };
     else if (on && local.filter((f) => f.name.endsWith(".toml")).length === 1) files = { kind: "local", files: local };
-    this.#files.set(files, title);
+    // One control for the job: the recording's link alone, or a menu of it and its sidecar's files.
+    show(file, on && !files ? src : null, `Download ${title}`);
+    const recording = on ? { name: src.protocol === "blob:" ? (registeredName(src) ?? title) : name(src), href: src.href } : null;
+    this.#files.set(files, title, recording);
   }
 
   #setSummary(s: Summary | null): void {
@@ -968,7 +1037,7 @@ export class TickwaveView extends TickwaveElement {
     this.#renderSummary();
     this.#plotBox.setAttribute(
       "aria-label",
-      `${l.info.title}. Left and right arrows pan, up and down zoom, Home fits the capture; Enter or a click places a cursor, drag on the time axis to select, Escape clears them.`,
+      `${l.info.title}. Left and right arrows pan, up and down zoom, Home fits the capture, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them; a double click on a decoded item zooms to it.`,
     );
     const { indices, missing } = channelIndices(l.info, this.#channelsShown(l.annotations.declared.view));
     for (const m of missing) this.fail(new Error(`no channel ${m}`));
@@ -1093,6 +1162,7 @@ export class TickwaveView extends TickwaveElement {
         this.#tracksOf(decode);
         void this.#reselect(decode);
         this.#panel.analysesChanged();
+        this.#renderKinds();
         this.emit("tickwave-decode", this.decoders);
         for (const w of this.#watchers) w();
       },
@@ -1382,7 +1452,9 @@ export class TickwaveView extends TickwaveElement {
    * below, and the page stays where it is. */
   #selectItem(box: Box | null): void {
     if (box) {
+      this.#opening = box;
       this.#panel.openForItem();
+      this.#opening = null;
       void this.#select({ analysis: box.analysis, key: box.key, start: box.start, end: box.end }, false);
       if (this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight)) this.#say(DETAILS_BELOW);
       return;
@@ -1402,6 +1474,11 @@ export class TickwaveView extends TickwaveElement {
     this.#panel.setSelected(null, why);
     const was = this.#selectedItem;
     this.#selectedItem = null;
+    if (this.#selectedFull) {
+      this.#selectedFull = null;
+      this.#seekedNone.clear();
+      this.#renderKinds();
+    }
     if (was || always) this.emit("tickwave-item", null);
   }
 
@@ -1410,14 +1487,16 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.selectedItem = { analysis: s.analysis, key: s.key, start: s.start };
     this.#plot.invalidate();
     this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: s.start, end: s.end, label: s.heading };
-    // The stepper goes on from it where an annotation of its kind names it, as an alias names a
-    // session.
-    const named = this.#namedSelection(this.#ofKind());
-    if (named >= 0 && named !== this.#stepIndex) {
-      this.#stepIndex = named;
-      this.#renderSteps();
-    }
+    if (this.#selectedFull?.citation !== s.citation) this.#seekedNone.clear();
+    this.#selectedFull = s;
+    // The stepper goes on from it where an annotation of the kind it shows names it, as an alias
+    // names a session; else it steps through the item's own kind.
+    const annotations = this.#kind.value !== ITEM_KIND && this.#kind.value !== "";
+    const named = annotations ? this.#namedSelection(this.#ofKind()) : -1;
+    if (named >= 0) this.#stepIndex = named;
+    this.#renderKinds(named < 0);
     this.#panel.setSelected(s);
+    this.#panel.marksChanged();
     if (emit) this.emit("tickwave-item", this.#selectedItem);
   }
 
@@ -1500,10 +1579,20 @@ export class TickwaveView extends TickwaveElement {
       this.#none(null, false);
       return;
     }
+    const start = at.start ?? known?.start ?? null;
+    const end = at.end ?? known?.end ?? null;
+    this.#opening = start !== null && end !== null ? { start, end } : null;
     this.#panel.open();
-    this.#plot.selectedItem = { analysis: at.analysis, key: at.key, start: at.start ?? known?.start ?? 0 };
+    this.#opening = null;
+    this.#plot.selectedItem = { analysis: at.analysis, key: at.key, start: start ?? 0 };
     this.#plot.invalidate();
     try {
+      // An item the window doesn't hold, as a row of a span the List decoded for itself, is
+      // brought into view first: the decode finds it in the window it then shows.
+      if (move && !known && at.start !== null && at.end !== null && this.#bringIntoView(at.start, at.end)) {
+        await this.#plot.whenSettled();
+        if (seq !== this.#selectSeq) return;
+      }
       const s = known ?? (await decode.select(at.analysis, at.key));
       if (seq !== this.#selectSeq) return;
       if (!s) {
@@ -1647,12 +1736,97 @@ export class TickwaveView extends TickwaveElement {
   #sized(): void {
     this.#label.forget();
     this.#onScrolled();
+    this.#placePanel();
     const width = this.#plotBox.clientWidth;
     const height = this.#plotBox.clientHeight;
     if (width === this.#size.width && Math.abs(height - this.#size.height) < 1) return;
     this.#size = { width, height };
-    this.#panel.layout();
     this.#layout(true);
+    this.#fitPanel();
+  }
+
+  /** The view's width from which the panel stands beside the plot: the page's
+   * `--tickwave-panel-beside`, read through the cascade, else `BESIDE_AT`; null for `none`, or a
+   * value that isn't a length. */
+  #besideAt(): number | null {
+    const said = getComputedStyle(this).getPropertyValue("--tickwave-panel-beside").trim() || BESIDE_AT;
+    if (said === this.#besideSaid) return this.#besidePx;
+    this.#besideSaid = said;
+    if (said === "none") return (this.#besidePx = null);
+    const probe = document.createElement("div");
+    probe.style.cssText = "position: absolute; visibility: hidden; height: 0";
+    probe.style.width = said;
+    this.root.append(probe);
+    const px = probe.style.width === "" ? 0 : probe.getBoundingClientRect().width;
+    probe.remove();
+    return (this.#besidePx = px > 0 ? px : null);
+  }
+
+  /**
+   * The panel beside the plot where it shows and the view is at least `#besideAt` wide: a third
+   * of the view, 360 to 480 px, beside the record line, the plot and the readout, under the
+   * toolbar. Else under the plot, as the view's own order has it. Moved beside, the plot keeps its
+   * scale and its start, its end coming in, shifting only to keep the selected item whole; moved
+   * back under, its end goes back out.
+   */
+  #placePanel(): void {
+    const at = this.#besideAt();
+    const width = this.getBoundingClientRect().width;
+    const beside = this.#panel.shown && this.open && at !== null && width >= at;
+    if (beside) this.#viewer.style.setProperty("--panel-width", `${Math.round(Math.min(480, Math.max(360, width / 3)))}px`);
+    if (beside === this.#beside) {
+      if (beside) this.#fitPanel();
+      return;
+    }
+    this.#beside = beside;
+    const l = this.#plot.layout;
+    const traces = l ? l.plotRight - l.plotLeft : 0;
+    const before = this.#plotBox.clientWidth;
+    const view = { ...this.#plot.target };
+    const readout = this.root.querySelector<HTMLElement>(".readout")!;
+    this.#viewer.classList.toggle("beside", beside);
+    if (beside) {
+      this.root.querySelector(".main")!.append(readout);
+      this.root.querySelector(".split")!.append(this.#panel.el);
+    } else {
+      this.root.querySelector(".stage")!.after(this.#panel.el, readout);
+    }
+    this.#readout.forgetRoom();
+    const after = this.#plotBox.clientWidth;
+    if (l && traces > 0 && after > 0 && after !== before) {
+      const per = (view.end - view.start) / traces;
+      let start = view.start;
+      let end = start + per * Math.max(1, traces + after - before);
+      // The selected item kept whole where it was and the narrower window would cut it.
+      const s = this.#opening ?? this.#selectedItem;
+      if (s && s.start >= view.start && s.end <= view.end && s.end > end) {
+        const by = Math.min(s.end - end, s.start - start);
+        start += by;
+        end += by;
+      }
+      this.#plot.view = { start, end };
+      this.#viewChanged();
+    }
+    this.#sized();
+  }
+
+  /** The panel's height: under the plot, as `--tickwave-panel-lines` says; beside it, the plot's
+   * column's, at most the screen under the toolbar, at least `BESIDE_LINES` lines, sticking under
+   * the toolbar as the page scrolls. */
+  #fitPanel(): void {
+    if (!this.#beside) {
+      this.#panel.layout();
+      return;
+    }
+    const bar = this.root.querySelector<HTMLElement>(".toolbar")!;
+    const top = parseFloat(getComputedStyle(bar).top);
+    const under = (Number.isFinite(top) ? top : 0) + bar.offsetHeight;
+    this.#viewer.style.setProperty("--panel-top", `${under}px`);
+    const screen = (window.visualViewport?.height ?? window.innerHeight) - under;
+    const column = this.root.querySelector<HTMLElement>(".main")!.getBoundingClientRect().height;
+    const body = this.#panel.el.querySelector<HTMLElement>(".body")!;
+    const chrome = this.#panel.el.getBoundingClientRect().height - body.getBoundingClientRect().height + 6;
+    this.#panel.layout(Math.max(BESIDE_LINES * PANEL_ROW, Math.min(column, screen) - chrome));
   }
 
   #layout(force: boolean): void {
@@ -2301,11 +2475,14 @@ export class TickwaveView extends TickwaveElement {
       const hit = this.#plot.hit(p.x, p.y);
       // A finger moving up or down scrolls the page, as the plot's touch-action leaves it to.
       const values = hit.area === "row" && e.pointerType !== "touch" ? this.#zoomedIn(hit.row) : null;
+      const l = this.#plot.layout;
+      const inPlot = p.x >= l.plotLeft && p.x <= l.plotRight;
       this.#drag = {
         id: e.pointerId,
         x: p.x,
         y: p.y,
         area: hit.area,
+        selects: e.shiftKey && inPlot && hit.area !== "axis",
         row: hit.area === "row" ? hit.row : -1,
         view: { ...this.#plot.view },
         values,
@@ -2336,7 +2513,7 @@ export class TickwaveView extends TickwaveElement {
         if (!d.moved && Math.hypot(p.x - d.x, p.y - d.y) < DRAG_PX) return;
         d.moved = true;
         this.#prober.hide();
-        if (d.area === "axis") {
+        if (d.area === "axis" || d.selects) {
           const l = this.#plot.layout!;
           const inside = (x: number) => Math.max(l.plotLeft, Math.min(l.plotRight, x));
           this.#plot.selection = { start: this.#plot.tickAt(inside(d.x)), end: this.#plot.tickAt(inside(p.x)) };
@@ -2367,9 +2544,12 @@ export class TickwaveView extends TickwaveElement {
       if (e.type === "pointercancel") return;
       const p = this.#local(e);
       if (d.moved) {
-        if (d.area === "axis") {
+        if (d.area === "axis" || d.selects) {
           axisSelected = true;
           this.#selected();
+        } else if (d.view.start === this.#plot.view.start && d.view.end === this.#plot.view.end && !d.values) {
+          // A drag that couldn't pan, the whole capture shown, may have meant to select.
+          this.#say(SHIFT_SELECTS);
         }
         this.#prober.probe();
         return;
@@ -2393,6 +2573,13 @@ export class TickwaveView extends TickwaveElement {
     };
     box.addEventListener("pointerup", end);
     box.addEventListener("pointercancel", end);
+    // A double click on an item's box zooms to it: its first click has selected it.
+    box.addEventListener("dblclick", (e) => {
+      if (!this.#plot.layout) return;
+      const p = this.#local(e);
+      const hit = this.#plot.hit(p.x, p.y);
+      if (hit.area === "track" && hit.box) this.#frame(hit.box.start, hit.box.end);
+    });
     box.addEventListener("pointerleave", () => {
       this.#wheelZooms = false;
       this.#onAxis = false;
@@ -2626,11 +2813,16 @@ export class TickwaveView extends TickwaveElement {
    * the window's span, about its start. */
   #frameSelected(): void {
     const s = this.#selectedItem;
-    if (!s) return;
+    if (s) this.#frame(s.start, s.end);
+  }
+
+  /** Zooms to ticks [start, end], eased there as a zoom step is, as `#frameSelected` does an
+   * item's: a double click on an item's box. */
+  #frame(start: number, end: number): void {
     const now = this.#plot.target;
-    const length = s.end - s.start;
+    const length = end - start;
     const span = length > 0 ? Math.max(this.#plot.minSpan, length * 1.5) : now.end - now.start;
-    const mid = (s.start + s.end) / 2;
+    const mid = (start + end) / 2;
     const to = this.#clamped({ start: mid - span / 2, end: mid + span / 2 });
     if (reducedMotion()) this.#plot.view = to;
     else this.#plot.easeTo(to, EASE_MS);
@@ -2665,6 +2857,7 @@ export class TickwaveView extends TickwaveElement {
     this.#nextCursor = "a";
     this.#plot.invalidate();
     void this.#readout.render();
+    this.#panel.marksChanged();
   }
 
   /** Places cursor A, or B after it, at `tick`; A by a tap where `tap`, so its readout says the
@@ -2688,6 +2881,7 @@ export class TickwaveView extends TickwaveElement {
     const was = this.#plot.cursors;
     this.#plot.cursors = { a, b };
     if (was.a === a && was.b === b) return;
+    this.#panel.marksChanged();
     const info = this.#loaded?.info;
     // A cursor is tied to no channel: it reads at the finest source's tick.
     const time = (t: number | null) => (t === null || !info ? null : formatInterval(t, info.timebase, readingStep(info)));
@@ -2702,6 +2896,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.selection = end > start ? { start, end } : null;
     this.#plot.invalidate();
     void this.#readout.render(true);
+    this.#panel.marksChanged();
   }
 
   // Stepping through one kind ----------------------------------------------------------------------
@@ -2709,35 +2904,109 @@ export class TickwaveView extends TickwaveElement {
   #ofKind(): Annotation[] {
     const l = this.#loaded;
     const kind = this.#kind.value;
-    if (!l || !kind) return [];
+    if (!l || !kind || kind === ITEM_KIND) return [];
     return ofKind(this.#annotationsOf(l), kind);
   }
 
-  #renderKinds(): void {
+  /**
+   * The kind dropdown: the annotations' kinds, in sidecar order, the first the default; and while
+   * an item is selected, its kind, last, which ‹ and › then step through, as `toItem` has it shown.
+   * The stepper shows while it has a kind, held as wide as the widest it can show.
+   */
+  #renderKinds(toItem = false): void {
     const l = this.#loaded;
     if (!l) return;
-    // In sidecar order: the first annotation's kind is the default.
     const kinds = [...new Set(this.#annotationsOf(l).list.map((a) => a.kind).filter((k): k is string => k !== null))];
-    this.#steps.hidden = kinds.length === 0;
-    const current = this.#kind.value;
-    if (kinds.join("\n") !== [...this.#kind.options].map((o) => o.value).join("\n")) {
-      this.#kind.replaceChildren(...kinds.map((k) => new Option(k, k)));
-      if (kinds.includes(current)) this.#kind.value = current;
+    const item = this.#selectedFull;
+    const options: [string, string][] = [...kinds.map((k) => [k, k] as [string, string]), ...(item ? [[ITEM_KIND, item.kind] as [string, string]] : [])];
+    this.#steps.hidden = options.length === 0;
+    const was = this.#kind.value;
+    if (JSON.stringify(options) !== JSON.stringify([...this.#kind.options].map((o) => [o.value, o.text]))) {
+      this.#kind.replaceChildren(...options.map(([v, words]) => new Option(words, v)));
     }
+    const annotation = kinds.includes(this.#annotationKind) ? this.#annotationKind : (kinds[0] ?? "");
+    this.#kind.value = item && (toItem || was === ITEM_KIND) ? ITEM_KIND : annotation;
+    if (this.#kind.value !== was) this.#stepIndex = this.#kind.value === ITEM_KIND ? -1 : this.#namedSelection(this.#ofKind());
+    this.#holdKindWidth(kinds);
     this.#renderSteps();
   }
 
+  /** The kind dropdown as wide as the widest of `kinds` and every analysis's kinds, so it holds
+   * its width as it moves between them. Measured where the stepper is laid out. */
+  #holdKindWidth(kinds: readonly string[]): void {
+    const all = [...new Set([...kinds, ...(this.#decode?.analyses?.analyses ?? []).flatMap((a) => a.kinds)])];
+    const key = all.join("\n");
+    if (key === this.#kindForms || this.#steps.hidden || this.#steps.getClientRects().length === 0) return;
+    const probe = document.createElement("select");
+    probe.className = "kind";
+    probe.setAttribute("aria-hidden", "true");
+    probe.style.cssText = "position: absolute; visibility: hidden; min-width: 0";
+    probe.append(...all.map((k) => new Option(k)));
+    this.#steps.append(probe);
+    const width = Math.ceil(probe.getBoundingClientRect().width);
+    probe.remove();
+    if (width <= 0) return;
+    this.#kindForms = key;
+    this.#steps.style.setProperty("--kind-width", `${width}px`);
+  }
+
   #renderSteps(): void {
-    const list = this.#ofKind();
+    const prev = this.#steps.querySelector<HTMLButtonElement>(".prev")!;
+    const next = this.#steps.querySelector<HTMLButtonElement>(".next")!;
     const count = this.#steps.querySelector(".count")!;
+    if (this.#kind.value === ITEM_KIND) {
+      // The decode counts a row's items, and a row may hold other kinds: no count of this one.
+      if (count.textContent !== "\u2013") count.textContent = "\u2013";
+      count.classList.remove("partial");
+      const s = this.#selectedFull;
+      // Where the window's items hold no other of its kind, the step looks past the window, if the
+      // decode's tally of the whole recording says its row has one there.
+      const can = (w: "previous" | "next") => !!s && (s[w] !== null || (s.beyond[w] && !this.#seekedNone.has(w)));
+      this.#enable(prev, can("previous"));
+      this.#enable(next, can("next"));
+      return;
+    }
+    const list = this.#ofKind();
     // An alias's state changing redraws the steps as a pass goes: a live region set to the same
     // words says them again.
     const said = `${this.#stepIndex >= 0 ? formatCount(this.#stepIndex + 1) : "\u2013"} of ${formatCount(list.length)}`;
     if (count.textContent !== said) count.textContent = said;
     // A bundled sidecar read a range at a time may hold more of the kind: the count says so.
     count.classList.toggle("partial", this.#loaded?.annotations.partial === true);
-    (this.#steps.querySelector(".prev") as HTMLButtonElement).disabled = list.length === 0 || this.#stepIndex === 0;
-    (this.#steps.querySelector(".next") as HTMLButtonElement).disabled = list.length === 0 || this.#stepIndex === list.length - 1;
+    this.#enable(prev, list.length > 0 && this.#stepIndex !== 0);
+    this.#enable(next, list.length > 0 && this.#stepIndex !== list.length - 1);
+  }
+
+  /** A step button enabled or not; one disabled with the focus on it gives the focus to the kind
+   * dropdown beside it, rather than to the page. */
+  #enable(b: HTMLButtonElement, on: boolean): void {
+    if (b.disabled === !on) return;
+    const had = (this.root as ShadowRoot).activeElement === b;
+    b.disabled = !on;
+    if (had && !on) this.#kind.focus({ preventScroll: true });
+  }
+
+  /** ‹ or ›: the annotation before or after, or the selected item's previous or next of its kind. */
+  #stepBy(by: number): void {
+    if (this.#kind.value === ITEM_KIND) void this.#stepItem(by < 0 ? "previous" : "next");
+    else this.#step(by);
+  }
+
+  /** The selected item's previous or next of its kind: among the window's items, else looked for
+   * past the window (`#seek`). Where that finds none, the step is disabled for this item. */
+  async #stepItem(which: "previous" | "next"): Promise<void> {
+    const s = this.#selectedFull;
+    if (!s) return;
+    const at = s[which];
+    if (at) {
+      await this.#select(at, true);
+      return;
+    }
+    if (!s.beyond[which] || this.#seekedNone.has(which)) return;
+    const found = await this.#seek(which);
+    if (found || this.#selectedFull?.citation !== s.citation) return;
+    this.#seekedNone.add(which);
+    this.#renderSteps();
   }
 
   /** The place in `list` of the annotation that names the selected decoded item, else -1. */

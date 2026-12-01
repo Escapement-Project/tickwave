@@ -1,6 +1,7 @@
-// A view's Annotations button (the `download` attribute) and the list it opens over the page: a
-// link to download each file of the sidecar, the hand-written file first, then each file it
-// includes, in its order, each under its own name.
+// A view's Download menu (the `download` attribute, where a sidecar's files download too) and the
+// list it opens over the page: a link to download the recording, then each file of the sidecar,
+// the hand-written file first, then each file it includes, in its order, each under its own name.
+// The arrow keys move between the links, and Escape closes it.
 
 import { annotationsStarted } from "../registry.ts";
 import { includesOf } from "../wasm/client.ts";
@@ -77,6 +78,7 @@ export class FilesMenu {
   readonly #button: HTMLButtonElement;
   readonly #list: HTMLElement;
   #from: SidecarFiles | null = null;
+  #recording: Link | null = null;
   #title = "";
   /** The files past the hand-written one, read the first time the list opens. */
   #rest: Promise<Rest> | null = null;
@@ -86,6 +88,22 @@ export class FilesMenu {
   constructor(button: HTMLButtonElement, list: HTMLElement) {
     [this.#button, this.#list] = [button, list];
     button.addEventListener("click", () => (this.#isOpen ? this.close(false) : this.#open()));
+    button.addEventListener("keydown", (k) => {
+      if ((k.key !== "ArrowDown" && k.key !== "ArrowUp") || this.#isOpen) return;
+      k.preventDefault();
+      this.#open(k.key === "ArrowUp");
+    });
+    list.addEventListener("keydown", (k) => {
+      const links = [...list.querySelectorAll<HTMLAnchorElement>("a")];
+      const at = links.indexOf(k.target as HTMLAnchorElement);
+      const go = (i: number) => links[(i + links.length) % links.length]?.focus();
+      if (k.key === "ArrowDown") go(at + 1);
+      else if (k.key === "ArrowUp") go(at - 1);
+      else if (k.key === "Home") go(0);
+      else if (k.key === "End") go(links.length - 1);
+      else return;
+      k.preventDefault();
+    });
     for (const e of [button, list]) {
       e.addEventListener("keydown", (k) => {
         if (k.key !== "Escape" || !this.#isOpen) return;
@@ -105,19 +123,19 @@ export class FilesMenu {
     return !this.#list.hidden;
   }
 
-  /** Shows the button for `from`'s files, of the recording `title` names, or hides it where
-   * `from` is null. Other files close the list and are read afresh. */
-  set(from: SidecarFiles | null, title: string): void {
+  /** Shows the button for `recording`, the recording `title` names, and `from`'s files, or hides
+   * it where `from` is null. Other files close the list and are read afresh. */
+  set(from: SidecarFiles | null, title: string, recording: Link | null): void {
     this.#button.hidden = from === null;
-    if (!same(from, this.#from)) {
+    if (!same(from, this.#from) || recording?.href !== this.#recording?.href) {
       this.close(false);
-      [this.#from, this.#rest, this.#listed] = [from, null, false];
+      [this.#from, this.#recording, this.#rest, this.#listed] = [from, recording, null, false];
       this.#list.replaceChildren();
     }
     if (from === null) return;
     this.#title = title;
-    this.#button.setAttribute("aria-label", `Download the annotations of ${title}`);
-    this.#list.setAttribute("aria-label", `The annotations of ${title}`);
+    this.#button.setAttribute("aria-label", `Download ${title}, or its annotations`);
+    this.#list.setAttribute("aria-label", `${title} and its annotations`);
     for (const a of this.#list.querySelectorAll("a")) a.setAttribute("aria-label", this.#label(a.download));
   }
 
@@ -130,24 +148,25 @@ export class FilesMenu {
   }
 
   #label(name: string): string {
-    return `Download ${name}, from the annotations of ${this.#title}`;
+    return name === this.#recording?.name ? `Download ${name}` : `Download ${name}, from the annotations of ${this.#title}`;
   }
 
   #link({ name, href }: Link): HTMLAnchorElement {
     const a = document.createElement("a");
-    a.setAttribute("part", "annotations-download-link");
+    a.setAttribute("part", "download-link");
     [a.href, a.download, a.textContent] = [href, name, name];
     a.setAttribute("aria-label", this.#label(name));
     return a;
   }
 
-  #open(): void {
+  #open(last = false): void {
     const from = this.#from;
     if (!from) return;
-    if (!this.#list.firstChild) this.#list.append(this.#link(toml(from)));
+    if (!this.#list.firstChild) this.#list.append(...(this.#recording ? [this.#link(this.#recording)] : []), this.#link(toml(from)));
     this.#list.hidden = false;
     this.#button.setAttribute("aria-expanded", "true");
-    this.#list.querySelector("a")!.focus();
+    const links = this.#list.querySelectorAll("a");
+    (last ? links[links.length - 1] : links[0])!.focus();
     const rest = (this.#rest ??= readRest(from));
     // Added below the links already there, so none moves under the reader.
     void rest.then(({ links, problem }) => {
@@ -157,7 +176,7 @@ export class FilesMenu {
       if (problem) {
         const note = document.createElement("p");
         note.className = "note";
-        note.setAttribute("part", "annotations-download-note");
+        note.setAttribute("part", "download-note");
         note.textContent = problem;
         this.#list.append(note);
       }
