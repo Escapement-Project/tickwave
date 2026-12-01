@@ -1,6 +1,7 @@
-// A view's decode keeping the answers it drew for other windows under the last one, against a
-// stand-in decode worker the test answers by hand: which it keeps, when it lets them go, and that
-// none decoded before a change of the analyses is kept, whatever order the answers come in.
+// A view's decode asking for its windows and keeping the answers it drew for other windows under
+// the last one, against a stand-in decode worker the test answers by hand: a newer window asked at
+// once, which it keeps, when it lets them go, and that none decoded before a change of the
+// analyses is kept, whatever order the answers come in.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -70,6 +71,20 @@ async function bound(): Promise<{ d: Decode; key: string }> {
 function ask(d: Decode, w: { start: number; end: number }): Message {
   d.ask(w, 100, { x0: w.start, per: 1, count: 100 }, 9);
   return posted.at(-1)!;
+}
+
+/** Answers request `m` with what window `w` holds, out of turn. */
+async function answerTo(m: Message, w: { start: number; end: number }): Promise<void> {
+  posted.splice(posted.indexOf(m), 1);
+  worker!.onmessage!({ data: { id: m.id, ok: true, value: lanes(w) } });
+  await settle();
+}
+
+/** Refuses window request `m` as the worker refuses one a newer window superseded. */
+async function superseded(m: Message): Promise<void> {
+  posted.splice(posted.indexOf(m), 1);
+  worker!.onmessage!({ data: { id: m.id, ok: false, name: "AbortError", message: `window ${m.gen} was superseded` } });
+  await settle();
 }
 
 /** Asks `d` for window `w` and answers it; the request. */
@@ -163,5 +178,42 @@ test("a window the worker pushes again after a change is decoded as the analyses
   await push({ push: "window", key, gen, lanes: lanes(at(0)) });
   await answered(d, at(1));
   assert.deepEqual(windows(d), [at(0)]);
+  d.close();
+});
+
+test("a window asked while another is out is asked for at once; the one it supersedes, refused, leaves the newer one out, and draws nothing", async () => {
+  const { d } = await bound();
+  await answered(d, at(0));
+  const first = ask(d, at(1));
+  const second = ask(d, at(2));
+  assert.notEqual(second, first, "asked at once, not once the first is answered");
+  assert.ok(second.gen! > first.gen!);
+  await superseded(first);
+  // The newer one still out: the same window asked again asks nothing more.
+  assert.equal(ask(d, at(2)), second);
+  assert.equal(d.settled(at(2)), false);
+  await answerTo(second, at(2));
+  assert.equal(d.settled(at(2)), true);
+  assert.deepEqual(windows(d), [at(0)]);
+  d.close();
+});
+
+test("an older window's answer that comes while a newer one is out is drawn until the newer one's comes; one that comes after the newer one's is not taken", async () => {
+  const { d } = await bound();
+  await answered(d, at(0));
+  const first = ask(d, at(1));
+  const second = ask(d, at(2));
+  await answerTo(first, at(1));
+  assert.equal(d.answers[0]!.lane.items![0].start, at(1).start, "the older answer drawn");
+  assert.equal(d.settled(at(1)), false, "the newer one still out");
+  await answerTo(second, at(2));
+  assert.equal(d.settled(at(2)), true);
+  assert.deepEqual(windows(d), [at(1), at(0)]);
+  const third = ask(d, at(3));
+  const fourth = ask(d, at(4));
+  await answerTo(fourth, at(4));
+  await answerTo(third, at(3));
+  assert.equal(d.answers[0]!.lane.items![0].start, at(4).start, "the newer answer stays");
+  assert.equal(d.settled(at(4)), true);
   d.close();
 });

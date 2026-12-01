@@ -592,3 +592,72 @@ test.describe("on a touch screen", () => {
     await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { label: string } | null }).selectedItem?.label ?? null)).toBe(READ_LABEL);
   });
 });
+
+test("quick pans ask the decode worker for each pan's window at once: it drops the windows they supersede, and the tracks settle on the last", async ({ page }) => {
+  // SWD and ADIv5 on swd-long, with no record: each window is decoded ahead of the pass.
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", LONG_PLAIN], { encoding: "utf8" }))![0];
+  const sidecar = [
+    'format = "tickwave-annotations/1.1"',
+    `recording_id = "${id}"`,
+    "",
+    "[[decode]]",
+    'id = "wire"',
+    'decoder = "swd"',
+    "version = 1",
+    'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }',
+    "",
+    "[[decode]]",
+    'id = "adi"',
+    'decoder = "adiv5"',
+    "version = 1",
+    'inputs = { transfers = { analysis = "wire" } }',
+  ].join("\n");
+  await page.route("**/fixtures/pans.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  // Each window the view asks the decode worker for, and each reply, as they pass.
+  await page.addInitScript(() => {
+    type Seen = { at: number; id: number; ask?: [number, number]; reply?: string };
+    const seen: Seen[] = [];
+    (window as unknown as { traffic: Seen[] }).traffic = seen;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+      const all = (m as { op?: string; requests?: unknown[] })?.op === "batch" ? (m as { requests: unknown[] }).requests : [m];
+      for (const r of all as { op?: string; id: number; window?: { start: number; end: number } }[]) {
+        if (r?.op === "window") seen.push({ at: performance.now(), id: r.id, ask: [r.window!.start, r.window!.end] });
+      }
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    } as typeof Worker.prototype.postMessage;
+    const handler = Object.getOwnPropertyDescriptor(Worker.prototype, "onmessage")!;
+    Object.defineProperty(Worker.prototype, "onmessage", {
+      ...handler,
+      set(this: Worker, f: ((e: MessageEvent) => void) | null) {
+        handler.set!.call(this, (e: MessageEvent) => {
+          const d = e.data as { id?: number; ok?: boolean; name?: string; push?: string } | null;
+          if (d && d.id !== undefined && d.push === undefined) seen.push({ at: performance.now(), id: d.id, reply: d.ok ? "answered" : (d.name ?? "failed") });
+          f?.(e);
+        });
+      },
+    });
+  });
+  const [start, span] = [24_000_000, 600_000];
+  const view = await open(page, `src=${LONG_PLAIN}&annotations=fixtures/pans.annotations.toml&window=${start}%20${start + span}`);
+  type Seen = { at: number; id: number; ask?: [number, number]; reply?: string };
+  const traffic = () => page.evaluate(() => (window as unknown as { traffic: Seen[] }).traffic);
+  await page.evaluate(() => ((window as unknown as { traffic: Seen[] }).traffic.length = 0));
+  // Four pans of half a window each, a frame apart: the view asks once a frame, for where it is
+  // going.
+  await view.locator(".plot").focus();
+  for (let k = 0; k < 4; k++) {
+    await page.keyboard.press("Shift+ArrowRight");
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  }
+  await settled(view);
+  const seen = await traffic();
+  const asks = seen.filter((e) => e.ask);
+  const replyTo = (a: Seen) => seen.find((e) => e.reply !== undefined && e.id === a.id)!;
+  expect(asks.length).toBeGreaterThan(1);
+  expect(asks.at(-1)!.ask![0], "the last asked for is where the view went").toBe(start + 2 * span);
+  // A window asked for while the one before it is out, not once it is answered.
+  expect(asks.some((a, k) => k > 0 && a.at < replyTo(asks[k - 1]).at)).toBe(true);
+  for (const a of asks.slice(0, -1)) expect(["answered", "AbortError"]).toContain(replyTo(a).reply);
+  expect(replyTo(asks.at(-1)!).reply).toBe("answered");
+});

@@ -91,8 +91,10 @@ export class ViewDecode {
   /** The window last answered, and the one asked for and not yet answered. */
   #answered: Asked | null = null;
   #asking: Asked | null = null;
-  /** Asked for while another was out: sent when it comes back. */
-  #next: Asked | null = null;
+  /** Each window sent counts one; the count of the one answered last. An answer older than it,
+   * which the worker would have refused as superseded, is not taken. */
+  #sent = 0;
+  #answeredAt = 0;
   /** Pushed before the bind's answer came, as the worker's first steps push: taken in once it
    * has, as they are newer than it. */
   #early: DecodePush[] = [];
@@ -201,16 +203,14 @@ export class ViewDecode {
   }
 
   /** Asks for what the tracks draw over `window`, `width` CSS pixels counted in `columns`, a
-   * sequence's values where every cell is `bit` pixels wide. */
+   * sequence's values where every cell is `bit` pixels wide. Asked while another window is out, it
+   * goes at once: the worker drops the one it supersedes, so a run of pans decodes where the view
+   * went, not each window it passed. */
   ask(window: { start: number; end: number }, width: number, columns: Columns, bit: number): void {
     const asked: Asked = { window: { start: window.start, end: window.end }, width, columns, bit };
     const same = (a: Asked | null) =>
       a !== null && a.window.start === asked.window.start && a.window.end === asked.window.end && a.width === asked.width && a.bit === asked.bit;
     if (same(this.#asking) || (this.#asking === null && same(this.#answered))) return;
-    if (this.#asking) {
-      this.#next = asked;
-      return;
-    }
     this.#send(asked);
   }
 
@@ -218,21 +218,22 @@ export class ViewDecode {
     const d = this.#decoding;
     if (!d || this.#closed) return;
     this.#asking = asked;
-    const epoch = this.#epoch;
+    const [epoch, sent] = [this.#epoch, ++this.#sent];
     d.window({ start: Math.floor(asked.window.start), end: Math.ceil(asked.window.end), width: asked.width, columns: asked.columns, bit: asked.bit }).then(
-      (lanes) => this.#answer(asked, lanes, epoch),
+      (lanes) => this.#answer(asked, lanes, epoch, sent),
       (e) => {
-        this.#asking = null;
+        if (this.#asking === asked) this.#asking = null;
         if (!isAbort(e) && !this.#closed) this.#hooks.failed(e);
-        this.#sendNext();
       },
     );
   }
 
-  /** Takes in `lanes`, the answer for `asked`, asked for at change count `epoch`. */
-  #answer(asked: Asked, lanes: readonly LaneAnswer[], epoch: number): void {
-    if (this.#closed) return;
-    this.#asking = null;
+  /** Takes in `lanes`, the answer for `asked`, asked for at change count `epoch` as window `sent`.
+   * One that comes while a newer window is out is drawn until that one's answer comes. */
+  #answer(asked: Asked, lanes: readonly LaneAnswer[], epoch: number, sent = this.#answeredAt): void {
+    if (this.#closed || sent < this.#answeredAt) return;
+    this.#answeredAt = sent;
+    if (this.#asking === asked) this.#asking = null;
     const was = this.#answered?.window;
     // What was drawn for another window is kept under this one, unless the analyses changed since
     // it was asked for.
@@ -251,7 +252,6 @@ export class ViewDecode {
       w.resolve();
     }
     this.#hooks.changed();
-    this.#sendNext();
   }
 
   /** Resolves at the next window answered over tick `at` with no chain still deriving it and
@@ -269,18 +269,12 @@ export class ViewDecode {
     );
   }
 
-  #sendNext(): void {
-    const next = this.#next;
-    this.#next = null;
-    if (next) this.#send(next);
-  }
-
   /** Asks once more for the window answered where the decode skipped it and a pass has since
    * gone past it: it skips one a pass behind it hasn't counted, and may derive it now. egui's
    * view asks for its window every frame. */
   #askAgain(): void {
     const a = this.#answered;
-    if (!a || a === this.#askedAgain || this.#asking || this.#next) return;
+    if (!a || a === this.#askedAgain || this.#asking) return;
     const again = this.#answers.some((x, k) => {
       const p = this.#progress[k];
       return x?.lane.skipped && p !== undefined && (p.finished !== null || p.settled === null || p.settled >= a.window.end);
@@ -321,7 +315,7 @@ export class ViewDecode {
   settled(window: { start: number; end: number }): boolean {
     if (!this.#decoding) return true;
     const a = this.#answered;
-    if (this.#asking || this.#next || !a) return false;
+    if (this.#asking || !a) return false;
     if (Math.floor(window.start) !== Math.floor(a.window.start) || Math.ceil(window.end) !== Math.ceil(a.window.end)) return false;
     return this.#answers.every((x) => x === null || !x.lane.deriving);
   }
