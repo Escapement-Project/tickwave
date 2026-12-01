@@ -2689,6 +2689,113 @@ fn a_time_setting_binds_in_ticks_of_the_sources_timeline() {
     );
 }
 
+/// A decimal is written in as few places as hold it, and read back from what it writes; anything
+/// else, more than 18 places, or past an i64 of units is no decimal.
+#[test]
+fn a_decimal_is_held_exactly_in_its_places_and_written_in_as_few() {
+    use escapement_tickwave_decode::Decimal;
+    let d = |t: &str| Decimal::parse(t).unwrap_or_else(|| panic!("{t}"));
+    assert_eq!((d("0.5").units(), d("0.5").places()), (5, 1));
+    assert_eq!(
+        (d("2.50").units(), d("2.50").places()),
+        (25, 1),
+        "no place to spare"
+    );
+    assert_eq!((d("-1.25").units(), d("-1.25").places()), (-125, 2));
+    for (text, written) in [
+        ("0.5", "0.5"),
+        ("2", "2"),
+        ("2.0", "2"),
+        ("0.05", "0.05"),
+        ("-0.05", "-0.05"),
+        ("100.00", "100"),
+        ("12.340", "12.34"),
+    ] {
+        assert_eq!(d(text).to_string(), written, "{text}");
+    }
+    assert_eq!(d("0.5").at(2), Some(50));
+    assert_eq!(d("0.25").at(1), None, "two places don't fit in one");
+    assert_eq!(d("2").at(2), Some(200));
+    assert_eq!(
+        Decimal::new(250, 2).map(|x| x.to_string()),
+        Some("2.5".into())
+    );
+    assert_eq!(Decimal::new(1, 19), None);
+    for junk in [
+        "",
+        "-",
+        ".",
+        "1.",
+        ".5",
+        "1.2.3",
+        "1,5",
+        "+1",
+        "1e3",
+        "0x10",
+        " 1",
+        "--1",
+        "0.1234567890123456789",
+        "9223372036854775808",
+    ] {
+        assert_eq!(Decimal::parse(junk), None, "{junk:?}");
+    }
+    assert_eq!(d("9223372036854775807").at(1), None, "past an i64 of units");
+}
+
+/// A decimal setting binds in units of its places: a whole number or a decimal with no more places
+/// than it takes, in its range. More places is refused, saying how many it takes.
+#[test]
+fn a_decimal_setting_binds_in_units_of_its_places() {
+    use escapement_tickwave_decode::Decimal;
+    let share = SettingId(0);
+    let decls = vec![SettingDecl::decimal("share", 2, 0..=10_000, 200)];
+    let at = |given: &[(&str, Setting)]| {
+        bound_at(configured(decls.clone()), vec![true; 2], given, Some(NS))
+    };
+    assert_eq!(at(&[]).unwrap().decimal(share), Some(200), "2 by default");
+    let decimal = |t: &str| Setting::Decimal(Decimal::parse(t).unwrap());
+    for (given, units) in [
+        (Setting::Int(2), 200),
+        (decimal("0.5"), 50),
+        (decimal("0.25"), 25),
+        (decimal("100"), 10_000),
+        (Setting::Int(0), 0),
+    ] {
+        assert_eq!(
+            at(&[("share", given.clone())]).unwrap().decimal(share),
+            Some(units),
+            "{given:?}"
+        );
+    }
+    assert_eq!(
+        at(&[]).unwrap().int(share),
+        None,
+        "a decimal reads only as one"
+    );
+    assert_eq!(
+        at(&[("share", decimal("0.125"))]),
+        Err(BindError::SettingPlaces(name("share"), 2))
+    );
+    assert_eq!(
+        BindError::SettingPlaces(name("share"), 2).to_string(),
+        "setting share takes a number with at most 2 decimal places"
+    );
+    for bad in [
+        decimal("100.01"),
+        decimal("-0.01"),
+        Setting::Int(101),
+        Setting::Int(i64::MAX),
+        Setting::Name(name("0.5")),
+        Setting::Flag(true),
+    ] {
+        assert_eq!(
+            at(&[("share", bad.clone())]),
+            Err(BindError::SettingValue(name("share"))),
+            "{bad:?}"
+        );
+    }
+}
+
 #[test]
 fn a_stacked_analysis_binds_times_in_its_chains_ticks_and_so_does_a_rebinding() {
     let mut h = Host::default();
@@ -3533,6 +3640,9 @@ fn a_decoder_of_1_0_declares_none_of_what_1_1_adds_for_summaries() {
     assert!(at(of(pulses_schema())).is_ok());
     let time = of(pulses_schema()).with_settings(vec![SettingDecl::time("pause", Time::ZERO)]);
     assert_eq!(at(time), refused("setting pause is a time"));
+    let decimal =
+        of(pulses_schema()).with_settings(vec![SettingDecl::decimal("share", 2, 0..=1, 0)]);
+    assert_eq!(at(decimal), refused("setting share is a decimal"));
     let mut grouped = pulses_schema();
     let width = grouped.kinds[0].fields[0].clone();
     grouped.kinds[0].fields[0] = width.in_notation(Notation::Grouped);

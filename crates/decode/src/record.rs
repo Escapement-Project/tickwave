@@ -97,6 +97,10 @@ fn entry(
             }
             SettingType::List { .. } => rec::Setting::List(b.list(s)?.to_vec()),
             SettingType::Time { .. } => rec::Setting::Time(b.time(s)?),
+            &SettingType::Decimal { places, .. } => rec::Setting::Decimal {
+                places,
+                value: b.decimal(s)?,
+            },
         };
         settings.push((d.name.to_string(), v));
     }

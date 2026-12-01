@@ -233,6 +233,90 @@ pub enum SettingType {
     Time {
         default: Time,
     },
+    /// A number with at most `places` decimal places, held exactly as a whole number of
+    /// 10^-`places` units, from `min` to `max` (`Bound::decimal`): with 2 places, 0.5 is 50.
+    Decimal {
+        places: u8,
+        min: i64,
+        max: i64,
+        default: i64,
+    },
+}
+
+/// A decimal number, held exactly as a whole number of 10^-places units with no place to spare:
+/// 0.5 is 5 tenths, and 2.50 is 2.5. What a decimal setting gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Decimal {
+    units: i64,
+    places: u8,
+}
+
+impl Decimal {
+    /// The most places a decimal holds: 10^18 is the largest power of ten an i64 holds.
+    pub const PLACES_AT_MOST: u8 = 18;
+
+    /// `units` of 10^-`places`, with as few places as write it; None past `PLACES_AT_MOST`.
+    pub fn new(mut units: i64, mut places: u8) -> Option<Self> {
+        if places > Self::PLACES_AT_MOST {
+            return None;
+        }
+        while places > 0 && units % 10 == 0 {
+            (units, places) = (units / 10, places - 1);
+        }
+        Some(Self { units, places })
+    }
+
+    /// Its whole number of 10^-`places()` units.
+    pub fn units(self) -> i64 {
+        self.units
+    }
+
+    /// The decimal places it takes to write it.
+    pub fn places(self) -> u8 {
+        self.places
+    }
+
+    /// Its whole number of 10^-`places` units: None where it takes more places, or past i64.
+    pub fn at(self, places: u8) -> Option<i64> {
+        let more = places.checked_sub(self.places)?;
+        self.units.checked_mul(10i64.checked_pow(u32::from(more))?)
+    }
+
+    /// A decimal as written: an optional minus, digits, and a point with digits after it where it
+    /// has places: "2", "0.5", "-1.25". None for anything else, past `PLACES_AT_MOST` places, or
+    /// past i64.
+    pub fn parse(text: &str) -> Option<Self> {
+        let digits = |d: &str| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit());
+        let (negative, number) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+        if !digits(whole) || (number.contains('.') && !digits(fraction)) {
+            return None;
+        }
+        let places = u8::try_from(fraction.len()).ok()?;
+        if places > Self::PLACES_AT_MOST {
+            return None;
+        }
+        let units: i64 = format!("{whole}{fraction}").parse().ok()?;
+        Self::new(if negative { -units } else { units }, places)
+    }
+}
+
+impl fmt::Display for Decimal {
+    /// In as few places as write it: "0.5", "2", "-0.05".
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let places = usize::from(self.places);
+        let digits = self.units.unsigned_abs().to_string();
+        let sign = if self.units < 0 { "-" } else { "" };
+        if places == 0 {
+            return write!(f, "{sign}{digits}");
+        }
+        let padded = format!("{digits:0>width$}", width = places + 1);
+        let (whole, fraction) = padded.split_at(padded.len() - places);
+        write!(f, "{sign}{whole}.{fraction}")
+    }
 }
 
 /// A length of time, held exactly in picoseconds: what a time-valued setting gives.
@@ -358,6 +442,7 @@ pub enum Setting {
     Name(Name),
     List(Vec<i64>),
     Time(Time),
+    Decimal(Decimal),
 }
 
 /// A setting, by its index in the definition's settings.
@@ -757,6 +842,12 @@ impl Definition {
                     default.len() <= *most && default.iter().all(|d| (min..=max).contains(&d))
                 }
                 SettingType::Time { .. } => true,
+                &SettingType::Decimal {
+                    places,
+                    min,
+                    max,
+                    default,
+                } => places <= Decimal::PLACES_AT_MOST && (min..=max).contains(&default),
             };
             if !fits {
                 return Err(SchemaError::SettingDefault(s.name.clone()));
@@ -770,8 +861,14 @@ impl Definition {
                 })
             };
             for s in &self.settings {
-                if let SettingType::Time { .. } = s.ty {
-                    return addition(format!("setting {} is a time", s.name));
+                match s.ty {
+                    SettingType::Time { .. } => {
+                        return addition(format!("setting {} is a time", s.name));
+                    }
+                    SettingType::Decimal { .. } => {
+                        return addition(format!("setting {} is a decimal", s.name));
+                    }
+                    _ => {}
                 }
             }
             if self.output != 0 || self.state != 0 {
@@ -892,6 +989,27 @@ impl SettingDecl {
     /// A length of time, `default` where a binding leaves it out.
     pub fn time(name: impl Into<Name>, default: Time) -> Self {
         Self::new(name, SettingType::Time { default })
+    }
+
+    /// A number with at most `places` decimal places, in `range` and `default` where a binding
+    /// leaves it out, both in 10^-`places` units: `decimal("share", 2, 0..=10_000, 200)` takes 0 to
+    /// 100 in hundredths, 2 by default.
+    pub fn decimal(
+        name: impl Into<Name>,
+        places: u8,
+        range: std::ops::RangeInclusive<i64>,
+        default: i64,
+    ) -> Self {
+        let (min, max) = (*range.start(), *range.end());
+        Self::new(
+            name,
+            SettingType::Decimal {
+                places,
+                min,
+                max,
+                default,
+            },
+        )
     }
 
     pub fn choice<N: Into<Name>>(

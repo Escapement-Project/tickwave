@@ -8,7 +8,7 @@
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    Id, Item, KindId, Schema, SeqId, Setting, SettingDecl, SettingType, Tick,
+    Decimal, Id, Item, KindId, Schema, SeqId, Setting, SettingDecl, SettingType, Tick,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
@@ -1537,6 +1537,12 @@ fn setting_json(v: &Setting) -> Json {
         Setting::Name(n) => json!(n),
         Setting::List(l) => json!(l),
         Setting::Time(t) => json!(t.to_string()),
+        // A whole number as one, else the number its text reads as, which a TOML float writes
+        // back in as few places.
+        Setting::Decimal(d) if d.places() == 0 => json!(d.units()),
+        Setting::Decimal(d) => (d.to_string().parse::<f64>().ok())
+            .and_then(serde_json::Number::from_f64)
+            .map_or(Json::Null, Json::Number),
         _ => Json::Null,
     }
 }
@@ -1606,6 +1612,18 @@ fn setting_info(
             o.insert("type".into(), json!("time"));
             o.insert("default".into(), json!(default.to_string()));
         }
+        &SettingType::Decimal {
+            places,
+            min,
+            max,
+            default,
+        } => {
+            let said = |x| Decimal::new(x, places).map(|d| d.to_string());
+            o.insert("type".into(), json!("decimal"));
+            o.insert("places".into(), json!(places));
+            o.insert("default".into(), json!(said(default)));
+            o.insert("bounds".into(), json!([said(min), said(max)]));
+        }
         _ => {
             o.insert("type".into(), json!("other"));
         }
@@ -1645,7 +1663,13 @@ fn given(v: &Json) -> settings::Given<'_> {
     use settings::Given;
     match v {
         &Json::Bool(b) => Given::Flag(b),
-        Json::Number(n) => n.as_i64().map_or(Given::Other, Given::Int),
+        Json::Number(n) => match n.as_i64() {
+            Some(i) => Given::Int(i),
+            // A number with a fraction, in its shortest decimal form, as a TOML float reads.
+            None => (n.as_f64())
+                .and_then(|f| escapement_tickwave_decode::Decimal::parse(&f.to_string()))
+                .map_or(Given::Other, Given::Decimal),
+        },
         Json::String(s) => Given::Text(s),
         Json::Array(rows) => Given::List(rows.iter().map(given).collect()),
         _ => Given::Other,

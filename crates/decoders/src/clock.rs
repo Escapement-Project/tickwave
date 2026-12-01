@@ -108,7 +108,7 @@ pub fn definition() -> Arc<Definition> {
                 SettingDecl::time("gap", Time::us(5))
                     .label("Gap between bursts")
                     .about("The shortest gap between rises that ends a burst."),
-                SettingDecl::int("share", 0..=100, 2)
+                SettingDecl::decimal("share", 2, 0..=10_000, 200)
                     .label("Group share, %")
                     .about(
                         "The least share of a session's periods, in percent, a group takes to have \
@@ -188,6 +188,8 @@ pub struct Clock {
     eof: Option<Tick>,
     pause: Tick,
     gap: Tick,
+    /// The least share of a session's periods a group takes to have an example, in hundredths of
+    /// a percent.
     share: u64,
     tick: Option<TickLength>,
     /// Where the clock became unknown, while it is.
@@ -210,7 +212,7 @@ impl Clock {
 
     /// A run from `local` with the settings `b` binds.
     fn bound(b: &Bound, local: Option<Tick>, window: Tick) -> Self {
-        let share = b.int(SHARE).map_or(2, |s| s.clamp(0, 100) as u64);
+        let share = b.decimal(SHARE).map_or(200, |s| s.clamp(0, 10_000) as u64);
         let (pause, gap) = (b.time(PAUSE).unwrap_or(0), b.time(GAP).unwrap_or(0));
         Self::new(local, window, pause, gap, share, b.tick())
     }
@@ -479,7 +481,9 @@ impl Clock {
             };
             out.set(s.id, PERIODS, periods);
             for (m, g) in &groups {
-                if 100 * g.periods < self.share * total {
+                // In hundredths of a percent, so a share of 0.5% compares exactly. Each product
+                // is of two u64s.
+                if 10_000 * u128::from(g.periods) < u128::from(self.share) * u128::from(total) {
                     continue;
                 }
                 let Some((a, z)) = g.example.or(g.longest.map(|(_, a, z)| (a, z))) else {
@@ -890,7 +894,7 @@ mod tests {
             eof: None,
             pause: 1000,
             gap: 100,
-            share: 2,
+            share: 200,
             tick: None,
             lost: None,
             last: None,

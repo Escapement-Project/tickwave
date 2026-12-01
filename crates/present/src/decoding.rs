@@ -23,8 +23,8 @@ use crate::{Density, Labels, condition};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
 use escapement_tickwave_decode::record::Reading;
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId, RunId,
-    Schema, Setting, SettingId, SettingType, Span, Store, Tick, Time, WindowId,
+    AnalysisId, Bound, Decimal, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId,
+    RunId, Schema, Setting, SettingId, SettingType, Span, Store, Tick, Time, WindowId,
 };
 use escapement_tickwave_view::format::annotations::Pending;
 use escapement_tickwave_view::format::decode_record::{self as rec, Expect};
@@ -521,7 +521,7 @@ impl Running {
             .filter_map(|d| {
                 let table = given.iter().find(|(n, _)| d.name == n.as_str());
                 let value = table
-                    .map(|(_, v)| v.clone())
+                    .map(|(_, v)| settings::as_held(d, v.clone()))
                     .or_else(|| settings::default_of(d))?;
                 Some((d.name.to_string(), value))
             })
@@ -1888,6 +1888,9 @@ pub fn held(def: &Definition, bound: &Bound) -> Vec<(String, Setting)> {
                 }
                 SettingType::List { .. } => Setting::List(bound.list(id)?.to_vec()),
                 SettingType::Time { .. } => Setting::Time(setting_time(bound, id)?),
+                &SettingType::Decimal { places, .. } => {
+                    Setting::Decimal(Decimal::new(bound.decimal(id)?, places)?)
+                }
                 _ => return None,
             };
             Some((d.name.to_string(), value))

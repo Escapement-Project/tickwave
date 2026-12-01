@@ -519,7 +519,8 @@ export class DecodersTab {
         select.addEventListener("change", () => (given[s.name] = select.value));
         return [select];
       }
-      case "int": {
+      case "int":
+      case "decimal": {
         const size = Math.max(4, ...(s.bounds ?? []).map((b) => b.length)) + 1;
         return [typed(String(has ? given[s.name] : (s.text ?? s.value ?? "")), size, named, (v) => (given[s.name] = v))];
       }

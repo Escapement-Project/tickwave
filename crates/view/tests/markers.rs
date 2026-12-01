@@ -323,7 +323,7 @@ fn a_later_minor_versions_lines_read_without_what_this_version_doesnt_know() {
         left,
         [
             "rec.b.jsonl: \"tickwave-annotations/1.2\" is newer than this reader, which leaves out \
-          annotation.confidence, annotation.measure.what \"skew\""
+             annotation.confidence, annotation.measure.what \"skew\""
         ]
     );
     let (ids, left) = bundled("");

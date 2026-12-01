@@ -167,6 +167,11 @@ pub enum Setting {
     List(Vec<i64>),
     /// A time, in the analysis's ticks.
     Time(i64),
+    /// A decimal, in 10^-`places` units.
+    Decimal {
+        places: u8,
+        value: i64,
+    },
 }
 
 /// One checkpoint as the head lists it: the input its chain's wire analysis had taken, how many
@@ -366,6 +371,7 @@ enum WSetting {
     Choice(String),
     List(Vec<i64>),
     Time(i64),
+    Decimal(u8, i64),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -773,6 +779,7 @@ fn write_analysis(a: &Analysis, index: usize) -> Result<WAnalysis, RecordError> 
                 Setting::Choice(c) => WSetting::Choice(c.clone()),
                 Setting::List(l) => WSetting::List(l.clone()),
                 &Setting::Time(t) => WSetting::Time(t),
+                &Setting::Decimal { places, value } => WSetting::Decimal(places, value),
             };
             (n.clone(), s)
         })
@@ -818,6 +825,7 @@ fn read_analysis(w: WAnalysis, index: usize) -> Result<Analysis, RecordError> {
                 WSetting::Choice(c) => Setting::Choice(c),
                 WSetting::List(l) => Setting::List(l),
                 WSetting::Time(t) => Setting::Time(t),
+                WSetting::Decimal(places, value) => Setting::Decimal { places, value },
             };
             (n, s)
         })
@@ -2241,6 +2249,52 @@ mod tests {
             length: 1,
         };
         read_head(head(vec![one])).unwrap();
+    }
+
+    /// FORMAT.md, the record's analyses: a setting's choice, then its value; a decimal is 5, its
+    /// places as a u8, then its value in units as an i64. A head holding one reads it back.
+    #[test]
+    fn a_decimal_setting_is_written_as_its_choice_its_places_and_its_units() {
+        let bytes = postcard::to_allocvec(&WSetting::Decimal(2, 50)).unwrap();
+        assert_eq!(
+            bytes,
+            [5, 2, 100],
+            "choice 5, 2 places, 50 as a zigzag varint"
+        );
+        assert_eq!(postcard::to_allocvec(&WSetting::Time(3)).unwrap(), [4, 6]);
+        let head = WHead {
+            content_id: [0; 32],
+            host_version: 1,
+            analyses: vec![WAnalysis {
+                id: "a".into(),
+                decoder: "clock".into(),
+                major: 1,
+                output: 1,
+                state: 1,
+                inputs: vec![("clock".into(), WInput::Channel("c".into()))],
+                settings: vec![("share".into(), WSetting::Decimal(2, 50))],
+                summaries: vec![],
+            }],
+            frames: vec![WFrame {
+                wire: 0,
+                checkpoints: vec![WEntry {
+                    consumed: 1,
+                    observed: 1,
+                    length: 1,
+                }],
+            }],
+        };
+        let read = read_head(head).unwrap();
+        assert_eq!(
+            read.analyses[0].settings,
+            [(
+                "share".to_owned(),
+                Setting::Decimal {
+                    places: 2,
+                    value: 50
+                }
+            )]
+        );
     }
 
     fn item(w: WItem) -> Result<Item, RecordError> {

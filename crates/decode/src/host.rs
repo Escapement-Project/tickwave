@@ -5,8 +5,8 @@
 use crate::{
     output::{Id, KindId, Op, Out, Ref, SeqId, Span, Status, Tick},
     schema::{
-        CONTRACT, Contract, Definition, InputId, Mismatch, Name, Resolved, SchemaError, Setting,
-        SettingId, SettingType, TickLength, Time,
+        CONTRACT, Contract, Decimal, Definition, InputId, Mismatch, Name, Resolved, SchemaError,
+        Setting, SettingId, SettingType, TickLength, Time,
     },
     store::{Closed, Field, Item, Refused, Store},
 };
@@ -595,6 +595,8 @@ enum Held {
     List(Vec<i64>),
     /// A time, in ticks.
     Ticks(i64),
+    /// A decimal, in 10^-places units of its declaration.
+    Decimal(i64),
 }
 
 impl Bound {
@@ -648,6 +650,27 @@ impl Bound {
                     Some(t) => Some(ticks(&d.name, t, tick)?),
                     None => None,
                 },
+                (&SettingType::Decimal { default, .. }, None) => Some(Held::Decimal(default)),
+                (
+                    &SettingType::Decimal {
+                        places, min, max, ..
+                    },
+                    Some(v),
+                ) => {
+                    let decimal = match *v {
+                        Setting::Int(i) => Decimal::new(i, 0),
+                        Setting::Decimal(d) => Some(d),
+                        _ => None,
+                    };
+                    let units = match decimal {
+                        Some(x) if x.places() > places => {
+                            return Err(BindError::SettingPlaces(d.name.clone(), places));
+                        }
+                        Some(x) => x.at(places),
+                        None => None,
+                    };
+                    units.filter(|u| (min..=max).contains(u)).map(Held::Decimal)
+                }
                 _ => None,
             };
             settings.push(held.ok_or_else(|| BindError::SettingValue(d.name.clone()))?);
@@ -699,6 +722,15 @@ impl Bound {
     pub fn time(&self, s: SettingId) -> Option<i64> {
         match self.settings.get(usize::from(s.0))? {
             &Held::Ticks(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The decimal setting `s` holds, in 10^-places units of its declaration's places: 0.5 with 2
+    /// places is 50.
+    pub fn decimal(&self, s: SettingId) -> Option<i64> {
+        match self.settings.get(usize::from(s.0))? {
+            &Held::Decimal(d) => Some(d),
             _ => None,
         }
     }
@@ -1064,6 +1096,8 @@ pub enum BindError {
     SettingTwice(Name),
     #[error("setting {0} does not take that value")]
     SettingValue(Name),
+    #[error("setting {0} takes a number with at most {1} decimal places")]
+    SettingPlaces(Name, u8),
     #[error("the source has {given} ports; the decoder declares {declared}")]
     Ports { declared: usize, given: usize },
     #[error("port {0} needs a channel")]

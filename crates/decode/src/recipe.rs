@@ -28,8 +28,8 @@
 
 use crate::wire::{BindWire, WireSource};
 use crate::{
-    AnalysisId, BindError, Definition, Factory, Find, Host, HostOptions, InputDecl, InputSpec,
-    Item, Measure, Name, Restorer, Schema, Setting, Span, Tick, Value,
+    AnalysisId, BindError, Decimal, Definition, Factory, Find, Host, HostOptions, InputDecl,
+    InputSpec, Item, Measure, Name, Restorer, Schema, Setting, Span, Tick, Value,
 };
 use escapement_tickwave_view::cursor::timeline_map;
 use escapement_tickwave_view::format::annotations;
@@ -509,7 +509,8 @@ impl Recipe {
 
 impl Analysis {
     /// A `[[decode]]` table as the format crate reads it: each setting a flag, a whole number, a
-    /// name (a choice, or a time with its unit) or a list of whole numbers.
+    /// decimal (a TOML float, held as its shortest decimal form: 0.5 is 5 tenths), a name (a
+    /// choice, or a time with its unit) or a list of whole numbers.
     pub fn from_table(t: &annotations::Analysis) -> Result<Self, RecipeError> {
         let inputs = (t.inputs.iter())
             .map(|(port, i)| {
@@ -526,6 +527,8 @@ impl Analysis {
                 Setting::Flag(b)
             } else if let Some(i) = v.as_i64() {
                 Setting::Int(i)
+            } else if let Some(d) = v.as_f64().and_then(|f| Decimal::parse(&f.to_string())) {
+                Setting::Decimal(d)
             } else if let Some(s) = v.as_str() {
                 Setting::Name(Name::Owned(s.to_owned()))
             } else if let Some(list) = v
@@ -535,8 +538,8 @@ impl Analysis {
                 Setting::List(list)
             } else {
                 return Err(table(format!(
-                    "{}: setting {name} is a flag, a whole number, a name or a list of whole \
-                     numbers",
+                    "{}: setting {name} is a flag, a whole number, a decimal, a name or a list \
+                     of whole numbers",
                     t.id
                 )));
             };
@@ -795,8 +798,26 @@ inputs = { TCK = "TCK" }
             ]),
             "a time with its unit is a name until it binds"
         );
-        let refused = "a: setting x is a flag, a whole number, a name or a list of whole numbers";
-        for wrong in ["x = 1.5", "x = 2.0", "x = [1, \"a\"]", "x = { y = 1 }"] {
+        // A float is a decimal, in its shortest decimal form, until it binds.
+        let decimal = |t: &str| Setting::Decimal(crate::Decimal::parse(t).unwrap());
+        assert_eq!(
+            settings("a = 0.5, b = 0.25, c = 2.0, d = -1.75"),
+            Ok(vec![
+                ("a".into(), decimal("0.5")),
+                ("b".into(), decimal("0.25")),
+                ("c".into(), decimal("2")),
+                ("d".into(), decimal("-1.75")),
+            ])
+        );
+        let refused =
+            "a: setting x is a flag, a whole number, a decimal, a name or a list of whole numbers";
+        for wrong in [
+            "x = [1, \"a\"]",
+            "x = { y = 1 }",
+            "x = 1e300",
+            "x = nan",
+            "x = inf",
+        ] {
             assert_eq!(settings(wrong), Err(refused.into()), "{wrong}");
         }
     }

@@ -175,7 +175,7 @@ export interface SettingInfo {
   readonly byDefault: string | null;
   /** What it takes, as a sentence, as a refused value is told. */
   readonly takes: string;
-  readonly type: "flag" | "int" | "choice" | "list" | "time" | "other";
+  readonly type: "flag" | "int" | "choice" | "list" | "time" | "decimal" | "other";
   readonly default?: unknown;
   /** The default as `text` gives a value: in its notation, a list's rows so, a time as it reads. */
   readonly defaultText?: unknown;
@@ -183,8 +183,10 @@ export interface SettingInfo {
   readonly max?: number;
   readonly names?: readonly string[];
   readonly atMost?: number;
-  /** A whole number's least and greatest, or a list row's, in its notation: what its value is
-   * set as wide as. */
+  /** A decimal's places: it holds no more. */
+  readonly places?: number;
+  /** A whole number's least and greatest, or a list row's, in its notation, or a decimal's: what
+   * its value is set as wide as. */
   readonly bounds?: readonly [string, string];
 }
 

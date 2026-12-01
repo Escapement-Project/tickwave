@@ -5,7 +5,7 @@
 //! output by.
 
 use escapement_tickwave_decode::{
-    Definition, Name, Notation, Setting, SettingDecl, SettingType, Time,
+    Decimal, Definition, Name, Notation, Setting, SettingDecl, SettingType, Time,
 };
 
 pub use escapement_tickwave_decode::grouped;
@@ -35,15 +35,29 @@ pub fn default_of(decl: &SettingDecl) -> Option<Setting> {
         SettingType::Choice { names, default } => Setting::Name(names.get(*default)?.clone()),
         SettingType::List { default, .. } => Setting::List(default.clone()),
         &SettingType::Time { default } => Setting::Time(default),
+        &SettingType::Decimal {
+            places, default, ..
+        } => Setting::Decimal(Decimal::new(default, places)?),
         _ => return None,
     })
+}
+
+/// Setting `decl`'s value `v` held as its type holds it: a whole number a decimal setting is given
+/// as the decimal it is. Two that bind alike are then equal.
+pub fn as_held(decl: &SettingDecl, v: Setting) -> Setting {
+    match (&decl.ty, v) {
+        (SettingType::Decimal { .. }, Setting::Int(i)) => {
+            Decimal::new(i, 0).map_or(Setting::Int(i), Setting::Decimal)
+        }
+        (_, v) => v,
+    }
 }
 
 /// A setting's value as a Decoders tab's form holds it: a flag, or what a reader types for it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Typed {
     Flag(bool),
-    /// A whole number in its notation, a name, or a time as it reads.
+    /// A whole number in its notation, a name, a time or a decimal as it reads.
     Text(String),
     /// A list's rows, each a whole number in its notation.
     Rows(Vec<String>),
@@ -61,6 +75,7 @@ pub fn typed(decl: &SettingDecl, v: &Setting) -> Option<Typed> {
         Setting::List(l) => Typed::Rows(l.iter().map(|&i| number(i, decl.notation, max)).collect()),
         Setting::Name(n) => Typed::Text(n.to_string()),
         Setting::Time(t) => Typed::Text(t.to_string()),
+        Setting::Decimal(d) => Typed::Text(d.to_string()),
         _ => return None,
     })
 }
@@ -128,6 +143,20 @@ pub fn takes(decl: &SettingDecl) -> String {
             )
         }
         SettingType::Time { .. } => "A number and its unit: s, ms, us, ns or ps.".into(),
+        &SettingType::Decimal {
+            places, min, max, ..
+        } => {
+            let n = |x| Decimal::new(x, places).map_or_else(String::new, |d| d.to_string());
+            let places = match places {
+                1 => "1 decimal place".to_owned(),
+                p => format!("{p} decimal places"),
+            };
+            format!(
+                "A number from {} to {}, with at most {places}.",
+                n(min),
+                n(max)
+            )
+        }
         _ => "Nothing this version can set.".into(),
     }
 }
@@ -142,6 +171,8 @@ pub enum Given<'a> {
     Text(&'a str),
     /// A list's rows, each a whole number or its text.
     List(Vec<Given<'a>>),
+    /// A number with a fraction, as a page's table gives a decimal.
+    Decimal(Decimal),
     /// Anything else, which no setting takes.
     Other,
 }
@@ -176,6 +207,22 @@ pub fn value(decl: &SettingDecl, given: &Given<'_>) -> Result<Setting, String> {
         (SettingType::Time { .. }, Given::Text(t)) => {
             Time::parse(t).map(Setting::Time).ok_or_else(refused)
         }
+        (
+            &SettingType::Decimal {
+                places, min, max, ..
+            },
+            g,
+        ) => {
+            let decimal = match g {
+                &Given::Int(i) => Decimal::new(i, 0),
+                &Given::Decimal(d) => Some(d),
+                Given::Text(t) => Decimal::parse(t.trim()),
+                _ => None,
+            };
+            (decimal.filter(|d| d.at(places).is_some_and(|u| (min..=max).contains(&u))))
+                .map(Setting::Decimal)
+                .ok_or_else(refused)
+        }
         _ => Err(refused()),
     }
 }
@@ -204,7 +251,7 @@ mod tests {
 
     /// A setting's name, default, and value as a form holds it and as the tab says it: its label
     /// else its key, a whole number in its notation, a list's rows so, a flag ticked and said on or
-    /// off.
+    /// off, a decimal in as few places as write it.
     #[test]
     fn a_setting_is_held_as_typed_and_said_from_that() {
         let list =
@@ -227,8 +274,28 @@ mod tests {
         );
         assert_eq!(said(&flag, &Setting::Flag(false)), "off");
         let gap = default_of(&time).unwrap();
-        assert_eq!(typed(&time, &gap), Some(Typed::Text(said(&time, &gap))));
-        assert_eq!(said(&time, &gap), Time::us(5).to_string());
+        assert_eq!(typed(&time, &gap), Some(Typed::Text("5 us".into())));
+        assert_eq!(said(&time, &gap), "5 us");
+        // A decimal in as few places as write it: a whole-number default reads as a whole number.
+        let share = SettingDecl::decimal("share", 2, 0..=10_000, 200);
+        let half = Setting::Decimal(Decimal::parse("0.5").unwrap());
+        assert_eq!(
+            default_of(&share),
+            Some(Setting::Decimal(Decimal::parse("2").unwrap()))
+        );
+        assert_eq!(said(&share, &default_of(&share).unwrap()), "2");
+        assert_eq!(typed(&share, &half), Some(Typed::Text("0.5".into())));
+        assert_eq!(said(&share, &half), "0.5");
+        assert_eq!(
+            said(&share, &Setting::Decimal(Decimal::new(1234, 2).unwrap())),
+            "12.34"
+        );
+        // A whole number given for it is the decimal it is, and binds alike.
+        assert_eq!(
+            as_held(&share, Setting::Int(2)),
+            default_of(&share).unwrap()
+        );
+        assert_eq!(as_held(&list, Setting::Int(2)), Setting::Int(2));
         // Named by its label, else its key.
         assert_eq!(named(&flag), "on");
         assert_eq!(named(&flag.label("Overrun detection")), "Overrun detection");
@@ -300,5 +367,36 @@ mod tests {
             Err("A number and its unit: s, ms, us, ns or ps.".into())
         );
         assert_eq!(value(&flag, &Given::Text("on")), Err("On or off.".into()));
+        // A decimal: typed, a whole number, or a page's number, in its places and its range.
+        let share = SettingDecl::decimal("share", 2, 0..=10_000, 200);
+        let decimal = |t: &str| Ok(Setting::Decimal(Decimal::parse(t).unwrap()));
+        assert_eq!(value(&share, &Given::Text(" 0.5 ")), decimal("0.5"));
+        assert_eq!(value(&share, &Given::Text("2.50")), decimal("2.5"));
+        assert_eq!(value(&share, &Given::Int(2)), decimal("2"));
+        let quarter = Given::Decimal(Decimal::parse("0.25").unwrap());
+        assert_eq!(value(&share, &quarter), decimal("0.25"));
+        for junk in [
+            Given::Text("0.125"),
+            Given::Text("100.01"),
+            Given::Text("-1"),
+            Given::Text("1/2"),
+            Given::Text("0,5"),
+            Given::Text(""),
+            Given::Int(101),
+            Given::Int(i64::MAX),
+            Given::Flag(true),
+            Given::Other,
+        ] {
+            assert_eq!(
+                value(&share, &junk),
+                Err("A number from 0 to 100, with at most 2 decimal places.".into()),
+                "{junk:?}"
+            );
+        }
+        let tenths = SettingDecl::decimal("x", 1, -5..=5, 0);
+        assert_eq!(
+            takes(&tenths),
+            "A number from -0.5 to 0.5, with at most 1 decimal place."
+        );
     }
 }

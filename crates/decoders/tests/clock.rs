@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, Host, InputSpec, Item, Measure, Setting, Span, Status, Tick, Time, name,
+    AnalysisId, Decimal, Host, InputSpec, Item, Measure, Setting, Span, Status, Tick, Time, name,
 };
 use escapement_tickwave_decoders::clock;
 
@@ -234,6 +234,52 @@ fn a_group_has_an_example_once_it_holds_the_share_setting_of_the_sessions_period
         headings(&h, a, clock::SESSION),
         ["Bursts at 20 ns 33%, 33 ns 25%, 60 ns 17%, 53 ns 17% of the periods"]
     );
+}
+
+/// A share in hundredths of a percent compares exactly: 8 periods of 1,600 are 0.5%, which a share
+/// of 0.5 takes and one of 0.51 doesn't. Each share's examples are as many as the groups a count of
+/// the rises' periods puts at that share or above.
+#[test]
+fn a_share_with_places_compares_exactly_against_a_count_of_the_periods() {
+    // 17 bursts at 33 ns, 1,592 periods in all, then one of 8 periods at 53 ns: 8 of 1,600.
+    let mut spec = vec![(98, 33); 16];
+    spec.push((24, 33));
+    spec.push((8, 53));
+    let rises = bursts(&spec, GAP);
+    let decimal = |t: &str| Setting::Decimal(Decimal::parse(t).unwrap());
+    let examples = |share: &str| {
+        let (h, a) = run(&rises, &[("share", decimal(share))]);
+        of(&h, a, clock::EXAMPLE).len()
+    };
+    // The periods counted by length, from the rises themselves: each burst's own.
+    let mut periods: std::collections::BTreeMap<Tick, u64> = Default::default();
+    for &(n, p) in &spec {
+        *periods.entry(p).or_default() += n as u64;
+    }
+    let total: u64 = periods.values().sum();
+    assert_eq!((periods[&33], periods[&53], total), (1_592, 8, 1_600));
+    // The groups whose share of the periods, n / total, is at least the share, given in hundredths.
+    let counted = |hundredths: u64| {
+        (periods.values())
+            .filter(|&&n| n * 100 * 100 >= hundredths * total)
+            .count()
+    };
+    for (share, hundredths) in [
+        ("0", 0),
+        ("0.49", 49),
+        ("0.5", 50),
+        ("0.51", 51),
+        ("2", 200),
+    ] {
+        assert_eq!(examples(share), counted(hundredths), "share {share}");
+    }
+    assert_eq!(examples("0.5"), 2, "8 of 1,600 is 0.5%");
+    assert_eq!(examples("0.51"), 1);
+    assert_eq!(examples("99.5"), 1, "1,592 of 1,600 is 99.5%");
+    assert_eq!(examples("99.51"), 0);
+    // A whole number given is the share it was: 2%.
+    let (h, a) = run(&rises, &[("share", Setting::Int(2))]);
+    assert_eq!(of(&h, a, clock::EXAMPLE).len(), 1);
 }
 
 #[test]

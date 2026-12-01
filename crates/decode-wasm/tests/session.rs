@@ -2615,6 +2615,90 @@ fn the_tab_is_told_whether_the_readers_analyses_differ_from_the_recordings() {
     assert_eq!(state(&s), (true, false), "an id bound otherwise");
 }
 
+/// The clock's share, a decimal: the tables' `share = 2` reads as 2, a typed 0.5 is taken and its
+/// table writes it as the float TOML writes back, and more places than it takes is refused, by its
+/// label, with what it takes.
+#[test]
+fn a_decimal_setting_is_shown_typed_and_written_in_as_few_places() {
+    let clock = "[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = { clock = \"SWCLK\" }\nsettings = { share = 2 }\n";
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(clock), vec![]).unwrap();
+    let share = |s: &Session| {
+        let a = s.analyses();
+        let x = (a["analyses"][0]["settings"].as_array().unwrap().iter())
+            .find(|x| x["name"] == "share")
+            .unwrap()
+            .clone();
+        (a, x)
+    };
+    let (_, x) = share(&s);
+    assert_eq!(
+        (
+            &x["type"],
+            &x["text"],
+            &x["defaultText"],
+            &x["bounds"],
+            &x["places"]
+        ),
+        (
+            &json!("decimal"),
+            &json!("2"),
+            &json!("2"),
+            &json!(["0", "100"]),
+            &json!(2)
+        ),
+        "{x}"
+    );
+    assert_eq!(
+        x["recorded"],
+        Value::Null,
+        "the tables' 2 is the 2 it holds"
+    );
+    // 2 typed is the tables' 2: nothing differs from them.
+    s.change(&json!({"settings": {"analysis": 0, "values": {"share": "2"}}}))
+        .unwrap();
+    let (a, _) = share(&s);
+    assert_eq!(
+        (&a["refused"], &a["differs"]),
+        (&Value::Null, &json!(false))
+    );
+    s.change(&json!({"settings": {"analysis": 0, "values": {"share": "0.5"}}}))
+        .unwrap();
+    let (a, x) = share(&s);
+    assert_eq!((&a["refused"], &x["text"]), (&Value::Null, &json!("0.5")));
+    assert_eq!(a["tables"][0]["settings"]["share"], json!(0.5));
+    assert!(
+        s.recipe_text().contains("share = 0.5"),
+        "{}",
+        s.recipe_text()
+    );
+    // The tables' value, as the page sends a table back: 0.5 a JSON number.
+    let table = a["tables"][0].clone();
+    let text = s.recipe_text();
+    s.change(&json!({"settings": {"analysis": 0, "values": {"share": "0.125"}}}))
+        .unwrap();
+    let (a, _) = share(&s);
+    assert_eq!(
+        a["refused"],
+        "Group share, %: A number from 0 to 100, with at most 2 decimal places."
+    );
+    assert_eq!(s.recipe_text(), text, "nothing made");
+    let mut s = Session::bind(
+        served(file("web/fixtures/identify-swd.tickwave")).1,
+        &tables(clock),
+        vec![],
+    )
+    .unwrap();
+    s.change(&json!({"remove": 0})).unwrap();
+    s.change(&json!({"add": [table]})).unwrap();
+    let (a, x) = share(&s);
+    assert_eq!(
+        (&a["refused"], &x["text"]),
+        (&Value::Null, &json!("0.5")),
+        "{a}"
+    );
+}
+
 /// A reader's values through the tab's change: typed in the setting's notation, or junk, which
 /// is refused with what the setting takes and changes nothing, whatever it is.
 #[test]

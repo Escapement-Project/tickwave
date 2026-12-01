@@ -483,7 +483,7 @@ fn a_later_minor_versions_decode_field_is_left_out_and_noted() {
         notes(&text, &included(GENERATED)),
         [
             "the TOML file: \"tickwave-annotations/1.2\" is newer than this reader, which leaves out \
-          decode.window"
+             decode.window"
         ]
     );
     resolve(&text, &included(GENERATED), &header(), None).unwrap();
@@ -958,7 +958,7 @@ fn an_alias_resolves_with_its_item() {
         restating.resolve(item).unwrap_err(),
         [
             "values: read_data is the item's own; an alias of a decoded item adds values, and \
-          restates none"
+             restates none"
         ]
     );
 }
