@@ -489,6 +489,31 @@ test("Save with its sidecar, after Save, gives the saved recording with its new 
   expect(one.equals(cliBundle(recording, "plain.tickwave", readFileSync(join(dir, "plain.annotations.toml"), "utf8"))), "the page's bundle is the CLI's").toBe(true);
 });
 
+test("Save with its sidecar, for a recorder's file, its annotation parts among its data, writes the copy again as tickwave bundle does", async ({ page }) => {
+  // fixtures/energy.tickwave is written through the writer a live recorder uses (crates/format/examples/energy.rs):
+  // its annotation part lies before its data's last index pages, so bundling can't keep its bytes and append.
+  const recording = readFileSync(join(REPO, "web/fixtures/energy.tickwave"));
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "info", join(REPO, "web/fixtures/energy.tickwave")], { cwd: REPO, encoding: "utf8" }))![0];
+  const text = `format = "tickwave-annotations/1.1"\nrecording = "energy.tickwave"\nrecording_id = "${id}"\n\n[[annotation]]\nid = "kept"\nstart = 100\nlabel = "Kept"\n`;
+  const dir = scratch("escapement-tickwave-recorded-");
+  writeFileSync(join(dir, "energy.tickwave"), recording);
+  writeFileSync(join(dir, "energy.annotations.toml"), text);
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles([join(dir, "energy.tickwave"), join(dir, "energy.annotations.toml")]);
+  await page.locator("#edit").click();
+  await expect(page.locator("#notes .pick .what")).toHaveText([/^kept · Kept$/]);
+  const [bundled] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), fromPageMenu(page, "sidecar", "Save with its sidecar")]);
+  expect(bundled.suggestedFilename()).toBe("energy.tickwave");
+  const bytes = readFileSync((await bundled.path())!);
+  expect(bytes.equals(cliBundle(recording, "energy.tickwave", text)), "the page's bundle is the CLI's").toBe(true);
+  // It opens with the note, its id the recording's.
+  writeFileSync(join(dir, "bundled.tickwave"), bytes);
+  await page.getByText("Open another recording").click();
+  await page.locator("#files").setInputFiles(join(dir, "bundled.tickwave"));
+  await page.locator("#edit").click();
+  await expect(page.locator("#notes .pick .what")).toHaveText([/^kept · Kept$/]);
+});
+
 test("Save with its sidecar while the capture is shaped converts it first, and gives one file: the recording Save writes with the notes it carries in it", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
