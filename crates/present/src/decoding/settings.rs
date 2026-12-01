@@ -1,7 +1,8 @@
 //! A Decoders tab's words for settings and what can be added, for egui's tab and the browser's:
-//! a setting's number in its notation, and a number a reader types read back; a reader's value for
-//! a setting taken, or refused with what the setting takes; a count with its thousands grouped;
-//! and which port a decoder reads another's output by.
+//! a setting's default, and its value as a form holds it; a setting's number in its notation, and
+//! a number a reader types read back; a reader's value for a setting taken, or refused with what
+//! the setting takes; a count with its thousands grouped; and which port a decoder reads another's
+//! output by.
 
 use escapement_tickwave_decode::{
     Definition, Name, Notation, Setting, SettingDecl, SettingType, Time,
@@ -21,22 +22,52 @@ pub fn number(v: i64, notation: Option<Notation>, max: i64) -> String {
     }
 }
 
-/// Setting value `v` of `decl` as the Decoders tab says it: a whole number in its notation, a
-/// list's rows so, a flag as on or off, a name or a time as it reads.
-pub fn said(decl: &SettingDecl, v: &Setting) -> String {
+/// Setting `decl`'s default; none for a type this version doesn't know.
+pub fn default_of(decl: &SettingDecl) -> Option<Setting> {
+    Some(match &decl.ty {
+        &SettingType::Flag { default } => Setting::Flag(default),
+        &SettingType::Int { default, .. } => Setting::Int(default),
+        SettingType::Choice { names, default } => Setting::Name(names.get(*default)?.clone()),
+        SettingType::List { default, .. } => Setting::List(default.clone()),
+        &SettingType::Time { default } => Setting::Time(default),
+        _ => return None,
+    })
+}
+
+/// A setting's value as a Decoders tab's form holds it: a flag, or what a reader types for it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Typed {
+    Flag(bool),
+    /// A whole number in its notation, a name, or a time as it reads.
+    Text(String),
+    /// A list's rows, each a whole number in its notation.
+    Rows(Vec<String>),
+}
+
+/// Setting value `v` of `decl` as a form holds it; none for a value this version doesn't know.
+pub fn typed(decl: &SettingDecl, v: &Setting) -> Option<Typed> {
     let max = match &decl.ty {
         &SettingType::Int { max, .. } | &SettingType::List { max, .. } => max,
         _ => i64::MAX,
     };
-    match v {
-        &Setting::Int(i) => number(i, decl.notation, max),
-        Setting::List(l) => (l.iter().map(|&i| number(i, decl.notation, max)))
-            .collect::<Vec<_>>()
-            .join(", "),
-        Setting::Flag(b) => if *b { "on" } else { "off" }.to_owned(),
-        Setting::Name(n) => n.to_string(),
-        Setting::Time(t) => t.to_string(),
-        _ => String::new(),
+    Some(match v {
+        &Setting::Flag(b) => Typed::Flag(b),
+        &Setting::Int(i) => Typed::Text(number(i, decl.notation, max)),
+        Setting::List(l) => Typed::Rows(l.iter().map(|&i| number(i, decl.notation, max)).collect()),
+        Setting::Name(n) => Typed::Text(n.to_string()),
+        Setting::Time(t) => Typed::Text(t.to_string()),
+        _ => return None,
+    })
+}
+
+/// Setting value `v` of `decl` as the Decoders tab says it: as a form holds it (`typed`), a flag as
+/// on or off and a list's rows joined.
+pub fn said(decl: &SettingDecl, v: &Setting) -> String {
+    match typed(decl, v) {
+        Some(Typed::Flag(b)) => if b { "on" } else { "off" }.to_owned(),
+        Some(Typed::Text(t)) => t,
+        Some(Typed::Rows(rows)) => rows.join(", "),
+        None => String::new(),
     }
 }
 
@@ -164,6 +195,34 @@ mod tests {
         for typed in ["", "x", "0x", "1.5", "--1", "-+1", "0x-1"] {
             assert_eq!(parse(typed), None, "{typed}");
         }
+    }
+
+    /// A setting's default, and its value as a form holds it and as the tab says it: a whole number
+    /// in its notation, a list's rows so, a flag ticked and said on or off.
+    #[test]
+    fn a_setting_is_held_as_typed_and_said_from_that() {
+        let list =
+            SettingDecl::list("idr", -1..=0xFFFF_FFFF, 2, vec![0x10]).notation(Notation::Hex);
+        let choice = SettingDecl::choice("mode", ["a", "b"], 1);
+        let flag = SettingDecl::flag("on", true);
+        let time = SettingDecl::time("gap", Time::us(5));
+        assert_eq!(default_of(&list), Some(Setting::List(vec![0x10])));
+        assert_eq!(default_of(&choice), Some(Setting::Name("b".into())));
+        assert_eq!(default_of(&flag), Some(Setting::Flag(true)));
+        let rows = Setting::List(vec![0x10, -1]);
+        assert_eq!(
+            typed(&list, &rows),
+            Some(Typed::Rows(vec!["0x00000010".into(), "-1".into()]))
+        );
+        assert_eq!(said(&list, &rows), "0x00000010, -1");
+        assert_eq!(
+            typed(&flag, &Setting::Flag(false)),
+            Some(Typed::Flag(false))
+        );
+        assert_eq!(said(&flag, &Setting::Flag(false)), "off");
+        let gap = default_of(&time).unwrap();
+        assert_eq!(typed(&time, &gap), Some(Typed::Text(said(&time, &gap))));
+        assert_eq!(said(&time, &gap), Time::us(5).to_string());
     }
 
     /// A reader's values held to each type: taken where they fit, else refused with what the

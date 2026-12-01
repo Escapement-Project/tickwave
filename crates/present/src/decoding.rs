@@ -522,7 +522,7 @@ impl Running {
                 let table = given.iter().find(|(n, _)| d.name == n.as_str());
                 let value = table
                     .map(|(_, v)| v.clone())
-                    .or_else(|| default_of(&d.ty))?;
+                    .or_else(|| settings::default_of(d))?;
                 Some((d.name.to_string(), value))
             })
             .collect()
@@ -1847,21 +1847,9 @@ fn not_default(
                 let ticks = |x: escapement_tickwave_decode::Time| tick.and_then(|k| x.ticks(k));
                 return t != default && (ticks(*t).is_none() || ticks(*t) != ticks(*default));
             }
-            default_of(&d.ty).is_none_or(|default| *v != default)
+            settings::default_of(d).is_none_or(|default| *v != default)
         })
         .collect()
-}
-
-/// A setting type's default, as a value.
-fn default_of(ty: &SettingType) -> Option<Setting> {
-    Some(match ty {
-        SettingType::Flag { default } => Setting::Flag(*default),
-        SettingType::Int { default, .. } => Setting::Int(*default),
-        SettingType::Choice { names, default } => Setting::Name(names.get(*default)?.clone()),
-        SettingType::List { default, .. } => Setting::List(default.clone()),
-        SettingType::Time { default } => Setting::Time(*default),
-        _ => return None,
-    })
 }
 
 /// Time setting `id` as `bound` holds it: its ticks, as a time.

@@ -11,6 +11,7 @@ use escapement_tickwave_decode::{
     Id, Item, KindId, Schema, SeqId, Setting, SettingDecl, SettingType, Tick,
 };
 use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, Origin, Record,
     Running, Taking, cite, held, not_bound, on_channels, settings, tab_added,
@@ -320,7 +321,9 @@ impl Session {
                     .filter(|d| input.is_none_or(|i| d.applies_to(i)))
                     .map(|d| {
                         let given = t.settings.iter().find(|(n, _)| *n == d.name.as_ref());
-                        let value = given.map(|(_, v)| v.clone()).or_else(|| default_of(&d.ty));
+                        let value = given
+                            .map(|(_, v)| v.clone())
+                            .or_else(|| settings::default_of(d));
                         setting_info(d, value.as_ref(), None, None)
                     })
                     .collect();
@@ -381,7 +384,7 @@ impl Session {
                     .filter(differs);
                 // Where the tables don't name this analysis, its decoder's default, in words.
                 let by_default = (!in_tables)
-                    .then(|| default_of(&d.ty))
+                    .then(|| settings::default_of(d))
                     .flatten()
                     .map(|v| settings::said(d, &v))
                     .filter(differs);
@@ -1547,18 +1550,6 @@ fn setting_json(v: &Setting) -> Json {
     }
 }
 
-/// A setting of type `ty` at its default; none for a type this version doesn't know.
-fn default_of(ty: &SettingType) -> Option<Setting> {
-    Some(match ty {
-        &SettingType::Flag { default } => Setting::Flag(default),
-        &SettingType::Int { default, .. } => Setting::Int(default),
-        SettingType::Choice { names, default } => Setting::Name(names.get(*default)?.clone()),
-        SettingType::List { default, .. } => Setting::List(default.clone()),
-        &SettingType::Time { default, .. } => Setting::Time(default),
-        _ => return None,
-    })
-}
-
 /// Setting `d` as the Decoders tab shows it: its label, its type's bounds, its default, the value
 /// `held`, and, where it differs from them, the recording's value in words (`recorded`) or, where
 /// the recording names no analysis of its id, its decoder's default (`by_default`).
@@ -1583,7 +1574,7 @@ fn setting_info(
         "entries": d.entries.as_deref(),
         "value": held.map(setting_json),
         "text": held.map(|v| setting_text(d, v)),
-        "defaultText": default_of(&d.ty).map(|v| setting_text(d, &v)),
+        "defaultText": settings::default_of(d).map(|v| setting_text(d, &v)),
         "recorded": recorded,
         "byDefault": by_default,
         "takes": settings::takes(d),
@@ -1648,21 +1639,13 @@ fn table_json(a: &recipe::Analysis) -> Json {
     json!({"id": a.id, "decoder": a.decoder, "version": a.version, "label": a.label, "inputs": inputs, "settings": settings})
 }
 
-/// A setting's value as a Decoders tab shows it: a whole number in its notation, a list's rows
-/// so, a time as it reads; a flag or a name as it is.
+/// A setting's value as a Decoders tab's form holds it (`settings::typed`).
 fn setting_text(decl: &SettingDecl, v: &Setting) -> Json {
-    let max = match &decl.ty {
-        &SettingType::Int { max, .. } | &SettingType::List { max, .. } => max,
-        _ => i64::MAX,
-    };
-    match v {
-        &Setting::Int(i) => json!(settings::number(i, decl.notation, max)),
-        Setting::List(l) => json!(
-            l.iter()
-                .map(|&i| settings::number(i, decl.notation, max))
-                .collect::<Vec<_>>()
-        ),
-        other => setting_json(other),
+    match settings::typed(decl, v) {
+        Some(Typed::Flag(b)) => json!(b),
+        Some(Typed::Text(t)) => json!(t),
+        Some(Typed::Rows(rows)) => json!(rows),
+        None => Json::Null,
     }
 }
 

@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use egui::{Align, Button, ComboBox, Grid, Layout, ScrollArea, TextEdit, Ui};
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
 use escapement_tickwave_decode::{Bound, Definition, InputId, Setting, SettingDecl, SettingType};
-use escapement_tickwave_present::decoding::settings::{self, Given, grouped, number};
+use escapement_tickwave_present::decoding::settings::{
+    self, Given, Typed, default_of, grouped, typed,
+};
 use escapement_tickwave_present::decoding::{Change, Running, held, not_bound, on_channels};
 
 use super::Panel;
@@ -92,20 +94,11 @@ struct Form {
     /// Its tables, each its ports on the channels the form gives them.
     tables: Vec<Planned>,
     /// Each setting's value as the form holds it, by its table's place and its name.
-    values: BTreeMap<(usize, String), Value>,
+    values: BTreeMap<(usize, String), Typed>,
     /// Why Save was refused, and the setting it names, by table and name, where it names one.
     refused: Option<(String, Option<(usize, String)>)>,
     /// Save was pressed: the next frame closes the form, unless the decode refused the change.
     saved: bool,
-}
-
-/// A setting's value as a form holds it: a flag ticked or not, a whole number, a time or a name
-/// as typed or chosen, or a list's rows as typed.
-#[derive(Clone, Debug, PartialEq)]
-enum Value {
-    Flag(bool),
-    Text(String),
-    Rows(Vec<String>),
 }
 
 /// How far an analysis stacked on another sits in from it, in points.
@@ -113,41 +106,18 @@ const INDENT: f32 = 12.0;
 /// A whole number, a time or a list's row as typed, wide enough for a 32-bit word in hex.
 const TYPED: f32 = 96.0;
 
-/// Setting `decl`'s value `v` as a form holds it.
-fn value_of(decl: &SettingDecl, v: &Setting) -> Value {
-    let max = match &decl.ty {
-        &SettingType::Int { max, .. } | &SettingType::List { max, .. } => max,
-        _ => i64::MAX,
-    };
-    match v {
-        &Setting::Flag(b) => Value::Flag(b),
-        &Setting::Int(i) => Value::Text(number(i, decl.notation, max)),
-        Setting::Name(n) => Value::Text(n.to_string()),
-        Setting::List(l) => Value::Rows(l.iter().map(|&i| number(i, decl.notation, max)).collect()),
-        Setting::Time(t) => Value::Text(t.to_string()),
-        _ => Value::Text(String::new()),
-    }
-}
-
-/// Setting `decl`'s default.
-fn default_of(decl: &SettingDecl) -> Option<Setting> {
-    Some(match &decl.ty {
-        &SettingType::Flag { default } => Setting::Flag(default),
-        &SettingType::Int { default, .. } => Setting::Int(default),
-        SettingType::Choice { names, default } => Setting::Name(names.get(*default)?.clone()),
-        SettingType::List { default, .. } => Setting::List(default.clone()),
-        &SettingType::Time { default } => Setting::Time(default),
-        _ => return None,
-    })
+/// Setting `decl`'s value `v` as a form holds it: a value this version doesn't know as empty text.
+fn value_of(decl: &SettingDecl, v: &Setting) -> Typed {
+    typed(decl, v).unwrap_or_else(|| Typed::Text(String::new()))
 }
 
 /// `v` as setting `decl`'s value, or what the setting takes where it isn't one. A list's empty rows
 /// are left out.
-fn setting_of(decl: &SettingDecl, v: &Value) -> Result<Setting, String> {
+fn setting_of(decl: &SettingDecl, v: &Typed) -> Result<Setting, String> {
     let given = match v {
-        &Value::Flag(b) => Given::Flag(b),
-        Value::Text(t) => Given::Text(t),
-        Value::Rows(rows) => Given::List(
+        &Typed::Flag(b) => Given::Flag(b),
+        Typed::Text(t) => Given::Text(t),
+        Typed::Rows(rows) => Given::List(
             (rows.iter())
                 .filter(|r| !r.trim().is_empty())
                 .map(|r| Given::Text(r))
@@ -367,7 +337,7 @@ impl Panel<'_> {
         tables: &[Planned],
         stack: &Stack<'_>,
         bound: Option<&Configured<'_>>,
-    ) -> BTreeMap<(usize, String), Value> {
+    ) -> BTreeMap<(usize, String), Typed> {
         let mut out = BTreeMap::new();
         for (t, table) in tables.iter().enumerate() {
             let Some(entry) = stack.registry.find(&table.decoder, table.version) else {
@@ -661,7 +631,7 @@ impl Panel<'_> {
     fn setting(
         &self,
         ui: &mut Ui,
-        values: &mut BTreeMap<(usize, String), Value>,
+        values: &mut BTreeMap<(usize, String), Typed>,
         t: usize,
         decl: &SettingDecl,
         was: Option<String>,
@@ -690,10 +660,10 @@ impl Panel<'_> {
             let label = label.on_hover_text(decl.name.to_string());
             let id = label.id;
             match (&decl.ty, value) {
-                (SettingType::Flag { .. }, Value::Flag(on)) => {
+                (SettingType::Flag { .. }, Typed::Flag(on)) => {
                     ui.checkbox(on, "").labelled_by(id);
                 }
-                (SettingType::Choice { names, .. }, Value::Text(chosen)) => {
+                (SettingType::Choice { names, .. }, Typed::Text(chosen)) => {
                     ComboBox::from_id_salt(("panel form setting", t, decl.name.to_string()))
                         .selected_text(self.text(chosen.clone()))
                         .show_ui(ui, |ui| {
@@ -704,7 +674,7 @@ impl Panel<'_> {
                         .response
                         .labelled_by(id);
                 }
-                (SettingType::List { at_most, .. }, Value::Rows(rows)) => {
+                (SettingType::List { at_most, .. }, Typed::Rows(rows)) => {
                     let entry = decl
                         .entries
                         .as_ref()
@@ -744,7 +714,7 @@ impl Panel<'_> {
                         }
                     });
                 }
-                (_, Value::Text(text)) => {
+                (_, Typed::Text(text)) => {
                     let field = TextEdit::singleline(text)
                         .font(self.palette.figures.clone())
                         .desired_width(TYPED);
