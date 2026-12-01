@@ -206,7 +206,7 @@ settings = { pause = "20 ms" }
 | `version` | The decoder's major version, a whole number. A reader runs the newest decoder it has with that major. |
 | `label` | Optional: the name its track shows. The decoder's name where it is left out. |
 | `inputs` | One entry per input the analysis uses, by the decoder's name for it: a channel's name, or `{ analysis = "<id>" }` for another analysis's output. An input the decoder marks optional may be left out. |
-| `settings` | Optional: the decoder's settings by name. One left out takes the decoder's default. |
+| `settings` | Optional: the decoder's settings by name. One left out takes the decoder's default. Each is a flag (`true`), a whole number, a choice by its name (`"fast"`), a list of whole numbers, a time with its unit (`"20 ms"`), or a decimal: a whole number or a float with no more decimal places than the setting takes (`share = 2`, `share = 0.5`). |
 
 The table takes no other field. Each channel an input names is the recording's, each analysis an
 input reads is another table's, and the analyses read each other in no cycle. A reader checks the

@@ -134,10 +134,17 @@ has closed, so the transfer is headed without the count until its group closes.
 ## Settings
 
 A decoder's settings are each a flag, a whole number in a range, a choice of names, a list of whole
-numbers, or a time. A recipe gives a time with its unit, as "20 ms", "5 us" or "50 ns". Binding it
-converts it to the nearest whole number of the analysis's ticks, which is what the decoder reads.
-The wire source says how long a tick is, and a stacked analysis takes its chain's. Where the source
-does not say, a time of zero binds and any other is refused.
+numbers, a time, or a decimal. A recipe gives a time with its unit, as "20 ms", "5 us" or "50 ns".
+Binding it converts it to the nearest whole number of the analysis's ticks, which is what the
+decoder reads. The wire source says how long a tick is, and a stacked analysis takes its chain's.
+Where the source does not say, a time of zero binds and any other is refused.
+
+A decimal (`SettingDecl::decimal`) declares its places, at most 18, and its range and default in
+units of its last place: the clock's `share` has 2 places, 0 to 10,000 hundredths, 200 by default.
+A recipe gives it as a whole number or a number with no more places than it takes, `share = 2` or
+`share = 0.5`, and the decoder reads the whole number of units (`Bound::decimal`): 200 or 50. It
+holds no float, so a decoder compares it exactly, in integers. More places than it takes is refused,
+saying how many it takes.
 
 ## Measures
 
@@ -152,9 +159,9 @@ A kind of a stacked analysis measures a port of the wire analysis at its chain's
 sessions measure SWCLK. Binding it is refused where that analysis has no such port, or leaves it
 without a channel.
 
-Measures are part of version 1.1 of the contract, as are time settings, counts with their thousands
-marked, and labels that name a linked item's field. A decoder that declares any of them targets
-1.1, and a host of 1.0 refuses it when it is added.
+Measures are part of version 1.1 of the contract, as are time and decimal settings, counts with
+their thousands marked, and labels that name a linked item's field. A decoder that declares any of
+them targets 1.1, and a host of 1.0 refuses it when it is added.
 
 ## Stacking
 

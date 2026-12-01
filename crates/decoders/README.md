@@ -125,11 +125,11 @@ A clock session is a run of a channel's rises whose pauses are no longer than `p
 default. A gap of at least the setting `gap`, 5 us by default, ends a burst, and a burst of at
 least 8 periods joins the group of its median period. The session's label gives the four largest
 groups' shares of its periods, those of 1% or more: "Bursts at 33 ns 40%, 53 ns 20%, 100 ns 15%,
-200 ns 15% of the periods". Each group of at least the setting `share`, 2% by default, has an
-example: the first run of 32 periods or more each at most twice the group's period, up to 64 of
-them, among a burst's first 4,096 periods; else its longest burst's first 64. Its label gives the
-group's most common lengths, "Bursts at 33 ns: 33 ns 90%, 53 ns 5%, 73 ns 3% of their 20,000
-periods", and its measure the rate on the clock.
+200 ns 15% of the periods". Each group of at least the setting `share`, a percent with up to 2
+decimal places, 2% by default, has an example: the first run of 32 periods or more each at most
+twice the group's period, up to 64 of them, among a burst's first 4,096 periods; else its longest
+burst's first 64. Its label gives the group's most common lengths, "Bursts at 33 ns: 33 ns 90%, 53
+ns 5%, 73 ns 3% of their 20,000 periods", and its measure the rate on the clock.
 
 Periods are counted at the recording's resolution, and lengths within a tick of the most common
 are counted together, written as their mean to the tick. The most common length not yet counted
@@ -166,7 +166,8 @@ label, "Turnaround cycles" for `turnaround`:
 - `swd-sessions` and `clock`: their times and `share`, as Summaries says.
 
 A time is given with its unit, as `"50 ns"` or `"5 us"`, and binds to the nearest whole tick of the
-recording.
+recording. The clock's `share` is a whole number or a number with up to 2 decimal places, as `2` or
+`0.5`.
 
 ## State as data
 
