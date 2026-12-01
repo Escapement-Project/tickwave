@@ -1,7 +1,8 @@
 //! Small recordings and writers for the instruction-count benches in `benches/`, each one
 //! pattern that has cost a round of measurement on full-size captures: a query over verge's
 //! layout, statistics that sum each sample, markers by range, a block whose edge step shrinks
-//! late, a long idle span, a snapshot with marker lines pending, and repair of a cut file.
+//! late, a long idle span, a snapshot with marker lines pending, repair of a cut file, and edges
+//! read back from lines that toggle at irregular times.
 //!
 //! A recording is written once into the directory a bench names (its `CARGO_TARGET_TMPDIR`) and
 //! read from there after, so only the first run pays for writing it, under Valgrind.
@@ -319,6 +320,128 @@ pub enum Capture {
     /// TAR written, then `SWD_READS` transfers from tick 10. But every transfer is a read of DRW,
     /// 48 bits, on a steady bit of `SWD_PERIOD` ticks: no RDBUFF pairs, no wandering clock.
     SwdLong,
+    /// D0 alone of `stamps`, at `LINES_HZ`: a million edges at intervals of 1 to 127 ticks.
+    Irregular,
+    /// D0 to D7 of `stamps`, at `LINES_HZ`: about 4.5 million edges, D0's at every timestamp and
+    /// most timestamps holding edges of several lines.
+    Shared,
+}
+
+/// Irregular's and Shared's timebase: 1 GHz.
+pub const LINES_HZ: u64 = 1_000_000_000;
+/// How many timestamps `stamps` draws.
+pub const STAMPS: usize = 1_000_000;
+/// Shared's lines.
+pub const SHARED_LINES: usize = 8;
+
+/// splitmix64's next output from `state`.
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// `STAMPS` timestamps from a fixed seed, each 1 to 127 ticks after the one before (the first
+/// after tick 0), uniformly, with the lines that toggle at each: bit `c` for D`c`, D0 at every
+/// one and each of D1 to D7 with probability 1/2.
+pub fn stamps() -> Vec<(i64, u8)> {
+    let mut state = 0x2026_1201;
+    let mut t = 0;
+    (0..STAMPS)
+        .map(|_| {
+            let x = splitmix64(&mut state);
+            t += 1 + ((x >> 8) % 127) as i64;
+            (t, x as u8 | 1)
+        })
+        .collect()
+}
+
+/// D0 to D`lines - 1`'s edges in `stamps`, each line's in order.
+pub fn lines_of(stamps: &[(i64, u8)], lines: usize) -> Vec<Vec<i64>> {
+    (0..lines)
+        .map(|c| {
+            (stamps.iter())
+                .filter(|s| s.1 >> c & 1 == 1)
+                .map(|s| s.0)
+                .collect()
+        })
+        .collect()
+}
+
+/// Clock's DIO0: an edge every 96 ticks through its second.
+pub fn clock_edges() -> impl Iterator<Item = i64> {
+    (0..CLOCK_HZ as i64 / 96).map(|k| k * 96)
+}
+
+/// Digital lines `names` of one source at `hz`, each low at its start, the finest overview level
+/// 2^`shift` ticks.
+pub fn digital_declaration(names: &[&str], hz: u64, source: &str, shift: u8) -> Declaration {
+    let timebase = Ratio::integer(hz).unwrap();
+    Declaration {
+        timebase,
+        channels: (names.iter())
+            .map(|&name| DeclaredChannel {
+                name: name.into(),
+                source_name: name.to_lowercase(),
+                source: 0,
+                data: DeclaredKind::Digital { initial: false },
+                shaping: Default::default(),
+                overview_shift: None,
+                codec: None,
+                requires: Vec::new(),
+            })
+            .collect(),
+        derived: vec![],
+        sources: vec![SourceHeader::new(
+            SourceFormat::Other(source.into()),
+            timebase,
+        )],
+        title: None,
+        meta: BTreeMap::new(),
+        overview_shift: shift,
+        requires: Vec::new(),
+    }
+}
+
+/// A finished recording of `lines`' edges, a line a channel of `declaration`, ending at `end`.
+/// The edges go in by tick, a lower channel's first at one tick, each new tick promised first so
+/// a block closes once it reaches its target.
+pub fn digital_file(declaration: Declaration, lines: &[Vec<i64>], end: i64) -> Vec<u8> {
+    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+    let mut file = w.take_output();
+    let mut next = vec![0; lines.len()];
+    let mut promised = i64::MIN;
+    while let Some((t, c)) = (0..lines.len())
+        .filter_map(|c| Some((*lines[c].get(next[c])?, c)))
+        .min()
+    {
+        if t > promised {
+            w.promise(t).unwrap();
+            promised = t;
+        }
+        w.edge(c, t).unwrap();
+        next[c] += 1;
+    }
+    file.extend(w.take_output());
+    file.extend(
+        &w.finish(end, &vec![end; lines.len()], Finish::default())
+            .unwrap()
+            .tail,
+    );
+    file
+}
+
+/// D0 to D`lines - 1` of `stamps` at `LINES_HZ`, ending 10 ticks after the last timestamp. The
+/// finest overview level holds about 64 of D0's edges a bucket, as the converter's rule has it.
+fn stamps_file(lines: usize) -> Vec<u8> {
+    let stamps = stamps();
+    let names: Vec<String> = (0..lines).map(|c| format!("D{c}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let end = stamps.last().map_or(0, |s| s.0) + 10;
+    let d = digital_declaration(&names, LINES_HZ, "bench", 12);
+    digital_file(d, &lines_of(&stamps, lines), end)
 }
 
 /// SwdLong's reads of DRW.
@@ -357,49 +480,27 @@ fn swd_bits(reads: u32) -> Vec<bool> {
     bits
 }
 
-/// SWCLK and SWDIO carrying `swd_bits`, a bit every `SWD_PERIOD` ticks from tick 10.
-fn swd_long() -> Vec<u8> {
-    let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let digital = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    };
-    let d = Declaration {
-        timebase,
-        channels: vec![digital("SWCLK"), digital("SWDIO")],
-        derived: vec![],
-        sources: vec![SourceHeader::new(
-            SourceFormat::Other("swd".into()),
-            timebase,
-        )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
-    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
-    let mut file = w.take_output();
+/// SwdLong's SWCLK and SWDIO edges, and its end: `swd_bits` a bit every `SWD_PERIOD` ticks from
+/// tick 10, SWDIO set at a bit's start and SWCLK rising halfway through it and falling at its end.
+pub fn swd_long_lines() -> ([Vec<i64>; 2], i64) {
+    let mut lines = [Vec::new(), Vec::new()];
     let mut level = false;
     let bits = swd_bits(SWD_READS);
     for (k, &b) in bits.iter().enumerate() {
         let at = 10 + k as i64 * SWD_PERIOD;
         if b != level {
-            w.edge(1, at).unwrap();
+            lines[1].push(at);
             level = b;
         }
-        w.edge(0, at + SWD_PERIOD / 2).unwrap();
-        w.edge(0, at + SWD_PERIOD).unwrap();
+        lines[0].extend([at + SWD_PERIOD / 2, at + SWD_PERIOD]);
     }
-    let end = 10 + (bits.len() as i64 + 1) * SWD_PERIOD;
-    file.extend(w.take_output());
-    file.extend(&w.finish(end, &[end; 2], Finish::default()).unwrap().tail);
-    file
+    (lines, 10 + (bits.len() as i64 + 1) * SWD_PERIOD)
+}
+
+fn swd_long() -> Vec<u8> {
+    let (lines, end) = swd_long_lines();
+    let d = digital_declaration(&["SWCLK", "SWDIO"], 1_000_000_000, "swd", 6);
+    digital_file(d, &lines, end)
 }
 
 impl Capture {
@@ -412,6 +513,8 @@ impl Capture {
             Self::Clock => "clock",
             Self::Painted => "painted",
             Self::SwdLong => "swd-long",
+            Self::Irregular => "irregular",
+            Self::Shared => "shared",
         }
     }
 
@@ -437,8 +540,8 @@ impl Capture {
                 let mut d = declaration(period);
                 d.channels[DIO0].overview_shift = Some(13);
                 let mut synth = Synth::declared(d, period, 1000, 1);
-                for k in 0..CLOCK_HZ as i64 / 96 {
-                    synth.writer.edge(DIO0, k * 96).unwrap();
+                for t in clock_edges() {
+                    synth.writer.edge(DIO0, t).unwrap();
                 }
                 synth.second(0, false, 0);
                 synth.finish(1)
@@ -461,6 +564,8 @@ impl Capture {
                 plain().finish_bundled(10, Some(Bundle::Files(files)))
             }
             Self::SwdLong => swd_long(),
+            Self::Irregular => stamps_file(1),
+            Self::Shared => stamps_file(SHARED_LINES),
         }
     }
 
@@ -475,5 +580,38 @@ impl Capture {
             std::fs::rename(&partial, &path).unwrap();
         }
         path
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamps_are_as_documented() {
+        let stamps = stamps();
+        assert_eq!(stamps.len(), STAMPS);
+        let (mut before, mut shortest, mut longest) = (0, i64::MAX, 0);
+        let mut toggles = [0; 8];
+        for &(t, lines) in &stamps {
+            let interval = t - before;
+            assert!(
+                (1..=127).contains(&interval),
+                "an interval of {interval} ticks at {t}"
+            );
+            (shortest, longest) = (shortest.min(interval), longest.max(interval));
+            before = t;
+            for (c, n) in toggles.iter_mut().enumerate() {
+                *n += usize::from(lines >> c & 1 == 1);
+            }
+        }
+        assert_eq!((shortest, longest), (1, 127), "the intervals' range");
+        assert_eq!(toggles[0], STAMPS, "D0 toggles at every timestamp");
+        for (c, &n) in toggles.iter().enumerate().skip(1) {
+            assert!(
+                n.abs_diff(STAMPS / 2) < STAMPS / 100,
+                "D{c} toggles at {n} timestamps"
+            );
+        }
     }
 }

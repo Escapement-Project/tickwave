@@ -41,3 +41,7 @@ harness = false
 [[bench]]
 name = "record"
 harness = false
+
+[[bench]]
+name = "scan"
+harness = false
