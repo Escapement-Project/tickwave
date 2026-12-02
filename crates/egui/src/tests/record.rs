@@ -1904,3 +1904,158 @@ fn after_an_analysis_is_added_a_narrow_window_derives_from_the_records_overview(
         assert!(items.iter().all(|&n| n > 0), "{window:?}: {items:?}");
     }
 }
+
+/// Each lane takes a new window's chain once its own run is ready: SWD's before ADIv5's, and ADIv5
+/// draws what it drew over the window until its own run is. Settled, each lane draws what a window
+/// asked alone draws.
+#[test]
+fn each_lane_takes_a_new_windows_chain_once_its_own_run_is_ready() {
+    use crate::decode::Asked;
+    use std::collections::BTreeSet;
+    let (file, length) = swd_long();
+    let file = Arc::new(file);
+    let open = move || -> Result<Arc<Recording>, crate::BindFailure> {
+        Ok(Arc::new(Recording::open(
+            Arc::clone(&file) as Arc<dyn Bytes>,
+            Cache::new(64 << 20),
+        )?))
+    };
+    let recipe = Recipe::parse(SWD).unwrap();
+    let bind = || Running::bind(&open, &registry(), &recipe, &DecodeOptions::default()).unwrap();
+    let run = |r: &mut Running| {
+        while r.host.step().unwrap() {
+            r.after_step();
+        }
+        r.after_step();
+    };
+    let asked = |window: Range<i64>| Asked {
+        window,
+        width: 1000.0,
+        per_second: 1e9,
+    };
+    // 100 µs in the middle; then one a window and a half on, past the chain derived for the first
+    // (a width either side) but meeting it.
+    let first = length / 2..length / 2 + 100_000;
+    let next = first.start + 150_000..first.end + 150_000;
+    let ids = |r: &Running, k: usize| -> BTreeSet<Id> {
+        let src = r.source(k, &next);
+        (src.items.values())
+            .filter(|i| i.start < next.end && i.end.is_none_or(|e| e > next.start))
+            .map(|i| i.id)
+            .collect()
+    };
+    let mut r = bind();
+    run(&mut r);
+    r.ask(&asked(first)).unwrap();
+    run(&mut r);
+    let before: Vec<BTreeSet<Id>> = (0..r.lanes.len()).map(|k| ids(&r, k)).collect();
+    assert!(
+        !before[1].is_empty(),
+        "ADIv5 draws some of the next window from the first's chain"
+    );
+    r.ask(&asked(next.clone())).unwrap();
+    assert!(
+        r.deriving(0, &next) && r.deriving(1, &next),
+        "a chain derives the next window"
+    );
+    let mut wire_first = false;
+    loop {
+        let did = r.host.step().unwrap();
+        r.after_step();
+        if !r.deriving(0, &next) && r.deriving(1, &next) {
+            wire_first = true;
+        }
+        if r.deriving(1, &next) {
+            assert_eq!(
+                ids(&r, 1),
+                before[1],
+                "ADIv5 draws what it drew until its run is ready"
+            );
+        }
+        if !did {
+            break;
+        }
+    }
+    assert!(
+        wire_first,
+        "SWD drew the next window while ADIv5's run wasn't ready"
+    );
+    assert!(!r.deriving(1, &next));
+    let mut alone = bind();
+    run(&mut alone);
+    alone.ask(&asked(next.clone())).unwrap();
+    run(&mut alone);
+    for k in 0..r.lanes.len() {
+        assert_eq!(ids(&r, k), ids(&alone, k), "{}", r.lanes[k].name);
+    }
+}
+
+/// A window asked for while the one before is half taken: SWD, which took the one before, draws it
+/// until it takes the newer one, as it would have drawn the newer one, never the window before
+/// both again. Settled, each lane draws what the newer window asked alone draws.
+#[test]
+fn a_lane_keeps_the_chain_it_took_until_it_takes_a_newer_one() {
+    use crate::decode::Asked;
+    use std::collections::BTreeSet;
+    let (file, length) = swd_long();
+    let file = Arc::new(file);
+    let open = move || -> Result<Arc<Recording>, crate::BindFailure> {
+        Ok(Arc::new(Recording::open(
+            Arc::clone(&file) as Arc<dyn Bytes>,
+            Cache::new(64 << 20),
+        )?))
+    };
+    let recipe = Recipe::parse(SWD).unwrap();
+    let bind = || Running::bind(&open, &registry(), &recipe, &DecodeOptions::default()).unwrap();
+    let run = |r: &mut Running| {
+        while r.host.step().unwrap() {
+            r.after_step();
+        }
+        r.after_step();
+    };
+    let asked = |window: Range<i64>| Asked {
+        window,
+        width: 1000.0,
+        per_second: 1e9,
+    };
+    // Three windows of 100 µs, each a window and a half on from the one before.
+    let shifted = |w: &Range<i64>| w.start + 150_000..w.end + 150_000;
+    let first = length / 2..length / 2 + 100_000;
+    let (next, last) = (shifted(&first), shifted(&shifted(&first)));
+    let ids = |r: &Running, k: usize, w: &Range<i64>| -> BTreeSet<Id> {
+        (r.source(k, w).items.values())
+            .filter(|i| i.start < w.end && i.end.is_none_or(|e| e > w.start))
+            .map(|i| i.id)
+            .collect()
+    };
+    let mut r = bind();
+    run(&mut r);
+    r.ask(&asked(first)).unwrap();
+    run(&mut r);
+    r.ask(&asked(next.clone())).unwrap();
+    while r.deriving(0, &next) || !r.deriving(1, &next) {
+        assert!(
+            r.host.step().unwrap(),
+            "SWD never took the next window alone"
+        );
+        r.after_step();
+    }
+    let took = ids(&r, 0, &last);
+    assert!(!took.is_empty(), "the next window's chain meets the last");
+    r.ask(&asked(last.clone())).unwrap();
+    assert!(r.deriving(0, &last));
+    assert_eq!(ids(&r, 0, &last), took, "SWD draws the chain it took");
+    run(&mut r);
+    let mut alone = bind();
+    run(&mut alone);
+    alone.ask(&asked(last.clone())).unwrap();
+    run(&mut alone);
+    for k in 0..r.lanes.len() {
+        assert_eq!(
+            ids(&r, k, &last),
+            ids(&alone, k, &last),
+            "{}",
+            r.lanes[k].name
+        );
+    }
+}

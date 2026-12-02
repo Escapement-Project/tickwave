@@ -310,7 +310,9 @@ impl Lane {
     }
 }
 
-/// A wire analysis's window chains: the one drawn, and the one being derived to replace it.
+/// A wire analysis's window chains: the one drawn, and the one being derived to replace it. Each
+/// lane takes the one being derived once its own run is ready, before the lanes stacked on it are:
+/// it draws the newest chain it took (`Chains::of`), and the drawn one where it took none since.
 #[derive(Default)]
 pub struct Chains {
     pub drawn: Option<Chain>,
@@ -318,6 +320,18 @@ pub struct Chains {
     /// The window last asked for is left underived where the lanes' counts, the record's overview
     /// or the pass's tally, have counted it: they draw it, whatever chain covers it (`source`).
     pub to_counts: bool,
+    /// Chains some lanes took before a newer one replaced them as pending, oldest first, each kept
+    /// while a lane draws it.
+    held: Vec<Chain>,
+}
+
+impl Chains {
+    /// The chain lane `k` draws: the newest it took, else the drawn one.
+    pub fn of(&self, k: usize) -> Option<&Chain> {
+        (self.pending.iter().chain(self.held.iter().rev()))
+            .find(|c| c.taken(k))
+            .or(self.drawn.as_ref())
+    }
 }
 
 pub struct Chain {
@@ -328,6 +342,15 @@ pub struct Chain {
     pub provisional: bool,
     /// Each lane's density over the chain's store, by lane; None for a lane not in the chain.
     pub densities: Vec<Option<Density>>,
+    /// The lanes that took it, by lane, each once its own run was ready.
+    taken: Vec<bool>,
+}
+
+impl Chain {
+    /// Whether lane `k` took it, to draw it before the drawn chain.
+    pub fn taken(&self, k: usize) -> bool {
+        self.taken.get(k).copied().unwrap_or(false)
+    }
 }
 
 impl Running {
@@ -1182,12 +1205,28 @@ impl Running {
                 axis: wide.clone(),
                 provisional: derived.provisional,
                 densities,
+                taken: vec![false; self.lanes.len()],
             };
             if let Some(old) = self.chains[root].pending.replace(chain) {
-                self.host.retire(old.id);
+                self.chains[root].held.push(old);
+                self.let_go(root);
             }
         }
         Ok(())
+    }
+
+    /// Retires each of wire analysis lane `root`'s held chains that no lane draws any more.
+    fn let_go(&mut self, root: usize) {
+        let Chains { pending, held, .. } = &mut self.chains[root];
+        let mut i = 0;
+        while i < held.len() {
+            let newer = |k: usize| pending.iter().chain(&held[i + 1..]).any(|c| c.taken(k));
+            if (0..self.lanes.len()).any(|k| held[i].taken(k) && !newer(k)) {
+                i += 1;
+            } else {
+                self.host.retire(held.remove(i).id);
+            }
+        }
     }
 
     /// The window a view shows for lane `k`'s item at axis tick `at` to be decoded: `asked`'s
@@ -1486,15 +1525,29 @@ impl Running {
                     axis,
                     provisional: d.provisional,
                     densities,
+                    taken: vec![false; self.lanes.len()],
                 });
             }
-            // Drawn once no analysis in it will emit an item starting before the window's end: a
-            // decoder can hold what it has read past, as SWD's recogniser holds rises ahead.
-            let ready = self.chains[root].pending.as_ref().is_some_and(|p| {
-                (self.lanes.iter().filter(|l| l.root == root)).all(|l| {
-                    (self.host.window_run(p.id, l.id))
-                        .is_some_and(|r| r.finished().is_some() || r.start_frontier() >= p.span.end)
-                })
+            // Each lane takes the chain being derived once its run will emit no item starting
+            // before the window's end, before the lanes stacked on it do: a decoder can hold what
+            // it has read past, as SWD's recogniser holds rises ahead. Once every lane has, it is
+            // the one drawn.
+            let mut took = false;
+            if let Some(p) = self.chains[root].pending.as_mut() {
+                for (k, l) in self.lanes.iter().enumerate() {
+                    let ready = || {
+                        (self.host.window_run(p.id, l.id)).is_some_and(|r| {
+                            r.finished().is_some() || r.start_frontier() >= p.span.end
+                        })
+                    };
+                    if l.root == root && !p.taken[k] && ready() {
+                        p.taken[k] = true;
+                        took = true;
+                    }
+                }
+            }
+            let ready = (self.chains[root].pending.as_ref()).is_some_and(|p| {
+                (self.lanes.iter().enumerate()).all(|(k, l)| l.root != root || p.taken[k])
             });
             if ready {
                 let new = self.chains[root].pending.take();
@@ -1504,6 +1557,12 @@ impl Running {
                 if let Some(old) = std::mem::replace(&mut self.chains[root].drawn, new) {
                     self.host.retire(old.id);
                 }
+                for old in std::mem::take(&mut self.chains[root].held) {
+                    self.host.retire(old.id);
+                }
+                swapped = true;
+            } else if took {
+                self.let_go(root);
                 swapped = true;
             }
             // The pass's summaries close what the drawn chain holds open, as the record's do: when
@@ -1511,8 +1570,16 @@ impl Running {
             if (ready || fresh[root]) && self.close_passed(root) {
                 swapped = true;
             }
-            let Chains { drawn, pending, .. } = &mut self.chains[root];
-            for c in [drawn, pending].into_iter().flatten() {
+            let Chains {
+                drawn,
+                pending,
+                held,
+                ..
+            } = &mut self.chains[root];
+            for c in (drawn.iter_mut())
+                .chain(pending.iter_mut())
+                .chain(held.iter_mut())
+            {
                 for (k, d) in c.densities.iter_mut().enumerate() {
                     let (Some(d), Some(run)) = (d, self.host.window_run(c.id, self.lanes[k].id))
                     else {
@@ -1761,11 +1828,21 @@ impl Running {
         shown_item(self.source(k, window).items, summaries, id)
     }
 
+    /// Whether lane `k` still waits on a chain deriving a span that holds `window`: its root's
+    /// chain being derived covers the window, and the lane hasn't taken it.
+    pub fn deriving(&self, k: usize, window: &Range<i64>) -> bool {
+        (self.chains[self.lanes[k].root].pending.as_ref()).is_some_and(|c| {
+            !c.taken(k) && c.axis.start <= window.start && window.end <= c.axis.end
+        })
+    }
+
+    /// What lane `k` draws over `window`: the chain it draws (`Chains::of`) where that meets the
+    /// window, else its summaries and its counts.
     pub fn source(&self, k: usize, window: &Range<i64>) -> Source<'_> {
         let lane = &self.lanes[k];
         let chains = &self.chains[lane.root];
         let left = chains.to_counts && self.skipped[lane.root].as_ref() == Some(window);
-        let chain = (chains.drawn.as_ref())
+        let chain = (chains.of(k))
             .filter(|c| c.axis.start < window.end && window.start < c.axis.end)
             .filter(|c| {
                 !chains.to_counts || (c.axis.start <= window.start && window.end <= c.axis.end)

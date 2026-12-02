@@ -3401,3 +3401,68 @@ fn a_session_selected_is_a_summary_and_a_transfer_isnt() {
     let session = s.select(1, key(1));
     assert_eq!(session["summary"], true, "{}", session["kind"]);
 }
+
+/// Each analysis answers a new window from its chain once its own run is ready: SWD's lane before
+/// ADIv5's, which answers what it answered over the window before until its run is. `taken` names
+/// the analyses that have, and `answer_of` answers them alone. Settled, the answer of a session
+/// asked for the window alone.
+#[test]
+fn each_analysis_answers_a_new_window_once_its_own_run_is_ready() {
+    let bind = || {
+        let (_, held) = served(synthetic(2000, false));
+        let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+        settle(&mut s, |_| false);
+        s
+    };
+    // 100 µs in the middle; then one a window and a half on, past the chain derived for the first
+    // (a width either side) but meeting it.
+    let first = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    let next = window(MIDDLE.start + 150_000, MIDDLE.end + 150_000, 1200.0);
+    let keys = |lane: &Value| -> Vec<Value> {
+        (lane["items"].as_array().into_iter().flatten())
+            .map(|i| i["key"].clone())
+            .collect()
+    };
+    let mut s = bind();
+    s.window(&first).unwrap();
+    settled_answer(&mut s);
+    s.window(&next).unwrap();
+    let before = s.answer().as_array().unwrap().clone();
+    assert!(
+        !keys(&before[1]).is_empty(),
+        "ADIv5 answers some of the next window from the first's chain"
+    );
+    assert!(
+        before.iter().all(|l| l["deriving"] == true),
+        "a chain derives the next window"
+    );
+    let mut swd_first = false;
+    for _ in 0..100_000 {
+        let stepped = s.step(&mut || false).unwrap();
+        let a = s.answer().as_array().unwrap().clone();
+        if a[0]["deriving"] == false && a[1]["deriving"] == true {
+            swd_first = true;
+            assert!(!keys(&a[0]).is_empty(), "SWD answers its items");
+            assert_eq!(s.taken(), json!([0]), "SWD alone has taken the window");
+            assert_eq!(s.answer_of(&[0]), json!([a[0]]), "SWD's lane alone");
+        }
+        if a[1]["deriving"] == true {
+            assert_eq!(
+                keys(&a[1]),
+                keys(&before[1]),
+                "ADIv5 answers what it answered"
+            );
+        }
+        if stepped["ran"] == false && !s.deriving() {
+            break;
+        }
+    }
+    assert!(!s.deriving(), "never settled");
+    assert!(
+        swd_first,
+        "SWD answered the next window while ADIv5's run wasn't ready"
+    );
+    let mut alone = bind();
+    alone.window(&next).unwrap();
+    assert_eq!(settled_answer(&mut s), settled_answer(&mut alone));
+}

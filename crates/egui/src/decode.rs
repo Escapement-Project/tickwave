@@ -730,10 +730,7 @@ fn zoomed(
         Some(w) if w != window => return None,
         Some(_) => {}
     }
-    let root = r.lanes[z.lane].root;
-    let deriving = (r.chains[root].pending.as_ref())
-        .is_some_and(|c| c.axis.start <= window.start && window.end <= c.axis.end);
-    if deriving {
+    if r.deriving(z.lane, window) {
         return Some(z);
     }
     let src = r.source(z.lane, window);

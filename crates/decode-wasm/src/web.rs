@@ -208,6 +208,18 @@ impl DecodeSession {
         self.s.answer().to_string()
     }
 
+    /// `answer` for the analyses at the places `only` lists, a JSON array (`Session::answer_of`).
+    #[wasm_bindgen(js_name = answerOf)]
+    pub fn answer_of(&mut self, only: &str) -> Result<String, JsError> {
+        let only: Vec<usize> = serde_json::from_str(only).map_err(err)?;
+        Ok(self.s.answer_of(&only).to_string())
+    }
+
+    /// The analyses that no longer derive the window last asked for (`Session::taken`).
+    pub fn taken(&self) -> String {
+        self.s.taken().to_string()
+    }
+
     /// Steps the host for at most `ms` milliseconds (`Session::step`).
     pub fn step(&mut self, ms: f64) -> Result<String, JsError> {
         let until = now() + ms;

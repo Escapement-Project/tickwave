@@ -828,6 +828,12 @@ impl Session {
     /// window (`summary_rows`). An item on a row of more than one lane keeps the lane it took in
     /// the last answer while it stays in the window (`Kept`).
     pub fn answer(&mut self) -> Json {
+        let every: Vec<usize> = (0..self.running.lanes.len()).collect();
+        self.answer_of(&every)
+    }
+
+    /// What `answer` gives for the analyses at places `only` alone, in place order.
+    pub fn answer_of(&mut self, only: &[usize]) -> Json {
         let Some((asked, columns)) = &self.asked else {
             return json!([]);
         };
@@ -843,6 +849,7 @@ impl Session {
         let tb = r.recording.timebase();
         let per = (w.end - w.start) as f64 / f64::from(asked.width);
         let lanes: Vec<Json> = (0..r.lanes.len())
+            .filter(|k| only.contains(k))
             .map(|k| {
                 let lane = &r.lanes[k];
                 let src = r.source(k, w);
@@ -975,11 +982,23 @@ impl Session {
         (0..self.running.lanes.len()).any(|k| self.deriving_lane(k, &asked.window))
     }
 
-    /// Whether analysis `k`'s chain is deriving a span that holds `w`.
+    /// The analyses, by place, that no longer derive the window last asked for: those whose own
+    /// run is ready, ahead of the analyses stacked on them.
+    pub fn taken(&self) -> Json {
+        let Some((asked, _)) = &self.asked else {
+            return json!([]);
+        };
+        let w = &asked.window;
+        json!(
+            (0..self.running.lanes.len())
+                .filter(|&k| !self.deriving_lane(k, w))
+                .collect::<Vec<_>>()
+        )
+    }
+
+    /// Whether analysis `k` still waits on a chain deriving a span that holds `w`.
     fn deriving_lane(&self, k: usize, w: &Range<i64>) -> bool {
-        let r = &self.running;
-        (r.chains[r.lanes[k].root].pending.as_ref())
-            .is_some_and(|c| c.axis.start <= w.start && w.end <= c.axis.end)
+        self.running.deriving(k, w)
     }
 
     /// Item `key` of analysis `a` in full, as the Selected tab shows it; null where the store
