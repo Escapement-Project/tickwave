@@ -596,9 +596,9 @@ value the decoder doesn't take is refused, naming the setting by its label and s
 and the dialog stays open with what was typed and the setting marked, to be put right.
 
 A decoded track's name is a button over its name in the names column. While it has the pointer or
-the focus, a grip (⠿) shows over the start of its row and a ⋯ after the name; the name keeps its
-width. On a touch screen a first tap on a name shows them, and the next opens its dialog. The ⋯
-holds Move up and Move down, each disabled at its end of the track's siblings, and Remove, which
+the focus, a grip (⠿) and a ⋯ show after the name, over the start of its row's label, so the name
+stays whole. On a touch screen a first tap on a name shows them, and the next opens its dialog. The
+⋯ holds Move up and Move down, each disabled at its end of the track's siblings, and Remove, which
 removes the track with every analysis reading it. A drag of the grip up or down moves the track, and
 so do the up and down arrows while the grip has the focus. A track moves among its siblings, those
 reading the same analysis or the wire analyses among themselves, with every track stacked on it, and
@@ -632,9 +632,9 @@ closes it, giving the focus back to the button. Each ⋯ is named for its place 
 "More for the view", "More for the List" and so on. A filtered list takes the focus in its field:
 typing filters it, the arrows move along it, Enter takes the lit choice, and Escape closes it.
 Escape anywhere else in the panel gives the focus back to the plot. Tab reaches each decoded track's
-name after the plot's row handles: Enter opens its dialog, Tab goes on to its ⋯, and Shift-Tab back
-to its grip. A key the dialog, a menu or a track's controls act on reaches the page marked as
-handled (`defaultPrevented`); none is stopped, so the page's own handlers still see it.
+name after the plot's row handles: Enter opens its dialog, and Tab goes on to its grip, then its ⋯.
+A key the dialog, a menu or a track's controls act on reaches the page marked as handled
+(`defaultPrevented`); none is stopped, so the page's own handlers still see it.
 
 Where the decode record doesn't give every analysis whole, a line between the toolbar and the plot
 says so from the first frame, with how far the passes have come:
