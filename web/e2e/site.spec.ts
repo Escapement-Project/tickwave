@@ -220,7 +220,8 @@ test("the overview: tickwave on its plate, the ways on, a capture beside them, a
   await page.goto(`${SITE}index.html`);
   await expect(page.locator(".product-id h1")).toHaveText("tickwave");
   await expect(page.locator(".product-id .plate svg")).toHaveCount(1);
-  await expect(page.locator(".product-head .ways a")).toHaveText(["Open a recording", "See it in a page", "All docs"]);
+  await expect(page.locator(".product-head .ways a")).toHaveText(["Get started", "Open a recording", "See it in a page", "All docs"]);
+  await expect(page.locator(".product-head .ways a").first()).toHaveAttribute("href", "docs/getting-started.html");
   // Beside them, a capture at one annotation, its clock read from the capture's edges.
   const inset = page.locator(".product-figure tickwave-inset");
   await expect(inset.locator("figcaption")).toHaveText("Reading the debug port's ID register");
@@ -371,8 +372,10 @@ test("the docs sit in the project's doc frame: every doc in a rail, this one's s
   await expect(rail.locator("summary")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   expect(await rail.locator("details").evaluateAll((ds) => ds.map((d) => (d as HTMLDetailsElement).open))).toEqual([false, false, true, false, false]);
   await expect(rail.locator("a")).toHaveText([
+    "Getting started",
     "Viewer",
     "Converter",
+    "Worked example",
     "Elements",
     "Charts",
     "Format",
@@ -444,8 +447,8 @@ test("the docs' index lists each doc with what it covers, in the project's marku
   await expect(page.locator(".doc-groups > div h2.group")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   expect(await page.locator(".doc-groups > div").evaluateAll((ds) => ds.map((d) => d.id))).toEqual(["using-it", "in-your-page", "the-files", "for-authors", "building-it"]);
   const items = page.locator(".doc-groups li");
-  await expect(items.locator("a")).toHaveText(["Viewer", "Converter", "Elements", "Charts", "Format", "Sidecar", "Decoding", "egui crate", "Building"]);
-  await expect(items.first().locator("p")).toHaveText("Opening and sharing a recording, moving and zooming, reading its channels, cursors and spans, annotations and decoded items, the keys, and what to do when a recording won't open.");
+  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Converter", "Worked example", "Elements", "Charts", "Format", "Sidecar", "Decoding", "egui crate", "Building"]);
+  await expect(items.first().locator("p")).toHaveText("A recording opened, decoded, read and cited in the browser, then a capture of your own converted and opened.");
   await items.getByRole("link", { name: "Format" }).click();
   await expect(page).toHaveURL(/docs\/format\.html$/);
 });
@@ -515,7 +518,7 @@ test("a doc's headings link to themselves from h2 down, and its source line name
   await expect(times).not.toHaveAttribute("aria-hidden", /./);
   // Every doc's source line links a file that is in the repository, at the published address.
   const REPO = "https://github.com/Escapement-Project/tickwave/blob/HEAD/";
-  for (const path of ["viewer", "elements", "charts", "format", "annotations", "converter", "decoding", "egui", "building"]) {
+  for (const path of ["getting-started", "viewer", "converter", "worked-example", "elements", "charts", "format", "annotations", "decoding", "egui", "building"]) {
     const html = await (await request.get(`${SITE}docs/${path}.html`)).text();
     const href = /<p class="doc-source">From <a href="([^"]+)">tickwave<\/a>, where changes to this page go\.<\/p><\/article>/.exec(html)?.[1];
     expect(href, path).toMatch(new RegExp(`^${REPO.replace(/[./]/g, "\\$&")}`));
@@ -528,8 +531,10 @@ test("a doc's headings link to themselves from h2 down, and its source line name
 test("the search's index holds each doc's sections, as the project defines one", async ({ request }) => {
   const index = (await (await request.get(`${SITE}docs/search.json`)).json()) as { docs: [string, string][]; sections: [number, string, string, string][] };
   expect(index.docs).toEqual([
+    ["Getting started", "getting-started.html"],
     ["Viewer", "viewer.html"],
     ["Converter", "converter.html"],
+    ["Worked example", "worked-example.html"],
     ["Elements", "elements.html"],
     ["Charts", "charts.html"],
     ["Format", "format.html"],
@@ -538,7 +543,7 @@ test("the search's index holds each doc's sections, as the project defines one",
     ["egui crate", "egui.html"],
     ["Building", "building.html"],
   ]);
-  const format = index.sections.filter(([d]) => d === 4);
+  const format = index.sections.filter(([d]) => d === index.docs.findIndex(([name]) => name === "Format"));
   // The text before the first heading, under the doc's name; then each h2 and h3 in page order.
   expect(format.slice(0, 3).map(([, id, heading]) => [id, heading])).toEqual([["", "Format"], ["times", "Times"], ["layout", "Layout"]]);
   expect(format[0][3]).toMatch(/^A tickwave recording holds digital and analog channels/);
@@ -717,7 +722,7 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     }
   }
   expect(failures).toEqual([]);
-  // The twelve pages, each reached by a link.
+  // The fourteen pages, each reached by a link.
   expect([...pages.keys()].map((u) => u.slice(u.indexOf(SITE) + SITE.length)).sort()).toEqual([
     "docs/annotations.html",
     "docs/building.html",
@@ -727,8 +732,10 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     "docs/egui.html",
     "docs/elements.html",
     "docs/format.html",
+    "docs/getting-started.html",
     "docs/index.html",
     "docs/viewer.html",
+    "docs/worked-example.html",
     "index.html",
     "open.html",
   ]);
@@ -766,10 +773,12 @@ const PAGES = [
   ["overview", "index.html"],
   ["viewer", "open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml"],
   ["docs", "docs/index.html"],
+  ["getting-started", "docs/getting-started.html"],
   ["elements", "docs/elements.html"],
   ["format", "docs/format.html"],
   ["sidecar", "docs/annotations.html"],
   ["converter", "docs/converter.html"],
+  ["worked-example", "docs/worked-example.html"],
   ["decoding", "docs/decoding.html"],
   ["egui", "docs/egui.html"],
   ["building", "docs/building.html"],

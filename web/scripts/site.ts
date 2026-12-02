@@ -130,6 +130,14 @@ const GROUPS: { id: string; title: string; about: string }[] = [
 /** tickwave's docs, group by group, each with what it covers and its source. */
 const DOCS: { href: string; group: string; name: string; markdown: string; description: string; source: string }[] = [
   {
+    href: "docs/getting-started.html",
+    group: "using-it",
+    name: "Getting started",
+    markdown: readFileSync(join(site, "docs/getting-started.md"), "utf8"),
+    description: "A recording opened, decoded, read and cited in the browser, then a capture of your own converted and opened.",
+    source: "site/docs/getting-started.md",
+  },
+  {
     href: "docs/viewer.html",
     group: "using-it",
     name: "Viewer",
@@ -144,6 +152,14 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     markdown: readFileSync(join(site, "docs/converter.md"), "utf8"),
     description: "Every command of tickwave: converting and merging captures, describing, opening and verifying recordings, checking and bundling sidecars, decoding, repairing and re-cutting.",
     source: "site/docs/converter.md",
+  },
+  {
+    href: "docs/worked-example.html",
+    group: "using-it",
+    name: "Worked example",
+    markdown: readFileSync(join(site, "docs/worked-example.md"), "utf8"),
+    description: "A published capture's citations, checked from the command line, its decode record written, and the item opened in the viewer.",
+    source: "site/docs/worked-example.md",
   },
   {
     href: "docs/elements.html",

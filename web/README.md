@@ -56,11 +56,15 @@ site's pages:
 - `open.html`, the viewer: a recording by its address (`?src=`, `?annotations=`) or from files, or
   a capture from files, converted in a worker by `tickwave-convert.wasm`, saved and shown
 - `docs/index.html`, the docs: each with what it covers, and their search
+- `docs/getting-started.html`, rendered from `site/docs/getting-started.md`: a first sitting, from a
+  recording in the browser to a decoded item cited, then the command line
 - `docs/viewer.html`, rendered from `site/docs/viewer.md`: reading a recording in a view
 - `docs/elements.html`, rendered from this file's "The elements" section
 - `docs/charts.html`, `docs/format.html` and `docs/annotations.html`, rendered from `CHARTS.md`,
   `FORMAT.md` and `ANNOTATIONS.md`
 - `docs/converter.html`, rendered from `site/docs/converter.md`
+- `docs/worked-example.html`, rendered from `site/docs/worked-example.md`: a published capture's
+  citations, checked from the command line and in the viewer
 - `docs/decoding.html` and `docs/egui.html`, rendered from `DECODING.md` and `crates/egui/README.md`,
   for program and decoder authors. A Mermaid diagram in them, which GitHub draws, links to its
   document there
