@@ -33,7 +33,7 @@ used let go of first. It holds about 256 MiB unless `ViewerOptions::cache_bytes`
 `Viewer::open_with` or `Viewer::live_with`, says otherwise, and `reopen` keeps that budget. A
 recording followed as it is written fills it with the tail's blocks, each decoded as the next
 answer reads it, until it reaches its budget: about 160 seconds into a verge capture at 100,000
-pairs a second, with the default.
+samples a second, with the default.
 
 A compaction renames a copy over the file, and Windows refuses that while the file is open.
 `Viewer::release` lets go of the file first: it cancels the query under way and runs none until
@@ -72,7 +72,7 @@ What a host does for a viewer of a recording its writer is still writing:
 
 - **One snapshot a frame.** Give `Viewer::update` the writer's newest snapshot at most once a
   frame, taken on the UI thread. The viewer keeps only the newest it was given, but each one taken
-  costs the query thread its update and follow-up: given every millisecond at 100,000 pairs a
+  costs the query thread its update and follow-up: given every millisecond at 100,000 samples a
   second, they keep it busy almost all the time.
 - **Bytes first.** Give a snapshot only once the bytes it covers are in the file.
 - **One viewer a capture.** Open a new `Viewer::live` for each capture. A snapshot of another
@@ -461,19 +461,19 @@ cargo run --release -p escapement-tickwave-egui --features decode --example demo
 cargo run --release -p escapement-tickwave-egui --features decode --example demo -- --live 100000
 ```
 
-A recording opens as its stored view says (above), its trace in its stored colour, else ink.
-The probe reads the row under the pointer, a flagged sample with the word "under range".
-`--live N` records a synthetic capture at N pairs a second, laid out as verge's energy captures
-are, and shows it as it is written. It writes a batch of pairs every 10 ms, as an instrument's
-messages arrive, and hands the viewer a snapshot at most once a 16 ms frame. The now it passes
-to the graph is the newest snapshot's data end plus the time since that snapshot, at most 50 ms
-past the data. With `--seconds S` the recording finishes after S seconds and the demo reopens it
-finished; with `--from S` it starts S seconds in, those written as fast as they can be before the
-window shows them. `--trace FILE` writes every span as a Chrome trace, for Perfetto or
-chrome://tracing, and `--quit-after S` closes the window S seconds after its first frame. For
-measuring a frame, `--window FROM..TO` opens at a window, in seconds, and `--repaint` draws every
-frame though nothing changes. As it exits, the demo logs its peak resident set where the system
-gives one.
+A recording opens as its stored view says (above), its trace in its stored colour, else ink. The
+probe reads the row under the pointer, a flagged sample with the word "under range". `--live N`
+records a synthetic capture at N samples a second, with V and I samples, a range flag, `under_range`
+and DIO lanes, as verge's energy captures have when they record DIO pins, and shows it as it is
+written. It writes a batch of samples every 10 ms, as an instrument's messages arrive, and hands the
+viewer a snapshot at most once a 16 ms frame. The now it passes to the graph is the newest
+snapshot's data end plus the time since that snapshot, at most 50 ms past the data. With `--seconds
+S` the recording finishes after S seconds and the demo reopens it finished; with `--from S` it
+starts S seconds in, those written as fast as they can be before the window shows them. `--trace
+FILE` writes every span as a Chrome trace, for Perfetto or chrome://tracing, and `--quit-after S`
+closes the window S seconds after its first frame. For measuring a frame, `--window FROM..TO` opens
+at a window, in seconds, and `--repaint` draws every frame though nothing changes. As it exits, the
+demo logs its peak resident set where the system gives one.
 
 `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, with the side panel
 beside the plot and the decoders' menu items (`Decode::menu`) in the ⋯ menu of its top bar.
@@ -487,7 +487,7 @@ cargo run --release -p escapement-tickwave-egui --features decode --example demo
 `tests/shots.rs` renders the graph and the strip to PNG files through egui_kittest's wgpu
 renderer, in both faces: set `TICKWAVE_SHOTS` to a folder and run it with `--ignored`.
 `tests/probe_shots.rs` renders the probe's readings the same way, at the window sizes verge's
-tests use, over the 600 s recording the view core's `synth` example writes at 100,000 pairs a
+tests use, over the 600 s recording the view core's `synth` example writes at 100,000 samples a
 second, named by `TICKWAVE_SYNTH`. `tests/probe_frames.rs` prints the probe's frame times and
 its rest's measurement on that recording and live: run it with `--release`, `--ignored` and
 `--nocapture`, held to one core.

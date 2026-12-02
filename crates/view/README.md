@@ -157,6 +157,7 @@ Opening a recording, each query and sketch, each channel drawn, the strip, stati
 decoded, and every page, list, strip, bundle and annotation part read are `tracing` spans at
 debug level, so a host's subscriber shows where a view's time goes.
 
-`examples/synth.rs` writes a recording laid out as verge's energy captures are, and
-`examples/timing.rs` times opening one and a view's queries of it. With `--trace FILE` it writes
-every span as a Chrome trace, and `--view` and `--how` run one case alone for a profiler.
+`examples/synth.rs` writes a recording with V and I samples, a range flag, `under_range` and DIO
+lanes, as verge's energy captures have when they record DIO pins, and `examples/timing.rs` times
+opening one and a view's queries of it. With `--trace FILE` it writes every span as a Chrome trace,
+and `--view` and `--how` run one case alone for a profiler.
