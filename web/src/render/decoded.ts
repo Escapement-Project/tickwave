@@ -10,7 +10,7 @@
 import type { Palette } from "../palette.ts";
 import type { Columns, ItemKey, LaneAnswer } from "../decode/protocol.ts";
 import type { Ratio } from "../source.ts";
-import { fitName } from "./fit.ts";
+import { fitName, leastRoom } from "./fit.ts";
 import { band, rate } from "./shade.ts";
 
 /** A lane's height, as egui's track's. */
@@ -273,16 +273,32 @@ function keptTrack(d: DrawTracks, k: number, row: TrackRow, kept: KeptAnswers, a
   }
 }
 
-/** Where a track draws its analysis's name, at the names column's left, `NAME_LEFT` from it: as
- * much of it as fits the room left of its first lane's row name (`fitName`), and that room. The
- * column can be narrower than they are: a row's name fits the column where it alone overflows it,
- * so neither runs into the other. */
-export function trackName(spec: TrackSpec, plotLeft: number, measure: (s: string) => number): { label: string | null; room: number } {
+/** Where a track draws its names in the names column: the analysis's, at the column's left,
+ * `NAME_LEFT` from it, as much of it as fits the room left of its first lane's row name
+ * (`fitName`), and that room; and each row's, at the column's right, as much as fits the room it
+ * has. A row's name fits the column where it alone overflows it, so neither runs into the other.
+ * Where the room its first lane's row name leaves can't show the analysis's name, that row's name
+ * gives way, cut or left off: the analysis's name opens its decoder, so it shows wherever the
+ * column holds it (`leastRoom`). */
+export function trackName(
+  spec: TrackSpec,
+  plotLeft: number,
+  measure: (s: string) => number,
+): { label: string | null; room: number; rows: (readonly [lane: number, name: string | null, room: number])[] } {
   const column = plotLeft - 12;
-  const rows = namedRows(spec).map(([lane, name]) => [lane, fitName(name, column, measure)] as const);
-  const first = rows.find(([lane]) => lane === 0)?.[1];
-  const room = first ? column - Math.min(measure(first), column) - NAME_GAP : column;
-  return { label: fitName(spec.label, room, measure), room };
+  const rows = namedRows(spec).map(([lane, name]) => [lane, fitName(name, column, measure), column] as const);
+  const k = rows.findIndex(([lane]) => lane === 0);
+  const first = k < 0 ? null : rows[k][1];
+  let room = first ? column - Math.min(measure(first), column) - NAME_GAP : column;
+  let label = fitName(spec.label, room, measure);
+  const least = leastRoom(spec.label, measure);
+  if (label === null && first && least <= column) {
+    room = least;
+    label = fitName(spec.label, room, measure);
+    const left = column - room - NAME_GAP;
+    rows[k] = [0, fitName(namedRows(spec)[k][1], left, measure), left];
+  }
+  return { label, room, rows };
 }
 
 /** How far right of the names column's left a track's name starts. */
@@ -297,15 +313,13 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
   const labelFont = d.font(d.labelPx, 500);
   ctx.font = labelFont;
   const measure = (s: string) => d.measure(s, labelFont);
-  const column = plotLeft - 12;
-  const rows = namedRows(spec).map(([lane, name]) => [lane, fitName(name, column, measure)] as const);
-  const { label, room } = trackName(spec, plotLeft, measure);
+  const { label, room, rows } = trackName(spec, plotLeft, measure);
   ctx.textAlign = "left";
   ctx.fillStyle = p.ink;
   if (label) ctx.fillText(label, NAME_LEFT, laneTop(0) + LANE_PX / 2 + 4, room);
   ctx.textAlign = "right";
   ctx.fillStyle = p.ink2;
-  for (const [lane, name] of rows) if (name) ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4, column);
+  for (const [lane, name, width] of rows) if (name) ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4, width);
   ctx.textAlign = "left";
   // A row of more than one lane bracketed down its lanes beside the plot, so a lane under its
   // name, or under the track's where the row has none, reads as the row's.

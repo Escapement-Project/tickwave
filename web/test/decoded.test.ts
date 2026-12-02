@@ -232,7 +232,8 @@ test("a wire analysis's parts row is named in the names column, in a lane of its
   assert.equal(trackGutter(spec, measure), measure("SWD") + measure("t") + 12);
 });
 
-test("a track's name and its first row's keep apart in a names column narrower than they are", () => {
+test("a track's name and its first row's keep apart in a names column narrower than they are, the track's name shown wherever the column holds it", () => {
+  const rounded = (d: Drawn | undefined) => d && { text: d.text, at: d.at.map((x) => Number(x.toFixed(2))), squeeze: Number(d.squeeze.toFixed(2)) };
   // "SWD sessions" is 84 px and "sessions" 56: with the 12 px between them and 14 of margin, they
   // want a column ending at 166. A plot that caps it at 126, as a 420 px inset's 30 % does: the
   // column runs from 6 to 120, so the name has 114 − 56 − 12 = 46 px. Whole it would squeeze to
@@ -240,29 +241,35 @@ test("a track's name and its first row's keep apart in a names column narrower t
   const at = names("SWD sessions", "sessions", "groups", 126);
   assert.deepEqual([at.get("SWD sessions")?.text, at.get("SWD sessions")?.at], ["SWD sessio…", [6, 52]]);
   assert.deepEqual(at.get("sessions")?.at, [64, 120]);
-  // A row's name alone wider than the column squeezes to it, and leaves the track's name no room.
-  const narrow = names("SWD", "transfers", "parts", 50);
-  assert.deepEqual([narrow.get("transfers")?.text, narrow.get("transfers")?.at], ["transfers", [6, 44]]);
-  assert.equal(narrow.has("SWD"), false, "no room for the track's name");
+  // Escapement's landing at a 288 px figure, and a view at 320: the 6 px "sessions" leaves can't
+  // show the track's name, so the name takes the least room that does, six characters and the
+  // ellipsis at SQUEEZE, 49 × 0.55 px, and "sessions" what is left, squeezed whole into it.
+  const landing = names("SWD sessions", "sessions", "groups", 86);
+  assert.deepEqual(rounded(landing.get("SWD sessions")), { text: "SWD se…", at: [6, 32.95], squeeze: 0.55 });
+  assert.deepEqual(rounded(landing.get("sessions")), { text: "sessions", at: [44.95, 80], squeeze: 0.63 });
+  // A row's name alone wider than the column squeezes to it; in the first lane it gives way to the
+  // track's name, here to nothing, as a cut to fit it would show fewer than six characters.
+  const narrow = names("SWD", "transfers", "groups", 50);
+  assert.deepEqual(rounded(narrow.get("SWD")), { text: "SWD", at: [6, 15.45], squeeze: 0.45 });
+  assert.equal(narrow.has("transfers"), false, "the first row's name gives way");
+  assert.deepEqual(rounded(names("SWD", "groups", "transfers", 50).get("transfers")), { text: "transfers", at: [6, 44], squeeze: 0.6 });
   // Past SQUEEZE a row's name is cut too.
-  assert.equal(names("SWD", "transfers", "parts", 44).get("transfers")?.text, "transfe…");
-  // Escapement's landing at a 288 px figure: 6 px left for the track's name, which is left off
-  // rather than squashed.
-  assert.equal(names("SWD sessions", "sessions", "groups", 86).has("SWD sessions"), false);
-  // Every column from 40 px to past what the names want: each name drawn is squeezed no further
-  // than its share, whole or cut to six characters or more, inside the column; the track's name ends
-  // NAME_GAP short of its first row's.
+  assert.equal(names("SWD", "groups", "transfers", 44).get("transfers")?.text, "transfe…");
+  // Every column from 40 px to past what the names want: the track's name drawn, each name drawn
+  // squeezed no further than its share, whole or cut to six characters or more, inside the column;
+  // the track's name ends NAME_GAP short of its first row's.
   for (const [label, row] of [["SWD sessions", "sessions"], ["SWD", "transfers"]]) {
     for (let plotLeft = 40; plotLeft <= 200; plotLeft++) {
       const at = names(label, row, "groups", plotLeft);
+      assert.ok(at.has(label), `${label} drawn at ${plotLeft}`);
       for (const [n, drawn] of at) {
         assert.ok(drawn.squeeze >= squeezeFor(n) - 1e-9, `${n} squeezed to ${drawn.squeeze} at ${plotLeft}`);
         assert.ok(drawn.text === n || drawn.text.length >= 7, `${n} cut to ${drawn.text} at ${plotLeft}`);
-        assert.ok(drawn.at[0] >= 6 && drawn.at[1] <= plotLeft - 6, `${n} in the column at ${plotLeft}`);
+        assert.ok(drawn.at[0] >= 6 && drawn.at[1] <= plotLeft - 6 + 1e-9, `${n} in the column at ${plotLeft}`);
       }
       const name = at.get(label);
       const first = at.get(row);
-      if (name && first) assert.ok(name.at[1] + 12 <= first.at[0], `${label} clear of ${row} at ${plotLeft}: ${name.at}, ${first.at}`);
+      if (name && first) assert.ok(name.at[1] + 12 <= first.at[0] + 1e-9, `${label} clear of ${row} at ${plotLeft}: ${name.at}, ${first.at}`);
     }
   }
   // Where the column holds them, the name is drawn whole.

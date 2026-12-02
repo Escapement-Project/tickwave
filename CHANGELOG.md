@@ -64,6 +64,9 @@ items' citations begin with that name. A page's recipe that takes a generator's 
 The Open page says when a recording was cut off before its end, or is still being written, and that
 `tickwave repair` finishes it.
 
+In a narrow view, a decoded track's name shows, cut short, where its first row's name left it no
+room: that row's name is cut or left off instead.
+
 ## v0.1.2
 
 Protocol decoding, in the native renderer. Decoders for SWD, JTAG and cJTAG, with JTAG-DP, ADIv5

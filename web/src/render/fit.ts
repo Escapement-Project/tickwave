@@ -32,6 +32,13 @@ export function elide(text: string, room: number, measure: (s: string) => number
   return lo >= least ? text.slice(0, lo).trimEnd() + ELLIPSIS : null;
 }
 
+/** The least room in which `fitName` shows `name`: six characters and the ellipsis, or the whole of
+ * a shorter name, at its squeeze. */
+export function leastRoom(name: string, measure: (s: string) => number): number {
+  const least = name.length <= LEAST ? name : name.slice(0, LEAST).trimEnd() + ELLIPSIS;
+  return measure(least) * squeezeFor(name);
+}
+
 /** `name` as it is drawn with `room` as fillText's maxWidth: whole where that squeezes it to no less
  * than its share (`squeezeFor`), else cut with an ellipsis to fit at that squeeze; null where fewer
  * than six characters would show. */

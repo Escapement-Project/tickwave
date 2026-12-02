@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { layoutNotes } from "../src/render/notes.ts";
-import { elide, fitName } from "../src/render/fit.ts";
+import { elide, fitName, leastRoom } from "../src/render/fit.ts";
 import { timeAxis } from "../src/render/axis.ts";
 import { ratio, runTable } from "./tables.ts";
 
@@ -118,6 +118,16 @@ test("fitName: whole down to its share of its width, then cut, and nothing below
   // would need a cut shorter than six.
   assert.equal(fitName("abcdefg", 24, measure), "abcdefg");
   assert.equal(fitName("abcdefg", 23, measure), null);
+});
+
+test("leastRoom: the least room in which fitName shows a name", () => {
+  // Six characters and the ellipsis, "SWD se…", 42 px at SQUEEZE; a name of six or fewer whole at
+  // SQUEEZE_SHORT, "SWD" 18 px.
+  for (const [name, least] of [["SWD sessions", 42 * 0.55], ["SWD", 18 * 0.45], ["abcdef", 36 * 0.45]] as const) {
+    assert.equal(leastRoom(name, measure), least);
+    assert.notEqual(fitName(name, least, measure), null, `${name} in ${least}`);
+    assert.equal(fitName(name, least - 0.01, measure), null, `${name} in less than ${least}`);
+  }
 });
 
 // The time axis, from testdata/view/axis.json, which the Rust view core's tests read too.

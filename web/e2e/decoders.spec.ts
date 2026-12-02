@@ -394,13 +394,14 @@ test("a decoder change keeps the panel open on its tab, and the selection where 
 /** The names the view's tracks draw, top down, from here on: each frame's, as drawn last. */
 async function trackNames(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const w = window as unknown as { names: [string, number][]; drawing: [string, number][] };
+    const w = window as unknown as { names: [string, number, number][]; drawing: [string, number, number][] };
     [w.names, w.drawing] = [[], []];
     const fill = CanvasRenderingContext2D.prototype.fillText;
-    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, ...rest: number[]) {
-      // A track's name sits at the names column's left, 6 px in.
-      if (x === 6 && this.textAlign === "left") w.drawing.push([text, y]);
-      return (fill as (...a: unknown[]) => void).call(this, text, x, y, ...rest);
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, max?: number) {
+      // A track's name sits at the names column's left, 6 px in: its text, its line and how wide it
+      // draws, in CSS px.
+      if (x === 6 && this.textAlign === "left") w.drawing.push([text, y, Math.min(this.measureText(text).width, max ?? Infinity)]);
+      return (fill as (...a: unknown[]) => void).call(this, text, x, y, max);
     };
     const frame = () => {
       if (w.drawing.length > 0) [w.names, w.drawing] = [w.drawing, []];
@@ -410,7 +411,10 @@ async function trackNames(page: Page): Promise<void> {
   });
 }
 
-const drawnNames = (page: Page) => page.evaluate(() => (window as unknown as { names: [string, number][] }).names.toSorted((a, b) => a[1] - b[1]).map(([t]) => t));
+const drawnNames = (page: Page) => page.evaluate(() => (window as unknown as { names: [string, number, number][] }).names.toSorted((a, b) => a[1] - b[1]).map(([t]) => t));
+
+/** How wide the name drawn as `text` draws, in CSS px. */
+const drawnWidth = (page: Page, text: string) => page.evaluate((text) => (window as unknown as { names: [string, number, number][] }).names.find(([t]) => t === text)?.[2] ?? null, text);
 
 test("the add list offers a decoder on an analysis, and a stack, only while it can be added; the worker refuses one that is there already; a track added later sits under the one it reads", async ({ page }) => {
   await trackNames(page);
@@ -970,10 +974,10 @@ test("a track moved from its ⋯, by its grip's keys and by a drag fires tickwav
 const SESSIONS = "fixtures/sessions.bundle.tickwave";
 
 // The names drawn at each width: at 390 as Escapement's SWD view showed them before the names had
-// controls; at 320 the sessions' name has no room at all.
+// controls; at 320 the sessions' name takes the room its first row's name gives up for it.
 for (const [width, names] of [
   [390, ["SWCLK", "SWDIO", "SWD", "SWD sessi…"]],
-  [320, ["SWCLK", "SWDIO", "SWD"]],
+  [320, ["SWCLK", "SWDIO", "SWD", "SWD se…"]],
 ] as const) {
   test.describe(`at ${width}`, () => {
     test.use({ viewport: { width, height: 844 } });
@@ -1002,6 +1006,12 @@ for (const [width, names] of [
         }
         expect(g!.x).toBeGreaterThanOrEqual(n!.x + n!.width);
         expect(m!.x).toBeGreaterThanOrEqual(g!.x + g!.width);
+        // The wash under the pointer lies over the name drawn, from its start.
+        const shown = label === "SWD" ? "SWD" : names[3];
+        const w = await drawnWidth(page, shown);
+        expect(w, `${shown} drawn`).not.toBeNull();
+        expect(n!.x - plot!.x).toBeCloseTo(6, 0);
+        expect(n!.width, `${label}'s button against ${shown} drawn`).toBeGreaterThanOrEqual(w! - 0.5);
         await page.evaluate(() => new Promise(requestAnimationFrame));
         await page.evaluate(() => new Promise(requestAnimationFrame));
         expect(await drawnNames(page)).toEqual(drawn);
