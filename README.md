@@ -16,7 +16,7 @@ computer.
 | --- | --- |
 | `crates/format` | the `.tickwave` recording format: encoding, decoding, the block index, and the sidecar annotations' resolver |
 | `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files and VCD, and the conversion the CLI and the browser share |
-| `crates/cli` | `tickwave`, the command-line converter: convert, describe, verify, check, bundle and decode |
+| `crates/cli` | `tickwave`, the command-line converter: convert, merge, describe, open, verify, check, bundle, decode, repair and re-cut |
 | `crates/wasm` | the same decoder compiled to WASM, for the browser |
 | `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
 | `crates/decode-wasm` | protocol decoding compiled to WASM, for the browser's decode worker: a recording's analyses as `crates/present` runs them, read by byte range, answering a view's windows and its side panel |
@@ -40,7 +40,12 @@ computer.
   a view gets a window's items.
 - `web/README.md`: the elements, how they read recordings, and how to run the web build and tests.
 - `testdata/view/README.md`: the cases the web's view modules and `crates/view` share.
-- `site/docs/converter.md`: building and using the converter.
+- `site/docs/getting-started.md`: a first sitting, from a recording in the browser to a decoded item
+  cited, then a capture of your own on the command line.
+- `site/docs/viewer.md`: reading a recording in the viewer, decoding it, and the viewer's keys.
+- `site/docs/converter.md`: every command of the converter.
+- `site/docs/worked-example.md`: a published capture's citations, checked from the command line and
+  in the viewer.
 - `bench/README.md` and `bench/RESULTS.md`: how the benchmark runs, and what it found.
 
 ## Using a release
