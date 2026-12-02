@@ -962,6 +962,14 @@ fn copy_then(from: &mut fs::File, keep: u64, tail: &[u8], to: &mut fs::File) -> 
     Ok(())
 }
 
+/// `n` annotations, as a line says them: "1 annotation", "2 annotations".
+fn annotations(n: u64) -> String {
+    match n {
+        1 => "1 annotation".into(),
+        n => format!("{n} annotations"),
+    }
+}
+
 /// A tick as seconds, to the decimal place of one tick and no further: as many digits as the
 /// timebase carries. Ticks where the arithmetic would pass u128.
 fn seconds(ticks: i64, header: &Header) -> String {
@@ -1741,9 +1749,9 @@ fn check_annotations(
             n => format!(", and {n} aliases of decoded items, which a decode resolves"),
         };
         info!(
-            "{}: {} annotations, {} hand-written and {generated} generated, all check{waiting}",
+            "{}: {}, {} hand-written and {generated} generated, all check{waiting}",
             sidecar.display(),
-            all.len(),
+            annotations(all.len() as u64),
             all.len() - generated
         );
     }
@@ -1965,10 +1973,10 @@ fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()> {
         bail!("bundling changed the content id");
     }
     info!(
-        "{}: {} with {} annotations",
+        "{}: {} with {}",
         output.display(),
         recording.display(),
-        resolved.annotations.len() + resolved.pending.len()
+        annotations((resolved.annotations.len() + resolved.pending.len()) as u64)
     );
     Ok(())
 }
@@ -2328,7 +2336,7 @@ fn write_generated(output: &Path) -> Result<()> {
             }
             return Err(e).with_context(|| format!("renaming to {}", g.path.display()));
         }
-        info!("{}: {} annotations", g.path.display(), g.lines);
+        info!("{}: {}", g.path.display(), annotations(g.lines));
     }
     Ok(())
 }
@@ -2487,10 +2495,10 @@ fn sidecar_for(
     let checks = match resolve_sidecar(header, recording, &path, &read) {
         Ok(resolved) => {
             info!(
-                "{}: with its sidecar {}, {} annotations",
+                "{}: with its sidecar {}, {}",
                 recording.display(),
                 path.display(),
-                resolved.annotations.len() + resolved.pending.len()
+                annotations((resolved.annotations.len() + resolved.pending.len()) as u64)
             );
             true
         }

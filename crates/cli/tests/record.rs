@@ -282,6 +282,32 @@ fn bundle_check_compares_a_recording_with_its_bundle_but_for_its_decode_record()
     );
 }
 
+/// One annotation is "1 annotation" where `bundle` and `annotations check` count it, and two are
+/// "2 annotations".
+#[test]
+fn bundle_and_check_count_one_annotation_in_the_singular() {
+    let note = |id: &str| {
+        format!("\n[[annotation]]\nid = \"{id}\"\nstart = 377000000\nlabel = \"a point\"\n")
+    };
+    for (body, said) in [
+        (note("a"), "1 annotation\n"),
+        (note("a") + &note("b"), "2 annotations\n"),
+    ] {
+        let f = Fixture::new(&body);
+        let bundled = f.path("identify-swd.bundle.tickwave");
+        let (code, err) = status(&[&"bundle", &f.rec, &f.sidecar, &"-o", &bundled]);
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            err.ends_with(&format!("identify-swd.tickwave with {said}")),
+            "{err}"
+        );
+        let (code, err) = status(&[&"annotations", &"check", &f.rec, &f.sidecar]);
+        assert_eq!(code, 0, "{err}");
+        let counted = said.trim_end();
+        assert!(err.contains(&format!(": {counted}, ")), "{err}");
+    }
+}
+
 /// Bundling, re-cutting, repairing and merging a decoded recording drop its record.
 #[test]
 fn every_tool_that_writes_the_recording_again_drops_the_record() {
