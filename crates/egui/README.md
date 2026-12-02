@@ -312,10 +312,11 @@ the window to stand 3 points apart. The pointer on a column where a row's items 
 under a zoom-in cursor, and a click there zooms in on it until the track draws those items as boxes
 (`Track::zoomed`, `Running::window_apart`). Zoomed in, the window on screen and a width either side
 are decoded again from the nearest checkpoint before them, and the tracks and the panel read those
-items. A window the pass hasn't reached yet is decoded from its own start, and draws pale with
-dashed outlines until the pass gets there, its analysis's paint on the wire too: each `DecodedPaint`
-says whether its window is provisional. Checkpoints take at most 64 MiB, unless `DecodeOptions` says
-otherwise.
+items: each lane once its own decoder has decoded past them, the wire's first, a lane stacked on it
+keeping what it drew until then. A window the pass hasn't reached yet is decoded from its own start,
+and draws pale with dashed outlines until the pass gets there, its analysis's paint on the wire too:
+each `DecodedPaint` says whether its window is provisional. Checkpoints take at most 64 MiB, unless
+`DecodeOptions` says otherwise.
 
 On a row of more than one lane, an item keeps its lane from frame to frame while it stays in the
 window, and one coming into view takes the first lane free. Where the window turns from provisional
