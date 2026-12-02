@@ -468,7 +468,9 @@ items' parts. Where the names column is narrower than the names, as it is on a n
 name fits the column and the track's name the room left of its first row's name, as a channel's name
 fits the column (above). The parts row is named "bits". A row with more than one lane, where its
 items may overlap, has a bracket down its lanes beside the plot, so a lane under its name reads as
-part of that row. Zoomed out, each row shows where its items
+part of that row. An item keeps its lane while it stays in view, and one coming into view takes the
+first lane free. Where the window turns from pale to exact, or back, the items are laid afresh.
+Zoomed out, each row shows where its items
 start as a crowded channel shows its edges: a column where any starts is filled to the row's height,
 shaded by the rate they start at on the channels' scale, so a steady run reads as one band. A mark
 along the row's top shows where any is a condition. The parts row shows where the rows' items start
