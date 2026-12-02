@@ -15,6 +15,7 @@ egui = { version = "0.37.0", features = ["default_fonts"] }
 escapement-tickwave-decode = { path = "../decode", features = ["record"] }
 escapement-tickwave-decoders = { path = "../decoders", features = ["recipe"] }
 escapement-tickwave-egui = { path = "../egui", features = ["decode"] }
+escapement-tickwave-present = { path = "../present" }
 escapement-tickwave-view = { path = "../view" }
 gungraun = "0.20.0"
 

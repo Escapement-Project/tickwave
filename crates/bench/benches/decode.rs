@@ -17,18 +17,23 @@
 //!   on six Scan Packets, inside the control level that spans them all.
 //! - `driver_paint`: the paint by driving role a graph takes from the SWD track's parts each
 //!   frame, over 2,000 points: zoomed out on all the transfers, on 600 of them, and on six.
+//! - `summary_rows`: the rows of summary kinds a crowded track draws each frame, over 100,000
+//!   summary items: a window at their end of 300, drawn apart, and of 3,000, too many to.
+use std::collections::BTreeMap;
 use std::hint::black_box;
+use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_bench::cjtag_wires;
 use escapement_tickwave_decode::{
-    Host, InputSpec, Observed, Schema, Source, SourceError, Span, Store, Tick, TickLength, Window,
-    name,
+    Host, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Source, SourceError, Span,
+    Status, Store, Tick, TickLength, Window, name,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, sessions, swd};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
+use escapement_tickwave_present as present;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use gungraun::prelude::*;
@@ -588,6 +593,38 @@ fn driver_paint(d: Drawn) -> Drawn {
     d
 }
 
+/// Summary items of one summary kind, `SUMMARIES` of them, each 1 µs long and 10 µs after the
+/// last, and the window over the last `shown` of them.
+const SUMMARIES: i64 = 100_000;
+const SUMMARY_EVERY: Tick = 10_000;
+
+fn summaries(shown: i64) -> (Schema, BTreeMap<Id, Item>, Range<i64>) {
+    let schema = Schema::new(vec![KindDecl::new("session").as_summary()]);
+    let items: BTreeMap<Id, Item> = (0..SUMMARIES)
+        .map(|k| {
+            let start = k * SUMMARY_EVERY;
+            let mut i = Item::new(Id::new(KindId(0), start), start);
+            (i.end, i.status) = (Some(start + 1_000), Some(Status::Complete));
+            (i.id, i)
+        })
+        .collect();
+    let end = SUMMARIES * SUMMARY_EVERY;
+    (schema, items, end - shown * SUMMARY_EVERY..end)
+}
+
+// The summaries returned, so dropping them isn't counted.
+#[library_benchmark]
+#[bench::apart(args = (300,), setup = summaries)]
+#[bench::crowded(args = (3_000,), setup = summaries)]
+fn summary_rows(
+    (schema, items, window): (Schema, BTreeMap<Id, Item>, Range<i64>),
+) -> (Schema, BTreeMap<Id, Item>) {
+    let map = Mapping::IDENTITY;
+    let rows = present::summary_rows(&schema, &items, &map, &window, 1_200.0, Tick::MAX);
+    black_box((rows.rows.len(), rows.items.len()));
+    (schema, items)
+}
+
 library_benchmark_group!(
     name = decode,
     benchmarks = [
@@ -597,7 +634,8 @@ library_benchmark_group!(
         clock_bursts,
         clock_jitter,
         track_frame,
-        driver_paint
+        driver_paint,
+        summary_rows
     ]
 );
 
