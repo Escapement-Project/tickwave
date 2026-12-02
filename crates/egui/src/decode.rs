@@ -17,12 +17,15 @@ use egui::{
     Button, CursorIcon, EventFilter, Key, Modifiers, Popup, Rect, Response, Role, Sense, Stroke,
     StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
 };
+use escapement_tickwave_decode::AnalysisId;
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
+use escapement_tickwave_present::Kept;
 use escapement_tickwave_present::decoding::Open;
 use escapement_tickwave_present::decoding::cite::{Look, Marker};
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -367,6 +370,8 @@ pub struct DecodeState {
     jump: Option<Range<i64>>,
     /// A column a click on a crowded track asked to zoom in on, while it does.
     zoom: Option<Zoom>,
+    /// The lanes each analysis's items took on its track last frame, by the analysis's id.
+    kept: BTreeMap<AnalysisId, Kept>,
 }
 
 /// Zooming in on the items a crowded track counts in a column, for a click there: the window in
@@ -392,6 +397,12 @@ impl DecodeState {
     #[cfg(test)]
     pub(crate) fn jumping(&self) -> bool {
         self.jump.is_some()
+    }
+
+    /// The lanes analysis `a`'s track laid its items on last frame.
+    #[cfg(test)]
+    pub(crate) fn kept(&self, a: AnalysisId) -> Option<&Kept> {
+        self.kept.get(&a)
     }
 }
 
@@ -615,6 +626,9 @@ fn tracked(
     let g = decode.lock();
     if let Phase::Running(r) = &g.phase {
         let order = r.stack_order();
+        state
+            .kept
+            .retain(|id, _| r.lanes.iter().any(|l| l.id == *id));
         // Each track's rect, and a grip let go: its lane, and where the pointer was.
         let mut rects: Vec<(usize, Rect)> = vec![];
         let mut dropped = None;
@@ -642,7 +656,8 @@ fn tracked(
             .to_counts(src.to_counts)
             .selected(selected)
             .lit(state.panel.lit)
-            .timebase(tb);
+            .timebase(tb)
+            .kept(state.kept.entry(lane.id).or_default());
             let t = ui.add(track);
             if let Some(id) = Track::clicked(&t) {
                 state.panel.selected = Some((k, id));

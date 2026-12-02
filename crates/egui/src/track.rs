@@ -27,7 +27,7 @@ use crate::graph::Shown;
 use crate::palette::Palette;
 
 pub use escapement_tickwave_present::{
-    Density, Labels, closed_condition, condition, driver_paint as driver_paints,
+    Density, Kept, Labels, closed_condition, condition, driver_paint as driver_paints,
 };
 
 /// A row's height, as a lane's.
@@ -126,6 +126,7 @@ pub struct Track<'a> {
     /// The lanes its rows take together, and each kind's range of them.
     lanes: usize,
     rows: Vec<std::ops::Range<usize>>,
+    kept: Option<&'a mut Kept>,
 }
 
 impl<'a> Track<'a> {
@@ -163,7 +164,16 @@ impl<'a> Track<'a> {
             to_counts: false,
             lanes,
             rows,
+            kept: None,
         }
+    }
+
+    /// The lanes its items took when it was last drawn: an item still in the window keeps its
+    /// lane, though those before it leave. The host keeps one for each analysis, from frame to
+    /// frame; without one, the items are laid afresh.
+    pub fn kept(mut self, kept: &'a mut Kept) -> Self {
+        self.kept = Some(kept);
+        self
     }
 
     /// Where decoding has reached, on the analysis's timeline.
@@ -281,8 +291,10 @@ impl Scale {
 }
 
 impl Widget for Track<'_> {
-    fn ui(self, ui: &mut Ui) -> Response {
+    fn ui(mut self, ui: &mut Ui) -> Response {
         let _span = tracing::debug_span!("track", name = self.name).entered();
+        let mut own = Kept::default();
+        let kept = self.kept.take().unwrap_or(&mut own);
         let p = self.palette;
         let height = self.height();
         let (rect, response) =
@@ -383,8 +395,17 @@ impl Widget for Track<'_> {
             self.density_bins(&s, grid, &lanes, parts, &summary.rows, &mut shapes);
             if let Some((items, _)) = self.summaries.filter(|_| !summary.rows.is_empty()) {
                 let meeting = summary.items.iter().copied();
-                (clicked, pointed) =
-                    self.items(ui, &s, &lanes, parts, click, meeting, items, &mut shapes);
+                (clicked, pointed) = self.items(
+                    ui,
+                    &s,
+                    &lanes,
+                    parts,
+                    click,
+                    meeting,
+                    items,
+                    kept,
+                    &mut shapes,
+                );
             }
             // Off its items, the column it counts under the pointer is washed, and a click there
             // zooms in on it.
@@ -413,6 +434,7 @@ impl Widget for Track<'_> {
                 click,
                 meeting,
                 self.items,
+                kept,
                 &mut shapes,
             );
         }
@@ -662,8 +684,9 @@ impl Track<'_> {
 
     /// The items of `meeting`, which meet the window, from `store`: boxes with the fullest label
     /// that fits, its linked fields read from `store`, conditions outlined in the attention ink,
-    /// and in the parts row their spanned fields and elements. The item drawn under `click`, a
-    /// point clicked this frame, if any, and the one under the pointer, with its store.
+    /// and in the parts row their spanned fields and elements, each on the lane `kept` lays it on.
+    /// The item drawn under `click`, a point clicked this frame, if any, and the one under the
+    /// pointer, with its store.
     #[expect(clippy::too_many_arguments, reason = "each is the frame's own")]
     fn items<'s>(
         &self,
@@ -674,6 +697,7 @@ impl Track<'_> {
         click: Option<egui::Pos2>,
         meeting: impl Iterator<Item = &'s Item>,
         store: &'s std::collections::BTreeMap<Id, Item>,
+        kept: &mut Kept,
         shapes: &mut Vec<Shape>,
     ) -> (Option<Id>, Option<Pointed<'s>>) {
         let (mut clicked, mut pointed) = (None, None);
@@ -682,12 +706,31 @@ impl Track<'_> {
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let least = Least::new(ui);
         let mut laid = present::Lanes::new(lanes.len(), &self.rows);
-        for item in meeting {
-            let start = axis(item.start);
-            let end = axis(item.end.unwrap_or(self.settled));
+        let ticks = |i: &Item| (axis(i.start), axis(i.end.unwrap_or(self.settled)));
+        let meeting: Vec<&Item> = meeting.collect();
+        // Where a row has more than one lane, the items are laid through the lanes kept, ahead of
+        // drawing them; otherwise each as it comes, as nothing is kept.
+        let at = match self.rows.iter().any(|r| r.len() > 1) {
+            true => {
+                let ticked: Vec<(Id, f64, f64)> = (meeting.iter())
+                    .map(|&i| {
+                        let (start, end) = ticks(i);
+                        (i.id, start, end)
+                    })
+                    .collect();
+                Some(kept.lay(&mut laid, &ticked, self.provisional))
+            }
+            false => None,
+        };
+        for (n, &item) in meeting.iter().enumerate() {
+            let (start, end) = ticks(item);
+            let lane = match at {
+                Some(at) => at[n],
+                None => laid.place(item.id.kind, start, end),
+            };
             let (x0, x1) = (s.x(start).max(s.left), s.x(end).min(s.right));
             let x1 = x1.max(x0 + 1.0);
-            let Some(lane) = laid.place(item.id.kind, start, end) else {
+            let Some(lane) = lane else {
                 // Every lane of its row holds an item it overlaps: an overflow mark over the
                 // first lane instead of a box.
                 let top = lanes[laid.row(item.id.kind).start].top();

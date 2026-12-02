@@ -7,7 +7,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const VIEW = "/e2e/pages/view.html";
 const RECORD = "fixtures/decoding.record.tickwave";
@@ -141,6 +141,47 @@ test("a decoded view lays its tracks out from its first frame, and its height ho
   await page.goto("about:blank");
   await open(page, `src=${RECORD}`);
   expect(parseFloat((await heights(page))[0])).toBe(plain + TRACK);
+});
+
+test("panned by half a window at a time, each of cJTAG's frames keeps the lane it took while it stays in view", async ({ page }) => {
+  // Each item's lanes, answer after answer, as the decode worker gives them to the tracks: its
+  // replies to a window and the answers it pushes.
+  await page.addInitScript(() => {
+    const laid: Record<string, { lanes: number[]; second: boolean }> = {};
+    (window as unknown as { laid: typeof laid }).laid = laid;
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (!String(url).includes("decode")) return;
+        this.addEventListener("message", (e: MessageEvent) => {
+          const answer: unknown = e.data?.push === "window" ? e.data.lanes : e.data?.value;
+          if (!Array.isArray(answer)) return;
+          for (const l of answer as { analysis?: number; deriving?: boolean; items?: { key: unknown; lane: number | null; row: number }[] }[]) {
+            if (l?.deriving === undefined) continue;
+            for (const i of l.items ?? []) {
+              if (i.lane === null) continue;
+              const at = (laid[`${l.analysis} ${JSON.stringify(i.key)}`] ??= { lanes: [], second: false });
+              if (at.lanes.at(-1) !== i.lane) at.lanes.push(i.lane);
+              at.second ||= i.lane > i.row;
+            }
+          }
+        });
+      }
+    };
+  });
+  const view = await open(page, "src=fixtures/cjtag.record.tickwave&window=12000%2014000");
+  await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), readFileSync("fixtures/cjtag.recipe.toml", "utf8"));
+  await settled(view);
+  await view.locator(".plot").focus();
+  for (let k = 0; k < 6; k++) {
+    await page.keyboard.press("Shift+ArrowRight");
+    await settled(view);
+  }
+  const laid = await page.evaluate(() => (window as unknown as { laid: Record<string, { lanes: number[]; second: boolean }> }).laid);
+  const seen = Object.entries(laid);
+  expect(seen.filter(([, l]) => l.second).length, "items on their row's second lane").toBeGreaterThan(5);
+  expect(seen.filter(([, l]) => l.lanes.length > 1).map(([k, l]) => `${k}: ${l.lanes.join(", ")}`)).toEqual([]);
 });
 
 test("zoomed out, a track draws how many items start where; zoomed in, each item's box", async ({ page }) => {

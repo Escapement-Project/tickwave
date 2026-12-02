@@ -10,15 +10,16 @@ use escapement_tickwave_view::format::mapping::Mapping;
 
 use crate::Density;
 
-/// The lanes of a track's rows as its items are laid on them, in time order: each item takes the
-/// first lane of its kind's row whose last item ends at or before its start, in axis ticks. An
-/// instant takes its tick, so two instants at one tick take two lanes. A box is at least a point
-/// wide and may reach over the next item's start: only items that overlap in time take another
-/// lane.
+/// The lanes of a track's rows as its items are laid on them: each item takes the first lane of
+/// its kind's row that holds no item it overlaps, in axis ticks. An instant takes its tick, so two
+/// instants at one tick take two lanes. A box is at least a point wide and may reach over the next
+/// item's start: only items that overlap in time take another lane.
 pub struct Lanes<'r> {
     rows: &'r [Range<usize>],
-    /// Where each lane's last item ends.
+    /// Where each lane's last item `place` laid ends: it lays them in time order.
     ends: Vec<f64>,
+    /// The items `Kept` laid on each lane before those, as the ticks each takes, in time order.
+    kept: Vec<Vec<(f64, f64)>>,
 }
 
 impl<'r> Lanes<'r> {
@@ -29,6 +30,7 @@ impl<'r> Lanes<'r> {
         Self {
             rows,
             ends: vec![f64::NEG_INFINITY; lanes],
+            kept: vec![],
         }
     }
 
@@ -39,12 +41,128 @@ impl<'r> Lanes<'r> {
     }
 
     /// The lane an item of kind `kind` from `start` to `end` (axis ticks) takes; None where every
-    /// lane of its row holds an item it overlaps, which a track marks as overflow.
+    /// lane of its row holds an item it overlaps, which a track marks as overflow. Items are
+    /// placed in time order.
     #[inline]
     pub fn place(&mut self, kind: KindId, start: f64, end: f64) -> Option<usize> {
-        let lane = (self.row(kind)).find(|&l| self.ends.get(l).is_some_and(|&e| e <= start))?;
-        self.ends[lane] = end.max(start + 1.0);
+        let end = end.max(start + 1.0);
+        let free = |l: usize| self.ends.get(l).is_some_and(|&e| e <= start);
+        let lane = match self.kept.is_empty() {
+            true => self.row(kind).find(|&l| free(l)),
+            // The first item kept on a lane that ends past the start is the only one it may
+            // overlap there.
+            false => self.row(kind).find(|&l| {
+                (self.kept.get(l)).is_some_and(|kept| {
+                    let next = kept.partition_point(|&(_, e)| e <= start);
+                    free(l) && kept.get(next).is_none_or(|&(s, _)| end <= s)
+                })
+            }),
+        }?;
+        self.ends[lane] = end;
         Some(lane)
+    }
+
+    /// Lays an item from `start` to `end` (axis ticks) on `lane` ahead of those `place` lays,
+    /// where the items kept there before it end by its start; whether it did. Items are kept in
+    /// time order.
+    fn keep(&mut self, lane: usize, start: f64, end: f64) -> bool {
+        if lane >= self.ends.len() {
+            return false;
+        }
+        if self.kept.is_empty() {
+            self.kept = vec![Vec::new(); self.ends.len()];
+        }
+        let kept = &mut self.kept[lane];
+        if kept.last().is_some_and(|&(_, e)| e > start) {
+            return false;
+        }
+        kept.push((start, end.max(start + 1.0)));
+        true
+    }
+}
+
+/// The lane each item on a row of more than one lane took when a track last laid its items: so an
+/// item keeps its lane while it stays in the window, though the items before it leave. A view keeps
+/// one for each analysis it draws.
+#[derive(Clone, Debug, Default)]
+pub struct Kept {
+    /// Each item's start, id and lane, in time order.
+    laid: Vec<(f64, Id, usize)>,
+    /// The lanes `lay` gives.
+    out: Vec<Option<usize>>,
+    /// Whether the items laid last were a provisional answer's.
+    provisional: bool,
+}
+
+impl Kept {
+    /// Lays `items`, each its id, start and end in axis ticks, in time order: first each one laid
+    /// last time, on the lane it took then where no item kept before it overlaps it there; then the
+    /// others, in order, each on the first lane of its row that holds no item it overlaps, the kept
+    /// ones included. Each item's lane, in the order given, None where every lane of its row holds
+    /// one it overlaps. What it lays on rows of more than one lane is what the next call keeps.
+    /// The items on rows of one lane may be left out and laid with `Lanes::place` as they come,
+    /// before or after: no lane is kept there, and no other row's items share theirs.
+    /// `provisional` says whether they are a provisional answer's: where that differs from the
+    /// last call, nothing is kept, as the lanes redraw pale or solid then.
+    pub fn lay(
+        &mut self,
+        lanes: &mut Lanes<'_>,
+        items: &[(Id, f64, f64)],
+        provisional: bool,
+    ) -> &[Option<usize>] {
+        if provisional != self.provisional {
+            self.laid.clear();
+            self.provisional = provisional;
+        }
+        self.out.clear();
+        if lanes.rows.iter().all(|r| r.len() < 2) {
+            // No row of more than one lane: nothing to keep.
+            self.laid.clear();
+            let placed = items
+                .iter()
+                .map(|&(id, start, end)| lanes.place(id.kind, start, end));
+            self.out.extend(placed);
+            return &self.out;
+        }
+        self.out.resize(items.len(), None);
+        if !self.laid.is_empty() {
+            // Both in time order: the last call's items are walked alongside, each found among
+            // those that start where it does.
+            let mut k = 0;
+            for (i, &(id, start, end)) in items.iter().enumerate() {
+                let row = lanes.row(id.kind);
+                if row.len() < 2 {
+                    continue;
+                }
+                while self.laid.get(k).is_some_and(|&(s, _, _)| s < start) {
+                    k += 1;
+                }
+                let at = self.laid[k..].iter().take_while(|&&(s, _, _)| s == start);
+                let Some(&(_, _, lane)) = at.into_iter().find(|&&(_, was, _)| was == id) else {
+                    continue;
+                };
+                if row.contains(&lane) && lanes.keep(lane, start, end) {
+                    self.out[i] = Some(lane);
+                }
+            }
+        }
+        for (i, &(id, start, end)) in items.iter().enumerate() {
+            if self.out[i].is_none() {
+                self.out[i] = lanes.place(id.kind, start, end);
+            }
+        }
+        self.laid.clear();
+        for (&(id, start, _), &lane) in items.iter().zip(&self.out) {
+            if let Some(lane) = lane.filter(|_| lanes.row(id.kind).len() > 1) {
+                self.laid.push((start, id, lane));
+            }
+        }
+        &self.out
+    }
+
+    /// Each item laid on a row of more than one lane last time, and its lane.
+    pub fn laid(&self) -> impl Iterator<Item = (Id, usize)> + '_ {
+        self.laid.iter().map(|&(_, id, lane)| (id, lane))
     }
 }
 
@@ -171,6 +289,110 @@ mod tests {
             "a second instant at the tick"
         );
         assert_eq!(lanes.place(k, 11.0, 11.0), Some(0), "the next tick");
+    }
+}
+
+#[cfg(test)]
+mod kept {
+    use super::*;
+
+    /// Items 10 ticks long, 9 apart, so each meets the next as cJTAG's frames do: the `n`th from
+    /// `first` on, by its id, start and end.
+    fn meeting(first: i64, n: i64) -> Vec<(Id, f64, f64)> {
+        (first..first + n)
+            .map(|i| {
+                (
+                    Id::new(KindId(0), i * 9),
+                    (i * 9) as f64,
+                    (i * 9 + 10) as f64,
+                )
+            })
+            .collect()
+    }
+
+    /// Lays `items` on a row of two lanes with `kept`, an exact answer's.
+    fn lay(kept: &mut Kept, items: &[(Id, f64, f64)]) -> Vec<Option<usize>> {
+        lay_as(kept, items, false)
+    }
+
+    /// Lays `items` on a row of two lanes with `kept`, a provisional answer's or not.
+    fn lay_as(kept: &mut Kept, items: &[(Id, f64, f64)], provisional: bool) -> Vec<Option<usize>> {
+        let row = 0..2;
+        let lanes = &mut Lanes::new(2, std::slice::from_ref(&row));
+        kept.lay(lanes, items, provisional).to_vec()
+    }
+
+    #[test]
+    fn an_item_whose_earlier_neighbour_leaves_the_window_keeps_its_lane() {
+        let mut kept = Kept::default();
+        assert_eq!(lay(&mut kept, &meeting(0, 4)), [0, 1, 0, 1].map(Some));
+        assert_eq!(
+            lay(&mut Kept::default(), &meeting(1, 3)),
+            [0, 1, 0].map(Some),
+            "laid afresh, the first in the window takes the first lane"
+        );
+        assert_eq!(lay(&mut kept, &meeting(1, 3)), [1, 0, 1].map(Some));
+    }
+
+    #[test]
+    fn one_coming_in_at_the_left_takes_the_other_lane() {
+        let mut kept = Kept::default();
+        assert_eq!(lay(&mut kept, &meeting(1, 3)), [0, 1, 0].map(Some));
+        assert_eq!(lay(&mut kept, &meeting(0, 3)), [1, 0, 1].map(Some));
+    }
+
+    /// An open item grown over the next: the next takes the first lane free, as laid afresh.
+    #[test]
+    fn a_kept_item_whose_lane_is_no_longer_free_takes_the_first_free_one() {
+        let mut kept = Kept::default();
+        let (x, y) = (Id::new(KindId(0), 0), Id::new(KindId(0), 6));
+        assert_eq!(
+            lay(&mut kept, &[(x, 0.0, 5.0), (y, 6.0, 10.0)]),
+            [Some(0), Some(0)]
+        );
+        assert_eq!(
+            lay(&mut kept, &[(x, 0.0, 8.0), (y, 6.0, 10.0)]),
+            [Some(0), Some(1)]
+        );
+    }
+
+    /// An answer turning from provisional to exact, or back, is laid afresh: its lanes redraw
+    /// then. One that stays either keeps its lanes.
+    #[test]
+    fn an_answer_turning_provisional_or_exact_is_laid_afresh() {
+        let mut kept = Kept::default();
+        assert_eq!(
+            lay_as(&mut kept, &meeting(0, 4), true),
+            [0, 1, 0, 1].map(Some)
+        );
+        let kept_lanes = [1, 0, 1].map(Some);
+        assert_eq!(
+            lay_as(&mut kept, &meeting(1, 3), true),
+            kept_lanes,
+            "provisional, kept"
+        );
+        let afresh = [0, 1, 0].map(Some);
+        assert_eq!(
+            lay_as(&mut kept, &meeting(1, 3), false),
+            afresh,
+            "turned exact"
+        );
+        assert_eq!(
+            lay_as(&mut kept, &meeting(2, 2), false),
+            [1, 0].map(Some),
+            "exact, kept"
+        );
+        let back = lay_as(&mut kept, &meeting(2, 2), true);
+        assert_eq!(back, [0, 1].map(Some), "turned provisional again");
+    }
+
+    /// Only the last call's items are kept: a window with none of them in common lays afresh.
+    #[test]
+    fn a_window_with_no_item_in_common_with_the_last_is_laid_afresh() {
+        let mut kept = Kept::default();
+        lay(&mut kept, &meeting(0, 4));
+        lay(&mut kept, &meeting(10, 2));
+        assert_eq!(lay(&mut kept, &meeting(1, 3)), [0, 1, 0].map(Some));
     }
 }
 

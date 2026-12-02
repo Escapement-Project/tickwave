@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use escapement_tickwave_decode::{Id, KindDecl, KindId, Op, Schema, Span, Status, Store, Tick};
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, sessions, swd};
-use escapement_tickwave_egui::track::{Density, Labels, Track, driver_paints};
+use escapement_tickwave_egui::track::{Density, Kept, Labels, Track, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -1449,4 +1449,109 @@ fn a_label_of_one_narrow_glyph_draws_where_it_fits() {
     assert!(glyph > 1.0, "{glyph}");
     assert!(drawn(glyph + 0.5), "room for the glyph");
     assert!(!drawn(glyph - 1.0), "a point short of it");
+}
+
+/// Items 100 ticks long, 90 apart, so each overlaps the next and they alternate between their
+/// row's two lanes, drawn in a window 1,000 ticks wide panned by half of it, six times: each
+/// item's lane in each window where the track draws it whole, by its start. With `kept`, the
+/// lanes kept from window to window; without, each laid afresh.
+fn panned(mut kept: Option<&mut Kept>) -> BTreeMap<Tick, Vec<usize>> {
+    let schema = Schema::new(vec![KindDecl::new("frame").with_lanes(2)]);
+    let mut store = Store::with_keep(vec![Span {
+        start: Tick::MIN,
+        end: Tick::MAX,
+    }]);
+    for start in (0..40).map(|i| i * 90) {
+        let id = Id::new(KindId(0), start);
+        let (parent, end, status) = (None, start + 100, Status::Complete);
+        let ops = [
+            Op::Open { id, parent, start },
+            Op::Close { id, end, status },
+        ];
+        store.apply_batch(&ops, 8).unwrap();
+    }
+    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+    let density = Density::of(&schema, store.items(), &map, |_| false);
+    let labels = Labels::default();
+    let palette = Palette::from_visuals(&egui::Visuals::default());
+    let ctx = egui::Context::default();
+    let mut lanes: BTreeMap<Tick, Vec<usize>> = BTreeMap::new();
+    for pan in 0..7 {
+        let window = 1000 + pan * 500..2000 + pan * 500;
+        let shown = Shown::new(window.clone(), 0.0..500.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 200.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut rect = egui::Rect::NOTHING;
+        let mut out = ctx.run_ui(input, |ui| {
+            let track = Track::new(
+                &shown,
+                "t",
+                &schema,
+                store.items(),
+                &density,
+                &labels,
+                &palette,
+                map,
+            );
+            let track = match kept.as_deref_mut() {
+                Some(kept) => track.kept(kept),
+                None => track,
+            };
+            rect = ui.add(track).rect;
+        });
+        out.textures_delta.clear();
+        fn walk(s: &egui::Shape, boxes: &mut Vec<egui::Rect>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, boxes)),
+                egui::Shape::Rect(r) if r.stroke.width > 0.0 => boxes.push(r.rect),
+                _ => {}
+            }
+        }
+        let mut boxes = vec![];
+        for c in &out.shapes {
+            walk(&c.shape, &mut boxes);
+        }
+        // Half a point a tick; a box cut at the plot's edge is left out.
+        let whole = boxes
+            .iter()
+            .filter(|b| b.left() > rect.left() + 1.0 && b.right() < rect.left() + 499.0);
+        for b in whole {
+            let start = window.start + ((b.left() - rect.left()) * 2.0).round() as Tick;
+            let lane = ((b.center().y - rect.top()) / (rect.height() / 2.0)) as usize;
+            lanes.entry(start).or_default().push(lane);
+        }
+    }
+    lanes
+}
+
+#[test]
+fn an_item_keeps_its_lane_while_it_stays_in_the_window() {
+    let moved = |lanes: &BTreeMap<Tick, Vec<usize>>| -> Vec<Tick> {
+        (lanes.iter())
+            .filter(|(_, l)| l.iter().any(|&x| x != l[0]))
+            .map(|(&t, _)| t)
+            .collect()
+    };
+    let afresh = panned(None);
+    assert!(
+        !moved(&afresh).is_empty(),
+        "laid afresh, some item takes the other lane as the window moves: {afresh:?}"
+    );
+    let mut kept = Kept::default();
+    let lanes = panned(Some(&mut kept));
+    let twice = lanes.values().filter(|l| l.len() > 1).count();
+    assert!(
+        twice > 5,
+        "drawn whole in more than one window: {twice}, {lanes:?}"
+    );
+    assert!(
+        lanes.values().flatten().any(|&l| l == 1),
+        "the second lane is drawn: {lanes:?}"
+    );
+    assert_eq!(moved(&lanes), Vec::<Tick>::new(), "{lanes:?}");
 }

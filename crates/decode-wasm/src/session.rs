@@ -8,7 +8,7 @@
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    Decimal, Id, Item, KindId, Schema, SeqId, Setting, SettingDecl, SettingType, Tick,
+    AnalysisId, Decimal, Id, Item, KindId, Schema, SeqId, Setting, SettingDecl, SettingType, Tick,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
@@ -18,7 +18,7 @@ use escapement_tickwave_present::decoding::{
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
-    Found, Index, Lanes, READ_AT_MOST, Row, candidates, driver_paint, every_cell, label,
+    Found, Index, Kept, Lanes, READ_AT_MOST, Row, candidates, driver_paint, every_cell, label,
     part_texts, spans, summary_rows, when,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
@@ -85,6 +85,8 @@ pub struct Session {
     /// The List's reading of the span it decodes for itself: its analysis's place, and its store
     /// as the panel reads it.
     listed: Option<(usize, Index)>,
+    /// The lanes each analysis's items took in the last answer, by the analysis's id.
+    kept: BTreeMap<AnalysisId, Kept>,
 }
 
 /// Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`.
@@ -178,6 +180,7 @@ impl Session {
             asked: None,
             bit: BIT,
             listed: None,
+            kept: BTreeMap::new(),
         };
         s.keep_record();
         Ok(s)
@@ -523,6 +526,7 @@ impl Session {
         self.indexes.clear();
         // The List's span went with the analyses it was decoded for.
         self.listed = None;
+        self.kept.clear();
         self.ask_again()
     }
 
@@ -821,14 +825,22 @@ impl Session {
     /// with the labels it tries, its parts, and the paint of who drives the wire. An analysis
     /// crowded there, or whose chain leaves the window to the counts, draws its rows of summary
     /// kinds as items beside the other rows' counts, from its summaries, where few enough meet the
-    /// window (`summary_rows`).
-    pub fn answer(&self) -> Json {
+    /// window (`summary_rows`). An item on a row of more than one lane keeps the lane it took in
+    /// the last answer while it stays in the window (`Kept`).
+    pub fn answer(&mut self) -> Json {
         let Some((asked, columns)) = &self.asked else {
             return json!([]);
         };
-        let r = &self.running;
-        let tb = r.recording.timebase();
         let w = &asked.window;
+        let deriving: Vec<bool> = (0..self.running.lanes.len())
+            .map(|k| self.deriving_lane(k, w))
+            .collect();
+        let r = &self.running;
+        // What the last answer laid, of the analyses still bound.
+        self.kept
+            .retain(|id, _| r.lanes.iter().any(|l| l.id == *id));
+        let kept = &mut self.kept;
+        let tb = r.recording.timebase();
         let per = (w.end - w.start) as f64 / f64::from(asked.width);
         let lanes: Vec<Json> = (0..r.lanes.len())
             .map(|k| {
@@ -844,19 +856,21 @@ impl Session {
                     "settled": tick(src.settled).map(|_| axis(src.settled) as f64),
                     "lost": lost,
                     "provisional": src.provisional,
-                    "deriving": self.deriving_lane(k, w),
+                    "deriving": deriving[k],
                     "skipped": r.skipped.get(lane.root).is_some_and(Option::is_some),
                 });
                 let o = out.as_object_mut().expect("an object");
                 let (n_lanes, rows) = lane.schema.layout();
-                // Each item on its lane, as the track draws it: its labels, linked fields read
-                // from `store`, and its parts.
                 let mut laid = Lanes::new(n_lanes, &rows);
-                let mut item_of = |item: &Item, store: &BTreeMap<Id, Item>| {
-                    let start = axis(item.start) as f64;
-                    let end = axis(item.end.unwrap_or(src.settled)) as f64;
-                    let row = laid.row(item.id.kind);
-                    let at = laid.place(item.id.kind, start, end);
+                let kept = kept.entry(lane.id).or_default();
+                let ticks = |item: &Item| {
+                    let end = item.end.unwrap_or(src.settled);
+                    (item.id, axis(item.start) as f64, axis(end) as f64)
+                };
+                // Each item on its lane `at` of `row`, as the track draws it: its labels, linked
+                // fields read from `store`, and its parts.
+                let item_of = |item: &Item, store: &BTreeMap<Id, Item>, at, row: Range<usize>| {
+                    let (_, start, end) = ticks(item);
                     let labels: Vec<String> =
                         candidates(&lane.schema, &lane.labels, store, item).collect();
                     let first = label(&lane.schema, &lane.labels, store, item);
@@ -922,14 +936,23 @@ impl Session {
                     let density = joined(json!({}), [("rows", Json::Array(answered))]);
                     o.insert("density".into(), density);
                     if let (false, Some(store)) = (drawn.rows.is_empty(), summaries) {
-                        let items: Vec<Json> =
-                            drawn.items.iter().map(|i| item_of(i, store)).collect();
+                        let ticked: Vec<_> = drawn.items.iter().map(|&i| ticks(i)).collect();
+                        let at = kept.lay(&mut laid, &ticked, src.provisional);
+                        let items: Vec<Json> = (drawn.items.iter().zip(at))
+                            .map(|(i, &at)| item_of(i, store, at, laid.row(i.id.kind)))
+                            .collect();
                         o.insert("items".into(), Json::Array(items));
+                    } else {
+                        kept.lay(&mut laid, &[], src.provisional);
                     }
                     return out;
                 }
-                let items: Vec<Json> = (src.density.meeting(src.items, &map, w, src.settled))
-                    .map(|i| item_of(i, src.items))
+                let meeting: Vec<&Item> =
+                    (src.density.meeting(src.items, &map, w, src.settled)).collect();
+                let ticked: Vec<_> = meeting.iter().map(|&i| ticks(i)).collect();
+                let at = kept.lay(&mut laid, &ticked, src.provisional);
+                let items: Vec<Json> = (meeting.iter().zip(at))
+                    .map(|(&i, &at)| item_of(i, src.items, at, laid.row(i.id.kind)))
                     .collect();
                 o.insert("items".into(), Json::Array(items));
                 let paint: Vec<[f64; 3]> =

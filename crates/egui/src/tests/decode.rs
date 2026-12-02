@@ -1405,6 +1405,116 @@ fn ready(v: &Stepped) -> bool {
     answered && decoded
 }
 
+/// cJTAG over the decoders' synthetic recording, as `crates/decode-wasm`'s tests decode it.
+const CJTAG: &str = r#"
+[[decode]]
+id = "cjtag"
+decoder = "cjtag"
+version = 1
+inputs = { TCKC = "TCKC", TMSC = "TMSC" }
+
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { clocks = { analysis = "cjtag" } }
+settings = { chain = [4] }
+"#;
+
+/// A decoded graph over a recording of the test's, whose window the test sets.
+struct Panned {
+    viewer: Viewer,
+    state: ViewState,
+    decode: Decode,
+    decoded: DecodeState,
+    lanes: Vec<usize>,
+}
+
+/// cJTAG's frames each meet the next, so they alternate between their row's two lanes: panned by
+/// half a window at a time, each frame keeps the lane its track laid it on, frame after frame,
+/// while it stays in the window.
+#[test]
+fn a_frame_keeps_its_lane_frame_after_frame_while_it_stays_in_the_window() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/decoders/cjtag.tickwave");
+    let rec = Recording::open(
+        Arc::new(std::fs::File::open(&path).unwrap()),
+        Cache::new(1 << 20),
+    )
+    .unwrap();
+    let lanes = vec![rec.channel("TCKC").unwrap(), rec.channel("TMSC").unwrap()];
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1400.0, 700.0))
+        .build_ui_state(
+            |ui, v: &mut Panned| {
+                let palette = palette();
+                ui.add(
+                    Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                        .lanes(&v.lanes)
+                        .motion(false)
+                        .decoded(&v.decode, &mut v.decoded),
+                );
+            },
+            {
+                let ctx = egui::Context::default();
+                let recipe = Recipe::parse(CJTAG).unwrap();
+                Panned {
+                    viewer: Viewer::open(&ctx, &path).unwrap(),
+                    state: ViewState {
+                        window: Window::At(12_000..14_000),
+                        ..ViewState::default()
+                    },
+                    decode: Decode::start(
+                        &ctx,
+                        DecodeOptions::default(),
+                        registry(),
+                        recipe,
+                        opening(path.clone()),
+                    ),
+                    decoded: DecodeState::default(),
+                    lanes,
+                }
+            },
+        );
+    // Each frame's lanes, as its track laid it frame after frame, by its id.
+    let mut seen: std::collections::BTreeMap<escapement_tickwave_decode::Id, Vec<usize>> =
+        Default::default();
+    for pan in 0..7 {
+        let window = 12_000 + pan * 1000..14_000 + pan * 1000;
+        h.state_mut().state.window = Window::At(window.clone());
+        let t = Instant::now();
+        let mut settled = 0;
+        while settled < 3 {
+            h.step();
+            let g = h.state().decode.lock();
+            let Phase::Running(r) = &g.phase else {
+                panic!("running");
+            };
+            let a = r.lanes[0].id;
+            for (id, lane) in (h.state().decoded.kept(a).into_iter()).flat_map(|k| k.laid()) {
+                let lanes = seen.entry(id).or_default();
+                if lanes.last() != Some(&lane) {
+                    lanes.push(lane);
+                }
+            }
+            let ready = r.chains.iter().all(|c| c.pending.is_none()) && r.chains[0].drawn.is_some();
+            drop(g);
+            settled = if ready && finished(&h.state().decode) {
+                settled + 1
+            } else {
+                0
+            };
+            assert!(t.elapsed() < Duration::from_secs(20), "drawn at {window:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    let lanes: std::collections::BTreeSet<usize> = seen.values().flatten().copied().collect();
+    assert_eq!(lanes.len(), 2, "both of the frames' lanes: {seen:?}");
+    assert!(seen.len() > 10, "frames laid: {seen:?}");
+    let moved: Vec<_> = seen.iter().filter(|(_, l)| l.len() > 1).collect();
+    assert!(moved.is_empty(), "{moved:?}");
+}
+
 /// A decoded graph with its panel beside it, and where it last drew: the graph's `Shown`, and
 /// the top of its first track.
 struct Stepped {

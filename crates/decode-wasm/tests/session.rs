@@ -1391,6 +1391,50 @@ fn windows_across_a_recording_derive_from_its_record_what_a_pass_decodes() {
     }
 }
 
+/// cJTAG's frames each meet the next, so they alternate between their row's two lanes: panned by
+/// half a window at a time, each frame keeps the lane it took while it stays in the window. Laid
+/// afresh, the frames take the first lane by the first one in the window.
+#[test]
+fn an_item_keeps_its_lane_while_it_stays_in_the_window() {
+    let bytes = recorded(&file("testdata/decoders/cjtag.tickwave"), CJTAG);
+    // Each item's lanes, by its key, answer after answer: kept from one answer to the next, and
+    // each laid afresh in a session bound for it.
+    let (mut kept, mut afresh) = (
+        BTreeMap::<String, Vec<u64>>::new(),
+        BTreeMap::<String, Vec<u64>>::new(),
+    );
+    let (_, held) = served(bytes.clone());
+    let mut s = Session::bind(held, &tables(CJTAG), vec![]).unwrap();
+    let laid = |answer: &[Value], into: &mut BTreeMap<String, Vec<u64>>| {
+        for item in answer[0]["items"].as_array().unwrap() {
+            let Some(lane) = item["lane"].as_u64() else {
+                continue;
+            };
+            let lanes = into.entry(item["key"].to_string()).or_default();
+            if lanes.last() != Some(&lane) {
+                lanes.push(lane);
+            }
+        }
+    };
+    for pan in 0..7 {
+        let w = window(12_000 + pan * 1000, 14_000 + pan * 1000, 1200.0);
+        s.window(&w).unwrap();
+        laid(&settled_answer(&mut s), &mut kept);
+        let (_, held) = served(bytes.clone());
+        let mut fresh = Session::bind(held, &tables(CJTAG), vec![]).unwrap();
+        fresh.window(&w).unwrap();
+        laid(&settled_answer(&mut fresh), &mut afresh);
+    }
+    let moved = |m: &BTreeMap<String, Vec<u64>>| m.iter().filter(|(_, l)| l.len() > 1).count();
+    assert!(
+        moved(&afresh) > 0,
+        "laid afresh, a frame changes lane: {afresh:?}"
+    );
+    let lanes: std::collections::BTreeSet<u64> = kept.values().flatten().copied().collect();
+    assert!(lanes.len() > 1 && kept.len() > 10, "{kept:?}");
+    assert_eq!(moved(&kept), 0, "{kept:?}");
+}
+
 /// Holds what round one of an open fetches, the magic and the last 32 KiB, then each round
 /// `open_ranges` asks for until it asks for none; the rounds after the first. None of the
 /// channels' index pages.

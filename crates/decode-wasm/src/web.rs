@@ -204,7 +204,7 @@ impl DecodeSession {
         self.s.deriving()
     }
 
-    pub fn answer(&self) -> String {
+    pub fn answer(&mut self) -> String {
         self.s.answer().to_string()
     }
 
