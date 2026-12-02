@@ -1050,6 +1050,16 @@ const OPEN_SIDECAR = readFileSync("fixtures/identify-swd.annotations.toml", "utf
   .replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"')
   .replace('include = ["identify-swd.swd.jsonl"]\n', 'include = ["identify-swd.swd.jsonl"]\n\n# The wire.\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n');
 
+test("on the Open page, the SWD example's sidecar, whose generator is named swd, says why SWD added can't go into it, and the view keeps it", async ({ page }) => {
+  await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`);
+  const view = page.locator("tickwave-view");
+  await page.waitForFunction(() => document.querySelector("tickwave-view") !== null && customElements.get("tickwave-view") !== undefined);
+  await settled(view);
+  await addDecoder(view, "swd", "SWD");
+  await expect(page.locator("#edit-state")).toHaveText(`The decoders' change can't go into the sidecar: decode "swd": a generator in the sidecar has this name`);
+  await expect.poll(() => decoders(view)).toEqual([["swd", "pass"]]);
+});
+
 test("on the Open page, a capture's port dropdowns give each channel's edges and start the clock on the busiest; a port on a channel with no edges says why nothing decodes", async ({ page }) => {
   // The capture walked in the walks: SWCLK, SWDIO and a line that never moves, by Logic's names.
   const capture = join(new URL("../..", import.meta.url).pathname, "testdata/saleae/identify-swd");
@@ -1442,7 +1452,7 @@ test("on the Open page a sidecar whose tables the editor can't write takes no ch
   for (const n of [2, 3]) {
     await state.evaluate((e) => (e.textContent = ""));
     await edit(view, "SWD", { "Turnaround cycles": String(n) });
-    await expect(state).toHaveText("The decoders' change can't go into the sidecar");
+    await expect(state).toHaveText("The decoders' change can't go into the sidecar: `decode` is an inline array, `decode = [...]`; the editor edits `[[decode]]` tables only");
     await expect.poll(handed).toBe(inline);
     await expect.poll(() => settings(view)).toMatchObject({ turnaround: n });
   }

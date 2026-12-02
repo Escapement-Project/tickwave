@@ -55,6 +55,8 @@ An inset of a decoded item cited directly has the item's label as its caption fr
 Without a decode record, the first frame waits up to half a second for the decoders to reach the
 item, and shows the citation where they haven't.
 
+On the Open page, a change to the decoders that can't go into the sidecar says why.
+
 ## v0.1.2
 
 Protocol decoding, in the native renderer. Decoders for SWD, JTAG and cJTAG, with JTAG-DP, ADIv5

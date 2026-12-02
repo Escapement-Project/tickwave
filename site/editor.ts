@@ -204,9 +204,10 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     }
   };
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-  /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline array:
-   * the change stays in the view. */
-  const UNWRITTEN = "The decoders' change can't go into the sidecar";
+  /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline array
+   * or one whose generator has the name of an analysis added, and why, in the edit's or the
+   * check's words: the change stays in the view. */
+  const unwritten = (why: readonly string[]) => `The decoders' change can't go into the sidecar: ${why.join("; ")}`;
   /** What the last save said it did, until the next change. */
   let done: string | null = null;
   // A new file reads as one not saved yet until its first save, not as one with changes.
@@ -278,13 +279,13 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     reading = false;
     const tables = recipe;
     recipe = null;
-    const written = tables === null || (await takeRecipe(tables));
+    const unwrittenWhy = await takeRecipe(tables);
     view.annotationsText = text;
     edit(null);
     if (named !== null) choose(named);
     named = null;
     showState();
-    if (!written) state.textContent = UNWRITTEN;
+    if (unwrittenWhy) state.textContent = unwritten(unwrittenWhy);
     return true;
   }
 
@@ -295,41 +296,50 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     edit(a.source === null ? { kind: "hand", index: hand.findIndex((h) => h.id === a.id) } : { kind: "generated", id: a.id });
   }
 
-  /** The view's decoders as a reader changed them, into the file's `[[decode]]` tables: whether
-   * they went in. Where the file isn't read yet, reading it writes them in and says so itself. */
-  async function takeRecipe(tables: string | null): Promise<boolean> {
-    if (tables === null) return true;
+  /** The view's decoders as a reader changed them, into the file's `[[decode]]` tables: null where
+   * they went in, else why not, which the line beside Edit annotations says. Where the file isn't
+   * read yet, reading it writes them in and says so itself. */
+  async function takeRecipe(tables: string | null): Promise<readonly string[] | null> {
+    if (tables === null) return null;
     if (text === null) {
       recipe = tables;
       starting ??= start();
       if (!(await starting)) starting = null;
-      return true;
+      return null;
     }
-    const written = await change({ op: "decode", recipe: tables });
-    if (!written) state.textContent = UNWRITTEN;
-    return written;
+    const refused = await attempt(text, { op: "decode", recipe: tables });
+    if (refused) state.textContent = unwritten(refused.why);
+    return refused?.why ?? null;
   }
 
-  /** Applies `edit`, keeping it only if the sidecar then checks. */
+  /** Applies `edit`, saying why not under the note's form where it can't. */
   async function change(edit: Edit): Promise<boolean> {
     if (text === null) return false;
     say(noteProblem, null);
+    const refused = await attempt(text, edit);
+    if (refused?.checked) say(noteProblem, "The sidecar wouldn't check with that change:", [...refused.why]);
+    else if (refused) say(noteProblem, `That change can't be made: ${refused.why.join("; ")}`);
+    return refused === null;
+  }
+
+  /** Applies `edit` to `from`, the file as it stands, keeping it only if the sidecar then checks:
+   * null, else why not, as the edit refused it, or as the check refused the file it made
+   * (`checked`). */
+  async function attempt(from: string, edit: Edit): Promise<{ checked: boolean; why: readonly string[] } | null> {
     let next: { text: string; hand: HandAnnotation[] };
     let list: Annotation[];
     let declared: readonly Role[];
     let read: readonly Analysis[];
     try {
-      next = await worker.run(text, edit);
+      next = await worker.run(from, edit);
     } catch (e) {
-      say(noteProblem, `That change can't be made: ${message(e)}`);
-      return false;
+      return { checked: false, why: [message(e)] };
     }
     try {
       const whole = await readSidecar(sidecar.src, next.text, sidecar.annotations);
       [list, declared, read] = [whole.annotations, whole.roles, whole.analyses ?? []];
     } catch (e) {
-      say(noteProblem, "The sidecar wouldn't check with that change:", message(e).split("\n").filter(Boolean));
-      return false;
+      return { checked: true, why: message(e).split("\n").filter(Boolean) };
     }
     text = next.text;
     hand = next.hand;
@@ -340,7 +350,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     view.annotationsText = text;
     renderList();
     showState();
-    return true;
+    return null;
   }
 
   /** Each annotation, in sidecar order: the hand-written file's, then each generator's. */
