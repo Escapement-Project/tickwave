@@ -3,17 +3,18 @@
 Instruction-count benches for the writer, repair and the view, run under Callgrind by
 [gungraun](https://github.com/gungraun/gungraun). Each bench covers one pattern that has cost a
 round of measurement on full-size captures: the per-item path, a block whose edge step shrinks late,
-a flush after a long idle span, a snapshot with marker lines pending, one compression slice of each
-kind of data, repair of a cut file, warm and cold queries, statistics that sum each sample, markers
-by range, edges read back block by block (from one line changing at irregular times, from eight
-such lines and from one of them, from a clock and from SWD), a decoder's input merged from a running
-clock's channels and from eight lines that often change at one tick, and a frame of egui's graph,
-a decode's tracks and the paint of who drives each wire included, that paint also in the host's
-colour for each driver, zoomed out and in, and the probe's reading with the pointer resting or
-moved. All of them run in about six minutes. From run to run a count moves by up to 0.2 % in egui's
-frames and 0.1 % in repair, and by a few hundredths of a percent or less in the rest, so a change of
-a percent shows in every one. Confirm a change on full-size captures before you trust it: counts
-don't model the page cache, the other threads or the 2 ms bound on a writer's call.
+a flush after a long idle span, a snapshot with marker lines pending, taken as an update or made
+live, one compression slice of each kind of data, repair of a cut file, warm and cold queries,
+statistics that sum each sample, markers by range, edges read back block by block (from one line
+changing at irregular times, from eight such lines and from one of them, from a clock and from SWD),
+a decoder's input merged from a running clock's channels and from eight lines that often change at
+one tick, the rows of summary kinds a crowded track draws among 100,000 summaries, and a frame of
+egui's graph, a decode's tracks and the paint of who drives each wire included, that paint also in
+the host's colour for each driver, zoomed out and in, and the probe's reading with the pointer
+resting or moved. All of them run in about six minutes. From run to run a count moves by up to 0.2 %
+in egui's frames and 0.1 % in repair, and by a few hundredths of a percent or less in the rest, so a
+change of a percent shows in every one. Confirm a change on full-size captures before you trust it:
+counts don't model the page cache, the other threads or the 2 ms bound on a writer's call.
 
 The browser's benchmark is a separate thing, in `bench/` at the repository's root.
 
