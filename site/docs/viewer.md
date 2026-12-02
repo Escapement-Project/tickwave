@@ -72,12 +72,6 @@ to move along the capture. A zoom step eases into place over about 150 ms. Where
 to reduce motion, it jumps there instead, and so it does where the view takes longer to draw than a
 frame at 60 Hz.
 
-Zoomed out, a decoder's track shades the columns where its items start. The pointer on one washes it
-and its tip says a click zooms in. Click or tap one to zoom in on it until its items show as boxes.
-Click or tap a box to select its item and see it in full in the panel. Double-click the box, or
-choose Zoom to it from the ⋯ menu beside the item's citation, to zoom in until the item fills most
-of the view and its label shows.
-
 With the view focused, the left and right arrow keys move it, an eighth of the span shown at a
 time, or half with Shift. Each move glides into place as a zoom step does, and a key held down
 glides on. The up and down arrows, or plus and minus, zoom in and out. Home shows the whole capture,
@@ -87,8 +81,7 @@ selection. Tab to the view, and it shows these keys for a few seconds. A key hel
 Cmd is left to the browser, so Alt with an arrow still goes back or forward.
 
 The toolbar, with the Panel button, its ⋯ menu and the stepper, stays at the top of the window while
-any of the plot is on screen. In a view at least 1200 px wide, the panel opens beside the plot rather
-than under it, and the plot keeps its scale as it does: its right end comes in.
+any of the plot is on screen.
 
 ## Reading a channel
 
@@ -172,8 +165,8 @@ its least and greatest height, and Enter or a double click its default.
 
 An analog row's scale, the values at its left, zooms and moves on its own. Hold Ctrl (Cmd on a Mac)
 and turn the wheel over the scale to zoom its values about the pointer, or pinch it with two fingers
-on a touch screen. Drag the scale up or down to move its values. A double click fits it to the values
-in view. It zooms in no further than four steps of the instrument's resolution.
+on a touch screen. Drag the scale up or down to move its values. A double click fits it to the
+values in view. It zooms in no further than four steps of the instrument's resolution.
 
 The view waits for every analog channel's overall range before it draws, so the scales and the
 channel names beside them are in place from the first frame. A recording gives the range with the
@@ -191,12 +184,10 @@ minus zoom it. Enter fits it to the values in view, and Home shows its whole ran
 ## Cursors and spans
 
 A click places cursor A, and the next click cursor B. A tap does the same, and the readout under the
-view says so after the first. With the view focused, Enter places them at
-the middle of the view. On a view with a decoder's tracks, Enter selects the decoded item under
-cursor A instead, placing A at the middle first if there is none, and opens the panel. The
-stepper's ‹ and › step on from there. Shift+Enter places cursor B at the middle of the view. A
-cursor snaps to an edge within a few pixels on the row clicked. A click on the annotation lane at
-the top, between its notes, places one too.
+view says so after the first. With the view focused, Enter places them at the middle of the view,
+and Shift+Enter places cursor B there. On a view with decoded tracks, Enter selects a decoded item
+instead ([Selecting an item](#selecting-an-item)). A cursor snaps to an edge within a few pixels on
+the row clicked. A click on the annotation lane at the top, between its notes, places one too.
 
 The readout under the view gives both cursors' times and the interval between them. It gives each
 analog channel's value at each cursor, with "no unit" where the recording gives it none, and each
@@ -214,9 +205,8 @@ the running clock. That is the clock's rate and period with the pauses left out.
 than 2,097,152 different periods, far more than a clock has, gets no median, and its running clock
 is the mean of every period, the pauses with them. The readout says so.
 
-The panel's List can list the items in the selection, between cursors A and B, or in a selected
-session, wherever the view is: choose which from its dropdown, and the decoder decodes that span for
-it. It decodes at most 150,000 items at a time, and says so where a span holds more.
+The panel's List can list a decoder's items in the selection, or between cursors A and B
+([The panel](#the-panel)).
 
 ## Annotations
 
@@ -228,13 +218,191 @@ answered. It starts at the kind of the annotation the view opened at, or else th
 sidecar's first one. From the whole recording, › goes to the first and ‹ to the last. Zoomed in, ›
 goes to the first that starts in view or after it, and ‹ to the last that starts in view or before
 it. With a decoded item selected that one of them names, such as a session, the steps go on from
-it. With one selected that none names, the stepper shows the item's kind, and ‹ and › step through
-that kind's items, looking past the view where it holds no other.
+it. With one selected that none names, the stepper steps through decoded items instead
+([Stepping through items](#stepping-through-items)).
 
 An annotation can paint its channels in a role, such as who drives a line: the probe, the target,
 or neither. The line takes the role's colour, weight and dash over the annotation's span. The
 sidecar declares its roles, each with a label and a look of its own, which a page can restyle. A
 key on the toolbar lists every role, as its lines are drawn.
+
+## Decoding
+
+A view decodes the protocols on a recording's channels, such as SWD, JTAG and cJTAG, and draws what
+they carried as tracks under the channels. Each decoder the view runs is an analysis. One that reads
+the wire, such as SWD, reads channels. One stacked on another, such as ADIv5 on SWD, reads what that
+one decodes. Where the recording's sidecar has `[[decode]]` tables
+([Decoding](annotations.html#decoding) in the sidecar's doc), the view decodes as they say from the
+start. Otherwise it decodes nothing until you add a decoder, and nothing of decoding loads before
+then. Selected, in the panel, then says to add one with Add decoder… in the ⋯ menu beside Panel.
+
+### Adding a decoder
+
+1. Press ⋯ beside Panel and choose Add decoder… from its menu. A dialog opens on a list of what can
+   be added: a decoder that reads the recording's channels, a decoder that reads an analysis already
+   in the view, and a preset stack, such as SWD, ADIv5, MEM-AP.
+2. Type part of a name. The list narrows as you type, and marks the letters that matched. With
+   nothing typed, the ones you picked before on the page come first. Choose one with a click, or
+   with the arrow keys and Enter.
+3. The form has a dropdown for each input, listing the recording's channels, each with how many
+   edges it has. Each input starts on the channel of its name. A decoder's clock with no channel of
+   its name starts on the channel with clearly the most edges: at least twice any other's. Each
+   setting is named in words, with its default and what it does beside it. Hover over a setting's
+   name to see the key a recipe gives it. A stack's form has a section for each decoder.
+4. Press Save, or Enter in a field. Save waits until every input that needs a channel has one.
+
+The new track lies right under the one it reads. A decoder the view runs already, on the same
+inputs, is refused, and the form says so. A stack's analyses that are there already are the ones
+the rest of it reads. Under the list, the dialog names the sidecar's aliases of items that no
+analysis in the view decodes, and where each stands.
+
+Where a decoder finds nothing, its dialog says why where the channels tell: two of its inputs on one
+channel, or an input's channel with no edges in the recording.
+
+### Reading the tracks
+
+A track has its decoder's name and its rows' names in the names column. A row holds one or more
+kinds of item. A track that reads the wire has a last row, bits, which holds its items' parts. A row
+whose items can overlap lays them out in lanes, with a bracket down its lanes beside the plot. An
+item keeps its lane while it stays in view, and one coming into view takes the first lane free.
+
+Zoomed out, a row shades each column where its items start, as a crowded channel shades its edges:
+the faster they start, the darker. A mark along the row's top shows where any of them is marked
+(below). Point at a shaded column, and its tip says a click zooms in. Click or tap it, and the view
+zooms in until the track draws those items as boxes. A row of summaries, such as SWD's sessions and
+groups, keeps its boxes at every zoom, wherever few enough of them meet the view to stand apart.
+
+Zoomed in, each item is a box with its fullest label that fits. The bits row shows each part, in
+the colour of the role that drives it, with its value, or its bits once each of them has room. A
+channel that drivers take turns on, such as SWD's SWDIO, is drawn in the look of whoever drives
+each part. The key on the toolbar names the roles.
+
+A track outlines an item in the attention ink where decoding cut it short, or where it holds a value
+the decoder couldn't know. Input not decoded yet is hatched. Input the instrument lost is shaded,
+as it is on the channels.
+
+### Selecting an item
+
+Point at a box to see its label and its time. Click or tap it to select its item: the box is
+outlined in ink, and the panel opens on the tab it was on. Where the panel lies under the foot of
+the screen, as it can on a phone, the plot says the item's details are below. Double-click the box,
+or choose Zoom to it from the ⋯ menu in the panel, to zoom in until the item fills most of the view
+and its label shows.
+
+With the view focused, Enter selects the item under cursor A, the highest track's first, placing A
+at the middle of the view first if it isn't placed, and opens the panel. Where a track counts its
+items there, Enter zooms in on them first, as a click on the column does.
+
+### The panel
+
+The panel holds the decode's results, on three tabs: Selected, List and Text. The Panel button
+opens it at any time, and puts it away again, the selection kept. It opens under the plot, or
+beside it in a view at least 1200 px wide. Beside it, the plot keeps its scale, and its right end
+comes in. Each tab's own actions are in its ⋯ menu.
+
+Selected shows the selected item in full: its heading, its time and length, its status and its
+citation. Then come its fields, and its parts, each of which opens to its bits. Then the values it
+couldn't know and why, its links to other items, each named by its analysis, kind and label, and the
+items that read it, such as ADIv5's register access for an SWD transfer. A link selects its item.
+For an item its track marks, Selected says why, in the ink the track marks it with. Its ⋯ menu has
+Copy the citation, Copy as text, which copies the whole tab, and Zoom to it.
+
+List shows an analysis's items as rows in time order: each item's start, its kind and its label,
+with ! where its track marks it. The first dropdown chooses the analysis. The second chooses what it
+lists:
+
+- the window: the items the decode holds where the view is;
+- the selection, or the span from cursor A to cursor B, while one is placed;
+- the selected session, or another item of a summary kind, while one is selected.
+
+For a span, the decoder decodes that span for the List alone, exactly, wherever the view is. The
+List says how far it has come. It decodes at most 150,000 items, those of every analysis in the
+chain counted: for a span that holds more, it says about how many. Going back to the window,
+choosing another span or putting the panel away stops the span's decode. Zoomed out, where the
+tracks count their items rather than keep them, the List of the window says to zoom in.
+
+Kinds opens a list of the analysis's kinds, each ticked while the List shows it. Type to filter it.
+Its first entry, marked only, shows only the items their tracks mark. The button says how many kinds
+show, as "Kinds: 3 of 12". A protocol's own errors, such as SWD's WAIT, are kinds of their own.
+
+Click a row, or move to it with the arrow keys and press Enter, to select its item. Where the view
+doesn't show the item whole, it moves to it. The List's ⋯ menu has Copy the rows, and Download as
+`swd.tsv`, named after the analysis. Both give the rows the List shows as text: a line naming each
+column, then a row a line, tab-separated: the item's start in milliseconds as a plain number, its
+kind, its label, and ! where its track marks it.
+
+Text shows the bytes of an analysis that gives text, joined into lines. MEM-AP gives each read's
+bytes in memory order, so a string or a log read from the target reads as it is. A line longer than
+the panel goes on in the rows under it. Its ⋯ menu copies the text, a line a line, its start's
+time then its text, tab-separated, or downloads the same as `mem.txt`.
+
+### Stepping through items
+
+While an item is selected, the stepper at the toolbar's end shows its kind, last among the kinds. ›
+selects the next item of that kind and ‹ the one before. Where the window holds no other, they look
+past it: the view jumps to the nearest stretch where items of that kind start, and selects the one
+it finds there. Where the decode's counts say none lies that way, the step is disabled. Where a step
+finds none, the plot says so and the view goes back. The stepper counts annotations but not decoded
+items, so for a decoded kind it shows a dash in place of the count.
+
+### Changing a decoder's settings
+
+A track's name opens its analysis's dialog, on its form. The form says the decoder and what it
+reads, what the analysis takes from the recording's decode record, and what it has decoded. Then
+come its inputs and its settings. Where a setting differs from the recording's `[[decode]]` tables,
+their value shows beside it. Change what you need and press Save, which makes the changes as one. A
+value the decoder doesn't take is refused: the setting is marked with what it takes, and the dialog
+stays open. Reset puts every setting at its default. Cancel or Escape closes the dialog unchanged.
+
+A change decodes the analysis's chain again from the start. The window on screen decodes at once,
+ahead of that pass, and draws pale and dashed until the pass reaches it. The selection stays, and
+is read again once the change has decoded over it.
+
+The ⋯ beside Panel has Use the recording's settings, which puts the decoders back as the recording's
+sidecar has them, in its order. It then reads Use my settings, which puts yours back. Any other
+change lets yours go. An analysis set back to what the decode record holds takes the record again,
+with no pass. A recording without `[[decode]]` tables has no settings of its own, so the menu offers
+it disabled. There a setting changed from its default is marked in the form as one that differs.
+
+Changes stay until the page reloads. On the Open page, a change goes into the sidecar's `[[decode]]`
+tables too, in the tracks' order, so saving the sidecar keeps it.
+
+### Moving and removing a track
+
+Point at a track's name, or tab to it, and a grip (⠿) and a ⋯ show after it. Drag the grip up or
+down to move the track among its siblings: those reading the same analysis, or the wire analyses
+among themselves. With the grip focused, the up and down arrows move it too. The ⋯ menu has Move up,
+Move down, and Remove, which removes the track with every analysis that reads it. A track moves with
+every track stacked on it, and a move decodes nothing again. On a touch screen, tap a name once to
+show its grip and ⋯, and again to open its dialog.
+
+### Citing a decoded item
+
+Each decoded item has a citation: `<analysis>/<kind>/<anchor>`, such as `swd/transfer/377095057`.
+The anchor is the tick of the clock edge the decoder read the item's first bit on. Decoding the
+recording again gives the same item the same citation. Selected shows an item's citation, and Copy
+the citation, in its ⋯ menu, copies it.
+
+A page cites the item by its citation, as it cites an annotation by its id: in a view's `window`,
+an inset's `annotation` or a reference's ([Elements](elements.html)). The recording's sidecar has to
+hold the `[[decode]]` tables that decode it. The inset shows the item under its own label, decoded
+with the sidecar's settings, whatever a reader has changed in a view.
+
+To give an item a label of your own, add an alias to the sidecar's hand-written file: an annotation
+whose `ref` is the citation ([Decoded items](annotations.html#decoded-items)). It takes the item's
+span, channels and values. It joins the annotation lane and the stepper, and a page can cite it by
+its id. Its note shows where it stands: solid while it is current, pale and dashed while the pass
+hasn't reached it, and dashed in the attention ink where the decode holds no item at its anchor.
+
+`tickwave annotations check --cite` checks a page's citations from the command line
+([Checking what a sidecar decodes](converter.html#checking-what-a-sidecar-decodes)).
+
+### How a view decodes
+
+A view decodes in a worker beside the page, from the recording's decode record where it holds a
+current one, and otherwise from the recording's start, decoding the window on screen ahead of that
+pass. A line over the plot says where the record doesn't give an analysis, and
+[how decoding works](../../DECODING.md#checkpoints-and-windows) says the rest.
 
 ## Editing annotations
 
@@ -264,27 +432,6 @@ the sidecar's file first.
 
 A change that would break one of the sidecar's checks is refused, and the form says why. The editor
 changes only what you change: the file keeps its comments, its order and its layout.
-
-Add decoder…, in the ⋯ menu beside a view's Panel button, adds to what the view decodes. It finds a
-decoder, or a stack of them, as you type its name, and opens its form in a dialog: a channel for
-each input, each listed with how many edges it has, and each setting named in words, with its
-default beside it. Hover over a setting's name to see the key a recipe uses for it. A new decoder's
-clock starts on the channel with clearly the most edges. Save adds it, and its track joins the view.
-A decoded track's name opens the same dialog to change it. Where a decoder finds nothing, its dialog
-says why if the channels tell, such as two of its inputs on the same channel.
-
-Point at a track's name, or tab to it, and a grip shows at its left and a ⋯ menu after it. Drag the
-grip up or down to move the track among the tracks beside it, or press the up and down arrows while
-the grip has the focus. The ⋯ menu moves it a place up or down, and removes it with every decoder
-that reads it. On a touch screen, tap a name once to show them, and again to open its dialog. The ⋯
-menu beside Panel also has Use the recording's settings, which puts the view's decoders back as the
-recording's sidecar has them, and then Use my settings, which puts yours back. On the Open page, a
-change you make goes into the sidecar's `[[decode]]` tables too, in the tracks' order, so saving the
-sidecar keeps it.
-
-A page can cite an item the sidecar's `[[decode]]` tables decode, such as one SWD transfer, by the
-citation the panel shows for it, without an annotation of its own. Its inset shows the item under
-the item's own label, decoded with the sidecar's settings.
 
 On this site, Download the sidecar saves the file to your downloads. When
 [`tickwave open`](converter.html#opening-a-recording) shows the recording, Save the sidecar writes
