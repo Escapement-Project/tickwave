@@ -51,6 +51,10 @@ crate's `convert::Settings` has no `codes` field.
 `--block-kib` takes at most 2048, and a larger value is refused as the command line is read. The Open
 page's Block size refuses one too, before it converts.
 
+An inset of a decoded item cited directly has the item's label as its caption from its first frame.
+Without a decode record, the first frame waits up to half a second for the decoders to reach the
+item, and shows the citation where they haven't.
+
 ## v0.1.2
 
 Protocol decoding, in the native renderer. Decoders for SWD, JTAG and cJTAG, with JTAG-DP, ADIv5

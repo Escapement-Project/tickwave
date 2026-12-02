@@ -498,3 +498,36 @@ test("a page that decodes nothing loads neither the decode worker nor its module
   const loaded = await page.evaluate(() => performance.getEntriesByType("resource").map((e) => e.name));
   expect(loaded.filter((u) => u.includes("tickwave-decode"))).toEqual([]);
 });
+
+test("a window derived ahead of the pass finds a cited item but doesn't resolve its alias: the pass does, and its push gives the item's label", async ({ page }) => {
+  await open(page);
+  // swd-long without its record, SWD and its sessions: a stretch the pass hasn't reached as the
+  // windows are asked, found as an inset's find finds it.
+  const tables: Analysis[] = [
+    ...WIRE,
+    { id: "sessions", decoder: "swd-sessions", version: 1, label: null, inputs: { transfers: { analysis: "wire" } }, settings: {} },
+  ];
+  const cited = "sessions/stretch/23039953";
+  const bound = await bind(page, "a", "/fixtures/swd-long.tickwave", tables, [alias(1, cited)]);
+  expect(bound.aliases.markers.map((m) => m.look)).toEqual(["pending"]);
+  const last = () => page.evaluate(() => {
+    const p = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.pushes as DecodePush[];
+    return p.filter((x): x is Extract<DecodePush, { push: "aliases" }> => x.push === "aliases").at(-1)?.aliases.annotations[0] ?? null;
+  });
+  const shown = { start: 23_000_000, end: 23_100_000, width: 1200 };
+  let c = await ask<{ selected: { start: number } | null; window: [number, number] | null }>(page, "a", "cite", cited, shown);
+  const provisional: boolean[] = [];
+  for (let round = 0; round < 3 && !c.selected && c.window; round++) {
+    const lanes = await ask<LaneAnswer[]>(page, "a", "window", { start: c.window[0], end: c.window[1], width: 1200, drawn: false });
+    provisional.push(lanes[1].provisional);
+    c = await ask(page, "a", "cite", cited, shown);
+  }
+  expect(c.selected, "the stretch found").not.toBeNull();
+  expect(provisional, "the windows asked for it").toEqual([true]);
+  // An inset that found it there waits on the pass for its caption.
+  expect((await last())?.look ?? "pending", "the alias as pushed when the stretch was found").toBe("pending");
+  await expect.poll(async () => (await last())?.look, { timeout: 20_000 }).toBe("current");
+  // As the pass gives it, from as the stretch closes, while its group, which its fuller label
+  // reads, is still open.
+  expect((await last())!.annotation).toMatchObject({ label: expect.stringMatching(/^cited: A read-data period of 256 ns/), start: c.selected!.start });
+});

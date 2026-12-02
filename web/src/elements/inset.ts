@@ -97,6 +97,9 @@ const HTML = `<figure part="inset"><figcaption part="label"></figcaption><p clas
 const SWEEP_MS = 420;
 /** Reopened this soon after closing, an inset shows already drawn. */
 const REAPPEAR_MS = 800;
+/** The longest a decoded item cited directly holds its first frame for its label, where the
+ * window that found it didn't resolve it. */
+const CAPTION_WAIT_MS = 500;
 
 /** A reading's item: its pieces, each plain, a name (`what`), a level or a figure. */
 type Item = readonly (readonly ["" | "what" | "level" | "figures", string])[];
@@ -130,7 +133,8 @@ export class TickwaveInset extends TickwaveElement {
   /** The track's rows and lanes, from what the inset's span held as it first laid out; null where
    * it keeps every row its analysis declares. */
   #laid: WindowLayout | null = null;
-  /** Called as the decode's answers change, or with true as it fails, by what waits on them. */
+  /** Called as the decode's answers or its aliases change, or with true as it fails, by what waits
+   * on them. */
   #onAnswers = new Set<(failed?: boolean) => void>();
   readonly #prober: Prober;
   /** Whether a reader can point at it: a chart's popover, for one, lets the pointer through. */
@@ -602,7 +606,9 @@ export class TickwaveInset extends TickwaveElement {
           if (this.#decode === decode) this.#answers();
         },
         aliased: () => {
-          if (this.#decode === decode) this.#show();
+          if (this.#decode !== decode) return;
+          this.#show();
+          for (const f of [...this.#onAnswers]) f();
         },
         failed: (e) => {
           if (this.#decode !== decode) return;
@@ -623,7 +629,12 @@ export class TickwaveInset extends TickwaveElement {
         // A current alias has its item's span, and a missing one its anchor; a pending one's item
         // may be in a window decoded ahead of the pass.
         if (decode.aliases?.annotations[0]?.look === "pending") await this.#find(decode, alias);
+        // A decoded item cited directly, whose alias is the citation itself, keeps the caption its
+        // first frame has. A window the find derived from the record's checkpoints resolved it;
+        // otherwise the frame waits a while for the pass.
+        const resolving = alias.id === alias.ref ? this.#resolved(decode, CAPTION_WAIT_MS) : null;
         if (info) await this.#fit(decode, specOf(info));
+        await resolving;
       })
       .catch((e: unknown) => {
         if (this.#decode === decode && !isAbort(e)) this.fail(e);
@@ -694,6 +705,24 @@ export class TickwaveInset extends TickwaveElement {
         this.#onAnswers.delete(check);
         resolve();
       };
+      this.#onAnswers.add(check);
+      check();
+    });
+  }
+
+  /** Resolves once the alias stands other than pending in `decode`, `decode` has failed or gone,
+   * or `ms` have passed. */
+  #resolved(decode: ViewDecode, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.#onAnswers.delete(check);
+        resolve();
+      };
+      const check = (failed = false) => {
+        if (failed || this.#decode !== decode || this.#state()?.look !== "pending") done();
+      };
+      const timer = setTimeout(done, ms);
       this.#onAnswers.add(check);
       check();
     });

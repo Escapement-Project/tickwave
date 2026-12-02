@@ -714,7 +714,8 @@ test.describe("a decoded item cited directly", () => {
     await open(page, `src=${BUNDLE}&inset=${CITED}&tag=${tag()}&after=0&until=60&stall=80`);
     const inset = page.locator("#i0");
     await settled(inset);
-    // From the window decoded ahead of the pass: the item's span, the citation for its caption.
+    // From the window decoded ahead of the pass, which the reads held back keep it behind for
+    // longer than the first frame waits: the item's span, the citation for its caption.
     expect(await annotation(inset)).toMatchObject({ id: CITED, start: LATE.start, end: LATE.end });
     await expect(inset.locator("figcaption")).toHaveText(CITED);
     await expect.poll(async () => (await annotation(inset))?.label, { timeout: 30_000 }).toBe(ITEM);
@@ -723,6 +724,69 @@ test.describe("a decoded item cited directly", () => {
     const { captions, heights } = await frames(page);
     expect(captions).toEqual([CITED]);
     expect(heights).toHaveLength(1);
+  });
+
+  test("in an inset: without the record, found in a window decoded ahead of the pass, its first frame waits for the pass, 500 ms at most, and has its item's label for its caption", async ({ page }) => {
+    // swd-long with a sidecar of SWD and its sessions: a stretch at 23 ms, which the pass reaches
+    // soon after the inset finds it. Its label as the pass gives it as it closes: its group, which
+    // its fuller label reads, closes at the recording's end.
+    const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", "fixtures/swd-long.tickwave"], { encoding: "utf8" }))![0];
+    const sidecar = [
+      'format = "tickwave-annotations/1.1"',
+      `recording_id = "${id}"`,
+      "",
+      '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }',
+      "",
+      '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }',
+    ].join("\n");
+    await page.route("**/fixtures/d4-sessions.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+    // The captions from the first frame on, when it drew, and when the decode worker answered
+    // each cite, the inset's find's.
+    await page.addInitScript(() => {
+      const w = window as unknown as { captions: string[]; first: number | null; cited: number[] };
+      [w.captions, w.first, w.cited] = [[], null, []];
+      const Base = window.Worker;
+      window.Worker = class extends Base {
+        readonly cites = new Set<number>();
+        constructor(url: string | URL, options?: WorkerOptions) {
+          super(url, options);
+          this.addEventListener("message", (e: MessageEvent<{ id?: number }>) => {
+            if (e.data.id !== undefined && this.cites.delete(e.data.id)) w.cited.push(performance.now());
+          });
+        }
+        override postMessage(m: unknown, ...rest: unknown[]) {
+          const r = m as { id?: number; op?: string };
+          if (r?.op === "cite" && r.id !== undefined) this.cites.add(r.id);
+          return (super.postMessage as (...a: unknown[]) => void)(m, ...rest);
+        }
+      };
+      const watch = () => {
+        const i = document.querySelector<HTMLElement>("#i");
+        if (i?.shadowRoot?.querySelector("canvas")?.style.height) {
+          w.first ??= performance.now();
+          const c = i.shadowRoot.querySelector("figcaption")!.textContent!;
+          if (w.captions[w.captions.length - 1] !== c) w.captions.push(c);
+        }
+        requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+    });
+    const cited = "sessions/stretch/23039953";
+    const label = "A read-data period of 256 ns";
+    await page.goto(`/e2e/pages/inset.html?src=fixtures/swd-long.tickwave&annotations=fixtures/d4-sessions.annotations.toml&annotation=${cited}`);
+    const inset = page.locator("#i");
+    await settled(inset);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const { captions, first, cited: answered } = await page.evaluate(() => {
+      const w = window as unknown as { captions: string[]; first: number; cited: number[] };
+      return { captions: w.captions, first: w.first, cited: w.cited };
+    });
+    expect(captions, "the captions from the first frame on").toHaveLength(1);
+    // Where the pass is slow, as on a busy machine, the first frame waits 500 ms after the find's
+    // last cite, then takes the citation.
+    if (captions[0] === cited) expect(first - answered.at(-1)!, "the first frame's wait for the pass").toBeGreaterThanOrEqual(495);
+    else expect(captions, "the captions from the first frame on").toEqual([label]);
+    await expect.poll(async () => (await annotation(inset))?.label ?? "", { timeout: 20_000 }).toMatch(new RegExp(`^${label}`));
   });
 
   test("in an inset: missing, the decode's words in its note, the citation for its caption", async ({ page }) => {

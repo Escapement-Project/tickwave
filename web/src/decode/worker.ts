@@ -438,19 +438,19 @@ function close(o: Open): void {
   release(o.shared);
 }
 
-/** Pushes what changed since it was last pushed: progress, the aliases and the analyses at most
- * every `PUSH_EVERY` ms, or now where `now`; the answered window where what it draws changed. */
+/** Pushes what changed since it was last pushed: progress and the analyses at most every
+ * `PUSH_EVERY` ms, or now where `now`; the aliases then too, and in the slice whose step `changed`
+ * them; the answered window where what it draws changed. */
 function push(o: Open, changed: boolean, now: boolean): void {
   const t = performance.now();
   let moved = false;
+  // Before the replies this slice lets go, so a page has an alias resolved with the window that
+  // resolved it, and an inset whose first frame waits on one draws once it is.
+  if (changed) pushAliases(o);
   if (now || t - o.pushedAt >= PUSH_EVERY) {
     o.pushedAt = t;
     moved = pushProgress(o);
-    const aliases = o.session.aliases();
-    if (aliases !== o.pushed.aliases) {
-      o.pushed.aliases = aliases;
-      post({ push: "aliases", key: o.key, aliases: JSON.parse(aliases) as Aliases });
-    }
+    pushAliases(o);
     const analyses = o.session.analyses();
     if (analyses !== o.pushed.analyses) {
       if (o.pushed.analyses) post({ push: "decoders", key: o.key, analyses: JSON.parse(analyses) as Analyses });
@@ -467,6 +467,14 @@ function push(o: Open, changed: boolean, now: boolean): void {
     for (const k of taken) o.sent.add(k);
     post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answerOf(JSON.stringify(taken))) as LaneAnswer[] });
   }
+}
+
+/** Pushes the aliases where they changed since last pushed. */
+function pushAliases(o: Open): void {
+  const aliases = o.session.aliases();
+  if (aliases === o.pushed.aliases) return;
+  o.pushed.aliases = aliases;
+  post({ push: "aliases", key: o.key, aliases: JSON.parse(aliases) as Aliases });
 }
 
 /** Pushes the passes' progress, the line on the decode record and where the List's span stands,
