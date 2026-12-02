@@ -75,11 +75,11 @@ those, so statistics count them as time no sample measured.
 
 For a probe, a digital channel the query draws also comes with two things. One is its edges, one
 `SpanEdges` for each known span `around` meets, where its columns were read from the edges
-themselves and there are no more of them than columns: a pulse is measured from them. The other
-is, for each busy column read from an overview alone, the bounds its buckets give: a crowded
-pixel's edges and its share of time high. A strip, a fallback, a cut and a sketch come with
-neither. The answer and the types in it are `non_exhaustive`: a host reads them and builds none,
-so a later version can add a field.
+themselves and there are no more of them than columns: a pulse is measured from them. The other is
+its busy columns read from an overview alone (`Crowded`), and the bounds a column's buckets give,
+worked out when a probe reads that column: a crowded pixel's edges and its share of time high. A
+strip, a fallback, a cut and a sketch come with neither. The answer and the types in it are
+`non_exhaustive`: a host reads them and builds none, so a later version can add a field.
 
 A window that follows a recording as it is written asks for `Query::aligned` columns: each a
 whole number of ticks, ⌈width / columns⌉, from tick 0, so every window as wide shares them. The
