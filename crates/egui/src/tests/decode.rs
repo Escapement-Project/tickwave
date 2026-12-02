@@ -2566,6 +2566,38 @@ fn the_add_list_shows_a_form_in_the_same_dialog() {
     assert_eq!(first.as_deref(), Some("Clock"));
 }
 
+/// A track's grip and ⋯ show after its name, the grip first, while the name has the focus: the
+/// name stays whole.
+#[test]
+fn a_tracks_grip_and_more_come_after_its_name() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    for label in ["SWD", "SWD sessions", "Clock"] {
+        h.get(by().label(label).role(Role::Button)).focus();
+        h.run_steps(2);
+        let name = h.get(by().label(label).role(Role::Button)).rect();
+        let grip = h.get_by_label(&format!("Move {label}")).rect();
+        let more = h.get_by_label(&format!("More for {label}")).rect();
+        assert!(
+            grip.left() >= name.right(),
+            "{label}: grip {grip:?}, name {name:?}"
+        );
+        assert!(
+            more.left() >= grip.right(),
+            "{label}: ⋯ {more:?}, grip {grip:?}"
+        );
+        for r in [grip, more] {
+            assert!(
+                r.top() >= name.top() - 4.0 && r.bottom() <= name.bottom() + 4.0,
+                "{label}: {r:?} over the name's row"
+            );
+        }
+    }
+}
+
 /// A track's grip and ⋯ show over its name's row while the name has the focus, and not before.
 /// Moved by its ⋯, its grip's keys or a drag among its siblings, a track takes its table along in
 /// the recipe, and nothing decodes again. The order alone offers "Use the recording's settings",

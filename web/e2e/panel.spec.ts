@@ -396,14 +396,15 @@ test("the tabs are a tablist the arrows move along; Tab reaches it after the plo
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   await view.locator(".plot").focus();
-  // Past the plot's own controls, its rows' handles and its tracks' names, and before the readout.
+  // Past the plot's own controls, its rows' handles and its tracks' names, grips and ⋯, and before
+  // the readout.
   const stops: (string | null)[] = [];
   for (let k = 0; k < 20 && stops.at(-1) !== "tab:Selected"; k++) {
     await page.keyboard.press("Tab");
     stops.push(await active(view));
   }
   expect(stops.at(-1)).toBe("tab:Selected");
-  expect(stops.slice(0, -1).every((s) => s?.startsWith("separator:") || s?.startsWith("scale") || s === "name:" || s === "menu-button:⋯")).toBe(true);
+  expect(stops.slice(0, -1).every((s) => s?.startsWith("separator:") || s?.startsWith("scale") || s === "name:" || s === "track-grip:⠿" || s === "menu-button:⋯")).toBe(true);
   for (const [key, tab] of [["ArrowRight", "List"], ["ArrowRight", "Text"], ["ArrowRight", "Selected"], ["End", "Text"], ["ArrowLeft", "List"], ["Home", "Selected"]]) {
     await page.keyboard.press(key);
     expect(await active(view)).toBe(`tab:${tab}`);

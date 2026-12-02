@@ -120,16 +120,17 @@ canvas { display: block; }
 .grip:hover, .grip.dragging { background-color: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .grip.dragging { cursor: grabbing; }
 .grip:focus-visible { outline-offset: -2px; }
-/* A decoded track's name opens its decoder dialog; its grip and its ⋯ show over its row while the
-   name has the pointer or the focus, so the name keeps its width. */
+/* A decoded track's name opens its decoder dialog; its grip and its ⋯ show after it, over the
+   start of its row's label, while the name has the pointer or the focus, so the name stays
+   whole. */
 .track-name { position: absolute; left: 0; }
 .track-name > button { position: absolute; top: 2px; bottom: 2px; min-height: 0; min-width: 0; margin: 0; box-sizing: border-box; }
 .track-name > .name { left: ${NAME_LEFT}px; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
 .track-name > .name:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
-/* Over the name's start and end, where they show. */
+/* After the name, where they show. */
 .track-name > .track-grip, .track-name > .menu-button { visibility: hidden; z-index: 1; padding: 0 3px; line-height: 1; letter-spacing: 0;
   border: 1px solid var(--hair, GrayText); border-radius: 4px; background: var(--page, Canvas); color: var(--ink, CanvasText); }
-.track-name > .track-grip { left: 0; width: ${TRACK_GRIP_PX}px; cursor: grab; touch-action: none; }
+.track-name > .track-grip { width: ${TRACK_GRIP_PX}px; cursor: grab; touch-action: none; }
 .track-name > .track-grip.dragging { cursor: grabbing; }
 .track-name > .menu-button { width: ${TRACK_MORE_PX}px; }
 /* And while its menu is open, whose list lies outside it, so the focus can come back to the ⋯. */
@@ -1935,10 +1936,10 @@ export class TickwaveView extends TickwaveElement {
 
   /**
    * Each decoded track's controls over its name in the names column: the name, a button that opens
-   * its decoder dialog; a grip before it, which a drag up or down, or ArrowUp and ArrowDown, moves
-   * among its siblings; and a ⋯ after it with Move up, Move down and Remove. The grip and the ⋯
-   * show over the row while the name has the pointer or the focus, so the name keeps its width; on
-   * a touch screen a first tap on a name shows them, and the next opens its dialog.
+   * its decoder dialog; a grip after it, which a drag up or down, or ArrowUp and ArrowDown, moves
+   * among its siblings; and a ⋯ after that with Move up, Move down and Remove. The grip and the ⋯
+   * show over the start of the row's label while the name has the pointer or the focus, so the name
+   * stays whole; on a touch screen a first tap on a name shows them, and the next opens its dialog.
    */
   #placeTrackNames(): void {
     const l = this.#plot.layout;
@@ -1958,14 +1959,17 @@ export class TickwaveView extends TickwaveElement {
       const width = Math.max(this.#plot.trackNameWidth(row.spec), TRACK_NAME_PX);
       t.box.style.top = `${row.top}px`;
       t.box.style.height = `${LANE_PX}px`;
-      t.box.style.width = `${NAME_LEFT + width + 2 + TRACK_MORE_PX}px`;
+      const grip = NAME_LEFT + width + 2;
+      const more = grip + TRACK_GRIP_PX + 2;
+      t.box.style.width = `${more + TRACK_MORE_PX}px`;
       t.box.dataset.analysis = info.id;
       t.name.style.width = `${width}px`;
       t.name.setAttribute("aria-label", info.label);
       t.name.title = `${info.label}: its ports and settings`;
       t.grip.setAttribute("aria-label", `Move ${info.label}`);
       t.grip.title = `Move ${info.label}: drag it up or down, or press ↑ or ↓`;
-      t.more.button.style.left = `${NAME_LEFT + width + 2}px`;
+      t.grip.style.left = `${grip}px`;
+      t.more.button.style.left = `${more}px`;
       t.more.button.setAttribute("aria-label", `More for ${info.label}`);
       t.more.list.setAttribute("aria-label", `More for ${info.label}`);
     }
@@ -2029,7 +2033,7 @@ export class TickwaveView extends TickwaveElement {
       },
       () => this.#viewer,
     );
-    box.append(grip, name, more.button);
+    box.append(name, grip, more.button);
     // The plot's own handlers pan, measure and zoom: none of that on a name's controls.
     box.addEventListener("pointerdown", (e) => e.stopPropagation());
     box.addEventListener("dblclick", (e) => e.stopPropagation());

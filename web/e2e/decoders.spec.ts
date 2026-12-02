@@ -789,7 +789,7 @@ test("a change from the dialog decodes the window at once, pale and dashed until
   expect(await line.evaluate((l) => (l as HTMLElement).hidden)).toBe(false);
 });
 
-test("the keys: a track's name, focused, shows its grip and its ⋯ over its row; Enter opens its dialog, the focus on its first control, Escape closes it, the focus back on the name, brought into sight where the page has scrolled; Tab goes on to the ⋯", async ({ page }) => {
+test("the keys: a track's name, focused, shows its grip and its ⋯ over its row; Enter opens its dialog, the focus on its first control, Escape closes it, the focus back on the name, brought into sight where the page has scrolled; Tab goes on to the grip, then the ⋯, as they sit", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const name = row(view, "SWD");
   const box = name.locator("..");
@@ -809,10 +809,12 @@ test("the keys: a track's name, focused, shows its grip and its ⋯ over its row
   await expect(d).toBeHidden();
   await expect(name).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(grip).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(more).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
-  await expect(grip).toBeFocused();
+  await expect(name).toBeFocused();
   // The page scrolled under the dialog, the name out of sight: closing brings it back into sight.
   await page.evaluate(() => (document.body.style.paddingBottom = "4000px"));
   await name.click();
@@ -976,7 +978,7 @@ for (const [width, names] of [
   test.describe(`at ${width}`, () => {
     test.use({ viewport: { width, height: 844 } });
 
-    test("a decoded name keeps its width with its grip and its ⋯ shown: they come over its row while it has the pointer or the focus, and the names drawn don't change", async ({ page }) => {
+    test("a decoded name stays whole with its grip and its ⋯ shown: they come after it, over its row, while it has the pointer or the focus, and the names drawn don't change", async ({ page }) => {
       await trackNames(page);
       const view = await open(page, `src=${SESSIONS}&window=${READ.start}%20${READ.end}`);
       await expect.poll(() => decoders(view)).toHaveLength(2);
@@ -990,13 +992,16 @@ for (const [width, names] of [
         await name.hover();
         await expect(box.locator(".track-grip")).toBeVisible();
         await expect(box.locator(".menu-button")).toBeVisible();
-        // Over the name's row: the grip at its start, the ⋯ after it, inside the names column.
+        // Over the name's row: the grip after the name, the ⋯ after the grip, each past the name's
+        // end, so the name stays whole.
         const [n, g, m, plot] = await Promise.all([name.boundingBox(), box.locator(".track-grip").boundingBox(), box.locator(".menu-button").boundingBox(), view.locator("canvas").boundingBox()]);
         for (const b of [g!, m!]) {
           expect(b.y).toBeGreaterThanOrEqual(n!.y - 2);
           expect(b.y + b.height).toBeLessThanOrEqual(n!.y + n!.height + 2);
           expect(b.x).toBeGreaterThanOrEqual(plot!.x);
         }
+        expect(g!.x).toBeGreaterThanOrEqual(n!.x + n!.width);
+        expect(m!.x).toBeGreaterThanOrEqual(g!.x + g!.width);
         await page.evaluate(() => new Promise(requestAnimationFrame));
         await page.evaluate(() => new Promise(requestAnimationFrame));
         expect(await drawnNames(page)).toEqual(drawn);

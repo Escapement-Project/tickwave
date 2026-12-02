@@ -1032,11 +1032,12 @@ const GRIP: f32 = 14.0;
 const MORE: f32 = 24.0;
 
 /// Track `label`'s controls over its name, the track drawn at `rect`, its analysis's id `id`: the
-/// name, a button that opens its dialog; a grip before it, which a drag up or down moves among its
-/// siblings, as do the up and down arrows while it has the focus; and a ⋯ after it with Move up and
-/// Move down, each disabled at its end of the siblings, and Remove. `at` is its place among them,
-/// where known, and how many they are. The grip and the ⋯ show over the name's row while the
-/// pointer is over it, or a control of the three has the focus, so the name keeps its width.
+/// name, a button that opens its dialog; a grip after it, which a drag up or down moves among its
+/// siblings, as do the up and down arrows while it has the focus; and a ⋯ after that with Move up
+/// and Move down, each disabled at its end of the siblings, and Remove. `at` is its place among
+/// them, where known, and how many they are. The grip and the ⋯ show over the start of the name's
+/// row's label while the pointer is over the row, or a control of the three has the focus, so the
+/// name stays whole.
 fn name_controls(
     ui: &mut Ui,
     palette: &Palette,
@@ -1047,12 +1048,10 @@ fn name_controls(
     state: &mut DecodeState,
 ) -> Option<Named> {
     let name = track::name_rect(ui, palette, rect, label);
+    let (grip_left, more_left) = (name.right() + 2.0, name.right() + 2.0 + GRIP + 2.0);
     let row = Rect::from_min_max(
         pos2(rect.left(), name.center().y - track::ROW / 2.0),
-        pos2(
-            name.right() + 2.0 + MORE,
-            name.center().y + track::ROW / 2.0,
-        ),
+        pos2(more_left + MORE, name.center().y + track::ROW / 2.0),
     );
     let base = ui.make_persistent_id(("tickwave track name", id));
     let (grip_id, more_id) = (base.with("grip"), base.with("more"));
@@ -1104,8 +1103,8 @@ fn name_controls(
     };
     let inset = |r: Rect| r.shrink2(vec2(0.0, 2.0));
     let grip_rect = inset(Rect::from_min_max(
-        row.left_top(),
-        pos2(row.left() + GRIP, row.bottom()),
+        pos2(grip_left, row.top()),
+        pos2(grip_left + GRIP, row.bottom()),
     ));
     let g = ui.interact(grip_rect, grip_id, Sense::click_and_drag());
     g.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Move {label}")));
@@ -1147,7 +1146,7 @@ fn name_controls(
     }
     g.on_hover_text(format!("Move {label}: drag it up or down, or press ↑ or ↓"));
     let more_rect = inset(Rect::from_min_max(
-        pos2(name.right() + 2.0, row.top()),
+        pos2(more_left, row.top()),
         row.right_bottom(),
     ));
     let m = ui.interact(more_rect, more_id, Sense::click());
