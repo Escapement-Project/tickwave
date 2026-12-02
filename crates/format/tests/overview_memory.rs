@@ -73,8 +73,8 @@ fn one() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// verge's layout, small: V and I, 32-bit codes every 1,500 ticks, a pin, flushed every
-/// `per` pairs, so each flush closes a block of each.
+/// V and I samples and a pin, small: 32-bit codes every 1,500 ticks, flushed every `per` samples,
+/// so each flush closes a block of each.
 fn declaration() -> Declaration {
     let timebase = Ratio::integer(150_000_000).unwrap();
     let analog = |name: &str| DeclaredChannel {

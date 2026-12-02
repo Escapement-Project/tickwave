@@ -1,16 +1,17 @@
-//! Writes web/fixtures/energy.tickwave: a synthetic recording laid out as verge's energy captures
-//! are, through the writer a live recorder uses. Nothing in it comes from a capture. Run from the
+//! Writes web/fixtures/energy.tickwave: a synthetic recording with V and I samples, a range flag,
+//! `under_range` and a DIO lane, as verge's energy captures have when they record a DIO pin,
+//! through the writer a live recorder uses. Nothing in it comes from a capture. Run from the
 //! repository:
 //!
 //!     cargo run -p escapement-tickwave-format --example energy -- web/fixtures
 //!
 //! - One source, `verge-energy`, at 96 MHz, reading no file.
-//! - V and I, `int` 32-bit unsigned codes in mV and nA (scales 1/1000 and 1/10^9), a pair every
-//!   960 ticks (100 kHz), 2,600 pairs: 1,000 from tick 0, then 50 lost, 800 from tick 1,008,000,
+//! - V and I, `int` 32-bit unsigned codes in mV and nA (scales 1/1000 and 1/10^9), a sample every
+//!   960 ticks (100 kHz), 2,600 samples: 1,000 from tick 0, then 50 lost, 800 from tick 1,008,000,
 //!   then a pause, 800 from tick 2,000,000.
 //! - P, derived: I × V in W, the integer product of the codes.
 //! - `range` and `under_range`, digital, a few edges each; DIO0, a pulse at tick 0 (two edges
-//!   there), a gap while the pairs were lost, and edges either side.
+//!   there), a gap while the samples were lost, and edges either side.
 //! - Five markers from `verge`, kind `marker` with a unitless `number`, the one after the loss
 //!   `marker-after-loss`, bundled into the file at finish.
 //! - A flush every 5 ms, so six short blocks of V and of I; `end_reason` added to the source at
@@ -36,7 +37,7 @@ const RUNS: [(u64, i64, u64, u64); 3] = [
 ];
 const FLUSH: i64 = 480_000;
 
-/// V's code, in mV, and I's, in nA, for pair `i`: about 3.3 V, and 1 mA stepping up to 1.75 mA.
+/// V's code, in mV, and I's, in nA, for sample `i`: about 3.3 V, and 1 mA stepping up to 1.75 mA.
 fn pair(i: u64) -> (u64, u64) {
     let step = (i / 50) % 4;
     (
@@ -141,7 +142,7 @@ fn main() {
     ] {
         ops.push((t, 3, Op::Edge(4, t)));
     }
-    // DIO0 is not known while the pairs were lost, from one period after the last pair before
+    // DIO0 is not known while the samples were lost, from one period after the last sample before
     // the loss to the first after it; high after.
     let gap = Gap {
         from: 999 * PERIOD + PERIOD,

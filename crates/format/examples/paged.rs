@@ -113,7 +113,7 @@ fn main() {
     )
     .unwrap();
     let mut file = w.take_output();
-    // Every item in axis order: (tick, what, n), what 0 a sample pair, 1 an edge, 2 a gap from it.
+    // Every item in axis order: (tick, what, n), what 0 a sample, 1 an edge, 2 a gap from it.
     let mut items: Vec<(i64, u8, u64)> = Vec::new();
     for k in 0..=BREAKS {
         for i in 0..RUN {

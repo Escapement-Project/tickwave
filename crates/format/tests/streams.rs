@@ -19,8 +19,8 @@ use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::repair::{RepairError, repair};
 use escapement_tickwave_format::writer::{Compression, Finish, WriteError, WriteOptions, Writer};
 
-/// verge's channels: V and I, 32-bit codes a pair every 1,500 ticks at 150 MHz, P their product,
-/// and DIO0.
+/// V and I, 32-bit codes, a sample every 1,500 ticks at 150 MHz; P, their product; and DIO0:
+/// verge's channels but for its range flags.
 fn verge() -> Declaration {
     let timebase = Ratio::integer(150_000_000).unwrap();
     let analog = |name: &str| DeclaredChannel {
@@ -93,7 +93,7 @@ fn records(file: &[u8]) -> Vec<(u8, usize, Vec<u8>)> {
     out
 }
 
-/// Pair `i`'s codes: V about 3.3 V in mV, I stepping in nA.
+/// Sample `i`'s codes: V about 3.3 V in mV, I stepping in nA.
 fn pair(i: u64) -> (u64, u64) {
     (3300 + i % 7, 1_000_000 + (i * 7919) % 100_000)
 }
@@ -242,7 +242,7 @@ fn a_full_block_closes_only_at_a_promise_and_keeps_what_comes_after_it() {
         (1, 0, 100),
         "every sample in the open block"
     );
-    // Every item before pair 60's tick is in.
+    // Every item before sample 60's tick is in.
     w.promise(60 * 1500).unwrap();
     let s = w.snapshot();
     let u = open(&s, 0);
@@ -264,7 +264,7 @@ fn a_flush_splits_open_blocks_at_its_tick_and_writes_its_known_through_record_af
     w.run(0, 0, 0).unwrap();
     w.run(1, 0, 0).unwrap();
     w.edge(2, 100).unwrap();
-    // V and I to pair 99, at 148,500, past the flush at 90,000.
+    // V and I to sample 99, at 148,500, past the flush at 90,000.
     for i in 0..100u64 {
         let (v, a) = pair(i);
         w.sample(0, v).unwrap();
@@ -387,9 +387,9 @@ fn a_known_through_record_holds_items_and_not_a_gap_reported_after_it() {
     );
 }
 
-/// verge's capture as its recorder writes it: `seconds` of `rate` pairs a second, flushed every
-/// `flush` pairs, with a pause from `pause.0` to `pause.1` seconds where nothing comes but the
-/// flushes, DIO0 toggling every 250 pairs.
+/// A live capture in verge's channels but for its range flags, as a live recorder writes one:
+/// `seconds` of `rate` samples a second, flushed every `flush` samples, with a pause from
+/// `pause.0` to `pause.1` seconds that only flushes cross, DIO0 toggling every 250 samples.
 fn capture(rate: u64, seconds: u64, flush: u64, pause: (u64, u64)) -> (Vec<u8>, Vec<u64>) {
     let period = 150_000_000 / rate as i64;
     let mut d = verge();
@@ -458,7 +458,7 @@ fn items(file: &[u8]) -> (Vec<Vec<i64>>, Vec<Vec<u64>>) {
 /// cut at the latest known-through record, V and I as long as each other.
 #[test]
 fn a_live_capture_with_a_long_pause_cut_anywhere_recovers_to_a_prefix() {
-    // 1,000 pairs a second for 12 s, flushed every 100 pairs, paused from 3 s to 9 s.
+    // 1,000 samples a second for 12 s, flushed every 100 samples, paused from 3 s to 9 s.
     let (file, ends) = capture(1000, 12, 100, (3, 9));
     let (all_edges, all_samples) = items(&file);
     let mut cuts: Vec<u64> = ends.clone();
@@ -791,8 +791,8 @@ fn a_channel_past_the_directory_threshold_gets_directory_pages() {
     assert!(err.to_string().contains("depth 1 and 1 entries"), "{err}");
 }
 
-/// Writes verge's layout at 100,000 pairs a second for `seconds`, flushed every second, through
-/// `options`.
+/// Writes V and I samples and a DIO lane, as verge's energy captures have when they record a DIO
+/// pin, at 100,000 samples a second for `seconds`, flushed every second, through `options`.
 fn verge_live(options: WriteOptions, seconds: u64) -> Vec<u8> {
     let mut w = Writer::new(verge(), options).unwrap();
     let mut file = w.take_output();
@@ -907,7 +907,7 @@ fn a_derived_channels_operands_close_their_blocks_together() {
         }
         file.extend(w.take_output());
     }
-    // I's samples to pair 1,999 and its promise with them; V's stay at pair 999.
+    // I's samples to index 1,999 and its promise with them; V's stay at index 999.
     for i in 1000..2000u64 {
         w.sample(1, pair(i).1).unwrap();
         w.promise_channel(1, (i as i64 + 1) * 1500).unwrap();
@@ -1329,7 +1329,7 @@ fn an_operand_sample_its_partner_never_pairs_is_refused() {
 }
 
 /// Verify takes a file's overview blocks in any order across channels and levels: a live
-/// writer's, flushed each 1,000 pairs, the encoder's of the same content, and the encoder's with
+/// writer's, flushed each 1,000 samples, the encoder's of the same content, and the encoder's with
 /// its overview records moved coarsest first.
 #[test]
 fn verify_takes_the_overview_blocks_of_a_span_in_any_order() {
