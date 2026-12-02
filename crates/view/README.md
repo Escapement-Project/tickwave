@@ -132,7 +132,7 @@ reports only what is settled: nothing the writer can still add comes before what
 
 | Module | Ports | Holds |
 | --- | --- | --- |
-| `readouts` | `web/src/readouts.ts` | intervals, rates, periods, values and counts, with the digits their source carries, in exact arithmetic; `format_code` for an `int` channel's code, exactly |
+| `readouts` | `web/src/readouts.ts` | intervals, rates, periods, values and counts, with the digits their source carries, in exact arithmetic held to i128, a figure past it reading – as the web's does; `format_code` for an `int` channel's code, exactly |
 | `time` | `web/src/time.ts` | a time written as ticks or as a decimal with a unit, to ticks |
 | `scale` | `web/src/render/scale.ts` | an analog row's value range: its limits, zoom, move, fit and labels |
 | `axis` | `web/src/render/axis.ts` | the time axis's labelled ticks |
