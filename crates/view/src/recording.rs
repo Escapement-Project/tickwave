@@ -1149,6 +1149,7 @@ impl Recording {
                 let declared = crate::markers::Declared {
                     roles: annotations::roles(hand, included).0,
                     view: annotations::view(hand, header).map_err(|p| p.join("; ")),
+                    generators: annotations::generator_names(included),
                 };
                 (annotations::resolve(hand, included, header, None), declared)
             }

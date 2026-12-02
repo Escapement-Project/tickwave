@@ -27,6 +27,7 @@ use escapement_tickwave_decode::{
     RunId, Schema, Setting, SettingId, SettingType, Span, Store, Tick, Time, WindowId,
 };
 use escapement_tickwave_view::format::annotations::Pending;
+use escapement_tickwave_view::format::annotations::analyses::generator_named;
 use escapement_tickwave_view::format::decode_record::{self as rec, Expect};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::{ChannelKind, Recording};
@@ -217,6 +218,10 @@ pub struct Running {
     /// measure come from.
     recipe: Recipe,
     registry: Registry,
+    /// The names of the sidecar's generators, which the sidecar's tables may not take: an analysis
+    /// the decoder dialog adds is renamed apart from them (`tab_added`), and a recipe that takes
+    /// one is refused (`recipe_changes`).
+    generators: Vec<String>,
 }
 
 /// The recording's decode record, as a view reads it.
@@ -354,24 +359,29 @@ impl Chain {
 }
 
 impl Running {
-    /// Opens the recording, reads its decode record's head, and binds `recipe` over it.
+    /// Opens the recording, reads its decode record's head, and binds `recipe` over it, with the
+    /// sidecar's aliases of decoded items and its generators' names as the recording has them.
     pub fn bind(
         open: &Open,
         registry: &Registry,
         recipe: &Recipe,
         options: &DecodeOptions,
     ) -> Result<Self, String> {
-        Self::bind_aliased(open, registry, recipe, options, None)
+        let mut r = Self::bind_aliased(open, registry, recipe, options, None, vec![])?;
+        r.generators = r.recording.generators().unwrap_or_default();
+        Ok(r)
     }
 
     /// `bind`, with the sidecar's aliases of decoded items, each with its place in sidecar order,
-    /// given where the host has resolved the sidecar already, rather than read from the recording.
+    /// given where the host has resolved the sidecar already, rather than read from the
+    /// recording, and the names of its `generators`.
     pub fn bind_aliased(
         open: &Open,
         registry: &Registry,
         recipe: &Recipe,
         options: &DecodeOptions,
         aliases: Option<Vec<(usize, Pending)>>,
+        generators: Vec<String>,
     ) -> Result<Self, String> {
         let recording = open().map_err(|e| e.to_string())?;
         let window = recipe::window(&recording);
@@ -408,6 +418,7 @@ impl Running {
             listing: None,
             recipe: recipe.clone(),
             registry: registry.clone(),
+            generators,
         };
         for a in b.analyses {
             r.lane(a)?;
@@ -606,6 +617,12 @@ impl Running {
             .any(|j| self.settings_in(j, from) != self.settings_in(j, to))
     }
 
+    /// The names of the sidecar's generators, which an analysis the decoder dialog adds doesn't
+    /// take (`tab_added`).
+    pub fn generators(&self) -> &[String] {
+        &self.generators
+    }
+
     /// Whether the analyses under recipe `to` differ from those under recipe `from`: one added or
     /// left out, one bound otherwise, the tables in another order, as a move leaves them, or
     /// settings that decode differently (`differs`).
@@ -641,9 +658,13 @@ impl Running {
     }
 
     /// What takes the analyses bound under recipe `now` to recipe `to`, every table in `to`
-    /// checked first (`check`), so nothing is made where any is refused. Tables only in another
-    /// order are moves, which decode nothing again.
+    /// checked first (`check`), so nothing is made where any is refused. A table whose id a
+    /// generator of the sidecar has is refused too, as the sidecar's tables may not take it.
+    /// Tables only in another order are moves, which decode nothing again.
     pub fn recipe_changes(&self, now: &Recipe, to: &Recipe) -> Result<Taking, String> {
+        if let Some(a) = (to.analyses.iter()).find(|a| self.generators.contains(&a.id)) {
+            return Err(generator_named(&a.id));
+        }
         let order = self.check(to)?;
         let same = |a: &Planned, b: &Planned| {
             (a.decoder.as_str(), a.version, &a.inputs) == (b.decoder.as_str(), b.version, &b.inputs)
@@ -2102,11 +2123,18 @@ pub fn not_bound(now: &Recipe, added: &Recipe, registry: &Registry) -> Result<Re
 }
 
 /// What the decoder dialog adds of `added`, beside `recipe`, the analyses as the reader has them:
-/// `added` renamed apart from them (`Recipe::fresh`), without each analysis one bound stands for
-/// already (`not_bound`); why not, where that leaves none. A recipe a page sets adds every table it
-/// gives.
-pub fn tab_added(recipe: &Recipe, added: &Recipe, registry: &Registry) -> Result<Recipe, String> {
-    let added = added.fresh(|id| recipe.analyses.iter().any(|a| a.id == id));
+/// `added` renamed apart from them and from the sidecar's `generators` (`Recipe::fresh`), without
+/// each analysis one bound stands for already (`not_bound`); why not, where that leaves none. A
+/// recipe a page sets adds every table it gives.
+pub fn tab_added(
+    recipe: &Recipe,
+    generators: &[String],
+    added: &Recipe,
+    registry: &Registry,
+) -> Result<Recipe, String> {
+    let added = added.fresh(|id| {
+        recipe.analyses.iter().any(|a| a.id == id) || generators.iter().any(|g| g == id)
+    });
     not_bound(recipe, &added, registry)
 }
 

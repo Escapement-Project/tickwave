@@ -8,6 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// What the check says of a `[[decode]]` table whose id a generator of the sidecar has as its
+/// name.
+pub fn generator_named(id: &str) -> String {
+    format!("decode {id:?}: a generator in the sidecar has this name")
+}
+
 /// A `[[decode]]` table's keys.
 pub(crate) const KEYS: [&str; 6] = ["id", "decoder", "version", "label", "inputs", "settings"];
 
@@ -257,7 +263,7 @@ pub(crate) fn read(
             problems.push(format!("{who}: id is used twice"));
         }
         if generators.contains(&a.id) {
-            problems.push(format!("{who}: a generator in the sidecar has this name"));
+            problems.push(generator_named(&a.id));
         }
         for (name, input) in &a.inputs {
             match input {

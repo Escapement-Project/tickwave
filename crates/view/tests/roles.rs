@@ -203,6 +203,48 @@ fn the_roles_are_those_declared_in_declaration_order_and_read_no_part() {
     );
 }
 
+/// The names of the sidecar's generators, which an analysis a reader adds doesn't take: the
+/// bundle's read with its roles, no part read; a host's sidecar's from the files it includes.
+#[test]
+fn the_generators_names_come_from_the_bundle_with_no_part_read_or_from_a_hosts_sidecar() {
+    let (bytes, rec) = opened();
+    let file = &bytes.bytes;
+    let parts = Footer::parse_file(file)
+        .unwrap()
+        .part_rows(|at, len| Ok::<_, DecodeError>(file[at as usize..][..len as usize].to_vec()))
+        .unwrap();
+    bytes.reads.lock().unwrap().clear();
+    assert_eq!(rec.generators().unwrap(), ["dec"]);
+    let read = bytes.reads.lock().unwrap().clone();
+    assert!(
+        !parts
+            .iter()
+            .any(|p| read.iter().any(|r| r.start == p.offset)),
+        "a part read for the generators"
+    );
+    let id = Footer::parse_file(file).unwrap().header.content_id;
+    let hand = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\ninclude = [\"rec.swd.jsonl\"]\n"
+    );
+    let head = generator_head("swd", None, id, &[]) + "\n";
+    let included = [Included {
+        name: "rec.swd.jsonl",
+        text: &head,
+    }];
+    let open = || Recording::open(Arc::new(bytes.bytes.clone()), Cache::new(1 << 20)).unwrap();
+    assert_eq!(
+        open()
+            .with_sidecar(&hand, &included)
+            .unwrap()
+            .generators()
+            .unwrap(),
+        ["swd"]
+    );
+    let none = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
+    let bare = open().with_sidecar(&none, &[] as &[Included<'_>]).unwrap();
+    assert_eq!(bare.generators().unwrap(), [] as [String; 0]);
+}
+
 #[test]
 fn a_windows_paints_are_every_span_that_meets_it_in_sidecar_order_from_the_parts_it_meets() {
     let (bytes, rec) = opened();

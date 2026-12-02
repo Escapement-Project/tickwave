@@ -49,12 +49,14 @@ pub struct Paint {
     pub channels: Vec<String>,
 }
 
-/// The roles and the stored view a sidecar declares, as a host's sidecar or a bundle gives them.
+/// The roles and the stored view a sidecar declares, and its generators' names, as a host's
+/// sidecar or a bundle gives them.
 #[derive(Clone, Debug)]
 pub(crate) struct Declared {
     pub roles: Vec<Role>,
     /// What's wrong with the `[view]` table, where it doesn't hold.
     pub view: Result<Option<View>, String>,
+    pub generators: Vec<String>,
 }
 
 impl Default for Declared {
@@ -62,6 +64,7 @@ impl Default for Declared {
         Self {
             roles: Vec::new(),
             view: Ok(None),
+            generators: Vec::new(),
         }
     }
 }
@@ -410,10 +413,17 @@ impl Recording {
             (Some(f), Some((hand, included))) => Declared {
                 roles: annotations::roles(hand, &included).0,
                 view: annotations::view(hand, &f.footer().header).map_err(|p| p.join("; ")),
+                generators: annotations::generator_names(&included),
             },
             _ => Declared::default(),
         };
         Ok(self.declared.get_or_init(|| declared))
+    }
+
+    /// The names of the sidecar's generators, in include order, read as `roles` reads: what no
+    /// analysis of its `[[decode]]` tables, or one a reader adds, takes as its id.
+    pub fn generators(&self) -> Result<Vec<String>, Error> {
+        Ok(self.declared()?.generators.clone())
     }
 
     /// The paint roles the sidecar declares, in order (ANNOTATIONS.md, "Roles"): the hand-written

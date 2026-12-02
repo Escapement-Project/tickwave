@@ -3247,7 +3247,7 @@ fn an_analysis_one_bound_stands_for_is_not_added_again() {
     // As the decoder dialog adds them.
     let add =
         |r: &mut Running, recipe: &mut Recipe, refused: &mut Option<String>, added: Recipe| {
-            match tab_added(recipe, &added, &reg) {
+            match tab_added(recipe, r.generators(), &added, &reg) {
                 Ok(rest) => assert!(r.apply(Change::Add(rest), recipe, refused, &reg).is_none()),
                 Err(why) => *refused = Some(why),
             }
@@ -3323,6 +3323,100 @@ fn an_analysis_one_bound_stands_for_is_not_added_again() {
     add(&mut r, &mut recipe, &mut refused, other);
     assert_eq!(refused, None);
     assert_eq!(ids(&recipe), ["swd", "adi", "mem", "swd-2"]);
+}
+
+/// A sidecar the host opens with a generator named `swd`, as the SWD example's is: SWD added as
+/// the decoder dialog adds it takes `swd-2`, which the sidecar's tables may take, and the ADIv5
+/// added on it reads `swd-2`. Opened without the generator, SWD takes `swd`.
+#[test]
+fn an_analysis_added_takes_no_name_of_a_generator_in_the_sidecar() {
+    use escapement_tickwave_present::decoding::{Change, tab_added};
+    use escapement_tickwave_view::format::annotations::Included;
+    let reg = registry();
+    let id = open().content_id().unwrap();
+    let head = format!(
+        "{{\"format\":\"tickwave-annotations/1\",\"source\":\"swd\",\"recording_id\":\"{id}\"}}\n"
+    );
+    let ids = |generator: bool| {
+        let hand = format!(
+            "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n{}",
+            if generator {
+                "include = [\"identify-swd.swd.jsonl\"]\n"
+            } else {
+                ""
+            }
+        );
+        let head = head.clone();
+        let open = move || -> Result<Arc<Recording>, crate::BindFailure> {
+            let file = std::fs::File::open(fixture())?;
+            let rec = Recording::open(Arc::new(file), Cache::new(64 << 20))?;
+            let included = [Included {
+                name: "identify-swd.swd.jsonl",
+                text: &head,
+            }];
+            Ok(Arc::new(rec.with_sidecar(
+                &hand,
+                &included[..usize::from(generator)],
+            )?))
+        };
+        let mut recipe = Recipe { analyses: vec![] };
+        let mut r = Running::bind(&open, &reg, &recipe, &DecodeOptions::default()).unwrap();
+        let mut refused = None;
+        let mut add = |r: &mut Running, recipe: &mut Recipe, added: Recipe| {
+            let rest = tab_added(recipe, r.generators(), &added, &reg).unwrap();
+            assert!(
+                r.apply(Change::Add(rest), recipe, &mut refused, &reg)
+                    .is_none()
+            );
+            assert_eq!(refused, None);
+        };
+        add(
+            &mut r,
+            &mut recipe,
+            table("swd", "swd", &[("SWCLK", "SWCLK"), ("SWDIO", "SWDIO")]),
+        );
+        // ADIv5 on the SWD added, by the id it took.
+        let up = format!("@{}", recipe.analyses[0].id);
+        add(
+            &mut r,
+            &mut recipe,
+            table("adi", "adiv5", &[("transfers", &up)]),
+        );
+        let named: &[&str] = if generator { &["swd"] } else { &[] };
+        assert_eq!(r.generators(), named);
+        (recipe.analyses.iter())
+            .map(|a| (a.id.clone(), a.inputs.clone()))
+            .collect::<Vec<_>>()
+    };
+    let reads = |up: &str| {
+        vec![(
+            "transfers".to_owned(),
+            recipe::Input::Analysis(up.to_owned()),
+        )]
+    };
+    let wire = || {
+        vec![
+            (
+                "SWCLK".to_owned(),
+                recipe::Input::Channel("SWCLK".to_owned()),
+            ),
+            (
+                "SWDIO".to_owned(),
+                recipe::Input::Channel("SWDIO".to_owned()),
+            ),
+        ]
+    };
+    assert_eq!(
+        ids(true),
+        [
+            ("swd-2".to_owned(), wire()),
+            ("adi".to_owned(), reads("swd-2"))
+        ]
+    );
+    assert_eq!(
+        ids(false),
+        [("swd".to_owned(), wire()), ("adi".to_owned(), reads("swd"))]
+    );
 }
 
 /// The tracks lie in the stack's order: each analysis right under the one it reads, whenever it

@@ -661,6 +661,14 @@ pub fn generator_source(text: &str) -> Option<String> {
     minor(&head.format).map(|_| head.source)
 }
 
+/// The generators whose files `included` holds, by name, in its order: names no `[[decode]]`
+/// table's id may take.
+pub fn generator_names(included: &[Included<'_>]) -> Vec<String> {
+    (included.iter())
+        .filter_map(|inc| generator_source(inc.text))
+        .collect()
+}
+
 /// A generator file's first line's keys, as it gives them; None where it is no generator's file.
 /// A merge carries them (ANNOTATIONS.md, "Merging").
 pub fn generator_head_keys(text: &str) -> Option<Map> {
@@ -930,10 +938,7 @@ fn analyses_in(file: &HandFile, included: &[Included<'_>], header: &Header) -> a
             ..analyses::Read::default()
         },
         Some(1..) => {
-            let generators: Vec<String> = included
-                .iter()
-                .filter_map(|inc| generator_source(inc.text))
-                .collect();
+            let generators = generator_names(included);
             analyses::read(&file.decode, &generators, |c| {
                 header.channels.iter().any(|h| h.name == c)
             })

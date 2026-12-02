@@ -1859,6 +1859,61 @@ fn an_alias_is_current_from_the_record_once_the_window_holding_its_item_is_drawn
     );
 }
 
+/// The SWD example's sidecar includes a generator named `swd`: SWD a reader adds takes `swd-2`,
+/// which the tables are written with and its items cited by. With no generator it takes `swd`.
+#[test]
+fn an_analysis_added_takes_no_name_a_generator_of_the_sidecar_has() {
+    let swd = json!({"add": [{"id": "swd", "decoder": "swd", "version": 1, "label": null, "inputs": {"SWCLK": "SWCLK", "SWDIO": "SWDIO"}, "settings": {}}]});
+    let added = |generators: &[&str]| {
+        let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+        let with = BindWith {
+            generators: generators.iter().map(|g| (*g).to_owned()).collect(),
+            ..BindWith::default()
+        };
+        let mut s = Session::bind_with(held, &[], vec![], with).unwrap();
+        s.change(&swd).unwrap();
+        s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+        let a = settled_answer(&mut s);
+        let key: Key = serde_json::from_value(a[0]["items"][0]["key"].clone()).unwrap();
+        let citation = s.select(0, key)["citation"].as_str().unwrap().to_owned();
+        (s.recipe_text(), citation)
+    };
+    let (text, citation) = added(&["swd"]);
+    assert!(text.contains("id = \"swd-2\"\n"), "{text}");
+    let (bare, plain) = added(&[]);
+    assert!(bare.contains("id = \"swd\"\n"), "{bare}");
+    assert_eq!(plain.split_once('/').unwrap().0, "swd");
+    assert_eq!(citation, plain.replacen("swd/", "swd-2/", 1));
+}
+
+/// A page's recipe is what its tables say. One that takes the name of a generator of the sidecar
+/// is refused as the sidecar's check refuses it, whether its tables would be added a change at a
+/// time, on an empty decode, or bound afresh, leaving out the analysis bound; the decode and its
+/// recipe as they were.
+#[test]
+fn a_recipe_taking_a_generators_name_is_refused_added_or_bound_afresh() {
+    let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\ninputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+    for bound in [vec![], tables(SYNTHETIC)] {
+        let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+        let with = BindWith {
+            generators: vec!["swd".to_owned()],
+            ..BindWith::default()
+        };
+        let mut s = Session::bind_with(held, &bound, vec![], with).unwrap();
+        let before = s.recipe_text();
+        let got = s.set_recipe(swd);
+        assert_eq!(
+            (got, s.recipe_text()),
+            (
+                Err("decode \"swd\": a generator in the sidecar has this name".to_owned()),
+                before
+            ),
+            "{} bound",
+            bound.len()
+        );
+    }
+}
+
 #[test]
 fn a_read_that_fails_comes_back_as_an_error() {
     let (served, held) = served(synthetic_recorded());

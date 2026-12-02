@@ -156,6 +156,7 @@ impl DecodeSession {
             cache: file.cache.clone(),
             ladders,
             list_at_most: escapement_tickwave_present::decoding::LIST_ITEMS_AT_MOST,
+            generators: Vec::new(),
         };
         let s = Session::bind_with(Arc::clone(&file.held), &tables, aliases, with).map_err(err)?;
         Ok(DecodeSession { s })

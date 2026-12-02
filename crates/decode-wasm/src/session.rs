@@ -48,6 +48,9 @@ pub struct BindWith {
     pub ladders: bool,
     /// The most items a span the List decodes for itself may hold (`DecodeOptions::list_at_most`).
     pub list_at_most: u64,
+    /// The names of the sidecar's generators, beside its aliases: an analysis a reader adds takes
+    /// none of them as its id (`tab_added`).
+    pub generators: Vec<String>,
 }
 
 impl Default for BindWith {
@@ -56,6 +59,7 @@ impl Default for BindWith {
             cache: Cache::new(CACHE),
             ladders: true,
             list_at_most: LIST_ITEMS_AT_MOST,
+            generators: vec![],
         }
     }
 }
@@ -1469,7 +1473,12 @@ impl Session {
         // leaves nothing of its first.
         let change = match change {
             Change::Add(added) => {
-                let added = match tab_added(&self.recipe, &added, &self.registry) {
+                let added = match tab_added(
+                    &self.recipe,
+                    self.running.generators(),
+                    &added,
+                    &self.registry,
+                ) {
                     Ok(rest) => rest,
                     Err(why) => {
                         self.refused = Some(why);
@@ -1605,6 +1614,7 @@ fn bound(
             ..DecodeOptions::default()
         },
         Some(aliases.to_vec()),
+        with.generators.clone(),
     )
 }
 

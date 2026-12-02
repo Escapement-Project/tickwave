@@ -952,7 +952,7 @@ fn dialog(ui: &mut Ui, decode: &Decode, state: &mut DecodeState, palette: &Palet
         return;
     };
     let change = match change {
-        Change::Add(added) => match tab_added(recipe, &added, registry) {
+        Change::Add(added) => match tab_added(recipe, r.generators(), &added, registry) {
             Ok(rest) => Change::Add(rest),
             Err(why) => {
                 *refused = Some(why);
