@@ -330,7 +330,9 @@ test("a click on a column a crowded track counts zooms in until the track draws 
   }
 });
 
-test("the crowded column under the pointer is washed across its track, and neither the plot nor the tip is drawn again as the pointer crosses columns", async ({ page }) => {
+/** The crowded column under the pointer washed across its track, the plot and the tip drawn no
+ * more as the pointer crosses columns, and the tip on whole device pixels. */
+async function crossColumns(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const w = window as unknown as { clears: number; fills: number };
     w.clears = 0;
@@ -363,19 +365,41 @@ test("the crowded column under the pointer is washed across its track, and neith
   const before = await page.evaluate(() => (window as unknown as { clears: number }).clears);
   const fills = () => page.evaluate(() => (window as unknown as { fills: number }).fills);
   const filled = await fills();
+  // Chromium counts the layouts: the tip that follows the pointer is moved without one.
+  const cdp = test.info().project.name === "chromium" ? await page.context().newCDPSession(page) : null;
+  await cdp?.send("Performance.enable");
+  const layouts = async () => (cdp ? (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "LayoutCount")!.value : 0);
+  const laidOut = await layouts();
   const xs = new Set<number>();
+  // Where the tip's transform puts it off whole device pixels, in device pixels.
+  const offGrid: number[] = [];
   for (let dx = 1; dx <= 30; dx++) {
     await page.mouse.move(x + dx, top + 12);
     const b = await wash.boundingBox();
     if (b) xs.add(Math.round(b.x));
+    offGrid.push(
+      ...(await view.locator(".reading").evaluate((r) => {
+        const m = new DOMMatrix(getComputedStyle(r).transform);
+        return [m.e, m.f].map((v) => v * devicePixelRatio).filter((v) => !Number.isInteger(v));
+      })),
+    );
   }
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   expect(xs.size, "the wash moves from column to column").toBeGreaterThan(1);
   expect(await page.evaluate(() => (window as unknown as { clears: number }).clears)).toBe(before);
   expect(await fills(), "the tip's line written again").toBe(filled);
+  expect((await layouts()) - laidOut, "layouts as the tip follows the pointer").toBe(0);
+  expect(offGrid, "the tip off whole device pixels, where its text rasterises off the grid").toEqual([]);
   // Off the plot, it goes.
   await page.mouse.move(box.x + box.width / 2, box.y - 40);
   await expect(wash).toBeHidden();
+}
+
+test("the crowded column under the pointer is washed across its track, and neither the plot nor the tip is drawn again as the pointer crosses columns", ({ page }) => crossColumns(page));
+
+test.describe("at two device pixels a CSS pixel", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test("the crowded column under the pointer is washed across its track, the tip on whole device pixels", ({ page }) => crossColumns(page));
 });
 
 test("an item a pixel wide is found with the pointer a pixel or two beside it", async ({ page }) => {

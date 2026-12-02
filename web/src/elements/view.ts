@@ -102,7 +102,7 @@ canvas { display: block; }
   font-size: 13px; opacity: 0; transition: opacity .15s; }
 .hint.shown { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
-.reading { position: absolute; z-index: 1; pointer-events: none; padding: 3px 7px; border-radius: 5px;
+.reading { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; padding: 3px 7px; border-radius: 5px;
   background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); color: var(--ink, CanvasText);
   font-size: 12px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .reading .more { color: var(--ink-2, GrayText); }

@@ -30,6 +30,14 @@ export interface LabelHost {
 /** The tip over a column of counts. */
 export const ZOOM_TIP = "Click to zoom in";
 
+/** Puts the label's box at (x, y) in the plot by its transform alone, as the column's wash is
+ * placed, so a label that follows the pointer lays nothing out as it moves. On whole device pixels,
+ * where left and top would have put it: text translated by a fraction rasterises off the grid. */
+function putAt(box: HTMLElement, x: number, y: number): void {
+  const px = (v: number) => Math.round(v * devicePixelRatio) / devicePixelRatio;
+  box.style.transform = `translate(${px(x)}px, ${px(y)}px)`;
+}
+
 export class PointerLabel {
   readonly #host: LabelHost;
 
@@ -107,8 +115,7 @@ export class PointerLabel {
     box.hidden = false;
     const l = this.#host.plot.layout!;
     const x = Math.max(l.plotLeft, Math.min(l.plotRight - box.offsetWidth, p.x - box.offsetWidth / 2));
-    box.style.left = `${x}px`;
-    box.style.top = `${item.top - LABEL_GAP - box.offsetHeight}px`;
+    putAt(box, x, item.top - LABEL_GAP - box.offsetHeight);
   }
 
   /** The reading of row `row`, placed by placement.ts's rule under the pulse it measures (`span`)
@@ -149,8 +156,7 @@ export class PointerLabel {
       trace: (x0, x1) => this.#host.plot.traceSpans(row, x0, x1),
     });
     if (where.one) this.#fill(box, lines, true);
-    box.style.left = `${where.x}px`;
-    box.style.top = `${where.y}px`;
+    putAt(box, where.x, where.y);
   }
 
   /** The height of a reading of n lines, by n, as the reading's box lays them out: reset with the
