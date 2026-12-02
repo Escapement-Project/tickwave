@@ -43,6 +43,11 @@ view's can. Its Selected tab keeps previous and next.
 
 A part's bits show once each of them fits, so they no longer overlap where one of them is wider.
 
+`tickwave convert` no longer takes `--no-codes`, and the Open page no longer offers to store analog
+values as floats. A conversion stores an analog channel as the instrument's integer codes wherever
+they give back every sample exactly, and as 32-bit floats otherwise. For the Rust crates, the import
+crate's `convert::Settings` has no `codes` field.
+
 ## v0.1.2
 
 Protocol decoding, in the native renderer. Decoders for SWD, JTAG and cJTAG, with JTAG-DP, ADIv5

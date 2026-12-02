@@ -761,7 +761,6 @@ function openPage(): void {
       level: byId<HTMLInputElement>("level").valueAsNumber,
       blockKib: byId<HTMLInputElement>("block").valueAsNumber,
       units,
-      codes: byId<HTMLInputElement>("codes").checked,
       rate: rateRow.hidden ? null : rateField.value.trim() || null,
     };
   }
@@ -1002,7 +1001,6 @@ function openPage(): void {
   function merging(on: boolean): void {
     byId("merge-note").hidden = !on;
     byId("shape-note").hidden = on;
-    byId("codes-row").hidden = on;
     byId("from-col").textContent = on ? "In its recording" : "In the capture";
     if (on) {
       rateRow.hidden = true;

@@ -416,9 +416,6 @@ struct Common {
     /// An analog channel's unit, as `<name>=<unit>`, where the source does not state one.
     #[arg(long = "unit", value_parser = pair)]
     units: Vec<(String, String)>,
-    /// Store analog values as f32 even where exact integer codes reproduce them.
-    #[arg(long)]
-    no_codes: bool,
     /// Move a channel along the time axis, as `<name>=<time>`, such as `SWCLK=-40ns`. A positive
     /// time moves it later. The name is the one stored, after --channel. The time is the source's:
     /// a whole number of its ticks, or a decimal with a unit (s, ms, us, ns, ps), within 0.01 of a
@@ -858,7 +855,6 @@ impl Common {
             level: self.level,
             block_kib: self.block_kib,
             units: self.units.clone(),
-            codes: !self.no_codes,
             offsets: self.offsets.clone(),
             keeps: self.keeps.clone(),
         }

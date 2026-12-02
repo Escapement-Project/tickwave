@@ -151,11 +151,10 @@ test("a sigrok file with a channel left out, one renamed, a title, metadata and 
   await page.locator("#settings summary").click();
   await page.locator("#level").fill("5");
   await page.locator("#block").fill("16");
-  await page.getByLabel(/exact integer codes/).uncheck();
   await page.locator("#meta").fill("probe = verge\n\nsource=sigrok demo ");
   const saved = await save(page);
   const channels = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "A0", "A1=I"].flatMap((c) => ["--channel", c.includes("=") ? c : `${c}=${c}`]);
-  const native = cli(["sigrok", join(DATA, "import/demo-mixed.sr"), ...channels, "--title", "demo, mixed", "--level", "5", "--block-kib", "16", "--no-codes", "--meta", "probe=verge", "--meta", "source=sigrok demo"]);
+  const native = cli(["sigrok", join(DATA, "import/demo-mixed.sr"), ...channels, "--title", "demo, mixed", "--level", "5", "--block-kib", "16", "--meta", "probe=verge", "--meta", "source=sigrok demo"]);
   expect(saved.equals(native), "the saved recording is the CLI's").toBe(true);
 });
 

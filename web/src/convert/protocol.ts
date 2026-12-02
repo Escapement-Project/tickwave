@@ -25,8 +25,6 @@ export interface Settings {
   blockKib: number;
   /** Analog channels' units, by name, where the source states none. */
   units: [string, string][];
-  /** Store analog values as exact integer codes where some reproduce them. */
-  codes: boolean;
   /** A Saleae export's sample rate as typed, such as 50M; null to take the rate its files record,
    * or to infer it from the edges where they record none. */
   rate: string | null;
@@ -38,7 +36,7 @@ export interface Settings {
   keeps: [string, string | null, string | null][];
 }
 
-export const DEFAULTS: Settings = { channels: [], title: null, meta: [], level: 19, blockKib: 1024, units: [], codes: true, rate: null, offsets: [], keeps: [] };
+export const DEFAULTS: Settings = { channels: [], title: null, meta: [], level: 19, blockKib: 1024, units: [], rate: null, offsets: [], keeps: [] };
 
 /** A recording a merge takes, and what to take of it. */
 export interface MergeInput {

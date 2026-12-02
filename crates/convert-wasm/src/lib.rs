@@ -256,7 +256,6 @@ struct Request {
     block_kib: u32,
     #[serde(default)]
     units: Vec<(String, String)>,
-    codes: bool,
     /// A Saleae export's sample rate as typed, such as `50M`: none to take the rate its files
     /// record, or to infer it.
     #[serde(default)]
@@ -384,7 +383,7 @@ pub fn rank(typed: &str, choices: &str) -> Result<String, JsError> {
 
 /// Converts a source as `tickwave convert` does, with the same defaults and checks, so the same
 /// source and settings give the same bytes. `request` is `{kind, files, channels, title, meta,
-/// level, blockKib, units, codes, offsets, keeps}`, as JSON.
+/// level, blockKib, units, rate, offsets, keeps}`, as JSON.
 #[wasm_bindgen]
 pub fn convert(request: &str) -> Result<Converted, JsError> {
     hook();
@@ -395,7 +394,6 @@ pub fn convert(request: &str) -> Result<Converted, JsError> {
         level: r.level,
         block_kib: r.block_kib,
         units: r.units,
-        codes: r.codes,
         offsets: r.offsets,
         keeps: r.keeps,
     };
