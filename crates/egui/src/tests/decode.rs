@@ -2913,6 +2913,50 @@ fn a_recipe_in_another_order_is_taken_as_moves() {
     assert!(!r.recipe_differs(&other, &other));
 }
 
+/// The moves a recipe in another order takes, exactly: the roots' group first, then each group
+/// stacked on a lane in the lanes' order, every lane in a group that moves placed in turn; then
+/// the tables in its order. Tables that share an id are refused before any move. The analyses as
+/// the reader has them, holding a table twice, are not the same tables, and keep their order.
+#[test]
+fn moves_go_group_by_group() {
+    use escapement_tickwave_present::decoding::{Change, Taking};
+    let open = opening(fixture());
+    let adi = "\n[[decode]]\nid = \"adi\"\ndecoder = \"adiv5\"\nversion = 1\n\
+               inputs = { transfers = { analysis = \"swd\" } }\n";
+    let recipe = Recipe::parse(&format!("{SESSIONS_CLOCK}{adi}")).unwrap();
+    let mut r = Running::bind(&open, &registry(), &recipe, &DecodeOptions::default()).unwrap();
+    let mut other = recipe.clone();
+    other.analyses.reverse();
+    let taking = r.recipe_changes(&recipe, &other).unwrap();
+    let Taking::Changes(changes) = taking else {
+        panic!("{taking:?}");
+    };
+    let moves = [(2, 0), (0, 1), (3, 0), (1, 1)].map(|(k, at)| Change::Move(k, at));
+    assert_eq!(changes, moves);
+    let mut twice = other.clone();
+    twice.analyses.push(other.analyses[0].clone());
+    let (mut now, mut refused) = (recipe.clone(), None);
+    assert_eq!(
+        r.take_recipe(&mut now, &twice, &mut refused, &registry()),
+        None
+    );
+    assert_eq!(
+        (refused.as_deref(), &now),
+        (Some("adi: an analysis named adi is already added"), &recipe)
+    );
+    assert_eq!(
+        r.take_recipe(&mut now, &other, &mut refused, &registry()),
+        None
+    );
+    assert_eq!((&refused, &now), (&None, &other));
+    assert_eq!(r.stack_order(), [2, 0, 3, 1]);
+    let mut doubled = other.clone();
+    doubled.analyses.push(other.analyses[0].clone());
+    let mut now = doubled.clone();
+    r.take_recipe(&mut now, &other, &mut refused, &registry());
+    assert_eq!((refused, now), (None, doubled));
+}
+
 /// Analyses added together stop at the first refused: it says why, and none after it joins,
 /// though it would bind alone. One added later that binds clears the refusal.
 #[test]
