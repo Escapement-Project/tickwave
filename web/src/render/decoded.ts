@@ -213,7 +213,6 @@ export interface DrawTracks {
   readonly labelPx: number;
   /** A role's colour, by its name; null for none. */
   readonly roleColour: (name: string) => string | null;
-  readonly hover: Picked | null;
   readonly selected: Picked | null;
 }
 
@@ -499,7 +498,6 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     const y0 = row.top + item.lane * LANE_PX + PAD;
     const y1 = row.top + (item.lane + 1) * LANE_PX - PAD;
     const picked = (s: Picked | null) => s !== null && s.analysis === k && sameKey(s.key, item.key);
-    if (picked(d.hover)) batch.fill(p.wash, x0, y0, x1 - x0, y1 - y0);
     if (picked(d.selected)) batch.stroke(p.ink, 2, x0, y0, x1 - x0, y1 - y0);
     else batch.stroke(item.condition ? p.attention : p.ink2, 1, x0, y0, x1 - x0, y1 - y0, dashed);
     const room = x1 - x0 - 2 * PAD;

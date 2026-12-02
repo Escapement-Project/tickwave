@@ -71,6 +71,7 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
 .key svg { vertical-align: middle; margin-right: 5px; }
 .plot { position: relative; flex: 1 1 auto; min-height: 0; touch-action: pan-y; cursor: crosshair; }
 .column-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
+.box-wash { position: absolute; left: 0; top: 0; pointer-events: none; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
 .plot:focus-visible { outline-offset: -2px; border-radius: 4px; }
 .plot.panning { cursor: grabbing; }
 canvas { display: block; }
@@ -193,7 +194,7 @@ const HTML = `
   </div>
   <div class="split"><div class="main">
   <div class="record-line" part="record-line" hidden></div>
-  <div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas aria-hidden="true"></canvas><div class="column-wash" aria-hidden="true" hidden></div><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div>
+  <div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas aria-hidden="true"></canvas><div class="column-wash" aria-hidden="true" hidden></div><div class="box-wash" aria-hidden="true" hidden></div><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div>
   </div></div>
   </div>
   <div class="readout" part="readout" aria-live="polite"></div>
@@ -331,6 +332,11 @@ export class TickwaveView extends TickwaveElement {
   /** Its transform and height as last written. */
   #washAt = "";
   #washHeight = -1;
+  /** The wash over the box under the pointer, an element over the plot as the column's is, so
+   * moving onto a box draws no plot. */
+  readonly #boxWash: HTMLElement;
+  /** Its place and size as last written. */
+  #boxWashAt = "";
   readonly #editor: ShapingEditor;
   readonly #prober: Prober;
   readonly #label: PointerLabel;
@@ -472,6 +478,7 @@ export class TickwaveView extends TickwaveElement {
     this.#viewer = this.root.querySelector(".viewer")!;
     this.#plotBox = this.root.querySelector(".plot")!;
     this.#columnWash = this.root.querySelector(".column-wash")!;
+    this.#boxWash = this.root.querySelector(".box-wash")!;
     this.#steps = this.root.querySelector(".steps")!;
     this.#key = this.root.querySelector(".key")!;
     this.#kind = this.root.querySelector(".kind")!;
@@ -1187,6 +1194,7 @@ export class TickwaveView extends TickwaveElement {
     plot.decodedPaint = new Map();
     plot.decodedRoles = [];
     plot.hoverItem = null;
+    this.#placeBoxWash();
     this.#selectItem(null);
     this.#panel.reset();
     this.#showRecordLine(null, true);
@@ -2824,10 +2832,11 @@ export class TickwaveView extends TickwaveElement {
       this.#hoverBox = null;
       this.#hoverColumn = null;
       this.#placeWash();
-      if (this.#plot.hoverRow !== null || this.#plot.hoverNote !== null || this.#plot.hoverItem !== null) {
+      this.#plot.hoverItem = null;
+      this.#placeBoxWash();
+      if (this.#plot.hoverRow !== null || this.#plot.hoverNote !== null) {
         this.#plot.hoverRow = null;
         this.#plot.hoverNote = null;
-        this.#plot.hoverItem = null;
         this.#plot.invalidate();
       }
     });
@@ -2941,10 +2950,13 @@ export class TickwaveView extends TickwaveElement {
       this.#hoverColumn = column;
       this.#placeWash();
     }
-    if (row !== this.#plot.hoverRow || note !== this.#plot.hoverNote || !sameItem(was, item)) {
+    if (!sameItem(was, item)) {
+      this.#plot.hoverItem = item;
+      this.#placeBoxWash();
+    }
+    if (row !== this.#plot.hoverRow || note !== this.#plot.hoverNote) {
       this.#plot.hoverRow = row;
       this.#plot.hoverNote = note;
-      this.#plot.hoverItem = item;
       this.#plot.invalidate();
     }
   }
@@ -2956,6 +2968,23 @@ export class TickwaveView extends TickwaveElement {
     const p = this.#prober.pointer;
     if (p && !this.#drag) this.#hover(p.x, p.y);
     this.#placeWash();
+    this.#placeBoxWash();
+  }
+
+  /** The wash over the item under the pointer, where the plot drew its box last. */
+  #placeBoxWash(): void {
+    const el = this.#boxWash;
+    const item = this.#plot.hoverItem;
+    const b = item && this.#plot.boxOf(item);
+    if (!b) {
+      if (!el.hidden) el.hidden = true;
+      return;
+    }
+    if (el.hidden) el.hidden = false;
+    const at = `${b.x0} ${b.y0} ${b.x1 - b.x0} ${b.y1 - b.y0}`;
+    if (at === this.#boxWashAt) return;
+    this.#boxWashAt = at;
+    Object.assign(el.style, { transform: `translate(${b.x0}px, ${b.y0}px)`, width: `${b.x1 - b.x0}px`, height: `${b.y1 - b.y0}px` });
   }
 
   /** The wash over `#hoverColumn`, across its track, where the plot draws them now. */

@@ -538,18 +538,38 @@ test("the decode paints SWDIO in the look of who drives each part of its transfe
   }
 });
 
-test("the pointer washes the box it is on, and a click selects the item, outlined in ink, with tickwave-item", async ({ page }) => {
+test("the pointer washes the box it is on without a plot draw, and a click selects the item, outlined in ink, with tickwave-item", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { clears: number };
+    w.clears = 0;
+    const clear = CanvasRenderingContext2D.prototype.clearRect;
+    CanvasRenderingContext2D.prototype.clearRect = function (...a) {
+      w.clears++;
+      return clear.apply(this, a);
+    };
+  });
   // The panel the click opens under the rows, so the plot keeps its width and the outline its place.
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("--tickwave-panel-beside: none")}`);
   const box = await canvasBox(view);
   const x = await xOf(view, 377_120_000);
   const top = await laneTop(view, 0);
-  // A patch inside the box, under no text: its right part, near its bottom.
-  const xEnd = await xOf(view, 377_138_000);
-  const inside = () => pixels(view, xEnd - 6, top + 17, 3, 2);
-  const before = await inside();
+  const wash = view.locator(".box-wash");
+  // Onto the box along its lane from before the transfer, where the lane draws nothing: the wash
+  // comes, and the plot draws nothing for it.
+  await page.mouse.move(box.x + (await xOf(view, 377_010_000)), box.y + top + 12);
+  await expect(wash).toBeHidden();
+  await settled(view);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const clears = () => page.evaluate(() => (window as unknown as { clears: number }).clears);
+  const drawn = await clears();
   await page.mouse.move(box.x + x, box.y + top + 12);
-  await expect.poll(async () => JSON.stringify(await inside())).not.toBe(JSON.stringify(before));
+  await expect(wash).toBeVisible();
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  expect(await clears()).toBe(drawn);
+  // Over the box under the pointer, inside the lane's first row.
+  const at = (await wash.boundingBox())!;
+  expect(at.x <= box.x + x && box.x + x <= at.x + at.width, JSON.stringify(at)).toBe(true);
+  expect(at.y >= box.y + top && at.y + at.height <= box.y + top + 24, JSON.stringify(at)).toBe(true);
   const edge = () => pixels(view, x, top + 4, 1, 1);
   const unselected = (await edge())[0];
   await view.evaluate((v) => {

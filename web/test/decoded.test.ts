@@ -92,7 +92,6 @@ function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, p
     font: () => "",
     labelPx: 12,
     roleColour: () => null,
-    hover: null,
     selected: null,
   };
   drawTracks(d);
@@ -193,7 +192,6 @@ function names(label: string, row: string, second: string, plotLeft: number): Ma
     font: () => "",
     labelPx: 12,
     roleColour: () => null,
-    hover: null,
     selected: null,
   };
   drawTracks(d);
@@ -226,7 +224,6 @@ test("a wire analysis's parts row is named in the names column, in a lane of its
     font: () => "",
     labelPx: 12,
     roleColour: () => null,
-    hover: null,
     selected: null,
   });
   assert.equal(PARTS_ROW, "bits");
@@ -338,7 +335,6 @@ test("a row of more than one lane is bracketed beside the plot down its lanes, n
       font: () => "",
       labelPx: 12,
       roleColour: () => null,
-      hover: null,
       selected: null,
     });
     return fills.filter((f) => f.x === 196).map((f) => [f.y, f.w, f.h, f.style]);
@@ -402,7 +398,6 @@ test("a crowded track draws its summary rows' items as boxes beside its other ro
       font: () => "",
       labelPx: 12,
       roleColour: () => null,
-      hover: null,
       selected,
     };
     const boxes = drawTracks(d);

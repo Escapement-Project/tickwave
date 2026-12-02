@@ -37,7 +37,7 @@ import {
   type DigitalColumns,
   type Grid,
 } from "./columns.ts";
-import { boxAt, DASH, drawTracks, PALE, trackGutter, trackHeight, trackName, type Box, type DecodedPaint, type KeptAnswers, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
+import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, trackName, type Box, type DecodedPaint, type KeptAnswers, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
 import { fitName } from "./fit.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
@@ -385,7 +385,8 @@ export class Plot {
   /** A decode is binding: the layout holds, as for an analog row's base, so the first frame has
    * every track's rows. */
   decodeHeld = false;
-  /** The item under the pointer, washed, and the item selected, outlined. */
+  /** The item under the pointer, which the view washes over the plot, and the item selected,
+   * outlined. */
   hoverItem: Picked | null = null;
   selectedItem: Picked | null = null;
   /** The roles a decode's parts are painted by, beside the sidecar's: each analysis's, by name. */
@@ -764,6 +765,11 @@ export class Plot {
     return this.view.start + (x - l.plotLeft) * this.perPx;
   }
 
+  /** The box the tracks drew last for `item`, where they drew one. */
+  boxOf(item: Picked): Box | null {
+    return this.#boxes.find((b) => b.analysis === item.analysis && sameKey(b.key, item.key)) ?? null;
+  }
+
   hit(x: number, y: number): Hit {
     const l = this.layout;
     if (!l) return { area: "none" };
@@ -969,7 +975,6 @@ export class Plot {
             font: (px, weight, family) => this.#font(px, weight, family),
             labelPx: this.config.labelPx,
             roleColour: (name) => this.#decodedLook(name)?.colour ?? null,
-            hover: this.hoverItem,
             selected: this.selectedItem,
           })
         : [];
