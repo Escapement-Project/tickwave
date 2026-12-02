@@ -484,7 +484,9 @@ turns on, such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the role 
 part of its analysis's items. Input not decoded yet is hatched, and lost input shaded. A condition
 is outlined in the attention ink, and a window decoded ahead of the pass is pale and dashed, its
 paint on the wire too. After a change of settings the window on screen decodes so at once, and is
-exact once the pass has passed it.
+exact once the pass has passed it. A window decoded again fills in a lane at a time: each lane draws
+its new items once its own decoder has decoded past the window, the wire's first, and a lane stacked
+on it keeps what it drew until its own has.
 
 A recording whose bundle has the tables can lay its tracks out from its first frame when the page
 gives neither `annotations` nor `annotationsText`. A bundle that holds a decode record (DECODING.md,
