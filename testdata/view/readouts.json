@@ -171,6 +171,27 @@
         {"fn":"clock_note","args":{"stats":{"count":7,"median":27,"min":27,"max":27,"used":7,"runs":1,"span":27}},"expect":"mean of 7 periods"},
         {"fn":"clock_note","args":{"stats":{"count":32,"median":27,"min":27,"max":27,"used":31,"runs":1,"span":27}},"expect":"mean of 31 of 32 periods"}
       ]
+    },
+    {
+      "name": "past i128: a figure whose arithmetic would pass 2^127 \u2212 1 reads \u2013, at each step it can, beside the last value that doesn't",
+      "rows": [
+        {"fn":"format_value","args":{"value":1.7014118346046923e38,"resolution":null,"unit":"V"},"expect":"170100000000000000000000000000\u00a0GV","note":"1.7014118346046923e38 is 17014118346046923 × 10^22 = 170141183460469230000000000000000000000, under 2^127 \u2212 1 = 170141183460469231731687303715884105727. Four figures: 1701 × 10^35."},
+        {"fn":"format_value","args":{"value":1.7014118346046927e38,"resolution":null,"unit":"V"},"expect":"\u2013","note":"The next double up: its numerator, 170141183460469270000000000000000000000, passes it."},
+        {"fn":"format_value","args":{"value":1e-38,"resolution":1e-9,"unit":"A"},"expect":"0\u00a0nA","note":"1e-38 is 1 / 10^38, a denominator under the bound; to the step's 1 nA it is 0."},
+        {"fn":"format_value","args":{"value":1e-39,"resolution":1e-9,"unit":"A"},"expect":"\u2013","note":"1e-39's denominator, 10^39, passes it."},
+        {"fn":"format_value","args":{"value":0.5,"resolution":1e37,"unit":"V"},"expect":"0\u00a0GV","note":"0.5 is 5/10. Rounded at the step's place, 10^37, it is divided by 10 × 10^37 = 10^38, under the bound: 0."},
+        {"fn":"format_value","args":{"value":0.5,"resolution":1e38,"unit":"V"},"expect":"\u2013","note":"At a step of 1e38 the divisor is 10 × 10^38 = 10^39, past it."},
+        {"fn":"format_value","args":{"value":1,"resolution":1e-38,"unit":"V"},"expect":"1.00000000000000000000000000000000000000\u00a0V","note":"1 at a step of 1e-38 is scaled to 1 × 10^38, under the bound: 38 decimals of a volt."},
+        {"fn":"format_value","args":{"value":2,"resolution":1e-38,"unit":"V"},"expect":"\u2013","note":"2 at that step is scaled to 2 × 10^38, past it."},
+        {"fn":"format_rate","args":{"periods":9007199254740991,"span":1,"timebase":[1000000000,1],"runs":18889465931478},"expect":"0\u00a0GHz","note":"2^53 \u2212 1 periods at 1 GHz: n = 9007199254740991 × 10^9. The place takes n × runs × 1: at 18889465931478 runs, 170141183460463980967443814698000000000, under the bound."},
+        {"fn":"format_rate","args":{"periods":9007199254740991,"span":1,"timebase":[1000000000,1],"runs":18889465931479},"expect":"\u2013","note":"One run more passes it."},
+        {"fn":"format_clock_period","args":{"stats":{"count":1,"median":1,"min":1,"max":1,"used":1,"runs":2097152,"span":1},"timebase":[1,9007199254740991],"step":[9007199254740991,1]},"expect":"0\u00a0s","note":"The place takes runs × the step's numerator × the timebase's denominator: 2097152 × (2^53 \u2212 1)^2, under the bound."},
+        {"fn":"format_clock_period","args":{"stats":{"count":1,"median":1,"min":1,"max":1,"used":1,"runs":2097153,"span":1},"timebase":[1,9007199254740991],"step":[9007199254740991,1]},"expect":"\u2013","note":"2097153 runs pass it."},
+        {"fn":"format_interval","args":{"ticks":1701411,"timebase":[9007199254740991,1],"step":[1,9007199254740991]},"expect":"188.89456665505124243138\u00a0ps","note":"A source's tick of 1 / (2^53 \u2212 1)^2 s puts the last digit at 10^-32 s, so 1701411 ticks are scaled to 1701411 × 10^32, under the bound."},
+        {"fn":"format_interval","args":{"ticks":1701412,"timebase":[9007199254740991,1],"step":[1,9007199254740991]},"expect":"\u2013","note":"1701412 ticks are scaled past it."},
+        {"fn":"format_marks","args":{"top":1e38,"bottom":0,"place":37,"unit":"V"},"expect":["100000000000000000000000000000\u00a0GV","0\u00a0GV"],"note":"1e38 at place 37 is 10: both marks in the unit it picks."},
+        {"fn":"format_marks","args":{"top":2e38,"bottom":0,"place":37,"unit":"V"},"expect":["\u2013","\u2013"],"note":"2e38's numerator passes the bound: both marks read \u2013."}
+      ]
     }
   ]
 }

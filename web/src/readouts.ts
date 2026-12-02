@@ -3,6 +3,12 @@
 // Arithmetic is exact (BigInt rationals), so a digit count never depends on how a float happened
 // to round. A number is shown by rounding it at a "place", a power of ten; the place is chosen
 // from the number's resolution, and the unit from the rounded number's magnitude.
+//
+// Every number on the way is held to the range of a 128-bit signed integer, as the view core's
+// readouts hold theirs: a figure whose arithmetic would pass it reads `PAST`. The steps held are
+// an f64's numerator or denominator, a rounding's scaled numerator or denominator, and the
+// products a rate or a mean period places its digits by. A rounding's quotient, at most its
+// scaled numerator, never passes it.
 
 import type { MeasureKind } from "./annotations.ts";
 import type { Ratio } from "./source.ts";
@@ -10,6 +16,30 @@ import { lowerBound } from "./search.ts";
 
 export const NBSP = " ";
 export const MINUS = "−";
+/** What a figure reads where a step of its arithmetic would pass the range of an i128. */
+export const PAST = "\u2013";
+
+const I128_MAX = (1n << 127n) - 1n;
+const I128_MIN = -(1n << 127n);
+
+/** Thrown by a step past the range of an i128, and caught where a figure is written. */
+class Past extends Error {}
+
+/** `x`, where it lies in the range of an i128. */
+function held(x: bigint): bigint {
+  if (x > I128_MAX || x < I128_MIN) throw new Past();
+  return x;
+}
+
+/** `write()`, or `past` where a step of it passes the range of an i128. */
+function figure<T>(write: () => T, past: T): T {
+  try {
+    return write();
+  } catch (e) {
+    if (e instanceof Past) return past;
+    throw e;
+  }
+}
 
 export interface Unit {
   readonly exp: number;
@@ -54,7 +84,8 @@ function pow10(e: number): bigint {
   return 10n ** BigInt(e);
 }
 
-/** Exactly the decimal a finite number prints as, as a fraction n / d with d > 0. */
+/** Exactly the decimal a finite number prints as, as a fraction n / d with d > 0, each held to
+ * the range of an i128. */
 export function rational(x: number): [bigint, bigint] {
   const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(x));
   if (!m) throw new RangeError(`${x} is not finite`);
@@ -62,8 +93,8 @@ export function rational(x: number): [bigint, bigint] {
   let n = BigInt(int + frac);
   const e = Number(exp) - frac.length;
   let d = 1n;
-  if (e >= 0) n *= pow10(e);
-  else d = pow10(-e);
+  if (e >= 0) n = held(n * pow10(e));
+  else d = held(pow10(-e));
   return [sign ? -n : n, d];
 }
 
@@ -82,9 +113,10 @@ export function placeOf(n: bigint, d: bigint): number {
   return p;
 }
 
-/** n / (d * 10^p), rounded to an integer, halves away from zero. Requires d > 0. */
+/** n / (d * 10^p), rounded to an integer, halves away from zero. Requires d > 0. d * 10^p and
+ * n * 10^-p are held to the range of an i128. */
 export function roundAt(n: bigint, d: bigint, p: number): bigint {
-  const [a, b] = p >= 0 ? [n, d * pow10(p)] : [n * pow10(-p), d];
+  const [a, b] = p >= 0 ? [n, held(d * pow10(p))] : [held(n * pow10(-p)), d];
   const neg = a < 0n;
   const abs = neg ? -a : a;
   const q = (2n * abs + b) / (2n * b);
@@ -141,7 +173,7 @@ export function tickPlace(timebase: Ratio, step: Ratio = ONE): number {
  */
 export function formatInterval(ticks: number, timebase: Ratio, step: Ratio = ONE): string {
   const p = tickPlace(timebase, step);
-  return formatScaled(roundAt(big(ticks) * big(timebase.den), big(timebase.num), p), p, TIME_UNITS);
+  return figure(() => formatScaled(roundAt(held(big(ticks) * big(timebase.den)), big(timebase.num), p), p, TIME_UNITS), PAST);
 }
 
 /**
@@ -150,7 +182,7 @@ export function formatInterval(ticks: number, timebase: Ratio, step: Ratio = ONE
  */
 export function formatSourceInterval(ticks: number, timebase: Ratio, m: Ratio): string {
   const p = tickPlace(timebase, m);
-  return formatScaled(roundAt(big(ticks) * big(m.num) * big(timebase.den), big(m.den) * big(timebase.num), p), p, TIME_UNITS);
+  return figure(() => formatScaled(roundAt(held(big(ticks) * big(m.num) * big(timebase.den)), held(big(m.den) * big(timebase.num)), p), p, TIME_UNITS), PAST);
 }
 
 /**
@@ -162,11 +194,13 @@ export function formatBrief(ticks: number, timebase: Ratio, step: Ratio = ONE): 
   const d = big(timebase.num);
   const tick = tickPlace(timebase, step);
   if (n === 0n) return formatScaled(0n, tick, TIME_UNITS);
-  let p = Math.max(placeOf(n, d) - 2, tick);
-  let scaled = roundAt(n, d, p);
-  // Rounding up can add a digit (999.6 ms to 1000 ms): one place coarser then.
-  if (scaled >= 1000n) scaled = roundAt(n, d, ++p);
-  return formatScaled(ticks < 0 ? -scaled : scaled, p, TIME_UNITS);
+  return figure(() => {
+    let p = Math.max(placeOf(held(n), d) - 2, tick);
+    let scaled = roundAt(n, d, p);
+    // Rounding up can add a digit (999.6 ms to 1000 ms): one place coarser then.
+    if (scaled >= 1000n) scaled = roundAt(n, d, ++p);
+    return formatScaled(ticks < 0 ? -scaled : scaled, p, TIME_UNITS);
+  }, PAST);
 }
 
 /**
@@ -181,11 +215,13 @@ export function formatBrief(ticks: number, timebase: Ratio, step: Ratio = ONE): 
  */
 export function formatRate(periods: number, span: number, timebase: Ratio, runs = 1, step: Ratio = ONE): string | null {
   if (periods <= 0 || span <= 0 || runs <= 0) return null;
-  const n = big(periods) * big(timebase.num);
-  const d = big(span) * big(timebase.den);
-  // Each run's span is wrong by less than one tick of the source: `step` of these ticks.
-  const p = placeOf(n * big(runs) * big(step.num), d * big(span) * big(step.den));
-  return formatScaled(roundAt(n, d, p), p, RATE_UNITS);
+  return figure(() => {
+    const n = held(big(periods) * big(timebase.num));
+    const d = held(big(span) * big(timebase.den));
+    // Each run's span is wrong by less than one tick of the source: `step` of these ticks.
+    const p = placeOf(held(n * big(runs) * big(step.num)), held(d * big(span) * big(step.den)));
+    return formatScaled(roundAt(n, d, p), p, RATE_UNITS);
+  }, PAST);
 }
 
 /**
@@ -195,10 +231,12 @@ export function formatRate(periods: number, span: number, timebase: Ratio, runs 
  */
 export function formatMeanPeriod(periods: number, span: number, timebase: Ratio, runs = 1, step: Ratio = ONE): string | null {
   if (periods <= 0 || span <= 0 || runs <= 0) return null;
-  const n = big(span) * big(timebase.den);
-  const d = big(periods) * big(timebase.num);
-  const p = placeOf(big(runs) * big(step.num) * big(timebase.den), d * big(step.den));
-  return formatScaled(roundAt(n, d, p), p, TIME_UNITS);
+  return figure(() => {
+    const n = held(big(span) * big(timebase.den));
+    const d = held(big(periods) * big(timebase.num));
+    const p = placeOf(held(big(runs) * big(step.num) * big(timebase.den)), held(d * big(step.den)));
+    return formatScaled(roundAt(n, d, p), p, TIME_UNITS);
+  }, PAST);
 }
 
 /**
@@ -207,16 +245,22 @@ export function formatMeanPeriod(periods: number, span: number, timebase: Ratio,
  * values states no resolution, and gets four significant figures unless it states otherwise.
  */
 export function formatValue(value: number, resolution: number | null, unit: string, significant?: number): string {
-  const [n, d] = rational(value);
-  const figures = significant ?? (resolution !== null && resolution > 0 ? undefined : 4);
-  let p = -Infinity;
-  if (resolution !== null && resolution > 0) {
-    const [rn, rd] = rational(resolution);
-    p = placeOf(rn, rd);
-  }
-  // Zero has no leading digit to count figures from: it keeps to the code step where there is one.
-  if (figures !== undefined && (n !== 0n || p === -Infinity)) p = Math.max(p, n === 0n ? 0 : placeOf(n < 0n ? -n : n, d) - (figures - 1));
-  return formatScaled(roundAt(n, d, p), p, prefixedUnits(unit));
+  if (!Number.isFinite(value)) throw new RangeError(`${value} is not finite`);
+  const stepped = resolution !== null && resolution > 0;
+  if (stepped && !Number.isFinite(resolution)) throw new RangeError(`${resolution} is not finite`);
+  return figure(() => {
+    const [n, d] = rational(value);
+    const figures = significant ?? (stepped ? undefined : 4);
+    let p = -Infinity;
+    if (stepped) {
+      const [rn, rd] = rational(resolution);
+      p = placeOf(rn, rd);
+    }
+    // Zero has no leading digit to count figures from: it keeps to the code step where there is
+    // one.
+    if (figures !== undefined && (n !== 0n || p === -Infinity)) p = Math.max(p, n === 0n ? 0 : placeOf(n < 0n ? -n : n, d) - (figures - 1));
+    return formatScaled(roundAt(n, d, p), p, prefixedUnits(unit));
+  }, PAST);
 }
 
 const COUNT = new Intl.NumberFormat("en");
@@ -486,23 +530,30 @@ export function countEdges(ticks: ArrayLike<number>, start: number, end: number)
 
 /** A value known to be a multiple of 10^place (an axis label), in `unit` with an SI prefix. */
 export function formatAt(value: number, place: number, unit: string): string {
-  const [n, d] = rational(value);
-  return formatScaled(roundAt(n, d, place), place, prefixedUnits(unit));
+  if (!Number.isFinite(value)) throw new RangeError(`${value} is not finite`);
+  return figure(() => {
+    const [n, d] = rational(value);
+    return formatScaled(roundAt(n, d, place), place, prefixedUnits(unit));
+  }, PAST);
 }
 
 /**
  * A value range's two marks, each a multiple of 10^place (an axis's labels), in the one unit the
- * larger magnitude picks, so both read alike: 0 to 2.0 mA is "2.0 mA" and "0.0 mA".
+ * larger magnitude picks, so both read alike: 0 to 2.0 mA is "2.0 mA" and "0.0 mA". Both read
+ * `PAST` where either one's arithmetic passes the range of an i128.
  */
 export function formatMarks(top: number, bottom: number, place: number, unit: string): [string, string] {
-  const units = prefixedUnits(unit);
-  const [tn, td] = rational(top);
-  const [bn, bd] = rational(bottom);
-  const t = roundAt(tn, td, place);
-  const b = roundAt(bn, bd, place);
-  const abs = (x: bigint) => (x < 0n ? -x : x);
-  const u = unitFor(abs(t) >= abs(b) ? t : b, place, units);
-  return [formatScaled(t, place, units, u), formatScaled(b, place, units, u)];
+  if (!Number.isFinite(top) || !Number.isFinite(bottom)) throw new RangeError(`${top} or ${bottom} is not finite`);
+  return figure<[string, string]>(() => {
+    const units = prefixedUnits(unit);
+    const [tn, td] = rational(top);
+    const [bn, bd] = rational(bottom);
+    const t = roundAt(tn, td, place);
+    const b = roundAt(bn, bd, place);
+    const abs = (x: bigint) => (x < 0n ? -x : x);
+    const u = unitFor(abs(t) >= abs(b) ? t : b, place, units);
+    return [formatScaled(t, place, units, u), formatScaled(b, place, units, u)];
+  }, [PAST, PAST]);
 }
 
 /** 1, 2 or 5 times a power of ten, the smallest not below x > 0, and that power's exponent. */

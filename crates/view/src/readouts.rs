@@ -1,18 +1,20 @@
 //! Readouts: times, rates and values shown with the digits their source supports and no more.
 //! A port of web/src/readouts.ts, with the same inputs and outputs.
 //!
-//! Arithmetic is exact (big-integer rationals), so a digit count never depends on how a float
+//! Arithmetic is exact (rationals of i128), so a digit count never depends on how a float
 //! happened to round. A number is shown by rounding it at a "place", a power of ten; the place is
 //! chosen from the number's resolution, and the unit from the rounded number's magnitude. An f64
 //! goes in as the decimal it prints as, its shortest round-trip digits, as the web's `String(x)`
 //! gives them.
+//!
+//! Every number on the way is held to i128: a figure whose arithmetic would pass it reads `PAST`.
+//! The web's readouts refuse at the same steps: an f64's numerator or denominator, a rounding's
+//! scaled numerator or denominator, and the products a rate or a mean period places its digits
+//! by. A rounding's quotient, at most its scaled numerator, never passes it.
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
 
 use escapement_tickwave_format::model::{Exact, Ratio};
-use num_bigint::BigInt;
-use num_traits::{Signed, Zero};
 
 use crate::js;
 
@@ -68,38 +70,46 @@ pub fn prefixed_units(unit: &str) -> Vec<Unit> {
     .collect()
 }
 
-fn pow10(e: u32) -> BigInt {
-    BigInt::from(10u8).pow(e)
+/// What a figure reads where a step of its arithmetic would pass i128.
+pub const PAST: &str = "\u{2013}";
+
+fn pow10(e: u32) -> Option<i128> {
+    10i128.checked_pow(e)
+}
+
+/// `x` × 10^e; None past i128.
+fn scaled(x: i128, e: u32) -> Option<i128> {
+    match x {
+        0 => Some(0),
+        _ => x.checked_mul(pow10(e)?),
+    }
 }
 
 /// Exactly the decimal a finite number prints as, as a fraction n / d with d > 0. None for a
-/// number that isn't finite.
-pub fn rational(x: f64) -> Option<(BigInt, BigInt)> {
+/// number that isn't finite, or whose numerator or denominator passes i128.
+pub fn rational(x: f64) -> Option<(i128, i128)> {
     if !x.is_finite() {
         return None;
     }
     if x == 0.0 {
-        return Some((BigInt::ZERO, BigInt::from(1u8)));
+        return Some((0, 1));
     }
     let (digits, n) = js::shortest(x);
-    let mut num: BigInt = digits.parse().expect("decimal digits");
+    let num: i128 = digits.parse().expect("decimal digits");
     let e = n - digits.len() as i32;
-    let mut den = BigInt::from(1u8);
-    if e >= 0 {
-        num *= pow10(e.unsigned_abs());
-    } else {
-        den = pow10(e.unsigned_abs());
-    }
+    let (num, den) = match e >= 0 {
+        true => (scaled(num, e.unsigned_abs())?, 1),
+        false => (num, scaled(1, e.unsigned_abs())?),
+    };
     Some((if x < 0.0 { -num } else { num }, den))
 }
 
-/// n/d compared with 10^p. Requires n, d > 0.
-fn cmp_pow10(n: &BigInt, d: &BigInt, p: i32) -> Ordering {
-    if p >= 0 {
-        n.cmp(&(d * pow10(p.unsigned_abs())))
-    } else {
-        (n * pow10(p.unsigned_abs())).cmp(d)
-    }
+/// Whether n/d is below 10^p, for n, d > 0. Divided, never multiplied, so nothing passes u128:
+/// for whole numbers, n < d × 10^p exactly when ⌊n / 10^p⌋ < d, and n × 10^q < d when
+/// n < ⌈d / 10^q⌉.
+fn below_pow10(n: u128, d: u128, p: i32) -> bool {
+    let t = 10u128.pow(p.unsigned_abs());
+    if p >= 0 { n / t < d } else { n < d.div_ceil(t) }
 }
 
 /// The exponent of the largest power of ten not larger than n/d, for n/d > 0.
@@ -107,32 +117,34 @@ fn cmp_pow10(n: &BigInt, d: &BigInt, p: i32) -> Ordering {
 /// # Panics
 ///
 /// If n or d is not positive.
-pub fn place_of(n: &BigInt, d: &BigInt) -> i32 {
-    assert!(
-        n.is_positive() && d.is_positive(),
-        "place_of needs a positive ratio"
-    );
+pub fn place_of(n: u128, d: u128) -> i32 {
+    assert!(n > 0 && d > 0, "place_of needs a positive ratio");
     // The difference in digit counts is the place or one above it, never below.
-    let mut p = n.to_string().len() as i32 - d.to_string().len() as i32;
-    if cmp_pow10(n, d, p) == Ordering::Less {
+    let mut p = n.ilog10() as i32 - d.ilog10() as i32;
+    if below_pow10(n, d, p) {
         p -= 1;
     }
     p
 }
 
-/// n / (d × 10^p), rounded to an integer, halves away from zero. Requires d > 0.
-pub fn round_at(n: &BigInt, d: &BigInt, p: i32) -> BigInt {
-    let (a, b) = if p >= 0 {
-        (n.clone(), d * pow10(p.unsigned_abs()))
-    } else {
-        (n * pow10(p.unsigned_abs()), d.clone())
+/// n / (d × 10^p), rounded to an integer, halves away from zero. Requires d > 0. None where
+/// d × 10^p or n × 10^-p passes i128.
+pub fn round_at(n: i128, d: i128, p: i32) -> Option<i128> {
+    let (a, b) = match p >= 0 {
+        true => (n, scaled(d, p.unsigned_abs())?),
+        false => (scaled(n, p.unsigned_abs())?, d),
     };
-    let q = (BigInt::from(2u8) * a.abs() + &b) / (BigInt::from(2u8) * b);
-    if a.is_negative() { -q } else { q }
+    let (abs, b) = (a.unsigned_abs(), b.unsigned_abs());
+    let r = abs % b;
+    let q = abs / b + u128::from(r >= b - r);
+    match a < 0 {
+        true => 0i128.checked_sub_unsigned(q),
+        false => i128::try_from(q).ok(),
+    }
 }
 
-fn digits_at(scaled: &BigInt, p: i32, unit: &Unit) -> String {
-    let mut s = scaled.magnitude().to_string();
+fn digits_at(scaled: i128, p: i32, unit: &Unit) -> String {
+    let mut s = scaled.unsigned_abs().to_string();
     if p >= unit.exp {
         if s != "0" {
             s.push_str(&"0".repeat((p - unit.exp) as usize));
@@ -144,7 +156,7 @@ fn digits_at(scaled: &BigInt, p: i32, unit: &Unit) -> String {
         }
         s.insert(s.len() - decimals, '.');
     }
-    let sign = if scaled.is_negative() {
+    let sign = if scaled < 0 {
         MINUS.to_string()
     } else {
         String::new()
@@ -153,23 +165,24 @@ fn digits_at(scaled: &BigInt, p: i32, unit: &Unit) -> String {
 }
 
 /// The unit for `scaled` × 10^p: the largest not above its magnitude.
-pub fn unit_for<'a>(scaled: &BigInt, p: i32, units: &'a [Unit]) -> &'a Unit {
+pub fn unit_for(scaled: i128, p: i32, units: &[Unit]) -> &Unit {
     let last = units.last().expect("at least one unit");
-    if scaled.is_zero() {
+    if scaled == 0 {
         return units.iter().find(|u| u.exp <= p).unwrap_or(last);
     }
-    let abs = scaled.magnitude();
+    let abs = scaled.unsigned_abs();
     units
         .iter()
         .find(|u| {
             let step = u.exp - p;
-            step <= 0 || *abs >= *pow10(step.unsigned_abs()).magnitude()
+            // A power past i128 is past every magnitude.
+            step <= 0 || pow10(step.unsigned_abs()).is_some_and(|t| abs >= t.unsigned_abs())
         })
         .unwrap_or(last)
 }
 
 /// `scaled` × 10^p, in `unit` or the unit its magnitude picks.
-pub fn format_scaled(scaled: &BigInt, p: i32, units: &[Unit], unit: Option<&Unit>) -> String {
+pub fn format_scaled(scaled: i128, p: i32, units: &[Unit], unit: Option<&Unit>) -> String {
     digits_at(
         scaled,
         p,
@@ -177,8 +190,14 @@ pub fn format_scaled(scaled: &BigInt, p: i32, units: &[Unit], unit: Option<&Unit
     )
 }
 
-fn big(x: impl Into<BigInt>) -> BigInt {
+fn big(x: impl Into<i128>) -> i128 {
     x.into()
+}
+
+/// The product of `factors`, each at least 1, for `place_of`; None past i128.
+fn product(factors: &[i128]) -> Option<u128> {
+    let p = (factors.iter()).try_fold(1i128, |p, &f| p.checked_mul(f))?;
+    Some(p.unsigned_abs())
 }
 
 /// The place of one tick: the largest power of ten not larger than a tick's length. An interval
@@ -187,9 +206,10 @@ fn big(x: impl Into<BigInt>) -> BigInt {
 /// tick of the reading's source spans, its `m` (FORMAT.md, "Times"): 1 for a recording of one
 /// source, a ratio where a source's tick is not a whole number of the recording's.
 pub fn tick_place(timebase: Ratio, step: Ratio) -> i32 {
+    let wide = |a: u64, b: u64| u128::from(a) * u128::from(b);
     place_of(
-        &(big(timebase.den()) * big(step.num())),
-        &(big(timebase.num()) * big(step.den())),
+        wide(timebase.den(), step.num()),
+        wide(timebase.num(), step.den()),
     )
 }
 
@@ -198,8 +218,10 @@ pub fn tick_place(timebase: Ratio, step: Ratio) -> i32 {
 /// its sources: the last digit sits at the source's tick.
 pub fn format_interval(ticks: i64, timebase: Ratio, step: Ratio) -> String {
     let p = tick_place(timebase, step);
-    let scaled = round_at(&(big(ticks) * big(timebase.den())), &big(timebase.num()), p);
-    format_scaled(&scaled, p, TIME_UNITS, None)
+    match round_at(big(ticks) * big(timebase.den()), big(timebase.num()), p) {
+        Some(scaled) => format_scaled(scaled, p, TIME_UNITS, None),
+        None => PAST.into(),
+    }
 }
 
 /// An interval of a whole number of ticks as a plain decimal in `unit`, one of `TIME_UNITS`'
@@ -208,8 +230,10 @@ pub fn format_interval(ticks: i64, timebase: Ratio, step: Ratio) -> String {
 pub fn plain_interval(ticks: i64, timebase: Ratio, step: Ratio, unit: &str) -> Option<String> {
     let u = TIME_UNITS.iter().find(|u| u.name == unit)?;
     let p = tick_place(timebase, step);
-    let scaled = round_at(&(big(ticks) * big(timebase.den())), &big(timebase.num()), p);
-    let text = format_scaled(&scaled, p, TIME_UNITS, Some(u));
+    let Some(scaled) = round_at(big(ticks) * big(timebase.den()), big(timebase.num()), p) else {
+        return Some(PAST.into());
+    };
+    let text = format_scaled(scaled, p, TIME_UNITS, Some(u));
     Some((text.trim_end_matches(unit).trim_end_matches(NBSP)).replace(MINUS, "-"))
 }
 
@@ -219,18 +243,23 @@ pub fn format_brief(ticks: i64, timebase: Ratio, step: Ratio) -> String {
     let n = big(ticks.unsigned_abs()) * big(timebase.den());
     let d = big(timebase.num());
     let tick = tick_place(timebase, step);
-    if n.is_zero() {
-        return format_scaled(&n, tick, TIME_UNITS, None);
+    if n == 0 {
+        return format_scaled(0, tick, TIME_UNITS, None);
     }
-    let mut p = (place_of(&n, &d) - 2).max(tick);
-    let mut scaled = round_at(&n, &d, p);
+    let mut p = (place_of(n.unsigned_abs(), d.unsigned_abs()) - 2).max(tick);
+    let Some(mut scaled) = round_at(n, d, p) else {
+        return PAST.into();
+    };
     // Rounding up can add a digit (999.6 ms to 1000 ms): one place coarser then.
-    if scaled >= big(1000) {
+    if scaled >= 1000 {
         p += 1;
-        scaled = round_at(&n, &d, p);
+        let Some(again) = round_at(n, d, p) else {
+            return PAST.into();
+        };
+        scaled = again;
     }
     let scaled = if ticks < 0 { -scaled } else { scaled };
-    format_scaled(&scaled, p, TIME_UNITS, None)
+    format_scaled(scaled, p, TIME_UNITS, None)
 }
 
 /// The mean rate over `periods` periods that together span `span` ticks, in Hz with an SI
@@ -251,14 +280,17 @@ pub fn format_rate(
     if periods == 0 || span <= 0 || runs == 0 {
         return None;
     }
-    let n = big(periods) * big(timebase.num());
-    let d = big(span) * big(timebase.den());
-    // Each run's span is wrong by less than one tick of the source: `step` of these ticks.
-    let p = place_of(
-        &(&n * big(runs) * big(step.num())),
-        &(&d * big(span) * big(step.den())),
-    );
-    Some(format_scaled(&round_at(&n, &d, p), p, RATE_UNITS, None))
+    let digits = || {
+        let n = big(periods).checked_mul(big(timebase.num()))?;
+        let d = big(span) * big(timebase.den());
+        // Each run's span is wrong by less than one tick of the source: `step` of these ticks.
+        let p = place_of(
+            product(&[n, big(runs), big(step.num())])?,
+            product(&[d, big(span), big(step.den())])?,
+        );
+        Some(format_scaled(round_at(n, d, p)?, p, RATE_UNITS, None))
+    };
+    Some(digits().unwrap_or_else(|| PAST.into()))
 }
 
 /// The mean of `periods` periods that together span `span` ticks: span / periods ticks. By the
@@ -274,41 +306,49 @@ pub fn format_mean_period(
     if periods == 0 || span <= 0 || runs == 0 {
         return None;
     }
-    let n = big(span) * big(timebase.den());
-    let d = big(periods) * big(timebase.num());
-    let p = place_of(
-        &(big(runs) * big(step.num()) * big(timebase.den())),
-        &(&d * big(step.den())),
-    );
-    Some(format_scaled(&round_at(&n, &d, p), p, TIME_UNITS, None))
+    let digits = || {
+        let n = big(span) * big(timebase.den());
+        let d = big(periods).checked_mul(big(timebase.num()))?;
+        let p = place_of(
+            product(&[big(runs), big(step.num()), big(timebase.den())])?,
+            product(&[d, big(step.den())])?,
+        );
+        Some(format_scaled(round_at(n, d, p)?, p, TIME_UNITS, None))
+    };
+    Some(digits().unwrap_or_else(|| PAST.into()))
 }
 
 /// The value n/d to the place of one code step, step_n/step_d where there is one, and to
 /// `significant` figures, whichever is coarser. Without a step it gets four figures unless it
 /// states otherwise.
 fn format_exact(
-    n: &BigInt,
-    d: &BigInt,
-    step: Option<(BigInt, BigInt)>,
+    n: i128,
+    d: i128,
+    step: Option<(i128, i128)>,
     unit: &str,
     significant: Option<u32>,
-) -> String {
+) -> Option<String> {
     let figures = significant.or(if step.is_some() { None } else { Some(4) });
-    let mut p = step.map(|(sn, sd)| place_of(&sn, &sd));
+    let mut p = step.map(|(sn, sd)| place_of(sn.unsigned_abs(), sd.unsigned_abs()));
     // Zero has no leading digit to count figures from: it keeps to the code step where there is
     // one.
     if let Some(figures) = figures
-        && (!n.is_zero() || p.is_none())
+        && (n != 0 || p.is_none())
     {
-        let by_figures = if n.is_zero() {
+        let by_figures = if n == 0 {
             0
         } else {
-            place_of(&n.abs(), d) - (figures as i32 - 1)
+            place_of(n.unsigned_abs(), d.unsigned_abs()) - (figures as i32 - 1)
         };
         p = Some(p.map_or(by_figures, |p| p.max(by_figures)));
     }
     let p = p.expect("a step or a figure count sets the place");
-    format_scaled(&round_at(n, d, p), p, &prefixed_units(unit), None)
+    Some(format_scaled(
+        round_at(n, d, p)?,
+        p,
+        &prefixed_units(unit),
+        None,
+    ))
 }
 
 /// A value of an analog channel, to the digit of one code step (`resolution`), and to
@@ -321,12 +361,19 @@ pub fn format_value(
     unit: &str,
     significant: Option<u32>,
 ) -> Option<String> {
-    let (n, d) = rational(value)?;
-    let step = match resolution {
-        Some(r) if r > 0.0 => Some(rational(r)?),
-        _ => None,
+    let resolution = resolution.filter(|&r| r > 0.0);
+    if !value.is_finite() || resolution.is_some_and(|r| !r.is_finite()) {
+        return None;
+    }
+    let digits = || {
+        let (n, d) = rational(value)?;
+        let step = match resolution {
+            Some(r) => Some(rational(r)?),
+            None => None,
+        };
+        format_exact(n, d, step, unit, significant)
     };
-    Some(format_exact(&n, &d, step, unit, significant))
+    Some(digits().unwrap_or_else(|| PAST.into()))
 }
 
 /// The value of `code` on an `int` channel, `code × scale + offset`, exactly, with no f64 on the
@@ -341,10 +388,15 @@ pub fn format_code(
 ) -> String {
     let (sn, sd) = (big(scale.num()), big(scale.den()));
     let (on, od) = (big(offset.num()), big(offset.den()));
-    let n = big(code) * &sn * &od + &on * &sd;
-    let d = &sd * &od;
-    let step = (!sn.is_zero()).then(|| (sn.abs(), sd));
-    format_exact(&n, &d, step, unit, significant)
+    let exact = || {
+        let n = code
+            .checked_mul(sn)?
+            .checked_mul(od)?
+            .checked_add(on * sd)?;
+        let step = (sn != 0).then(|| (sn.abs(), sd));
+        format_exact(n, sd * od, step, unit, significant)
+    };
+    exact().unwrap_or_else(|| PAST.into())
 }
 
 /// `n` with its digits grouped in threes, as `Intl.NumberFormat("en")` writes an integer.
@@ -464,31 +516,34 @@ pub fn count_edges(ticks: &[i64], start: i64, end: i64) -> usize {
 /// A value known to be a multiple of 10^place (an axis label), in `unit` with an SI prefix.
 /// None for a value that isn't finite.
 pub fn format_at(value: f64, place: i32, unit: &str) -> Option<String> {
-    let (n, d) = rational(value)?;
-    Some(format_scaled(
-        &round_at(&n, &d, place),
-        place,
-        &prefixed_units(unit),
-        None,
-    ))
+    if !value.is_finite() {
+        return None;
+    }
+    let scaled = rational(value).and_then(|(n, d)| round_at(n, d, place));
+    Some(match scaled {
+        Some(s) => format_scaled(s, place, &prefixed_units(unit), None),
+        None => PAST.into(),
+    })
 }
 
 /// A value range's two marks, each a multiple of 10^place (an axis's labels), in the one unit the
 /// larger magnitude picks, so both read alike: 0 to 2.0 mA is "2.0 mA" and "0.0 mA". None for a
-/// mark that isn't finite.
+/// mark that isn't finite; both read `PAST` where either one's arithmetic passes i128.
 pub fn format_marks(top: f64, bottom: f64, place: i32, unit: &str) -> Option<(String, String)> {
-    let scaled = |v: f64| rational(v).map(|(n, d)| round_at(&n, &d, place));
-    let (t, b) = (scaled(top)?, scaled(bottom)?);
-    let units = prefixed_units(unit);
-    let larger = if t.magnitude() >= b.magnitude() {
-        &t
-    } else {
-        &b
+    if !top.is_finite() || !bottom.is_finite() {
+        return None;
+    }
+    let scaled = |v: f64| rational(v).and_then(|(n, d)| round_at(n, d, place));
+    let (Some(t), Some(b)) = (scaled(top), scaled(bottom)) else {
+        return Some((PAST.into(), PAST.into()));
     };
+    let units = prefixed_units(unit);
+    let larger = t.unsigned_abs().max(b.unsigned_abs());
+    let larger = if t.unsigned_abs() == larger { t } else { b };
     let u = unit_for(larger, place, &units);
     Some((
-        format_scaled(&t, place, &units, Some(u)),
-        format_scaled(&b, place, &units, Some(u)),
+        format_scaled(t, place, &units, Some(u)),
+        format_scaled(b, place, &units, Some(u)),
     ))
 }
 
