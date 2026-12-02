@@ -865,7 +865,7 @@ impl Session {
                         None => parts_of(&lane.schema, &map, item, per, self.bit),
                         Some(_) => vec![],
                     };
-                    json!({
+                    let scalars = json!({
                         "key": Key::from(item.id),
                         "start": start,
                         "end": end,
@@ -873,10 +873,13 @@ impl Session {
                         "lane": at,
                         "row": row.start,
                         "condition": escapement_tickwave_present::condition(item),
-                        "labels": labels,
-                        "hover": hover,
-                        "parts": parts,
-                    })
+                    });
+                    let moved = [
+                        ("labels", Json::from(labels)),
+                        ("hover", Json::String(hover)),
+                        ("parts", Json::Array(parts)),
+                    ];
+                    joined(scalars, moved)
                 };
                 if src.to_counts || src.density.crowded(w, asked.width) {
                     let summaries = r.summaries_of(k).map(|s| s.items());
@@ -916,18 +919,19 @@ impl Session {
                             }));
                         }
                     }
-                    o.insert("density".into(), json!({ "rows": answered }));
+                    let density = joined(json!({}), [("rows", Json::Array(answered))]);
+                    o.insert("density".into(), density);
                     if let (false, Some(store)) = (drawn.rows.is_empty(), summaries) {
                         let items: Vec<Json> =
                             drawn.items.iter().map(|i| item_of(i, store)).collect();
-                        o.insert("items".into(), json!(items));
+                        o.insert("items".into(), Json::Array(items));
                     }
                     return out;
                 }
                 let items: Vec<Json> = (src.density.meeting(src.items, &map, w, src.settled))
                     .map(|i| item_of(i, src.items))
                     .collect();
-                o.insert("items".into(), json!(items));
+                o.insert("items".into(), Json::Array(items));
                 let paint: Vec<[f64; 3]> =
                     driver_paint(&lane.schema, src.items, src.density, &map, w, asked.width)
                         .into_iter()
@@ -937,7 +941,7 @@ impl Session {
                 out
             })
             .collect();
-        json!(lanes)
+        Json::Array(lanes)
     }
 
     /// Whether a chain is still deriving the window last asked for, for any analysis.
@@ -1195,13 +1199,13 @@ impl Session {
             })
             .collect();
         let row = item.and_then(|k| shown.row(k.id()));
-        json!({
+        let page = json!({
             "reading": false,
             "total": shown.len(),
-            "rows": out,
             "row": row,
             "header": Row::header(kinds),
-        })
+        });
+        joined(page, [("rows", Json::Array(out))])
     }
 
     /// Lines `from..to` of analysis `a`'s text, each with its start on the axis and as a time,
@@ -1246,16 +1250,20 @@ impl Session {
                     0 => escapement_tickwave_present::time(&lane.map, tb, l.start),
                     _ => String::new(),
                 };
-                json!({
+                let row = json!({
                     "start": lane.map.axis_saturating(l.start) as f64,
-                    "time": time,
-                    "text": text,
-                    "items": items,
                     "from": from,
-                })
+                });
+                let moved = [
+                    ("time", Json::String(time)),
+                    ("text", Json::String(text)),
+                    ("items", Json::Array(items)),
+                ];
+                joined(row, moved)
             })
             .collect();
-        json!({"reading": false, "total": rows.len(), "lines": out})
+        let page = json!({"reading": false, "total": rows.len()});
+        joined(page, [("lines", Json::Array(out))])
     }
 
     /// Analysis `k`'s settings as bound, each of `values` in place of its own: a value the reader
@@ -1712,15 +1720,28 @@ fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64, bit: f64) -> 
                     .map(|e| json!([axis(e.cell.start), axis(e.cell.end), e.value.to_string()]))
                     .collect()
             });
-            Some(json!({
+            let part = json!({
                 "start": axis(span.start),
                 "end": axis(span.end),
                 "role": role,
                 "texts": part_texts(schema, item, f),
-                "elements": shown,
-            }))
+            });
+            Some(joined(
+                part,
+                [("elements", shown.map_or(Json::Null, Json::Array))],
+            ))
         })
         .collect()
+}
+
+/// Object `object` with each of `moved` put in. `json!` serializes each value it is given, which
+/// copies all a `Json` holds, so what a page builds of many values goes in here instead.
+fn joined<const N: usize>(mut object: Json, moved: [(&str, Json); N]) -> Json {
+    let o = object.as_object_mut().expect("an object");
+    for (key, value) in moved {
+        o.insert(key.to_owned(), value);
+    }
+    object
 }
 
 /// A look's name, as the page takes it.
