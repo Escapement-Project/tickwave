@@ -19,7 +19,7 @@
 pub mod cite;
 pub mod settings;
 
-use crate::{Density, Labels, condition};
+use crate::{Density, Labels, Reach, condition};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
 use escapement_tickwave_decode::record::Reading;
 use escapement_tickwave_decode::{
@@ -292,6 +292,8 @@ pub struct Lane {
     /// The items of its summary kinds its forward run hands over as they close, which the lane
     /// draws where the record gives none.
     pub passed: Store,
+    /// The reach of every summary item `summaries` and `passed` have taken in (`Reach::take`).
+    reach: Reach,
 }
 
 impl Lane {
@@ -473,6 +475,9 @@ impl Running {
                         l.estimate.get_or_insert(old);
                     }
                 }
+            }
+            if let Some(s) = &summaries {
+                s.items().values().for_each(|i| l.reach.take(i));
             }
             (l.overview, l.summaries) = (overview, summaries);
         }
@@ -881,6 +886,7 @@ impl Running {
             overview: None,
             summaries: None,
             passed: Store::default(),
+            reach: Reach::default(),
         });
         self.chains.push(Chains::default());
         self.skipped.push(None);
@@ -1438,6 +1444,7 @@ impl Running {
             let closed = self.host.closed(l.id);
             l.tally.tally(&closed, &l.map);
             for item in self.host.handed(l.id) {
+                l.reach.take(&item);
                 l.passed.put_closed(item);
                 fresh[l.root] = true;
             }
@@ -1741,6 +1748,11 @@ impl Running {
     pub fn summaries_of(&self, k: usize) -> Option<&Store> {
         let lane = &self.lanes[k];
         (lane.summaries.as_ref()).or_else(|| has_summaries(&lane.schema).then_some(&lane.passed))
+    }
+
+    /// The reach of lane `k`'s summary items, for `summary_rows`.
+    pub fn summary_reach(&self, k: usize) -> Reach {
+        self.lanes[k].reach
     }
 
     /// Lane `k`'s item `id` as the window `window` shows it (`shown_item`).

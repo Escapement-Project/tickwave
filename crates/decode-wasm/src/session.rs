@@ -880,8 +880,10 @@ impl Session {
                 };
                 if src.to_counts || src.density.crowded(w, asked.width) {
                     let summaries = r.summaries_of(k).map(|s| s.items());
-                    let drawn = summaries
-                        .map(|s| summary_rows(&lane.schema, s, &map, w, asked.width, src.settled));
+                    let drawn = summaries.map(|s| {
+                        let reach = r.summary_reach(k);
+                        summary_rows(&lane.schema, s, &reach, &map, w, asked.width, src.settled)
+                    });
                     let drawn = drawn.unwrap_or_default();
                     let d = src.density;
                     let mut answered = vec![];

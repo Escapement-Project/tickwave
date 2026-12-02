@@ -121,7 +121,7 @@ pub struct Track<'a> {
     selected: Option<Id>,
     lit: Option<Span>,
     timebase: Option<Ratio>,
-    summaries: Option<&'a std::collections::BTreeMap<Id, Item>>,
+    summaries: Option<(&'a std::collections::BTreeMap<Id, Item>, present::Reach)>,
     to_counts: bool,
     /// The lanes its rows take together, and each kind's range of them.
     lanes: usize,
@@ -207,11 +207,12 @@ impl<'a> Track<'a> {
         self
     }
 
-    /// The analysis's summary items (`Running::summaries_of`): where the track draws density, its
-    /// rows of summary kinds draw these, where few enough meet the window (`summary_rows`).
+    /// The analysis's summary items (`Running::summaries_of`) and their reach
+    /// (`Running::summary_reach`): where the track draws density, its rows of summary kinds draw
+    /// these, where few enough meet the window (`summary_rows`).
     pub fn summaries(
         mut self,
-        summaries: Option<&'a std::collections::BTreeMap<Id, Item>>,
+        summaries: Option<(&'a std::collections::BTreeMap<Id, Item>, present::Reach)>,
     ) -> Self {
         self.summaries = summaries;
         self
@@ -374,13 +375,13 @@ impl Widget for Track<'_> {
         let parts = self.parts.then(|| row(self.lanes));
         let mut summary = present::SummaryRows::default();
         if crowded {
-            if let Some(items) = self.summaries {
-                let (map, settled) = (&self.map, self.settled);
-                summary = present::summary_rows(self.schema, items, map, w, plot.width(), settled);
+            if let Some((items, reach)) = &self.summaries {
+                let (map, settled, width) = (&self.map, self.settled, plot.width());
+                summary = present::summary_rows(self.schema, items, reach, map, w, width, settled);
             }
             let grid = bin_columns(self.shown, &s, ui.pixels_per_point());
             self.density_bins(&s, grid, &lanes, parts, &summary.rows, &mut shapes);
-            if let Some(items) = self.summaries.filter(|_| !summary.rows.is_empty()) {
+            if let Some((items, _)) = self.summaries.filter(|_| !summary.rows.is_empty()) {
                 let meeting = summary.items.iter().copied();
                 (clicked, pointed) =
                     self.items(ui, &s, &lanes, parts, click, meeting, items, &mut shapes);
@@ -1315,7 +1316,7 @@ pub(crate) mod tests {
                     &palette,
                     map,
                 )
-                .summaries(summaries)
+                .summaries(summaries.map(|s| (s, present::Reach::of(s.values()))))
                 .selected(Some(session));
                 ui.add(track);
             });

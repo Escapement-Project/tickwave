@@ -594,11 +594,12 @@ fn driver_paint(d: Drawn) -> Drawn {
 }
 
 /// Summary items of one summary kind, `SUMMARIES` of them, each 1 µs long and 10 µs after the
-/// last, and the window over the last `shown` of them.
+/// last, their reach, as a lane keeps it as they arrive, and the window over the last `shown` of
+/// them.
 const SUMMARIES: i64 = 100_000;
 const SUMMARY_EVERY: Tick = 10_000;
 
-fn summaries(shown: i64) -> (Schema, BTreeMap<Id, Item>, Range<i64>) {
+fn summaries(shown: i64) -> (Schema, BTreeMap<Id, Item>, present::Reach, Range<i64>) {
     let schema = Schema::new(vec![KindDecl::new("session").as_summary()]);
     let items: BTreeMap<Id, Item> = (0..SUMMARIES)
         .map(|k| {
@@ -608,8 +609,9 @@ fn summaries(shown: i64) -> (Schema, BTreeMap<Id, Item>, Range<i64>) {
             (i.id, i)
         })
         .collect();
+    let reach = present::Reach::of(items.values());
     let end = SUMMARIES * SUMMARY_EVERY;
-    (schema, items, end - shown * SUMMARY_EVERY..end)
+    (schema, items, reach, end - shown * SUMMARY_EVERY..end)
 }
 
 // The summaries returned, so dropping them isn't counted.
@@ -617,10 +619,10 @@ fn summaries(shown: i64) -> (Schema, BTreeMap<Id, Item>, Range<i64>) {
 #[bench::apart(args = (300,), setup = summaries)]
 #[bench::crowded(args = (3_000,), setup = summaries)]
 fn summary_rows(
-    (schema, items, window): (Schema, BTreeMap<Id, Item>, Range<i64>),
+    (schema, items, reach, window): (Schema, BTreeMap<Id, Item>, present::Reach, Range<i64>),
 ) -> (Schema, BTreeMap<Id, Item>) {
     let map = Mapping::IDENTITY;
-    let rows = present::summary_rows(&schema, &items, &map, &window, 1_200.0, Tick::MAX);
+    let rows = present::summary_rows(&schema, &items, &reach, &map, &window, 1_200.0, Tick::MAX);
     black_box((rows.rows.len(), rows.items.len()));
     (schema, items)
 }

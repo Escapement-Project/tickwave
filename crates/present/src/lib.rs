@@ -33,7 +33,7 @@ mod rank;
 pub mod selected;
 mod text;
 
-pub use density::{Density, RowScale, SummaryRows, summary_rows};
+pub use density::{Density, Reach, RowScale, SummaryRows, summary_rows};
 pub use index::{Found, Index, LINE_AT_MOST, Line, READ_AT_MOST, Shown};
 pub use layout::{Driven, Lanes, driver_paint, narrowest_cell, painted, spans};
 pub use rank::rank;

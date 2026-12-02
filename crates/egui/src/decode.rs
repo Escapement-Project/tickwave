@@ -638,7 +638,7 @@ fn tracked(
             .lost(src.lost)
             .parts(lane.reads.is_none())
             .provisional(src.provisional)
-            .summaries(r.summaries_of(k).map(|s| s.items()))
+            .summaries((r.summaries_of(k)).map(|s| (s.items(), r.summary_reach(k))))
             .to_counts(src.to_counts)
             .selected(selected)
             .lit(state.panel.lit)

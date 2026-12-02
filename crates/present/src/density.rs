@@ -1597,13 +1597,61 @@ pub struct SummaryRows<'a> {
     pub items: Vec<&'a Item>,
 }
 
+/// How far an analysis's summary items lie from their anchors, taken in as they arrive: it bounds
+/// the anchors of the items that meet a window, so `summary_rows` reads those alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reach {
+    /// The most a closed item ends after its anchor. Wider than a tick: an item can span the
+    /// whole of i64.
+    back: i128,
+    /// The most an item's anchor lies after its start.
+    lead: i128,
+    /// The least anchor of an item taken in open: it reaches as far as the pass has settled.
+    open: Option<Tick>,
+}
+
+impl Reach {
+    /// The reach of `items`.
+    pub fn of<'a>(items: impl IntoIterator<Item = &'a Item>) -> Self {
+        let mut reach = Self::default();
+        for item in items {
+            reach.take(item);
+        }
+        reach
+    }
+
+    /// Takes in `item`. The reach only grows, so it holds for every item taken in, whichever
+    /// store keeps it.
+    pub fn take(&mut self, item: &Item) {
+        let anchor = item.id.anchor;
+        self.lead = self.lead.max(i128::from(anchor) - i128::from(item.start));
+        match item.end {
+            Some(end) => self.back = self.back.max(i128::from(end) - i128::from(anchor)),
+            None => self.open = Some(self.open.map_or(anchor, |o| o.min(anchor))),
+        }
+    }
+
+    /// The anchors an item taken in can have and meet `window`, axis ticks `map` places it on.
+    /// One meeting it starts before the source tick the window's end maps back to, and its
+    /// anchor is at most `lead` after; it ends at or after the one its start maps back to, and
+    /// its anchor is at most `back` before, unless it is open.
+    fn anchors(&self, map: &Mapping, window: &std::ops::Range<i64>) -> (Tick, Tick) {
+        let tick = |t: i128| t.clamp(i128::from(Tick::MIN), i128::from(Tick::MAX)) as Tick;
+        let from = tick(i128::from(map.first_at(window.start)) - self.back);
+        let from = self.open.map_or(from, |o| from.min(o));
+        (from, tick(i128::from(map.first_at(window.end)) + self.lead))
+    }
+}
+
 /// The rows of an analysis of `schema` whose kinds are all summary kinds, with their items of
 /// `summaries` (the analysis's summary items, placed on the axis by `map`) that meet `window`
 /// (axis ticks), an open one reaching `settled`, where `width` points draws them apart, `CROWDED`
 /// points each. A row of more draws density, as every other row of a crowded analysis does.
+/// `reach` is the summaries' (`Reach::take`): only the items whose anchors it allows are read.
 pub fn summary_rows<'a>(
     schema: &Schema,
     summaries: &'a BTreeMap<Id, Item>,
+    reach: &Reach,
     map: &Mapping,
     window: &std::ops::Range<i64>,
     width: f32,
@@ -1620,21 +1668,38 @@ pub fn summary_rows<'a>(
         return SummaryRows::default();
     }
     let axis = |t: Tick| map.axis_saturating(t);
+    let fits = |count: usize| count as f32 * CROWDED <= width;
     let mut counts = vec![0usize; rows.len()];
+    // A crowded row draws counts, so its items stop being counted once it is.
+    let mut crowded = (counts.iter()).filter(|&&n| !fits(n)).count();
     let mut meeting = vec![];
-    for item in summaries.values() {
+    let (from, to) = reach.anchors(map, window);
+    let first = |anchor: Tick, kind: u16, disc: u32| Id {
+        anchor,
+        kind: KindId(kind),
+        disc,
+    };
+    let near = match from <= to {
+        true => Some(summaries.range(first(from, 0, 0)..=first(to, u16::MAX, u32::MAX))),
+        false => None,
+    };
+    for item in near.into_iter().flatten().map(|(_, i)| i) {
+        if crowded == rows.len() {
+            break;
+        }
         let Some(r) =
             (schema.kind(item.id.kind)).and_then(|k| rows.iter().position(|&n| n == k.row))
         else {
             continue;
         };
         let (start, end) = (axis(item.start), axis(item.end.unwrap_or(settled)));
-        if start < window.end && end >= window.start {
+        if fits(counts[r]) && start < window.end && end >= window.start {
             counts[r] += 1;
+            crowded += usize::from(!fits(counts[r]));
             meeting.push((r, item));
         }
     }
-    let apart = |r: usize| counts[r] as f32 * CROWDED <= width;
+    let apart = |r: usize| fits(counts[r]);
     SummaryRows {
         rows: (rows.iter().enumerate())
             .filter(|&(r, _)| apart(r))
@@ -1711,7 +1776,16 @@ mod tests {
         .into();
         items.extend((0..10).map(|k| item(1, k * 90, k * 90 + 50)));
         let drawn = |width: f32| {
-            let d = summary_rows(&schema, &items, &Mapping::IDENTITY, &(0..1000), width, 0);
+            let reach = Reach::of(items.values());
+            let d = summary_rows(
+                &schema,
+                &items,
+                &reach,
+                &Mapping::IDENTITY,
+                &(0..1000),
+                width,
+                0,
+            );
             let items: Vec<(u16, i64)> = d.items.iter().map(|i| (i.id.kind.0, i.start)).collect();
             (d.rows, items)
         };
@@ -1829,6 +1903,7 @@ mod tests {
                 far(i64::MAX - 5, i64::MAX - 9, i64::MAX);
                 far(0, i64::MIN, 50);
             }
+            let reach = Reach::of(items.values());
             for _ in 0..20 {
                 let map = &maps[rng.below(3) as usize];
                 let from = rng.below(160_000) as i64 - 30_000;
@@ -1844,7 +1919,7 @@ mod tests {
                     0 => Tick::MAX,
                     _ => rng.below(120_000) as i64,
                 };
-                let d = summary_rows(&schema, &items, map, &window, width, settled);
+                let d = summary_rows(&schema, &items, &reach, map, &window, width, settled);
                 let all = every_summary(&schema, &items, map, &window, width, settled);
                 let ids = |items: &[&Item]| items.iter().map(|i| i.id).collect::<Vec<_>>();
                 assert_eq!(
