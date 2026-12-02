@@ -580,10 +580,11 @@ Each case gives what you see, why, and what to do.
   recording's own address, with the sidecar's beside it.
 - **Two steps: download it, then choose it.** The address is a GitHub attachment, which GitHub
   doesn't let other sites read ([Sharing a capture on GitHub](#sharing-a-capture-on-github)).
-- **"… isn't a tickwave recording."** The file isn't a recording: convert the capture first. Or it is
-  a recording cut off before its end, by a crash, a power cut or a full disk, and has no index to
-  read. [`tickwave repair`](converter.html#repairing-a-recording) finishes it, and `tickwave info`
-  names `repair` for it.
+- **"… isn't a tickwave recording."** The file isn't a recording: convert the capture first.
+- **"… is a tickwave recording cut off before its end, or still being written."** A crash, a power
+  cut or a full disk stopped its writer before the index at its end.
+  [`tickwave repair`](converter.html#repairing-a-recording) finishes it, and `tickwave info` names
+  `repair` for it. A recording still being written opens once its writer has finished it.
 - **"There's nothing here to open or convert."** The files are neither a recording nor a capture the
   page reads. Logic 2's own `.sal` files are one of these: export the capture from Logic 2 as binary
   raw data first ([Converting a capture](converter.html#converting-a-capture)).
