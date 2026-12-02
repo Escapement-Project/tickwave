@@ -154,9 +154,9 @@ saying how many it takes.
 A kind may declare a measure on one of its definition's wire ports: the rate or the period of the
 clock there, or the time from the first edge to the last. The decoder computes no figure. Whatever
 reads the recording takes the measure over each item's span, on the channel bound to that port, as
-an inset takes an annotation's `measure` (ANNOTATIONS.md, "Measures"). The same fences leave out a
-stretched period, and the figure keeps to the digits the recording supports. So an item and an
-annotation over the same span read the same figure.
+an inset takes an annotation's `measure` ([ANNOTATIONS.md, "Measures"](ANNOTATIONS.md#measures)).
+The same fences leave out a stretched period, and the figure keeps to the digits the recording
+supports. So an item and an annotation over the same span read the same figure.
 
 A kind of a stacked analysis measures a port of the wire analysis at its chain's root: SWD's
 sessions measure SWCLK. Binding it is refused where that analysis has no such port, or leaves it
@@ -240,15 +240,15 @@ A checkpoint restores only onto the chain it was taken of: the same decoders, at
 and settings, reading the same input. Changing an analysis's settings (`rebind`) decodes its whole
 chain again from the start, since a stacked analysis takes its upstream's output only as it comes.
 
-A recording can carry checkpoints of its own, in its decode record (FORMAT.md, "Decode record"),
-with the summaries and a density overview of each row: how many of its items start where, which a
-track draws in that row zoomed out as it would draw a forward pass's tally.
-`tickwave decode --record` takes them in a forward pass before the recording is published. A host
-restores a chain from one of them as from a checkpoint of its own, where the record's recipe and
-versions are the ones it runs, so a view derives any window exactly at once, with no forward pass.
-Each one is taken between steps, where everything stacked on the wire analysis has taken what was
-delivered to it. It holds the items open there without their elements, as a forward pass that keeps
-no items holds them.
+A recording can carry checkpoints of its own, in its decode record ([FORMAT.md, "Decode
+record"](FORMAT.md#decode-record)), with the summaries and a density overview of each row: how many
+of its items start where, which a track draws in that row zoomed out as it would draw a forward
+pass's tally. `tickwave decode --record` takes them in a forward pass before the recording is
+published. A host restores a chain from one of them as from a checkpoint of its own, where the
+record's recipe and versions are the ones it runs, so a view derives any window exactly at once,
+with no forward pass. Each one is taken between steps, where everything stacked on the wire analysis
+has taken what was delivered to it. It holds the items open there without their elements, as a
+forward pass that keeps no items holds them.
 
 ## Summaries
 
@@ -347,17 +347,18 @@ checkpoint breaks as a window fetches it. A reader's change reads the record aga
 as changed: a chain changed runs its pass from the start, and changed back takes the record again.
 An analysis's decoder dialog says what it takes from the record, and why not where it doesn't.
 
-The sidecar's aliases of decoded items (ANNOTATIONS.md, "Decoded items") are markers, read from the
-sidecar bundled in the recording or one the host opens it with. Each resolves as `annotations check
---decode` resolves it. A summary comes from the record. Any other item is derived in a window from
-the record's latest checkpoint before its anchor, and again in one twice as long while the item is
-open at the window's end. A chain the record doesn't give takes the item from its pass, which keeps
-each item at a cited anchor whole. A marker is current where its item comes from the record, or from
-a pass under the view's settings that has passed it. It is pending until then, drawn pale and dashed
-as a provisional window is, and missing where that result holds no item at the citation, dashed in
-the attention ink. The decoder dialog of the analysis cited says which, and why. Settings changed
-back to the record's make the chain's markers current from the record again, with no pass. A marker
-keeps its label, and the label its row, in every state.
+The sidecar's aliases of decoded items ([ANNOTATIONS.md, "Decoded
+items"](ANNOTATIONS.md#decoded-items)) are markers, read from the sidecar bundled in the recording
+or one the host opens it with. Each resolves as `annotations check --decode` resolves it. A summary
+comes from the record. Any other item is derived in a window from the record's latest checkpoint
+before its anchor, and again in one twice as long while the item is open at the window's end. A
+chain the record doesn't give takes the item from its pass, which keeps each item at a cited anchor
+whole. A marker is current where its item comes from the record, or from a pass under the view's
+settings that has passed it. It is pending until then, drawn pale and dashed as a provisional window
+is, and missing where that result holds no item at the citation, dashed in the attention ink. The
+decoder dialog of the analysis cited says which, and why. Settings changed back to the record's make
+the chain's markers current from the record again, with no pass. A marker keeps its label, and the
+label its row, in every state.
 
 ## In the browser
 
@@ -401,10 +402,10 @@ parts, and says who drives the wire, through the same functions in `crates/prese
 renderer calls (`Lanes` and `Kept`, `driver_paint`, `selected`). A session keeps the lanes of each
 analysis's last answer the view drew for its next. A window asked only to find a cited item, which
 the view won't draw, is laid without them and leaves them as they were. The view asks for the window
-it is going to,
-counted in a column a CSS pixel, as soon as it goes there, though another is still out: the worker
-drops the one it supersedes (below), so a run of pans decodes where the view went, not each window
-it passed. Until an answer comes, the tracks draw the last one where it lies on the time axis.
+it is going to, counted in a column a CSS pixel, as soon as it goes there, though another is still
+out: the worker drops the one it supersedes (below), so a run of pans decodes where the view went,
+not each window it passed. Until an answer comes, the tracks draw the last one where it lies on the
+time axis.
 
 The view's side panel asks the worker for the selected item in full, a page of an analysis's List
 or lines of its Text, and the item a citation names, each with its span on the axis. The words are
@@ -550,18 +551,18 @@ kinds such labels read. The second writes each line with its label read through 
 The anchor in a citation is on the analysis's timeline, its source's ticks moved by the channel's
 offset. That is the axis tick where the recording has one source starting at the axis's tick 0.
 
-`--record` decodes the whole recording and writes its decode record into it, as FORMAT.md's
-"Decode record" says, in place or into a copy with `-o`. Where the record it holds gives the same
-result, the file is left as it is, byte for byte. `--check` writes nothing: it exits with status 0
-where the record is current for the tables and this version's decoders, and every checkpoint in it
-restores. It exits with 3 where the record is missing, ignored or stale, its stamps differing from
-what the tables bind, naming the analysis. It exits with 4 where the stamps match and a part of the
-record doesn't read: a summary or a density count its schema refuses, or a checkpoint that doesn't
-restore. The record's own check passed, so only a fault in tickwave writes one like that. With
-`--full` it also decodes the recording again and exits with 4 where the results differ. Any other
-problem exits with 1. These take no `--kinds`, `--from`, `--to` or `--json`. `annotations check
---full` compares each cited item from the record with a pass's in the same way (ANNOTATIONS.md,
-"Checks").
+`--record` decodes the whole recording and writes its decode record into it, as [FORMAT.md's "Decode
+record"](FORMAT.md#decode-record) says, in place or into a copy with `-o`. Where the record it holds
+gives the same result, the file is left as it is, byte for byte. `--check` writes nothing: it exits
+with status 0 where the record is current for the tables and this version's decoders, and every
+checkpoint in it restores. It exits with 3 where the record is missing, ignored or stale, its stamps
+differing from what the tables bind, naming the analysis. It exits with 4 where the stamps match and
+a part of the record doesn't read: a summary or a density count its schema refuses, or a checkpoint
+that doesn't restore. The record's own check passed, so only a fault in tickwave writes one like
+that. With `--full` it also decodes the recording again and exits with 4 where the results differ.
+Any other problem exits with 1. These take no `--kinds`, `--from`, `--to` or `--json`. `annotations
+check --full` compares each cited item from the record with a pass's in the same way
+([ANNOTATIONS.md, "Checks"](ANNOTATIONS.md#checks)).
 
 ## Writing a decoder
 
@@ -605,5 +606,5 @@ or state: a fixture written again, or a case added. A new decoder needs a case i
 fails for a decoder no case runs. The clock's state isn't held: its kinds are all summary kinds, and
 the record takes no checkpoints of a chain whose kinds all are.
 
-The contract is versioned apart from the host. `crates/decode/README.md` describes the versions and
-the recipe files that name which decoders to run over a recording.
+The contract is versioned apart from the host. [`crates/decode/README.md`](crates/decode/README.md)
+describes the versions and the recipe files that name which decoders to run over a recording.

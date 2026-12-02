@@ -134,11 +134,12 @@ takes no now.
 - The selection, washed across the plot and the lanes.
 - The time axis and two value labels, with the digits their source carries and no more, both
   value labels in one unit.
-- Where an annotation paints a channel (ANNOTATIONS.md, "Roles"), that stretch of the trace or
-  the lane in the role's look: its colour, its weight added to the line weight, and its dash, in
-  line widths. A dash starts where its stretch starts, and again after a gap in the data. The
-  latest paint in sidecar order draws a column, and a paint that names no declared role draws as
-  none. Every paint over the answer's span draws, however many markers the window holds.
+- Where an annotation paints a channel ([ANNOTATIONS.md, "Roles"](../../ANNOTATIONS.md#roles)), that
+  stretch of the trace or the lane in the role's look: its colour, its weight added to the line
+  weight, and its dash, in line widths. A dash starts where its stretch starts, and again after a
+  gap in the data. The latest paint in sidecar order draws a column, and a paint that names no
+  declared role draws as none. Every paint over the answer's span draws, however many markers the
+  window holds.
 - Under the time axis, the key: every role the recording declares, in its order, right-aligned,
   each a short line drawn as the role's lines are, then its label. Its room is kept whenever the
   recording declares a role, so the plot keeps its height as the reader moves. A recording that
@@ -265,13 +266,13 @@ levels and edges, 1.5 from `from_visuals`. verge fills it from its design tokens
 the project's tokens from `site/tokens.css`, in the day and the night face.
 
 `trace` is the trace's colour and the lanes'. None, as `from_visuals` leaves it, takes the colour
-the recording stores (ANNOTATIONS.md, "The stored view") on the face `dark` names, else `ink`.
-`from_visuals` sets `dark` from the theme. `roles` holds the host's own look for a role, by its
-name: a `view::roles::Host` whose colour, weight and dash each win over the role's declaration,
-as a page's `--tickwave-role-<name>` properties do. A weight outside 0 to 4, or a dash outside the
-bounds a declaration's is held to, is left to the declaration, and `Dash::Solid` draws a dashed
-role solid. A role's colour that neither gives comes from its place among the declared roles: the
-first takes the trace's, the rest `ink`.
+the recording stores ([ANNOTATIONS.md, "The stored view"](../../ANNOTATIONS.md#the-stored-view)) on
+the face `dark` names, else `ink`. `from_visuals` sets `dark` from the theme. `roles` holds the
+host's own look for a role, by its name: a `view::roles::Host` whose colour, weight and dash each
+win over the role's declaration, as a page's `--tickwave-role-<name>` properties do. A weight
+outside 0 to 4, or a dash outside the bounds a declaration's is held to, is left to the declaration,
+and `Dash::Solid` draws a dashed role solid. A role's colour that neither gives comes from its place
+among the declared roles: the first takes the trace's, the rest `ink`.
 
 ## The stored view
 
