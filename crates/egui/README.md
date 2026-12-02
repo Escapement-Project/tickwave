@@ -317,6 +317,11 @@ dashed outlines until the pass gets there, its analysis's paint on the wire too:
 says whether its window is provisional. Checkpoints take at most 64 MiB, unless `DecodeOptions` says
 otherwise.
 
+On a row of more than one lane, an item keeps its lane from frame to frame while it stays in the
+window, and one coming into view takes the first lane free. Where the window turns from provisional
+to exact, or back, the items are laid afresh. A host keeps a `Kept` for each analysis and gives it
+to the analysis's `Track` (`Track::kept`), as the decoded graph does.
+
 A recording that holds a decode record current for the recipe (`tickwave decode --record`) draws
 from it at once: zoomed out each row's density overview, and its summaries, such as SWD's sessions
 and groups. A chain the record gives whole runs no forward pass, and `Decode::progress` says it has
