@@ -1812,6 +1812,53 @@ fn an_alias_waits_then_resolves_current_and_one_to_nothing_missing() {
     assert_eq!(a["lines"].as_array().unwrap().len(), 2);
 }
 
+/// Steps `s` one host step at a time until `done` holds; the steps.
+fn step_until(s: &mut Session, done: impl Fn(&Session) -> bool) -> usize {
+    for n in 0..100_000 {
+        if done(s) {
+            return n;
+        }
+        s.step(&mut || false).unwrap();
+    }
+    panic!("never done");
+}
+
+/// identify-swd's sessions transfer of the probe's read of DP 0x0C, whose label reads its group,
+/// and 60 µs about it.
+const MEMBER: &str = "sessions/transfer/377278181";
+const AROUND_MEMBER: std::ops::Range<i64> = 377_270_000..377_330_000;
+
+/// An alias whose item the chain drawn for the window holds, derived from the record's
+/// checkpoint, is current from the record in the step that draws that chain, while its own derive,
+/// older, has yet to settle: an inset that found the item there has its label with it. It is the
+/// annotation its own derive resolves, its label read through the transfer's group.
+#[test]
+fn an_alias_is_current_from_the_record_once_the_window_holding_its_item_is_drawn() {
+    let bytes = recorded(&file("web/fixtures/identify-swd.tickwave"), SESSIONS);
+    let own = {
+        let (_, held) = served(bytes.clone());
+        let mut s = Session::bind(held, &tables(SESSIONS), vec![alias(0, MEMBER)]).unwrap();
+        settle(&mut s, |s| s.aliases()["markers"][0]["look"] != "pending");
+        s.aliases()["annotations"][0].clone()
+    };
+    assert_eq!(own["state"], "current, from the decode record", "{own}");
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(SESSIONS), vec![alias(0, MEMBER)]).unwrap();
+    // The alias's own derive starts at the first step.
+    s.step(&mut || false).unwrap();
+    assert_eq!(s.aliases()["annotations"][0]["deriving"], true);
+    s.window(&window(AROUND_MEMBER.start, AROUND_MEMBER.end, 1200.0))
+        .unwrap();
+    let steps = step_until(&mut s, |s| !s.deriving());
+    let a = s.aliases()["annotations"][0].clone();
+    assert_eq!(a["look"], "current", "after {steps} steps: {a}");
+    assert_eq!(a, own, "the window's against its own derive's");
+    assert!(
+        (a["annotation"]["label"].as_str().unwrap()).contains("(one of "),
+        "{a}"
+    );
+}
+
 #[test]
 fn a_read_that_fails_comes_back_as_an_error() {
     let (served, held) = served(synthetic_recorded());

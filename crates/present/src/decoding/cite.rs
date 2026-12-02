@@ -1,7 +1,8 @@
 //! A sidecar's aliases of decoded items, each resolved into a marker as `annotations check
 //! --decode` resolves it (ANNOTATIONS.md, "Decoded items"): a summary from the decode record, any
-//! other item derived from the record's latest checkpoint before its anchor, and where the record
-//! doesn't give its chain, from the forward pass once that has passed it.
+//! other item derived from the record's latest checkpoint before its anchor, or found in the chain
+//! drawn for the view's window where that chain derived from one, and where the record doesn't give
+//! its chain, from the forward pass once that has passed it.
 //!
 //! A marker is current where its item comes from the record, or from a pass under the view's
 //! settings that has passed it; pending where no such result has reached its anchor yet; and
@@ -273,7 +274,7 @@ impl Running {
         }
         // None before the record's first checkpoint, with the chain's pass under way.
         if self.checkpoints_of(k)
-            && let Some(state) = self.derived(c, k, id)
+            && let Some(state) = (self.windowed(c, k, id)).or_else(|| self.derived(c, k, id))
         {
             return state;
         }
@@ -283,6 +284,29 @@ impl Running {
     /// Whether lane `k`'s chain takes the record's checkpoints.
     fn checkpoints_of(&self, k: usize) -> bool {
         self.checkpoints(self.lanes[k].root).is_some()
+    }
+
+    /// Alias `c`'s item `id` of lane `k`, of a chain that takes the record's checkpoints, from the
+    /// chain drawn for the window last asked for, where that chain derived from a checkpoint
+    /// rather than ahead of the pass and holds the item closed: current from the record, as its
+    /// own derive would give it, so an element that found the item there has its label with it.
+    /// That derive, where under way, stops. None where no such chain holds it, or the item there
+    /// doesn't resolve the alias. Without the record, a label that reads a summary, as a stretch
+    /// reads its group, can still grow once the pass closes the summary: there the pass resolves
+    /// the alias.
+    fn windowed(&mut self, c: usize, k: usize, id: Id) -> Option<Cited> {
+        let lane = &self.lanes[k];
+        let chain = (self.chains[lane.root].drawn.as_ref()).filter(|w| !w.provisional)?;
+        let items = self.host.window_run(chain.id, lane.id)?.store().items();
+        let item = items.get(&id).filter(|i| i.end.is_some())?;
+        let state = self.current(c, k, item, &[items], true);
+        if !matches!(state, Cited::Current { .. }) {
+            return None;
+        }
+        if let Some((w, _)) = self.cites[c].deriving.take() {
+            self.host.retire(w);
+        }
+        Some(state)
     }
 
     /// Alias `c`'s item `id` of lane `k`, derived in a window chain from the record's latest
