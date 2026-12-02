@@ -451,6 +451,33 @@ test("a local file is read synchronously where nothing was fetched ahead: its pa
   expect(last[0].items!.length).toBe(lanes[0].items!.length);
 });
 
+test("a window asked ahead of the pass is pushed a lane at a time: SWD's once its own run is ready, while MEM-AP stacked on it still derives, each lane once, then answered whole", async ({ page }) => {
+  await open(page);
+  const stack: Analysis[] = [
+    ...WIRE,
+    { id: "adi", decoder: "adiv5", version: 1, label: null, inputs: { transfers: { analysis: "wire" } }, settings: {} },
+    { id: "mem", decoder: "mem-ap", version: 1, label: null, inputs: { accesses: { analysis: "adi" } }, settings: {} },
+  ];
+  await bind(page, "a", "/fixtures/swd-long.tickwave", stack);
+  // 300 µs at 85 % of the capture, asked at once, while the pass is near its start.
+  const lanes = await ask<LaneAnswer[]>(page, "a", "window", { start: 40_800_000, end: 41_100_000, width: 1200 });
+  expect(lanes.map((l) => l.deriving)).toEqual([false, false, false]);
+  const sent = (await pushes(page)).filter((p): p is Extract<DecodePush, { push: "window" }> => p.push === "window" && p.lanes.length > 0);
+  // Each push holds the lanes that took the window since the last, none still deriving it, until
+  // every lane has; the pushes after the answer hold every lane.
+  const [taking, seen] = [[] as (typeof sent)[number][], new Set<number>()];
+  for (const p of sent) {
+    if (seen.size === 3) break;
+    taking.push(p);
+    for (const l of p.lanes) seen.add(l.analysis);
+  }
+  const pushed = taking.map((p) => p.lanes.map((l) => [l.analysis, l.deriving]));
+  expect(pushed[0][0], "SWD's lane first").toEqual([0, false]);
+  expect(pushed[0].length, "a lane still deriving").toBeLessThan(3);
+  expect(taking[0].lanes[0].items!.length).toBeGreaterThan(0);
+  expect(pushed.flat(), "each lane once, taken").toEqual([0, 1, 2].map((k) => [k, false]));
+});
+
 test("on another site, the worker starts from a script of the page's own, and its module and the recording come from there", async ({ page }) => {
   await open(page, `${PAGE}?from=http://127.0.0.1:8126`);
   const { tag, src } = tagged(`http://127.0.0.1:8126${LONG}`);

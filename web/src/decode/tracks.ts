@@ -91,6 +91,9 @@ export class ViewDecode {
   /** The window last answered, and the one asked for and not yet answered. */
   #answered: Asked | null = null;
   #asking: Asked | null = null;
+  /** The change count and the window count the window out was asked for at. */
+  #askingEpoch = 0;
+  #askingSent = 0;
   /** Each window sent counts one; the count of the one answered last. An answer older than it,
    * which the worker would have refused as superseded, is not taken. */
   #sent = 0;
@@ -219,6 +222,7 @@ export class ViewDecode {
     if (!d || this.#closed) return;
     this.#asking = asked;
     const [epoch, sent] = [this.#epoch, ++this.#sent];
+    [this.#askingEpoch, this.#askingSent] = [epoch, sent];
     d.window({ start: Math.floor(asked.window.start), end: Math.ceil(asked.window.end), width: asked.width, columns: asked.columns, bit: asked.bit }).then(
       (lanes) => this.#answer(asked, lanes, epoch, sent),
       (e) => {
@@ -228,12 +232,14 @@ export class ViewDecode {
     );
   }
 
-  /** Takes in `lanes`, the answer for `asked`, asked for at change count `epoch` as window `sent`.
-   * One that comes while a newer window is out is drawn until that one's answer comes. */
-  #answer(asked: Asked, lanes: readonly LaneAnswer[], epoch: number, sent = this.#answeredAt): void {
+  /** Takes in `lanes`, the answer for `asked`, asked for at change count `epoch` as window `sent`;
+   * `partial` while some lanes still derive it, holding only those that have taken it, which leaves
+   * it asked for. One that comes while a newer window is out is drawn until that one's answer
+   * comes. */
+  #answer(asked: Asked, lanes: readonly LaneAnswer[], epoch: number, sent = this.#answeredAt, partial = false): void {
     if (this.#closed || sent < this.#answeredAt) return;
     this.#answeredAt = sent;
-    if (this.#asking === asked) this.#asking = null;
+    if (this.#asking === asked && !partial) this.#asking = null;
     const was = this.#answered?.window;
     // What was drawn for another window is kept under this one, unless the analyses changed since
     // it was asked for.
@@ -242,10 +248,16 @@ export class ViewDecode {
     }
     this.#answersEpoch = epoch;
     this.#answered = asked;
+    // A partial answer holds the lanes that have taken the window: the others keep what they drew.
+    const before = this.#answers;
     this.#answers = (this.#analyses?.analyses ?? []).map((_, k) => {
       const lane = lanes.find((l) => l.analysis === k);
-      return lane ? { lane, columns: asked.columns } : null;
+      return lane ? { lane, columns: asked.columns } : partial ? (before[k] ?? null) : null;
     });
+    if (partial) {
+      this.#hooks.changed();
+      return;
+    }
     for (const w of [...this.#decoded]) {
       if (!w.at(asked, lanes)) continue;
       this.#decoded.delete(w);
@@ -290,8 +302,10 @@ export class ViewDecode {
       this.#early.push(p);
       return;
     }
+    // Pushed while the window asked for derives, a lane at a time: drawn so far, still asked for.
+    if (p.push === "window" && this.#asking) this.#answer(this.#asking, p.lanes, this.#askingEpoch, this.#askingSent, true);
     // Pushed after the answer to any change it follows: decoded as the analyses now are.
-    if (p.push === "window" && this.#answered && !this.#asking) this.#answer(this.#answered, p.lanes, this.#epoch);
+    else if (p.push === "window" && this.#answered) this.#answer(this.#answered, p.lanes, this.#epoch);
     else if (p.push === "failed") this.#hooks.failed(Object.assign(new Error(p.message), { name: p.name }));
     else if (p.push === "progress") {
       const was = this.finished;

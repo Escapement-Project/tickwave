@@ -1,0 +1,76 @@
+// A view's decode taking a window's answer a lane at a time: the worker pushes the lanes that have
+// taken the window asked for while others still derive it, and the tracks draw them at once, the
+// others keeping what they drew and the window still asked for until its answer comes. Against a
+// stand-in decode worker the test answers by hand, as kept.test.ts's.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Analyses, LaneAnswer } from "../src/decode/protocol.ts";
+
+type Message = { op: string; id: number; key: string; gen?: number };
+let worker: StandIn | null = null;
+const posted: Message[] = [];
+class StandIn {
+  onmessage: ((e: { data: unknown }) => void) | null = null;
+  onerror: unknown = null;
+  constructor() {
+    worker = this;
+  }
+  postMessage(m: Message): void {
+    posted.push(m);
+  }
+}
+(globalThis as { Worker?: unknown }).Worker = StandIn;
+(globalThis as { location?: unknown }).location = { origin: new URL(import.meta.url).origin };
+const { ViewDecode } = await import("../src/decode/tracks.ts");
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+async function reply(op: string, value: unknown): Promise<Message> {
+  const at = posted.findIndex((m) => m.op === op);
+  assert.ok(at >= 0, `a ${op} request waits`);
+  const [m] = posted.splice(at, 1);
+  worker!.onmessage!({ data: { id: m.id, ok: true, value } });
+  await settle();
+  return m;
+}
+
+/** SWD, and ADIv5 stacked on it. */
+const analyses = {
+  analyses: [
+    { id: "wire", decoder: "swd", label: "SWD", lanes: 1, parts: false, rows: [], spans: [], roles: [] },
+    { id: "adi", decoder: "adiv5", label: "ADIv5", lanes: 1, parts: false, rows: [], spans: [], roles: [] },
+  ],
+  painted: [],
+  order: [0, 1],
+} as unknown as Analyses;
+
+/** Analysis `k`'s lane holding one item over `w`, deriving or not. */
+const lane = (k: number, w: { start: number; end: number }, deriving = false) =>
+  ({ analysis: k, settled: null, lost: [], provisional: false, deriving, skipped: false, items: [{ key: { anchor: w.start, kind: 0, disc: 0 }, start: w.start, end: w.end }], paint: [] }) as unknown as LaneAnswer;
+
+const [first, next] = [{ start: 0, end: 100 }, { start: 300, end: 400 }];
+const starts = (d: InstanceType<typeof ViewDecode>) => d.answers.map((a) => (a?.lane.items as { start: number }[] | undefined)?.[0]?.start ?? null);
+
+test("a lane pushed while the others still derive the window draws it at once, the others keeping what they drew, and the window stays asked for until its answer", async () => {
+  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)) });
+  await settle();
+  const { key } = await reply("bind", { analyses, aliases: { markers: [], lines: [], annotations: [] }, progress: [], line: null });
+  await d.ready;
+  d.ask(first, 100, { x0: 0, per: 1, count: 100 }, 9);
+  await reply("window", [lane(0, first), lane(1, first)]);
+  d.ask(next, 100, { x0: 300, per: 1, count: 100 }, 9);
+  const asked = posted.at(-1)!;
+  // SWD's run is ready, ADIv5's not: SWD's lane alone comes, and ADIv5 keeps what it drew.
+  worker!.onmessage!({ data: { push: "window", key, gen: asked.gen, lanes: [lane(0, next)] } });
+  await settle();
+  assert.deepEqual(starts(d), [next.start, first.start]);
+  assert.equal(d.settled(next), false, "ADIv5 still derives it");
+  // Asked again for the same window: still out, so nothing is sent.
+  d.ask(next, 100, { x0: 300, per: 1, count: 100 }, 9);
+  assert.equal(posted.filter((m) => m.op === "window").length, 1);
+  await reply("window", [lane(0, next), lane(1, next)]);
+  assert.deepEqual(starts(d), [next.start, next.start]);
+  assert.equal(d.settled(next), true);
+  d.close();
+});

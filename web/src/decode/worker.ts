@@ -190,6 +190,10 @@ interface Open extends Fetching {
   window: AbortController | null;
   /** The generation last answered, whose changes are pushed. */
   answered: number;
+  /** The generation whose window the session has taken, while it derives it unanswered. */
+  asked: number;
+  /** The analyses, by place, whose answer to that window has been pushed. */
+  sent: Set<number>;
   stepping: boolean;
   /** The panel's indexes are still reading their stores. */
   reading: boolean;
@@ -410,6 +414,8 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
     gen: -Infinity,
     window: null,
     answered: -Infinity,
+    asked: -Infinity,
+    sent: new Set(),
     stepping: false,
     reading: true,
     failed: false,
@@ -453,6 +459,13 @@ function push(o: Open, changed: boolean, now: boolean): void {
   }
   if ((changed || moved) && o.answered === o.gen && !o.session.deriving()) {
     post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answer()) as LaneAnswer[] });
+  } else if (changed && o.asked === o.gen && o.answered !== o.gen) {
+    // The lanes that have taken the window being derived, their own runs ready before those
+    // stacked on them, each once: the others keep what they drew.
+    const taken = (JSON.parse(o.session.taken()) as number[]).filter((k) => !o.sent.has(k));
+    if (taken.length === 0) return;
+    for (const k of taken) o.sent.add(k);
+    post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answerOf(JSON.stringify(taken))) as LaneAnswer[] });
   }
 }
 
@@ -590,6 +603,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         }
         t1 = performance.now();
         o.session.window(window);
+        [o.asked, o.sent] = [m.gen, new Set()];
         await until(o, () => !o.session.deriving(), both);
       } catch (e) {
         throw stop.signal.aborted ? superseded(m.gen) : e;
