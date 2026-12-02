@@ -13,6 +13,7 @@ import type { FileTail } from "../wasm/client.ts";
 import { FIRST_READ } from "../wasm/protocol.ts";
 import {
   READ_TIMEOUT,
+  type AliasChange,
   type Aliases,
   type AliasState,
   type Analyses,
@@ -202,7 +203,7 @@ interface Open extends Fetching {
   closed: boolean;
   waiters: Set<Waiter>;
   pushedAt: number;
-  pushed: { progress: string; line: string; listing: string; aliases: string; analyses: string };
+  pushed: { progress: string; line: string; listing: string; analyses: string };
   /** The List's spans asked for so far: a later one lets an earlier one's wait go. */
   listed: number;
   last: Fetched["lastWindow"];
@@ -422,7 +423,7 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
     closed: false,
     waiters: new Set(),
     pushedAt: -Infinity,
-    pushed: { progress: "", line: "", listing: "null", aliases: "", analyses: "" },
+    pushed: { progress: "", line: "", listing: "null", analyses: "" },
     listed: 0,
     last: null,
   };
@@ -469,12 +470,11 @@ function push(o: Open, changed: boolean, now: boolean): void {
   }
 }
 
-/** Pushes the aliases where they changed since last pushed. */
+/** Pushes the aliases that changed since the bind's answer or the last push, where any did. */
 function pushAliases(o: Open): void {
-  const aliases = o.session.aliases();
-  if (aliases === o.pushed.aliases) return;
-  o.pushed.aliases = aliases;
-  post({ push: "aliases", key: o.key, aliases: JSON.parse(aliases) as Aliases });
+  const changed = o.session.aliasesChanged();
+  if (changed === "[]") return;
+  post({ push: "aliases", key: o.key, changed: JSON.parse(changed) as AliasChange[] });
 }
 
 /** Pushes the passes' progress, the line on the decode record and where the List's span stands,
@@ -584,7 +584,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       [s.pushed.progress, s.pushed.line] = [progress, line];
       const bound: Bound = {
         analyses: JSON.parse((s.pushed.analyses = s.session.analyses())) as Analyses,
-        aliases: JSON.parse((s.pushed.aliases = s.session.aliases())) as Aliases,
+        aliases: JSON.parse(s.session.aliases()) as Aliases,
         progress: JSON.parse(progress) as Progress[],
         line: JSON.parse(line) as RecordLine | null,
       };

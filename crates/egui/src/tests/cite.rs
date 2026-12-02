@@ -231,6 +231,77 @@ fn a_setting_changed_makes_a_cited_item_pending_then_current_from_the_pass_and_s
     );
 }
 
+/// The aliases `take_changed` says may have changed, each built with `alias_at` into a copy of
+/// the aliases as first built, keep the copy what `cited_markers`, `cited_lines` and `aliased`
+/// give after every step: through a pass, from the record, and after a setting changes and is set
+/// back. Over a pass each alias is built a few times, not once a step.
+#[test]
+fn the_aliases_taken_as_changed_keep_a_copy_exact_and_each_is_built_a_few_times_a_pass() {
+    let swd = fixture("identify-swd.tickwave");
+    let all = kept(&swd, TABLES);
+    let a = all.index("swd").unwrap();
+    let schema = &all.definition(a).schema;
+    let kind = schema.kind_id("transfer").unwrap();
+    let every: Vec<String> = (all.store(a).items().values())
+        .filter(|i| i.id.kind == kind)
+        .map(|i| citation("swd", schema, &i.id))
+        .collect();
+    let ids: Vec<String> = (0..50).map(|i| format!("cited-{i}")).collect();
+    let spread = every.iter().step_by(every.len() / 50);
+    let cited: Vec<(&str, &str, &str)> = (ids.iter().zip(spread))
+        .map(|(id, c)| (id.as_str(), c.as_str(), "cited"))
+        .collect();
+    let hand = sidecar(&swd, TABLES, &cited);
+    let changed = TABLES.replace(
+        "SWDIO = \"SWDIO\" }\n",
+        "SWDIO = \"SWDIO\" }\nsettings = { turnaround = 2 }\n",
+    );
+    for (file, what) in [
+        (swd.clone(), "the pass"),
+        (decoded(&swd, TABLES, SPACING), "the record"),
+    ] {
+        let mut r = bound(&file, TABLES, &hand);
+        let whole = |r: &Running| (r.cited_markers(), r.cited_lines(), r.aliased());
+        let mut copy = whole(&r);
+        r.take_changed();
+        // Steps `r` until nothing more runs, taking what changed into `copy` after each step: the
+        // steps, and the aliases built.
+        let settle = |r: &mut Running, copy: &mut (Vec<_>, Vec<_>, Vec<_>), when: &str| {
+            let mut built = 0;
+            for step in 0.. {
+                let ran = r.host.step().unwrap();
+                r.after_step();
+                for i in r.take_changed() {
+                    let (marker, line, aliased) = r.alias_at(i).unwrap();
+                    (copy.0[i], copy.1[i], copy.2[i]) = (marker, line, aliased);
+                    built += 1;
+                }
+                assert_eq!(*copy, whole(r), "{what}, {when}, step {step}");
+                if !ran {
+                    return (step, built);
+                }
+            }
+            unreachable!()
+        };
+        let (steps, built) = settle(&mut r, &mut copy, "bound");
+        assert!(
+            built <= 3 * cited.len() && steps > 20,
+            "{what}: {built} built over {steps} steps"
+        );
+        for (tables, settings) in [
+            (
+                changed.as_str(),
+                vec![("turnaround".into(), Setting::Int(2))],
+            ),
+            (TABLES, vec![]),
+        ] {
+            r.rebind(0, &settings).unwrap();
+            r.reread(&Recipe::parse(tables).unwrap(), &[0]);
+            settle(&mut r, &mut copy, tables);
+        }
+    }
+}
+
 /// Sessions split at pauses of 1 µs: one that starts past several of the record's checkpoints
 /// is current from it. With the pause set to its default, 20 ms, the session before takes it in,
 /// so it is pending while the pass with that pause runs, then missing once the pass has passed

@@ -212,6 +212,8 @@ pub struct Running {
     pub skipped: Vec<Option<Range<i64>>>,
     /// The sidecar's aliases of decoded items, each as the decode resolves it into a marker.
     pub cites: Vec<cite::Cite>,
+    /// The places in `cites` of the aliases that may have changed since `take_changed` last said.
+    changed: std::collections::BTreeSet<usize>,
     /// The span the List decodes for itself, where it lists one.
     listing: Option<ListChain>,
     /// The analyses as bound, and the registry they bind through: what an alias's channels and
@@ -415,6 +417,7 @@ impl Running {
             broken: BTreeMap::new(),
             skipped: vec![],
             cites: vec![],
+            changed: Default::default(),
             listing: None,
             recipe: recipe.clone(),
             registry: registry.clone(),

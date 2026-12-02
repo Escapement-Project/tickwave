@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { parse } from "smol-toml";
 import type { Analysis, Waiting } from "../src/annotations.ts";
 import type { Hold } from "./decode-harness.ts";
-import type { Aliases, AliasState, Analyses, Bound, DecodePush, DecodeWindow, Fetched, ItemKey, LaneAnswer, ListPage, Selected, TextPage } from "../src/decode/protocol.ts";
+import { withChanged, type Aliases, type AliasState, type Analyses, type Bound, type DecodePush, type DecodeWindow, type Fetched, type ItemKey, type LaneAnswer, type ListPage, type Selected, type TextPage } from "../src/decode/protocol.ts";
 import type { BindOptions } from "../src/decode/client.ts";
 
 const PAGE = "/e2e/pages/decode.html";
@@ -93,6 +93,14 @@ function failingBind(page: Page, src: string, tables: Analysis[], options: BindO
 }
 
 const pushes = (page: Page) => page.evaluate(() => (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.pushes as DecodePush[]);
+
+/** The aliases of the recording bound as `name`: `bound`, its bind's, with each push of those that
+ * changed since taken in. */
+async function aliasesOf(page: Page, name: string, bound: Aliases): Promise<Aliases> {
+  const key = await page.evaluate((name) => (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.get(name).key, name);
+  const changed = (await pushes(page)).filter((p): p is Extract<DecodePush, { push: "aliases" }> => p.push === "aliases" && p.key === key);
+  return changed.reduce((a, p) => withChanged(a, p.changed), bound);
+}
 
 async function log(tag: string): Promise<{ port: number; url: string; range: string | null; status: number }[]> {
   return (await fetch(`http://127.0.0.1:8124/__log?tag=${tag}`)).json();
@@ -222,11 +230,8 @@ test("aliases of decoded items wait, then resolve current or missing, and say so
   const cited = (await ask<Selected>(page, "probe", "select", 0, lanes[0].items![0].key)).citation;
   const bound = await bind(page, "a", SWD, WIRE, [alias(0, cited), alias(1, "wire/transfer/1")]);
   expect(bound.aliases.markers.map((m) => m.look)).toEqual(["pending", "pending"]);
-  await expect
-    .poll(async () => (await pushes(page)).filter((p): p is Extract<DecodePush, { push: "aliases" }> => p.push === "aliases").at(-1)?.aliases.markers.map((m) => m.look))
-    .toEqual(["current", "missing"]);
-  const last = (await pushes(page)).filter((p) => p.push === "aliases").at(-1) as { aliases: Aliases };
-  expect(last.aliases.lines.map(([c]) => c)).toEqual([cited, "wire/transfer/1"]);
+  await expect.poll(async () => (await aliasesOf(page, "a", bound.aliases)).markers.map((m) => m.look)).toEqual(["current", "missing"]);
+  expect((await aliasesOf(page, "a", bound.aliases)).lines.map(([c]) => c)).toEqual([cited, "wire/transfer/1"]);
 });
 
 test("an alias's derive at bind reads what its plan fetched, nothing of its own", async ({ page }) => {
@@ -510,10 +515,7 @@ test("a window derived ahead of the pass finds a cited item but doesn't resolve 
   const cited = "sessions/stretch/23039953";
   const bound = await bind(page, "a", "/fixtures/swd-long.tickwave", tables, [alias(1, cited)]);
   expect(bound.aliases.markers.map((m) => m.look)).toEqual(["pending"]);
-  const last = () => page.evaluate(() => {
-    const p = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.pushes as DecodePush[];
-    return p.filter((x): x is Extract<DecodePush, { push: "aliases" }> => x.push === "aliases").at(-1)?.aliases.annotations[0] ?? null;
-  });
+  const last = async () => (await aliasesOf(page, "a", bound.aliases)).annotations[0];
   const shown = { start: 23_000_000, end: 23_100_000, width: 1200 };
   let c = await ask<{ selected: { start: number } | null; window: [number, number] | null }>(page, "a", "cite", cited, shown);
   const provisional: boolean[] = [];
@@ -525,9 +527,9 @@ test("a window derived ahead of the pass finds a cited item but doesn't resolve 
   expect(c.selected, "the stretch found").not.toBeNull();
   expect(provisional, "the windows asked for it").toEqual([true]);
   // An inset that found it there waits on the pass for its caption.
-  expect((await last())?.look ?? "pending", "the alias as pushed when the stretch was found").toBe("pending");
-  await expect.poll(async () => (await last())?.look, { timeout: 20_000 }).toBe("current");
+  expect((await last()).look, "the alias as pushed when the stretch was found").toBe("pending");
+  await expect.poll(async () => (await last()).look, { timeout: 20_000 }).toBe("current");
   // As the pass gives it, from as the stretch closes, while its group, which its fuller label
   // reads, is still open.
-  expect((await last())!.annotation).toMatchObject({ label: expect.stringMatching(/^cited: A read-data period of 256 ns/), start: c.selected!.start });
+  expect((await last()).annotation).toMatchObject({ label: expect.stringMatching(/^cited: A read-data period of 256 ns/), start: c.selected!.start });
 });

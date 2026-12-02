@@ -180,7 +180,7 @@ impl Session {
         let registry = registry();
         // The aliases' derives start at the first step, once the worker has fetched `plan_cites`.
         let running = bound(&held, &with, &registry, &recipe, &aliases, false)?;
-        let s = Self {
+        let mut s = Self {
             held,
             with,
             registry,
@@ -199,6 +199,8 @@ impl Session {
             drawn: true,
         };
         s.keep_record();
+        // The bind's answer gives every alias (`aliases`).
+        s.running.take_changed();
         Ok(s)
     }
 
@@ -629,29 +631,28 @@ impl Session {
     /// The sidecar's aliases of decoded items as markers, and each one's state as a line.
     pub fn aliases(&self) -> Json {
         let markers: Vec<Json> = (self.running.cited_markers().into_iter())
-            .map(|m| {
-                let look = match m.look {
-                    cite::Look::Current => "current",
-                    cite::Look::Pending => "pending",
-                    cite::Look::Missing => "missing",
-                };
-                json!({"tick": m.tick, "place": m.arrival, "text": m.text, "look": look, "hover": m.hover})
-            })
+            .map(marker_json)
             .collect();
         let annotations: Vec<Json> = (self.running.aliased().into_iter())
-            .map(|a| {
-                json!({
-                    "place": a.place,
-                    "analysis": a.analysis,
-                    "anchor": a.anchor as f64,
-                    "look": look_name(a.look),
-                    "state": a.state,
-                    "deriving": a.deriving,
-                    "annotation": a.annotation,
-                })
-            })
+            .map(aliased_json)
             .collect();
         json!({"markers": markers, "lines": self.running.cited_lines(), "annotations": annotations})
+    }
+
+    /// The aliases that may have changed since the bind or since this last answered
+    /// (`Running::take_changed`), by their place in the arrays `aliases` gives (`at`), each its
+    /// `marker`, `line` and `annotation` as `aliases` gives them: what takes a copy of the bind's
+    /// `aliases`, and of every answer since, to the aliases as they now are.
+    pub fn aliases_changed(&mut self) -> Json {
+        let changed = self.running.take_changed();
+        Json::Array(
+            (changed.into_iter())
+                .filter_map(|i| {
+                    let (marker, line, aliased) = self.running.alias_at(i)?;
+                    Some(json!({"at": i, "marker": marker_json(marker), "line": line, "annotation": aliased_json(aliased)}))
+                })
+                .collect(),
+        )
     }
 
     /// `w` as the decode asks for a window.
@@ -1616,6 +1617,29 @@ fn bound(
         Some(aliases.to_vec()),
         with.generators.clone(),
     )
+}
+
+/// An alias's marker as `Session::aliases` gives it.
+fn marker_json(m: cite::Marker) -> Json {
+    let look = match m.look {
+        cite::Look::Current => "current",
+        cite::Look::Pending => "pending",
+        cite::Look::Missing => "missing",
+    };
+    json!({"tick": m.tick, "place": m.arrival, "text": m.text, "look": look, "hover": m.hover})
+}
+
+/// An alias as an annotation lane draws it, as `Session::aliases` gives it.
+fn aliased_json(a: cite::Aliased) -> Json {
+    json!({
+        "place": a.place,
+        "analysis": a.analysis,
+        "anchor": a.anchor as f64,
+        "look": look_name(a.look),
+        "state": a.state,
+        "deriving": a.deriving,
+        "annotation": a.annotation,
+    })
 }
 
 /// A setting as a recipe's table writes it.

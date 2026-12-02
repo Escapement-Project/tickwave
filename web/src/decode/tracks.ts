@@ -9,25 +9,26 @@ import type { Answered, DecodedPaint, KeptAnswers, TrackAnswer, TrackSpec } from
 import { sourceFor } from "../registry.ts";
 import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm/client.ts";
 import { Decoding, type BindOptions } from "./client.ts";
-import type {
-  Aliases,
-  AliasState,
-  Analyses,
-  AnalysisInfo,
-  Bound,
-  Change,
-  Cited,
-  Columns,
-  DecodePush,
-  ItemKey,
-  LaneAnswer,
-  ListPage,
-  Progress,
-  RecordLine,
-  Selected,
-  SpanListed,
-  Stretch,
-  TextPage,
+import {
+  withChanged,
+  type Aliases,
+  type AliasState,
+  type Analyses,
+  type AnalysisInfo,
+  type Bound,
+  type Change,
+  type Cited,
+  type Columns,
+  type DecodePush,
+  type ItemKey,
+  type LaneAnswer,
+  type ListPage,
+  type Progress,
+  type RecordLine,
+  type Selected,
+  type SpanListed,
+  type Stretch,
+  type TextPage,
 } from "./protocol.ts";
 
 /** The most windows a citation's item is looked for in, each the decode's answer to the last. */
@@ -327,7 +328,7 @@ export class ViewDecode {
       this.#setAnalyses(p.analyses);
       this.#hooks.decoders?.();
     } else if (p.push === "aliases") {
-      this.#aliases = p.aliases;
+      if (this.#aliases) this.#aliases = withChanged(this.#aliases, p.changed);
       this.#hooks.aliased?.();
     }
     this.#hooks.pushed?.(p);

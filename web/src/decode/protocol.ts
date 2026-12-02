@@ -153,8 +153,8 @@ export type DecodePush =
   /** How far each analysis's pass has gone, the view's line on the decode record, and where the
    * List's span stands, at most every 100 ms while one runs. */
   | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null; listing: SpanListed | null }
-  /** The aliases, when one's state changes. */
-  | { push: "aliases"; key: string; aliases: Aliases }
+  /** The aliases that changed, each in place in the arrays of the bind's `aliases` (`withChanged`). */
+  | { push: "aliases"; key: string; changed: readonly AliasChange[] }
   /** The analyses, when what they take from the record changes. */
   | { push: "decoders"; key: string; analyses: Analyses }
   /** Window `gen` again, when what it draws changed after its answer. */
@@ -325,17 +325,34 @@ export interface Progress {
 }
 
 export interface Aliases {
-  readonly markers: readonly {
-    readonly tick: number;
-    readonly place: number;
-    readonly text: string;
-    readonly look: "current" | "pending" | "missing";
-    readonly hover: string;
-  }[];
+  readonly markers: readonly AliasMarker[];
   /** Each alias's citation and its state, as a line. */
   readonly lines: readonly (readonly [string, string])[];
   /** Each alias as an annotation lane draws it, in sidecar order. */
   readonly annotations: readonly AliasAnnotation[];
+}
+
+export interface AliasMarker {
+  readonly tick: number;
+  readonly place: number;
+  readonly text: string;
+  readonly look: "current" | "pending" | "missing";
+  readonly hover: string;
+}
+
+/** An alias that changed, at its place `at` in each of the arrays of `Aliases`. */
+export interface AliasChange {
+  readonly at: number;
+  readonly marker: AliasMarker;
+  readonly line: readonly [string, string];
+  readonly annotation: AliasAnnotation;
+}
+
+/** `aliases` with `changed` in place: new arrays, the entries that didn't change shared. */
+export function withChanged(aliases: Aliases, changed: readonly AliasChange[]): Aliases {
+  const [markers, lines, annotations] = [[...aliases.markers], [...aliases.lines], [...aliases.annotations]];
+  for (const c of changed) [markers[c.at], lines[c.at], annotations[c.at]] = [c.marker, c.line, c.annotation];
+  return { markers, lines, annotations };
 }
 
 /** An alias of a decoded item as an annotation lane draws it: its place among the sidecar's

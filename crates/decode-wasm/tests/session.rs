@@ -1914,6 +1914,143 @@ fn a_recipe_taking_a_generators_name_is_refused_added_or_bound_afresh() {
     }
 }
 
+/// Every transfer `recipe`'s analysis `wire` decodes over `bytes`, each by its citation, from a
+/// whole decode that keeps every item.
+fn every_transfer(bytes: &[u8], recipe: &str) -> Vec<String> {
+    use escapement_tickwave_decode::{HostOptions, Span, Tick};
+    let rec = Arc::new(Recording::open(Arc::new(bytes.to_vec()), Cache::new(64 << 20)).unwrap());
+    let all = [Span {
+        start: Tick::MIN,
+        end: Tick::MAX,
+    }];
+    let window = escapement_tickwave_decode::recipe::window(&rec);
+    let mut host = (Recipe::parse(recipe).unwrap())
+        .bind(&registry(), &rec, window, &all, HostOptions::default())
+        .unwrap()
+        .host;
+    host.run_until(|_| false).unwrap();
+    let a = host.index("wire").unwrap();
+    let kind = host.definition(a).schema.kind_id("transfer").unwrap();
+    (host.store(a).items().values())
+        .filter(|i| i.id.kind == kind)
+        .map(|i| format!("wire/transfer/{}", i.id.anchor))
+        .collect()
+}
+
+/// `mirror`, a copy of a session's `aliases`, with `changed`, what `aliases_changed` gave,
+/// taken in, as the page takes them in.
+fn take_changed(mirror: &mut Value, changed: &Value) -> usize {
+    let changed = changed.as_array().unwrap();
+    for c in changed {
+        let at = c["at"].as_u64().unwrap() as usize;
+        mirror["markers"][at] = c["marker"].clone();
+        mirror["lines"][at] = c["line"].clone();
+        mirror["annotations"][at] = c["annotation"].clone();
+    }
+    changed.len()
+}
+
+/// The aliases a session gives as they change (`aliases_changed`), taken into a copy of the
+/// bind's, are its aliases as they are (`aliases`): through a pass, or the derives from a decode
+/// record, a setting changed and set back, the analysis bound afresh on other inputs and on its
+/// own again, a citation watched, and every analysis left out. Over the pass it gives each alias
+/// a few times at most, however many steps change some alias.
+#[test]
+fn the_aliases_changed_keep_a_copy_of_the_aliases_exact_and_grow_with_the_aliases() {
+    for (bytes, derives) in [
+        (synthetic(2000, false), false),
+        (synthetic_recorded(), true),
+    ] {
+        aliases_changed_over(bytes, derives);
+    }
+}
+
+/// The aliases changed over `bytes`, whose aliases resolve through derives from its record where
+/// `derives`.
+fn aliases_changed_over(bytes: Vec<u8>, derives: bool) {
+    let every = every_transfer(&bytes, SYNTHETIC);
+    let step = every.len() / 100;
+    let mut cited: Vec<String> = every.iter().step_by(step).take(100).cloned().collect();
+    cited.push("wire/transfer/1".into());
+    let aliases = (cited.iter().enumerate())
+        .map(|(place, c)| alias(place, c))
+        .collect();
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(SYNTHETIC), aliases).unwrap();
+    let mut mirror = s.aliases();
+    assert_eq!(
+        s.aliases_changed(),
+        json!([]),
+        "the bind's answer has them all"
+    );
+    let (mut given, mut changed_steps, mut steps, mut deriving) = (0, 0, 0, false);
+    loop {
+        let stepped = s.step(&mut || false).unwrap();
+        steps += 1;
+        if stepped["changed"] == true {
+            changed_steps += 1;
+        }
+        given += take_changed(&mut mirror, &s.aliases_changed());
+        // Done once a step neither ran nor changed anything: a first step that starts the
+        // aliases' derives runs nothing.
+        let done = stepped["ran"] == false && stepped["changed"] == false;
+        if steps % 16 == 0 || done {
+            assert_eq!(mirror, s.aliases(), "after step {steps}");
+        }
+        // The derives from the record mark an alias as deriving, pending, while they run.
+        if (mirror["annotations"].as_array().unwrap().iter()).any(|a| a["deriving"] == true) {
+            deriving = true;
+        }
+        if done {
+            break;
+        }
+    }
+    let looks = |a: &Value| {
+        (a["markers"].as_array().unwrap().iter())
+            .map(|m| m["look"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut want = vec!["current".to_owned(); 100];
+    want.push("missing".into());
+    assert_eq!(looks(&mirror), want);
+    assert_eq!(deriving, derives);
+    assert!(
+        given <= 3 * cited.len() && changed_steps > 20,
+        "{given} given over {changed_steps} steps that changed some alias, of {steps}"
+    );
+    // A setting changed, then set back: the chain decodes again, its aliases pending again. Its
+    // inputs swapped, then set back: bound afresh each time.
+    let swapped = SYNTHETIC.replace(
+        "inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }",
+        "inputs = { SWCLK = \"SWDIO\", SWDIO = \"SWCLK\" }",
+    );
+    assert_ne!(swapped, SYNTHETIC);
+    for text in [
+        with_turnaround(SYNTHETIC, 2),
+        SYNTHETIC.to_owned(),
+        swapped,
+        SYNTHETIC.to_owned(),
+    ] {
+        s.set_recipe(&text).unwrap();
+        take_changed(&mut mirror, &s.aliases_changed());
+        assert_eq!(mirror, s.aliases(), "{text}");
+        for _ in 0..64 {
+            s.step(&mut || false).unwrap();
+            take_changed(&mut mirror, &s.aliases_changed());
+        }
+        assert_eq!(mirror, s.aliases(), "stepped after {text}");
+    }
+    // A citation watched joins none of them.
+    assert!(s.watch(&every[1]));
+    take_changed(&mut mirror, &s.aliases_changed());
+    assert_eq!(mirror, s.aliases(), "watched");
+    // Every table left out: bound afresh, with nothing to cite.
+    s.set_recipe("").unwrap();
+    take_changed(&mut mirror, &s.aliases_changed());
+    assert_eq!(mirror, s.aliases(), "bound afresh");
+    assert_eq!(looks(&mirror), vec!["missing".to_owned(); 101]);
+}
+
 #[test]
 fn a_read_that_fails_comes_back_as_an_error() {
     let (served, held) = served(synthetic_recorded());

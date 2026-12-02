@@ -127,6 +127,8 @@ impl Running {
                 watched: false,
             })
             .collect();
+        self.changed.clear();
+        self.changed.extend(0..self.cites.len());
         self.link_cites();
     }
 
@@ -165,8 +167,11 @@ impl Running {
         let at: Vec<_> = (self.cites.iter())
             .map(|c| self.find(&c.alias.citation))
             .collect();
-        for (c, at) in self.cites.iter_mut().zip(at) {
-            c.at = at;
+        for (i, (c, at)) in self.cites.iter_mut().zip(at).enumerate() {
+            if c.at != at {
+                c.at = at;
+                self.changed.insert(i);
+            }
         }
         for k in 0..self.lanes.len() {
             let keep: Vec<Span> = (self.cites.iter())
@@ -185,7 +190,7 @@ impl Running {
     /// Starts again each alias of an analysis of the chains of wire analysis lanes `fresh`, which
     /// a change decodes again or has the record give again.
     pub(super) fn reset_cites(&mut self, fresh: &[usize]) {
-        for c in &mut self.cites {
+        for (i, c) in self.cites.iter_mut().enumerate() {
             let Ok((k, _)) = c.at else { continue };
             if !fresh.contains(&self.lanes[k].root) {
                 continue;
@@ -194,6 +199,7 @@ impl Running {
                 self.host.retire(w);
             }
             c.state = Cited::Pending("not resolved yet".into());
+            self.changed.insert(i);
         }
     }
 
@@ -202,10 +208,15 @@ impl Running {
     pub(super) fn cite(&mut self) -> bool {
         let mut changed = false;
         for c in 0..self.cites.len() {
+            let deriving = self.cites[c].deriving.is_some();
             let state = self.resolve(c);
             if state != self.cites[c].state {
                 self.cites[c].state = state;
                 changed = true;
+                self.changed.insert(c);
+            } else if deriving != self.cites[c].deriving.is_some() {
+                // A derive started or ended: the annotation says so, the marker doesn't.
+                self.changed.insert(c);
             }
         }
         changed
@@ -470,94 +481,119 @@ impl Running {
     pub fn cited_markers(&self) -> Vec<Marker> {
         (self.cites.iter())
             .filter(|c| !c.watched)
-            .map(|c| {
-                let anchor = self.anchor_of(c);
-                let own = (c.alias.label.as_deref())
-                    .filter(|l| !l.is_empty())
-                    .unwrap_or(&c.alias.citation);
-                let (tick, text, look, hover) = match &c.state {
-                    Cited::Current { marker, record } => {
-                        let number = marker.values.as_ref().and_then(|v| v.get("number"));
-                        let text = [number.map(String::as_str), marker.label.as_deref()]
-                            .into_iter()
-                            .flatten()
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        let from = match record {
-                            true => "from the decode record",
-                            false => "from the pass with these settings",
-                        };
-                        let hover = format!("{text}\n{}: current, {from}", c.alias.citation);
-                        (marker.start, text, Look::Current, hover)
-                    }
-                    Cited::Pending(why) => (
-                        anchor,
-                        own.to_owned(),
-                        Look::Pending,
-                        format!("{own}\n{}: pending, {why}", c.alias.citation),
-                    ),
-                    Cited::Missing(why) => (
-                        anchor,
-                        own.to_owned(),
-                        Look::Missing,
-                        format!("{own}\n{}: missing, {why}", c.alias.citation),
-                    ),
-                };
-                Marker {
-                    tick,
-                    arrival: c.place as u64,
-                    text,
-                    look,
-                    hover,
-                }
-            })
+            .map(|c| self.marker_of(c))
             .collect()
+    }
+
+    /// Alias `c` as `cited_markers` gives it.
+    fn marker_of(&self, c: &Cite) -> Marker {
+        let anchor = self.anchor_of(c);
+        let own = (c.alias.label.as_deref())
+            .filter(|l| !l.is_empty())
+            .unwrap_or(&c.alias.citation);
+        let (tick, text, look, hover) = match &c.state {
+            Cited::Current { marker, record } => {
+                let number = marker.values.as_ref().and_then(|v| v.get("number"));
+                let text = [number.map(String::as_str), marker.label.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let from = match record {
+                    true => "from the decode record",
+                    false => "from the pass with these settings",
+                };
+                let hover = format!("{text}\n{}: current, {from}", c.alias.citation);
+                (marker.start, text, Look::Current, hover)
+            }
+            Cited::Pending(why) => (
+                anchor,
+                own.to_owned(),
+                Look::Pending,
+                format!("{own}\n{}: pending, {why}", c.alias.citation),
+            ),
+            Cited::Missing(why) => (
+                anchor,
+                own.to_owned(),
+                Look::Missing,
+                format!("{own}\n{}: missing, {why}", c.alias.citation),
+            ),
+        };
+        Marker {
+            tick,
+            arrival: c.place as u64,
+            text,
+            look,
+            hover,
+        }
     }
 
     /// Each alias as a view's annotation lane draws it.
     pub fn aliased(&self) -> Vec<Aliased> {
         (self.cites.iter())
             .filter(|c| !c.watched)
-            .map(|c| {
-                let anchor = self.anchor_of(c);
-                let (look, annotation) = match &c.state {
-                    Cited::Current { marker, .. } => (Look::Current, (**marker).clone()),
-                    other => {
-                        let alias = &c.alias;
-                        let cited = Citation::parse(&alias.citation)
-                            .ok()
-                            .map(|x| x.kind.to_owned());
-                        let look = match other {
-                            Cited::Missing(_) => Look::Missing,
-                            _ => Look::Pending,
-                        };
-                        let own = Annotation {
-                            id: alias.id.clone(),
-                            source: None,
-                            target: Some(alias.citation.clone()),
-                            start: anchor,
-                            end: None,
-                            channels: vec![],
-                            label: alias.label.clone().filter(|l| !l.is_empty()),
-                            kind: alias.kind.clone().or(cited),
-                            text: alias.text.clone(),
-                            paint: alias.paint.clone(),
-                            measure: None,
-                            values: alias.values.clone(),
-                        };
-                        (look, own)
-                    }
+            .map(|c| self.aliased_of(c))
+            .collect()
+    }
+
+    /// Alias `c` as `aliased` gives it.
+    fn aliased_of(&self, c: &Cite) -> Aliased {
+        let anchor = self.anchor_of(c);
+        let (look, annotation) = match &c.state {
+            Cited::Current { marker, .. } => (Look::Current, (**marker).clone()),
+            other => {
+                let alias = &c.alias;
+                let cited = Citation::parse(&alias.citation)
+                    .ok()
+                    .map(|x| x.kind.to_owned());
+                let look = match other {
+                    Cited::Missing(_) => Look::Missing,
+                    _ => Look::Pending,
                 };
-                Aliased {
-                    place: c.place,
-                    analysis: c.at.as_ref().ok().map(|&(k, _)| k),
-                    anchor,
-                    look,
-                    state: state_of(&c.state),
-                    deriving: c.deriving.is_some(),
-                    annotation,
-                }
-            })
+                let own = Annotation {
+                    id: alias.id.clone(),
+                    source: None,
+                    target: Some(alias.citation.clone()),
+                    start: anchor,
+                    end: None,
+                    channels: vec![],
+                    label: alias.label.clone().filter(|l| !l.is_empty()),
+                    kind: alias.kind.clone().or(cited),
+                    text: alias.text.clone(),
+                    paint: alias.paint.clone(),
+                    measure: None,
+                    values: alias.values.clone(),
+                };
+                (look, own)
+            }
+        };
+        Aliased {
+            place: c.place,
+            analysis: c.at.as_ref().ok().map(|&(k, _)| k),
+            anchor,
+            look,
+            state: state_of(&c.state),
+            deriving: c.deriving.is_some(),
+            annotation,
+        }
+    }
+
+    /// Alias `i` of the sidecar's, in sidecar order, as `cited_markers`, `cited_lines` and
+    /// `aliased` give it; None past the last. The sidecar's aliases come first in `cites`, the
+    /// citations `watch` was given after them, so `i` is its place in `cites` too.
+    pub fn alias_at(&self, i: usize) -> Option<(Marker, (String, String), Aliased)> {
+        let c = self.cites.get(i).filter(|c| !c.watched)?;
+        Some((self.marker_of(c), line_of(c), self.aliased_of(c)))
+    }
+
+    /// The aliases of the sidecar's that may have changed in `cited_markers`, `cited_lines` or
+    /// `aliased` since the last call, by their place in sidecar order (`alias_at`): those whose
+    /// state or derive changed, or whose link a change moved. The first call after a bind gives
+    /// every one.
+    pub fn take_changed(&mut self) -> Vec<usize> {
+        let changed = std::mem::take(&mut self.changed);
+        (changed.into_iter())
+            .filter(|&c| self.cites.get(c).is_some_and(|c| !c.watched))
             .collect()
     }
 
@@ -607,9 +643,14 @@ impl Running {
     pub fn cited_lines(&self) -> Vec<(String, String)> {
         (self.cites.iter())
             .filter(|c| !c.watched)
-            .map(|c| (c.alias.citation.clone(), state_of(&c.state)))
+            .map(line_of)
             .collect()
     }
+}
+
+/// Alias `c` as `cited_lines` gives it.
+fn line_of(c: &Cite) -> (String, String) {
+    (c.alias.citation.clone(), state_of(&c.state))
 }
 
 /// Where a cited item stands, as the decoder dialog says it.

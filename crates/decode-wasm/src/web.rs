@@ -183,6 +183,11 @@ impl DecodeSession {
         self.s.aliases().to_string()
     }
 
+    #[wasm_bindgen(js_name = aliasesChanged)]
+    pub fn aliases_changed(&mut self) -> String {
+        self.s.aliases_changed().to_string()
+    }
+
     pub fn tables(&self) -> String {
         serde_json::Value::from(self.s.tables()).to_string()
     }
