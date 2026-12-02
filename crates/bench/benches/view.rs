@@ -360,7 +360,7 @@ fn merged(ports: usize) -> (Recording, Merge) {
 const WINDOW: i64 = 1 << 17;
 const TURN: Budget = Budget {
     items: 512,
-    block_bytes: u32::MAX,
+    ..Budget::LARGE
 };
 
 // What a merge costs an edge of a running clock: 100,000 of DIO0's, in a wire source's windows.

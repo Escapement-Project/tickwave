@@ -589,7 +589,7 @@ pub fn whole_line(
 ) -> Result<Vec<Stretch>, Error> {
     let budget = Budget {
         items: 4096,
-        block_bytes: u32::MAX,
+        ..Budget::LARGE
     };
     let mut cur = DigitalCursor::seek(rec, c, 0, &budget, cancel)?;
     let mut out: Vec<Stretch> = Vec::new();

@@ -44,6 +44,10 @@ pub struct WireSource {
     groups: Groups,
     seeks: u64,
     reads: u64,
+    /// Whether the blocks it reads are kept in the recording's cache: a fork's are, as a window
+    /// is read again; the source's own, which a forward pass reads once each, are not, so the
+    /// pass leaves the windows' blocks where they are.
+    keep: bool,
 }
 
 impl WireSource {
@@ -94,6 +98,7 @@ impl WireSource {
             groups: Groups::new(),
             seeks: 0,
             reads: 0,
+            keep: false,
         })
     }
 
@@ -134,6 +139,7 @@ impl Source for WireSource {
             groups: self.groups.clone(),
             seeks: 0,
             reads: 0,
+            keep: true,
         }))
     }
 
@@ -182,10 +188,15 @@ impl Source for WireSource {
         cancel: &AtomicBool,
     ) -> Result<Option<Window>, SourceError> {
         let rec = &*self.recording;
+        let keep = self.keep;
         if self.merge.is_none() || self.at != from {
             let mut cursors = Vec::with_capacity(self.channels.len());
             for &c in &self.channels {
-                let cur = DigitalCursor::seek_timeline(rec, c, from, &Budget::LARGE, cancel);
+                let budget = Budget {
+                    keep,
+                    ..Budget::LARGE
+                };
+                let cur = DigitalCursor::seek_timeline(rec, c, from, &budget, cancel);
                 let Some(cur) = read(cur)? else {
                     return Ok(None);
                 };
@@ -210,6 +221,7 @@ impl Source for WireSource {
         let budget = Budget {
             items: most.max(1),
             block_bytes: u32::MAX,
+            keep,
         };
         let b = merge.next_in(rec, Until::Source(limit), &budget, cancel, &mut self.groups);
         let Some(b) = read(b)? else {

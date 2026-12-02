@@ -41,7 +41,7 @@ fn view(file: &[u8]) -> Recording {
 fn budget(items: usize) -> Budget {
     Budget {
         items,
-        block_bytes: u32::MAX,
+        ..Budget::LARGE
     }
 }
 
@@ -267,6 +267,56 @@ fn dense() -> (Vec<u8>, i64) {
         encoded(vec![named("D", 0, edges, end, vec![gap])], vec![s], length),
         length,
     )
+}
+
+/// A read whose budget keeps nothing leaves the blocks it decodes out of the cache, and reports
+/// what one that keeps them reports.
+#[test]
+fn a_read_that_keeps_nothing_leaves_its_blocks_out_of_the_cache() {
+    let (file, length) = dense();
+    let read = |keep: bool| {
+        let cache = Cache::new(64 << 20);
+        let rec = Recording::open(Arc::new(file.clone()), cache.clone()).unwrap();
+        let opened = cache.bytes();
+        let seen = all(&rec, 0, 0, length, &Budget { keep, ..budget(64) }, 500);
+        (seen, cache.bytes() - opened)
+    };
+    let (kept, held) = read(true);
+    let (passed, left) = read(false);
+    assert_eq!(passed, kept);
+    assert!(held > 0, "the blocks kept: {held} bytes");
+    assert!(
+        left < held / 4,
+        "{left} of {held} bytes kept by a read that keeps nothing"
+    );
+}
+
+/// A read that keeps nothing still lends the block its cursor holds: another cursor that seeks
+/// into it while the first holds it reads none of the file again, and keeps the block.
+#[test]
+fn a_block_a_read_that_keeps_nothing_holds_is_found_without_a_second_decode() {
+    let (file, length) = dense();
+    let bytes = Counted::new(&file);
+    let cache = Cache::new(64 << 20);
+    let rec = Recording::open(bytes.clone(), cache.clone()).unwrap();
+    let passing = Budget {
+        keep: false,
+        ..budget(64)
+    };
+    let t = length / 2;
+    let mut pass = DigitalCursor::seek(&rec, 0, t, &passing, &NEVER).unwrap();
+    let mut out = vec![];
+    pass.next(&rec, t + 1, &passing, &NEVER, &mut out).unwrap();
+    bytes.take();
+    let (kept, at) = (cache.bytes(), Budget::LARGE);
+    let mut window = DigitalCursor::seek(&rec, 0, t, &at, &NEVER).unwrap();
+    window.next(&rec, t + 1, &at, &NEVER, &mut out).unwrap();
+    assert_eq!(bytes.take(), vec![], "the file read again");
+    assert!(
+        cache.bytes() > kept,
+        "the block kept once a read that keeps it took it"
+    );
+    drop(pass);
 }
 
 #[test]
@@ -845,8 +895,8 @@ fn a_refused_or_cancelled_batch_leaves_the_cursor_where_it_was() {
     let (at, held) = (cur.next_ordinal(), got.clone());
     // A block larger than the budget: refused, and neither the cursor nor the list has moved.
     let small = Budget {
-        items: usize::MAX,
         block_bytes: 0,
+        ..Budget::LARGE
     };
     match cur.next(&r, length, &small, &cancel, &mut got) {
         Err(Error::NeedsBudget { block_bytes, .. }) => assert!(block_bytes > 0),
@@ -1424,6 +1474,106 @@ fn a_live_recording_reads_as_the_same_writes_finished_up_to_where_it_is_settled(
         assert!(reach[0] >= 900 && reach[1] >= 790, "{reach:?}");
     }
     assert!(compared > 2000, "{compared} observations compared");
+}
+
+/// Reads that keep nothing, as a decode's forward pass reads, carried across every update of a
+/// live recording as its writer goes on, read what a read that keeps its blocks reads, and leave
+/// the cache without the blocks: one reading 600 ticks behind the writer, among blocks written
+/// already, and one lagging behind it, which takes the block the first holds where it reaches it
+/// and decodes the others. Then a read from the start beside one holding a block halfway, which
+/// takes that block alone from it.
+#[test]
+fn a_live_recording_read_that_keeps_nothing_reads_as_one_that_keeps_its_blocks() {
+    let (d, _) = session();
+    // D's edges three ticks apart, settled every hundred: block after block written.
+    let mut ops = vec![];
+    for k in 0..3000 {
+        ops.push(Op::Edge(10 + 3 * k));
+        if k % 100 == 99 {
+            ops.push(Op::Flush(11 + 3 * k));
+        }
+    }
+    let options = WriteOptions {
+        level: 3,
+        block_bytes: 64,
+        compression: Compression::Spread,
+        promise_with_items: true,
+    };
+    let mut w = Writer::new(d, options).unwrap();
+    let file = Arc::new(Growing(Mutex::new(w.take_output())));
+    let (passing, keeping) = (Cache::new(1 << 20), Cache::new(1 << 20));
+    let pass = Budget {
+        keep: false,
+        ..budget(3)
+    };
+    let mut recs: Option<(Recording, Recording)> = None;
+    let mut cursors: Option<[DigitalCursor; 3]> = None;
+    let mut seen: [Vec<Seen>; 3] = Default::default();
+    let read = |rec: &Recording, cur: &mut DigitalCursor, b: &Budget, upto, out: &mut Vec<Seen>| {
+        while cur
+            .next_in(rec, Until::Axis(upto), b, &NEVER, out)
+            .unwrap()
+            .taken
+            > 0
+        {}
+    };
+    for (n, op) in ops.iter().enumerate() {
+        let (Op::Edge(t) | Op::Flush(t)) = *op else {
+            unreachable!("edges and flushes alone");
+        };
+        let upto = t - 600;
+        apply(&mut w, op);
+        let snapshot = w.snapshot();
+        file.0.lock().unwrap().extend(w.take_output());
+        match &mut recs {
+            None => {
+                let open = |cache: &Cache| {
+                    Recording::live(snapshot.clone(), file.clone(), cache.clone()).unwrap()
+                };
+                recs = Some((open(&passing), open(&keeping)));
+            }
+            Some((p, k)) => {
+                p.update(snapshot.clone()).unwrap();
+                k.update(snapshot).unwrap();
+            }
+        }
+        let (p, k) = recs.as_ref().unwrap();
+        let [first, lagging, kept] = cursors.get_or_insert_with(|| {
+            let seek = |rec, b| DigitalCursor::seek(rec, 0, 0, b, &NEVER).unwrap();
+            [seek(p, &pass), seek(p, &pass), seek(k, &budget(3))]
+        });
+        let [a, b, c] = &mut seen;
+        read(p, first, &pass, upto, a);
+        read(k, kept, &budget(3), upto, c);
+        assert_eq!(a, c, "after op {n}");
+        if n % 7 == 6 {
+            read(p, lagging, &pass, upto, b);
+            assert_eq!(b, c, "lagging, after op {n}");
+        }
+    }
+    assert!(seen[2].len() > 2000, "{} observations", seen[2].len());
+    let (p, k) = recs.as_ref().unwrap();
+    let halfway = 10 + 3 * 1500;
+    let mut held = DigitalCursor::seek(p, 0, halfway, &pass, &NEVER).unwrap();
+    held.next_in(p, Until::Axis(halfway + 30), &pass, &NEVER, &mut vec![])
+        .unwrap();
+    let whole = |rec, b| {
+        let mut out = vec![];
+        let mut cur = DigitalCursor::seek(rec, 0, 0, b, &NEVER).unwrap();
+        read(rec, &mut cur, b, i64::MAX, &mut out);
+        out
+    };
+    assert_eq!(
+        whole(p, &pass),
+        whole(k, &budget(3)),
+        "from the start, beside one halfway"
+    );
+    assert!(
+        passing.bytes() < keeping.bytes(),
+        "{} bytes kept by the reads that keep nothing, {} by the other",
+        passing.bytes(),
+        keeping.bytes()
+    );
 }
 
 #[test]

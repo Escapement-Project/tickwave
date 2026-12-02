@@ -35,16 +35,22 @@ use crate::recording::{BlockAt, BlockFrom, Error, Place, Recording, Store};
 
 /// What one call may take: at most `items` observations, and no block that decodes to more than
 /// `block_bytes`. A live recording's blocks not yet written are decoded already, and pass any.
+/// Where not `keep`, the blocks it decodes are left out of the recording's cache: a reader that
+/// passes each block once, as a decode's forward pass does, then crowds no other reader's out.
+/// The cursor holds the block it stands in either way, and another read that needs that block
+/// meanwhile takes it from the cursor rather than decode it again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
     pub items: usize,
     pub block_bytes: u32,
+    pub keep: bool,
 }
 
 impl Budget {
     pub const LARGE: Budget = Budget {
         items: usize::MAX,
         block_bytes: u32::MAX,
+        keep: true,
     };
 }
 
@@ -313,7 +319,7 @@ fn decode(
         }
         _ => {}
     }
-    rec.block(&Reading::new(cancel), c, at)
+    rec.block(&Reading::new(cancel).keeping(budget.keep), c, at)
 }
 
 /// Channel `c`'s block `at`, whose first item and count are `items`, decoded and checked to hold

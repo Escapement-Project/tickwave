@@ -21,7 +21,7 @@ static NEVER: AtomicBool = AtomicBool::new(false);
 fn budget(items: usize) -> Budget {
     Budget {
         items,
-        block_bytes: u32::MAX,
+        ..Budget::LARGE
     }
 }
 
@@ -411,8 +411,8 @@ fn a_cancelled_or_refused_merge_stays_where_it_was() {
         Err(Error::Cancelled)
     ));
     let small = Budget {
-        items: usize::MAX,
         block_bytes: 0,
+        ..Budget::LARGE
     };
     assert!(matches!(
         m.next(&r, 50, &small, &NEVER, &mut out),

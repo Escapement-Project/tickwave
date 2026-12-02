@@ -325,6 +325,28 @@ fn settled_answer(s: &mut Session) -> Vec<Value> {
 /// The SWD fixture's first read, at 377 ms, in a window of 300 µs.
 const READ: std::ops::Range<i64> = 377_000_000..377_300_000;
 
+/// The forward pass reads each block once and keeps none in the cache of decoded blocks, so it
+/// crowds no window's out; a window derived after it keeps its own there.
+#[test]
+fn a_pass_keeps_no_block_in_the_cache_and_a_window_keeps_its_own() {
+    let cache = Cache::new(64 << 20);
+    let (_, held) = served(synthetic(2000, false));
+    let with = BindWith {
+        cache: cache.clone(),
+        ..BindWith::default()
+    };
+    let mut s = Session::bind_with(held, &tables(SWD), vec![], with).unwrap();
+    settle(&mut s, |_| false);
+    let passed = cache.bytes();
+    s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    let windowed = cache.bytes();
+    assert!(
+        windowed > passed,
+        "the window's blocks kept: {passed} bytes after the pass, {windowed} after the window"
+    );
+}
+
 #[test]
 fn a_session_binds_a_sidecars_tables_and_says_what_each_analysis_is() {
     let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
