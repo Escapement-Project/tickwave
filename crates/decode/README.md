@@ -66,7 +66,8 @@ runs where they stand, taking no turns, for a view that a decode record gives wh
 
 - `wire` (default): a wire analysis's input read from a recording through the view core's
   cursors, merged in exact time order. Blocks come through the recording's cache, so the graph and
-  a decoder share what either decoded.
+  a window's decode share what either decoded. The forward pass reads each block once and keeps
+  none there, so it crowds no window's out.
 - `live` (default): wire input from a recording a writer in the same process is still writing.
 - `recipe`: the analyses to run over a recording, as a recipe's `[[decode]]` tables name them,
   bound through a `Registry` of decoders the host application passes; and `recipe::reading`, a
