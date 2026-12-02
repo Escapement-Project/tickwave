@@ -123,10 +123,13 @@ channels at the same exact time come out as one group, in no order; a decoder th
 states its own rule. Timer queries sample the channels at an exact time.
 
 Cursors read through the recording's own reads and cache, so a block a decoder reads is one the
-graph can draw from, and a channel's gaps or breaks in list pages are read a page at a time. A
-cursor reads only the recording it was made from; given another, a call returns
-`Error::OtherRecording`. On a live recording, a cursor carries on across `Recording::update` and
-reports only what is settled: nothing the writer can still add comes before what it has reported.
+graph can draw from, and a channel's gaps or breaks in list pages are read a page at a time. A read
+whose `Budget` doesn't `keep` leaves the blocks it decodes out of the cache: a reader that passes
+each block once, as a decode's forward pass does, then crowds no other reader's out. A read that
+needs a block such a cursor still holds takes it from the cursor, and keeps it. A cursor reads only
+the recording it was made from; given another, a call returns `Error::OtherRecording`. On a live
+recording, a cursor carries on across `Recording::update` and reports only what is settled:
+nothing the writer can still add comes before what it has reported.
 
 ## Modules
 
