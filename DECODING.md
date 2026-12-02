@@ -200,11 +200,14 @@ budget. A decoder that cannot copy its state is replayed from the start instead.
 
 A view that needs the items of a window asks the host to derive it. The host starts a window chain
 beside the forward pass, from the latest checkpoint before the window, and runs it until nothing
-more will start in the window. Its stores keep the window's items, and the view reads them. A window
-the forward pass has not reached yet starts at its own start instead, without context. Its items are
-provisional: they say what they cannot know, and the view marks them. Once the pass is past the
-window, or has finished short of its end, as it does for a window reaching past the recording's
-end, deriving it again gives the exact items.
+more will start in the window. Its stores keep the window's items, and the view reads them: each
+analysis once its own run will start nothing more in the window, before the analyses stacked on it
+have, so the wire's items draw first. Until then an analysis draws what it drew before, so the
+tracks fill in and nothing goes blank while a window settles. A window the forward pass has not
+reached yet starts at its own start instead, without context. Its items are provisional: they say
+what they cannot know, and the view marks them. Once the pass is past the window, or has finished
+short of its end, as it does for a window reaching past the recording's end, deriving it again gives
+the exact items.
 
 Both views draw what a provisional window gives, its items and its paint on the wire, at an
 opacity of 0.35 and dashed 3 on, 2 off, in CSS pixels or egui points; an alias's note while
