@@ -330,14 +330,21 @@ test("a click on a column a crowded track counts zooms in until the track draws 
   }
 });
 
-test("the crowded column under the pointer is washed across its track, and the plot draws nothing as the pointer crosses columns", async ({ page }) => {
+test("the crowded column under the pointer is washed across its track, and neither the plot nor the tip is drawn again as the pointer crosses columns", async ({ page }) => {
   await page.addInitScript(() => {
-    const w = window as unknown as { clears: number };
+    const w = window as unknown as { clears: number; fills: number };
     w.clears = 0;
     const clear = CanvasRenderingContext2D.prototype.clearRect;
     CanvasRenderingContext2D.prototype.clearRect = function (...a) {
       w.clears++;
       return clear.apply(this, a);
+    };
+    // The label's lines written again: the tip over each column is the same.
+    w.fills = 0;
+    const replace = Element.prototype.replaceChildren;
+    Element.prototype.replaceChildren = function (...a) {
+      if (this.classList.contains("reading")) w.fills++;
+      return replace.apply(this, a);
     };
   });
   const view = await open(page, `src=${RECORD}`);
@@ -354,6 +361,8 @@ test("the crowded column under the pointer is washed across its track, and the p
   await settled(view);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const before = await page.evaluate(() => (window as unknown as { clears: number }).clears);
+  const fills = () => page.evaluate(() => (window as unknown as { fills: number }).fills);
+  const filled = await fills();
   const xs = new Set<number>();
   for (let dx = 1; dx <= 30; dx++) {
     await page.mouse.move(x + dx, top + 12);
@@ -363,6 +372,7 @@ test("the crowded column under the pointer is washed across its track, and the p
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   expect(xs.size, "the wash moves from column to column").toBeGreaterThan(1);
   expect(await page.evaluate(() => (window as unknown as { clears: number }).clears)).toBe(before);
+  expect(await fills(), "the tip's line written again").toBe(filled);
   // Off the plot, it goes.
   await page.mouse.move(box.x + box.width / 2, box.y - 40);
   await expect(wash).toBeHidden();

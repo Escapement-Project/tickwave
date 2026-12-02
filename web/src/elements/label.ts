@@ -87,9 +87,16 @@ export class PointerLabel {
     this.#showProbe(lines, p, r.row, span);
   }
 
-  /** The label's lines in the box, or on one line, joined. */
+  /** The box `#fill` last wrote and what it wrote there, its lines joined. */
+  #filled: { box: HTMLElement; text: string } | null = null;
+
+  /** The label's lines in the box, or on one line, joined. Lines the box holds already stay, so a
+   * label read again as the pointer moves, as the zoom tip is, lays nothing out to be measured. */
   #fill(box: HTMLElement, lines: readonly string[], one: boolean): void {
     const texts = one ? [lines.join(", ")] : lines;
+    const text = texts.join("\n");
+    if (this.#filled?.box === box && this.#filled.text === text) return;
+    this.#filled = { box, text };
     box.replaceChildren(...texts.map((text, i) => Object.assign(document.createElement("div"), { textContent: text, className: i > 0 ? "more" : "" })));
   }
 
