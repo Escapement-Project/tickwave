@@ -190,6 +190,34 @@ test.describe("the viewer", () => {
     await expect(page.locator("#stage")).toBeVisible();
   });
 
+  test("says a recording cut off before its end is one, and that tickwave repair finishes it; a file as long that isn't one, isn't", async ({ page }) => {
+    await page.goto(`${SITE}open.html`);
+    // Both longer than the end an open reads first, so the open reads their start too.
+    const cut = readFileSync("fixtures/swd50-cut.tickwave").subarray(0, 60_000);
+    await page.locator("#files").setInputFiles({ name: "cut.tickwave", mimeType: "application/octet-stream", buffer: Buffer.from(cut) });
+    await expect(page.locator("#problem")).toHaveText("cut.tickwave is a tickwave recording cut off before its end, or still being written. The command tickwave repair finishes it.");
+    await expect(page.locator("#stage")).toBeHidden();
+    await page.locator("#files").setInputFiles({ name: "notes.tickwave", mimeType: "application/octet-stream", buffer: Buffer.from("not a recording\n".repeat(4000)) });
+    await expect(page.locator("#problem")).toHaveText("notes.tickwave isn't a tickwave recording. The viewer reads .tickwave files, and converts a capture into one first.");
+  });
+
+  test("says a recording cut off before its end, opened by its address, is one: the open reads its start by a Range request", async ({ page }) => {
+    // Served as a server that honours Range serves it: the end first, then its first bytes.
+    const cut = readFileSync("fixtures/swd50-cut.tickwave").subarray(0, 60_000);
+    const ranges: (string | null)[] = [];
+    await page.route("**/fixtures/cut-off.tickwave*", async (route) => {
+      const range = route.request().headers()["range"] ?? null;
+      ranges.push(range);
+      const r = /^bytes=(\d*)-(\d*)$/.exec(range ?? "");
+      if (!r) return route.fulfill({ status: 200, body: Buffer.from(cut) });
+      const [from, to] = r[1] === "" ? [cut.length - Number(r[2]), cut.length - 1] : [Number(r[1]), Math.min(r[2] === "" ? Infinity : Number(r[2]), cut.length - 1)];
+      await route.fulfill({ status: 206, headers: { "content-range": `bytes ${from}-${to}/${cut.length}` }, body: Buffer.from(cut.subarray(from, to + 1)) });
+    });
+    await page.goto(`${SITE}open.html?src=fixtures/cut-off.tickwave`);
+    await expect(page.locator("#problem")).toHaveText("fixtures/cut-off.tickwave is a tickwave recording cut off before its end, or still being written. The command tickwave repair finishes it.");
+    expect(ranges).toEqual(["bytes=-32768", "bytes=0-7"]);
+  });
+
   test("says a file that is not a recording isn't one, and one that is neither recording nor capture is nothing to open", async ({ page }) => {
     await page.goto(`${SITE}open.html`);
     await page.locator("#files").setInputFiles({ name: "notes.tickwave", mimeType: "application/octet-stream", buffer: Buffer.from("not a recording") });

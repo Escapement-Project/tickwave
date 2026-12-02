@@ -75,6 +75,31 @@ test("the footer is parsed once: footerStart reads only the trailer, and the Rec
   assert.throws(() => footerStart(bad.subarray(0, bad.length - 1), bad.length - 1), /no trailer at the end/);
 });
 
+test("a recording cut off before its footer is told from a file that isn't one: its magic first, and no trailer last", async () => {
+  const { cutOff } = wasm();
+  const long = readFileSync(at("fixtures/swd50-cut.tickwave"));
+  const cut = long.subarray(0, 60_000);
+  const text = new TextEncoder().encode("not a recording\n".repeat(4000));
+  assert.ok(cut.length > FIRST_READ && text.length > FIRST_READ);
+  const ends = (f: Uint8Array) => [f.subarray(0, 8), f.subarray(f.length - 512)] as const;
+  assert.deepEqual([cut, long, text].map((f) => cutOff(...ends(f))), [true, false, false]);
+  // Opened, the end read first, then the start where the end isn't the whole file.
+  const short = ONE.subarray(0, ONE.length - 30);
+  const opens = [
+    [cut, "TickwaveUnfinished: cut.tickwave: the recording has no footer: it was cut off, or is still being written", [[cut.length - FIRST_READ, cut.length], [0, 8]]],
+    [short, "TickwaveUnfinished: cut.tickwave: the recording has no footer: it was cut off, or is still being written", [[0, short.length]]],
+    [text, `TickwaveNotRecording: cut.tickwave: no trailer at the end: a tickwave recording cut off or still being written, or not one at all`, [[text.length - FIRST_READ, text.length], [0, 8]]],
+  ] as const;
+  for (const [file, said, reads] of opens) {
+    const bytes = new MemoryBytes(file, "cut.tickwave");
+    await assert.rejects(Opened.open(wasm(), bytes), (e: Error) => {
+      assert.equal(`${e.name}: ${e.message}`, said);
+      return true;
+    });
+    assert.deepEqual(bytes.reads, reads);
+  }
+});
+
 test("a first draw reads only the trailer, the footer and the strips of the channels it shows", async () => {
   // swd50-cut's footer lies in its last 32 KiB, with pages and overview blocks before it.
   const file = readFileSync(at("fixtures/swd50-cut.tickwave"));

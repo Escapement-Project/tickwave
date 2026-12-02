@@ -61,6 +61,9 @@ A decoder added where the sidecar has a generator of the same name takes the nex
 such as `swd-2` beside the SWD example's `swd` annotations, so it can go into the sidecar. Its
 items' citations begin with that name. A page's recipe that takes a generator's name is refused.
 
+The Open page says when a recording was cut off before its end, or is still being written, and that
+`tickwave repair` finishes it.
+
 ## v0.1.2
 
 Protocol decoding, in the native renderer. Decoders for SWD, JTAG and cJTAG, with JTAG-DP, ADIv5

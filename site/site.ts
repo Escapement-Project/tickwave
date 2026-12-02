@@ -1559,6 +1559,8 @@ function explain(e: unknown, src: string, name: string): string {
   switch (error.name) {
     case "TickwaveNotRecording":
       return `${name} isn't a tickwave recording. The viewer reads .tickwave files, and converts a capture into one first.`;
+    case "TickwaveUnfinished":
+      return `${name} is a tickwave recording cut off before its end, or still being written. The command tickwave repair finishes it.`;
     case "TickwaveNoLoader":
       return `${name} doesn't end in .tickwave. The viewer reads .tickwave files: give the file's own address, or download it and open it from here.`;
     case "TickwaveNetworkError":

@@ -15,6 +15,7 @@ import {
   fillRuns,
   firstAt,
   IDENTITY,
+  isAbort,
   named,
   placeAfter,
   SAMPLES_PER_RUN,
@@ -39,9 +40,13 @@ import { HttpBytes, join, type Bytes } from "./bytes.ts";
 import { handJson } from "./hand.ts";
 import { FIRST_READ } from "./protocol.ts";
 
+/** The length of the magic a recording starts with. */
+const MAGIC_LEN = 8;
+
 /** What the opened recording needs from the wasm-bindgen module. */
 export interface WasmApi {
   footerStart(tail: Uint8Array, fileLen: number): number;
+  cutOff(head: Uint8Array, tail: Uint8Array): boolean;
   Recording: new (tail: Uint8Array, fileLen: number, maxDecoded?: number) => WasmRecording;
 }
 
@@ -621,7 +626,17 @@ export class Opened {
         throw notRecording(e);
       }
     };
-    for (let from = size - tail.length, need = footerStart(tail); need < from; from = size - tail.length, need = footerStart(tail)) {
+    let first: number;
+    try {
+      first = api.footerStart(tail, size);
+    } catch (e) {
+      // A recording's start with no trailer at its end was cut off, and a repair finishes it. A
+      // start that doesn't read leaves the trailer's refusal to say what it can.
+      const head = tail.length >= size ? tail : await bytes.read(0, Math.min(MAGIC_LEN, size), signal).catch((r: unknown) => (isAbort(r) ? Promise.reject(r) : null));
+      if (head && api.cutOff(head, tail)) throw named("TickwaveUnfinished", `${bytes.name}: the recording has no footer: it was cut off, or is still being written`);
+      throw notRecording(e);
+    }
+    for (let from = size - tail.length, need = first; need < from; from = size - tail.length, need = footerStart(tail)) {
       const more = await bytes.read(need, from, signal);
       if (more.length !== from - need) throw new Error(`${bytes.name}: the file changed while it was read`);
       tail = join(more, tail);

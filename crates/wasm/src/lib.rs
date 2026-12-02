@@ -19,7 +19,7 @@ use escapement_tickwave_format::decode::{
     self, BlockChannel, BlockRef, DecodeError, Footer, Index, LevelRef, List,
 };
 use escapement_tickwave_format::header::{
-    AnalogCoding, BlockRow, MAJOR, OverviewRow, PREAMBLE_LEN, TRAILER_LEN, Trailer,
+    AnalogCoding, BlockRow, MAGIC, MAJOR, OverviewRow, PREAMBLE_LEN, TRAILER_LEN, Trailer,
 };
 use escapement_tickwave_format::index::{Entry, Located, PAGE, Page, TableIndex};
 use escapement_tickwave_format::model::{Break, Gap};
@@ -43,6 +43,15 @@ fn js(e: DecodeError) -> JsError {
 
 fn no_channel(c: usize) -> JsError {
     JsError::new(&format!("no channel {c}"))
+}
+
+/// Whether a file that starts with `head` and ends with `tail` is a recording cut off before its
+/// footer, or one still being written: the magic first, and no trailer last. `tickwave repair`
+/// finishes one.
+#[wasm_bindgen(js_name = cutOff)]
+pub fn cut_off(head: &[u8], tail: &[u8]) -> bool {
+    let trailer = (tail.len().checked_sub(TRAILER_LEN)).map(|at| &tail[at..]);
+    head.starts_with(&MAGIC) && !trailer.is_some_and(|t| Trailer::parse(t).is_some())
 }
 
 /// Where the footer starts, from the file's last bytes, `tail`, of a file `fileLen` long: the
