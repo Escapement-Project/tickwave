@@ -1724,6 +1724,152 @@ mod tests {
         assert_eq!(drawn(5.0), (vec![], vec![]));
     }
 
+    /// `summary_rows` as first written: every summary item looked at, each row counted whole.
+    fn every_summary<'a>(
+        schema: &Schema,
+        summaries: &'a BTreeMap<Id, Item>,
+        map: &Mapping,
+        window: &std::ops::Range<i64>,
+        width: f32,
+        settled: Tick,
+    ) -> (Vec<usize>, Vec<&'a Item>) {
+        let mut rows: Vec<usize> = (schema.kinds.iter())
+            .filter(|k| k.summary)
+            .map(|k| k.row)
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        rows.retain(|&r| (schema.kinds.iter()).all(|k| k.row != r || k.summary));
+        let axis = |t: Tick| map.axis_saturating(t);
+        let mut counts = vec![0usize; rows.len()];
+        let mut meeting = vec![];
+        for item in summaries.values() {
+            let Some(r) =
+                (schema.kind(item.id.kind)).and_then(|k| rows.iter().position(|&n| n == k.row))
+            else {
+                continue;
+            };
+            let (start, end) = (axis(item.start), axis(item.end.unwrap_or(settled)));
+            if start < window.end && end >= window.start {
+                counts[r] += 1;
+                meeting.push((r, item));
+            }
+        }
+        let apart = |r: usize| counts[r] as f32 * CROWDED <= width;
+        (
+            (rows.iter().enumerate())
+                .filter(|&(r, _)| apart(r))
+                .map(|(_, &n)| n)
+                .collect(),
+            (meeting.into_iter())
+                .filter(|&(r, _)| apart(r))
+                .map(|(_, i)| i)
+                .collect(),
+        )
+    }
+
+    /// The rows of summary kinds draw what looking at every summary item draws, over random
+    /// stores: short items in two rows, long ones in a third, a row a summary kind shares with
+    /// another kind, an item still open, anchors after their items' ends and before their starts,
+    /// ticks at the ends of i64, on the identity and on a source stretched either way, over
+    /// windows of every width, empty and backwards ones too.
+    #[test]
+    fn summary_rows_draw_what_every_summary_draws() {
+        use escapement_tickwave_view::format::model::Ratio;
+        let schema = Schema::new(vec![
+            KindDecl::new("a").as_summary(),
+            KindDecl::new("b").as_summary().with_row(1),
+            KindDecl::new("long").as_summary().with_row(2),
+            KindDecl::new("c").as_summary().with_row(3),
+            KindDecl::new("d").with_row(3),
+        ]);
+        let maps = [
+            Mapping::IDENTITY,
+            Mapping::new(1_000, -500, Ratio::new(3, 2).unwrap()),
+            Mapping::new(-7, 13, Ratio::new(2, 3).unwrap()),
+        ];
+        let widths = [0.0, 3.0, 30.0, 300.0, 3_000.0, f32::NAN];
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut tried = [0usize; 2];
+        for case in 0..400 {
+            let mut items = BTreeMap::new();
+            for _ in 0..rng.below(300) {
+                let kind = rng.below(5) as u16;
+                let start = rng.below(100_000) as i64 - 10_000;
+                let length = match kind {
+                    2 => rng.below(40_000) as i64,
+                    _ => rng.below(200) as i64,
+                };
+                let anchor = match rng.below(20) {
+                    0 => start - rng.below(100) as i64,
+                    1 => start + length + rng.below(100) as i64,
+                    _ => start + rng.below(length.max(1) as u64) as i64,
+                };
+                let id = Id {
+                    anchor,
+                    kind: KindId(kind),
+                    disc: rng.below(3) as u32,
+                };
+                let mut i = Item::new(id, start);
+                (i.end, i.status) = (Some(start + length), Some(Status::Complete));
+                items.insert(id, i);
+            }
+            if case % 3 == 0 {
+                let id = Id::new(KindId(rng.below(4) as u16), rng.below(100_000) as i64);
+                items.insert(id, Item::new(id, id.anchor - rng.below(1_000) as i64));
+            }
+            if case % 7 == 0 {
+                let mut far = |anchor: Tick, start: Tick, end: Tick| {
+                    let id = Id::new(KindId(rng.below(4) as u16), anchor);
+                    let mut i = Item::new(id, start);
+                    (i.end, i.status) = (Some(end), Some(Status::Complete));
+                    items.insert(id, i);
+                };
+                far(i64::MIN + 5, i64::MIN, i64::MAX);
+                far(i64::MAX - 5, i64::MAX - 9, i64::MAX);
+                far(0, i64::MIN, 50);
+            }
+            for _ in 0..20 {
+                let map = &maps[rng.below(3) as usize];
+                let from = rng.below(160_000) as i64 - 30_000;
+                let window = match rng.below(10) {
+                    0 => from..from,
+                    1 => from..from - rng.below(5_000) as i64,
+                    2 => i64::MIN..i64::MAX,
+                    3 => i64::MAX - 100..i64::MAX,
+                    _ => from..from + rng.below(30_000) as i64,
+                };
+                let width = widths[rng.below(6) as usize];
+                let settled = match rng.below(4) {
+                    0 => Tick::MAX,
+                    _ => rng.below(120_000) as i64,
+                };
+                let d = summary_rows(&schema, &items, map, &window, width, settled);
+                let all = every_summary(&schema, &items, map, &window, width, settled);
+                let ids = |items: &[&Item]| items.iter().map(|i| i.id).collect::<Vec<_>>();
+                assert_eq!(
+                    (&d.rows, ids(&d.items)),
+                    (&all.0, ids(&all.1)),
+                    "case {case}, {window:?} at {width} points on {map:?}, settled {settled}"
+                );
+                tried[usize::from(!d.items.is_empty())] += 1;
+            }
+        }
+        assert!(tried.iter().all(|&n| n > 1_000), "{tried:?}");
+    }
+
+    /// A small generator, so the cases repeat.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n.max(1)
+        }
+    }
+
     /// A record's row at `shift`: its items with no parent in `tops`, and its conditions.
     fn row_of(
         row: u8,
