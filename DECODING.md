@@ -114,8 +114,11 @@ item is made of, such as the bits of a scan, each with the observation it came f
 citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent.
 
 A kind names the row of its analysis's track that its items draw in, and how many of them may
-overlap there, each in a lane of its own. A track stacks its rows in order, and a part's kind goes
-in a row under its parent's.
+overlap there, each in a lane of its own. An item takes the first lane of its row that holds no item
+it overlaps, and keeps that lane while it stays in the window: as the view moves, only the items new
+to the window take a lane, around those that stay. Where the window's answer turns from provisional
+to exact, or back, its items are laid afresh, as the track redraws them pale or solid. A track
+stacks its rows in order, and a part's kind goes in a row under its parent's.
 
 A decoder says what it cannot know. A field whose value depends on input the decoder has not seen is
 unknown, with a reason from the schema, such as SELECT not having been written yet. An item cut
@@ -392,7 +395,8 @@ from it, whatever the bound.
 `<tickwave-view>` draws a track for each analysis from those answers, as the native renderer's
 tracks draw them: the worker lays each item on its lane, writes its labels fullest first and its
 parts, and says who drives the wire, through the same functions in `crates/present` the native
-renderer calls (`Lanes`, `driver_paint`, `selected`). The view asks for the window it is going to,
+renderer calls (`Lanes` and `Kept`, `driver_paint`, `selected`). A session keeps the lanes of each
+analysis's last answer for its next. The view asks for the window it is going to,
 counted in a column a CSS pixel, as soon as it goes there, though another is still out: the worker
 drops the one it supersedes (below), so a run of pans decodes where the view went, not each window
 it passed. Until an answer comes, the tracks draw the last one where it lies on the time axis.
