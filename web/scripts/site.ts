@@ -80,6 +80,15 @@ const md = new MarkdownIt({ html: false, linkify: false, typographer: false, hig
 });
 type Token = ReturnType<typeof md.parse>[number];
 
+// A diagram in Mermaid, which GitHub draws and the site doesn't: the site links to it there.
+const fence = md.renderer.rules.fence!;
+md.renderer.rules.fence = (tokens, i, options, env, self) => {
+  if (tokens[i].info.trim() !== "mermaid") return fence(tokens, i, options, env, self);
+  const source = (env as { source?: string } | undefined)?.source;
+  if (!source) throw new Error("a Mermaid diagram outside a document of the repository's");
+  return `<p class="diagram"><a href="${REPOSITORY}/blob/HEAD/${source}">The diagram here is drawn on GitHub, in ${md.utils.escapeHtml(source)}.</a></p>\n`;
+};
+
 /** The longest word of inline code kept on one line (the site's design/README.md, "A doc page"). */
 const WHOLE = 22;
 // Inline code keeps each word, a run between spaces, whole where doc.css's .word holds it; a longer
@@ -97,12 +106,14 @@ const GROUP: { href: string; name: string; page: string; label?: string }[] = [
   { href: "docs/index.html", name: "Docs", page: "tickwave/docs", label: "tickwave docs" },
 ];
 
-// The elements: web/README.md's own section, its headings one level up. One source, no copy.
-const readme = readFileSync(join(web, "README.md"), "utf8");
-const from = readme.indexOf("\n## The elements\n");
-if (from < 0) throw new Error("web/README.md has no \"The elements\" section");
-const next = readme.indexOf("\n## ", from + 1);
-const elements = readme.slice(from + 1, next < 0 ? undefined : next).replace(/^##(#*) /gm, "#$1 ");
+/** The section of a README under `heading`, its headings one level up: one source, no copy. */
+function section(file: string, heading: string): string {
+  const text = readFileSync(join(repo, file), "utf8");
+  const from = text.indexOf(`\n## ${heading}\n`);
+  if (from < 0) throw new Error(`${file} has no "${heading}" section`);
+  const next = text.indexOf("\n## ", from + 1);
+  return text.slice(from + 1, next < 0 ? undefined : next).replace(/^##(#*) /gm, "#$1 ");
+}
 
 /** Where tickwave's sources are published; a doc's source line links its file there. */
 const REPOSITORY = "https://github.com/Escapement-Project/tickwave";
@@ -112,6 +123,8 @@ const GROUPS: { id: string; title: string; about: string }[] = [
   { id: "using-it", title: "Using it", about: "Reading a recording in the viewer, and converting a capture into one, in the browser or on the command line." },
   { id: "in-your-page", title: "In your page", about: "The elements that put a capture in a page's text, and the charts that draw measurements." },
   { id: "the-files", title: "The files", about: "The recording format, and the sidecar of annotations that sits beside a recording." },
+  { id: "for-authors", title: "For program and decoder authors", about: "How protocol decoding works and the rules a decoder keeps, and the Rust crate that draws recordings and their decoded tracks in an egui program." },
+  { id: "building-it", title: "Building it yourself", about: "Building tickwave from source, and running its checks." },
 ];
 
 /** tickwave's docs, group by group, each with what it covers and its source. */
@@ -121,7 +134,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Viewer",
     markdown: readFileSync(join(site, "docs/viewer.md"), "utf8"),
-    description: "Opening and sharing a recording, moving and zooming, reading its channels, cursors and annotations.",
+    description: "Opening and sharing a recording, moving and zooming, reading its channels, cursors and spans, annotations and decoded items, the keys, and what to do when a recording won't open.",
     source: "site/docs/viewer.md",
   },
   {
@@ -129,14 +142,14 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Converter",
     markdown: readFileSync(join(site, "docs/converter.md"), "utf8"),
-    description: "Building tickwave's converter, and converting, describing, verifying and bundling recordings.",
+    description: "Every command of tickwave: converting and merging captures, describing, opening and verifying recordings, checking and bundling sidecars, decoding, repairing and re-cutting.",
     source: "site/docs/converter.md",
   },
   {
     href: "docs/elements.html",
     group: "in-your-page",
     name: "Elements",
-    markdown: elements,
+    markdown: section("web/README.md", "The elements"),
     description: "tickwave's elements: attributes, methods, events, parts and custom properties.",
     source: "web/README.md#the-elements",
   },
@@ -157,14 +170,41 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     description: "Annotations beside a recording: the hand-written file, a generator's, their fields and measures.",
     source: "ANNOTATIONS.md",
   },
+  {
+    href: "docs/decoding.html",
+    group: "for-authors",
+    name: "Decoding",
+    markdown: readFileSync(join(repo, "DECODING.md"), "utf8"),
+    description: "How protocol decoding works: the host, a decoder's turns, what the host checks, checkpoints and windows, and writing a decoder.",
+    source: "DECODING.md",
+  },
+  {
+    href: "docs/egui.html",
+    group: "for-authors",
+    name: "egui crate",
+    markdown: readFileSync(join(repo, "crates/egui/README.md"), "utf8"),
+    description: "Drawing a recording, finished or being written, and its decoded tracks in an egui program.",
+    source: "crates/egui/README.md",
+  },
+  {
+    href: "docs/building.html",
+    group: "building-it",
+    name: "Building",
+    markdown: section("README.md", "Building and testing"),
+    description: "Building tickwave from source: the Rust crates, the browser's WebAssembly, the web build and the fuzz targets, and their checks.",
+    source: "README.md#building-and-testing",
+  },
 ];
 
 /** The page each document published whole is at, by its file in the repository. */
 const PAGE_OF = new Map(DOCS.filter((d) => !d.source.includes("#")).map((d) => [d.source, d.href]));
+/** The page each section published alone is at, by its file and heading: `README.md#building-and-testing`. */
+const SECTION_OF = new Map(DOCS.filter((d) => d.source.includes("#")).map((d) => [d.source, d.href]));
 
 // A link between the repository's documents is written for GitHub, relative to its document's file.
-// On the site it goes to the page the other document is published as, or to the file on GitHub
-// where it is not published; a link to one of the site's own pages stays as it is.
+// On the site it goes to the page the other document is published as, or the page a section of it
+// is published as when it names that section, or else to the file on GitHub; a link to one of the
+// site's own pages stays as it is.
 const linkOpen = md.renderer.rules.link_open ?? ((tokens, i, options, _env, self) => self.renderToken(tokens, i, options));
 md.renderer.rules.link_open = (tokens, i, options, env, self) => {
   const href = tokens[i].attrGet("href");
@@ -174,7 +214,9 @@ md.renderer.rules.link_open = (tokens, i, options, env, self) => {
     const file = posix.normalize(posix.join(posix.dirname(source), path));
     const fragment = hash === undefined ? "" : `#${hash}`;
     const page = PAGE_OF.get(file);
+    const sectionPage = SECTION_OF.get(`${file}${fragment}`);
     if (page) tokens[i].attrSet("href", posix.relative("docs", page) + fragment);
+    else if (sectionPage) tokens[i].attrSet("href", posix.relative("docs", sectionPage));
     else if (!file.startsWith("..") && existsSync(join(repo, file))) tokens[i].attrSet("href", `${REPOSITORY}/blob/HEAD/${file}${fragment}`);
   }
   return linkOpen(tokens, i, options, env, self);
@@ -354,7 +396,7 @@ function searchSections(tokens: Token[]): { id: string; heading: string | null; 
         else if (c.type === "text" || c.type === "code_inline") put(c.content);
         else if (c.type === "softbreak" || c.type === "hardbreak" || c.type === "image") put(" ");
       }
-    } else if (t.type === "fence" || t.type === "code_block") put(` ${t.content} `);
+    } else if ((t.type === "fence" && t.info.trim() !== "mermaid") || t.type === "code_block") put(` ${t.content} `);
     // Every other token opens or closes a block: a space keeps the words either side of it apart.
     else put(" ");
   }
@@ -413,7 +455,7 @@ writeFileSync(join(out, "docs/search.json"), JSON.stringify({ docs: docsIndex, s
 // one list.
 page("docs/index.html", {
   title: titled("Docs"),
-  description: "tickwave's docs: its viewer and converter, its elements and charts, the recording format and the sidecar.",
+  description: "tickwave's docs: getting started, its viewer and converter, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, and building it.",
   kind: "docs-index-page",
   content: `<div class="docs-index">
 <div class="docs-head">

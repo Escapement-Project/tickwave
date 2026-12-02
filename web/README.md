@@ -61,6 +61,10 @@ site's pages:
 - `docs/charts.html`, `docs/format.html` and `docs/annotations.html`, rendered from `CHARTS.md`,
   `FORMAT.md` and `ANNOTATIONS.md`
 - `docs/converter.html`, rendered from `site/docs/converter.md`
+- `docs/decoding.html` and `docs/egui.html`, rendered from `DECODING.md` and `crates/egui/README.md`,
+  for program and decoder authors. A Mermaid diagram in them, which GitHub draws, links to its
+  document there
+- `docs/building.html`, rendered from the repository's README, its "Building and testing" section
 
 The docs follow the project's docs, in the markup the site's `design/README.md` gives ("A product's
 docs"), so they read and work as Verge's do. `scripts/site.ts` writes `docs/search.json`, the

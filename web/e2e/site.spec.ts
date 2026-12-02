@@ -233,8 +233,14 @@ test("the overview: tickwave on its plate, the ways on, a capture beside them, a
   await expect(heads).toHaveText(["Reading a capture", "Convert", "In your page", "Docs"]);
   expect(await heads.evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(["docs/viewer.html", "docs/converter.html", "docs/elements.html", "docs/index.html"]);
   const groups = page.locator(".doc-rows dt a");
-  await expect(groups).toHaveText(["Using it", "In your page", "The files"]);
-  expect(await groups.evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(["docs/index.html#using-it", "docs/index.html#in-your-page", "docs/index.html#the-files"]);
+  await expect(groups).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
+  expect(await groups.evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual([
+    "docs/index.html#using-it",
+    "docs/index.html#in-your-page",
+    "docs/index.html#the-files",
+    "docs/index.html#for-authors",
+    "docs/index.html#building-it",
+  ]);
   // The sections' rules run the page's width, as on the project's pages.
   expect(await page.evaluate(() => document.querySelector("section")!.getBoundingClientRect().width)).toBe(await page.evaluate(() => document.documentElement.clientWidth));
 });
@@ -362,8 +368,8 @@ test("the docs sit in the project's doc frame: every doc in a rail, this one's s
   const rail = page.getByRole("navigation", { name: "tickwave's docs" });
   // The docs in their groups, this one's open; every link, a subsection's included: those show while
   // the reader is in their section.
-  await expect(rail.locator("summary")).toHaveText(["Using it", "In your page", "The files"]);
-  expect(await rail.locator("details").evaluateAll((ds) => ds.map((d) => (d as HTMLDetailsElement).open))).toEqual([false, false, true]);
+  await expect(rail.locator("summary")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
+  expect(await rail.locator("details").evaluateAll((ds) => ds.map((d) => (d as HTMLDetailsElement).open))).toEqual([false, false, true, false, false]);
   await expect(rail.locator("a")).toHaveText([
     "Viewer",
     "Converter",
@@ -410,6 +416,9 @@ test("the docs sit in the project's doc frame: every doc in a rail, this one's s
     "Repairing a cut-off file",
     "Re-cutting",
     "Sidecar",
+    "Decoding",
+    "egui crate",
+    "Building",
   ]);
   await expect(rail.getByRole("link", { name: "Format" })).toHaveAttribute("aria-current", "page");
   // The section the reader is in is marked as they go.
@@ -431,12 +440,12 @@ test("the docs' index lists each doc with what it covers, in the project's marku
   await page.goto(`${SITE}docs/index.html`);
   await expect(page.locator(".docs-index .docs-head h1")).toHaveText("tickwave's docs");
   await expect(page.locator(".docs-index .intro")).toHaveText("Each doc is written in tickwave's repository.");
-  // Three groups, each under its heading.
-  await expect(page.locator(".doc-groups > div h2.group")).toHaveText(["Using it", "In your page", "The files"]);
-  expect(await page.locator(".doc-groups > div").evaluateAll((ds) => ds.map((d) => d.id))).toEqual(["using-it", "in-your-page", "the-files"]);
+  // Five groups, each under its heading.
+  await expect(page.locator(".doc-groups > div h2.group")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
+  expect(await page.locator(".doc-groups > div").evaluateAll((ds) => ds.map((d) => d.id))).toEqual(["using-it", "in-your-page", "the-files", "for-authors", "building-it"]);
   const items = page.locator(".doc-groups li");
-  await expect(items.locator("a")).toHaveText(["Viewer", "Converter", "Elements", "Charts", "Format", "Sidecar"]);
-  await expect(items.first().locator("p")).toHaveText("Opening and sharing a recording, moving and zooming, reading its channels, cursors and annotations.");
+  await expect(items.locator("a")).toHaveText(["Viewer", "Converter", "Elements", "Charts", "Format", "Sidecar", "Decoding", "egui crate", "Building"]);
+  await expect(items.first().locator("p")).toHaveText("Opening and sharing a recording, moving and zooming, reading its channels, cursors and spans, annotations and decoded items, the keys, and what to do when a recording won't open.");
   await items.getByRole("link", { name: "Format" }).click();
   await expect(page).toHaveURL(/docs\/format\.html$/);
 });
@@ -506,7 +515,7 @@ test("a doc's headings link to themselves from h2 down, and its source line name
   await expect(times).not.toHaveAttribute("aria-hidden", /./);
   // Every doc's source line links a file that is in the repository, at the published address.
   const REPO = "https://github.com/Escapement-Project/tickwave/blob/HEAD/";
-  for (const path of ["viewer", "elements", "charts", "format", "annotations", "converter"]) {
+  for (const path of ["viewer", "elements", "charts", "format", "annotations", "converter", "decoding", "egui", "building"]) {
     const html = await (await request.get(`${SITE}docs/${path}.html`)).text();
     const href = /<p class="doc-source">From <a href="([^"]+)">tickwave<\/a>, where changes to this page go\.<\/p><\/article>/.exec(html)?.[1];
     expect(href, path).toMatch(new RegExp(`^${REPO.replace(/[./]/g, "\\$&")}`));
@@ -518,7 +527,17 @@ test("a doc's headings link to themselves from h2 down, and its source line name
 
 test("the search's index holds each doc's sections, as the project defines one", async ({ request }) => {
   const index = (await (await request.get(`${SITE}docs/search.json`)).json()) as { docs: [string, string][]; sections: [number, string, string, string][] };
-  expect(index.docs).toEqual([["Viewer", "viewer.html"], ["Converter", "converter.html"], ["Elements", "elements.html"], ["Charts", "charts.html"], ["Format", "format.html"], ["Sidecar", "annotations.html"]]);
+  expect(index.docs).toEqual([
+    ["Viewer", "viewer.html"],
+    ["Converter", "converter.html"],
+    ["Elements", "elements.html"],
+    ["Charts", "charts.html"],
+    ["Format", "format.html"],
+    ["Sidecar", "annotations.html"],
+    ["Decoding", "decoding.html"],
+    ["egui crate", "egui.html"],
+    ["Building", "building.html"],
+  ]);
   const format = index.sections.filter(([d]) => d === 4);
   // The text before the first heading, under the doc's name; then each h2 and h3 in page order.
   expect(format.slice(0, 3).map(([, id, heading]) => [id, heading])).toEqual([["", "Format"], ["times", "Times"], ["layout", "Layout"]]);
@@ -698,11 +717,14 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     }
   }
   expect(failures).toEqual([]);
-  // The nine pages, each reached by a link.
+  // The twelve pages, each reached by a link.
   expect([...pages.keys()].map((u) => u.slice(u.indexOf(SITE) + SITE.length)).sort()).toEqual([
     "docs/annotations.html",
+    "docs/building.html",
     "docs/charts.html",
     "docs/converter.html",
+    "docs/decoding.html",
+    "docs/egui.html",
     "docs/elements.html",
     "docs/format.html",
     "docs/index.html",
@@ -711,6 +733,20 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     "open.html",
   ]);
   expect(links).toBeGreaterThan(40);
+});
+
+test("a diagram GitHub draws links there, and a link to a section published alone goes to its page", async ({ page, request }) => {
+  await page.goto(`${SITE}docs/decoding.html`);
+  const diagrams = page.locator(".doc p.diagram a");
+  await expect(diagrams).toHaveCount((readFileSync("../DECODING.md", "utf8").match(/^```mermaid$/gm) ?? []).length);
+  await expect(diagrams.first()).toHaveAttribute("href", "https://github.com/Escapement-Project/tickwave/blob/HEAD/DECODING.md");
+  // No diagram's source shows as code.
+  expect((await page.locator(".doc pre").allTextContents()).filter((t) => /^\s*(%%|flowchart|sequenceDiagram|gantt)/.test(t))).toEqual([]);
+  const index = (await (await request.get(`${SITE}docs/search.json`)).json()) as { sections: [number, string, string, string][] };
+  expect(index.sections.filter(([, , , text]) => /flowchart|sequenceDiagram|gantt/.test(text))).toEqual([]);
+  // The converter links README.md's "Building and testing", which the site publishes as Building.
+  await page.goto(`${SITE}docs/converter.html`);
+  await expect(page.locator(".doc a", { hasText: "Building and testing" }).first()).toHaveAttribute("href", "building.html");
 });
 
 test("the docs carry FORMAT.md's and ANNOTATIONS.md's headings", async ({ page }) => {
@@ -734,6 +770,9 @@ const PAGES = [
   ["format", "docs/format.html"],
   ["sidecar", "docs/annotations.html"],
   ["converter", "docs/converter.html"],
+  ["decoding", "docs/decoding.html"],
+  ["egui", "docs/egui.html"],
+  ["building", "docs/building.html"],
 ] as const;
 
 test.describe("screenshots", () => {
