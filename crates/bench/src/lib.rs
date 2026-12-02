@@ -7,9 +7,9 @@
 //! A recording is written once into the directory a bench names (its `CARGO_TARGET_TMPDIR`) and
 //! read from there after, so only the first run pays for writing it, under Valgrind.
 //!
-//! Verge's layout here (`declaration`, `edges`, `codes`, `marker`) is also what view's `synth`
-//! example and egui's demo write. The `seek_budget` example's SWD and cJTAG wires, and the decode
-//! bench's cJTAG, come from here too.
+//! The bench crate's layout here (`declaration`, `edges`, `codes`, `marker`) is also what view's
+//! `synth` example and egui's demo write. The `seek_budget` example's SWD and cJTAG wires, and the
+//! decode bench's cJTAG, come from here too.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -23,15 +23,17 @@ use escapement_tickwave_format::header::{
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
 
-/// Verge's source: 96 MHz.
+/// The source's clock, 96 MHz: the bench crate's own. Verge's energy stream runs at 150 MHz.
 pub const CLOCK_HZ: u64 = 96_000_000;
-/// Pairs a second in verge's layout here.
+/// Samples a second in the bench crate's layout.
 pub const RATE: u64 = 100_000;
 /// DIO0's channel.
 pub const DIO0: usize = 4;
 
-/// Verge's layout: V and I, u32 codes in mV and nA, a pair every `period` ticks; their product P;
-/// `range`, `under_range` and DIO0 to DIO3. The finest overview level by the recorder's rule.
+/// The bench crate's layout, with V and I samples, a range flag, `under_range` and DIO lanes, as
+/// verge's energy captures have when they record DIO pins: V and I u32 codes in mV and nA, a sample
+/// every `period` ticks; their product P; `range`, `under_range` and DIO0 to DIO3. The finest
+/// overview level by the recorder's rule.
 pub fn declaration(period: Ratio) -> Declaration {
     let timebase = Ratio::integer(CLOCK_HZ).unwrap();
     let int = |den| {
@@ -122,10 +124,10 @@ pub fn edges(s: u64) -> Vec<(i64, usize)> {
     out
 }
 
-/// The xorshift state `codes` steps, before the first pair.
+/// The xorshift state `codes` steps, before the first sample.
 pub const NOISE: u64 = 0x2545_f491_4f6c_dd1d;
 
-/// The V and I codes of a pair in second `s`, the xorshift `noise` stepped once: about 3.3 V with
+/// The V and I codes of a sample in second `s`, the xorshift `noise` stepped once: about 3.3 V with
 /// a few mV of noise, and 1 to 50 mA in steps every 5 s with a few µA of noise.
 pub fn codes(s: u64, noise: &mut u64) -> (u64, u64) {
     let x = noise;
@@ -153,7 +155,7 @@ pub fn marker(number: u64, start: i64) -> serde_json::Map<String, serde_json::Va
     m
 }
 
-/// A writer of verge's layout, its runs begun at tick 0, and what it has written so far.
+/// A writer of the bench crate's layout, its runs begun at tick 0, and what it has written so far.
 pub struct Synth {
     pub writer: Writer,
     pub file: Vec<u8>,
@@ -165,12 +167,13 @@ pub struct Synth {
 }
 
 impl Synth {
-    /// `rate` pairs a second, one every `period` ticks, at zstd `level`.
+    /// `rate` samples a second, one every `period` ticks, at zstd `level`.
     pub fn new(period: Ratio, rate: u64, level: i32) -> Self {
         Self::declared(declaration(period), period, rate, level)
     }
 
-    /// `new`'s, with `declaration`, verge's layout at that `period` changed as a caller needs.
+    /// `new`'s, with `declaration`, the bench crate's layout at that `period` changed as a caller
+    /// needs.
     pub fn declared(declaration: Declaration, period: Ratio, rate: u64, level: i32) -> Self {
         let mut writer = Writer::new(
             declaration,
@@ -195,7 +198,7 @@ impl Synth {
         }
     }
 
-    /// Second `s`'s pairs, its edges where `with_edges`, `markers` markers spread over it,
+    /// Second `s`'s samples, its edges where `with_edges`, `markers` markers spread over it,
     /// and the flush at its end.
     pub fn second(&mut self, s: u64, with_edges: bool, markers: u64) {
         let mut due = if with_edges { edges(s) } else { Vec::new() }
@@ -217,7 +220,7 @@ impl Synth {
         self.file.extend(w.take_output());
     }
 
-    /// The first `n` pairs of second `s`, with its edges up to the last of them where
+    /// The first `n` samples of second `s`, with its edges up to the last of them where
     /// `with_edges`, as a recorder's batch: no flush.
     pub fn batch(&mut self, s: u64, n: u64, with_edges: bool) {
         let mut due = if with_edges { edges(s) } else { Vec::new() }
@@ -229,7 +232,7 @@ impl Synth {
         self.file.extend(self.writer.take_output());
     }
 
-    /// The next pair of second `s`, after the edges in `due` up to its tick.
+    /// The next sample of second `s`, after the edges in `due` up to its tick.
     fn pair(&mut self, s: u64, due: &mut std::iter::Peekable<std::vec::IntoIter<(i64, usize)>>) {
         let w = &mut self.writer;
         let tick = (u128::from(self.pairs) * u128::from(self.period.num())
@@ -269,8 +272,8 @@ impl Synth {
     }
 }
 
-/// A sidecar for verge's layout naming the recording `id`: two roles, probe and target, target
-/// dashed 2 and 1, painting I and DIO0 to DIO3 over four spans from 4.2 s to 5.9 s.
+/// A sidecar for the bench crate's layout naming the recording `id`: two roles, probe and target,
+/// target dashed 2 and 1, painting I and DIO0 to DIO3 over four spans from 4.2 s to 5.9 s.
 fn painted(id: &str) -> String {
     let mut toml = format!(
         "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n\
@@ -300,17 +303,17 @@ fn painted(id: &str) -> String {
 /// The recordings the benches read.
 #[derive(Clone, Copy, Debug)]
 pub enum Capture {
-    /// Verge's layout, 10 s at 100k pairs a second, `edges`'s edges, a marker a second.
+    /// The bench crate's layout, 10 s at 100k samples a second, `edges`'s edges, a marker a second.
     Verge,
-    /// The same, 2 s, with V and I a pair every 937.5 ticks, 102,400 a second: a grid of half
+    /// The same, 2 s, with a sample of V and I every 937.5 ticks, 102,400 a second: a grid of half
     /// ticks, so a window's statistics sum each sample one by one rather than taking the
     /// overview's buckets.
     HalfTicks,
-    /// 36 s at 1,000 pairs a second and 1,000 markers a second: 36,000 markers.
+    /// 36 s at 1,000 samples a second and 1,000 markers a second: 36,000 markers.
     Markers,
-    /// 10 s at 1,000 pairs a second and 1,000 markers a second, cut to its first 60 % of bytes.
+    /// 10 s at 1,000 samples a second and 1,000 markers a second, cut to its first 60 % of bytes.
     CutMarkers,
-    /// 1 s at 1,000 pairs a second, DIO0 an edge every 96 ticks: a million edges, a 500 kHz
+    /// 1 s at 1,000 samples a second, DIO0 an edge every 96 ticks: a million edges, a 500 kHz
     /// clock. DIO0's finest level is 2^13, the converter's rule's for it (about 64 edges a
     /// bucket), where a live recorder would give it the recording's.
     Clock,

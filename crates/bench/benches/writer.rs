@@ -14,7 +14,7 @@ fn verge(level: i32) -> Synth {
     Synth::new(Ratio::integer(CLOCK_HZ / RATE).unwrap(), RATE, level)
 }
 
-/// A writer of verge's layout at `level`, a second written.
+/// A writer of the bench crate's layout at `level`, a second written.
 fn second_written(level: i32) -> Synth {
     let mut s = verge(level);
     s.second(0, true, 1);

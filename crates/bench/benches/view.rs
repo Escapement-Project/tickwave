@@ -104,10 +104,10 @@ fn markers_by_range(rec: Recording) {
     black_box(rec.markers(0..rec.length(), None, 512));
 }
 
-/// Verge's layout live: a second written with `markers` markers, every one still in lines no
-/// part holds yet, and the recording made live from a snapshot then; and the snapshot after a
-/// 10 ms batch more, to update it with. A recorder writing a marker a minute has 60 pending an
-/// hour in, and 600 ten hours in.
+/// The bench crate's layout live: a second written with `markers` markers, every one still in lines
+/// no part holds yet, and the recording made live from a snapshot then; and the snapshot after a 10
+/// ms batch more, to update it with. A recorder writing a marker a minute has 60 pending an hour
+/// in, and 600 ten hours in.
 fn live(markers: u64) -> (Recording, Snapshot) {
     let mut s = Synth::new(Ratio::integer(CLOCK_HZ / RATE).unwrap(), RATE, 1);
     s.second(0, true, markers);
@@ -258,10 +258,10 @@ fn extend_followed((rec, (held, asked, q)): (Recording, (Answer, Query, Query)))
     rec
 }
 
-/// Verge's layout live as verge-probe writes it, 1 MiB blocks closed only at its flush a second:
-/// a second flushed, then `pairs` of the next unflushed, so the open block holds them; the
-/// recording made live from a snapshot then and followed as `followed`'s is; and the snapshot
-/// after a 10 ms batch more.
+/// The bench crate's layout live, written as verge-probe writes, 1 MiB blocks closed only at its
+/// flush a second: a second flushed, then `pairs` of the next unflushed, so the open block holds
+/// them; the recording made live from a snapshot then and followed as `followed`'s is; and the
+/// snapshot after a 10 ms batch more.
 fn open_block(pairs: u64) -> (Recording, (Answer, Query, Snapshot)) {
     let mut s = Synth::new(Ratio::integer(CLOCK_HZ / RATE).unwrap(), RATE, 1);
     s.second(0, true, 1);
@@ -281,7 +281,7 @@ fn open_block(pairs: u64) -> (Recording, (Answer, Query, Snapshot)) {
     (rec, (held, q, next))
 }
 
-// A live update by a 10 ms batch, the open block holding 10 ms or 900 ms of pairs before it.
+// A live update by a 10 ms batch, the open block holding 10 ms or 900 ms of samples before it.
 #[library_benchmark]
 #[bench::open_10ms(args = (RATE / 100,), setup = open_block)]
 #[bench::open_900ms(args = (9 * RATE / 10,), setup = open_block)]
