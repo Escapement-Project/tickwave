@@ -684,6 +684,16 @@ fn mem_aps_text_is_its_reads_words() {
         .flat_map(|r| r["from"].as_array().unwrap().clone())
         .collect();
     assert_eq!(&from, whole["from"].as_array().unwrap());
+    // Each of the line's rows names the line's items, each by its key and span, as many as its
+    // characters' places among them reach.
+    let items = whole["items"].as_array().unwrap();
+    let most = from.iter().filter_map(Value::as_u64).max().unwrap();
+    assert_eq!(items.len() as u64, most + 1, "{items:?}");
+    assert!(
+        (items.iter()).all(|i| i["key"].is_object() && i["start"].is_number()),
+        "{items:?}"
+    );
+    assert!(rows.iter().all(|r| r["items"] == whole["items"]));
 }
 
 #[test]
