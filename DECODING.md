@@ -416,12 +416,14 @@ each analysis's `from` in `decoders` (`origin`).
 
 The host runs in slices of a few milliseconds, and between them the worker takes its messages. A
 newer window stops one still fetching or deriving, and an abort stops a request. While a pass
-runs, the worker sends how far it has reached, the aliases' states as they change, and the window
-last answered again where what it draws has changed. What it sends before the page has its answer
-to the bind, the page takes in once it has. A change of settings asks for the window last answered
-again, so its answer is the window as the change leaves it. A window the session skipped, as it
-skips one a pass behind it hasn't counted yet, the page asks for once more when the pass has gone
-past it. egui's view asks for its window every frame, so it needs neither.
+runs, the worker sends how far it has reached, each alias that changed, in the slice that changed
+it, and the window last answered again where what it draws has changed. The session says which
+aliases changed since it last said (`aliases_changed`), so the worker builds and sends only those.
+What it sends before the page has its answer to the bind, the page takes in once it has. A change of
+settings asks for the window last answered again, so its answer is the window as the change leaves
+it. A window the session skipped, as it skips one a pass behind it hasn't counted yet, the page asks
+for once more when the pass has gone past it. egui's view asks for its window every frame, so it
+needs neither.
 
 The sidecar's aliases of decoded items resolve in the session as in the native renderer, through
 the same `Running` (`aliased`, `alias_state`). The view draws each as an annotation in its lane,
