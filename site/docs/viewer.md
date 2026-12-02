@@ -601,10 +601,11 @@ Each case gives what you see, why, and what to do.
   ([From a Saleae export](converter.html#from-a-saleae-export)).
 - **A decoder's track with nothing in it.** Its dialog says why where the channels tell: two of its
   inputs on one channel, or an input's channel with no edges. Choose the right channels in its form.
-- **"The decoders' change can't go into the sidecar"** On the Open page, beside Edit annotations.
-  The view decodes as you changed it, but the sidecar's file can't take the tables, as where one of
-  its generators has the name of an analysis you added. Edit the file's `[[decode]]` tables by hand
-  ([Decoding](annotations.html#decoding)).
+- **"The decoders' change can't go into the sidecar: …"** On the Open page, beside Edit
+  annotations. The view decodes as you changed it, but the sidecar's file can't take the tables. The
+  rest of the line says why, as where one of the sidecar's generators has the name of an analysis you
+  added, or the file writes its `decode` tables as an inline array. Edit the file's `[[decode]]`
+  tables by hand ([Decoding](annotations.html#decoding)).
 
 ## Where next
 
