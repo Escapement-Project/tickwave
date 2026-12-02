@@ -635,20 +635,18 @@ impl Running {
             }
         }
         // Each group of siblings in `to`'s order: a move each, made in turn, puts each in place.
-        let place = |r: &Recipe, k: usize| {
-            let name = self.host.name(self.lanes[k].id);
-            r.analyses.iter().position(|a| a.id == name)
+        // The roots' group first, then those stacked on each lane in turn; in a group, a lane a
+        // recipe lacks comes first.
+        let in_order = |r: &Recipe, group: &[usize]| {
+            by_key(group.iter().copied(), |k| {
+                self.place(r, k).map_or(0, |p| p + 1)
+            })
         };
-        let mut parents: Vec<Option<usize>> = self.lanes.iter().map(|l| l.reads).collect();
-        parents.sort_unstable();
-        parents.dedup();
-        for parent in parents {
-            let mut now_order: Vec<usize> = (0..self.lanes.len())
+        for parent in std::iter::once(None).chain((0..self.lanes.len()).map(Some)) {
+            let group: Vec<usize> = (0..self.lanes.len())
                 .filter(|&k| self.lanes[k].reads == parent)
                 .collect();
-            now_order.sort_by_key(|&k| (place(now, k), k));
-            let mut to_order = now_order.clone();
-            to_order.sort_by_key(|&k| (place(to, k), k));
+            let (now_order, to_order) = (in_order(now, &group), in_order(to, &group));
             if to_order != now_order {
                 for (at, &k) in to_order.iter().enumerate() {
                     changes.push(Change::Move(k, at));
@@ -2023,6 +2021,14 @@ pub fn tab_added(recipe: &Recipe, added: &Recipe, registry: &Registry) -> Result
     not_bound(recipe, &added, registry)
 }
 
+/// Lanes `ks` by `key`. The lane breaks a tie, so the order is total, and every such order here
+/// is one sort of `(usize, usize)`.
+fn by_key(ks: impl Iterator<Item = usize>, key: impl Fn(usize) -> usize) -> Vec<usize> {
+    let mut by: Vec<(usize, usize)> = ks.map(|k| (key(k), k)).collect();
+    by.sort_unstable();
+    by.into_iter().map(|(_, k)| k).collect()
+}
+
 impl Running {
     /// The lanes in the order their tracks show: each wire analysis's, then each analysis stacked
     /// on it right under the one it reads, those on one in their tables' order.
@@ -2047,13 +2053,15 @@ impl Running {
 
     /// The lanes in their tables' order in the recipe as bound; one the recipe lacks last.
     fn in_table_order(&self) -> Vec<usize> {
-        let place = |k: usize| {
-            let name = self.host.name(self.lanes[k].id);
-            (self.recipe.analyses.iter()).position(|a| a.id == name)
-        };
-        let mut by: Vec<usize> = (0..self.lanes.len()).collect();
-        by.sort_by_key(|&k| (place(k).is_none(), place(k), k));
-        by
+        by_key(0..self.lanes.len(), |k| {
+            self.place(&self.recipe, k).unwrap_or(usize::MAX)
+        })
+    }
+
+    /// Where lane `k`'s table is in `r`.
+    fn place(&self, r: &Recipe, k: usize) -> Option<usize> {
+        let name = self.host.name(self.lanes[k].id);
+        r.analyses.iter().position(|a| a.id == name)
     }
 
     /// Lane `k` and every lane stacked on it, near or far.
@@ -2271,16 +2279,16 @@ impl Running {
             }
         }
         // The same tables now, in `to`'s order where the moves leave another one, as an analysis
-        // added last leaves it.
-        let ids = |r: &Recipe| {
-            let mut ids: Vec<String> = r.analyses.iter().map(|a| a.id.clone()).collect();
-            ids.sort_unstable();
-            ids
-        };
-        if ids(recipe) == ids(to) {
-            let place = |a: &Planned| to.analyses.iter().position(|b| b.id == a.id);
-            recipe.analyses.sort_by_key(place);
-            self.recipe = recipe.clone();
+        // added last leaves it. `to`'s ids are unique, as the check bound it, so as many tables
+        // holding each of them are the same tables.
+        if recipe.analyses.len() == to.analyses.len() {
+            let ordered: Option<Vec<Planned>> = (to.analyses.iter())
+                .map(|b| recipe.analyses.iter().find(|a| a.id == b.id).cloned())
+                .collect();
+            if let Some(analyses) = ordered {
+                recipe.analyses = analyses;
+                self.recipe = recipe.clone();
+            }
         }
         None
     }
