@@ -474,9 +474,11 @@ rows, in the tables' order. A track has the rows its decoder lays its items out 
 and its rows' names in the names column, and under an analysis that reads the wire, a row of its
 items' parts. Where the names column is narrower than the names, as it is on a narrow page, a row's
 name fits the column and the track's name the room left of its first row's name, as a channel's name
-fits the column (above). The parts row is named "bits". A row with more than one lane, where its
-items may overlap, has a bracket down its lanes beside the plot, so a lane under its name reads as
-part of that row. An item keeps its lane while it stays in view, and one coming into view takes the
+fits the column (above). Where that room can't show six characters of the track's name, the first
+row's name gives way, cut or left off: the track's name, which opens its dialog, shows wherever the
+column holds it. The parts row is named "bits". A row with more than one lane, where its items may
+overlap, has a bracket down its lanes beside the plot, so a lane under its name reads as part of
+that row. An item keeps its lane while it stays in view, and one coming into view takes the
 first lane free. Where the window turns from pale to exact, or back, the items are laid afresh.
 Zoomed out, each row shows where its items
 start as a crowded channel shows its edges: a column where any starts is filled to the row's height,
