@@ -733,11 +733,11 @@ fn crowded_bound(answer: &Answer, at: &str) {
             columns, crowded, ..
         } = d
         {
-            for (k, dense) in crowded {
+            for (k, dense) in crowded.iter() {
                 assert!(
-                    columns.edges[*k] <= dense.edges.1 as f64 + 1e-9,
+                    columns.edges[k] <= dense.edges.1 as f64 + 1e-9,
                     "{at}, channel {i} of the query, column {k}: {} edges past {dense:?}",
-                    columns.edges[*k]
+                    columns.edges[k]
                 );
             }
         }

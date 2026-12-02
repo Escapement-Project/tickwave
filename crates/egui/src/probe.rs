@@ -14,7 +14,9 @@ use escapement_tickwave_view::probe::{
     self, AnalogAt, Dense, EdgeAt, Known, Pulse, dense_figures, pulse_figures,
 };
 use escapement_tickwave_view::readouts::format_value;
-use escapement_tickwave_view::{AnalogColumns, ChannelInfo, Drawn, Point, Resolution, SpanEdges};
+use escapement_tickwave_view::{
+    AnalogColumns, ChannelInfo, Crowded, Drawn, Point, Resolution, SpanEdges,
+};
 
 use crate::graph::{Layout, View};
 use crate::palette::Palette;
@@ -357,7 +359,7 @@ fn read_lane(
     columns: &DigitalColumns,
     gaps: &[Range<i64>],
     edges: Option<&[SpanEdges]>,
-    crowded: &[(usize, Dense)],
+    crowded: &Crowded,
     measured: Option<&Measured>,
 ) -> Option<Probed> {
     let Head {
@@ -431,8 +433,7 @@ fn read_lane(
                 State::High => true,
                 State::Rise | State::Fall => level_in(columns, &grid, k, tick)?,
                 State::Busy | State::None => {
-                    let d = (crowded.iter().find(|x| x.0 == k).map(|x| x.1))
-                        .or_else(|| exact_column(columns, k));
+                    let d = crowded.get(k).or_else(|| exact_column(columns, k));
                     probed.reading.lines = dense_lines(d.as_ref(), timebase, step);
                     return Some(probed);
                 }

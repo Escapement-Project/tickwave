@@ -4,8 +4,8 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
-use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use crate::cache::Reading;
 use crate::columns::{
@@ -163,10 +163,10 @@ pub enum Drawn {
         /// edges themselves and they number no more than the columns: a probe measures a pulse
         /// from them. None for a strip, a fallback, a cut and a sketch.
         edges: Option<Vec<SpanEdges>>,
-        /// For each busy column read from an overview alone, the bounds its buckets give: a
+        /// Each busy column read from an overview alone, and the bounds its buckets give: a
         /// probe reads a crowded pixel's edges and share high from them. Empty for a strip, a
         /// fallback, a cut and a sketch.
-        crowded: Vec<(usize, Dense)>,
+        crowded: Crowded,
     },
     /// A channel this version can't read (FORMAT.md, "Unavailable channels"), shown as such in its
     /// place: `ChannelInfo::unavailable` says why.
@@ -357,13 +357,67 @@ struct OverviewPiece {
     reached: Range<usize>,
 }
 
-impl Crowding {
-    /// Column `k`'s bounds from the overview pieces that reached it, each over the part of the
-    /// column it covers. Worked out only for a busy column a probe reads from them.
-    fn dense(&self, g: &Grid, k: usize, length: i64) -> Dense {
-        let edge = |k: usize| g.x0 + k as f64 * g.per;
+/// An overview piece as a column's bounds read it: on the grid of the query that read it.
+#[derive(Debug)]
+struct Read {
+    piece: OverviewPiece,
+    grid: Grid,
+}
+
+impl std::fmt::Debug for OverviewPiece {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (shift, first, reached) = (self.shift, self.first, &self.reached);
+        write!(
+            f,
+            "a piece at shift {shift} from bucket {first}, reaching {reached:?}"
+        )
+    }
+}
+
+/// A lane's busy columns read from an overview alone, and the overview pieces they were read
+/// from: a column's bounds (`Dense`) are worked out where a probe reads them, not for every column
+/// a query reads.
+#[derive(Clone, Debug, Default)]
+pub struct Crowded {
+    /// The columns, ascending.
+    columns: Vec<usize>,
+    /// The pieces, each with the columns here it serves. An extend keeps the held answer's for
+    /// the columns it keeps, and its own serve the columns from there on.
+    pieces: Vec<(Range<usize>, Arc<Read>)>,
+    /// The recording's length, which the buckets are held to. The newest serves a held piece as
+    /// well: a live recording's pieces hold only settled buckets, which end within the length
+    /// they were read at, and a finished recording's length doesn't change.
+    length: i64,
+}
+
+impl Crowded {
+    /// Column `k`'s bounds, where it is one of these columns.
+    pub fn get(&self, k: usize) -> Option<Dense> {
+        self.columns.binary_search(&k).ok()?;
+        Some(self.dense(k))
+    }
+
+    /// The columns, ascending.
+    pub fn columns(&self) -> &[usize] {
+        &self.columns
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.columns.is_empty()
+    }
+
+    /// Each column with its bounds, ascending, each worked out as `get` works it out.
+    pub fn iter(&self) -> impl Iterator<Item = (usize, Dense)> + '_ {
+        self.columns.iter().map(|&k| (k, self.dense(k)))
+    }
+
+    /// Column `k`'s bounds from the pieces that serve it, each over the part of the column it
+    /// covers.
+    fn dense(&self, k: usize) -> Dense {
         let mut bounds = Bounds::default();
-        for p in self.pieces.iter().filter(|p| p.reached.contains(&k)) {
+        for (_, r) in self.pieces.iter().filter(|(serves, _)| serves.contains(&k)) {
+            let (p, g) = (&r.piece, &r.grid);
+            let edge = |k: usize| g.x0 + k as f64 * g.per;
             let ov = DigitalOverview {
                 bucket: 1 << p.shift,
                 start: p.first << p.shift,
@@ -371,9 +425,53 @@ impl Crowding {
                 duty: &p.duty,
             };
             let (s, e) = (edge(k).max(p.ticks.0), edge(k + 1).min(p.ticks.1));
-            bounds.add(&ov, s, e, length);
+            bounds.add(&ov, s, e, self.length);
         }
         bounds.dense()
+    }
+
+    /// Its columns before `from`, with the pieces that serve them, as an extend keeps them.
+    fn before(&self, from: usize) -> Self {
+        let columns: Vec<usize> = self.columns.iter().copied().filter(|&k| k < from).collect();
+        let pieces = (self.pieces.iter())
+            .map(|(serves, r)| (serves.start..serves.end.min(from), r))
+            .filter(|(serves, _)| {
+                let at = columns.partition_point(|&k| k < serves.start);
+                columns.get(at).is_some_and(|&k| k < serves.end)
+            })
+            .map(|(serves, r)| (serves, Arc::clone(r)))
+            .collect();
+        Self {
+            columns,
+            pieces,
+            length: self.length,
+        }
+    }
+
+    /// Adds `columns`, all at or past `from`, read from `pieces` on `grid`, each piece serving the
+    /// columns it reached from `from` on, and holds every bucket to `length`.
+    fn extend(
+        &mut self,
+        from: usize,
+        columns: impl Iterator<Item = usize>,
+        pieces: Vec<OverviewPiece>,
+        grid: Grid,
+        length: i64,
+    ) {
+        self.columns.extend(columns);
+        self.length = length;
+        for piece in pieces {
+            let serves = piece.reached.start.max(from)..piece.reached.end;
+            let read = Read { piece, grid };
+            self.pieces.push((serves, Arc::new(read)));
+        }
+    }
+}
+
+/// Two are alike where they hold the same columns, with the same bounds.
+impl PartialEq for Crowded {
+    fn eq(&self, other: &Self) -> bool {
+        self.columns == other.columns && self.iter().eq(other.iter())
     }
 }
 
@@ -787,18 +885,14 @@ impl Recording {
                                 false => None,
                             };
                         }
-                        let held = held.map_or(&[][..], |h| &h.1[..]);
-                        let mut crowded: Vec<(usize, Dense)> =
-                            held.iter().filter(|x| x.0 < from).copied().collect();
+                        let mut crowded = held.map_or_else(Crowded::default, |h| h.1.before(from));
                         // A busy column no piece read the edges of was read from overviews alone.
-                        crowded.extend(
-                            (from..g.count)
-                                .filter(|&k| cols.state[k] == State::Busy && !cr.read[k])
-                                .map(|k| (k, cr.dense(g, k, self.length))),
-                        );
+                        let busy = (from..g.count)
+                            .filter(|&k| cols.state[k] == State::Busy && !cr.read[k]);
+                        crowded.extend(from, busy, cr.pieces, *g, self.length);
                         (cr.edges, crowded)
                     }
-                    None => (None, Vec::new()),
+                    None => (None, Crowded::default()),
                 };
                 // The gaps `range` reaches: they lie in order and apart.
                 let first = gaps.partition_point(|x| x.to <= range.start);

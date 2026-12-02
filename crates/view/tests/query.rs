@@ -1188,3 +1188,50 @@ fn only_a_querys_own_lanes_gather_what_a_probe_reads() {
         .unwrap();
     assert!(!probes(&sketch.channels[0]), "the sketch's lane");
 }
+
+/// A crowded column's time ends at the recording's length: 1,007 ticks long with a finest level
+/// of 16 ticks, its last bucket, 992..1008, is known to 1,007 only.
+#[test]
+fn a_crowded_column_at_a_recordings_end_reads_its_time_to_the_length() {
+    use escapement_tickwave_format::encode::{Options, encode};
+    use escapement_tickwave_format::model::{
+        Channel, ChannelData, Digital, Recording as Model, Source, SourceFormat as Format,
+    };
+    const LENGTH: i64 = 1_007;
+    let edges: Vec<i64> = (0..LENGTH).step_by(2).collect();
+    let channel = Channel {
+        name: "D".into(),
+        source_name: "d".into(),
+        source: 0,
+        data: ChannelData::Digital(Digital {
+            initial: false,
+            end: LENGTH,
+            count: edges.len() as u64,
+            edges: Box::new(edges.into_iter()),
+            gaps: vec![],
+        }),
+        shaping: Default::default(),
+    };
+    let timebase = Ratio::integer(1000).unwrap();
+    let mut options = Options::default();
+    options.overview_shift = Some(4);
+    let recording = Model {
+        timebase,
+        length: LENGTH,
+        channels: vec![channel],
+        derived: vec![],
+        sources: vec![Source::new(Format::Other("crowded".into()), timebase)],
+    };
+    let rec = open(&encode(recording, &options).unwrap());
+    // Columns of 16 ticks from tick 0, where the buckets lie.
+    let mut q = query(848..1_008, 10, vec![0]);
+    q.aligned = true;
+    let a = rec.query(&q, &AtomicBool::new(false)).unwrap();
+    let Drawn::Digital { crowded, .. } = &a.channels[0] else {
+        panic!("not digital")
+    };
+    let ticks: Vec<(usize, i64)> = crowded.iter().map(|(k, d)| (k, d.ticks)).collect();
+    let (last, whole) = ticks.split_last().expect("crowded columns");
+    assert!(whole.iter().all(|&(_, t)| t == 16), "{ticks:?}");
+    assert_eq!(last.1, 15, "{ticks:?}");
+}

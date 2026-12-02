@@ -29,7 +29,7 @@ pub use cache::Cache;
 pub use escapement_tickwave_format as format;
 pub use markers::{Marker, MarkerCursor, Page, Paint};
 pub use query::{
-    AnalogColumns, Answer, Cut, Drawn, MarkerAnswer, MarkerQuery, Point, Query, SpanEdges,
+    AnalogColumns, Answer, Crowded, Cut, Drawn, MarkerAnswer, MarkerQuery, Point, Query, SpanEdges,
     StripAnswer,
 };
 pub use recording::{ChannelInfo, ChannelKind, Error, Recording, Resolution, Revision};
