@@ -4,12 +4,13 @@
 //!     TICKWAVE_SHOTS=DIR TICKWAVE_SYNTH=synth-600.tickwave \
 //!         cargo test -p escapement-tickwave-egui --test probe_shots -- --ignored
 //!
-//! `TICKWAVE_SYNTH` is crates/view/examples/synth.rs's recording at 100,000 pairs a second over
-//! 600 s, laid out as verge's energy captures are, a marker every minute. Each picture shows a
+//! `TICKWAVE_SYNTH` is crates/view/examples/synth.rs's recording at 100,000 samples a second over
+//! 600 s, with V and I samples, a range flag, `under_range` and DIO lanes, as verge's energy
+//! captures have when they record DIO pins, and a marker every minute. Each picture shows a
 //! reading: in the I row, a tall row; over a marker in it; over a DIO lane; crowded; and over the
-//! time axis in a recording of one digital lane, identify-swd's SWCLK. At 1080x700 alone, a
-//! spiky I trace zoomed out, its columns spanning the row: the reading beside the row, under it
-//! with the DIO lanes, over the time axis with the I row alone.
+//! time axis in a recording of one digital lane, identify-swd's SWCLK. At 1080x700 alone, a spiky I
+//! trace zoomed out, its columns spanning the row: the reading beside the row, under it with the
+//! DIO lanes, over the time axis with the I row alone.
 
 #[path = "../examples/demo/tokens.rs"]
 mod tokens;
@@ -128,7 +129,7 @@ fn harness(path: &Path, size: (f32, f32), window: Window) -> Harness<'static, Ho
     h
 }
 
-/// 20 s of I at 1,000 pairs a second in nA, about 2 mA with a 40 mA spike every seventh pair, as a
+/// 20 s of I at 1,000 samples a second in nA, about 2 mA with a 40 mA spike every seventh one, as a
 /// radio's bursts draw; DIO0 a 5 Hz square wave and DIO1 to DIO3 low; at 1 MHz.
 fn spiky(path: &Path) {
     let int = |den| {

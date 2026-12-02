@@ -1,5 +1,6 @@
-//! The graph's behaviour, held through egui_kittest: recordings laid out as verge's energy
-//! captures are, a host that keeps a `ViewState`, and readers of what a frame painted.
+//! The graph's behaviour, held through egui_kittest: recordings with V and I samples, `under_range`
+//! and DIO lanes, as verge's energy captures have when they record DIO pins, a host that keeps a
+//! `ViewState`, and readers of what a frame painted.
 
 #[cfg(feature = "decode")]
 mod cite;

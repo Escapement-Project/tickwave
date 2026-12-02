@@ -1,8 +1,9 @@
-//! A synthetic recorder for the demo's `--live`: a capture laid out as verge's energy captures
-//! are (the bench crate's layout, which view's `synth` example writes too), written in real time
-//! to a temporary file on a thread of its own, as verge-probe's Recorder writes one: a batch of
-//! pairs every 10 ms, as the instrument's messages arrive, and a snapshot for the viewer at most
-//! once a 16 ms frame.
+//! A synthetic recorder for the demo's `--live`: a capture with V and I samples, a range flag,
+//! `under_range` and DIO lanes, as verge's energy captures have when they record DIO pins (the
+//! bench crate's layout, which view's `synth` example writes too), written in real time to a
+//! temporary file on a thread of its own, as verge-probe's Recorder writes one: a batch of samples
+//! every 10 ms, as the instrument's messages arrive, and a snapshot for the viewer at most once a
+//! 16 ms frame.
 
 use std::fs::File;
 use std::io::Write;
@@ -19,7 +20,7 @@ use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
 use tracing::{error, info, warn};
 
-/// How often a batch of pairs arrives, as the instrument's messages do.
+/// How often a batch of samples arrives, as the instrument's messages do.
 const BATCH: Duration = Duration::from_millis(10);
 const BATCHES_A_SECOND: u64 = 100;
 /// The least time between two snapshots: one a 60 Hz frame.
@@ -27,7 +28,7 @@ const FRAME: Duration = Duration::from_millis(16);
 /// How far the host's now runs ahead of the data, at most.
 const AHEAD: Duration = Duration::from_millis(50);
 
-/// Verge's layout, a pair every `period` ticks.
+/// The bench crate's layout, a sample every `period` ticks.
 fn declaration(period: u64) -> Declaration {
     let mut d = escapement_tickwave_bench::declaration(Ratio::integer(period).unwrap());
     d.title = Some("A synthetic energy capture, live".into());
@@ -40,7 +41,7 @@ struct Synth {
     file: File,
     rate: u64,
     period: u64,
-    /// Pairs written.
+    /// Samples written.
     pairs: u64,
     /// The xorshift noise's state.
     noise: u64,
@@ -49,12 +50,12 @@ struct Synth {
 }
 
 impl Synth {
-    /// Where the data ends: the end of the last pair's time.
+    /// Where the data ends: the end of the last sample's time.
     fn end(&self) -> i64 {
         (self.pairs * self.period) as i64
     }
 
-    /// The edges left in the second under way, after its last pair.
+    /// The edges left in the second under way, after its last sample.
     fn rest(&mut self) -> Result<(), String> {
         while let Some((t, c)) = self.due.pop() {
             self.writer.edge(c, t).map_err(|e| e.to_string())?;
@@ -62,7 +63,7 @@ impl Synth {
         Ok(())
     }
 
-    /// Writes pairs up to `to` with their edges, flushing at each whole second, and the bytes to
+    /// Writes samples up to `to` with their edges, flushing at each whole second, and the bytes to
     /// the file.
     fn write(&mut self, to: u64) -> Result<(), String> {
         let e = |e: &dyn std::fmt::Display| e.to_string();
@@ -135,7 +136,7 @@ impl Drop for Live {
     }
 }
 
-/// Starts recording `rate` pairs a second, for `seconds` if given, then finished and reopened.
+/// Starts recording `rate` samples a second, for `seconds` if given, then finished and reopened.
 /// The first `from` seconds are written as fast as they can be, and the viewer is made from the
 /// snapshot of the batch after them.
 pub fn start(
@@ -146,7 +147,7 @@ pub fn start(
 ) -> Result<(Arc<Viewer>, Live), String> {
     if rate == 0 || !CLOCK_HZ.is_multiple_of(rate) {
         return Err(format!(
-            "{rate} pairs a second: 96 MHz must be a multiple of the rate"
+            "{rate} samples a second: 96 MHz must be a multiple of the rate"
         ));
     }
     let period = CLOCK_HZ / rate;
@@ -208,8 +209,8 @@ pub fn start(
     ))
 }
 
-/// The pairs written by the end of batch `n`: a rate that 100 doesn't divide puts one more in
-/// some batches than in others, and below 100 pairs a second some batches hold none.
+/// The samples written by the end of batch `n`: a rate that 100 doesn't divide puts one more in
+/// some batches than in others, and below 100 samples a second some batches hold none.
 fn due(n: u64, rate: u64) -> u64 {
     (u128::from(n) * u128::from(rate) / u128::from(BATCHES_A_SECOND)) as u64
 }

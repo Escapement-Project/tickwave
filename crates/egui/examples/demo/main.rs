@@ -3,18 +3,19 @@
 //!     cargo run --release -p escapement-tickwave-egui --features decode --example demo -- web/fixtures/energy.tickwave
 //!     cargo run --release -p escapement-tickwave-egui --features decode --example demo -- --live 100000
 //!
-//! With `--live N` it records a synthetic capture at N pairs a second, laid out as verge's energy
-//! captures are, and shows it as it is written; with `--seconds S` as well, the recorder
-//! finishes after S seconds and the demo reopens the recording finished; with `--from S` it starts
-//! S seconds in, written as fast as they can be. A recording's stored view (ANNOTATIONS.md, "The
-//! stored view") gives the channels drawn, the window it opens at and the trace's colour, as a
-//! page's view takes them; a recording that stores no colour draws its trace in ink. The other
-//! colours are the project's design tokens, from `site/tokens.css`. The graph's probe reads the
-//! row under the pointer, and a sample its `under_range` flag is high at reads "under range".
-//! `--trace FILE` writes every span as a Chrome trace, for Perfetto or chrome://tracing, and
-//! `--quit-after S` closes the window after S seconds. For measuring, `--window FROM..TO` opens at
-//! a window, in seconds, `--selection FROM..TO` selects a span, and `--repaint` draws every frame
-//! though nothing changes. As it exits, the demo logs its peak resident set, as Linux gives it.
+//! With `--live N` it records a synthetic capture at N samples a second, with V and I samples, a
+//! range flag, `under_range` and DIO lanes, as verge's energy captures have when they record DIO
+//! pins, and shows it as it is written; with `--seconds S` as well, the recorder finishes after S
+//! seconds and the demo reopens the recording finished; with `--from S` it starts S seconds in,
+//! written as fast as they can be. A recording's stored view (ANNOTATIONS.md, "The stored view")
+//! gives the channels drawn, the window it opens at and the trace's colour, as a page's view takes
+//! them; a recording that stores no colour draws its trace in ink. The other colours are the
+//! project's design tokens, from `site/tokens.css`. The graph's probe reads the row under the
+//! pointer, and a sample its `under_range` flag is high at reads "under range". `--trace FILE`
+//! writes every span as a Chrome trace, for Perfetto or chrome://tracing, and `--quit-after S`
+//! closes the window after S seconds. For measuring, `--window FROM..TO` opens at a window, in
+//! seconds, `--selection FROM..TO` selects a span, and `--repaint` draws every frame though nothing
+//! changes. As it exits, the demo logs its peak resident set, as Linux gives it.
 //!
 //! `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, through the
 //! reference decoders, and draws the decoded tracks under the graph with the side panel beside it.
@@ -52,7 +53,7 @@ struct Args {
     /// A finished recording to open.
     #[arg(required_unless_present = "live")]
     recording: Option<PathBuf>,
-    /// Record a synthetic capture at this many pairs a second and show it as it is written.
+    /// Record a synthetic capture at this many samples a second and show it as it is written.
     #[arg(long, conflicts_with = "recording")]
     live: Option<u64>,
     /// With `--live`, finish the recording after this many seconds and reopen it finished.
