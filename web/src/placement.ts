@@ -75,10 +75,10 @@ export function place(w: Where): Placement {
     const [lo, hi] = [Math.max(row.top, visible.top) + GAP, Math.min(bottom, visible.bottom) - GAP - size.h];
     const at = Math.max(lo, Math.min(Math.max(hi, lo), p.y - size.h / 2));
     const clear = (x: number): number | null => {
-      const spans = w.trace(x, x + size.w);
-      const free = (y: number) => spans.every(([a, b]) => y > b + GAP || y + size.h < a - GAP);
+      const free = clearOf(w.trace(x, x + size.w), size.h);
       for (let d = 0; at - d >= lo || at + d <= hi; d += 2) {
-        for (const y of [at - d, at + d]) if (y >= lo && y <= hi && free(y)) return y;
+        if (at - d >= lo && at - d <= hi && free(at - d)) return at - d;
+        if (at + d >= lo && at + d <= hi && free(at + d)) return at + d;
       }
       return null;
     };
@@ -124,4 +124,26 @@ export function place(w: Where): Placement {
   const x = across(one.w);
   const axis = w.axis ?? { top: bottom, bottom: bottom + one.h };
   return keep(x, (axis.top + axis.bottom) / 2 - one.h / 2, one, true);
+}
+
+/** For a reading `h` tall, whether a place `y` keeps GAP clear of every span of `spans`, each
+ * `[a, b]` with a <= b: the spans merged where they meet, then the first not wholly above `y`
+ * found by halving. Where a span isn't in order, as one with a NaN end, each span is tried. */
+export function clearOf(spans: readonly (readonly [number, number])[], h: number): (y: number) => boolean {
+  if (!spans.every(([a, b]) => a <= b)) return (y) => spans.every(([a, b]) => y > b + GAP || y + h < a - GAP);
+  const merged: [number, number][] = [];
+  for (const [a, b] of [...spans].sort((p, q) => p[0] - q[0])) {
+    const last = merged.at(-1);
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  }
+  return (y) => {
+    let [i, j] = [0, merged.length];
+    while (i < j) {
+      const m = (i + j) >> 1;
+      if (y > merged[m][1] + GAP) i = m + 1;
+      else j = m;
+    }
+    return i === merged.length || y + h < merged[i][0] - GAP;
+  };
 }

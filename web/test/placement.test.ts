@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CURSOR, GAP, place, tall, type Where } from "../src/placement.ts";
+import { CURSOR, GAP, clearOf, place, tall, type Where } from "../src/placement.ts";
 
 /** Four 30 px rows from 20 to 140, the axis from 142 to 166, all of it on screen; a reading
  * 100 by 50 on its lines, 300 by 20 on one, under the pointer at x 500. */
@@ -85,6 +85,10 @@ test("inside a tall row, beside the pointer at its height, the nearer side clear
   // of 100 - 6 - 50.
   const both = () => [[100, 160] as const];
   assert.deepEqual(place(where(0, { ...base, trace: both })), { x: 384, y: 167, one: false });
+  // A trace across 169 to 171 blocks 113 to 177 (169 - 6 - 50 to 171 + 6): from 145, 111 and 179 are
+  // as near, 34 px each way, and the one above is taken.
+  const tie = () => [[169, 171] as const];
+  assert.deepEqual(place(where(0, { ...base, trace: tie })), { x: 384, y: 111, one: false });
   // The part of the row on screen ends at 200: the reading stays inside it.
   const scrolled = { ...base, visible: { left: 0, top: 0, right: 1000, bottom: 200 }, pointer: { x: 500, y: 190 } };
   assert.deepEqual(place(where(0, scrolled)), { x: 384, y: 200 - GAP - 50, one: false });
@@ -112,4 +116,32 @@ test("in a tall row running off screen to the left, beside the pointer on the si
 test("a row is tall at three times its tallest reading's height, of either kind", () => {
   assert.equal(tall(150, 50), true);
   assert.equal(tall(149, 50), false);
+});
+
+test("a place is clear of the spans merged as it is of each span tried: random spans, ends that meet, and one out of order", () => {
+  // A small linear congruential generator, so each run tries the same cases.
+  let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const each = (spans: readonly (readonly [number, number])[], h: number) => (y: number) => spans.every(([a, b]) => y > b + GAP || y + h < a - GAP);
+  let blocked = 0;
+  for (let c = 0; c < 400; c++) {
+    const n = Math.floor(next() * 40);
+    const spans: [number, number][] = [];
+    for (let k = 0; k < n; k++) {
+      // Quarter pixels, as a trace's spans land, some on one point, some meeting the last.
+      const a = Math.round(next() * 1600) / 4;
+      const b = next() < 0.3 ? a : a + Math.round(next() * 160) / 4;
+      spans.push(k > 0 && next() < 0.2 ? [spans[k - 1][1], b + spans[k - 1][1] - a] : [a, b]);
+    }
+    if (c % 50 === 0) spans.push([Number.NaN, 10]);
+    if (c % 70 === 0) spans.push([30, 20]);
+    const h = 10 + Math.round(next() * 160) / 4;
+    const [fast, slow] = [clearOf(spans, h), each(spans, h)];
+    for (let y = -60; y <= 460; y += 0.75) {
+      assert.equal(fast(y), slow(y), `case ${c}, y ${y}, h ${h}: ${JSON.stringify(spans)}`);
+      if (!slow(y)) blocked++;
+    }
+  }
+  // Most places tried are blocked by some span: the cases aren't empty.
+  assert.ok(blocked > 100_000, `${blocked} blocked`);
 });
