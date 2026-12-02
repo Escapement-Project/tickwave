@@ -187,7 +187,7 @@ fn a_zoom_answers_every_column_of_its_window() {
 fn a_loss_pales_its_columns_and_a_pause_only_breaks_the_trace() {
     let rec = open(&fixture("energy.tickwave"));
     let cancel = AtomicBool::new(false);
-    // 50 pairs lost from 960,000 to 1,008,000; a pause from 1,776,000 (the second run's end) to
+    // 50 samples lost from 960,000 to 1,008,000; a pause from 1,776,000 (the second run's end) to
     // 2,000,000. 100 columns of 4,000 ticks over each window.
     let a = rec
         .query(&query(800_000..1_200_000, 100, vec![0]), &cancel)
@@ -220,7 +220,7 @@ fn a_loss_pales_its_columns_and_a_pause_only_breaks_the_trace() {
 fn single_samples_come_with_their_flag_once_the_view_holds_few_enough() {
     let rec = open(&fixture("energy.tickwave"));
     let cancel = AtomicBool::new(false);
-    // under_range is high from 300,000 to 300,960: of the pairs at 299,520, 300,480 and 301,440,
+    // under_range is high from 300,000 to 300,960: of the samples at 299,520, 300,480 and 301,440,
     // the one at 300,480 is flagged.
     let q = {
         let mut query = query(299_500..301_500, 10, vec![1]);
@@ -245,7 +245,7 @@ fn single_samples_come_with_their_flag_once_the_view_holds_few_enough() {
     let lo = shown.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = shown.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     assert_eq!(*fit, Some((lo, hi)));
-    // `around` from -9,600 to 19,200 holds the 20 pairs from 0: single samples with 21 columns
+    // `around` from -9,600 to 19,200 holds the 20 samples from 0: single samples with 21 columns
     // over it, none with 18.
     for (cols, some) in [(7, true), (6, false)] {
         let a = rec.query(&query(0..9_600, cols, vec![1]), &cancel).unwrap();

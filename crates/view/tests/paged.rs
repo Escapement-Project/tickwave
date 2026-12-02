@@ -50,7 +50,7 @@ const V: usize = 0;
 const I: usize = 1;
 const D: usize = 2;
 const P: usize = 3;
-/// V and I a pair every 10 ticks, a block each: 80,000 blocks each, in 20 pages under a
+/// A sample of V and I every 10 ticks, a block each: 80,000 blocks each, in 20 pages under a
 /// directory.
 const PAIRS: u64 = 80_000;
 /// D an edge every 10 ticks, a block each: 70,001 blocks in 18 pages under a directory.
@@ -122,7 +122,7 @@ fn recording() -> Vec<u8> {
     w.run(V, 0, 0).unwrap();
     w.run(I, 0, 0).unwrap();
     for i in 0..PAIRS {
-        // D's edge first where it shares the pair's tick: the encoder's order.
+        // D's edge first where it shares the sample's tick: the encoder's order.
         if (i as i64) < EDGES {
             w.edge(D, 10 * i as i64).unwrap();
         }

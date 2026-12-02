@@ -1,19 +1,20 @@
-//! Writes a recording laid out as verge's energy captures are, for the view core's timing:
+//! Writes a recording with V and I samples, a range flag, `under_range` and DIO lanes, as verge's
+//! energy captures have when they record DIO pins, for the view core's timing:
 //!
 //!     cargo run --release -p escapement-tickwave-view --example synth -- --rate 100000 \
 //!         --seconds 3600 hour.tickwave --live-calls 20
 //!
 //! - One source, `verge-energy`, at 96 MHz. V and I, `int` 32-bit unsigned codes in mV and nA,
-//!   a pair every 96 MHz / rate ticks; P, derived, their integer product in W.
+//!   a sample every 96 MHz / rate ticks; P, derived, their integer product in W.
 //! - `range` and `under_range`, and DIO0 to DIO3, digital, with edges at their own rates.
 //! - A marker every minute, bundled into the footer at finish.
 //! - A flush every second, as verge's Recorder closes a block at least that often; zstd level 16.
-//! - The finest overview level by the Recorder's rule, round(log2(1024 × ticks a pair)), at most
+//! - The finest overview level by the Recorder's rule, round(log2(1024 × ticks a sample)), at most
 //!   24, or `--shift`'s.
 //!
 //! With `--live-calls N`, in the last second, before its flush, it times `Writer::snapshot` and
 //! `Recording::live` over the file written so far, N times each: the open block then holds that
-//! second's pairs.
+//! second's samples.
 //!
 //! With `--follow`, it keeps one live recording of the file, as a viewer does, and after every
 //! second's flush times `Writer::snapshot` and `Recording::update` with it. It reports both over
@@ -39,7 +40,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 #[derive(Parser)]
 struct Args {
-    /// Pairs a second; 96,000,000 a multiple of it.
+    /// Samples a second; 96,000,000 a multiple of it.
     #[arg(long)]
     rate: u64,
     #[arg(long)]
@@ -88,7 +89,7 @@ fn time_live(w: &Writer, out: &PathBuf, n: usize) {
         snapshot_p95_us = sp,
         live_median_us = lm,
         live_p95_us = lp,
-        "in the last second, its pairs in the open block"
+        "in the last second, its samples in the open block"
     );
 }
 

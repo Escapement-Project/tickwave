@@ -136,7 +136,7 @@ fn the_energy_fixtures_power_is_the_exact_sum_of_its_codes_products() {
         (1, 1_000_000_000_000, 0)
     );
     assert_eq!((p.samples, p.measured), (2600, Ticks::whole(2600 * 960)));
-    // The capture lost 50 pairs, and paused: the extent's other ticks.
+    // The capture lost 50 samples, and paused: the extent's other ticks.
     assert_eq!(
         p.unmeasured(&extent, &extent),
         Ticks::whole(2_768_000 - 2600 * 960)
@@ -159,7 +159,7 @@ fn a_window_past_the_capture_counts_only_the_capture_as_unmeasured() {
     let past = extent.end - 1000..extent.end + 1_000_000;
     let s = rec.statistics(past.clone(), &cancel).unwrap();
     let v = s.channels[0].as_ref().unwrap();
-    // The last pair's 960 ticks end the extent; 40 of them lie before the window.
+    // The last sample's 960 ticks end the extent; 40 of them lie before the window.
     assert_eq!(v.measured, Ticks::whole(1000));
     assert_eq!(v.unmeasured(&past, &extent), Ticks::whole(0));
     let before = -500_000..500;
@@ -174,7 +174,7 @@ fn a_window_past_the_capture_counts_only_the_capture_as_unmeasured() {
 fn a_mean_and_an_integral_from_the_exact_sum() {
     let rec = open(&fixture("energy.tickwave"));
     let cancel = AtomicBool::new(false);
-    // The first pair alone: V 3.300 V for 960 ticks at 96 MHz, 10 us.
+    // The first sample alone: V 3.300 V for 960 ticks at 96 MHz, 10 us.
     let s = rec.statistics(0..960, &cancel).unwrap();
     let v = s.channels[0].as_ref().unwrap();
     assert_eq!((v.samples, v.measured), (1, Ticks::whole(960)));
