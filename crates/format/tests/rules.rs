@@ -1640,6 +1640,14 @@ fn cases(b: &[u8]) -> Vec<Case> {
         lebs_edited(b, a0, |v| v[1] = 15_000),
     ));
     out.push(case(
+        "HD02-edge-past-2-53",
+        InOrder,
+        "past source tick 2^53",
+        "Header: every edge's source tick lies in 0..2^53",
+        // An interval that takes the edge to 2^63, where it would read as a negative i64.
+        lebs_edited(b, a0, |v| v[2] = (1u64 << 63).div_ceil(v[0])),
+    ));
+    out.push(case(
         "BL06-bytes-after-last-edge",
         InOrder,
         "",

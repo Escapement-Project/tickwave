@@ -2785,10 +2785,7 @@ fn digital_edges_in(
         // Most sections: no multiply on the per-edge path.
         for _ in 1..count {
             let interval = get_uleb(section, &mut at).ok_or_else(cut)?;
-            k = k
-                .checked_add(interval)
-                .filter(|&k| k < limit)
-                .ok_or_else(past)?;
+            k = k.checked_add(interval).ok_or_else(past)?;
             out.push(k as i64);
         }
     } else {
@@ -2797,10 +2794,13 @@ fn digital_edges_in(
             k = interval
                 .checked_mul(step)
                 .and_then(|d| k.checked_add(d))
-                .filter(|&k| k < limit)
                 .ok_or_else(past)?;
             out.push(k as i64);
         }
+    }
+    // The edges ascend, so the last is the one past the limit if any is.
+    if k >= limit {
+        return Err(past());
     }
     if at != section.len() {
         return Err(Err("bytes follow the last edge"));
@@ -2985,6 +2985,18 @@ mod tests {
         assert_eq!((axis, source), (vec![16, 16, 40], None));
         // No edge: no byte.
         assert_eq!(read(&[], 0, 0..10).unwrap(), (Vec::new(), None));
+        // An edge at source tick 2^63 reads as a negative i64, inside the channel and the block
+        // where the identity maps it: only the bound refuses it.
+        let err = digital_edges(
+            &uleb(&[1, 0, 1 << 63]),
+            2,
+            &Mapping::IDENTITY,
+            0..100,
+            0..100,
+        )
+        .expect_err("refused")
+        .to_string();
+        assert!(err.contains("past source tick 2^53"), "{err}");
         for (values, count, block, why) in [
             (&[0u64, 16][..], 1, 0..10_000, "the section's step is 0"),
             (&[1, 16, 1], 1, 0..10_000, "bytes follow the last edge"),
@@ -3006,6 +3018,8 @@ mod tests {
             ),
             (&[1, 1 << 53], 1, 0..10_000, "past source tick 2^53"),
             (&[u64::MAX, 1, 1, 1], 3, 0..10_000, "past source tick 2^53"),
+            // Past 2^53, then bytes follow: the bound is held before they are.
+            (&[1, 0, 1 << 53, 1], 2, 0..10_000, "past source tick 2^53"),
             (
                 &[1, 20_000],
                 1,
