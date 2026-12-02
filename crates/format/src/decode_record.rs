@@ -1026,11 +1026,11 @@ impl DensityWalk for Density {
 }
 
 /// What a walk over one analysis's encoded density sees, in order: each row's row and shift, then
-/// each of its counts' byte saying what it counts followed by its buckets, each as its distance
-/// past the one before and its count; and its end.
+/// each of its counts' byte saying what it counts and how many buckets it holds, followed by its
+/// buckets, each as its distance past the one before and its count; and its end.
 trait Sink {
     fn row(&mut self, row: u8, shift: u8);
-    fn count(&mut self, of: u8);
+    fn count(&mut self, of: u8, buckets: usize);
     fn bucket(&mut self, zeros: u64, n: u64);
     fn end(&mut self);
 }
@@ -1099,8 +1099,10 @@ impl Enc<'_> {
             let (row, shift) = (self.byte()?, self.byte()?);
             sink.row(row, shift);
             for _ in 0..self.len()? {
-                sink.count(self.byte()?);
-                for _ in 0..self.len()? {
+                let of = self.byte()?;
+                let buckets = self.len()?;
+                sink.count(of, buckets);
+                for _ in 0..buckets {
                     let zeros = self.u64()?;
                     sink.bucket(zeros, self.u64()?);
                 }
@@ -1181,7 +1183,7 @@ impl Sink for Check {
         });
     }
 
-    fn count(&mut self, of: u8) {
+    fn count(&mut self, of: u8, buckets: usize) {
         self.ended();
         self.next = 0;
         let Some(of) = CountOf::from_byte(of) else {
@@ -1192,6 +1194,8 @@ impl Sink for Check {
         };
         let ordered = r.counts.last().is_none_or(|&p| p < of);
         r.counts.push(of);
+        // Its buckets by the length listed: where one then breaks a rule, the density is refused.
+        r.buckets[of as usize] += buckets as u64;
         if !ordered {
             self.broke("density counts out of order, or one twice");
         }
@@ -1210,11 +1214,6 @@ impl Sink for Check {
         }
         self.first.get_or_insert(at);
         self.next = at + 1;
-        if let Some(r) = self.rows.last_mut()
-            && let Some(&of) = r.counts.last()
-        {
-            r.buckets[of as usize] += 1;
-        }
     }
 
     fn end(&mut self) {
@@ -1226,18 +1225,19 @@ impl Sink for Check {
 /// its row's place and what its count counts.
 struct Each<F> {
     row: usize,
-    of: u8,
+    /// Every count's byte was held to `CountOf` as the record opened.
+    of: Option<CountOf>,
     next: u64,
     each: F,
 }
 
-impl<F: FnMut(usize, u8, u64, u64)> Sink for Each<F> {
+impl<F: FnMut(usize, CountOf, u64, u64)> Sink for Each<F> {
     fn row(&mut self, _: u8, _: u8) {
         self.row = self.row.wrapping_add(1);
     }
 
-    fn count(&mut self, of: u8) {
-        self.of = of;
+    fn count(&mut self, of: u8, _: usize) {
+        self.of = CountOf::from_byte(of);
         self.next = 0;
     }
 
@@ -1245,7 +1245,9 @@ impl<F: FnMut(usize, u8, u64, u64)> Sink for Each<F> {
     fn bucket(&mut self, zeros: u64, n: u64) {
         let at = self.next.saturating_add(zeros);
         self.next = at.saturating_add(1);
-        (self.each)(self.row, self.of, at, n);
+        if let Some(of) = self.of {
+            (self.each)(self.row, of, at, n);
+        }
     }
 
     fn end(&mut self) {}
@@ -1332,17 +1334,12 @@ pub struct DensityRead<'a> {
 
 impl DensityRead<'_> {
     /// Each bucket with its row's place in `rows` and what its count counts.
-    fn each(&self, mut each: impl FnMut(usize, CountOf, u64, u64)) {
+    fn each(&self, each: impl FnMut(usize, CountOf, u64, u64)) {
         let mut sink = Each {
             row: usize::MAX,
-            of: 0,
+            of: None,
             next: 0,
-            each: |row, of, at, n| {
-                // Every count's byte was held to `CountOf` as the record opened.
-                if let Some(of) = CountOf::from_byte(of) {
-                    each(row, of, at, n);
-                }
-            },
+            each,
         };
         let mut e = Enc {
             bytes: self.bytes,
