@@ -5,6 +5,21 @@ one analog trace with digital lanes under it on the same time axis, or, made wit
 `Graph::lanes_only`, digital lanes alone, and a `Strip` draws the whole recording small under the
 graph. Both draw what a `Viewer` answers.
 
+## Adding it
+
+The crate isn't on crates.io. Depend on it by git, at a release's tag:
+
+```toml
+[dependencies]
+escapement-tickwave-egui = { git = "https://github.com/Escapement-Project/tickwave", tag = "vX.Y.Z", features = ["decode"] }
+```
+
+It draws with egui 0.37, so a host builds against that egui too. The `decode` feature adds
+protocol decoders' tracks and the side panel ([Decoding](#decoding)). The `live` feature, on by
+default, follows a recording a writer in the same process is still writing
+([A recording being written](#a-recording-being-written)). A host that only opens finished files
+leaves it out with `default-features = false`.
+
 ## The viewer
 
 `Viewer::open` opens a finished recording at a path. `Viewer::live` opens one a writer in the
