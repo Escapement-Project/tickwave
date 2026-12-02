@@ -775,9 +775,8 @@ impl Track<'_> {
                     .map(|i| escapement_tickwave_decode::SeqId(i as u16))
             });
             let elements: &[Element] = seq.map_or(&[], |q| item.seq(q));
-            let cell =
-                present::narrowest_cell(elements, &self.map).map_or(0.0, |w| (w / s.per) as f32);
-            if cell >= least.bit(&p.figures) {
+            let bit = least.bit(&p.figures);
+            if present::every_cell(elements, &self.map, |w| (w / s.per) as f32 >= bit) {
                 for e in elements {
                     let (a, b) = (s.x(axis(e.cell.start)), s.x(axis(e.cell.end)));
                     if b < s.left || a > s.right {

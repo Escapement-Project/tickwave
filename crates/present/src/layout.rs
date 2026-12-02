@@ -62,13 +62,13 @@ pub fn spans(rows: &[Range<usize>]) -> Vec<Range<usize>> {
     spans.into_iter().map(|(start, end)| start..end).collect()
 }
 
-/// The narrowest of a sequence's cells, on the axis: its values fit in its cells only where this
-/// one holds its digit, as every cell is drawn at once. None for no cells.
-pub fn narrowest_cell(elements: &[Element], map: &Mapping) -> Option<f64> {
+/// Whether each of a sequence's cells, by its width on the axis, `fits`: its values fit in its
+/// cells only where every one holds its digit, as every cell is drawn at once. It stops at the
+/// first that doesn't, so a part too narrow for its digits costs a cell or two. False for no
+/// cells.
+pub fn every_cell(elements: &[Element], map: &Mapping, fits: impl Fn(f64) -> bool) -> bool {
     let axis = |t: Tick| map.axis_saturating(t) as f64;
-    (elements.iter())
-        .map(|e| axis(e.cell.end) - axis(e.cell.start))
-        .reduce(f64::min)
+    !elements.is_empty() && (elements.iter()).all(|e| fits(axis(e.cell.end) - axis(e.cell.start)))
 }
 
 /// The channels a decode paints by who drives them, each with the analysis whose items paint it,
@@ -202,8 +202,10 @@ mod cells {
         let cells: Vec<Element> = std::iter::once(cell(0, 80))
             .chain((0..31).map(|i| cell(80 + i * 20, 100 + i * 20)))
             .collect();
-        assert_eq!(narrowest_cell(&cells, &Mapping::IDENTITY), Some(20.0));
-        assert_eq!(narrowest_cell(&[], &Mapping::IDENTITY), None);
+        let at_least = |least: f64| every_cell(&cells, &Mapping::IDENTITY, |w| w >= least);
+        assert!(at_least(20.0));
+        assert!(!at_least(20.5), "the first cell holds it, the others don't");
+        assert!(!every_cell(&[], &Mapping::IDENTITY, |_| true), "no cells");
     }
 }
 

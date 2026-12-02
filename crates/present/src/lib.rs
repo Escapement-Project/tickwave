@@ -35,7 +35,7 @@ mod text;
 
 pub use density::{Density, Reach, RowScale, SummaryRows, summary_rows};
 pub use index::{Found, Index, LINE_AT_MOST, Line, READ_AT_MOST, Shown};
-pub use layout::{Driven, Lanes, driver_paint, narrowest_cell, painted, spans};
+pub use layout::{Driven, Lanes, driver_paint, every_cell, painted, spans};
 pub use rank::rank;
 pub use text::{
     Labels, Row, candidates, field_name, flat_fields, heading, label, link_role, part_texts,

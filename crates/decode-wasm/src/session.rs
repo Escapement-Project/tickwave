@@ -18,7 +18,7 @@ use escapement_tickwave_present::decoding::{
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
-    Found, Index, Lanes, READ_AT_MOST, Row, candidates, driver_paint, label, narrowest_cell,
+    Found, Index, Lanes, READ_AT_MOST, Row, candidates, driver_paint, every_cell, label,
     part_texts, spans, summary_rows, when,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
@@ -1714,12 +1714,12 @@ fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64, bit: f64) -> 
                     .map(|i| SeqId(i as u16))
             });
             let elements = seq.map_or(&[][..], |q| item.seq(q));
-            let cell = narrowest_cell(elements, map).map_or(0.0, |w| w / per);
-            let shown: Option<Vec<Json>> = (cell >= bit).then(|| {
-                (elements.iter())
-                    .map(|e| json!([axis(e.cell.start), axis(e.cell.end), e.value.to_string()]))
-                    .collect()
-            });
+            let shown: Option<Vec<Json>> =
+                every_cell(elements, map, |w| w / per >= bit).then(|| {
+                    (elements.iter())
+                        .map(|e| json!([axis(e.cell.start), axis(e.cell.end), e.value.to_string()]))
+                        .collect()
+                });
             let part = json!({
                 "start": axis(span.start),
                 "end": axis(span.end),
