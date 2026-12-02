@@ -686,7 +686,7 @@ function openPage(): void {
     if (!v || !shownNames.has(source) || !tb) return;
     const [offset, from, to] = ["offset", "from", "to"].map((cls) => ticksOf(input(tr, cls)!.value, tb));
     const bad = [offset, from, to].some((t) => Number.isNaN(t));
-    for (const cls of ["offset", "from", "to"]) input(tr, cls)!.toggleAttribute("aria-invalid", bad && Number.isNaN(ticksOf(input(tr, cls)!.value, tb)));
+    for (const cls of ["offset", "from", "to"]) input(tr, cls)!.setAttribute("aria-invalid", String(bad && Number.isNaN(ticksOf(input(tr, cls)!.value, tb))));
     if (bad) {
       say(`${tr.dataset.source}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.`);
       return;
@@ -1241,7 +1241,7 @@ function openPage(): void {
     const f = input(head, "align")!;
     if (!v || !tb) return;
     const ticks = ticksOf(f.value, tb);
-    f.toggleAttribute("aria-invalid", Number.isNaN(ticks));
+    f.setAttribute("aria-invalid", String(Number.isNaN(ticks)));
     if (Number.isNaN(ticks)) {
       say(`${head.dataset.name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.`);
       return;

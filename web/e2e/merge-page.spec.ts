@@ -98,6 +98,18 @@ test("a recording added merges with the one shown, each under its head, lined up
   expect((await page.locator("tickwave-view").evaluate((v) => (v as unknown as Grouped).aligns))["energy.tickwave"]).toBe(12_000_000);
 });
 
+test("an alignment that doesn't read marks its field aria-invalid=\"true\"; put right, \"false\"", async ({ page }) => {
+  await merging(page);
+  const align = page.getByLabel("Align energy.tickwave by");
+  await align.fill("soon");
+  await align.press("Tab");
+  await expect(page.locator("#problem")).toHaveText("energy.tickwave: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.");
+  await expect(align).toHaveAttribute("aria-invalid", "true");
+  await align.fill("1 ms");
+  await align.press("Tab");
+  await expect(align).toHaveAttribute("aria-invalid", "false");
+});
+
 test("Remove takes a recording out, and with one left the page shows it alone", async ({ page }) => {
   await merging(page);
   await page.getByRole("button", { name: "Remove energy.tickwave" }).click();
