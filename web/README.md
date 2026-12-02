@@ -801,14 +801,17 @@ says why. A view's track keeps every row its decoder lays out. The label and the
 that first frame.
 The caption and text are the alias's own. An inset of a decoded item cited directly decodes it the
 same way, as an alias with no fields of its own. Its caption is set as it first lays out: the
-item's label where the decode has it by then, as from a decode record, else the citation. It keeps
-that caption, as an alias keeps its own, so a caption that wraps differently never changes the
-inset's height. It has no text. While it is current, the inset shows the item. While the
-pass hasn't reached it, it shows the item as a window decoded ahead of the pass gives it, pale and
-dashed, and that becomes current at the same span once the pass resolves it. Where no window holds
-the item yet, or the decode holds none at the anchor, a note over the track says why, in the
-decode's words. The inset keeps one height through all of them. Where the decode fails to load,
-the inset lays out its rows, empty, and its notice says why.
+item's label. A window derived from a decode record gives the label as the inset finds the item.
+Otherwise the first frame waits for the pass to reach the item, 500 ms at most, and takes the
+citation where the pass hasn't. The pass gives the label as the item closes, so a label that reads a
+summary still open then, as a stretch's reads its group, is the shorter one its decoder gives
+without it. It keeps that caption, as an alias keeps its own, so a caption that wraps differently
+never changes the inset's height. It has no text. While it is current, the inset shows the item.
+While the pass hasn't reached it, it shows the item as a window decoded ahead of the pass gives it,
+pale and dashed, and that becomes current at the same span once the pass resolves it. Where no
+window holds the item yet, or the decode holds none at the anchor, a note over the track says why,
+in the decode's words. The inset keeps one height through all of them. Where the decode fails to
+load, the inset lays out its rows, empty, and its notice says why.
 
 An inset takes its final height once its recording's footer and sidecar are in. The line under the
 trace is held from then, where the annotation asks for a measure or a reader can point at the

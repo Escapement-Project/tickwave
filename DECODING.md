@@ -351,14 +351,15 @@ The sidecar's aliases of decoded items ([ANNOTATIONS.md, "Decoded
 items"](ANNOTATIONS.md#decoded-items)) are markers, read from the sidecar bundled in the recording
 or one the host opens it with. Each resolves as `annotations check --decode` resolves it. A summary
 comes from the record. Any other item is derived in a window from the record's latest checkpoint
-before its anchor, and again in one twice as long while the item is open at the window's end. A
-chain the record doesn't give takes the item from its pass, which keeps each item at a cited anchor
-whole. A marker is current where its item comes from the record, or from a pass under the view's
-settings that has passed it. It is pending until then, drawn pale and dashed as a provisional window
-is, and missing where that result holds no item at the citation, dashed in the attention ink. The
-decoder dialog of the analysis cited says which, and why. Settings changed back to the record's make
-the chain's markers current from the record again, with no pass. A marker keeps its label, and the
-label its row, in every state.
+before its anchor, and again in one twice as long while the item is open at the window's end. Where
+the chain drawn for the view's window derives from the record's checkpoints and holds the item
+whole, the item comes from there, at once. A chain the record doesn't give takes the item from its
+pass, which keeps each item at a cited anchor whole. A marker is current where its item comes from
+the record, or from a pass under the view's settings that has passed it. It is pending until then,
+drawn pale and dashed as a provisional window is, and missing where that result holds no item at the
+citation, dashed in the attention ink. The decoder dialog of the analysis cited says which, and why.
+Settings changed back to the record's make the chain's markers current from the record again, with
+no pass. A marker keeps its label, and the label its row, in every state.
 
 ## In the browser
 
@@ -437,10 +438,13 @@ alone, without the coarser levels above them: those draw a recording zoomed out,
 one item's span. Its first frame waits for the session to bind and for the item: from the record or
 the pass while the alias is current, or from a window derived ahead of the pass while it is pending,
 which draws pale and dashed as provisional windows do. It then waits for the session's answer for
-the inset's span. The track takes only the rows that answer holds an item in, each as many lanes
-high as its items take, or a crowded row's every lane, and keeps that layout for as long as the
-inset shows the alias. A span the session skipped, too far from a checkpoint to derive, keeps every
-row.
+the inset's span. An inset of a decoded item cited directly takes the item's label for its caption
+at that first frame. A window derived from the record's checkpoints that finds the item gives the
+label as it finds it. Otherwise the first frame also waits for the pass to reach the item, 500 ms at
+most, and takes the citation for its caption where the pass hasn't. The track takes only the rows
+that answer holds an item in, each as many lanes high as its items take, or a crowded row's every
+lane, and keeps that layout for as long as the inset shows the alias. A span the session skipped,
+too far from a checkpoint to derive, keeps every row.
 
 The sessions of one recording share the bytes the worker fetched for it, and the blocks and index
 pages decoded from them, up to 64 MiB: a page with a view, a reference and an inset of one
