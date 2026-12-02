@@ -399,7 +399,9 @@ from it, whatever the bound.
 tracks draw them: the worker lays each item on its lane, writes its labels fullest first and its
 parts, and says who drives the wire, through the same functions in `crates/present` the native
 renderer calls (`Lanes` and `Kept`, `driver_paint`, `selected`). A session keeps the lanes of each
-analysis's last answer for its next. The view asks for the window it is going to,
+analysis's last answer the view drew for its next. A window asked only to find a cited item, which
+the view won't draw, is laid without them and leaves them as they were. The view asks for the window
+it is going to,
 counted in a column a CSS pixel, as soon as it goes there, though another is still out: the worker
 drops the one it supersedes (below), so a run of pans decodes where the view went, not each window
 it passed. Until an answer comes, the tracks draw the last one where it lies on the time axis.
