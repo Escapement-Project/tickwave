@@ -1,6 +1,7 @@
-// A recording laid out as verge's energy captures are (fixtures/energy.tickwave, written by
-// crates/format/examples/energy.rs): integer channels with exact scales, a derived power channel,
-// a loss and a pause between runs, a gap and a pulse at tick 0 on a pin. Expected values are worked
+// A recording with V and I samples, a range flag, `under_range` and a DIO lane, as verge's energy
+// captures have when they record a DIO pin (fixtures/energy.tickwave, written by
+// crates/format/examples/energy.rs): integer channels with exact scales, a derived power channel, a
+// loss and a pause between runs, a gap and a pulse at tick 0 on a pin. Expected values are worked
 // by hand from the example's rules.
 
 import { test } from "node:test";
