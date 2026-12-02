@@ -110,13 +110,13 @@ export async function readAnnotations(recording: URL, annotations: string | null
     const sidecar = text !== null ? await annotationsFromText(text, at, recording) : await sidecarRead(at!, recording);
     list = sidecar.annotations;
     declared = sidecar;
-    decode = { analyses: sidecar.analyses ?? [], pending: sidecar.pending ?? [] };
+    decode = { analyses: sidecar.analyses ?? [], pending: sidecar.pending ?? [], generators: sidecar.generators ?? [] };
     notes = sidecar.notes ?? [];
   } else {
     const read = await bundledIn(recording, span);
     list = read?.annotations ?? [];
     declared = read?.declared ?? NONE_DECLARED;
-    decode = { analyses: read?.analyses ?? [], pending: read?.pending ?? [] };
+    decode = { analyses: read?.analyses ?? [], pending: read?.pending ?? [], generators: read?.generators ?? [] };
     errors.push(...(read?.problems ?? []));
     notes = read?.notes ?? [];
     partial = read !== null && !read.complete;

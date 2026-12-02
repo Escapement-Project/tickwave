@@ -66,7 +66,8 @@ export type DecodeRequest =
    * bytes read and the blocks decoded from them, with the first one's `timeout` and `keepBytes`.
    * With `ladders` false, the session builds each of the decode record's density overviews as
    * its finest level alone, without the ladder of coarser levels: for a view that shows a few
-   * items, as an inset does. Answers `Bound`. */
+   * items, as an inset does. `generators`, the sidecar's generators' names, are names an analysis
+   * a reader adds doesn't take. Answers `Bound`. */
   | {
       id: number;
       op: "bind";
@@ -79,6 +80,7 @@ export type DecodeRequest =
       timeout?: number;
       keepBytes?: number;
       ladders?: boolean;
+      generators?: readonly string[];
     }
   /** The window a view shows, numbered `gen`: a higher one replaces it. Answers `LaneAnswer[]`
    * once its chains have derived it, or an AbortError where a higher one came first. */

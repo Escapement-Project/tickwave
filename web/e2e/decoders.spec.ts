@@ -1050,14 +1050,24 @@ const OPEN_SIDECAR = readFileSync("fixtures/identify-swd.annotations.toml", "utf
   .replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"')
   .replace('include = ["identify-swd.swd.jsonl"]\n', 'include = ["identify-swd.swd.jsonl"]\n\n# The wire.\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n');
 
-test("on the Open page, the SWD example's sidecar, whose generator is named swd, says why SWD added can't go into it, and the view keeps it", async ({ page }) => {
-  await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`);
-  const view = page.locator("tickwave-view");
-  await page.waitForFunction(() => document.querySelector("tickwave-view") !== null && customElements.get("tickwave-view") !== undefined);
-  await settled(view);
-  await addDecoder(view, "swd", "SWD");
-  await expect(page.locator("#edit-state")).toHaveText(`The decoders' change can't go into the sidecar: decode "swd": a generator in the sidecar has this name`);
-  await expect.poll(() => decoders(view)).toEqual([["swd", "pass"]]);
+test("on the Open page, SWD added beside the SWD example's sidecar, whose generator is named swd, takes swd-2, goes into the sidecar so and cites its items so; without the sidecar it takes swd", async ({ page }) => {
+  const added = async (query: string) => {
+    await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave${query}`);
+    const view = page.locator("tickwave-view");
+    await page.waitForFunction(() => document.querySelector("tickwave-view") !== null && customElements.get("tickwave-view") !== undefined);
+    await settled(view);
+    await addDecoder(view, "swd", "SWD");
+    await expect.poll(() => decoders(view).then((d) => d.length)).toBe(1);
+    return view;
+  };
+  const view = await added("&annotations=fixtures/identify-swd.annotations.toml");
+  expect(await decoders(view)).toEqual([["swd-2", "pass"]]);
+  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+  const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText ?? "");
+  await expect.poll(handed).toContain('\n[[decode]]\nid = "swd-2"\ndecoder = "swd"\n');
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "swd-2/transfer/377095057"));
+  await expect.poll(async () => (await view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem))?.citation ?? null).toBe("swd-2/transfer/377095057");
+  expect(await decoders(await added(""))).toEqual([["swd", "pass"]]);
 });
 
 test("on the Open page, a capture's port dropdowns give each channel's edges and start the clock on the busiest; a port on a channel with no edges says why nothing decodes", async ({ page }) => {

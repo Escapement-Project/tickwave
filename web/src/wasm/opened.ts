@@ -250,6 +250,8 @@ export interface AnnotationsRead {
   readonly analyses: Analysis[];
   /** The hand-written file's aliases of decoded items, each at the index it takes in `list`. */
   readonly pending: Waiting[];
+  /** The bundle's generators' names, which no analysis takes, whole before any part is read. */
+  readonly generators: string[];
 }
 
 /** The generator a bundled file's first line names, where it is a generator file's head. */
@@ -1285,6 +1287,7 @@ export class Opened {
       annotations: { place: number; annotation: CoreAnnotation }[];
       pending: Waiting[];
       analyses: Analysis[];
+      generators: string[];
       problems: string[];
       notes: string[];
       roles: Role[];
@@ -1296,7 +1299,7 @@ export class Opened {
     // From its place in the hand-written file to the index it takes in the list, as a sidecar
     // resolved whole gives it.
     const pending = apart.pending.map((w, before) => ({ place: placed.filter((h) => h.place < w.place).length + before, alias: w.alias }));
-    return { list: [...hand, ...generated.map((g) => g.a)], problems, notes: [...apart.notes, ...notes], complete, roles: apart.roles, view: apart.view, analyses: apart.analyses, pending };
+    return { list: [...hand, ...generated.map((g) => g.a)], problems, notes: [...apart.notes, ...notes], complete, roles: apart.roles, view: apart.view, analyses: apart.analyses, pending, generators: apart.generators };
   }
 
   /** Resolves a sidecar (the hand-written file as JSON, and the files it includes) against this recording. */

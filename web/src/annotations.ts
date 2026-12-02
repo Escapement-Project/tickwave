@@ -35,6 +35,8 @@ export interface Sidecar extends Declared {
   readonly analyses?: readonly Analysis[];
   /** Its aliases of decoded items, which wait for a decode, where a reader gives them. */
   readonly pending?: readonly Waiting[];
+  /** Its generators' names, which no analysis takes, where a reader gives them. */
+  readonly generators?: readonly string[];
 }
 
 /** An analysis a sidecar runs over its recording, as its `[[decode]]` table gives it
@@ -157,13 +159,15 @@ export interface Resolved {
   readonly decode: Decode;
 }
 
-/** A sidecar's `[[decode]]` tables, and its aliases of decoded items that wait for a decode. */
+/** A sidecar's `[[decode]]` tables, its aliases of decoded items that wait for a decode, and its
+ * generators' names, which an analysis a reader adds doesn't take. */
 export interface Decode {
   readonly analyses: readonly Analysis[];
   readonly pending: readonly Waiting[];
+  readonly generators: readonly string[];
 }
 
-export const NO_DECODE: Decode = { analyses: [], pending: [] };
+export const NO_DECODE: Decode = { analyses: [], pending: [], generators: [] };
 
 /** `list` without the annotations that name one of `channels` this version can't read, in
  * `channels` or a measure, each named in `errors` (FORMAT.md, "Unavailable channels"). */

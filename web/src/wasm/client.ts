@@ -202,7 +202,7 @@ export class WasmSource implements Source {
       const read = base === null ? await call<AnnotationsRead | null>({ op: "bundledText", key: this.#key, hand: text }) : null;
       if (read) {
         if (read.problems.length > 0) throw new Error(read.problems.join("\n"));
-        return { annotations: read.list.map(fromCore), notes: read.notes, analyses: read.analyses, pending: read.pending, ...declaredFromCore(read.roles, read.view) };
+        return { annotations: read.list.map(fromCore), notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators, ...declaredFromCore(read.roles, read.view) };
       }
       json = await call<string>({ op: "sidecarText", key: this.#key, hand: text, base: base?.href ?? null, recordingFile: this.fileName });
     }
@@ -219,7 +219,7 @@ export class WasmSource implements Source {
    * whole. */
   async bundled(): Promise<Sidecar | null> {
     const read = await this.bundledIn(null);
-    return read && { annotations: read.annotations, ...(read.declared ?? NONE_DECLARED), notes: read.notes, analyses: read.analyses, pending: read.pending };
+    return read && { annotations: read.annotations, ...(read.declared ?? NONE_DECLARED), notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators };
   }
 
   /** A local file's sidecar files when it came with them, whole; else the recording's bundled
@@ -234,7 +234,7 @@ export class WasmSource implements Source {
       const [text, ...texts] = await Promise.all([hand[0].text(), ...rest.map((f) => f.text())]);
       const json = await call<string>({ op: "resolve", key: this.#key, hand: text, names: rest.map((f) => f.name), texts, recordingFile: this.fileName });
       const whole = sidecarFromCore(json);
-      return { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending };
+      return { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending, generators: whole.generators };
     }
     const read = await call<AnnotationsRead | null>({ op: "bundled", key: this.#key, span });
     return (
@@ -246,6 +246,7 @@ export class WasmSource implements Source {
         declared: declaredFromCore(read.roles, read.view),
         analyses: read.analyses,
         pending: read.pending,
+        generators: read.generators,
       }
     );
   }
@@ -253,8 +254,8 @@ export class WasmSource implements Source {
 
 /** A sidecar as the decoder resolves it whole (`Recording.resolveAnnotations`). */
 function sidecarFromCore(json: string): Sidecar {
-  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; pending: Waiting[]; analyses: Analysis[]; notes: string[]; roles: Role[]; view: StoredView | null };
-  return { annotations: s.annotations.map(fromCore), notes: s.notes, analyses: s.analyses, pending: s.pending, ...declaredFromCore(s.roles, s.view) };
+  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; pending: Waiting[]; analyses: Analysis[]; generators: string[]; notes: string[]; roles: Role[]; view: StoredView | null };
+  return { annotations: s.annotations.map(fromCore), notes: s.notes, analyses: s.analyses, pending: s.pending, generators: s.generators, ...declaredFromCore(s.roles, s.view) };
 }
 
 function abortOf(signal: AbortSignal): Promise<never> {

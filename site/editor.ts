@@ -204,9 +204,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     }
   };
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-  /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline array
-   * or one whose generator has the name of an analysis added, and why, in the edit's or the
-   * check's words: the change stays in the view. */
+  /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline
+   * array, and why, in the edit's or the check's words: the change stays in the view. */
   const unwritten = (why: readonly string[]) => `The decoders' change can't go into the sidecar: ${why.join("; ")}`;
   /** What the last save said it did, until the next change. */
   let done: string | null = null;

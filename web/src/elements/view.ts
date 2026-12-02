@@ -1165,11 +1165,12 @@ export class TickwaveView extends TickwaveElement {
     // No tables decode nothing, unless a decode of none was asked for, or a recipe waits for one.
     const none = d.analyses.length === 0 && this.#bareFor !== l.src.href && this.#pendingRecipe === null;
     // The aliases without their places, which move as more of a bundled sidecar is read and bind
-    // nothing: the lane takes them from the annotations as read (`#annotationsOf`).
-    const aliases = JSON.stringify(d.pending.map((w) => w.alias));
-    const key = none ? "" : `${l.src.href}\n${JSON.stringify(d.analyses)}\n${aliases}`;
+    // nothing: the lane takes them from the annotations as read (`#annotationsOf`). With them, the
+    // generators' names, which the session holds for an analysis a reader adds.
+    const aliasesAndGenerators = `${JSON.stringify(d.pending.map((w) => w.alias))}\n${JSON.stringify(d.generators)}`;
+    const key = none ? "" : `${l.src.href}\n${JSON.stringify(d.analyses)}\n${aliasesAndGenerators}`;
     if (key === this.#decodeKey) return;
-    const at = `${l.src.href}\n${aliases}`;
+    const at = `${l.src.href}\n${aliasesAndGenerators}`;
     const own = this.#decode?.analyses?.tables;
     if (key !== "" && at === this.#decodeAt && own) {
       const tables = ordered(d.analyses);
@@ -1240,7 +1241,7 @@ export class TickwaveView extends TickwaveElement {
       failed: (e) => {
         if (this.#decode === decode) this.fail(e);
       },
-    });
+    }, { generators: d.generators });
     this.#decode = decode;
     void decode.ready.then((bound) => {
       if (this.#decode !== decode) return;

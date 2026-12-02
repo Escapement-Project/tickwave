@@ -23,6 +23,8 @@ export interface BundledRead {
    * decoded items, each at the index it takes in `annotations`, where a loader gives them. */
   readonly analyses?: readonly Analysis[];
   readonly pending?: readonly Waiting[];
+  /** The bundle's generators' names, where a loader gives them. */
+  readonly generators?: readonly string[];
 }
 
 /** A loader's answer as a sidecar: a list alone declares nothing. */
@@ -174,7 +176,7 @@ export async function bundledIn(recording: URL, span: readonly [number, number] 
   const loader = await loaderFor(recording);
   if (loader.bundledIn) return loader.bundledIn(recording, await sourceFor(recording), span);
   const whole = await bundledFor(recording);
-  return whole && { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending };
+  return whole && { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending, generators: whole.generators };
 }
 
 /** A span no annotation part meets: a read of a bundled sidecar's annotations for it reads the

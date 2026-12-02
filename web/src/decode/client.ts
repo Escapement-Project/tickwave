@@ -92,6 +92,9 @@ export interface BindOptions {
    * each scale, or their finest levels alone, which count a window as the ladders do with none of
    * the coarser levels: ladders unless given. */
   readonly ladders?: boolean;
+  /** The names of the sidecar's generators: an analysis a reader adds takes none of them as its
+   * id, as the sidecar's tables may not. None unless given. */
+  readonly generators?: readonly string[];
   readonly signal?: AbortSignal;
 }
 

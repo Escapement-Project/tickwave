@@ -388,7 +388,7 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
   const { file, bytes } = store;
   let session: DecodeSession | null = null;
   try {
-    session = DecodeSession.bind(file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true);
+    session = DecodeSession.bind(file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []));
     // The aliases' derives start at the first step: their plan comes first, a round for each
     // level of index pages, then their frames and blocks together.
     for (let round = 0; round < ROUNDS; round++) {

@@ -322,8 +322,8 @@ impl Recording {
     /// and the generator files it includes, by name and text. Returns JSON: its `annotations`, its
     /// aliases of decoded items, which wait for a decode, as `pending`, each with the `place` in
     /// `annotations` it takes once resolved, those before it first, the `analyses` its
-    /// `[[decode]]` tables give, the `roles` it declares and its stored `view`, or null. Throws
-    /// with every problem found, one a line.
+    /// `[[decode]]` tables give, its `generators`' names, which no analysis takes, the `roles` it
+    /// declares and its stored `view`, or null. Throws with every problem found, one a line.
     #[cfg(feature = "annotations")]
     #[wasm_bindgen(js_name = resolveAnnotations)]
     pub fn resolve_annotations(
@@ -347,6 +347,7 @@ impl Recording {
             annotations: &resolved.annotations,
             pending: placed(&resolved.pending),
             analyses: annotations::analyses_json(hand, &included, header).0,
+            generators: annotations::generator_names(&included),
             notes: annotations::notes_json(hand, &included),
             roles: annotations::roles_json(hand, &included).0,
             view: annotations::view_json(hand, header).ok().flatten(),
@@ -1018,8 +1019,9 @@ impl Recording {
     /// array of the generated annotations its refs may name; a ref to one not there is left out.
     /// JSON: its `annotations`, each with its `place` in the file; its aliases of decoded items,
     /// which wait for a decode, as `pending`, each with its `place` in the file too; the `analyses`
-    /// its `[[decode]]` tables give; its included `files` in sidecar order, each with whether its
-    /// lines are `kept`; and its `problems`.
+    /// its `[[decode]]` tables give, and its `generators`' names, which no analysis takes; its
+    /// included `files` in sidecar order, each with whether its lines are `kept`; and its
+    /// `problems`.
     #[cfg(feature = "annotations")]
     #[wasm_bindgen(js_name = resolveBundled)]
     pub fn resolve_bundled(
@@ -1058,6 +1060,7 @@ impl Recording {
                 .collect(),
             pending: placed(&apart.pending),
             analyses: annotations::analyses_json(hand, &included, header).0,
+            generators: annotations::generator_names(&included),
             files: apart
                 .files
                 .iter()
@@ -1148,6 +1151,7 @@ struct Apart<'a> {
     annotations: Vec<Placed<'a>>,
     pending: Vec<Waiting<'a>>,
     analyses: Vec<Analysis>,
+    generators: Vec<String>,
     files: Vec<Kept<'a>>,
     problems: &'a [String],
     /// What a later minor version holds that this reader leaves out: not problems.
@@ -1163,6 +1167,7 @@ struct Sidecar<'a> {
     annotations: &'a [Annotation],
     pending: Vec<Waiting<'a>>,
     analyses: Vec<Analysis>,
+    generators: Vec<String>,
     /// As `Apart`'s.
     notes: Vec<String>,
     roles: Vec<Role>,
