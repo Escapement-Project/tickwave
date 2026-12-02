@@ -29,7 +29,7 @@ use escapement_tickwave_format::repair::{RepairError, Repairer};
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_format::verify::verify_limited;
 use escapement_tickwave_format::writer::{
-    Bundle, Compression, Finished, WriteOptions, generator_file,
+    Bundle, Compression, Finished, MAX_TARGET, WriteOptions, generator_file,
 };
 use escapement_tickwave_import::convert::{
     self, Keep, Pass, Progress, Settings, Step, counted, select, set_units,
@@ -48,6 +48,9 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
+
+/// The most `--block-kib` takes: the writer's largest block size target, in KiB.
+const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
 
 #[derive(Parser)]
 #[command(
@@ -140,9 +143,9 @@ enum Command {
         /// The zstd level.
         #[arg(long, default_value_t = 19)]
         level: i32,
-        /// The decoded size each block aims for, in KiB: at most 65,536, what a reader holds by
-        /// default.
-        #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=65_536))]
+        /// The decoded size each block aims for, in KiB: at most 2048, half the most a block
+        /// holds.
+        #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
         block_kib: u32,
         #[command(flatten)]
         and_open: AndOpen,
@@ -245,9 +248,9 @@ enum Command {
         input: PathBuf,
         #[arg(short, long)]
         output: PathBuf,
-        /// The decoded size each block aims for, in KiB: at most 65,536, what a reader holds by
-        /// default.
-        #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=65_536))]
+        /// The decoded size each block aims for, in KiB: at most 2048, half the most a block
+        /// holds.
+        #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
         block_kib: u32,
         /// The zstd level.
         #[arg(long, default_value_t = 19)]
@@ -410,8 +413,8 @@ struct Common {
     /// The zstd level.
     #[arg(long, default_value_t = 19)]
     level: i32,
-    /// The decoded size each block aims for, in KiB: at most 65,536, what a reader holds by default.
-    #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=65_536))]
+    /// The decoded size each block aims for, in KiB: at most 2048, half the most a block holds.
+    #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
     block_kib: u32,
     /// An analog channel's unit, as `<name>=<unit>`, where the source does not state one.
     #[arg(long = "unit", value_parser = pair)]

@@ -100,6 +100,8 @@ const RECORDING = /\.tickwave$/i;
 const SIDECAR = /\.(toml|jsonl)$/i;
 const CAPTURE = /\.(sr|vcd|bin)$/i;
 const ZIP = /\.zip$/i;
+/** The most KiB a block aims for, as the command line's `--block-kib` takes. */
+const MAX_BLOCK_KIB = 2048;
 /** The ends of the names the page opens: a zip's files are taken by them. */
 const OPENED = [".tickwave", ".toml", ".jsonl", ".sr", ".vcd", ".bin"];
 
@@ -731,8 +733,19 @@ function openPage(): void {
     return meta;
   }
 
+  /** The block size from its field, or what is wrong with it, the field marked so. */
+  function blockKibOf(): number | string {
+    const field = byId<HTMLInputElement>("block");
+    const kib = field.valueAsNumber;
+    const bad = !(Number.isInteger(kib) && kib >= 1 && kib <= MAX_BLOCK_KIB);
+    field.setAttribute("aria-invalid", String(bad));
+    return bad ? `Block size is a whole number of KiB from 1 to ${MAX_BLOCK_KIB}.` : kib;
+  }
+
   /** The form as the converter's settings, or what is wrong with it. */
   function settings(): Settings | string {
+    // First, so the field's mark is current whichever check below answers.
+    const blockKib = blockKibOf();
     const taken: [string, string][] = [];
     const units: [string, string][] = [];
     // In the table's order, which follows the rows' order in the view.
@@ -753,13 +766,14 @@ function openPage(): void {
     if (twice) return `Two channels are named ${twice}: each needs its own name.`;
     const meta = metaOf();
     if (typeof meta === "string") return meta;
+    if (typeof blockKib === "string") return blockKib;
     return {
       ...DEFAULTS,
       channels: taken,
       title: byId<HTMLInputElement>("title").value.trim() || null,
       meta,
       level: byId<HTMLInputElement>("level").valueAsNumber,
-      blockKib: byId<HTMLInputElement>("block").valueAsNumber,
+      blockKib,
       units,
       rate: rateRow.hidden ? null : rateField.value.trim() || null,
     };
@@ -1273,6 +1287,8 @@ function openPage(): void {
 
   /** The table and the view as the merge's settings, or what is wrong with them. */
   function mergeSettings(): { inputs: MergeInput[]; settings: MergeSettings } | string {
+    // First, so the field's mark is current whichever check below answers.
+    const blockKib = blockKibOf();
     const v = shapedView;
     const tb = recordingTimebase;
     const m = merged;
@@ -1318,8 +1334,9 @@ function openPage(): void {
     if (twice) return `Two channels are named ${twice}: each needs its own name.`;
     const meta = metaOf();
     if (typeof meta === "string") return meta;
+    if (typeof blockKib === "string") return blockKib;
     const title = byId<HTMLInputElement>("title").value.trim() || null;
-    return { inputs: out, settings: { stem: mergedName(), title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib: byId<HTMLInputElement>("block").valueAsNumber, units, offsets, keeps } };
+    return { inputs: out, settings: { stem: mergedName(), title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib, units, offsets, keeps } };
   }
 
   function runMerge(chosen: { inputs: MergeInput[]; settings: MergeSettings }): void {

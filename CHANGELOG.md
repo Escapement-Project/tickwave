@@ -48,6 +48,9 @@ values as floats. A conversion stores an analog channel as the instrument's inte
 they give back every sample exactly, and as 32-bit floats otherwise. For the Rust crates, the import
 crate's `convert::Settings` has no `codes` field.
 
+`--block-kib` takes at most 2048, and a larger value is refused as the command line is read. The Open
+page's Block size refuses one too, before it converts.
+
 ## v0.1.2
 
 Protocol decoding, in the native renderer. Decoders for SWD, JTAG and cJTAG, with JTAG-DP, ADIv5

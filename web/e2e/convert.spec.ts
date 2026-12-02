@@ -204,6 +204,36 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   await expect(problem).toHaveText("Each metadata line is key = value; this one isn't: no equals sign");
 });
 
+test("the block size takes up to 2048 KiB, as --block-kib does: 2049 is refused in its field and converts nothing", async ({ page }) => {
+  await page.goto(PAGE);
+  const vcd = join(DATA, "import/demo-logic.vcd");
+  await page.locator("#files").setInputFiles(vcd);
+  await converted(page);
+  await page.locator("#settings summary").click();
+  const block = page.locator("#block");
+  const downloads: unknown[] = [];
+  page.on("download", (d) => downloads.push(d));
+  await block.fill("2049");
+  await page.locator("#save").click();
+  await expect(page.locator("#problem")).toHaveText("Block size is a whole number of KiB from 1 to 2048.");
+  await expect(block).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#running")).toBeHidden();
+  expect(downloads).toHaveLength(0);
+  // Put right while another check answers first, the field's mark goes all the same.
+  await block.fill("2048");
+  const name = page.getByLabel(/^Name for /).first();
+  const was = await name.inputValue();
+  await name.fill(" ");
+  await page.locator("#save").click();
+  await expect(page.locator("#problem")).toHaveText(/^Give .* a name\.$/);
+  await expect(block).toHaveAttribute("aria-invalid", "false");
+  await name.fill(was);
+  const saved = await save(page);
+  await expect(block).toHaveAttribute("aria-invalid", "false");
+  await expect(page.locator("#problem")).toBeHidden();
+  expect(saved.equals(cli(["vcd", vcd, "--block-kib", "2048"])), "the saved recording is the CLI's").toBe(true);
+});
+
 test("a capture whose analog channels have no unit says so over the table, pointing at Unit, and the readout says so; how each is stored is said in words", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));

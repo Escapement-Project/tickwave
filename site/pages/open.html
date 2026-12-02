@@ -80,7 +80,7 @@ if (new URLSearchParams(location.search).has("local")) document.documentElement.
     <details>
       <summary>Encoding</summary>
       <p><label for="level">zstd level</label><br><input id="level" name="level" type="number" min="1" max="22" value="19" required></p>
-      <p><label for="block">Block size, in KiB</label><br><input id="block" name="block" type="number" min="1" max="65536" value="1024" required></p>
+      <p><label for="block">Block size, in KiB</label><br><input id="block" name="block" type="number" min="1" max="2048" value="1024" required></p>
       <p><label for="meta">Metadata, one <code>key = value</code> a line</label><br><textarea id="meta" name="meta" rows="3" spellcheck="false" placeholder="probe = verge"></textarea></p>
     </details>
   </form>
