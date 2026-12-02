@@ -1,28 +1,35 @@
 # The converter
 
-`tickwave` is a command-line program. It converts captures into tickwave recordings, describes a recording, opens one in your browser, checks one against the capture it came from, checks and bundles a recording's sidecar of annotations, finishes a recording that was cut off before its end, and re-cuts a recording that a recorder flushed often into blocks of the usual size. [The Open page](../open.html) runs the same conversion in a browser.
+`tickwave` is the command-line program for tickwave recordings. Its commands:
+
+- `convert` turns a capture from Saleae Logic 2, sigrok or a VCD file into a recording.
+- `merge` puts several recordings on one time axis.
+- `info` describes a recording, and with `--drift` measures how far two instruments' clocks drift apart.
+- `open` shows a recording in your browser, served from your computer.
+- `verify` checks a recording against the capture it came from, or on its own.
+- `annotations check` checks a recording's sidecar of annotations, and the decoded items it and a page cite.
+- `bundle` writes a copy of a recording with its sidecar inside.
+- `decode` runs protocol decoders over a recording, and writes their decode record into it.
+- `repair` finishes a recording cut off before its end.
+- `recut` writes a recording that a recorder flushed often again, in blocks of the usual size.
+
+[The Open page](../open.html) converts and merges in a browser, on the same code. `tickwave help`, and `--help` after any command, list its options.
 
 ## Getting it
 
-Each [release](https://github.com/Escapement-Project/tickwave/releases) attaches the program, with its viewer, for Linux on x86_64, macOS on Apple silicon and Windows on x86_64: `tickwave-vX.Y.Z-<target>.tar.gz`, or `.zip` for Windows. Unpack it and put `tickwave` (`tickwave.exe` on Windows) somewhere on your `PATH`. The release's `SHA256SUMS` lists each archive's SHA-256 digest, to check the one you downloaded.
+Each [release](https://github.com/Escapement-Project/tickwave/releases) attaches the program, with its viewer, for Linux on x86_64, macOS on Apple silicon and Windows on x86_64. [Getting started](getting-started.md#install-tickwave) names each archive.
 
-## Building it
-
-You need a current Rust toolchain, a C compiler and a checkout of tickwave's repository. From the repository's root:
+The release's `SHA256SUMS` lists each archive's SHA-256 digest. On Linux, with it beside the archive you downloaded:
 
 ```sh
-cargo build --release -p escapement-tickwave-cli
+sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-The program is then `target/release/tickwave`. `tickwave help`, and `--help` after any command, list its options.
-
-To open recordings in your browser, the program carries the viewer. Build the web pages first, as the repository's README says, then:
-
-```sh
-cargo build --release -p escapement-tickwave-cli --features viewer
+```text
+tickwave-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz: OK
 ```
 
-Without the viewer, `tickwave open` and `--open` refuse, and say how to build it.
+To build it yourself, see [Building and testing](../../README.md#building-and-testing). The program carries the viewer only when it is built with the `viewer` feature, after the web build. Without the viewer, `tickwave open` and `--open` refuse, and say how to build it.
 
 ## Converting a capture
 
@@ -35,8 +42,6 @@ Without the viewer, `tickwave open` and `--open` refuse, and say how to build it
 The converter doesn't read Logic 2's own `.sal` files, because Saleae doesn't document that format and may change it. Export the capture from Logic 2 first: click Options at the bottom right, then Export Raw Data, and choose the binary format.
 
 The converter writes the recording beside its destination first. Then it decodes what it wrote and compares it with the capture, edge by edge and sample by sample. Only a recording that matches takes its place, and if they differ, nothing is left behind.
-
-Every edge in a recording lies on a whole tick from the capture's start, and one tick is the source's resolution. A Saleae export's times become ticks by `round((t − begin) × rate)`. The converter refuses an export with an edge more than 0.01 of a tick off that grid, rather than move it. An analog file whose begin sits off that grid keeps the offset as its samples' phase, to a thousandth of a sample, so each sample keeps its place between two ticks. The converter refuses an analog file that begins before the digital channels.
 
 ### From a Saleae export
 
@@ -57,6 +62,8 @@ Logic 8, Logic Pro 8 and Logic Pro 16 write version 0 of the export, and its dig
 
 Give the rate with `--rate`, in hertz with an optional k, M or G, such as `--rate 50M`. The converter refuses a rate that puts an edge off its grid. It can't catch a rate higher than the capture's, though: the recording would then claim finer timing than the capture had. The recording says whether its rate was inferred or given.
 
+Use `--rate` for a version 0 export whose rate you know: the rate the capture ran at. It matters most for an export with few edges, whose inferred rate can come out low. Leave it out where you don't know the rate, rather than guess: a guess too high passes the check, and the recording then claims finer timing than the capture had. A version 1 export records its rate, and refuses a `--rate` that differs.
+
 ### From a sigrok session
 
 ```sh
@@ -75,7 +82,7 @@ Without `--channel`, every one-bit signal goes in, named by its scope path. With
 
 ### Analog channels
 
-Where a capture's analog values are the instrument's integer codes, the converter stores the codes and the scale that turns them back into values. It checks that every sample comes back exactly first. Otherwise it stores the values as 32-bit floats, and `--no-codes` asks for floats anyway. A readout shows a coded value to the digit one code step carries.
+Where a capture's analog values are the instrument's integer codes, the converter stores the codes and the scale that turns them back into values. It checks that every sample comes back exactly first. Otherwise it stores the values as 32-bit floats. A readout shows a coded value to the place of one code step, the instrument's own resolution. A value stored as a float has no step, and reads to four significant figures.
 
 If the source doesn't state a channel's unit, give it with `--unit <name>=<unit>`, such as `--unit A0=V`.
 
@@ -97,18 +104,22 @@ If the source doesn't state a channel's unit, give it with `--unit <name>=<unit>
 | `--offset <name>=<time>` | move a channel, later when the time is positive (above) |
 | `--keep <name>=<from>..<to>` | keep only that part of a channel (above) |
 | `--level <n>` | the zstd compression level, 19 by default |
-| `--block-kib <n>` | how much decoded data each of a channel's blocks aims to hold, 1024 KiB by default and at most 65,536 |
+| `--block-kib <n>` | how much decoded data each of a channel's blocks aims to hold, 1024 KiB by default and at most 2048 |
 | `--open` | open the recording in your browser once it's written, as [`tickwave open`](#opening-a-recording) does |
 
-A block holds one channel's edges or samples over one stretch of time, and it is the smallest piece of a channel's data a viewer fetches. Smaller blocks mean less waiting for a narrow view of a long capture, and a larger file.
+A block holds one channel's edges or samples over one stretch of time, and it is the smallest piece of a channel's data a viewer fetches. Smaller blocks mean less waiting for a narrow view of a long capture, and a larger file. Use a smaller `--block-kib` for a long capture that pages show mostly in short insets, where each inset then fetches less. Keep the default otherwise.
 
 Every command that reads a recording takes `--max-decoded-mib <n>`: the most it decodes from one block, 64 MiB by default. A recording that needs more is refused, as a page's viewer refuses it unless the page sets a larger limit. A block at the largest `--block-kib` stays under the default.
 
+### How times become ticks
+
+Every edge in a recording lies on a whole tick from the capture's start, and one tick is the source's resolution. A Saleae export's times become ticks by `round((t − begin) × rate)`. The converter refuses an export with an edge more than 0.01 of a tick off that grid, rather than move it. An analog file whose begin sits off that grid keeps the offset as its samples' phase, to a thousandth of a sample, so each sample keeps its place between two ticks. The converter refuses an analog file that begins before the digital channels.
+
 ## Converting in a browser
 
-[The Open page](../open.html) converts a capture without installing anything. Choose a `.sr` or `.vcd` file, or a `.zip` holding one, with Choose files; or a Saleae export's folder, from the menu beside it. Or drop it on the page. It converts at once, every channel under the capture's own name, and shows it in a view.
+[The Open page](../open.html) converts a capture without installing anything. Open it there as [Opening a recording](viewer.html#opening-a-recording) says. It converts at once, every channel under the capture's own name, and shows it in a view.
 
-Under the view, the page lists the capture's channels, with the options a command line takes: the channels to take and their names, units, a title, metadata, the zstd level, the block size, `--no-codes`, and for a version 0 Saleae export, `--rate`. Leave the rate empty to infer it, as the command line does without `--rate`. Take none clears every channel, so you can tick the few you want, and Take all ticks them again. A name you type shows in the view as you type it, and Save writes it into the recording. Where an analog channel has no unit in the capture, the page says so over the list; type one under Unit. Beside Save, the page says how each analog channel is stored: exactly, as the capture's whole-number codes, or as 32-bit floating point.
+Under the view, the page lists the capture's channels, with the options a command line takes: the channels to take and their names, units, a title, metadata, the zstd level, the block size, and for a version 0 Saleae export, `--rate`. Leave the rate empty to infer it, as the command line does without `--rate`. Take none clears every channel, so you can tick the few you want, and Take all ticks them again. A name you type shows in the view as you type it, and Save writes it into the recording. Where an analog channel has no unit in the capture, the page says so over the list; type one under Unit. Beside Save, the page says how each analog channel is stored: exactly, as the capture's whole-number codes, or as 32-bit floating point.
 
 In the view, a grip at the left of each row's name moves its channel. Drag it sideways to move the channel in time, as `--offset` does, or up or down to change its row. Zoomed in far enough to show edges, a channel dragged to within a few pixels of another row's edge puts its own nearest edge on it; hold Alt to move it freely. The bars at the ends of a channel's data trim it, as `--keep` does, and the part left out fades. Trim every channel to the selection, in the menu beside Save, keeps the part of each channel you selected. With a grip or a bar focused, the arrow keys move it. A channel's Time in the list shows its move and trim, and takes them typed too, as times such as `-40 ns`. A move takes the channel's trim with it, so moving and trimming can come in either order. The view always shows all of the capture, so a trim can be undone.
 
@@ -128,6 +139,10 @@ The capture stays in the browser. The page reads a Saleae export a slice at a ti
 
 ```sh
 tickwave merge analyser.tickwave probe.tickwave -o both.tickwave
+```
+
+```text
+both.tickwave: 0.01 MB, 2 blocks, blake3:bf6d9b174fd87fdec0b2bd6811a2a82e032365ccc80a9d1e12da322df24115a9 in 0.0 s
 ```
 
 This puts several recordings on one time axis, such as a logic analyser's beside a probe's own stream from the same target. A capture goes through `tickwave convert` first. Every channel of every recording goes in, in order, under its own name. A channel whose name an earlier recording took is named after its file as well: `probe/CLK`.
@@ -179,22 +194,22 @@ identify-swd
 
 Times are in seconds to one tick, here a nanosecond: never more digits than the recording carries. Each channel has an overview of its own: levels of buckets of 2^n ticks, which a view draws from when it is zoomed out, from finer ones in the file to the strip in the footer. `--json` prints the header and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
 
-For a merged recording, `info` lists each instrument's source, with how many of the merged recording's ticks one of its ticks lasts and any stretch. Where two instruments may have recorded the same periodic signal, such as a marker line, it says that `--drift` measures the drift between their clocks. `tickwave info --drift` decodes the whole recording for it. Here an analyser at 1 GHz and a probe at 100 MHz both recorded a 10 ms marker, and the probe's clock ran 1,000 ppm fast, so it measured each period as 10.01 ms:
+For a merged recording, `info` lists each instrument's source, with how many of the merged recording's ticks one of its ticks lasts and any stretch. Where two instruments may have recorded the same periodic signal, such as a marker line, it says that `--drift` measures the drift between their clocks. `tickwave info --drift` decodes the whole recording for it. Here an analyser at 1 GHz and a probe at 100 MHz both recorded a 10 ms marker, in two VCD files made for this example. The probe's clock ran 1,000 ppm fast, so it measured each period as 10.01 ms:
 
 ```sh
 tickwave info --drift both.tickwave
 ```
 
 ```text
-9.029020000 s at 1000000000/1 ticks a second, 2 channels, blake3:e2e5f04029d12cbef8ed7a63f6bee934e2492c79266ca42adf1a4f2bb4b13c78
+9.029020000 s at 1000000000/1 ticks a second, 2 channels, blake3:bf6d9b174fd87fdec0b2bd6811a2a82e032365ccc80a9d1e12da322df24115a9
   source 0: vcd at 1000000000/1 ticks a second, its tick 0 at 0: analyser.vcd
   source 1: vcd at 100000000/1 ticks a second (10 of the recording's ticks each), its tick 0 at 0: probe.vcd
   analyser.MARK digital, 1800 edges, starts 0, known to 9.020000000 s (analyser.MARK, source 0)
   probe.MARK   digital, 1800 edges, starts 0, known to 9.029020000 s (probe.MARK, source 1)
-0.002 MB: footer 1033 bytes, 2 blocks of 46-76 bytes, median 76
+0.009 MB: footer 1030 bytes, 2 blocks of 3210-4057 bytes, median 4057
   analyser.MARK overview strip at 2^28
   probe.MARK   overview strip at 2^28
-drift: analyser.MARK (source 0) against probe.MARK (source 1): +1000.0 ± 0.0 ppm, the stretch source 0 would take to tick as source 1 does; periods 10.000000 ms and 10.010000 ms over 900 and 900 rises, 0.6 µs and 1.7 µs rms off a straight line
+drift: analyser.MARK (source 0) against probe.MARK (source 1): +1000.0 ± 0.0 ppm, the stretch source 0 would take to tick as source 1 does; periods 10.000000 ms and 10.010000 ms over 900 and 900 rises, 0.5 µs and 1.5 µs rms off a straight line
 ```
 
 It fits each such channel's rising edges to a line. A missed pulse counts as a period with no rise in it, not as one period twice as long. It compares two channels from different instruments whose periods agree within 1 %, and reads only channels of at most 2^20 edges. Their periods' ratio is the drift, as the stretch that would make the first instrument tick as the second does. A recording already stretched shows what the stretch leaves. The rms is each channel's wander about its line.
@@ -207,7 +222,7 @@ tickwave open identify-swd.tickwave
 
 ```text
 identify-swd.tickwave: with its sidecar identify-swd.annotations.toml, 695 annotations
-http://127.0.0.1:38343/open.html?src=bc6452795da2010a0ba21af9322bc366/identify-swd.tickwave&annotations=bc6452795da2010a0ba21af9322bc366/identify-swd.annotations.toml&save=bc6452795da2010a0ba21af9322bc366/identify-swd.annotations.toml&local
+http://127.0.0.1:41433/open.html?src=432ea68a447c7c80eb7d150b9265200e/identify-swd.tickwave&annotations=432ea68a447c7c80eb7d150b9265200e/identify-swd.annotations.toml&save=432ea68a447c7c80eb7d150b9265200e/identify-swd.annotations.toml&local
 serving the viewer until Ctrl-C
 ```
 
@@ -239,12 +254,27 @@ identify-swd.tickwave: matches identify-swd/
 
 For a Saleae export, `--against` takes its directory. A recording from a version 0 export is checked at the rate it was made at.
 
+Without `--against`, `verify` checks the recording on its own, as for a recorder's file, which has no other source. It checks every record's own check, decodes every block and holds it to the blocks its index places, and checks the overview blocks and strips against the content, and the content id:
+
+```sh
+tickwave verify identify-swd.tickwave
+```
+
+```text
+identify-swd.tickwave: checks on its own: its records, blocks, overview and content id
+```
+
 A recording with a channel moved or trimmed is checked through its moves and cuts, as the recording states them.
 
 A merged recording takes `--against` once for each recording merged into it, in the merge's order. Each is the recording's capture, or the `.tickwave` recording itself where there is no capture to import, such as a probe's own stream:
 
 ```sh
-tickwave verify both.tickwave --against analyser/ --against probe.tickwave
+tickwave verify both.tickwave --against analyser.vcd --against probe.vcd
+```
+
+```text
+both.tickwave: matches analyser.vcd, probe.vcd
+drift: analyser.MARK (source 0) against probe.MARK (source 1): +1000.0 ± 0.0 ppm, the stretch source 0 would take to tick as source 1 does; periods 10.000000 ms and 10.010000 ms over 900 and 900 rises, 0.5 µs and 1.5 µs rms off a straight line
 ```
 
 It first checks that each one's sources are the ones the merged recording names in that place, and says so if two are swapped. Once the recording matches, it reports the drift between its instruments, as `info --drift` does.
@@ -342,8 +372,14 @@ The decode holds only the items an alias or a citation names, and the items thei
 
 ## Bundling a sidecar into its recording
 
+Here the sidecar is the one in [Checking what a sidecar decodes](#checking-what-a-sidecar-decodes), whose tables the decode below reads:
+
 ```sh
 tickwave bundle identify-swd.tickwave identify-swd.annotations.toml -o identify-swd.bundle.tickwave
+```
+
+```text
+identify-swd.bundle.tickwave: identify-swd.tickwave with 1 annotation
 ```
 
 This writes a copy of the recording with the sidecar's files inside, so one file carries both. It checks the sidecar first. The copy's content id is the recording's: a bundle holds the same capture. A view of a bundled recording shows its annotations when the page names no sidecar.
@@ -354,7 +390,24 @@ Bundling drops a recording's decode record, so a recording is bundled first and 
 tickwave bundle --check identify-swd.bundle.tickwave identify-swd.annotations.toml
 ```
 
+```text
+identify-swd.bundle.tickwave: carries identify-swd.annotations.toml as it is, but for its auxiliary records
+```
+
 `--check` writes nothing. It bundles the recording with the sidecar as it would, and compares that copy with the recording, leaving out both files' decode records ([Files alike but for their auxiliary records](format.html#files-alike-but-for-their-auxiliary-records)). It exits with status 0 where they are alike, and 3 where they differ, naming where. Any other problem, such as a sidecar that fails its check, exits with status 1. A build runs it to check that a committed recording carries its sidecar as it is.
+
+## Publishing a recording
+
+Any static host serves a recording and its sidecar for a page to show ([Elements](elements.html)). Bundle the sidecar, or serve it beside the recording:
+
+- **Bundle it** once its annotations are done, where the recording travels on its own: as a download, a GitHub attachment or a file you send. It then opens with its notes and decoders anywhere, as a page showed it. Bundle before `decode --record`, since bundling drops the decode record.
+- **Serve it beside the recording** while you still change it, and name it in the page's `annotations`. A change to its annotations then leaves the recording, and its decode record, as they are.
+
+Then choose how the page shows it:
+
+- **A reference**, `<tickwave-ref>`, where the text makes a claim about the capture. Pointing at the phrase opens an inset of what it cites beside the text, and nothing on the page moves.
+- **An inset**, `<tickwave-inset>`, where the stretch belongs in the page as a figure: one annotation's span, or one decoded item, magnified.
+- **A view**, `<tickwave-view>`, where the reader explores the whole capture. Closed, it gives the recording's title and facts beside an Open button; open, it is the viewer.
 
 ## Decoding a recording
 
@@ -390,6 +443,7 @@ swd/fault: 0
 swd/no-ack: 0
 swd/bad-ack: 0
 swd/parity: 0
+swd/wait-run: 16
 adi/context: 0
 adi/dp-read: 28
 adi/dp-write: 12
@@ -409,7 +463,7 @@ tickwave decode identify-swd.tickwave --recipe swd.toml --kinds dp-read --json -
 {"citation":"adi/dp-read/377536228","analysis":"adi","kind":"dp-read","start":377535728,"end":377581731,"incomplete":null,"parent":null,"label":"DP read CTRL/STAT 0x00000040","fields":{"reg":{"value":"CTRL/STAT"},"value":{"value":"0x00000040","start":377547229,"end":377579231}},"links":[{"role":"transfer","to":"swd/transfer/377536228"},{"role":"context","to":"adi/dp-write/377384480"}],"paint":[],"measure":null}
 ```
 
-A transfer takes the clock's rate over its span, and its parts are items too, each citable, such as `swd/request` and `swd/data`. Each takes the measure its kind declares as an inset's does: the first data part here holds `"text":"SWCLK 999.94 kHz mean of 32 periods"`, the figure's number and unit joined by a no-break space.
+A transfer takes the clock's rate over its span, and its parts are items too, each citable, such as `swd/request` and `swd/data`. Each takes the measure its kind declares as an inset's does: the first data part here holds `"text":"SWCLK 999.94 kHz mean of 32 periods"`, the figure's number and unit joined by a no-break space.
 
 Some decoders summarise others. SWD's sessions read SWD's transfers, and give each session its transfers, its acknowledges and its clocks. A setting that is a time takes its unit:
 
@@ -432,10 +486,18 @@ A recording can carry what its decoders give, as its decode record ([Decode reco
 tickwave decode identify-swd.bundle.tickwave --record
 ```
 
+```text
+identify-swd.bundle.tickwave: decode record of 2 analyses, 0 checkpoints, 230 bytes, in 0.0 s
+```
+
 `--record` decodes the whole recording and writes its decode record into it, in place, or into a copy with `-o`. It reads which decoders to run from the `[[decode]]` tables of the sidecar bundled in the recording. `--sidecar` takes them from a sidecar's hand-written file instead, and `--recipe` from a recipe; only one of the two can be given. Where the recording's record already holds what it would write, it leaves the file as it is, byte for byte. Bundling, re-cutting, repairing and merging all drop the record, so `--record` comes last.
 
 ```sh
 tickwave decode identify-swd.bundle.tickwave --check
+```
+
+```text
+identify-swd.bundle.tickwave: its decode record is current for 2 analyses
 ```
 
 `--check` writes nothing. It says whether the recording's record is current: written by this tickwave's decoders, at their versions, for the tables it reads as `--record` does, and every checkpoint in it restores. It exits with status 0 where the record is current, and 3 where it is missing or stale, naming the analysis that differs. A tickwave release that changes a decoder's output raises its version, so after an upgrade `--check` reports each recording to decode again. Where the versions match and part of the record doesn't read, such as a checkpoint that doesn't restore, the record is broken and `--check` exits with status 4, as `--full` does below.
@@ -451,7 +513,7 @@ tickwave repair identify-swd.cut.tickwave -o identify-swd.tickwave
 ```
 
 ```text
-identify-swd.tickwave: 2929 of 3000 bytes kept, 8 blocks to 0.388970979 s, blake3:3a720b983b1a833de4c025cc9565f15ab5c5c8fa7cf2d7b02dec3902525da876
+identify-swd.tickwave: 2868 of 3000 bytes kept, 12 blocks to 0.381306210 s, blake3:fc7977ba429b8b9f5fcadfec048ace6eb58e8ff8310f229e0c388be9f9c537cd
 ```
 
 A recorder that flushes notes, after each flush, the time up to which every channel's data is in the file. Where the file holds such a note, repair keeps every channel to the latest one. Otherwise it keeps each channel's blocks up to its last whole one, and the capture ends where the latest of those ends. Either way what came after was lost with the rest of the file. It then writes the index and the footer, and writes the copy to `-o`. If the recorder generated annotations, each generator's file goes beside the copy, as `<name>.<generator>.jsonl`. A finished recording is refused, since there is nothing to repair. So is one with a channel moved or trimmed: convert it again from its capture.
@@ -473,3 +535,33 @@ energy.recut.tickwave: 0.01 MB from 0.02 MB, 5 blocks, blake3:d9a38a24d16a4cdb98
 `tickwave info` counts 24 blocks of 13 to 360 bytes in the original and 5 of 21 to 530 bytes in the copy, 18 KB against 14 KB.
 
 The copy holds the same content, with the same content id, and is checked before it is written. `--block-kib` and `--level` work as they do for a conversion. A recording cut off before its end is finished as `repair` would finish it, and each annotation generator's file goes beside the copy.
+
+## When a command fails
+
+A command that fails says why on its last line, after `Error:`, and exits with a status other than 0. The viewer's doc has the page's share of these ([When a recording won't open or convert](viewer.html#when-a-recording-wont-open-or-convert)).
+
+- **"no trailer at the end: a tickwave recording cut off or still being written, or not one at all"** A recorder stopped before it finished the file, by a crash, a power cut or a full disk, or is still writing it. Once it has stopped, [`tickwave repair`](#repairing-a-recording) finishes the file.
+- **"no digital_3_9.bin in the export"** A `--channel` names a file the export doesn't hold. Name each channel by its file's name without `.bin`, as the export's folder lists them.
+- **"records a sample rate of … Hz, not the … Hz given"** The export is of version 1, which records its rate. Leave out `--rate`.
+- **A Logic 2 `.sal` file.** The converter doesn't read Logic 2's own files, as Saleae doesn't document them. Export the capture from Logic 2 as binary raw data first ([Converting a capture](#converting-a-capture)).
+- **A VCD's signals listed as skipped.** The converter takes one-bit signals only.
+- **`annotations check` lists problems.** Mend each, in the sidecar's hand-written file or in the program that wrote a generator's file ([Checking a sidecar](#checking-a-sidecar)).
+- **"this tickwave was built without the viewer, so it can't open a recording"** The program was built without the `viewer` feature, which `tickwave open` and `--open` need. A release's program has it. To build it yourself, the message says how.
+
+`annotations check --decode`, `bundle --check` and `decode --check` say more with their exit status:
+
+| Status | Means | What to do |
+|---|---|---|
+| 0 | all is current: the decode record, the bundle | nothing |
+| 1 | a problem the command names, such as a sidecar that fails its check | mend it |
+| 3 | the decode record is missing or stale, or the bundle differs from the sidecar | `tickwave decode --record`; bundle again |
+| 4 | the decode record is broken, or gives other items than a pass from the start does | a fault in tickwave: [report it](https://github.com/Escapement-Project/tickwave/issues), with the recording and its sidecar |
+
+A page's build can accept status 3 and still stop on the rest.
+
+## Where next
+
+- [The viewer](viewer.html): reading a recording, decoding it, and the keys.
+- [A worked example](worked-example.md): `decode` and `annotations check` on a long cJTAG capture.
+- [Sidecar](annotations.html): what a sidecar holds, its checks, and decoded items.
+- [Format](format.html): the recording format, for a program that reads or writes it.
