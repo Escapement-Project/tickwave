@@ -471,7 +471,12 @@ The decoder dialog's add is checked the same way, so a preset refused at its sec
 nothing of its first. An analysis the dialog adds that one bound stands for already, the same
 decoder and version on the same inputs whatever its settings, isn't added again
 (`decoding::tab_added`): the rest of what is added reads the one bound, and an add that leaves
-nothing is refused, saying what is there. A recipe adds every table it gives.
+nothing is refused, saying what is there. What it adds takes ids no analysis bound has and no
+generator of the sidecar has, which the sidecar's tables may not take (`Recipe::fresh`): `swd-2`
+where `swd` is taken. A session takes the generators' names with the aliases, from the sidecar the
+page read; `Running::bind`, which a native host calls, reads the recording's. A recipe adds every
+table it gives, under the ids it gives: one that takes a generator's name is refused, as the
+sidecar's check refuses it, whether it would add its tables or bind afresh.
 
 After a change the window on screen decodes at once, ahead of the pass. The pass has counted
 nothing yet, so the lane's estimate (the overview the record gave, or what the pass before counted)

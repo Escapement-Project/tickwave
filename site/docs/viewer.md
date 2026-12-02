@@ -309,10 +309,13 @@ then. Selected, in the panel, then says to add one with Add decoder… in the �
    name to see the key a recipe gives it. A stack's form has a section for each decoder.
 4. Press Save, or Enter in a field. Save waits until every input that needs a channel has one.
 
-The new track lies right under the one it reads. A decoder the view runs already, on the same
-inputs, is refused, and the form says so. A stack's analyses that are there already are the ones
-the rest of it reads. Under the list, the dialog names the sidecar's aliases of items that no
-analysis in the view decodes, and where each stands.
+The new track lies right under the one it reads. Its analysis takes an id, such as `swd`, which its
+items' citations begin with. Where the view has an analysis of that id already, or the sidecar has a
+[generator](annotations.html#a-generators-file) of that name, it takes `swd-2`, or the next number
+that is free. A decoder the view runs already, on the same inputs, is refused, and the form says so.
+A stack's analyses that are there already are the ones the rest of it reads. Under the list, the
+dialog names the sidecar's aliases of items that no analysis in the view decodes, and where each
+stands.
 
 Where a decoder finds nothing, its dialog says why where the channels tell: two of its inputs on one
 channel, or an input's channel with no edges in the recording.
@@ -603,9 +606,8 @@ Each case gives what you see, why, and what to do.
   inputs on one channel, or an input's channel with no edges. Choose the right channels in its form.
 - **"The decoders' change can't go into the sidecar: …"** On the Open page, beside Edit
   annotations. The view decodes as you changed it, but the sidecar's file can't take the tables. The
-  rest of the line says why, as where one of the sidecar's generators has the name of an analysis you
-  added, or the file writes its `decode` tables as an inline array. Edit the file's `[[decode]]`
-  tables by hand ([Decoding](annotations.html#decoding)).
+  rest of the line says why, as where the file writes its `decode` tables as an inline array. Edit
+  the file's `[[decode]]` tables by hand ([Decoding](annotations.html#decoding)).
 
 ## Where next
 
