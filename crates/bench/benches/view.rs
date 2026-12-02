@@ -134,6 +134,24 @@ fn live_update((mut rec, next): (Recording, Snapshot)) -> Recording {
     rec
 }
 
+/// A writer's first snapshot after a second with `markers` markers in pending lines, the file as
+/// written by then, and a cache.
+fn first_snapshot(markers: u64) -> (Snapshot, Arc<dyn Bytes>, Cache) {
+    let mut s = Synth::new(Ratio::integer(CLOCK_HZ / RATE).unwrap(), RATE, 1);
+    s.second(0, true, markers);
+    let first = s.writer.snapshot();
+    (first, Arc::new(s.file), Cache::new(64 << 20))
+}
+
+// A recording made live from that snapshot. The recording is returned, so dropping it isn't
+// counted.
+#[library_benchmark]
+#[bench::one_marker_pending(args = (1,), setup = first_snapshot)]
+#[bench::six_hundred_markers_pending(args = (600,), setup = first_snapshot)]
+fn make_live((first, bytes, cache): (Snapshot, Arc<dyn Bytes>, Cache)) -> Recording {
+    Recording::live(black_box(first), bytes, cache).unwrap()
+}
+
 /// The clock's 1,920 columns of DIO0 alone, `per` ticks a column from the second's start: a
 /// million edges, at its finest level's edge (`per` 2^13) and over the whole second.
 fn clock(per: i64) -> (Recording, Query) {
@@ -458,6 +476,7 @@ library_benchmark_group!(
         statistics_each_sample,
         markers_by_range,
         live_update,
+        make_live,
         query_dense,
         query_fallbacks,
         query_live_fallbacks,
