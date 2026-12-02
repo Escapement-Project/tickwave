@@ -48,6 +48,8 @@ interface Asked {
   readonly width: number;
   readonly columns: Columns;
   readonly bit: number;
+  /** Whether the element draws the answer (`DecodeWindow.drawn`). */
+  readonly drawn: boolean;
 }
 
 /** The recording a view reads, as the decode worker takes it: a local file, or a URL, with the
@@ -208,11 +210,17 @@ export class ViewDecode {
   /** Asks for what the tracks draw over `window`, `width` CSS pixels counted in `columns`, a
    * sequence's values where every cell is `bit` pixels wide. Asked while another window is out, it
    * goes at once: the worker drops the one it supersedes, so a run of pans decodes where the view
-   * went, not each window it passed. */
-  ask(window: { start: number; end: number }, width: number, columns: Columns, bit: number): void {
-    const asked: Asked = { window: { start: window.start, end: window.end }, width, columns, bit };
+   * went, not each window it passed. Not `drawn` where it is asked only to find an item: its answer
+   * then neither keeps the lanes the last drawn one took nor changes them. */
+  ask(window: { start: number; end: number }, width: number, columns: Columns, bit: number, drawn = true): void {
+    const asked: Asked = { window: { start: window.start, end: window.end }, width, columns, bit, drawn };
     const same = (a: Asked | null) =>
-      a !== null && a.window.start === asked.window.start && a.window.end === asked.window.end && a.width === asked.width && a.bit === asked.bit;
+      a !== null &&
+      a.window.start === asked.window.start &&
+      a.window.end === asked.window.end &&
+      a.width === asked.width &&
+      a.bit === asked.bit &&
+      a.drawn === asked.drawn;
     if (same(this.#asking) || (this.#asking === null && same(this.#answered))) return;
     this.#send(asked);
   }
@@ -223,7 +231,7 @@ export class ViewDecode {
     this.#asking = asked;
     const [epoch, sent] = [this.#epoch, ++this.#sent];
     [this.#askingEpoch, this.#askingSent] = [epoch, sent];
-    d.window({ start: Math.floor(asked.window.start), end: Math.ceil(asked.window.end), width: asked.width, columns: asked.columns, bit: asked.bit }).then(
+    d.window({ start: Math.floor(asked.window.start), end: Math.ceil(asked.window.end), width: asked.width, columns: asked.columns, bit: asked.bit, drawn: asked.drawn }).then(
       (lanes) => this.#answer(asked, lanes, epoch, sent),
       (e) => {
         if (this.#asking === asked) this.#asking = null;

@@ -85,8 +85,10 @@ pub struct Session {
     /// The List's reading of the span it decodes for itself: its analysis's place, and its store
     /// as the panel reads it.
     listed: Option<(usize, Index)>,
-    /// The lanes each analysis's items took in the last answer, by the analysis's id.
+    /// The lanes each analysis's items took in the last answer the view drew, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
+    /// Whether the view draws the answer for the window last asked for (`Window::drawn`).
+    drawn: bool,
 }
 
 /// Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`.
@@ -110,6 +112,15 @@ pub struct Window {
     pub columns: Option<Columns>,
     #[serde(default)]
     pub bit: Option<f64>,
+    /// Whether the view draws its answer. One it won't, asked only to find an item, is laid
+    /// without the lanes the last drawn answer took, and leaves them as they were (`Kept`).
+    #[serde(default = "drawn")]
+    pub drawn: bool,
+}
+
+/// A window the page doesn't say of is drawn.
+fn drawn() -> bool {
+    true
 }
 
 /// An item, by its id, as the page names it back.
@@ -181,6 +192,7 @@ impl Session {
             bit: BIT,
             listed: None,
             kept: BTreeMap::new(),
+            drawn: true,
         };
         s.keep_record();
         Ok(s)
@@ -662,6 +674,7 @@ impl Session {
         });
         self.running.ask(&asked)?;
         self.asked = Some((asked, columns));
+        self.drawn = w.drawn;
         self.bit = w.bit.filter(|b| b.is_finite() && *b > 0.0).unwrap_or(BIT);
         Ok(())
     }
@@ -826,7 +839,7 @@ impl Session {
     /// crowded there, or whose chain leaves the window to the counts, draws its rows of summary
     /// kinds as items beside the other rows' counts, from its summaries, where few enough meet the
     /// window (`summary_rows`). An item on a row of more than one lane keeps the lane it took in
-    /// the last answer while it stays in the window (`Kept`).
+    /// the last answer the view drew while it stays in the window (`Kept`, `Window::drawn`).
     pub fn answer(&mut self) -> Json {
         let every: Vec<usize> = (0..self.running.lanes.len()).collect();
         self.answer_of(&every)
@@ -845,7 +858,7 @@ impl Session {
         // What the last answer laid, of the analyses still bound.
         self.kept
             .retain(|id, _| r.lanes.iter().any(|l| l.id == *id));
-        let kept = &mut self.kept;
+        let (kept, drawn) = (&mut self.kept, self.drawn);
         let tb = r.recording.timebase();
         let per = (w.end - w.start) as f64 / f64::from(asked.width);
         let lanes: Vec<Json> = (0..r.lanes.len())
@@ -869,7 +882,13 @@ impl Session {
                 let o = out.as_object_mut().expect("an object");
                 let (n_lanes, rows) = lane.schema.layout();
                 let mut laid = Lanes::new(n_lanes, &rows);
-                let kept = kept.entry(lane.id).or_default();
+                // An answer the view won't draw keeps nothing, and is laid as though nothing were
+                // kept.
+                let mut unkept = Kept::default();
+                let kept = match drawn {
+                    true => kept.entry(lane.id).or_default(),
+                    false => &mut unkept,
+                };
                 let ticks = |item: &Item| {
                     let end = item.end.unwrap_or(src.settled);
                     (item.id, axis(item.start) as f64, axis(end) as f64)

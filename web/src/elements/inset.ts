@@ -651,7 +651,8 @@ export class TickwaveInset extends TickwaveElement {
       () => shown,
       async (start, end) => {
         const columns: Columns = { x0: start, per: (end - start) / width, count: Math.ceil(width) };
-        decode.ask({ start, end }, width, columns, this.#plot.bitPx());
+        // Asked to find the item, not drawn: the first frame's window keeps no lane from it.
+        decode.ask({ start, end }, width, columns, this.#plot.bitPx(), false);
         await this.#answered(decode, { start, end });
         return this.#decode === decode;
       },

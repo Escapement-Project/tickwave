@@ -22,6 +22,9 @@ export interface DecodeWindow {
   readonly width: number;
   readonly columns?: Columns | null;
   readonly bit?: number;
+  /** Whether the page draws the answer, true where not given. One it won't, asked only to find
+   * an item, is laid without the lanes the last drawn answer took, and leaves them as they were. */
+  readonly drawn?: boolean;
 }
 
 /** An item, by its id. */

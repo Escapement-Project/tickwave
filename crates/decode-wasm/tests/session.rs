@@ -308,6 +308,7 @@ fn window(start: i64, end: i64, width: f32) -> Window {
         width,
         columns: None,
         bit: None,
+        drawn: true,
     }
 }
 
@@ -503,6 +504,7 @@ fn a_crowded_window_answers_each_row_by_its_lanes_in_the_layout() {
             count: 400,
         }),
         bit: None,
+        drawn: true,
     })
     .unwrap();
     let a = settled_answer(&mut s);
@@ -540,6 +542,7 @@ fn a_crowded_window_answers_density_in_its_columns_and_a_narrow_one_its_items() 
             count: 400,
         }),
         bit: None,
+        drawn: true,
     };
     s.window(&whole).unwrap();
     let a = settled_answer(&mut s);
@@ -1411,6 +1414,40 @@ fn windows_across_a_recording_derive_from_its_record_what_a_pass_decodes() {
             assert_eq!(counted[k], expected_items(case, id), "{case} {id}");
         }
     }
+}
+
+/// An answer the view won't draw keeps no lane: after a window asked so, one inside it lays as a
+/// fresh session lays it. After the same window asked as drawn, the inner one keeps its lanes: its
+/// first frame, on the outer window's second lane, stays there.
+#[test]
+fn a_window_the_view_wont_draw_leaves_the_kept_lanes_as_they_were() {
+    let bytes = recorded(&file("testdata/decoders/cjtag.tickwave"), CJTAG);
+    let bind = || {
+        let (_, held) = served(bytes.clone());
+        Session::bind(held, &tables(CJTAG), vec![]).unwrap()
+    };
+    let lanes = |answer: &[Value]| -> Vec<(String, u64)> {
+        (answer[0]["items"].as_array().unwrap().iter())
+            .filter_map(|i| Some((i["key"].to_string(), i["lane"].as_u64()?)))
+            .collect()
+    };
+    let inner = window(12_700, 14_000, 1200.0);
+    let after = |drawn: bool| {
+        let mut s = bind();
+        s.window(&Window {
+            drawn,
+            ..window(12_000, 14_000, 1200.0)
+        })
+        .unwrap();
+        settled_answer(&mut s);
+        s.window(&inner).unwrap();
+        lanes(&settled_answer(&mut s))
+    };
+    let mut fresh = bind();
+    fresh.window(&inner).unwrap();
+    let fresh = lanes(&settled_answer(&mut fresh));
+    assert_eq!(after(false), fresh, "after a window the view won't draw");
+    assert_ne!(after(true), fresh, "after a drawn one, its lanes kept");
 }
 
 /// cJTAG's frames each meet the next, so they alternate between their row's two lanes: panned by

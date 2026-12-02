@@ -920,3 +920,65 @@ test.describe("an inset about 240 px wide, on an alias the pass hasn't reached",
     expect(asked).toHaveLength(3);
   });
 });
+
+/** SWD and its sessions, as a sidecar's tables. */
+const SESSIONS_TABLES = `[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+`;
+
+/** An inset of an alias of the sessions' stretch at `anchor` on swd-long, which has no decode
+ * record, its sidecar served by the test: the decode worker's window requests, whether each is
+ * drawn, and each one's answer as the sessions' stretch row (lanes 5 to 7) laid it, by start. */
+async function insetOfStretch(page: Page, anchor: number): Promise<{ drawn: boolean; stretches: [number, number][] }[]> {
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", "fixtures/swd-long.tickwave"], { encoding: "utf8" }))![0];
+  const sidecar = `format = "tickwave-annotations/1.1"\nrecording = "swd-long.tickwave"\nrecording_id = "${id}"\n\n${SESSIONS_TABLES}\n[[annotation]]\nid = "stretch"\nref = "sessions/stretch/${anchor}"\nlabel = "A stretch"\n`;
+  await page.route("**/zz-stretch.annotations.toml", (route) => route.fulfill({ body: sidecar, contentType: "text/plain" }));
+  await page.addInitScript(() => {
+    const asked = new Map<number, boolean>();
+    const answers: { drawn: boolean; stretches: [number, number][] }[] = [];
+    (window as unknown as { answers: typeof answers }).answers = answers;
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (!String(url).includes("decode")) return;
+        const post = this.postMessage.bind(this);
+        this.postMessage = (m: { op?: string; id: number; window?: { drawn?: boolean } }, ...rest: unknown[]) => {
+          if (m?.op === "window") asked.set(m.id, m.window?.drawn !== false);
+          return (post as (...a: unknown[]) => void)(m, ...rest);
+        };
+        this.addEventListener("message", (e: MessageEvent) => {
+          const m = e.data as { id?: number; value?: { analysis: number; items?: { start: number; lane: number | null; row: number }[] }[] };
+          if (m.id === undefined || !asked.has(m.id) || !Array.isArray(m.value)) return;
+          const items = m.value.find((l) => l.analysis === 1)?.items ?? [];
+          const stretches = items.filter((i) => i.row === 5 && i.lane !== null).map((i) => [i.start, i.lane!] as [number, number]);
+          answers.push({ drawn: asked.get(m.id)!, stretches: stretches.sort((a, b) => a[0] - b[0]) });
+        });
+      }
+    };
+  });
+  await page.goto(`/e2e/pages/inset.html?src=fixtures/swd-long.tickwave&annotations=zz-stretch.annotations.toml&annotation=stretch`);
+  await settled(page.locator("#i"));
+  return page.evaluate(() => (window as unknown as { answers: { drawn: boolean; stretches: [number, number][] }[] }).answers);
+}
+
+test("an inset's first frame lays its window's lanes afresh, whatever the windows asked to find its item laid", async ({ page }) => {
+  test.skip(!existsSync(CLI), "needs target/release/tickwave for the recording's content id");
+  // The third of four stretches, each meeting the next: a window from the first lays the second
+  // on the row's second lane, where the inset's own window, from the second, lays it first.
+  const answers = await insetOfStretch(page, 23_039_953);
+  expect(answers.some((a) => !a.drawn), "a window asked to find the stretch").toBe(true);
+  const first = answers.find((a) => a.drawn);
+  expect(first?.stretches.length, "stretches in the window drawn first").toBeGreaterThan(1);
+  // Laid afresh, the stretches, each meeting the next, alternate from the row's first lane.
+  expect(first!.stretches.map(([, lane], k) => lane - (k % 2))).toEqual(first!.stretches.map(() => 5));
+});
