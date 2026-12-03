@@ -461,10 +461,14 @@ Changes stay until the page reloads. On the Open page, a change goes into the si
 
 Point at a track's name, or tab to it, and a grip (⠿) and a ⋯ show after it. Drag the grip up or
 down to move the track among its siblings: the tracks reading the same analysis, or the wire
-analyses among themselves. With the grip focused, the up and down arrows move it too. The ⋯ menu
-has Move up, Move down, and Remove, which removes the track with every analysis that reads it. A
-track moves with every track stacked on it, and a move decodes nothing again. On a touch screen,
-tap a name once to show its grip and ⋯, and again to open its dialog.
+analyses among themselves. While you drag, the track shows faded where it will land, and the
+tracks around it slide aside. Let go and it lands there. Press Escape before you let go and it goes
+back. If the system is set to reduce motion, the tracks move without sliding. With the grip
+focused, the up and down arrows move it too. A track with no siblings has nothing to move among, so
+its grip is dimmed. The ⋯ menu has Move up, Move down, and Remove, which removes the track with
+every analysis that reads it. A track moves with every track stacked on it, and a move decodes
+nothing again. On a touch screen, tap a name once to show its grip and ⋯, and again to open its
+dialog.
 
 ### Citing a decoded item
 

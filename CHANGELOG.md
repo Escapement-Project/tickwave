@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+A decoded track you drag by its grip shows faded where it will land, and the tracks around it slide
+aside; Escape puts it back. A track with no other track to move among has its grip dimmed, and its
+tooltip says why.
+
 ## v0.2.0
 
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,

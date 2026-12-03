@@ -382,11 +382,15 @@ Where the side panel is placed, a track's name is a button that opens its analys
 (below). While the pointer is over the name's row, or one of its controls has the focus, a grip and
 a ⋯ show after the name, over the start of its row's label, so the name stays whole. A drag of the
 grip up or down moves the track among its siblings, those reading the same analysis or the wire
-analyses among themselves, and so do the up and down arrows while the grip has the focus. The ⋯
-holds Move up and Move down, each disabled at its end of the siblings, and Remove, which removes the
-track with what reads it. A track moves with everything stacked on it, its table moving in the
-recipe with theirs, and nothing decodes again. With the tracks alone (`Place::Nowhere`), the names
-are plain text.
+analyses among themselves, and so do the up and down arrows while the grip has the focus. While the
+grip is held, the track shows faded where it would land, and the tracks it passes move aside. Let
+go, it lands there; Escape first puts it back. A track with no sibling has its grip disabled and
+dimmed, and the grip's hover text says why. The ⋯ holds Move up and Move down, each disabled at its
+end of the siblings, and Remove, which removes the track with what reads it. A track moves with
+everything stacked on it, its table moving in the recipe with theirs, and nothing decodes again.
+Whenever the tracks change order, each slides to its new place over 150 ms, quick at first, and a
+track fades as it is picked up and put down. With `Graph::motion(false)` they move and fade at once.
+With the tracks alone (`Place::Nowhere`), the names are plain text.
 
 The side panel holds the decode's results, in three tabs:
 
