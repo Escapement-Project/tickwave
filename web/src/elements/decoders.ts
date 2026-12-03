@@ -22,9 +22,10 @@ export interface DecodersHost {
   rank(typed: string, choices: readonly string[]): Promise<Ranked>;
 }
 
-// Its top fixed, so nothing in it moves as what it holds grows or shrinks.
+// Its top fixed, so nothing in it moves as what it holds grows or shrinks. Narrower than 320 px
+// inside, as on a phone of 320, a label has too little room beside its control and goes over it.
 export const DIALOG_CSS = `
-.decoder-dialog { box-sizing: border-box; width: min(34em, calc(100vw - 32px)); max-width: calc(100vw - 32px);
+.decoder-dialog { box-sizing: border-box; width: min(34em, calc(100vw - 32px)); max-width: calc(100vw - 32px); container-type: inline-size;
   max-height: calc(100vh - max(16px, 8vh) - 16px); overflow: auto; overscroll-behavior: contain;
   margin: max(16px, 8vh) auto auto; padding: 12px 16px;
   border: 1px solid var(--hair, GrayText); border-radius: 8px; background: var(--raised, var(--page, Canvas));
@@ -37,6 +38,7 @@ export const DIALOG_CSS = `
 .decoder-dialog .section { font-weight: 600; padding-top: 6px; }
 .decoder-dialog .grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; align-items: baseline;
   margin: 6px 0; }
+@container (width < 320px) { .decoder-dialog .grid { grid-template-columns: minmax(0, 1fr); } }
 .decoder-dialog select, .decoder-dialog input { font: inherit; max-width: 100%; box-sizing: border-box; }
 .decoder-dialog input[type=text] { font-family: var(--font-figures, ui-monospace, monospace); font-variant-numeric: tabular-nums;
   padding: 2px 4px; border: 1px solid var(--rule, GrayText); border-radius: 4px; background: var(--page, Canvas); color: inherit; }

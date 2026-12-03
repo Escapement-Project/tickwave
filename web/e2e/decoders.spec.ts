@@ -617,6 +617,35 @@ for (const width of [1280, 390, 320]) {
   });
 }
 
+for (const [width, over] of [
+  [320, true],
+  [390, false],
+  [1280, false],
+] as const) {
+  test(`at ${width}, a form's port dropdowns show each channel's name and edges whole, each label ${over ? "over" : "beside"} its dropdown`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+    const d = await pickToAdd(view, "swd", "SWD");
+    const ports = await d.evaluate((dialog) =>
+      [...dialog.querySelectorAll<HTMLSelectElement>(".grid select")].map((s) => {
+        // As wide as its widest option needs: a copy with nothing to fit into.
+        const copy = s.cloneNode(true) as HTMLSelectElement;
+        copy.style.cssText = "position: absolute; visibility: hidden; max-width: none";
+        dialog.append(copy);
+        const whole = copy.getBoundingClientRect().width;
+        copy.remove();
+        const [r, label] = [s.getBoundingClientRect(), s.previousElementSibling!.getBoundingClientRect()];
+        return { name: s.getAttribute("aria-label"), width: r.width, whole, over: label.bottom <= r.top + 0.5, beside: label.right <= r.left && label.top < r.bottom };
+      }),
+    );
+    expect(ports.map((p) => p.name)).toEqual(["SWD: SWCLK", "SWD: SWDIO"]);
+    for (const p of ports) {
+      expect(p.width, `${p.name}: its widest option whole`).toBeGreaterThanOrEqual(p.whole - 0.5);
+      expect([p.over, p.beside], `${p.name}: its label over it, beside it`).toEqual([over, !over]);
+    }
+  });
+}
+
 test("a wire port's dropdown in its analysis's dialog puts it on another channel, firing tickwave-recipe once saved, and back; the name stays where it was; on the other port's channel, the dialog says why nothing decodes", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const d = await tab(view);
