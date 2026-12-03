@@ -75,17 +75,14 @@ pub fn recipe_of(
                     path.display()
                 );
             };
-            let tomls: Vec<&String> = (sidecar.files.keys())
-                .filter(|n| n.ends_with(".toml"))
-                .collect();
-            let [hand] = tomls[..] else {
-                bail!(
-                    "{}: its bundled sidecar holds {} TOML files, not one",
-                    path.display(),
-                    tomls.len()
-                );
+            let names = sidecar.files.keys().map(String::as_str);
+            let hand = match annotations::hand_written(names) {
+                Ok(hand) => hand.to_owned(),
+                Err(n) => bail!(
+                    "{}: its bundled sidecar holds {n} TOML files, not one",
+                    path.display()
+                ),
             };
-            let hand = hand.clone();
             let mut files = vec![(hand.clone(), sidecar.files[&hand].clone())];
             files.extend(sidecar.files.into_iter().filter(|(n, _)| *n != hand));
             (

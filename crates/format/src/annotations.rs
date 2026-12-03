@@ -686,6 +686,16 @@ pub fn generator_roles(text: &str) -> Vec<serde_json::Value> {
         .unwrap_or_default()
 }
 
+/// A sidecar's hand-written file among its files, by their names: its one TOML file. Where they
+/// hold none, or more than one, how many they hold, as a sidecar bundled holds one.
+pub fn hand_written<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<&'a str, usize> {
+    let mut tomls = names.into_iter().filter(|n| n.ends_with(".toml"));
+    match (tomls.next(), tomls.count()) {
+        (Some(one), 0) => Ok(one),
+        (first, rest) => Err(usize::from(first.is_some()) + rest),
+    }
+}
+
 /// The files a hand-written file includes, in its order; None when its TOML doesn't read or its
 /// `include` isn't a list of strings. Read through `toml_edit`, as the editor reads the file, so a
 /// converter that bundles and edits sidecars carries one TOML parser.
