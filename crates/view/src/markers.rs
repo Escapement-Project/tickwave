@@ -368,9 +368,9 @@ impl Recording {
         let parts = self.read_parts(file, &footer, &rows)?;
         let read = kept_lines(file, &parts)?;
         // Read whole, a bundle's hand-written file is there: `read_file_annotations` refuses a
-        // bundle without one. A file with no bundle has no part either, since `kept_lines`
-        // refuses a part whose generator has no file in the bundle.
-        let Some((hand, included)) = bundled(&file.files) else {
+        // bundle without one, or with more. A file with no bundle has no part either, since
+        // `kept_lines` refuses a part whose generator has no file in the bundle.
+        let Ok((hand, included)) = bundled(&file.files) else {
             return Ok(Markers::default());
         };
         let by_id: HashMap<&str, &Annotation> = read
@@ -410,7 +410,7 @@ impl Recording {
         }
         let file = self.file_annotations()?;
         let declared = match (self.finished(), bundled(&file.files)) {
-            (Some(f), Some((hand, included))) => Declared {
+            (Some(f), Ok((hand, included))) => Declared {
                 roles: annotations::roles(hand, &included).0,
                 view: annotations::view(hand, &f.footer().header).map_err(|p| p.join("; ")),
                 generators: annotations::generator_names(&included),
@@ -728,9 +728,12 @@ fn kept_lines<'a>(
     Ok(out)
 }
 
-/// The hand-written file of a bundle and its generator files.
+/// The hand-written file of a bundle and its generator files. A bundle that holds another number
+/// of TOML files than one is refused in the words of tickwave's command line.
 fn hand_and_included(files: &BTreeMap<String, String>) -> Result<(&str, Vec<Included<'_>>), Error> {
-    bundled(files).ok_or_else(|| Error::Annotations("the bundle holds no hand-written file".into()))
+    bundled(files).map_err(|n| {
+        Error::Annotations(format!("the bundled sidecar holds {n} TOML files, not one"))
+    })
 }
 
 /// Markers of the hand-written file's annotations, each arriving at its place in the file.

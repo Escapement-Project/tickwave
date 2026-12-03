@@ -633,3 +633,34 @@ fn a_later_minor_version_gives_the_same_markers_and_names_what_it_left_out() {
         ]
     );
 }
+
+/// A bundle's hand-written file is its one TOML file (FORMAT.md, "Annotations"). A bundle that
+/// holds two says so, and neither gives markers, the first by name no more than the other.
+#[test]
+fn a_bundle_holding_two_toml_files_says_so_and_gives_neither_ones_markers() {
+    let plain = written(100_000, &[], Some(BTreeMap::new()));
+    let footer = Footer::parse_file(&plain).unwrap();
+    let id = footer.header.content_id;
+    let hand = |mark: &str| {
+        format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\
+             [[annotation]]\nid = \"{mark}\"\nstart = 30\n"
+        )
+    };
+    let files = BTreeMap::from([
+        ("a.annotations.toml".to_owned(), hand("a")),
+        ("rec.annotations.toml".to_owned(), hand("h")),
+    ]);
+    let file = escapement_tickwave_format::bundle::bundle(&plain, &footer, files, 3).unwrap();
+    let rec = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();
+    let says = ": the bundled sidecar holds 2 TOML files, not one";
+    let err = rec.load_markers().unwrap_err().to_string();
+    assert!(err.ends_with(says), "{err}");
+    let err = rec
+        .try_markers(0..100_000, None, 10)
+        .unwrap_err()
+        .to_string();
+    assert!(err.ends_with(says), "{err}");
+    assert!(within(&rec, 0..100_000).is_empty());
+    assert!(rec.roles().is_err());
+}

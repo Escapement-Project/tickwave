@@ -579,7 +579,7 @@ fn a_bundle_that_does_not_resolve_fails_only_the_queries_that_ask_for_markers() 
         .query(&markers_query(), &cancel)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("no hand-written file"), "{err}");
+    assert!(err.contains("holds 0 TOML files, not one"), "{err}");
     let q = {
         let mut query = markers_query();
         query.markers = MarkerQuery::default();
@@ -628,9 +628,15 @@ fn load_markers_says_why_on_every_call_and_threads_read_the_bundle_once() {
             .try_markers(0..i64::MAX, None, 10)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("no hand-written file"), "call {call}: {err}");
+        assert!(
+            err.contains("holds 0 TOML files, not one"),
+            "call {call}: {err}"
+        );
         let err = rec.load_markers().unwrap_err().to_string();
-        assert!(err.contains("no hand-written file"), "call {call}: {err}");
+        assert!(
+            err.contains("holds 0 TOML files, not one"),
+            "call {call}: {err}"
+        );
     }
     assert!(rec.markers(0..i64::MAX, None, 10).entries.is_empty());
     assert_eq!(rec.markers_span(), None);

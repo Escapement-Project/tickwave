@@ -926,16 +926,13 @@ impl Bundling {
     }
 }
 
-/// The generator files among `files` that its hand-written file includes, in its order. None
-/// where no hand-written TOML file reads.
+/// The generator files among `files` that its hand-written file, its one TOML file, includes, in
+/// its order. None where they hold no TOML file or more than one, or its TOML doesn't read.
 fn included_generators(files: &BTreeMap<String, String>) -> Vec<String> {
-    let Some(hand) = files
-        .iter()
-        .find(|(name, _)| name.ends_with(".toml"))
-        .map(|(_, text)| text)
-    else {
+    let Ok(hand) = crate::annotations::hand_written(files.keys().map(String::as_str)) else {
         return Vec::new();
     };
+    let hand = &files[hand];
     let mut seen = std::collections::BTreeSet::new();
     crate::annotations::include_order(hand)
         .unwrap_or_default()
@@ -3628,6 +3625,20 @@ mod tests {
         match w.finish(10, &[10], finish(given)) {
             Err(WriteError::Bundle(e)) => assert_eq!(e, "rec.h.jsonl: provided but not included"),
             other => panic!("{other:?}"),
+        }
+        // The hand-written file is the files' one TOML file, never the first by name: beside a
+        // recipe, no file is the hand-written one, so none includes the generator file.
+        let mut beside = files("g");
+        beside.insert(
+            "z.recipe.toml".into(),
+            "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n".into(),
+        );
+        let mut w = writer();
+        w.standalone_line("g", line).unwrap();
+        match w.finish(10, &[10], finish(beside)) {
+            Err(WriteError::Bundle(e)) => assert_eq!(e, "rec.g.jsonl: provided but not included"),
+            Err(e) => panic!("{e}"),
+            Ok(_) => panic!("bundled, the hand-written file taken from beside a recipe"),
         }
     }
 

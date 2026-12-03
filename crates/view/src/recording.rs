@@ -1038,15 +1038,18 @@ fn markers_of(annotations: Vec<Annotation>) -> Vec<Marker> {
     markers
 }
 
-/// The hand-written file of a bundle and the files it includes.
-pub(crate) fn bundled(files: &BTreeMap<String, String>) -> Option<(&str, Vec<Included<'_>>)> {
-    let hand = files.iter().find(|(name, _)| name.ends_with(".toml"))?;
+/// The hand-written file of a bundle, its one TOML file, and the files it includes; or how many
+/// TOML files the bundle holds, where that isn't one.
+pub(crate) fn bundled(
+    files: &BTreeMap<String, String>,
+) -> Result<(&str, Vec<Included<'_>>), usize> {
+    let hand = annotations::hand_written(files.keys().map(String::as_str))?;
     let included = files
         .iter()
-        .filter(|(name, _)| *name != hand.0)
+        .filter(|(name, _)| name.as_str() != hand)
         .map(|(name, text)| Included { name, text })
         .collect();
-    Some((hand.1, included))
+    Ok((&files[hand], included))
 }
 
 impl Recording {
