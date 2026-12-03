@@ -605,9 +605,10 @@ reads; what the analysis takes from the decode record, in plain words with the w
 what it has decoded, or while it has decoded nothing, why where its channels tell (two ports on the
 same channel, or a port's channel with no edges in the recording); and beside each setting that
 differs from the recording's tables, their value. Under them are the sidecar's aliases of the
-analysis's items, with where each stands. Save makes the ports and settings changed one change. A
-value the decoder doesn't take is refused, naming the setting by its label and saying what it takes,
-and the dialog stays open with what was typed and the setting marked, to be put right.
+analysis's items, with where each stands. Save makes the ports and settings changed one change, and
+with none changed closes the dialog, changing nothing. A value the decoder doesn't take is refused,
+naming the setting by its label and saying what it takes, and the dialog stays open with what was
+typed and the setting marked, to be put right.
 
 A decoded track's name is a button over its name in the names column. While it has the pointer or
 the focus, a grip (⠿) and a ⋯ show after the name, over the start of its row's label, so the name

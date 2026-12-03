@@ -411,9 +411,10 @@ items, so for a decoded kind it shows a dash in place of the count.
 A track's name opens its analysis's dialog, on its form. The form says the decoder and what it
 reads, what the analysis takes from the recording's decode record, and what it has decoded. Then
 come its inputs and its settings. Where a setting differs from the recording's `[[decode]]` tables,
-their value shows beside it. Change what you need and press Save, which makes the changes as one. A
-value the decoder doesn't take is refused: the setting is marked with what it takes, and the dialog
-stays open. Reset puts every setting at its default. Cancel or Escape closes the dialog unchanged.
+their value shows beside it. Change what you need and press Save, which makes the changes as one.
+With nothing changed, Save closes the dialog and decodes nothing again. A value the decoder doesn't
+take is refused: the setting is marked with what it takes, and the dialog stays open. Reset puts
+every setting at its default. Cancel or Escape closes the dialog unchanged.
 
 A change decodes the analysis's chain again from the start. The window on screen decodes at once,
 ahead of that pass, and draws pale and dashed until the pass reaches it. The selection stays, and

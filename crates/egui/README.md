@@ -439,12 +439,13 @@ label, its key on hover, with its default beside it, what it does under it, and 
 from the recording's tables, their value. Under them, each of its items the sidecar cites, and
 whether it is current, pending or missing, and why.
 
-Save, or Enter in a field, makes the ports and settings one change; Reset puts every setting at its
-default, and Cancel or Escape closes the dialog, though Escape with one of its dropdowns open closes
-the dropdown alone. A value the decoder doesn't take is refused: the refusal names the setting by
-its label, the setting is marked with what it takes, and the dialog stays open. A setting changed
-decodes that analysis's chain again, and the window on screen at once, provisional until the pass
-reaches it; changed back to what the record holds, the chain takes the record again.
+Save, or Enter in a field, makes the ports and settings one change, and with none changed closes the
+dialog, changing nothing; Reset puts every setting at its default, and Cancel or Escape closes the
+dialog, though Escape with one of its dropdowns open closes the dropdown alone. A value the decoder
+doesn't take is refused: the refusal names the setting by its label, the setting is marked with what
+it takes, and the dialog stays open. A setting changed decodes that analysis's chain again, and the
+window on screen at once, provisional until the pass reaches it; changed back to what the record
+holds, the chain takes the record again.
 
 "Use the recording's settings", in the host's menu, puts the recording's tables back in place of
 the reader's analyses, in their order, and reads "Use my settings" until taken again, which puts the
