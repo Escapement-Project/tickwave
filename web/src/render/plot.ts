@@ -37,7 +37,8 @@ import {
   type DigitalColumns,
   type Grid,
 } from "./columns.ts";
-import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, trackName, type Box, type DecodedPaint, type KeptAnswers, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
+import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, trackName, type Box, type DecodedPaint, type DrawnTrack, type KeptAnswers, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
+import { reducedMotion } from "../face.ts";
 import { fitName } from "./fit.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
@@ -234,6 +235,8 @@ export const UNAVAILABLE = "unavailable to this version";
 const STRIPS = 8;
 /** A zoom step's ease, in milliseconds, in a view and an inset. */
 export const EASE_MS = 150;
+/** Opacity of a track the reader is moving, at the place it would land. */
+const MOVING_ALPHA = 0.4;
 /** A frame at 60 Hz, in milliseconds: a view whose draws take longer can't ease a step at 60 fps. */
 export const FRAME_MS = 1000 / 60;
 /** How long a read may run before the element says it is still loading. */
@@ -374,6 +377,20 @@ export class Plot {
   /** The places in `tracksShown` in the order the tracks lay out, top down: each place once.
    * Null lays them out in their places' order. */
   trackOrder: readonly number[] | null = null;
+  /** While the reader moves a track by its grip: the order the tracks lay out in meanwhile, in
+   * place of `trackOrder`, and the ids of those drawn faded, at the place they would land. */
+  trackPreview: { readonly order: readonly number[]; readonly faded: ReadonlySet<string> } | null = null;
+  /** The tracks' ids in the order the last layout gave them. */
+  #trackSequence: string | null = null;
+  /** Each track's top as the last frame drew it, by its id. */
+  #trackDrawn = new Map<string, number>();
+  /** Tracks sliding to the rows a new order gave them: since when, and how far each was from its
+   * row as it began, by id. */
+  #trackSlide: { readonly t0: number; readonly from: ReadonlyMap<string, number> } | null = null;
+  /** Tracks fading to an opacity: from what, to what and since when, by id. One at 1 has none. */
+  readonly #trackFade = new Map<string, { readonly from: number; readonly to: number; readonly t0: number }>();
+  /** Whether the last frame drew a track on its way to its row or its opacity. */
+  #tracksMoving = false;
   /** What each track draws, as the decode last answered for it. */
   trackAnswers: readonly (TrackAnswer | null)[] = [];
   /** What the tracks drew before the last answer, drawn under it outside its window while the
@@ -699,7 +716,7 @@ export class Plot {
     // sizes the canvas and draws it, once, rather than a task before it.
     this.#held = !this.#ready() || (this.#held && !this.#inFrame);
     if (this.tracksShown.length > 0) top += TRACKS_GAP;
-    const order = this.trackOrder ?? this.tracksShown.map((_, k) => k);
+    const order = this.trackPreview?.order ?? this.trackOrder ?? this.tracksShown.map((_, k) => k);
     const decoded = order.flatMap((analysis) => {
       const spec = this.tracksShown[analysis];
       if (!spec) return [];
@@ -707,6 +724,7 @@ export class Plot {
       top += row.height;
       return [row];
     });
+    this.#slideTracks(decoded);
     const axisTop = top + 2;
     this.layout = {
       width,
@@ -842,6 +860,64 @@ export class Plot {
     this.invalidate();
   }
 
+  /** Where a layout puts the tracks in another order, each slides from where the last frame drew
+   * it to its row over EASE_MS, so the reader sees where each went (`#tracksNow`). */
+  #slideTracks(rows: readonly TrackRow[]): void {
+    const sequence = rows.map((r) => r.spec.id).join("\n");
+    const was = this.#trackSequence;
+    this.#trackSequence = sequence;
+    if (was === null || was === sequence) return;
+    const from = new Map<string, number>();
+    for (const r of rows) {
+      const drawn = this.#trackDrawn.get(r.spec.id);
+      if (drawn !== undefined && drawn !== r.top) from.set(r.spec.id, drawn - r.top);
+    }
+    this.#trackSlide = from.size > 0 ? { t0: performance.now(), from } : null;
+  }
+
+  /** The tracks as this frame draws them: each on its way to its row, quick at first, and to its
+   * opacity, faded where the reader is moving it. One under way asks for the next frame. Each is
+   * where it is going at once where the page asks for less motion, and while the draws are `slow`,
+   * as an ease ends. */
+  #tracksNow(rows: readonly TrackRow[]): DrawnTrack[] {
+    const now = performance.now();
+    const done = (t0: number) => now - t0 >= EASE_MS || this.slow || reducedMotion();
+    const eased = (t0: number) => 1 - (1 - Math.min(1, (now - t0) / EASE_MS)) ** 3;
+    const slide = this.#trackSlide && !done(this.#trackSlide.t0) ? this.#trackSlide : null;
+    this.#trackSlide = slide;
+    const faded = this.trackPreview?.faded;
+    const drawn = new Map<string, number>();
+    let moving = slide !== null;
+    const out = rows.map((r) => {
+      const id = r.spec.id;
+      const top = r.top + (slide?.from.get(id) ?? 0) * (1 - (slide ? eased(slide.t0) : 1));
+      drawn.set(id, top);
+      const to = faded?.has(id) ? MOVING_ALPHA : 1;
+      let fade = this.#trackFade.get(id);
+      const at = fade ? fade.from + (fade.to - fade.from) * eased(fade.t0) : 1;
+      if ((fade?.to ?? 1) !== to) {
+        fade = { from: at, to, t0: now };
+        this.#trackFade.set(id, fade);
+      }
+      let alpha = to;
+      if (fade && !done(fade.t0)) {
+        alpha = fade.from + (fade.to - fade.from) * eased(fade.t0);
+        moving = true;
+      } else if (to === 1) this.#trackFade.delete(id);
+      return { ...r, top, alpha };
+    });
+    for (const id of this.#trackFade.keys()) if (!drawn.has(id)) this.#trackFade.delete(id);
+    this.#trackDrawn = drawn;
+    this.#tracksMoving = moving;
+    if (moving) this.invalidate();
+    return out;
+  }
+
+  /** Where the last frame drew track `id`'s top: on its way to its row while it slides. */
+  drawnTrackTop(id: string): number | undefined {
+    return this.#trackDrawn.get(id);
+  }
+
   // Frames -------------------------------------------------------------------------------------
 
   /** The name channel `c` shows under: the page's for it, else its recorded one. */
@@ -885,7 +961,7 @@ export class Plot {
 
   /** Whether the view is where it is going, and every row has the data it wants there. */
   get settled(): boolean {
-    if (this.#ease) return false;
+    if (this.#ease || this.#trackSlide || this.#tracksMoving) return false;
     const per = this.#perColumn();
     return this.tracks.every((t) => t.settled(this.view.start, this.view.end, per)) && this.tracksSettled();
   }
@@ -963,7 +1039,7 @@ export class Plot {
         ? drawTracks({
             ctx,
             palette: p,
-            rows: l.decoded,
+            rows: this.#tracksNow(l.decoded),
             answers: this.trackAnswers,
             kept: this.trackKept,
             plotLeft: l.plotLeft,

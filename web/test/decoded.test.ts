@@ -68,7 +68,7 @@ function bands(counts: number[], per: number, provisional = false): Fill[] {
 function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, provisional = false): Fill[] {
   const { ctx, fills } = recorder();
   const count = rows[0].counts.length;
-  const row: TrackRow = { analysis: 0, spec: { label: "SWD", lanes, parts, rows: [], spans: [], roles: [] }, top: 0, height: (lanes + Number(parts)) * LANE_PX };
+  const row: TrackRow = { analysis: 0, spec: { id: "swd", label: "SWD", lanes, parts, rows: [], spans: [], roles: [] }, top: 0, height: (lanes + Number(parts)) * LANE_PX };
   const lane: LaneAnswer = {
     analysis: 0,
     settled: null,
@@ -81,7 +81,7 @@ function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, p
   const d: DrawTracks = {
     ctx,
     palette,
-    rows: [row],
+    rows: [{ ...row, alpha: 1 }],
     answers: [{ lane, columns: { x0: 0, per, count } }],
     plotLeft: 0,
     plotRight: count,
@@ -177,11 +177,11 @@ interface Drawn {
  * drawn in a names column ending at `plotLeft`, by the name; a name left off is missing. */
 function names(label: string, row: string, second: string, plotLeft: number): Map<string, Drawn> {
   const { ctx, texts } = recorder();
-  const spec = { label, lanes: 2, parts: false, rows: [[0, row], [1, second]] as const, spans: [], roles: [] };
+  const spec = { id: "a", label, lanes: 2, parts: false, rows: [[0, row], [1, second]] as const, spans: [], roles: [] };
   const d: DrawTracks = {
     ctx,
     palette,
-    rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX }],
+    rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX, alpha: 1 }],
     answers: [null],
     plotLeft,
     plotRight: plotLeft + 200,
@@ -209,11 +209,11 @@ function names(label: string, row: string, second: string, plotLeft: number): Ma
 
 test("a wire analysis's parts row is named in the names column, in a lane of its own", () => {
   const { ctx, texts } = recorder();
-  const spec: TrackSpec = { label: "SWD", lanes: 1, parts: true, rows: [[0, "t"]], spans: [], roles: [] };
+  const spec: TrackSpec = { id: "swd", label: "SWD", lanes: 1, parts: true, rows: [[0, "t"]], spans: [], roles: [] };
   drawTracks({
     ctx,
     palette,
-    rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX }],
+    rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX, alpha: 1 }],
     answers: [null],
     plotLeft: 200,
     plotRight: 400,
@@ -277,9 +277,9 @@ test("a track's name and its first row's keep apart in a names column narrower t
 });
 
 /** SWD's track: one lane a row, and its parts row. */
-const SWD: TrackSpec = { label: "SWD", lanes: 4, parts: true, rows: [[0, "transfers"], [1, "parts"], [2, "after ack"], [3, "errors"]], spans: [], roles: [] };
+const SWD: TrackSpec = { id: "swd", label: "SWD", lanes: 4, parts: true, rows: [[0, "transfers"], [1, "parts"], [2, "after ack"], [3, "errors"]], spans: [], roles: [] };
 /** SWD's sessions: groups and data three lanes each. */
-const SESSIONS: TrackSpec = { label: "SWD sessions", lanes: 8, parts: false, rows: [[0, "sessions"], [1, "groups"], [4, "transfers"], [5, "data"]], spans: [[1, 3], [5, 3]], roles: [] };
+const SESSIONS: TrackSpec = { id: "sessions", label: "SWD sessions", lanes: 8, parts: false, rows: [[0, "sessions"], [1, "groups"], [4, "transfers"], [5, "data"]], spans: [[1, 3], [5, 3]], roles: [] };
 
 /** An item of row `row` (its first lane) on lane `lane`, from `start` to `end`. */
 const item = (row: number, lane: number | null, start = 0, end = 10): ItemAnswer => ({
@@ -331,7 +331,7 @@ test("a row of more than one lane is bracketed beside the plot down its lanes, n
     drawTracks({
       ctx,
       palette,
-      rows: [{ analysis: 0, spec, top: 0, height: spec.lanes * LANE_PX }],
+      rows: [{ analysis: 0, spec, top: 0, height: spec.lanes * LANE_PX, alpha: 1 }],
       answers: [null],
       plotLeft: 200,
       plotRight: 400,
@@ -357,7 +357,7 @@ test("a row of more than one lane is bracketed beside the plot down its lanes, n
     [188, 3, 1, palette.ink2],
   ]);
   // ADIv5's one row, unnamed, on two lanes.
-  assert.deepEqual(bracket({ label: "ADIv5", lanes: 2, parts: false, rows: [], spans: [[0, 2]], roles: [] }), [
+  assert.deepEqual(bracket({ id: "adiv5", label: "ADIv5", lanes: 2, parts: false, rows: [], spans: [[0, 2]], roles: [] }), [
     [3, 1, 42, palette.ink2],
     [3, 3, 1, palette.ink2],
     [44, 3, 1, palette.ink2],
@@ -394,7 +394,7 @@ test("a crowded track draws its summary rows' items as boxes beside its other ro
     const d: DrawTracks = {
       ctx,
       palette,
-      rows: [{ analysis: 0, spec: SESSIONS, top: 0, height: SESSIONS.lanes * LANE_PX }],
+      rows: [{ analysis: 0, spec: SESSIONS, top: 0, height: SESSIONS.lanes * LANE_PX, alpha: 1 }],
       answers: [{ lane, columns: { x0: 0, per: 25, count: 4 } }],
       plotLeft: 0,
       plotRight: 100,

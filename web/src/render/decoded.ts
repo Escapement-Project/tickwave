@@ -38,6 +38,8 @@ export const PARTS_ROW = "bits";
  * named row by its first lane, each row of more than one lane by its first lane and its lanes, and
  * its roles by place, as the decode worker binds it. */
 export interface TrackSpec {
+  /** The analysis's id, which its track keeps when the analyses are bound again. */
+  readonly id: string;
   readonly label: string;
   readonly lanes: number;
   readonly parts: boolean;
@@ -52,6 +54,11 @@ export interface TrackRow {
   readonly spec: TrackSpec;
   readonly top: number;
   readonly height: number;
+}
+
+/** A track as a frame draws it: where it is on its way to its row, and how opaque. */
+export interface DrawnTrack extends TrackRow {
+  readonly alpha: number;
 }
 
 /** What a track draws: the worker's answer for an analysis, with the columns it counted in. */
@@ -198,7 +205,7 @@ export function countedAt(answer: TrackAnswer | null, x: number, xAt: (tick: num
 export interface DrawTracks {
   readonly ctx: CanvasRenderingContext2D;
   readonly palette: Palette;
-  readonly rows: readonly TrackRow[];
+  readonly rows: readonly DrawnTrack[];
   readonly answers: readonly (TrackAnswer | null)[];
   /** The answer drawn before, where the view still shows what it drew outside the last's window. */
   readonly kept?: KeptAnswers | null;
@@ -216,10 +223,15 @@ export interface DrawTracks {
   readonly selected: Picked | null;
 }
 
-/** Draws every track; the boxes drawn, for the pointer. */
+/** Draws every track, each at its opacity; the boxes drawn, for the pointer. */
 export function drawTracks(d: DrawTracks): Box[] {
   const boxes: Box[] = [];
-  for (const row of d.rows) drawTrack(d, row.analysis, row, d.answers[row.analysis] ?? null, boxes);
+  for (const row of d.rows) {
+    d.ctx.save();
+    d.ctx.globalAlpha = row.alpha;
+    drawTrack(d, row.analysis, row, d.answers[row.analysis] ?? null, boxes);
+    d.ctx.restore();
+  }
   return boxes;
 }
 
@@ -250,6 +262,7 @@ function keptTrack(d: DrawTracks, k: number, row: TrackRow, kept: KeptAnswers, a
     for (const i of old?.lane.items ?? []) held.add(keyId(i.key));
   }
   const { ctx } = d;
+  const alpha = ctx.globalAlpha;
   for (const { old, newer, held } of layers.reverse()) {
     const lane = { ...old.lane, items: old.lane.items?.filter((i) => !held.has(keyId(i.key))) };
     for (const [x0, x1] of outsideX(d, newer)) {
@@ -258,10 +271,10 @@ function keptTrack(d: DrawTracks, k: number, row: TrackRow, kept: KeptAnswers, a
       ctx.beginPath();
       ctx.rect(x0, row.top, x1 - x0, row.height);
       ctx.clip();
-      if (lane.provisional) ctx.globalAlpha = PALE;
+      if (lane.provisional) ctx.globalAlpha = alpha * PALE;
       if (lane.density) density(there, row, { ...old, lane });
       if (lane.items) items(there, k, row, lane, boxes);
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = alpha;
       ctx.fillStyle = d.palette.wash;
       for (const [from, to] of lane.lost) {
         const l = Math.max(x0, d.xAt(from));
@@ -340,7 +353,7 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
   if (answer) {
     const a = answer.lane;
     ctx.save();
-    if (a.provisional) ctx.globalAlpha = PALE;
+    if (a.provisional) ctx.globalAlpha *= PALE;
     if (a.density) density(d, row, answer);
     // A crowded track's rows of summary kinds, beside the others' counts.
     if (a.items) items(d, k, row, a, boxes);
@@ -368,7 +381,7 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
 function hatch(d: DrawTracks, row: TrackRow, x0: number): void {
   const { ctx, palette: p, plotRight } = d;
   ctx.save();
-  ctx.globalAlpha = PALE * 0.25;
+  ctx.globalAlpha *= PALE * 0.25;
   ctx.fillStyle = p.ink2;
   ctx.fillRect(x0, row.top, plotRight - x0, row.height);
   ctx.restore();

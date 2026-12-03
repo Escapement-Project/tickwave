@@ -1035,6 +1035,136 @@ test("a track moved from its ⋯, by its grip's keys and by a drag fires tickwav
   expect(await binds()).toBe(bound);
 });
 
+/** The example's sidecar with SWD's sessions under its wire analysis and a clock on SWCLK beside
+ * it: the clock and SWD move among each other, the sessions with SWD. */
+const THREE = () =>
+  OPEN_SIDECAR.replace(
+    'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n',
+    'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n\n[[decode]]\nid = "clock"\ndecoder = "clock"\nversion = 1\ninputs = { clock = "SWCLK" }\n',
+  );
+
+async function openThree(page: Page): Promise<Locator> {
+  await page.route("**/fixtures/three.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: THREE() }));
+  const view = await open(page, `src=fixtures/identify-swd.tickwave&annotations=fixtures/three.annotations.toml&window=${READ.start}%20${READ.end}`);
+  await expect.poll(() => decoders(view)).toHaveLength(3);
+  await settled(view);
+  return view;
+}
+
+/** The tracks' names, top down, as their controls are placed. */
+const trackOrder = (view: Locator) =>
+  view.locator(".track-name").evaluateAll((es) =>
+    es.map((e) => [e.querySelector("button.name")!.getAttribute("aria-label")!, (e as HTMLElement).offsetTop] as const).toSorted((a, b) => a[1] - b[1]).map(([n]) => n),
+  );
+
+const grip = (view: Locator, label: string) => row(view, label).locator("..").locator(".track-grip");
+
+/** Starts recording track `label`'s top, as its controls are placed, each frame it changes. */
+const watchTop = (view: Locator, label: string) =>
+  view.evaluate((v, label) => {
+    const w = window as unknown as { tops: number[] };
+    w.tops = [];
+    const box = [...v.shadowRoot!.querySelectorAll<HTMLElement>(".track-name")].find((e) => e.querySelector("button.name")?.getAttribute("aria-label") === label)!;
+    const frame = () => {
+      const top = parseFloat(box.style.top);
+      if (w.tops.at(-1) !== top) w.tops.push(top);
+      requestAnimationFrame(frame);
+    };
+    frame();
+  }, label);
+const tops = (page: Page) => page.evaluate(() => (window as unknown as { tops: number[] }).tops);
+
+/** Presses track `label`'s grip and moves the pointer, held, to `y`. */
+async function dragGrip(page: Page, view: Locator, label: string, y: number): Promise<void> {
+  await row(view, label).hover();
+  const g = (await grip(view, label).boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(g.x + g.width / 2, y, { steps: 6 });
+}
+
+test("a track's grip with nothing to move among, as the only decoder reading what it reads, shows dimmed and says why; a drag of it moves nothing and fires no tickwave-recipe", async ({ page }) => {
+  const view = await open(page, `src=${SESSIONS}&window=${READ.start}%20${READ.end}`);
+  await expect.poll(() => decoders(view)).toHaveLength(2);
+  await expect(grip(view, "SWD")).toHaveAttribute("aria-disabled", "true");
+  await expect(grip(view, "SWD")).toHaveAttribute("title", "Nothing to move SWD among: no other decoder reads the channels");
+  await expect(grip(view, "SWD sessions")).toHaveAttribute("aria-disabled", "true");
+  await expect(grip(view, "SWD sessions")).toHaveAttribute("title", "Nothing to move SWD sessions among: no other decoder reads SWD");
+  const top = (await row(view, "SWD").boundingBox())!.y;
+  await dragGrip(page, view, "SWD sessions", top);
+  await page.mouse.up();
+  await settled(view);
+  expect(await trackOrder(view)).toEqual(["SWD", "SWD sessions"]);
+  expect(await recipes(page)).toEqual([]);
+});
+
+test("a track dragged by its grip shows, faded, where it would land before it's let go, those under it with it, and fires nothing until then; let go, it lands there opaque; Escape puts it back", async ({ page }) => {
+  // Each track's name as last drawn, with the opacity it drew at.
+  await page.addInitScript(() => {
+    const w = window as unknown as { alphas: Record<string, number> };
+    w.alphas = {};
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, ...rest: number[]) {
+      if (x === 6 && this.textAlign === "left") w.alphas[text] = this.globalAlpha;
+      return (fill as (...a: unknown[]) => void).call(this, text, x, y, ...rest);
+    };
+  });
+  const alpha = (label: string) => page.evaluate((l) => (window as unknown as { alphas: Record<string, number> }).alphas[l], label);
+  const view = await openThree(page);
+  expect(await trackOrder(view)).toEqual(["SWD", "SWD sessions", "Clock"]);
+  // The clock's grip held over SWD's first lane, above its track's middle.
+  await dragGrip(page, view, "Clock", (await row(view, "SWD").boundingBox())!.y);
+  await expect.poll(() => trackOrder(view)).toEqual(["Clock", "SWD", "SWD sessions"]);
+  await expect.poll(() => alpha("Clock")).toBeLessThan(1);
+  expect(await alpha("SWD")).toBe(1);
+  expect(await recipes(page)).toEqual([]);
+  // Let go, it stays where it was shown, while the move is made and after.
+  await settled(view);
+  await watchTop(view, "Clock");
+  await page.mouse.up();
+  await expect.poll(() => recipes(page).then((r) => r.length)).toBe(1);
+  expect((await recipes(page))[0].indexOf('id = "clock"')).toBeLessThan((await recipes(page))[0].indexOf('id = "wire"'));
+  expect(await trackOrder(view)).toEqual(["Clock", "SWD", "SWD sessions"]);
+  await settled(view);
+  expect(await tops(page)).toHaveLength(1);
+  expect(await alpha("Clock")).toBe(1);
+  // SWD's grip held over the clock: SWD and its sessions, faded, above it; Escape, and they're back.
+  await dragGrip(page, view, "SWD", (await row(view, "Clock").boundingBox())!.y);
+  await expect.poll(() => trackOrder(view)).toEqual(["SWD", "SWD sessions", "Clock"]);
+  await expect.poll(() => alpha("SWD sessions")).toBeLessThan(1);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => trackOrder(view)).toEqual(["Clock", "SWD", "SWD sessions"]);
+  await page.mouse.up();
+  await settled(view);
+  expect(await alpha("SWD")).toBe(1);
+  expect(await alpha("SWD sessions")).toBe(1);
+  expect((await recipes(page)).length).toBe(1);
+});
+
+test("tracks slide to a new order over a few frames, quick at first; at once where the reader asks for less motion", async ({ page }) => {
+  const view = await openThree(page);
+  await watchTop(view, "Clock");
+  await row(view, "Clock").focus();
+  await page.keyboard.press("Tab");
+  await expect(grip(view, "Clock")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(() => trackOrder(view)).toEqual(["Clock", "SWD", "SWD sessions"]);
+  await settled(view);
+  const slid = await tops(page);
+  expect(slid.length, JSON.stringify(slid)).toBeGreaterThan(3);
+  for (let i = 1; i < slid.length; i++) expect(slid[i], JSON.stringify(slid)).toBeLessThan(slid[i - 1]);
+  // Quick at first: the first half of the way in fewer steps than the second.
+  const half = (slid[0] + slid.at(-1)!) / 2;
+  expect(slid.findIndex((t) => t <= half), JSON.stringify(slid)).toBeLessThan(slid.length / 2);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await watchTop(view, "Clock");
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => trackOrder(view)).toEqual(["SWD", "SWD sessions", "Clock"]);
+  await settled(view);
+  // The sampler may read the slide's last frame, a fraction of a pixel short, before the one after.
+  expect((await tops(page)).map(Math.round)).toEqual([Math.round(slid.at(-1)!), slid[0]]);
+});
+
 /** SWD and its sessions, as Escapement's SWD view shows them. */
 const SESSIONS = "fixtures/sessions.bundle.tickwave";
 

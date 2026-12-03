@@ -131,6 +131,8 @@ canvas { display: block; }
   border: 1px solid var(--hair, GrayText); border-radius: 4px; background: var(--page, Canvas); color: var(--ink, CanvasText); }
 .track-name > .track-grip { width: ${TRACK_GRIP_PX}px; cursor: grab; touch-action: none; }
 .track-name > .track-grip.dragging { cursor: grabbing; }
+/* Dimmed as a menu's item that can't be chosen is, but opaque: it lies over the track's name. */
+.track-name > .track-grip[aria-disabled=true] { cursor: default; color: color-mix(in srgb, var(--ink, CanvasText) 45%, var(--page, Canvas)); }
 .track-name > .menu-button { width: ${TRACK_MORE_PX}px; }
 /* And while its menu is open, whose list lies outside it, so the focus can come back to the ⋯. */
 .track-name:hover > .track-grip, .track-name:focus-within > .track-grip, .track-name.moving > .track-grip,
@@ -434,8 +436,8 @@ export class TickwaveView extends TickwaveElement {
   readonly #dialog: DecoderDialog;
   /** The toolbar's ⋯ menu: what opens the dialog to add a decoder gets the focus back. */
   #more: Menu | null = null;
-  /** Each decoded track's controls over its name, by its analysis's id. */
-  readonly #trackNames = new Map<string, { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu }>();
+  /** Each decoded track's controls over its name, by its analysis's id, and the top they're at. */
+  readonly #trackNames = new Map<string, { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number }>();
   readonly #recordLine: HTMLElement;
   #key!: HTMLElement;
   /** What the key shows: the roles it was built from, and the palette. */
@@ -591,6 +593,7 @@ export class TickwaveView extends TickwaveElement {
       fail: (e) => this.fail(e),
     });
     this.#plot.onDraw = () => {
+      this.#followTrackNames();
       this.#drawn();
       this.#rehover();
       this.#editor.placeTrims();
@@ -1182,6 +1185,7 @@ export class TickwaveView extends TickwaveElement {
     const plot = this.#plot;
     plot.tracksShown = [];
     plot.trackOrder = null;
+    plot.trackPreview = null;
     this.#trackIds = [];
     plot.trackAnswers = [];
     plot.trackKept = null;
@@ -1219,6 +1223,8 @@ export class TickwaveView extends TickwaveElement {
         // What was drawn before a change of the analyses stands for none of them now.
         plot.trackKept = decode.kept;
         plot.decodedPaint = decode.paint;
+        // A track being moved was placed among analyses that may be others now.
+        plot.trackPreview = null;
         this.#tracksOf(decode);
         this.#placeTrackNames();
         void this.#reselect(decode);
@@ -1959,7 +1965,8 @@ export class TickwaveView extends TickwaveElement {
         this.root.append(t.more.list);
       }
       const width = Math.max(this.#plot.trackNameWidth(row.spec), TRACK_NAME_PX);
-      t.box.style.top = `${row.top}px`;
+      t.top = this.#plot.drawnTrackTop(info.id) ?? row.top;
+      t.box.style.top = `${t.top}px`;
       t.box.style.height = `${LANE_PX}px`;
       const grip = NAME_LEFT + width + 2;
       const more = grip + TRACK_GRIP_PX + 2;
@@ -1969,7 +1976,12 @@ export class TickwaveView extends TickwaveElement {
       t.name.setAttribute("aria-label", info.label);
       t.name.title = `${info.label}: its ports and settings`;
       t.grip.setAttribute("aria-label", `Move ${info.label}`);
-      t.grip.title = `Move ${info.label}: drag it up or down, or press ↑ or ↓`;
+      // A track alone among those reading what it reads has nowhere to move to.
+      const alone = (this.#siblingsOf(info.id)?.siblings.length ?? 0) < 2;
+      if (alone) t.grip.setAttribute("aria-disabled", "true");
+      else t.grip.removeAttribute("aria-disabled");
+      const reads = info.reads === null ? "the channels" : (a!.analyses[info.reads]?.label ?? "its input");
+      t.grip.title = alone ? `Nothing to move ${info.label} among: no other decoder reads ${reads}` : `Move ${info.label}: drag it up or down, or press ↑ or ↓`;
       t.grip.style.left = `${grip}px`;
       t.more.button.style.left = `${more}px`;
       t.more.button.setAttribute("aria-label", `More for ${info.label}`);
@@ -2004,7 +2016,7 @@ export class TickwaveView extends TickwaveElement {
     await this.#readerChange((d) => d.change({ move: { analysis: at.k, to: place } }));
   }
 
-  #trackName(id: string): { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu } {
+  #trackName(id: string): { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number } {
     const box = el("div", "track-name");
     box.setAttribute("part", "track-name");
     const grip = el("button", "track-grip", "⠿");
@@ -2059,41 +2071,125 @@ export class TickwaveView extends TickwaveElement {
       e.preventDefault();
       open();
     });
+    // A drag up or down: the track, faded, takes the place among its siblings of the rows the
+    // pointer is past, by their middles as they were when it began, the tracks between sliding
+    // aside; let go, it lands there. Escape puts it back.
+    let drag: { pointer: number; y: number; moved: boolean; middles: number[] } | null = null;
+    const placeOf = (d: { middles: number[] }, clientY: number) => {
+      const y = clientY - this.#plotBox.getBoundingClientRect().top;
+      return d.middles.filter((m) => m < y).length;
+    };
+    const stop = () => {
+      drag = null;
+      grip.classList.remove("dragging");
+      box.classList.remove("moving");
+    };
     grip.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && drag) {
+        e.preventDefault();
+        grip.releasePointerCapture(drag.pointer);
+        stop();
+        this.#previewTrack(id, null);
+        return;
+      }
       if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
       e.preventDefault();
       const at = this.#siblingsOf(id);
       if (at) void this.#moveTrack(id, at.siblings.indexOf(at.k) + (e.key === "ArrowUp" ? -1 : 1));
     });
-    // A drag up or down: let go, it takes the place among its siblings of the rows the pointer is
-    // past, by their middles.
-    let drag: number | null = null;
     grip.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
-      drag = e.pointerId;
-      grip.setPointerCapture(e.pointerId);
-      grip.classList.add("dragging");
-      box.classList.add("moving");
-    });
-    const end = (e: PointerEvent) => {
-      if (drag !== e.pointerId) return;
-      drag = null;
-      grip.classList.remove("dragging");
-      box.classList.remove("moving");
       const at = this.#siblingsOf(id);
       const l = this.#plot.layout;
-      if (!at || !l || e.type === "pointercancel") return;
-      const y = e.clientY - this.#plotBox.getBoundingClientRect().top;
+      if (e.button !== 0 || !at || at.siblings.length < 2 || !l) return;
       const middle = (k: number) => {
         const r = l.decoded.find((x) => x.analysis === k);
         return r ? r.top + r.height / 2 : Infinity;
       };
-      const to = at.siblings.filter((k) => k !== at.k && middle(k) < y).length;
-      void this.#moveTrack(id, to);
+      drag = { pointer: e.pointerId, y: e.clientY, moved: false, middles: at.siblings.filter((k) => k !== at.k).map(middle) };
+      grip.setPointerCapture(e.pointerId);
+      grip.classList.add("dragging");
+      box.classList.add("moving");
+    });
+    grip.addEventListener("pointermove", (e) => {
+      if (drag?.pointer !== e.pointerId) return;
+      if (!drag.moved && Math.abs(e.clientY - drag.y) < DRAG_PX) return;
+      drag.moved = true;
+      this.#previewTrack(id, placeOf(drag, e.clientY));
+    });
+    const end = (e: PointerEvent) => {
+      if (drag?.pointer !== e.pointerId) return;
+      const d = drag;
+      stop();
+      if (d.moved && e.type === "pointerup") void this.#landTrack(id, placeOf(d, e.clientY));
+      else this.#previewTrack(id, null);
     };
     grip.addEventListener("pointerup", end);
     grip.addEventListener("pointercancel", end);
-    return { box, grip, name, more };
+    return { box, grip, name, more, top: 0 };
+  }
+
+  /** Shows analysis `id`'s track, and those under it, faded at place `to` among its siblings, the
+   * tracks between sliding aside; null puts every track back in the order the decode gives. */
+  #previewTrack(id: string, to: number | null): void {
+    const a = this.#decode?.analyses;
+    const at = this.#siblingsOf(id);
+    const plot = this.#plot;
+    if (to === null || !a || !at) {
+      if (plot.trackPreview === null) return;
+      plot.trackPreview = null;
+      this.#layout(true);
+      return;
+    }
+    // Whether analysis `j` reads `k`, at any remove.
+    const under = (j: number, k: number) => {
+      for (let r = a.analyses[j]?.reads ?? null; r !== null; r = a.analyses[r]?.reads ?? null) if (r === k) return true;
+      return false;
+    };
+    const block = a.order.filter((j) => j === at.k || under(j, at.k));
+    const rest = a.order.filter((j) => !block.includes(j));
+    const others = at.siblings.filter((j) => j !== at.k);
+    // Before the sibling at `to`, or after the last sibling and those under it.
+    let i = rest.length;
+    if (to < others.length) i = rest.indexOf(others[to]);
+    else if (others.length > 0) {
+      const last = others[others.length - 1];
+      i = rest.indexOf(last) + 1;
+      while (i < rest.length && under(rest[i], last)) i++;
+    }
+    const order = [...rest.slice(0, i), ...block, ...rest.slice(i)];
+    const faded = new Set(block.map((j) => a.analyses[j].id));
+    const was = plot.trackPreview;
+    if (was && was.order.join() === order.join() && [...was.faded].join() === [...faded].join()) return;
+    plot.trackPreview = { order, faded };
+    this.#layout(true);
+  }
+
+  /** Lands a dragged track at place `to` among its siblings: its preview's order stays, opaque,
+   * until the move is made, so the tracks don't go back first; refused, they slide back. */
+  async #landTrack(id: string, to: number): Promise<void> {
+    const plot = this.#plot;
+    const preview = plot.trackPreview;
+    if (preview) {
+      plot.trackPreview = { order: preview.order, faded: new Set() };
+      plot.invalidate();
+    }
+    const landing = plot.trackPreview;
+    try {
+      await this.#moveTrack(id, to);
+    } finally {
+      if (plot.trackPreview === landing) this.#previewTrack(id, null);
+    }
+  }
+
+  /** Each track's controls over its name where the frame drew it: with it as it slides to its
+   * row. */
+  #followTrackNames(): void {
+    for (const [id, t] of this.#trackNames) {
+      const top = this.#plot.drawnTrackTop(id);
+      if (top === undefined || top === t.top) continue;
+      t.top = top;
+      t.box.style.top = `${top}px`;
+    }
   }
 
   // Row heights ----------------------------------------------------------------------------------
