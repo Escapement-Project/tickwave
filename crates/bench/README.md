@@ -1,35 +1,46 @@
 # escapement-tickwave-bench
 
-Instruction-count benches for the writer, repair and the view, run under Callgrind by
+These are instruction-count benches for the writer, repair and the view, run under Callgrind by
 [gungraun](https://github.com/gungraun/gungraun). Each bench covers one pattern that has cost a
-round of measurement on full-size captures: the per-item path, a block whose edge step shrinks late,
-a flush after a long idle span, a snapshot with marker lines pending, taken as an update or made
-live, one compression slice of each kind of data, repair of a cut file, warm and cold queries,
-statistics that sum each sample, markers by range, edges read back block by block (from one line
-changing at irregular times, from eight such lines and from one of them, from a clock and from SWD),
-a decoder's input merged from a running clock's channels and from eight lines that often change at
-one tick, the rows of summary kinds a crowded track draws among 100,000 summaries, and a frame of
-egui's graph, a decode's tracks and the paint of who drives each wire included, that paint also in
-the host's colour for each driver, zoomed out and in, and the probe's reading with the pointer
-resting or moved. All of them run in about six minutes. From run to run a count moves by up to 0.2 %
-in egui's frames and 0.1 % in repair, and by a few hundredths of a percent or less in the rest, so a
-change of a percent shows in every one. Confirm a change on full-size captures before you trust it:
-counts don't model the page cache, the other threads or the 2 ms bound on a writer's call.
+round of measurement on full-size captures:
+
+- the per-item path;
+- a block whose edge step shrinks late;
+- a flush after a long idle span;
+- a snapshot with marker lines pending, taken as an update or made live;
+- one compression slice of each kind of data;
+- repair of a cut file;
+- warm and cold queries;
+- statistics that sum each sample;
+- markers by range;
+- edges read back block by block: from one line changing at irregular times, from eight such lines
+  and from one of them, from a clock and from SWD;
+- a decoder's input merged from a running clock's channels, and from eight lines that often change
+  at one tick;
+- the rows of summary kinds a crowded track draws among 100,000 summaries;
+- a frame of egui's graph, a decode's tracks and the paint of who drives each wire included, that
+  paint also in the host's colour for each driver, zoomed out and in;
+- the probe's reading with the pointer resting or moved.
+
+All of them run in about six minutes. From run to run a count moves by up to 0.2 % in egui's frames
+and 0.1 % in repair, and by a few hundredths of a percent or less in the rest, so a change of a
+percent shows in every one. Confirm a change on full-size captures before you trust it: counts don't
+model the page cache, the other threads or the 2 ms bound on a writer's call.
 
 The browser's benchmark is a separate thing, in `bench/` at the repository's root.
 
 ## Running
 
-Needs Valgrind and `gungraun-runner` at the version in `Cargo.lock`
+You need Valgrind, and `gungraun-runner` at the version in `Cargo.lock`
 (`cargo install gungraun-runner --version <it>`).
 
     cargo bench -p escapement-tickwave-bench --target x86_64-unknown-linux-musl
 
 They are built static against musl (`rustup target add x86_64-unknown-linux-musl`, and `musl-gcc`
-for zstd's C code), so no system library runs under Valgrind: a dynamic loader built with
-AVX-512, as some distributions build glibc, stops Valgrind at its first instruction. Don't build
-them with `-C target-cpu=native` either. musl's allocator counts differently from glibc's, so
-compare counts with counts from this target only.
+for zstd's C code), so no system library runs under Valgrind. A dynamic loader built with AVX-512,
+as some distributions build glibc, stops Valgrind at its first instruction. Don't build them with
+`-C target-cpu=native` either. musl's allocator counts differently from glibc's, so compare counts
+with counts from this target only.
 
 Each run compares with the last. To keep a reference across several changes:
 
@@ -50,9 +61,9 @@ View's `synth` example and egui's demo write the bench crate's layout through th
 
 ## Examples
 
-`edge_blocks` says how recordings store their digital edges, channel by channel: blocks, edges,
-bits an edge, the commonest steps, and the share of blocks and of edges whose every interval takes
-one byte. Run it on the captures a change to the edge decoder is meant for:
+`edge_blocks` says how recordings store their digital edges, channel by channel: blocks, edges, bits
+per edge, the commonest steps, and the share of blocks and of edges whose every interval takes one
+byte. Run it on the captures a change to the edge decoder is meant for:
 
     cargo run --release -p escapement-tickwave-bench --example edge_blocks -- REC...
 
