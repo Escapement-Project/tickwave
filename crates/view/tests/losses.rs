@@ -200,6 +200,23 @@ fn the_spans_lost_at_either_end_are_pale_and_unmeasured() {
         (lost.len(), lost.first(), pale_at),
         (1, Some(&(0..30)), vec![0, 10, 20])
     );
+    // The column from the loss's end holds none of it, though the quotient there over this grid,
+    // 34 / (34 / 7), is 7.000000000000001 and its edge 30.0: only the column before it is pale.
+    let a = live
+        .query(
+            &{
+                let mut query = Query::new(30..64, 7);
+                query.channels = vec![V];
+                query
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    let Drawn::Analog { columns, .. } = &a.channels[0] else {
+        panic!("V is analog")
+    };
+    assert_eq!(a.grid.x0 + 7.0 * a.grid.per, 30.0);
+    assert_eq!(&columns.pale[5..9], [true, true, false, false]);
     // The 5 lost after the last, places 40 to 44: ticks 430 to 480.
     let finished = w
         .finish(

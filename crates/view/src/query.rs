@@ -988,7 +988,7 @@ impl Recording {
                     .filter(|l| l.end > l.start && l.end > range.start && l.start < range.end)
                     .collect();
                 for l in &lost {
-                    for k in g.columns_over(l.start, l.end) {
+                    for k in g.columns_meeting(l.start, l.end) {
                         cols.pale[k] = true;
                     }
                 }

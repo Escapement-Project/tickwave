@@ -106,7 +106,9 @@ impl Grid {
         k
     }
 
-    /// The columns that any tick of [from, to) falls in.
+    /// The columns over [from, to) as the columns' widening finds a span's: from the quotient
+    /// alone, so at an edge it can take a column more than `columns_meeting` does. A span's reach
+    /// is these, so it holds every column the span's values land in.
     ///
     /// ```
     /// # use escapement_tickwave_view::columns::Grid;
@@ -126,6 +128,47 @@ impl Grid {
             return 0..0;
         }
         c0 as usize..c1 as usize
+    }
+
+    /// The columns whose time meets [from, to), against the same edges as `column`: those a loss
+    /// over [from, to) shades.
+    ///
+    /// ```
+    /// # use escapement_tickwave_view::columns::Grid;
+    /// let g = Grid { x0: 100.0, per: 2.5, count: 4 };
+    /// assert_eq!(g.columns_meeting(101, 103), 0..2);
+    /// assert_eq!(g.columns_meeting(100, 105), 0..2, "to the end, not past it");
+    /// assert_eq!(g.columns_meeting(105, 1000), 2..4, "no further than the grid");
+    /// assert_eq!(g.columns_meeting(0, 100), 0..0, "before the grid");
+    /// // Tick 35 is column 15's edge, though 35 / (7 / 3) is 14.999999999999998.
+    /// let g = Grid { x0: 0.0, per: 7.0 / 3.0, count: 30 };
+    /// assert_eq!(g.columns_over(35, 42), 14..18);
+    /// assert_eq!(g.columns_meeting(35, 42), 15..18);
+    /// ```
+    pub fn columns_meeting(&self, from: i64, to: i64) -> Range<usize> {
+        let (from, to) = (from as f64, to as f64);
+        let edge = |k: usize| self.x0 + k as f64 * self.per;
+        let near = |t: f64| ((t - self.x0) / self.per).clamp(0.0, self.count as f64);
+        if near(from).is_nan() || near(to).is_nan() {
+            return 0..0;
+        }
+        // The first column whose end is past `from`.
+        let mut c0 = near(from).floor() as usize;
+        while c0 > 0 && edge(c0) > from {
+            c0 -= 1;
+        }
+        while c0 < self.count && edge(c0 + 1) <= from {
+            c0 += 1;
+        }
+        // One past the last column that starts before `to`.
+        let mut c1 = near(to).ceil() as usize;
+        while c1 > 0 && edge(c1 - 1) >= to {
+            c1 -= 1;
+        }
+        while c1 < self.count && edge(c1) < to {
+            c1 += 1;
+        }
+        if c1 <= c0 { 0..0 } else { c0..c1 }
     }
 }
 
