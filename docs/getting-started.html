@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Getting started – tickwave – Escapement Project</title>
+<meta name="description" content="A recording opened, decoded, read and cited in the browser, then a capture of your own converted and opened.">
+<link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/getting-started.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Escapement Project">
+<meta property="og:title" content="Getting started – tickwave – Escapement Project">
+<meta property="og:description" content="A recording opened, decoded, read and cited in the browser, then a capture of your own converted and opened.">
+<meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/getting-started.html">
+<meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Escapement Project. tickwave. A web viewer for mixed-signal captures, built to sit inside a page.">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// .js, as on the project's other pages, for a shared rule that needs a script to run; and a face
+// chosen on an earlier visit, applied before the first paint. The project's sites share the key.
+document.documentElement.classList.add("js"); try { const f = localStorage.getItem("face"); if (f === "day" || f === "night") document.documentElement.dataset.face = f; } catch {}
+</script>
+<link rel="preload" href="../fonts/saira-expanded.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="../favicon-tickwave.ico">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<link rel="stylesheet" href="../tickwave.css">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../doc.css">
+<script type="module" src="../site.js"></script>
+</head>
+<body class="doc-page">
+<a class="skip" href="#main">Skip to the content</a>
+<header data-published="https://escapement-project.github.io">
+  <div class="wrap">
+    <a class="brand" href="https://escapement-project.github.io/" data-page="landing"><svg aria-hidden="true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill-rule="evenodd" d="M32,3 A29,29 0 1,0 32.01,3 Z M32,9 A23,23 0 1,0 32.01,9 Z"/><path d="M9.796,38 H29 V20 H51.621 A23,23 0 0,1 54.204,26 H35 V44 H12.379 A23,23 0 0,1 9.796,38 Z"/></svg><span class="name">Escapement Project</span></a>
+    <nav id="places" aria-label="Escapement Project"><a href="https://escapement-project.github.io/verge/" data-page="verge">Verge</a><span class="product"><a href="../index.html" data-page="tickwave" aria-current="true">tickwave</a><a href="../open.html" data-page="tickwave/open">Open</a><a href="../docs/index.html" data-page="tickwave/docs" aria-label="tickwave docs" aria-current="true">Docs</a></span><a href="https://escapement-project.github.io/#source">Source</a></nav>
+    <button class="switch" id="faces" type="button" role="switch" aria-checked="false" aria-label="Night face"><span class="track"><span class="thumb"><svg class="wheel" viewBox="0 0 40 40" aria-hidden="true"><g transform="translate(14 3) scale(.75)"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></g><g transform="rotate(180 20 20) translate(14 3) scale(.75)"><path d="M10.8 1.8a6.3 6.3 0 1 0 3.4 10.6A5.2 5.2 0 0 1 10.8 1.8z" fill="currentColor"/></g></svg></span></span></button>
+  </div>
+</header>
+<main id="main" class="wrap">
+<div class="doc-wrap">
+<button class="doc-bar" type="button" aria-expanded="false" aria-controls="doc-rail"><span class="label">Contents</span><span class="where">Getting started</span></button>
+<div class="doc-rail" id="doc-rail">
+<search class="find" data-index="search.json">
+<input id="find" type="search" role="combobox" aria-label="Search tickwave's docs" aria-autocomplete="list" aria-expanded="false" aria-controls="found" placeholder="Search the docs" autocomplete="off" spellcheck="false" enterkeyhint="search">
+<kbd class="key" aria-hidden="true">/</kbd>
+<button class="clear" type="button" aria-label="Clear the search" hidden></button>
+<p class="count" role="status"></p>
+</search>
+<div class="doc-list"><nav class="doc-nav" aria-label="tickwave's docs">
+<details class="group" open><summary>Using it</summary><ul>
+<li><a href="getting-started.html" aria-current="page">Getting started</a><ul class="toc"><li><a href="#what-you-need">What you need</a></li><li><a href="#open-a-recording">Open a recording</a></li><li><a href="#add-a-decoder">Add a decoder</a></li><li><a href="#select-an-item">Select an item</a></li><li><a href="#read-it-in-the-panel">Read it in the panel</a></li><li><a href="#cite-it">Cite it</a></li><li><a href="#your-own-capture">Your own capture</a><ul><li><a href="#install-tickwave">Install tickwave</a></li><li><a href="#convert-a-capture">Convert a capture</a></li><li><a href="#open-it">Open it</a></li></ul></li><li><a href="#where-next">Where next</a></li></ul></li>
+<li><a href="viewer.html">Viewer</a></li>
+<li><a href="converter.html">Converter</a></li>
+<li><a href="worked-example.html">Worked example</a></li>
+</ul></details>
+<details class="group"><summary>In your page</summary><ul>
+<li><a href="elements.html">Elements</a></li>
+<li><a href="charts.html">Charts</a></li>
+</ul></details>
+<details class="group"><summary>The files</summary><ul>
+<li><a href="format.html">Format</a></li>
+<li><a href="annotations.html">Sidecar</a></li>
+</ul></details>
+<details class="group"><summary>For program and decoder authors</summary><ul>
+<li><a href="decoding.html">Decoding</a></li>
+<li><a href="egui.html">egui crate</a></li>
+</ul></details>
+<details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="building.html">Building</a></li>
+</ul></details>
+</nav>
+<div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
+<article class="doc"><h1 id="getting-started" tabindex="-1">Getting started</h1>
+<p>tickwave shows logic and mixed-signal captures in your browser, and decodes the protocols they
+carry, such as SWD, JTAG and cJTAG. Below, you'll open a recording of a debug probe attaching to a
+target, decode its SWD traffic, find the first read the probe made and cite it from a page. Then
+you'll convert a capture of your own with <code><span class="word">tickwave</span></code>, the command-line program.</p>
+<h2 id="what-you-need" tabindex="-1">What you need<a class="anchor" href="#what-you-need" aria-label="Link to this section">#</a></h2>
+<p>For the first part, a current browser is all you need, with nothing to install. For your own
+capture, you'll need a Saleae Logic 2 export, a sigrok session (<code><span class="word">.sr</span></code>) or a VCD file. The Open page
+converts those in the browser too, or you can use <code><span class="word">tickwave</span></code>, which runs on Linux on x86_64, macOS
+on Apple silicon and Windows on x86_64.</p>
+<h2 id="open-a-recording" tabindex="-1">Open a recording<a class="anchor" href="#open-a-recording" aria-label="Link to this section">#</a></h2>
+<p>Open <a href="../open.html?src=fixtures/identify-swd.tickwave">a debug probe starting an SWD session</a>. It
+opens in the viewer on the Open page:</p>
+<figure class="shot">
+<img class="face-day" src="img/getting-started/open-day.webp" alt="The viewer on the Open page, showing identify-swd.tickwave: 524 ms, two channels, SWCLK and SWDIO, idle apart from a short burst just before 400 ms" width="884" height="219" loading="lazy">
+<img class="face-night" src="img/getting-started/open-night.webp" alt="The viewer on the Open page, showing identify-swd.tickwave: 524 ms, two channels, SWCLK and SWDIO, idle apart from a short burst just before 400 ms" width="884" height="219" loading="lazy">
+</figure>
+<p>The recording is 524 ms long and holds two channels, SWCLK and SWDIO: the clock and the data line
+of a target's SWD debug port. The probe only talks between 377 ms and 390 ms, which is the burst you
+can see, and the lines sit idle on either side of it.</p>
+<p>To zoom, hold Ctrl (Cmd on a Mac) and turn the wheel over the plot, or pinch on a trackpad or a
+touch screen. Drag to move along the recording, and choose Fit the whole capture from the ⋯ menu
+beside Panel to see all of it again. <a href="viewer.html#moving-and-zooming">Moving and zooming</a> covers the
+rest.</p>
+<h2 id="add-a-decoder" tabindex="-1">Add a decoder<a class="anchor" href="#add-a-decoder" aria-label="Link to this section">#</a></h2>
+<p>That burst is SWD traffic, so let's decode it. Press ⋯ beside Panel, at the top of the view, choose
+Add decoder… and type <code><span class="word">swd</span></code>:</p>
+<figure class="shot">
+<img class="face-day" src="img/getting-started/add-day.webp" alt="The Add decoder dialog with &quot;swd&quot; typed, offering SWD on its own and the stack &quot;SWD, ADIv5, MEM-AP&quot;" width="442" height="167" loading="lazy">
+<img class="face-night" src="img/getting-started/add-night.webp" alt="The Add decoder dialog with &quot;swd&quot; typed, offering SWD on its own and the stack &quot;SWD, ADIv5, MEM-AP&quot;" width="442" height="167" loading="lazy">
+</figure>
+<p>SWD on its own decodes the wire. The stack goes further: ADIv5 reads the debug port's and the access
+ports' registers out of SWD's transfers, and MEM-AP reads the target's memory accesses out of
+ADIv5's register accesses. Choose the stack, and its form opens:</p>
+<figure class="shot">
+<img class="face-day" src="img/getting-started/form-day.webp" alt="The stack's form, with its SWCLK and SWDIO inputs on the channels of the same names and each channel listed with its number of edges" width="442" height="484" loading="lazy">
+<img class="face-night" src="img/getting-started/form-night.webp" alt="The stack's form, with its SWCLK and SWDIO inputs on the channels of the same names and each channel listed with its number of edges" width="442" height="484" loading="lazy">
+</figure>
+<p>The form has already put the SWCLK and SWDIO inputs on the channels of those names. Each channel in
+the inputs' lists shows how many edges it has, so a channel on the wrong input stands out. The
+default settings are fine here, so press Save.</p>
+<p>Each decoder gets a track under the channels, named in the names column along with each of its
+rows:</p>
+<figure class="shot">
+<img class="face-day" src="img/getting-started/decoded-day.webp" alt="The view with three tracks under the channels: SWD with its rows (transfers, parts, after ack, errors, WAIT runs and bits), then ADIv5 and MEM-AP, each shaded where the burst is" width="884" height="516" loading="lazy">
+<img class="face-night" src="img/getting-started/decoded-night.webp" alt="The view with three tracks under the channels: SWD with its rows (transfers, parts, after ack, errors, WAIT runs and bits), then ADIv5 and MEM-AP, each shaded where the burst is" width="884" height="516" loading="lazy">
+</figure>
+<p>Zoomed out this far, a track shades the columns where its items start, the same way a channel
+shades a stretch of crowded edges. The line above the plot says the view decoded the recording from
+the start. That's because this recording has no decode record, which <code><span class="word">tickwave</span> <span class="word">decode</span> <span class="word">--record</span></code>
+writes into a recording so that a view draws its tracks at once, decoding nothing first.
+<a href="worked-example.html">A worked example</a> writes one.</p>
+<h2 id="select-an-item" tabindex="-1">Select an item<a class="anchor" href="#select-an-item" aria-label="Link to this section">#</a></h2>
+<p>Point at the SWD track's shaded columns near 377 ms. A tip says &quot;Click to zoom in&quot;, and a click does
+just that, until the track has the room to draw its items as boxes:</p>
+<figure class="shot">
+<video class="face-day" controls muted loop playsinline preload="none" poster="img/getting-started/zoom-day.webp" width="883" height="514" aria-label="The pointer over the SWD track's shaded columns, the tip &quot;Click to zoom in&quot;, and the view zooming in to 374 to 381 ms, where each transfer is a box"><source src="img/getting-started/zoom-day.mp4" type="video/mp4"></video>
+<video class="face-night" controls muted loop playsinline preload="none" poster="img/getting-started/zoom-night.webp" width="883" height="514" aria-label="The pointer over the SWD track's shaded columns, the tip &quot;Click to zoom in&quot;, and the view zooming in to 374 to 381 ms, where each transfer is a box"><source src="img/getting-started/zoom-night.mp4" type="video/mp4"></video>
+</figure>
+<p>Now click the first box in the transfers row, the track's top row, at 377.09 ms. The box gets an
+outline, and the panel opens on its Selected tab, under the plot. In a view at least 1200 px wide,
+it opens beside the plot instead.</p>
+<h2 id="read-it-in-the-panel" tabindex="-1">Read it in the panel<a class="anchor" href="#read-it-in-the-panel" aria-label="Link to this section">#</a></h2>
+<figure class="shot">
+<img class="face-day" src="img/getting-started/selected-day.webp" alt="The first transfer outlined in the transfers row, and the panel's Selected tab under the plot: the heading &quot;Read DP 0x00: OK, 0x6BA02477&quot;, its time, status, citation, fields and parts, and the line &quot;read as DP read DPIDR 0x6BA02477 (ADIv5, its transfer)&quot;" width="884" height="845" loading="lazy">
+<img class="face-night" src="img/getting-started/selected-night.webp" alt="The first transfer outlined in the transfers row, and the panel's Selected tab under the plot: the heading &quot;Read DP 0x00: OK, 0x6BA02477&quot;, its time, status, citation, fields and parts, and the line &quot;read as DP read DPIDR 0x6BA02477 (ADIv5, its transfer)&quot;" width="884" height="845" loading="lazy">
+</figure>
+<p>Selected shows the whole transfer. Its heading, &quot;Read DP 0x00: OK, 0x6BA02477&quot;, says the probe read
+the debug port's register at address 0x00, and the target acknowledged with OK and returned
+0x6BA02477. Under the heading come its time (&quot;377.094557 ms for 46.003 µs&quot;), its status
+(&quot;complete&quot;) and its citation, then its fields (<code><span class="word">port</span></code> DP, <code><span class="word">dir</span></code> Read and <code><span class="word">a</span></code> 0x00) and its parts:
+<code><span class="word">request</span></code>, <code><span class="word">trn</span></code>, <code><span class="word">ack</span></code>, <code><span class="word">data</span></code>, <code><span class="word">parity</span></code>, <code><span class="word">trn2</span></code> and <code><span class="word">idle</span></code>. Open a part to see its bits.</p>
+<p>The last line, &quot;read as DP read DPIDR 0x6BA02477 (ADIv5, its transfer)&quot;, names the ADIv5 item that
+reads this transfer. ADIv5 knows a read of the debug port's address 0x00 as DPIDR, the debug port's
+ID, and clicking the line selects that item.</p>
+<p>The stepper at the toolbar's end shows the kind of the item you've selected. Its › selects the next
+item of that kind, and ‹ the one before.</p>
+<h2 id="cite-it" tabindex="-1">Cite it<a class="anchor" href="#cite-it" aria-label="Link to this section">#</a></h2>
+<p>Go back to the transfer, with the link to it in the ADIv5 item's panel or a click on its box. The
+line under its status, <code><span class="word">swd/transfer/377095057</span></code>, is its citation. It names the analysis, <code><span class="word">swd</span></code>, and
+the item's kind, <code><span class="word">transfer</span></code>, then gives the time of the clock edge its first bit was read on, in
+ticks, the recording's unit of time. Decode the recording again and the transfer gets the same
+citation. Copy the citation is in the ⋯ beside it.</p>
+<p>A page cites a decoded item by its citation, as it cites an annotation by its id. For that to work,
+the recording's sidecar, the file of annotations beside it, has to say how to decode the recording,
+in <code><span class="word">[[decode]]</span></code> tables. The Open page has already written those for you. Press Edit annotations,
+above the view, and the editor opens under it on a new sidecar that holds the decoders you added:</p>
+<figure class="shot">
+<img class="face-day" src="img/getting-started/sidecar-day.webp" alt="The editor's head: Annotations, the button Download the sidecar with the name it saves as, identify-swd.annotations.toml, and New annotation" width="907" height="146" loading="lazy">
+<img class="face-night" src="img/getting-started/sidecar-night.webp" alt="The editor's head: Annotations, the button Download the sidecar with the name it saves as, identify-swd.annotations.toml, and New annotation" width="907" height="146" loading="lazy">
+</figure>
+<p>Press Download the sidecar to save it as <code>identify-swd.annotations.toml</code>, and download
+<a href="../fixtures/identify-swd.tickwave">the recording</a> too. With both beside a page, a reference to the
+transfer reads:</p>
+<pre><code class="language-html"><span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">script</span> <span style="color:var(--code-type)">type</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"module"</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"tickwave.js"</span><span style="color:var(--code-operator)">&gt;</span>&lt;<span style="color:var(--code-operator)">/</span><span style="color:var(--code-function)">script</span><span style="color:var(--code-operator)">&gt;</span>
+<span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">p</span><span style="color:var(--code-operator)">&gt;</span>The probe's <span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">tickwave-ref</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"identify-swd.tickwave"</span> <span style="color:var(--code-type)">annotations</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"identify-swd.annotations.toml"</span>
+  <span style="color:var(--code-type)">annotation</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"swd/transfer/377095057"</span><span style="color:var(--code-operator)">&gt;</span>first read<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">tickwave-ref</span><span style="color:var(--code-operator)">&gt;</span> asks for the debug port's ID.<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">p</span><span style="color:var(--code-operator)">&gt;</span>
+</code></pre>
+<p>Point at &quot;first read&quot;, and an inset of the transfer opens beside the text:</p>
+<figure class="shot">
+<video class="face-day" controls muted loop playsinline preload="none" poster="img/getting-started/inset-day.webp" width="640" height="327" aria-label="A page's sentence &quot;The probe's first read asks for the debug port's ID.&quot; with the pointer on &quot;first read&quot; and an inset under it: the transfer's SWCLK and SWDIO, its SWD rows, and SWCLK's rate"><source src="img/getting-started/inset-day.mp4" type="video/mp4"></video>
+<video class="face-night" controls muted loop playsinline preload="none" poster="img/getting-started/inset-night.webp" width="640" height="327" aria-label="A page's sentence &quot;The probe's first read asks for the debug port's ID.&quot; with the pointer on &quot;first read&quot; and an inset under it: the transfer's SWCLK and SWDIO, its SWD rows, and SWCLK's rate"><source src="img/getting-started/inset-night.mp4" type="video/mp4"></video>
+</figure>
+<p><a href="elements.html#loading">Elements</a> says where <code><span class="word">tickwave.js</span></code> comes from and what else a page can
+show, and <a href="viewer.html#citing-a-decoded-item">Citing a decoded item</a> says how a sidecar names one.</p>
+<h2 id="your-own-capture" tabindex="-1">Your own capture<a class="anchor" href="#your-own-capture" aria-label="Link to this section">#</a></h2>
+<h3 id="install-tickwave" tabindex="-1">Install tickwave<a class="anchor" href="#install-tickwave" aria-label="Link to this section">#</a></h3>
+<p>Each <a href="https://github.com/Escapement-Project/tickwave/releases">release</a> comes with <code><span class="word">tickwave</span></code> for
+three systems, each build with the viewer that <code><span class="word">tickwave</span> <span class="word">open</span></code> serves:</p>
+<table>
+<thead>
+<tr>
+<th>System</th>
+<th>Archive</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Linux on x86_64</td>
+<td><code>tickwave-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz</code></td>
+</tr>
+<tr>
+<td>macOS on Apple silicon</td>
+<td><code>tickwave-vX.Y.Z-aarch64-apple-darwin.tar.gz</code></td>
+</tr>
+<tr>
+<td>Windows on x86_64</td>
+<td><code>tickwave-vX.Y.Z-x86_64-pc-windows-msvc.zip</code></td>
+</tr>
+</tbody>
+</table>
+<p>Each archive unpacks to a folder of the same name, holding the program and its licences. Put
+<code><span class="word">tickwave</span></code> (<code><span class="word">tickwave.exe</span></code> on Windows) in a folder on your <code><span class="word">PATH</span></code>. The Linux program is linked
+statically, so it doesn't depend on your system's C library. <a href="converter.html#getting-it">Getting it</a>
+in the converter's doc shows how to check an archive against the release's <code><span class="word">SHA256SUMS</span></code>, and
+<a href="building.html">Building and testing</a> how to build <code><span class="word">tickwave</span></code> yourself.</p>
+<h3 id="convert-a-capture" tabindex="-1">Convert a capture<a class="anchor" href="#convert-a-capture" aria-label="Link to this section">#</a></h3>
+<p>In Saleae Logic 2, click Options at the bottom right, then Export Raw Data, and choose the binary
+format. The export is a folder with one file for each channel. Pick each channel you want by its
+file's name without <code><span class="word">.bin</span></code>, and give it a name of its own:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">convert</span> <span style="color:var(--code-string)">saleae</span> <span style="color:var(--code-string)">identify-swd/</span> <span style="color:var(--code-string)">--channel</span> <span style="color:var(--code-string)">digital_3_0=SWCLK</span> <span style="color:var(--code-string)">--channel</span> <span style="color:var(--code-string)">digital_3_1=SWDIO</span> <span style="color:var(--code-escape)">\</span>
+    <span style="color:var(--code-string)">-o</span> <span style="color:var(--code-string)">identify-swd.tickwave</span>
+</code></pre>
+<pre><code class="language-text">identify-swd.tickwave: 0.00 MB, 2 blocks, blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697 in 0.0 s
+</code></pre>
+<p>That's the export the example above came from, and tickwave's repository keeps it in
+<code>testdata/saleae/identify-swd/</code>. The last field is the recording's content id. It's the same as the
+example's, because both hold the same capture.</p>
+<p>A sigrok session or a VCD file converts every channel unless you name some:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">convert</span> <span style="color:var(--code-string)">sigrok</span> <span style="color:var(--code-string)">capture.sr</span> <span style="color:var(--code-string)">-o</span> <span style="color:var(--code-string)">capture.tickwave</span>
+</code></pre>
+<p>Before it keeps the file, the converter decodes what it wrote and compares it with the capture, edge
+by edge and sample by sample. <a href="converter.html">The converter</a> has every option.</p>
+<h3 id="open-it" tabindex="-1">Open it<a class="anchor" href="#open-it" aria-label="Link to this section">#</a></h3>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">open</span> <span style="color:var(--code-string)">identify-swd.tickwave</span>
+</code></pre>
+<pre><code class="language-text">identify-swd.tickwave: no sidecar, so the page starts identify-swd.annotations.toml when it saves annotations
+http://127.0.0.1:46775/open.html?src=68ef6ef009e8f473e52f5b99653c2131/identify-swd.tickwave&amp;save=68ef6ef009e8f473e52f5b99653c2131/identify-swd.annotations.toml&amp;local
+serving the viewer until Ctrl-C
+</code></pre>
+<p>Your browser opens the Open page on the recording. <code><span class="word">tickwave</span></code> serves it from your computer, to your
+computer alone, until you stop it with Ctrl-C. Add a decoder as above, then press Edit annotations.
+This time the editor's button reads Save the sidecar, and it writes <code>identify-swd.annotations.toml</code>
+beside the recording. The next <code><span class="word">tickwave</span> <span class="word">open</span></code> reads it, and the view decodes as you left it.</p>
+<p><code><span class="word">convert</span></code> with <code><span class="word">--open</span></code> converts and opens in one command.</p>
+<h2 id="where-next" tabindex="-1">Where next<a class="anchor" href="#where-next" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><a href="viewer.html">The viewer</a>: reading channels, measuring with cursors and spans, decoded items and
+the panel, annotations, and the keys.</li>
+<li><a href="worked-example.html">A worked example</a>: checking a long cJTAG capture's citations from the
+command line, and writing its decode record.</li>
+<li><a href="converter.html">The converter</a>: every command and its options.</li>
+<li><a href="elements.html">Elements</a>: putting a recording in your own page.</li>
+<li><a href="annotations.html">Sidecar</a>: the annotations and decoders beside a recording.</li>
+</ul>
+<p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/site/docs/getting-started.md">tickwave</a>, where changes to this page go.</p></article>
+</div>
+</main>
+<footer><div class="wrap"><span>Escapement Project</span><span>The Escapement Project is not affiliated with NXP or any other probe vendor. MCU-Link and LinkServer are NXP's names for its products.</span><span class="licence">tickwave is free software under the MIT or Apache-2.0 licence.</span></div></footer>
+<script src="../face.js" defer></script>
+<script src="../header.js" defer></script>
+<script src="../copy.js" defer></script>
+<script src="../doc.js" defer></script>
+<script src="../search.js" defer></script>
+<script src="../mark.js" defer></script>
+</body>
+</html>

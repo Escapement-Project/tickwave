@@ -20,9 +20,9 @@
   display: grid; grid-template-columns: max-content 10px; border-style: solid; border-color: transparent;
   border-width: var(--tickwave-open-button-padding, 3px 9px); border-top-width: 0; border-bottom-width: 0; padding-top: 0; padding-bottom: 0;
   min-height: 0; height: 0; overflow: hidden; }
-:where(tickwave-view[download][annotations]:not(:defined):not([hidden]))::after { content: "Download\200F Annotations\200F Open\A Download\200F Annotations\200F Close"; white-space: pre;
-  display: grid; grid-template-columns: max-content 18px; border-style: solid; border-color: transparent;
-  border-width: var(--tickwave-open-button-padding, 3px 9px); margin: var(--tickwave-open-button-padding, 3px 9px); margin-top: 0; margin-bottom: 0; border-top-width: 0; border-bottom-width: 0; padding-top: 0; padding-bottom: 0;
+:where(tickwave-view[download][annotations]:not(:defined):not([hidden]))::after { content: "Download ▾\200F Open\A Download ▾\200F Close"; white-space: pre;
+  display: grid; grid-template-columns: max-content 10px; border-style: solid; border-color: transparent;
+  border-width: var(--tickwave-open-button-padding, 3px 9px); border-top-width: 0; border-bottom-width: 0; padding-top: 0; padding-bottom: 0;
   min-height: 0; height: 0; overflow: hidden; }
 :where(tickwave-chart:not(:defined):not([hidden])) { display: block; }
 :where(tickwave-chart:not(:defined):not([hidden]))::before { content: ""; display: block; height: var(--tickwave-chart-height, 330px); }

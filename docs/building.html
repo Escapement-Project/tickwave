@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building – tickwave – Escapement Project</title>
+<meta name="description" content="Building tickwave from source: the Rust crates, the browser's WebAssembly, the web build and the fuzz targets, and their checks.">
+<link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/building.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Escapement Project">
+<meta property="og:title" content="Building – tickwave – Escapement Project">
+<meta property="og:description" content="Building tickwave from source: the Rust crates, the browser's WebAssembly, the web build and the fuzz targets, and their checks.">
+<meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/building.html">
+<meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Escapement Project. tickwave. A web viewer for mixed-signal captures, built to sit inside a page.">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// .js, as on the project's other pages, for a shared rule that needs a script to run; and a face
+// chosen on an earlier visit, applied before the first paint. The project's sites share the key.
+document.documentElement.classList.add("js"); try { const f = localStorage.getItem("face"); if (f === "day" || f === "night") document.documentElement.dataset.face = f; } catch {}
+</script>
+<link rel="preload" href="../fonts/saira-expanded.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="../favicon-tickwave.ico">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<link rel="stylesheet" href="../tickwave.css">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../doc.css">
+<script type="module" src="../site.js"></script>
+</head>
+<body class="doc-page">
+<a class="skip" href="#main">Skip to the content</a>
+<header data-published="https://escapement-project.github.io">
+  <div class="wrap">
+    <a class="brand" href="https://escapement-project.github.io/" data-page="landing"><svg aria-hidden="true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill-rule="evenodd" d="M32,3 A29,29 0 1,0 32.01,3 Z M32,9 A23,23 0 1,0 32.01,9 Z"/><path d="M9.796,38 H29 V20 H51.621 A23,23 0 0,1 54.204,26 H35 V44 H12.379 A23,23 0 0,1 9.796,38 Z"/></svg><span class="name">Escapement Project</span></a>
+    <nav id="places" aria-label="Escapement Project"><a href="https://escapement-project.github.io/verge/" data-page="verge">Verge</a><span class="product"><a href="../index.html" data-page="tickwave" aria-current="true">tickwave</a><a href="../open.html" data-page="tickwave/open">Open</a><a href="../docs/index.html" data-page="tickwave/docs" aria-label="tickwave docs" aria-current="true">Docs</a></span><a href="https://escapement-project.github.io/#source">Source</a></nav>
+    <button class="switch" id="faces" type="button" role="switch" aria-checked="false" aria-label="Night face"><span class="track"><span class="thumb"><svg class="wheel" viewBox="0 0 40 40" aria-hidden="true"><g transform="translate(14 3) scale(.75)"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></g><g transform="rotate(180 20 20) translate(14 3) scale(.75)"><path d="M10.8 1.8a6.3 6.3 0 1 0 3.4 10.6A5.2 5.2 0 0 1 10.8 1.8z" fill="currentColor"/></g></svg></span></span></button>
+  </div>
+</header>
+<main id="main" class="wrap">
+<div class="doc-wrap">
+<button class="doc-bar" type="button" aria-expanded="false" aria-controls="doc-rail"><span class="label">Contents</span><span class="where">Building and testing</span></button>
+<div class="doc-rail" id="doc-rail">
+<search class="find" data-index="search.json">
+<input id="find" type="search" role="combobox" aria-label="Search tickwave's docs" aria-autocomplete="list" aria-expanded="false" aria-controls="found" placeholder="Search the docs" autocomplete="off" spellcheck="false" enterkeyhint="search">
+<kbd class="key" aria-hidden="true">/</kbd>
+<button class="clear" type="button" aria-label="Clear the search" hidden></button>
+<p class="count" role="status"></p>
+</search>
+<div class="doc-list"><nav class="doc-nav" aria-label="tickwave's docs">
+<details class="group"><summary>Using it</summary><ul>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="viewer.html">Viewer</a></li>
+<li><a href="converter.html">Converter</a></li>
+<li><a href="worked-example.html">Worked example</a></li>
+</ul></details>
+<details class="group"><summary>In your page</summary><ul>
+<li><a href="elements.html">Elements</a></li>
+<li><a href="charts.html">Charts</a></li>
+</ul></details>
+<details class="group"><summary>The files</summary><ul>
+<li><a href="format.html">Format</a></li>
+<li><a href="annotations.html">Sidecar</a></li>
+</ul></details>
+<details class="group"><summary>For program and decoder authors</summary><ul>
+<li><a href="decoding.html">Decoding</a></li>
+<li><a href="egui.html">egui crate</a></li>
+</ul></details>
+<details class="group" open><summary>Building it yourself</summary><ul>
+<li><a href="building.html" aria-current="page">Building</a></li>
+</ul></details>
+</nav>
+<div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
+<article class="doc"><h1 id="building-and-testing" tabindex="-1">Building and testing</h1>
+<p>The Rust crates need a current Rust toolchain, and a C compiler for libzstd. The wasm32 build takes
+clang with the wasm32 target:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">fmt</span> <span style="color:var(--code-string)">--check</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">clippy</span> <span style="color:var(--code-string)">--workspace</span> <span style="color:var(--code-string)">--all-targets</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">-D</span> <span style="color:var(--code-string)">warnings</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">test</span> <span style="color:var(--code-string)">--workspace</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">build</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-view</span> <span style="color:var(--code-string)">--target</span> <span style="color:var(--code-string)">wasm32-unknown-unknown</span> <span style="color:var(--code-string)">--no-default-features</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">build</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-decode</span> <span style="color:var(--code-string)">--target</span> <span style="color:var(--code-string)">wasm32-unknown-unknown</span> <span style="color:var(--code-string)">--no-default-features</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">build</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-present</span> <span style="color:var(--code-string)">--target</span> <span style="color:var(--code-string)">wasm32-unknown-unknown</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">build</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-cli</span>     <span style="color:var(--ink-2)"># the converter, at target/release/tickwave</span>
+</code></pre>
+<p>The native renderer's demo opens a recording, or records a synthetic one live:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-egui</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">decode</span> <span style="color:var(--code-string)">--example</span> <span style="color:var(--code-string)">demo</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">web/fixtures/energy.tickwave</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-egui</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">decode</span> <span style="color:var(--code-string)">--example</span> <span style="color:var(--code-string)">demo</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">--live</span> <span style="color:var(--code-number)">100000</span>
+</code></pre>
+<p>The browser's decoder, converter and protocol decoders also need <code><span class="word">wasm-bindgen</span></code> and <code><span class="word">wasm-opt</span></code>:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">crates/wasm/build.sh</span>                      <span style="color:var(--ink-2)"># the decoder, into crates/wasm/pkg</span>
+<span style="color:var(--code-function)">crates/convert-wasm/build.sh</span>              <span style="color:var(--ink-2)"># the converter, into crates/convert-wasm/pkg</span>
+<span style="color:var(--code-function)">crates/decode-wasm/build.sh</span>               <span style="color:var(--ink-2)"># the protocol decoders, into crates/decode-wasm/pkg</span>
+</code></pre>
+<p>Then the web build and its tests, from <code><span class="word">web/</span></code>:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">npm</span> <span style="color:var(--code-string)">install</span>
+<span style="color:var(--code-function)">npx</span> <span style="color:var(--code-string)">playwright</span> <span style="color:var(--code-string)">install</span> <span style="color:var(--code-string)">chromium</span> <span style="color:var(--code-string)">firefox</span>   <span style="color:var(--ink-2)"># once, for the browser tests</span>
+<span style="color:var(--code-function)">npm</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">check</span>                             <span style="color:var(--ink-2)"># typecheck, unit tests, build and browser tests</span>
+</code></pre>
+<p>The docs' screenshots and clips in <code><span class="word">site/docs/img/</span></code> come from the viewer itself. After a change
+to what the viewer or the Open page shows, <code><span class="word">npm</span> <span class="word">run</span> <span class="word">build</span></code> and then <code><span class="word">npm</span> <span class="word">run</span> <span class="word">figures</span></code> takes them
+again, in both faces. It also checks what the docs quote about those screens, such as a
+transfer's heading and citation, and stops where one no longer holds. It needs ffmpeg. Name pages
+after it, as <code><span class="word">npm</span> <span class="word">run</span> <span class="word">figures</span> <span class="word">--</span> <span class="word">viewer</span></code>, to take only theirs. The worked example's figures need
+its published recording, as <code>--worked-example=&lt;file&gt;</code>, and are skipped without it.</p>
+<p>The fuzz targets build with cargo-fuzz on nightly, from <code><span class="word">fuzz/</span></code>, and <code><span class="word">seeds</span></code> writes each target's
+seed corpus from the fixtures and testdata. A reader target takes a structured input that it builds
+into a file with its checks right, so mutations get past the checksums:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">install</span> <span style="color:var(--code-string)">cargo-fuzz</span>
+<span style="color:var(--code-builtin)">cd</span> <span style="color:var(--code-string)">fuzz</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--no-default-features</span> <span style="color:var(--code-string)">--bin</span> <span style="color:var(--code-string)">seeds</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">..</span> <span style="color:var(--code-string)">seeds</span>
+<span style="color:var(--code-function)">mkdir</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">corpus/reader</span>                                   <span style="color:var(--ink-2)"># libFuzzer adds what it finds here</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">+nightly</span> <span style="color:var(--code-string)">fuzz</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">reader</span> <span style="color:var(--code-string)">corpus/reader</span> <span style="color:var(--code-string)">seeds/reader</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-escape)">\</span>
+    <span style="color:var(--code-string)">-rss_limit_mb=2048</span> <span style="color:var(--code-string)">-malloc_limit_mb=1024</span> <span style="color:var(--code-string)">-timeout=10</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--no-default-features</span> <span style="color:var(--code-string)">--bin</span> <span style="color:var(--code-string)">show</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-string)">inpu</span>t<span style="color:var(--code-operator)">&gt;</span>   <span style="color:var(--ink-2)"># the file an input builds, as read</span>
+</code></pre>
+<p>The protocol decoder targets take a structured input too. Their seeds, like the writer's, are a
+few fixed strings of bytes, which they read as inputs. <code><span class="word">decode_swd</span></code>, <code><span class="word">decode_jtag</span></code> and
+<code><span class="word">decode_cjtag</span></code> build the lines a stack of reference decoders reads, and <code><span class="word">host</span></code> builds the decoders
+it runs:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">mkdir</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">corpus/decode_swd</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">+nightly</span> <span style="color:var(--code-string)">fuzz</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">decode_swd</span> <span style="color:var(--code-string)">corpus/decode_swd</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-escape)">\</span>
+    <span style="color:var(--code-string)">-rss_limit_mb=2048</span> <span style="color:var(--code-string)">-malloc_limit_mb=1024</span> <span style="color:var(--code-string)">-timeout=10</span>
+</code></pre>
+<p><code><span class="word">restore</span></code> makes one of those stacks' decoders from arbitrary bytes, as a decode record's
+checkpoint would, then runs the stack. <code><span class="word">seeds</span></code> writes its seeds from the states the decoders wrote
+on the three decoder targets' seeds, and on a sample of their corpora where those exist:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">mkdir</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">corpus/restore</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">+nightly</span> <span style="color:var(--code-string)">fuzz</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">restore</span> <span style="color:var(--code-string)">corpus/restore</span> <span style="color:var(--code-string)">seeds/restore</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-escape)">\</span>
+    <span style="color:var(--code-string)">-rss_limit_mb=2048</span> <span style="color:var(--code-string)">-malloc_limit_mb=1024</span> <span style="color:var(--code-string)">-timeout=10</span>
+</code></pre>
+<p>The converter carries the viewer for <code><span class="word">tickwave</span> <span class="word">open</span></code> when it's built after the web build, with the
+<code><span class="word">viewer</span></code> feature:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">build</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-cli</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">viewer</span>
+</code></pre>
+<p>CI runs all of this on every push to main and every pull request, in <code>.github/workflows/ci.yml</code>,
+with the browser tests in Chromium and Firefox, and a release runs it again before it publishes.
+Each commit's checks on GitHub show its results. In CI, the tests that need the ignored
+<code><span class="word">web/fixtures-local/</span></code> or <code><span class="word">web/dev/vendor/</span></code> skip, and the fuzz targets only replay their seeds.</p>
+<p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/README.md#building-and-testing">tickwave</a>, where changes to this page go.</p></article>
+</div>
+</main>
+<footer><div class="wrap"><span>Escapement Project</span><span>The Escapement Project is not affiliated with NXP or any other probe vendor. MCU-Link and LinkServer are NXP's names for its products.</span><span class="licence">tickwave is free software under the MIT or Apache-2.0 licence.</span></div></footer>
+<script src="../face.js" defer></script>
+<script src="../header.js" defer></script>
+<script src="../copy.js" defer></script>
+<script src="../doc.js" defer></script>
+<script src="../search.js" defer></script>
+<script src="../mark.js" defer></script>
+</body>
+</html>

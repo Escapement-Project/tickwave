@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Charts – tickwave – Escapement Project</title>
 <meta name="description" content="tickwave's charts: measurements drawn against a setting, and their data.">
+<link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/charts.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Escapement Project">
 <meta property="og:title" content="Charts – tickwave – Escapement Project">
@@ -51,16 +52,25 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 </search>
 <div class="doc-list"><nav class="doc-nav" aria-label="tickwave's docs">
 <details class="group"><summary>Using it</summary><ul>
+<li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
+<li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group" open><summary>In your page</summary><ul>
 <li><a href="elements.html">Elements</a></li>
-<li><a href="charts.html" aria-current="page">Charts</a><ul class="toc"><li><a href="#what-a-chart-is">What a chart is</a></li><li><a href="#loading">Loading</a></li><li><a href="#drawing">Drawing</a></li><li><a href="#the-data-tickwave-chart1">The data: <code><span class="word">tickwave-chart/1</span></code></a><ul><li><a href="#the-axes">The axes</a></li><li><a href="#a-series">A series</a></li><li><a href="#a-point">A point</a></li><li><a href="#a-limit">A limit</a></li></ul></li><li><a href="#the-element">The element</a><ul><li><a href="#attributes">Attributes</a></li><li><a href="#properties-methods-and-events">Properties, methods and events</a></li><li><a href="#reading-a-chart">Reading a chart</a></li><li><a href="#evidence">Evidence</a></li><li><a href="#motion">Motion</a></li><li><a href="#accessibility">Accessibility</a></li><li><a href="#styling">Styling</a></li></ul></li><li><a href="#where-a-charts-figures-come-from">Where a chart's figures come from</a></li></ul></li>
+<li><a href="charts.html" aria-current="page">Charts</a><ul class="toc"><li><a href="#what-a-chart-is">What a chart is</a></li><li><a href="#loading">Loading</a></li><li><a href="#drawing">Drawing</a></li><li><a href="#the-data-tickwave-chart1">The data: <code><span class="word">tickwave-chart/1</span></code></a><ul><li><a href="#the-axes">The axes</a></li><li><a href="#a-series">A series</a></li><li><a href="#a-point">A point</a></li><li><a href="#a-limit">A limit</a></li></ul></li><li><a href="#the-element">The element</a><ul><li><a href="#attributes">Attributes</a></li><li><a href="#properties-methods-and-events">Properties, methods and events</a></li><li><a href="#reading-a-chart">Reading a chart</a></li><li><a href="#the-table">The table</a></li><li><a href="#evidence">Evidence</a></li><li><a href="#references-to-points">References to points</a></li><li><a href="#motion">Motion</a></li><li><a href="#accessibility">Accessibility</a></li><li><a href="#styling">Styling</a></li></ul></li><li><a href="#where-a-charts-figures-come-from">Where a chart's figures come from</a></li></ul></li>
 </ul></details>
 <details class="group"><summary>The files</summary><ul>
 <li><a href="format.html">Format</a></li>
 <li><a href="annotations.html">Sidecar</a></li>
+</ul></details>
+<details class="group"><summary>For program and decoder authors</summary><ul>
+<li><a href="decoding.html">Decoding</a></li>
+<li><a href="egui.html">egui crate</a></li>
+</ul></details>
+<details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="building.html">Building</a></li>
 </ul></details>
 </nav>
 <div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
@@ -69,12 +79,13 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 asked for. This document specifies the element and its data, <code><span class="word">tickwave-chart/1</span></code>.</p>
 <p>Status: draft, with the recording format.</p>
 <h2 id="what-a-chart-is" tabindex="-1">What a chart is<a class="anchor" href="#what-a-chart-is" aria-label="Link to this section">#</a></h2>
-<p>Each series is a line through its points. A point can name the wire recording behind it: pointing
-at the point opens an inset of that recording, as <code><span class="word">&lt;tickwave-ref&gt;</span></code> does for a phrase in the text.</p>
-<p>The x values are a short list of settings, the same for every series. The y values are
-measurements. A chart is not a capture: it has no time axis, no zoom and no decoder.</p>
+<p>Each series is a line through its points. A point can name the wire recording behind it, so
+pointing at the point opens an inset of that recording, as <code><span class="word">&lt;tickwave-ref&gt;</span></code> does for a phrase in
+the text.</p>
+<p>The x values are a short list of settings, the same for every series, and the y values are
+measurements. A chart isn't a capture: it has no time axis, no zoom and no decoder.</p>
 <h2 id="loading" tabindex="-1">Loading<a class="anchor" href="#loading" aria-label="Link to this section">#</a></h2>
-<p><code><span class="word">tickwave-chart.js</span></code> is its own module. It is published beside <code><span class="word">tickwave.js</span></code> in each version's
+<p><code><span class="word">tickwave-chart.js</span></code> is its own module. It's published beside <code><span class="word">tickwave.js</span></code> in each version's
 directory (<code><span class="word">/tickwave/v&lt;semver&gt;/</span></code>), so one version covers every file:</p>
 <pre><code class="language-html"><span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">script</span> <span style="color:var(--code-type)">type</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"module"</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"tickwave-chart.js"</span><span style="color:var(--code-operator)">&gt;</span>&lt;<span style="color:var(--code-operator)">/</span><span style="color:var(--code-function)">script</span><span style="color:var(--code-operator)">&gt;</span>
 </code></pre>
@@ -82,9 +93,14 @@ directory (<code><span class="word">/tickwave/v&lt;semver&gt;/</span></code>), s
 that names a recording. Then it imports <code><span class="word">tickwave.js</span></code> from beside itself, and the inset loads the
 worker and the WASM module as it does on any page. A page that has already loaded the elements
 keeps its own.</p>
+<p>A page can load <code><span class="word">tickwave-load.js</span></code> instead, from the same directory. The loader defines nothing
+itself. It imports <code><span class="word">tickwave-chart.js</span></code> from beside itself once the first chart comes within 600 px
+of the window, and <code><span class="word">tickwave.js</span></code> once the first view, inset or reference does.</p>
+<pre><code class="language-html"><span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">script</span> <span style="color:var(--code-type)">type</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"module"</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"tickwave-load.js"</span><span style="color:var(--code-operator)">&gt;</span>&lt;<span style="color:var(--code-operator)">/</span><span style="color:var(--code-function)">script</span><span style="color:var(--code-operator)">&gt;</span>
+</code></pre>
 <p>A chart in the page's markup takes no room until the module defines it, and its data comes after
-that. To keep the page still through both, link <code><span class="word">tickwave.css</span></code>, published beside the modules, and
-state the chart's room in CSS:</p>
+that. So to keep the page still through both, link <code><span class="word">tickwave.css</span></code>, published beside the modules,
+and state the chart's room in CSS:</p>
 <pre><code class="language-html"><span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">link</span> <span style="color:var(--code-type)">rel</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"stylesheet"</span> <span style="color:var(--code-type)">href</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"tickwave.css"</span><span style="color:var(--code-operator)">&gt;</span>
 <span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">style</span><span style="color:var(--code-operator)">&gt;</span>
 <span style="color:var(--ink-2)">#</span><span style="color:var(--code-type)">throughput</span> <span style="color:var(--ink-2)">{</span> <span style="color:var(--code-function)">--tickwave-chart-height</span><span style="color:var(--code-operator)">:</span> <span style="color:var(--code-number)">250</span><span style="color:var(--code-keyword)">px</span><span style="color:var(--ink-2)">;</span> <span style="color:var(--code-function)">--tickwave-chart-readout-lines</span><span style="color:var(--code-operator)">:</span> <span style="color:var(--code-number)">3</span><span style="color:var(--ink-2)">;</span> <span style="color:var(--ink-2)">}</span>
@@ -92,35 +108,37 @@ state the chart's room in CSS:</p>
 <span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">tickwave-chart</span> <span style="color:var(--code-type)">id</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"throughput"</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"throughput.chart.json"</span> <span style="color:var(--code-type)">readout</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"below"</span><span style="color:var(--code-operator)">&gt;&lt;/</span><span style="color:var(--code-function)">tickwave-chart</span><span style="color:var(--code-operator)">&gt;</span>
 </code></pre>
 <p><code><span class="word">tickwave.css</span></code> reserves the plot's height and, for a readout below, its lines, until the chart is
-defined. The chart then holds the same room until its data arrives. A legend above the plot comes
-with the data, since its rows depend on the series and the width.</p>
+defined, and the chart then holds the same room until its data arrives. A legend above the plot
+comes with the data, since its rows depend on the series and the width.</p>
+<p><code><span class="word">tickwave-load.js</span></code> puts the same rules first in the page's head when it runs, once the page is
+parsed, but a page that links <code><span class="word">tickwave.css</span></code> in its head has them from its first frame.</p>
 <h2 id="drawing" tabindex="-1">Drawing<a class="anchor" href="#drawing" aria-label="Link to this section">#</a></h2>
-<p>The chart draws SVG into its own children, not into a shadow root. Firefox's reader view keeps an
-element's SVG children and drops any shadow root, clonable or not (Firefox 160).</p>
+<p>The chart draws SVG into its own children, not into a shadow root, because Firefox's reader view
+keeps an element's SVG children and drops any shadow root, clonable or not (Firefox 160).</p>
 <p>The SVG reads the same in reader view, in a feed, or on a page without its CSS:</p>
 <ul>
 <li>Data colours come from the page's tokens when the chart draws, and go into the SVG as
 presentation attributes. Each also has a style that refers to its token, so where the page's CSS
-applies, the colours follow the face without a redraw. Reader view clears the style and keeps
+applies, the colours follow the face without a redraw. Reader view clears the style, and keeps
 the attributes.</li>
 <li>Text, grid, axes and neutral marks are <code><span class="word">currentColor</span></code>.</li>
 <li>Fonts are presentation attributes, since reader view's sanitizer clears <code><span class="word">style</span></code>.</li>
 <li>Nothing refers to an id (<code><span class="word">url(#id)</span></code>), since reader view sets a <code><span class="word">&lt;base&gt;</span></code>. So the entry sweep cuts
 the lines where it has reached, rather than clipping them.</li>
 </ul>
-<p>The chart draws at its box's width in CSS pixels, not into a fixed <code><span class="word">viewBox</span></code> that scales. Text
+<p>The chart draws at its box's width in CSS pixels, not into a fixed <code><span class="word">viewBox</span></code> that scales, so text
 stays at its CSS size at any width, and the chart redraws when its box changes width.</p>
 <p>d3-scale places the points on both axes. The x axis labels the settings themselves, from
-<code><span class="word">x.values</span></code>. It leaves out a label that would sit within 22 px of the one before it: a tick at a
+<code><span class="word">x.values</span></code>, and leaves out a label that would sit within 22 px of the one before it: a tick at a
 value nobody measured would mislead. The y axis takes d3's ticks, in steps of 1, 2 or 5 times a
-power of ten, unless the data fixes them. The plot's left margin makes room for the widest y label
+power of ten, unless the data fixes them. The plot's left margin makes room for the widest y label,
 and for the unit above them.</p>
 <h2 id="the-data-tickwave-chart1" tabindex="-1">The data: <code><span class="word">tickwave-chart/1</span></code><a class="anchor" href="#the-data-tickwave-chart1" aria-label="Link to this section">#</a></h2>
 <p>A chart reads one JSON object, from a URL (<code><span class="word">src</span></code>) or from the page (<code><span class="word">data</span></code>). Every value is a
-decimal string, as whatever measured it wrote it. <code><span class="word">&quot;81.0&quot;</span></code> keeps its last digit, where a JSON
+decimal string, as whatever measured it wrote it, so <code><span class="word">&quot;81.0&quot;</span></code> keeps its last digit, where a JSON
 number would lose it. A readout shows a value with exactly the digits it came with, and groups the
 whole part's thousands with commas: <code><span class="word">&quot;1238.6&quot;</span></code> reads &quot;1,238.6&quot;.</p>
-<p>The landing page's Figure 1, cut to three clocks:</p>
+<p>The measurements page's SWD write chart, cut to three clocks:</p>
 <pre><code class="language-json"><span style="color:var(--ink-2)">{</span>
   <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">format</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"tickwave-chart/1"</span><span style="color:var(--ink-2)">,</span>
   <span style="color:var(--ink-2)">"</span><span style="color:var(--code-function)">source</span><span style="color:var(--ink-2)">"</span><span style="color:var(--ink-2)">:</span> <span style="color:var(--code-string)">"mculink-bench results/throughput/2026-11-04: SWD, probe-rs 4 KiB writes, the median of two runs"</span><span style="color:var(--ink-2)">,</span>
@@ -228,9 +246,9 @@ whole part's thousands with commas: <code><span class="word">&quot;1238.6&quot;<
 </tbody>
 </table>
 <h3 id="a-point" tabindex="-1">A point<a class="anchor" href="#a-point" aria-label="Link to this section">#</a></h3>
-<p>A point is <code><span class="word">null</span></code> where the series has no figure and nothing to say about it. A line joins only
-neighbouring settings that both have a value, and breaks at any other. A segment across a setting
-would read as a figure there, whether the run failed, partly failed or never happened.</p>
+<p>A point is <code><span class="word">null</span></code> where the series has no figure and nothing to say about it. A line only joins
+neighbouring settings that both have a value, and breaks at any other, because a segment across a
+setting would read as a figure there, whether the run failed, partly failed or never happened.</p>
 <table>
 <thead>
 <tr>
@@ -261,7 +279,7 @@ would read as a figure there, whether the run failed, partly failed or never hap
 </tr>
 <tr>
 <td><code><span class="word">ring</span></code></td>
-<td>a ring around the point</td>
+<td>a ring around the point, such as for a figure measured another way: a circle 8 px out from the point's middle, unfilled, a pixel wide in <code><span class="word">--ink</span></code>. It stays whatever the reader picks, and fades with its series. A highlight's ring, which marks what the text points at, is larger and 2 px wide, so the two read apart</td>
 </tr>
 <tr>
 <td><code><span class="word">note</span></code></td>
@@ -274,8 +292,8 @@ would read as a figure there, whether the run failed, partly failed or never hap
 </tbody>
 </table>
 <h3 id="a-limit" tabindex="-1">A limit<a class="anchor" href="#a-limit" aria-label="Link to this section">#</a></h3>
-<p>A vertical line at an x, dashed, with its <code><span class="word">label</span></code> in the legend. With <code><span class="word">series</span></code>, the line grows from
-that series' point during the entry sweep.</p>
+<p>A limit is a dashed vertical line at an x, with its <code><span class="word">label</span></code> in the legend. With <code><span class="word">series</span></code>, the line
+grows from that series' point during the entry sweep.</p>
 <h2 id="the-element" tabindex="-1">The element<a class="anchor" href="#the-element" aria-label="Link to this section">#</a></h2>
 <h3 id="attributes" tabindex="-1">Attributes<a class="anchor" href="#attributes" aria-label="Link to this section">#</a></h3>
 <table>
@@ -320,7 +338,7 @@ that series' point during the entry sweep.</p>
 </tr>
 <tr>
 <td><code><span class="word">table</span></code></td>
-<td>the id of the page's table that gives the chart as text</td>
+<td>the id of the page's table that gives the chart as text. The chart keeps it in step with the plot (The table)</td>
 </tr>
 <tr>
 <td><code><span class="word">height</span></code></td>
@@ -390,62 +408,166 @@ that series' point during the entry sweep.</p>
 </tbody>
 </table>
 <h3 id="reading-a-chart" tabindex="-1">Reading a chart<a class="anchor" href="#reading-a-chart" aria-label="Link to this section">#</a></h3>
-<p>A reader picks an x by pointing at the plot or tapping it. The nearest x is picked: each x owns the
-band between the midpoints to its neighbours. The chart takes focus, and the arrow keys step through
-the x values. Escape clears, and so does a tap outside the chart. A mouse leaving the plot clears,
-and a finger lifting does not. With <code><span class="word">selected</span></code>, nothing clears.</p>
-<p>A reader picks a series from the legend or from its end label. The other series fade to 20 %. A
-page picks one with <code><span class="word">pick</span></code>, for a table column or a key.</p>
-<p>The readout gives the picked x and each shown series' figure there, with the series' swatch: its
+<p>A reader picks an x by pointing at the plot or tapping it, and the nearest x is picked: each x owns
+the band between the midpoints to its neighbours. The chart takes focus. Focus with no x picked
+picks the last, and the arrow keys step through the x values from there. Unlike End, the focus
+opens no point's recording, so a reader tabbing past a chart loads nothing. Escape clears, and so
+does a tap outside the chart and its table, or the focus leaving the chart. A mouse leaving the
+plot clears, but a finger lifting doesn't. With <code><span class="word">selected</span></code>, nothing clears.</p>
+<p>A reader picks a series from the legend, from its end label, or from the chart's table, and the
+other series fade to 20 %. A page picks one with <code><span class="word">pick</span></code>, for a key of its own.</p>
+<p>The readout gives the picked x and each shown series' figure there, with the series' swatch, its
 line and marker as drawn. A figure takes its range in brackets, its partial runs, its note and its
 verdict, such as &quot;failed in 1 of 2 runs (744.6 KiB/s in the other), reads wrong&quot;. As a tooltip,
 the readout sits beside the picked x, or to its left near the plot's right edge. It sits at the
-plot's top, or lower where that hides less of the lines. A long line wraps.</p>
+plot's top, or lower where that hides less of the lines, and a long line wraps.</p>
 <p>A readout below the plot holds a line for the x and one for each shown series, whether or not an x
 is picked, so a pick moves nothing under it. Before the data, it holds the lines
 <code>--tickwave-chart-readout-lines</code> states, or else those for the series <code><span class="word">show</span></code> names. Each line stays
-one line. A series whose name does not fit beside its figures, at the chart's width, takes its
-<code><span class="word">short</span></code> for every x, and a name that still does not fit ends in an ellipsis. A figure is never cut.
-The full name stays in the line's text for a screen reader, and shows when the pointer rests on it.</p>
+one line. So a series whose name doesn't fit beside its figures, at the chart's width, takes its
+<code><span class="word">short</span></code> for every x, and a name that still doesn't fit ends in an ellipsis, but a figure is never
+cut. The full name stays in the line's text for a screen reader, and shows when the pointer rests
+on it.</p>
 <p>On a chart too narrow for some setting's readout to fit beside it, as on a phone, the tooltip
 floats off the chart for every setting. It sits below the chart at the picked x, or above it where
-the window has no room below. There it covers the page around the chart, and none of the chart.</p>
+the window has no room below, so it covers the page around the chart, and none of the chart.</p>
+<h3 id="the-table" tabindex="-1">The table<a class="anchor" href="#the-table" aria-label="Link to this section">#</a></h3>
+<p><code><span class="word">table</span></code> names the page's table that gives the chart as text. The chart keeps the two in step, both
+ways, through the table's elements that name what they show in <code><span class="word">data-ref</span></code>:</p>
+<table>
+<thead>
+<tr>
+<th><code><span class="word">data-ref</span></code></th>
+<th>On</th>
+<th>Names</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">series@x</span></code></td>
+<td>a figure</td>
+<td>a point, such as <code><span class="word">clang@50</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">series</span></code></td>
+<td>a series' header</td>
+<td>the series</td>
+</tr>
+<tr>
+<td><code><span class="word">@x</span></code></td>
+<td>a setting's cell</td>
+<td>the setting</td>
+</tr>
+</tbody>
+</table>
+<p>An x is written as <code><span class="word">x.values</span></code> writes it: <code><span class="word">@50</span></code> names the setting <code><span class="word">&quot;50&quot;</span></code>, and <code><span class="word">@50.0</span></code> none.</p>
+<p>The chart marks those elements with three attributes, and adds nothing else to the page's table:</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>On</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">data-picked</span></code></td>
+<td>the picked setting's cell and each figure at that setting</td>
+</tr>
+<tr>
+<td><code><span class="word">data-dimmed</span></code></td>
+<td>each other series' header and figures, while a series is picked</td>
+</tr>
+<tr>
+<td><code><span class="word">data-ringed</span></code></td>
+<td>a figure whose point is ringed, by <code><span class="word">highlight</span></code> or by a reference</td>
+</tr>
+</tbody>
+</table>
+<p>The page styles them as it likes:</p>
+<pre><code class="language-html"><span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">style</span><span style="color:var(--code-operator)">&gt;</span>
+<span style="color:var(--ink-2)">#</span><span style="color:var(--code-type)">figures</span> <span style="color:var(--code-function)">td</span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-type)">data-picked</span><span style="color:var(--ink-2)">]</span> <span style="color:var(--ink-2)">{</span> <span style="color:var(--code-function)">background</span><span style="color:var(--code-operator)">:</span> <span style="color:var(--code-function)">var</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-parameter)">--wash</span><span style="color:var(--ink-2)">);</span> <span style="color:var(--ink-2)">}</span>
+<span style="color:var(--ink-2)">#</span><span style="color:var(--code-type)">figures</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-type)">data-dimmed</span><span style="color:var(--ink-2)">]</span> <span style="color:var(--ink-2)">{</span> <span style="color:var(--code-function)">color</span><span style="color:var(--code-operator)">:</span> <span style="color:var(--code-function)">var</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-parameter)">--ink-2</span><span style="color:var(--ink-2)">);</span> <span style="color:var(--ink-2)">}</span>
+<span style="color:var(--ink-2)">#</span><span style="color:var(--code-type)">figures</span> <span style="color:var(--code-function)">td</span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-type)">data-ringed</span><span style="color:var(--ink-2)">]</span> <span style="color:var(--ink-2)">{</span> <span style="color:var(--code-function)">background</span><span style="color:var(--code-operator)">:</span> <span style="color:var(--code-function)">var</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-parameter)">--ink</span><span style="color:var(--ink-2)">);</span> <span style="color:var(--code-function)">color</span><span style="color:var(--code-operator)">:</span> <span style="color:var(--code-function)">var</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-parameter)">--page</span><span style="color:var(--ink-2)">);</span> <span style="color:var(--ink-2)">}</span>
+&lt;<span style="color:var(--code-operator)">/</span><span style="color:var(--code-function)">style</span><span style="color:var(--code-operator)">&gt;</span>
+</code></pre>
+<figure class="shot">
+<img class="face-day" src="img/charts/picked-day.webp" alt="Figure 1, with its legend above and end labels, picked at 50 MHz: the tooltip readout &quot;50 MHz&quot;, &quot;Verge 2,257.8 KiB/s&quot; and &quot;NXP failed in 1 of 2 runs (744.6 KiB/s in the other), reads wrong&quot; beside the picked x, and under the chart its table, a row of the settings and one for each series, with the 50 MHz column washed as those rules mark data-picked" width="744" height="562" loading="lazy">
+<img class="face-night" src="img/charts/picked-night.webp" alt="Figure 1, with its legend above and end labels, picked at 50 MHz: the tooltip readout &quot;50 MHz&quot;, &quot;Verge 2,257.8 KiB/s&quot; and &quot;NXP failed in 1 of 2 runs (744.6 KiB/s in the other), reads wrong&quot; beside the picked x, and under the chart its table, a row of the settings and one for each series, with the 50 MHz column washed as those rules mark data-picked" width="744" height="562" loading="lazy">
+</figure>
+<p>Pointing at a figure, or tapping it, picks its setting and its series in the chart, as a reader's
+pick in the chart does. A header picks its series, and a setting's cell its setting, and the focus
+on an element inside one, such as a link, picks the same. A mouse leaving the table clears the
+pick, and so does the focus leaving it. A finger lifting doesn't, but a tap outside the table and
+the chart does. With <code><span class="word">selected</span></code>, a header leaves the selected x picked. The table's cells get no
+tab stops, because the keys read the chart.</p>
 <h3 id="evidence" tabindex="-1">Evidence<a class="anchor" href="#evidence" aria-label="Link to this section">#</a></h3>
 <p>A point that names a recording behaves as <code><span class="word">&lt;tickwave-ref&gt;</span></code> does. An inset of its annotation opens
 in a popover when a mouse rests within 12 px of the point for 150 ms, when a finger taps it, or
-when the keys reach its setting. The popover opens below the chart, or above it when there is no
+when the keys reach its setting. The popover opens below the chart, or above it when there's no
 room below, across the point's x. Nothing on the page moves, and the popover covers none of the
-chart, nor a floating readout: the picked x's rule joins it to the point. Its first line names the series, and the inset
-draws the probe's lines in the series' colour. A failure's mark opens its point's recording the
-same way.</p>
+chart, nor a floating readout, because the picked x's rule joins it to the point. Its first line
+names the series, and the inset draws the probe's lines in the series' colour. A failure's mark
+opens its point's recording the same way.</p>
+<figure class="shot">
+<img class="face-day" src="img/charts/evidence-day.webp" alt="A made-up chart whose first and last points name annotations of identify-swd.tickwave, the pointer resting on the last: the tooltip readout &quot;3&quot;, &quot;A 200.0 kHz&quot;, and below the chart the popover, its first line naming Series A, then an inset of the annotation &quot;Reading the debug port's ID register&quot; with the probe's lines in the series' colour" width="932" height="577" loading="lazy">
+<img class="face-night" src="img/charts/evidence-night.webp" alt="A made-up chart whose first and last points name annotations of identify-swd.tickwave, the pointer resting on the last: the tooltip readout &quot;3&quot;, &quot;A 200.0 kHz&quot;, and below the chart the popover, its first line naming Series A, then an inset of the annotation &quot;Reading the debug port's ID register&quot; with the probe's lines in the series' colour" width="932" height="577" loading="lazy">
+</figure>
 <p>A mouse only passing over the plot opens nothing, so it loads nothing. Where points lie on one
 another, the picked series' point opens, or else the first series' in the data. The keys open the
 picked series' point at that setting, or else the first there that names a recording.</p>
-<p>A click or Enter fires <code><span class="word">tickwave-evidence</span></code>. A page can cancel it and take over. A finger has no
-hover: on a touch screen, a tap on a point shows its popover and fires nothing, and the next tap
+<p>A click or Enter fires <code><span class="word">tickwave-evidence</span></code>, and a page can cancel it and take over. A finger has no
+hover, so on a touch screen, a tap on a point shows its popover and fires nothing, and the next tap
 on the point closes it. The popover then has Open, beside the series' name, which fires the event
 as a click does. A finger held on a point that turns into a scroll closes the popover. Unless the
-page cancels the event, the chart opens the page's
-<code><span class="word">&lt;tickwave-view&gt;</span></code> of the same recording at the annotation. With no such view, the popover stays
-open, and the event is all that happens.</p>
-<p>The page decides what a point leads to, through the data it writes. A chart never guesses a
+page cancels the event, the chart opens the page's <code><span class="word">&lt;tickwave-view&gt;</span></code> of the same recording at the
+annotation. With no such view, the popover stays open, and the event is all that happens.</p>
+<p>The page decides what a point leads to, through the data it writes, and a chart never guesses a
 recording from a setting.</p>
+<h3 id="references-to-points" tabindex="-1">References to points<a class="anchor" href="#references-to-points" aria-label="Link to this section">#</a></h3>
+<p>A <code><span class="word">&lt;tickwave-ref&gt;</span></code> cites a chart's points as well as an annotation. <code><span class="word">for</span></code> names the chart by id,
+and <code><span class="word">points</span></code> names its points as <code><span class="word">highlight</span></code> does:</p>
+<pre><code class="language-html">Verge writes at <span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">tickwave-ref</span> <span style="color:var(--code-type)">for</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"figure-1"</span> <span style="color:var(--code-type)">points</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"clang@50 stock@20"</span><span style="color:var(--code-operator)">&gt;</span>3.4×<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">tickwave-ref</span><span style="color:var(--code-operator)">&gt;</span> the rate of NXP's firmware.
+</code></pre>
+<p>While the pointer is on the reference, the focus is on it, or a finger has tapped it, the chart
+rings its points over its own <code><span class="word">highlight</span></code>, and its table rings their figures (<code><span class="word">data-ringed</span></code>). A
+popover beside the text lists the points as the tooltip readout does: each setting in bold, then
+each point at it, with its series' swatch, short name and figure. The pointer can move into the
+popover, with 300 ms to cross to it. The rings go when the mouse leaves the reference and its
+popover, on Escape, on a tap elsewhere, and when the focus moves anywhere else. A finger lifting
+leaves them, and so does a tap on the chart or its table, which closes the popover, or the focus
+moving to the chart. The reader then reads the chart with the points ringed, until the focus
+leaves it for anything else. A finger has no hover, so a tap on the reference opens the popover,
+and the next tap on it closes it.</p>
+<figure class="shot">
+<img class="face-day" src="img/charts/ringed-day.webp" alt="Figure 1 with two of its points ringed, its table with their figures ringed, and under them the sentence &quot;Verge writes at 3.4× the rate of NXP's firmware.&quot; with the pointer on &quot;3.4×&quot;, its popover listing 50 MHz, Verge 2,257.8 KiB/s, and 20 MHz, NXP 666.7 KiB/s" width="744" height="711" loading="lazy">
+<img class="face-night" src="img/charts/ringed-night.webp" alt="Figure 1 with two of its points ringed, its table with their figures ringed, and under them the sentence &quot;Verge writes at 3.4× the rate of NXP's firmware.&quot; with the pointer on &quot;3.4×&quot;, its popover listing 50 MHz, Verge 2,257.8 KiB/s, and 20 MHz, NXP 666.7 KiB/s" width="744" height="711" loading="lazy">
+</figure>
+<p>The arrow keys light a point in the list, and a screen reader says it, while the pointer lights
+the point it's on. Enter or a click opens the lit point's recording, as a click on the point in the
+chart does (Evidence), but a point of a series the chart doesn't show, or a failure without its
+mark, has none to open. With no point lit, or a point that opens nothing, Enter or a click brings
+the chart into view with the points ringed. They stay ringed until Escape, a press outside the
+chart and its table, or the focus moving anywhere but the chart.</p>
+<p>A reference loads nothing until it scrolls into view. Then it loads <code><span class="word">tickwave-chart.js</span></code> from
+beside <code><span class="word">tickwave.js</span></code>, if the page hasn't, and the points' figures describe it to a screen reader.
+Without scripts, it reads as its text.</p>
 <h3 id="motion" tabindex="-1">Motion<a class="anchor" href="#motion" aria-label="Link to this section">#</a></h3>
 <p>A chart sweeps in once, when 60 % of it first shows, or 60 % of the window for a chart taller than
-the window. The lines draw from the first x to the last over 750 ms, easing out. A limit grows from
-its series' point as the sweep crosses it. The end labels then appear a whole character at a time
-over 200 ms. A reader who prefers reduced motion, a printed page, and a chart that already has a
-highlight get the end state at once, and a highlight set while the sweep plays ends it. A face change
-does not redraw the chart, and a redraw for a resize or new data never plays the sweep again.</p>
+the window. The lines draw from the first x to the last over 750 ms, easing out, and a limit grows
+from its series' point as the sweep crosses it. The end labels then appear a whole character at a
+time over 200 ms. A reader who prefers reduced motion, a printed page, and a chart that already has
+a highlight get the end state at once. A highlight set, or a reference's points ringed, before or
+while the sweep plays ends it. A face change doesn't redraw the chart, and a redraw for a resize or
+new data never plays the sweep again.</p>
 <h3 id="accessibility" tabindex="-1">Accessibility<a class="anchor" href="#accessibility" aria-label="Link to this section">#</a></h3>
 <p>The plot is a focusable <code><span class="word">role=&quot;group&quot;</span></code> with <code>aria-roledescription=&quot;chart&quot;</code>, as the view's plot is a
 &quot;capture&quot;. The page's caption names it, and its <code><span class="word">table</span></code> describes it. Each x is a stop for the
-arrow keys, announced as &quot;20 MHz&quot;. The readout is a polite live region inside the group. When a
+arrow keys, announced as &quot;20 MHz&quot;, and the readout is a polite live region inside the group. When a
 shown point names a recording, the description adds one sentence: &quot;Enter opens the recording
 behind the picked point.&quot;</p>
-<p>An image role would not do: its children are presentational, so the readout might never be
-announced. The tests check the tree in Chromium; Firefox's tree was checked by hand. A page with no
-table has the readout as the chart's only text form.</p>
+<p>An image role wouldn't do, because its children are presentational, so the readout might never be
+announced. A page with no table has the readout as the chart's only text form.</p>
 <h3 id="styling" tabindex="-1">Styling<a class="anchor" href="#styling" aria-label="Link to this section">#</a></h3>
 <p>The chart reads the tokens the other elements read (<code><span class="word">--ink</span></code>, <code><span class="word">--ink-2</span></code>, <code><span class="word">--surface</span></code>, <code><span class="word">--hair</span></code>,
 <code><span class="word">--wash</span></code>, <code><span class="word">--series-*</span></code>, <code><span class="word">--font-text</span></code>, <code><span class="word">--font-figures</span></code>), and the line patterns <code><span class="word">--dash-*</span></code>,
@@ -470,17 +592,17 @@ ring and an ink wash under the pointer.</p>
 </tr>
 </tbody>
 </table>
-<p>At its first layout with data, the chart warns in the console where the room it took is not the
-room the page reserved: where the <code><span class="word">height</span></code> attribute and <code>--tickwave-chart-height</code> differ, or the
-readout holds other lines than <code>--tickwave-chart-readout-lines</code> states, or its tallest x takes more
-height than those lines, as a page's rule for the readout can make it. Later data, and the series
-a reader shows, change the readout without a warning. A page script that sets new data can set the
-property beside it.</p>
+<p>At its first layout with data, the chart warns in the console where the room it took isn't the
+room the page reserved. That's where the <code><span class="word">height</span></code> attribute and <code>--tickwave-chart-height</code> differ,
+where the readout holds other lines than <code>--tickwave-chart-readout-lines</code> states, or where its
+tallest x takes more height than those lines, as a page's rule for the readout can make it. Later
+data, and the series a reader shows, change the readout without a warning, so a page script that
+sets new data can set the property beside it.</p>
 <h2 id="where-a-charts-figures-come-from" tabindex="-1">Where a chart's figures come from<a class="anchor" href="#where-a-charts-figures-come-from" aria-label="Link to this section">#</a></h2>
-<p>A chart reads only chart data. The wire-clock charts plot figures that the decoders write into
-their session annotations as <code><span class="word">values</span></code> (ANNOTATIONS.md): <code><span class="word">asked</span></code>, <code><span class="word">read_data</span></code>, <code><span class="word">write_data</span></code> and
-<code><span class="word">request</span></code>. mculink-bench's <code><span class="word">extract.py</span></code> reads the sidecars and writes the chart's data, with each
-point's evidence. So the page keeps the choice of what a point leads to.</p>
+<p>A chart only reads chart data. The wire-clock charts plot figures that the decoders write into their
+session annotations as <code><span class="word">values</span></code> (ANNOTATIONS.md): <code><span class="word">asked</span></code>, <code><span class="word">read_data</span></code>, <code><span class="word">write_data</span></code> and <code><span class="word">request</span></code>.
+mculink-bench's <code>tools/wire/wire_chart.py</code> reads the sidecars and writes the chart's data, with each
+point's evidence, so the page keeps the choice of what a point leads to.</p>
 <p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/CHARTS.md">tickwave</a>, where changes to this page go.</p></article>
 </div>
 </main>

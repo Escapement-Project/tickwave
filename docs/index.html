@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Docs – tickwave – Escapement Project</title>
-<meta name="description" content="tickwave's docs: its viewer and converter, its elements and charts, the recording format and the sidecar.">
+<meta name="description" content="tickwave's docs: getting started, its viewer and converter, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, and building it.">
+<link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Escapement Project">
 <meta property="og:title" content="Docs – tickwave – Escapement Project">
-<meta property="og:description" content="tickwave's docs: its viewer and converter, its elements and charts, the recording format and the sidecar.">
-<meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/index.html">
+<meta property="og:description" content="tickwave's docs: getting started, its viewer and converter, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, and building it.">
+<meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/">
 <meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -54,8 +55,10 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div>
 <div class="doc-groups">
 <div id="using-it"><h2 class="group">Using it</h2><ul>
-<li><a href="viewer.html">Viewer</a><p>Opening and sharing a recording, moving and zooming, reading its channels, cursors and annotations.</p></li>
-<li><a href="converter.html">Converter</a><p>Building tickwave's converter, and converting, describing, verifying and bundling recordings.</p></li>
+<li><a href="getting-started.html">Getting started</a><p>A recording opened, decoded, read and cited in the browser, then a capture of your own converted and opened.</p></li>
+<li><a href="viewer.html">Viewer</a><p>Opening and sharing a recording, moving and zooming, reading its channels, cursors and spans, annotations and decoded items, the keys, and what to do when a recording won't open.</p></li>
+<li><a href="converter.html">Converter</a><p>Every command of tickwave: converting and merging captures, describing, opening and verifying recordings, checking and bundling sidecars, decoding, repairing and re-cutting.</p></li>
+<li><a href="worked-example.html">Worked example</a><p>A published capture's citations, checked from the command line, its decode record written, and the item opened in the viewer.</p></li>
 </ul></div>
 <div id="in-your-page"><h2 class="group">In your page</h2><ul>
 <li><a href="elements.html">Elements</a><p>tickwave's elements: attributes, methods, events, parts and custom properties.</p></li>
@@ -64,6 +67,13 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <div id="the-files"><h2 class="group">The files</h2><ul>
 <li><a href="format.html">Format</a><p>The recording format: times in whole ticks, the records a writer streams out, and the footer a reader reads first.</p></li>
 <li><a href="annotations.html">Sidecar</a><p>Annotations beside a recording: the hand-written file, a generator's, their fields and measures.</p></li>
+</ul></div>
+<div id="for-authors"><h2 class="group">For program and decoder authors</h2><ul>
+<li><a href="decoding.html">Decoding</a><p>How protocol decoding works: the host, a decoder's turns, what the host checks, checkpoints and windows, and writing a decoder.</p></li>
+<li><a href="egui.html">egui crate</a><p>Drawing a recording, finished or being written, and its decoded tracks in an egui program.</p></li>
+</ul></div>
+<div id="building-it"><h2 class="group">Building it yourself</h2><ul>
+<li><a href="building.html">Building</a><p>Building tickwave from source: the Rust crates, the browser's WebAssembly, the web build and the fuzz targets, and their checks.</p></li>
 </ul></div>
 </div>
 </div>

@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Worked example – tickwave – Escapement Project</title>
+<meta name="description" content="A published capture's citations, checked from the command line, its decode record written, and the item opened in the viewer.">
+<link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/worked-example.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Escapement Project">
+<meta property="og:title" content="Worked example – tickwave – Escapement Project">
+<meta property="og:description" content="A published capture's citations, checked from the command line, its decode record written, and the item opened in the viewer.">
+<meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/worked-example.html">
+<meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Escapement Project. tickwave. A web viewer for mixed-signal captures, built to sit inside a page.">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// .js, as on the project's other pages, for a shared rule that needs a script to run; and a face
+// chosen on an earlier visit, applied before the first paint. The project's sites share the key.
+document.documentElement.classList.add("js"); try { const f = localStorage.getItem("face"); if (f === "day" || f === "night") document.documentElement.dataset.face = f; } catch {}
+</script>
+<link rel="preload" href="../fonts/saira-expanded.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="../favicon-tickwave.ico">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<link rel="stylesheet" href="../tickwave.css">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../doc.css">
+<script type="module" src="../site.js"></script>
+</head>
+<body class="doc-page">
+<a class="skip" href="#main">Skip to the content</a>
+<header data-published="https://escapement-project.github.io">
+  <div class="wrap">
+    <a class="brand" href="https://escapement-project.github.io/" data-page="landing"><svg aria-hidden="true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill-rule="evenodd" d="M32,3 A29,29 0 1,0 32.01,3 Z M32,9 A23,23 0 1,0 32.01,9 Z"/><path d="M9.796,38 H29 V20 H51.621 A23,23 0 0,1 54.204,26 H35 V44 H12.379 A23,23 0 0,1 9.796,38 Z"/></svg><span class="name">Escapement Project</span></a>
+    <nav id="places" aria-label="Escapement Project"><a href="https://escapement-project.github.io/verge/" data-page="verge">Verge</a><span class="product"><a href="../index.html" data-page="tickwave" aria-current="true">tickwave</a><a href="../open.html" data-page="tickwave/open">Open</a><a href="../docs/index.html" data-page="tickwave/docs" aria-label="tickwave docs" aria-current="true">Docs</a></span><a href="https://escapement-project.github.io/#source">Source</a></nav>
+    <button class="switch" id="faces" type="button" role="switch" aria-checked="false" aria-label="Night face"><span class="track"><span class="thumb"><svg class="wheel" viewBox="0 0 40 40" aria-hidden="true"><g transform="translate(14 3) scale(.75)"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></g><g transform="rotate(180 20 20) translate(14 3) scale(.75)"><path d="M10.8 1.8a6.3 6.3 0 1 0 3.4 10.6A5.2 5.2 0 0 1 10.8 1.8z" fill="currentColor"/></g></svg></span></span></button>
+  </div>
+</header>
+<main id="main" class="wrap">
+<div class="doc-wrap">
+<button class="doc-bar" type="button" aria-expanded="false" aria-controls="doc-rail"><span class="label">Contents</span><span class="where">A worked example: checking a capture's citations</span></button>
+<div class="doc-rail" id="doc-rail">
+<search class="find" data-index="search.json">
+<input id="find" type="search" role="combobox" aria-label="Search tickwave's docs" aria-autocomplete="list" aria-expanded="false" aria-controls="found" placeholder="Search the docs" autocomplete="off" spellcheck="false" enterkeyhint="search">
+<kbd class="key" aria-hidden="true">/</kbd>
+<button class="clear" type="button" aria-label="Clear the search" hidden></button>
+<p class="count" role="status"></p>
+</search>
+<div class="doc-list"><nav class="doc-nav" aria-label="tickwave's docs">
+<details class="group" open><summary>Using it</summary><ul>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="viewer.html">Viewer</a></li>
+<li><a href="converter.html">Converter</a></li>
+<li><a href="worked-example.html" aria-current="page">Worked example</a><ul class="toc"><li><a href="#what-you-need">What you need</a></li><li><a href="#write-its-sidecar">Write its sidecar</a></li><li><a href="#check-for-a-decode-record">Check for a decode record</a></li><li><a href="#where-the-record-is-missing-or-stale">Where the record is missing or stale</a></li><li><a href="#check-the-citations">Check the citations</a></li><li><a href="#read-one-item">Read one item</a></li><li><a href="#open-it-at-the-item">Open it at the item</a></li><li><a href="#change-a-setting-and-set-it-back">Change a setting, and set it back</a></li><li><a href="#where-next">Where next</a></li></ul></li>
+</ul></details>
+<details class="group"><summary>In your page</summary><ul>
+<li><a href="elements.html">Elements</a></li>
+<li><a href="charts.html">Charts</a></li>
+</ul></details>
+<details class="group"><summary>The files</summary><ul>
+<li><a href="format.html">Format</a></li>
+<li><a href="annotations.html">Sidecar</a></li>
+</ul></details>
+<details class="group"><summary>For program and decoder authors</summary><ul>
+<li><a href="decoding.html">Decoding</a></li>
+<li><a href="egui.html">egui crate</a></li>
+</ul></details>
+<details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="building.html">Building</a></li>
+</ul></details>
+</nav>
+<div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
+<article class="doc"><h1 id="a-worked-example-checking-a-captures-citations" tabindex="-1">A worked example: checking a capture's citations</h1>
+<p>A page that cites decoded items wants to know they're there, and that they stay put. Here you'll
+check the citations a page makes into a published capture, first from the command line and then in
+the viewer. It follows on from <a href="getting-started.html">Getting started</a>, on a much larger capture.</p>
+<p>The capture is the Escapement Project's gcc-oscan1-probe-rs: 29.5 seconds of a debug probe working
+a target over cJTAG. It holds cJTAG's two lines, TCKC and TMSC, with 200 million clock edges, and
+SWO. The project's pages cite three of its items. The Verge page cites a cJTAG frame it gives as
+127 ns, and the TDO packet inside that frame, and a measurement page cites another frame.</p>
+<h2 id="what-you-need" tabindex="-1">What you need<a class="anchor" href="#what-you-need" aria-label="Link to this section">#</a></h2>
+<p>You'll need <code><span class="word">tickwave</span></code>, which <a href="getting-started.html#install-tickwave">Getting started</a> says how to
+install, and the recording:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">curl</span> <span style="color:var(--code-string)">-O</span> <span style="color:var(--code-string)">https://escapement-project.github.io/mculink-recordings/2026-11-04/gcc-oscan1-probe-rs.tickwave</span>
+</code></pre>
+<h2 id="write-its-sidecar" tabindex="-1">Write its sidecar<a class="anchor" href="#write-its-sidecar" aria-label="Link to this section">#</a></h2>
+<p>A recording's sidecar says how to decode it, in <code><span class="word">[[decode]]</span></code> tables
+(<a href="annotations.html#decoding">Decoding</a>). Save this beside the recording, as
+<code>gcc-oscan1-probe-rs.annotations.toml</code>:</p>
+<pre><code class="language-toml">format <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"tickwave-annotations/1.1"</span>
+recording <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"gcc-oscan1-probe-rs.tickwave"</span>
+recording_id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"blake3:8a6942769e8fed3b05d571fc167dcbc43a4276828fe281e4f8cfe99c3a97028d"</span>
+
+<span style="color:var(--ink-2)">[[</span>role<span style="color:var(--ink-2)">]]</span>
+name <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"probe"</span>
+label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"probe drives"</span>
+
+<span style="color:var(--ink-2)">[[</span>role<span style="color:var(--ink-2)">]]</span>
+name <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"target"</span>
+label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"target drives"</span>
+
+<span style="color:var(--ink-2)">[[</span>decode<span style="color:var(--ink-2)">]]</span>
+id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"cjtag"</span>
+decoder <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"cjtag"</span>
+version <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-number)">1</span>
+label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"cJTAG"</span>
+inputs <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> TCKC <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"TCKC"</span><span style="color:var(--ink-2)">,</span> TMSC <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"TMSC"</span> <span style="color:var(--ink-2)">}</span>
+settings <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> tdo_at_least <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"50 ns"</span><span style="color:var(--ink-2)">,</span> burst_gap <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"5 us"</span><span style="color:var(--ink-2)">,</span> pad <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"probe"</span> <span style="color:var(--ink-2)">}</span>
+
+<span style="color:var(--ink-2)">[[</span>decode<span style="color:var(--ink-2)">]]</span>
+id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"jtag"</span>
+decoder <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"jtag"</span>
+version <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-number)">1</span>
+label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"JTAG"</span>
+inputs <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> clocks <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> analysis <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"cjtag"</span> <span style="color:var(--ink-2)">}</span> <span style="color:var(--ink-2)">}</span>
+settings <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> chain <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">4</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-number)">6</span><span style="color:var(--ink-2)">]</span> <span style="color:var(--ink-2)">}</span>
+
+<span style="color:var(--ink-2)">[[</span>decode<span style="color:var(--ink-2)">]]</span>
+id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"dp"</span>
+decoder <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"jtag-dp"</span>
+version <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-number)">1</span>
+label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"JTAG-DP"</span>
+inputs <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> scans <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> analysis <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"jtag"</span> <span style="color:var(--ink-2)">}</span> <span style="color:var(--ink-2)">}</span>
+
+<span style="color:var(--ink-2)">[[</span>decode<span style="color:var(--ink-2)">]]</span>
+id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"adi"</span>
+decoder <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"adiv5"</span>
+version <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-number)">1</span>
+label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"ADIv5"</span>
+inputs <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> transfers <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> analysis <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"dp"</span> <span style="color:var(--ink-2)">}</span> <span style="color:var(--ink-2)">}</span>
+
+<span style="color:var(--ink-2)">[[</span>decode<span style="color:var(--ink-2)">]]</span>
+id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"mem"</span>
+decoder <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"mem-ap"</span>
+version <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-number)">1</span>
+label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"MEM-AP"</span>
+inputs <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> accesses <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> analysis <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"adi"</span> <span style="color:var(--ink-2)">}</span> <span style="color:var(--ink-2)">}</span>
+
+<span style="color:var(--ink-2)">[[</span>decode<span style="color:var(--ink-2)">]]</span>
+id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"clock"</span>
+decoder <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"clock"</span>
+version <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-number)">1</span>
+label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"TCKC clock"</span>
+inputs <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> clock <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"TCKC"</span> <span style="color:var(--ink-2)">}</span>
+settings <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> pause <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"20 ms"</span><span style="color:var(--ink-2)">,</span> gap <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"5 us"</span><span style="color:var(--ink-2)">,</span> share <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-number)">2</span> <span style="color:var(--ink-2)">}</span>
+
+<span style="color:var(--ink-2)">[[</span>annotation<span style="color:var(--ink-2)">]]</span>
+id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"tdo-packet"</span>
+ref <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"cjtag/tdo/28412491210"</span>
+label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"The target's TDO"</span>
+</code></pre>
+<p>The tables run cJTAG on TCKC and TMSC, with JTAG, JTAG-DP, ADIv5 and MEM-AP stacked on it, and a
+clock decoder on TCKC. They're the tables the project decodes this recording with.
+JTAG's <code><span class="word">chain</span></code> gives the target's scan chain: a 4-bit TAP nearest TDO, then a 6-bit one. The roles
+name who drives TMSC, which cJTAG paints. The annotation at the end is an alias, which gives the
+TDO packet the page cites a label of its own, and an id a page can cite it by.</p>
+<p>Each command below gives your sidecar with <code><span class="word">--sidecar</span></code>, so it decodes with these tables whatever the
+recording carries.</p>
+<h2 id="check-for-a-decode-record" tabindex="-1">Check for a decode record<a class="anchor" href="#check-for-a-decode-record" aria-label="Link to this section">#</a></h2>
+<p>A decode record holds what a recording's decoders give: their summaries, how many items start
+where, and checkpoints to decode any stretch from. With one, a view and a check don't decode the
+whole recording first. <code><span class="word">--check</span></code> says whether the recording holds one that's current for these
+tables:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">decode</span> <span style="color:var(--code-string)">gcc-oscan1-probe-rs.tickwave</span> <span style="color:var(--code-string)">--sidecar</span> <span style="color:var(--code-string)">gcc-oscan1-probe-rs.annotations.toml</span> <span style="color:var(--code-string)">--check</span>
+</code></pre>
+<pre><code class="language-text">gcc-oscan1-probe-rs.tickwave: its decode record is current for 6 analyses
+</code></pre>
+<p><code><span class="word">--check</span></code> writes nothing. It exits with status 0 where the record is current, as here. Where the
+recording holds none, it says &quot;no decode record&quot;, and where the record is stale for the tickwave you
+run, it names the analysis that differs. Either way it exits with 3, and you write the record, as
+the next section does.</p>
+<h2 id="where-the-record-is-missing-or-stale" tabindex="-1">Where the record is missing or stale<a class="anchor" href="#where-the-record-is-missing-or-stale" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">decode</span> <span style="color:var(--code-string)">gcc-oscan1-probe-rs.tickwave</span> <span style="color:var(--code-string)">--sidecar</span> <span style="color:var(--code-string)">gcc-oscan1-probe-rs.annotations.toml</span> <span style="color:var(--code-string)">--record</span>
+</code></pre>
+<pre><code class="language-text">gcc-oscan1-probe-rs.tickwave: decode record of 6 analyses, 2934 checkpoints, 1317841 bytes, in 82.6 s
+</code></pre>
+<p><code><span class="word">--record</span></code> decodes the whole recording once and writes the record into it, in place. For this
+recording, that adds 1.3 MB to a file that holds none. Where the record already holds what it would
+write, it leaves the file as it is. Either way, <code><span class="word">--check</span></code> then says the record is current, as
+above.</p>
+<p>A tickwave release that changes a decoder's output raises the decoder's version, so <code><span class="word">--check</span></code> then
+says the record is stale. Run <code><span class="word">--record</span></code> again after an upgrade.</p>
+<h2 id="check-the-citations" tabindex="-1">Check the citations<a class="anchor" href="#check-the-citations" aria-label="Link to this section">#</a></h2>
+<p>Give the check each citation the page makes with a <code><span class="word">--cite</span></code> of its own, as
+<code>&lt;analysis&gt;/&lt;kind&gt;/&lt;anchor&gt;</code>:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">annotations</span> <span style="color:var(--code-string)">check</span> <span style="color:var(--code-string)">gcc-oscan1-probe-rs.tickwave</span> <span style="color:var(--code-string)">gcc-oscan1-probe-rs.annotations.toml</span> <span style="color:var(--code-escape)">\</span>
+    <span style="color:var(--code-string)">--decode</span> <span style="color:var(--code-string)">--full</span> <span style="color:var(--code-string)">--cite</span> <span style="color:var(--code-string)">cjtag/frame/28412491163</span> <span style="color:var(--code-string)">--cite</span> <span style="color:var(--code-string)">cjtag/tdo/28412491210</span> <span style="color:var(--code-escape)">\</span>
+    <span style="color:var(--code-string)">--cite</span> <span style="color:var(--code-string)">cjtag/frame/28420785224</span>
+</code></pre>
+<pre><code class="language-text">gcc-oscan1-probe-rs.annotations.toml: resolved 1 alias of a decoded item and 3 citations from the decode record and by a pass from the start, and compared them
+</code></pre>
+<p><code><span class="word">--cite</span></code> checks that each citation names an item, of the kind it gives, and <code><span class="word">--decode</span></code> resolves the
+alias too. Both take each item from the record's nearest checkpoint before it, so they decode the
+recording only from there, not from its start. <code><span class="word">--full</span></code> then resolves each item again by decoding
+from the recording's start, and compares the two: the items' spans, parents, status, fields, links
+and parts. Status 0 says every item is there, and that the record gives it as a pass from the start
+does. So run the check in a page's build before it publishes, and stop on any other status
+(<a href="converter.html#checking-what-a-sidecar-decodes">Checking what a sidecar decodes</a>).</p>
+<p>With <code><span class="word">--json</span></code>, the check prints the alias as it resolves, and each citation's kind and span, in
+ticks:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">annotations</span> <span style="color:var(--code-string)">check</span> <span style="color:var(--code-string)">gcc-oscan1-probe-rs.tickwave</span> <span style="color:var(--code-string)">gcc-oscan1-probe-rs.annotations.toml</span> <span style="color:var(--code-escape)">\</span>
+    <span style="color:var(--code-string)">--cite</span> <span style="color:var(--code-string)">cjtag/frame/28412491163</span> <span style="color:var(--code-string)">--cite</span> <span style="color:var(--code-string)">cjtag/tdo/28412491210</span> <span style="color:var(--code-string)">--cite</span> <span style="color:var(--code-string)">cjtag/frame/28420785224</span> <span style="color:var(--code-string)">--json</span>
+</code></pre>
+<pre><code class="language-text">{
+  &quot;annotations&quot;: [
+    {
+      &quot;channels&quot;: [
+        &quot;TCKC&quot;,
+        &quot;TMSC&quot;
+      ],
+      &quot;end&quot;: 28412491291,
+      &quot;id&quot;: &quot;tdo-packet&quot;,
+      &quot;kind&quot;: &quot;tdo&quot;,
+      &quot;label&quot;: &quot;The target's TDO: TDO packet&quot;,
+      &quot;measure&quot;: {
+        &quot;channel&quot;: &quot;TCKC&quot;,
+        &quot;what&quot;: &quot;period&quot;
+      },
+      &quot;paint&quot;: null,
+      &quot;ref&quot;: &quot;cjtag/tdo/28412491210&quot;,
+      &quot;source&quot;: null,
+      &quot;start&quot;: 28412491210,
+      &quot;text&quot;: null,
+      &quot;values&quot;: null
+    }
+  ],
+  &quot;cited&quot;: [
+    {
+      &quot;citation&quot;: &quot;cjtag/frame/28412491163&quot;,
+      &quot;end&quot;: 28412491291,
+      &quot;kind&quot;: &quot;frame&quot;,
+      &quot;start&quot;: 28412491163
+    },
+    {
+      &quot;citation&quot;: &quot;cjtag/tdo/28412491210&quot;,
+      &quot;end&quot;: 28412491291,
+      &quot;kind&quot;: &quot;tdo&quot;,
+      &quot;start&quot;: 28412491210
+    },
+    {
+      &quot;citation&quot;: &quot;cjtag/frame/28420785224&quot;,
+      &quot;end&quot;: 28420785358,
+      &quot;kind&quot;: &quot;frame&quot;,
+      &quot;start&quot;: 28420785224
+    }
+  ]
+}
+</code></pre>
+<h2 id="read-one-item" tabindex="-1">Read one item<a class="anchor" href="#read-one-item" aria-label="Link to this section">#</a></h2>
+<p><code><span class="word">decode</span> <span class="word">--json</span></code> writes out each item it decodes in full, and <code><span class="word">--kinds</span></code> with a short span between
+<code><span class="word">--from</span></code> and <code><span class="word">--to</span></code> keeps one frame:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">decode</span> <span style="color:var(--code-string)">gcc-oscan1-probe-rs.tickwave</span> <span style="color:var(--code-string)">--sidecar</span> <span style="color:var(--code-string)">gcc-oscan1-probe-rs.annotations.toml</span> <span style="color:var(--code-escape)">\</span>
+    <span style="color:var(--code-string)">--kinds</span> <span style="color:var(--code-string)">frame</span> <span style="color:var(--code-string)">--json</span> <span style="color:var(--code-string)">--from</span> <span style="color:var(--code-number)">28412491200</span> <span style="color:var(--code-string)">--to</span> <span style="color:var(--code-number)">28412491250</span>
+</code></pre>
+<pre><code class="language-text">{&quot;citation&quot;:&quot;cjtag/frame/28412491163&quot;,&quot;analysis&quot;:&quot;cjtag&quot;,&quot;kind&quot;:&quot;frame&quot;,&quot;start&quot;:28412491163,&quot;end&quot;:28412491291,&quot;incomplete&quot;:null,&quot;parent&quot;:null,&quot;label&quot;:&quot;3 packets&quot;,&quot;fields&quot;:{&quot;packets&quot;:{&quot;value&quot;:&quot;3&quot;}},&quot;links&quot;:[],&quot;paint&quot;:[],&quot;measure&quot;:{&quot;channel&quot;:&quot;TCKC&quot;,&quot;what&quot;:&quot;duration&quot;,&quot;value&quot;:&quot;127 ns&quot;,&quot;note&quot;:&quot;first edge to last&quot;,&quot;text&quot;:&quot;TCKC 127 ns first edge to last&quot;}}
+</code></pre>
+<p>The frame holds three packets. Its span is 128 ns, from its first element's rise to the rise after
+its TDO element. Its measure, the page's 127 ns, is the time from TCKC's first edge in that span to
+its last. This decode doesn't read the record: it runs from the recording's start, and stops once
+every frame that starts before <code><span class="word">--to</span></code> has closed.</p>
+<h2 id="open-it-at-the-item" tabindex="-1">Open it at the item<a class="anchor" href="#open-it-at-the-item" aria-label="Link to this section">#</a></h2>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">open</span> <span style="color:var(--code-string)">gcc-oscan1-probe-rs.tickwave</span>
+</code></pre>
+<pre><code class="language-text">gcc-oscan1-probe-rs.tickwave: with its sidecar gcc-oscan1-probe-rs.annotations.toml, 1 annotation
+http://127.0.0.1:35451/open.html?src=88f4cd3e2cdc398b138248546d622e92/gcc-oscan1-probe-rs.tickwave&amp;annotations=88f4cd3e2cdc398b138248546d622e92/gcc-oscan1-probe-rs.annotations.toml&amp;save=88f4cd3e2cdc398b138248546d622e92/gcc-oscan1-probe-rs.annotations.toml&amp;local
+serving the viewer until Ctrl-C
+</code></pre>
+<p>The Open page takes a citation in its address, as <code><span class="word">annotation</span></code>. So add
+<code>&amp;annotation=cjtag/frame/28412491163</code> to the address <code><span class="word">tickwave</span> <span class="word">open</span></code> printed, and open that. The
+view opens 192 ns wide on the frame, with the frame selected and the panel open on &quot;3 packets&quot;,
+&quot;28.412491163 s for 128 ns&quot;:</p>
+<figure class="shot">
+<img class="face-day" src="img/worked-example/opened-day.webp" alt="The view opened at cjtag/frame/28412491163: 192 ns of TCKC, TMSC and SWO with the cJTAG, JTAG, JTAG-DP, ADIv5, MEM-AP and TCKC clock tracks under them, the alias's label &quot;The target's TDO: TDO packet&quot; bracketed over the TDO packet, the frame outlined in the frames row, and the panel's Selected tab on &quot;3 packets&quot;, &quot;28.412491163 s for 128 ns&quot;" width="884" height="907" loading="lazy">
+<img class="face-night" src="img/worked-example/opened-night.webp" alt="The view opened at cjtag/frame/28412491163: 192 ns of TCKC, TMSC and SWO with the cJTAG, JTAG, JTAG-DP, ADIv5, MEM-AP and TCKC clock tracks under them, the alias's label &quot;The target's TDO: TDO packet&quot; bracketed over the TDO packet, the frame outlined in the frames row, and the panel's Selected tab on &quot;3 packets&quot;, &quot;28.412491163 s for 128 ns&quot;" width="884" height="907" loading="lazy">
+</figure>
+<p>Every track draws from the decode record at once, so there's no line over the plot saying the view
+is decoding. Over the plot, the alias's label reads &quot;The target's TDO: TDO packet&quot;, bracketed over
+the TDO packet.</p>
+<h2 id="change-a-setting-and-set-it-back" tabindex="-1">Change a setting, and set it back<a class="anchor" href="#change-a-setting-and-set-it-back" aria-label="Link to this section">#</a></h2>
+<ol>
+<li>Press the cJTAG track's name. Its dialog says &quot;From the recording's decode record.&quot;, and how many
+items cJTAG has decoded:</li>
+</ol>
+<figure class="shot">
+<img class="face-day" src="img/worked-example/dialog-day.webp" alt="The cJTAG track's dialog: &quot;cjtag decoder, version 1&quot;, &quot;From the recording's decode record.&quot;, the 66,910,248 items cJTAG has decoded, its inputs TCKC and TMSC with their edges, and its settings, among them Least TDO element at 50 ns, then under Cited the alias's item, cjtag/tdo/28412491210, &quot;current, from the decode record&quot;" width="442" height="708" loading="lazy">
+<img class="face-night" src="img/worked-example/dialog-night.webp" alt="The cJTAG track's dialog: &quot;cjtag decoder, version 1&quot;, &quot;From the recording's decode record.&quot;, the 66,910,248 items cJTAG has decoded, its inputs TCKC and TMSC with their edges, and its settings, among them Least TDO element at 50 ns, then under Cited the alias's item, cjtag/tdo/28412491210, &quot;current, from the decode record&quot;" width="442" height="708" loading="lazy">
+</figure>
+<ol start="2">
+<li>Set Least TDO element to <code><span class="word">100</span> <span class="word">ns</span></code>, and press Save. That setting is the least time a TDO element
+runs, from fall to fall, for the target to have driven it, and the sidecar's table gives 50 ns.</li>
+</ol>
+<p>The line over the plot then reads &quot;cJTAG: decoding from the start, 0 %, as the decode record was
+made for other settings&quot;. The record holds cJTAG's chain with other settings, so the view decodes
+that chain again, from the recording's start, in the browser. The alias is pending until that pass
+reaches it, so its label goes pale and dashed. The window on screen decodes at once, ahead of the
+pass, from its own start. It has none of what came before it, and cJTAG frames nothing there, so
+its tracks draw empty and dashed. With no frame there, the selection goes, and the panel says &quot;The
+decoders' change leaves no such item here.&quot;:</p>
+<figure class="shot">
+<img class="face-day" src="img/worked-example/pending-day.webp" alt="The same 192 ns after the change: the line saying cJTAG is decoding from the start, as the decode record was made for other settings, over the plot; the alias's label pale and dashed; the tracks of cJTAG and the analyses on it empty and dashed, and TCKC clock's from the record; and the panel saying &quot;The decoders' change leaves no such item here.&quot;" width="884" height="870" loading="lazy">
+<img class="face-night" src="img/worked-example/pending-night.webp" alt="The same 192 ns after the change: the line saying cJTAG is decoding from the start, as the decode record was made for other settings, over the plot; the alias's label pale and dashed; the tracks of cJTAG and the analyses on it empty and dashed, and TCKC clock's from the record; and the panel saying &quot;The decoders' change leaves no such item here.&quot;" width="884" height="870" loading="lazy">
+</figure>
+<ol start="3">
+<li>Press ⋯ beside Panel and choose Use the recording's settings.</li>
+</ol>
+<p>The line goes, and the tracks and the alias draw from the record again at once, with no pass. The
+selection doesn't come back, so click the frame to select it again. The menu's entry then reads Use
+my settings, which puts your 100 ns back:</p>
+<figure class="shot">
+<img class="face-day" src="img/worked-example/restored-day.webp" alt="The ⋯ menu beside Panel after Use the recording's settings, its entry reading Use my settings, over the tracks drawn from the record again, the alias's label solid, and the panel still saying &quot;The decoders' change leaves no such item here.&quot;" width="884" height="870" loading="lazy">
+<img class="face-night" src="img/worked-example/restored-night.webp" alt="The ⋯ menu beside Panel after Use the recording's settings, its entry reading Use my settings, over the tracks drawn from the record again, the alias's label solid, and the panel still saying &quot;The decoders' change leaves no such item here.&quot;" width="884" height="870" loading="lazy">
+</figure>
+<h2 id="where-next" tabindex="-1">Where next<a class="anchor" href="#where-next" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><a href="viewer.html#decoding">The viewer: Decoding</a>: the tracks, the panel and the decoder dialog.</li>
+<li><a href="converter.html#decoding-a-recording">The converter: Decoding a recording</a>: <code><span class="word">decode</span></code> and its
+options.</li>
+<li><a href="annotations.html#decoded-items">Sidecar: Decoded items</a>: citations and aliases, exactly.</li>
+<li><a href="elements.html">Elements</a>: citing an item on a page.</li>
+</ul>
+<p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/site/docs/worked-example.md">tickwave</a>, where changes to this page go.</p></article>
+</div>
+</main>
+<footer><div class="wrap"><span>Escapement Project</span><span>The Escapement Project is not affiliated with NXP or any other probe vendor. MCU-Link and LinkServer are NXP's names for its products.</span><span class="licence">tickwave is free software under the MIT or Apache-2.0 licence.</span></div></footer>
+<script src="../face.js" defer></script>
+<script src="../header.js" defer></script>
+<script src="../copy.js" defer></script>
+<script src="../doc.js" defer></script>
+<script src="../search.js" defer></script>
+<script src="../mark.js" defer></script>
+</body>
+</html>

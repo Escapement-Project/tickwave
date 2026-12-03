@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tickwave – Escapement Project</title>
 <meta name="description" content="A web viewer for mixed-signal captures, with a converter and elements that cite a capture in a page's text.">
+<link rel="canonical" href="https://escapement-project.github.io/tickwave/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Escapement Project">
 <meta property="og:title" content="tickwave – Escapement Project">
@@ -52,7 +53,7 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
     <div>
       <p class="lede">tickwave shows a logic or mixed-signal capture inside a web page, beside the text that cites it.</p>
       <p>It draws digital channels from their edges and analog channels from their samples, on one time axis. A phrase in the text can name a stretch of the capture: point at it to see that stretch, or click it to open the whole capture there. The Escapement Project's pages show their bench's recordings with it.</p>
-      <p class="ways"><a href="open.html">Open a recording</a><a href="#page">See it in a page</a><a href="docs/index.html">All docs</a></p>
+      <p class="ways"><a href="docs/getting-started.html">Get started</a><a href="open.html">Open a recording</a><a href="#page">See it in a page</a><a href="docs/index.html">All docs</a></p>
     </div>
     <div class="product-figure">
       <figure>
@@ -75,9 +76,9 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
       <li><h3>Annotations</h3><p>A sidecar names spans and points, shown above the channels. Step through one kind of them, such as every WAIT.</p></li>
     </ul>
     <p class="after">Try them on this capture of an SWD bus, from a mixed-signal analyser's two analog inputs at a billion samples a second. The analyser read each sample as an integer code, and the recording stores those codes. One code step is about 2.5 mV, so a readout stops at the millivolt.</p>
-    <noscript><p class="quiet">The view needs JavaScript. Its recording is <a href="fixtures/swd50-cut.tickwave" download>swd50-cut.tickwave</a>.</p></noscript>
-    <tickwave-view id="analog" src="fixtures/swd50-cut.tickwave" channels="SWCLK SWDIO" window="0 ns 10 us" open></tickwave-view>
-    <p><a href="open.html?src=fixtures/swd50-cut.tickwave">Open the capture in the viewer</a></p>
+    <noscript><p class="quiet">The view needs JavaScript. Its recording is <a href="fixtures/session50-cut.tickwave" download>session50-cut.tickwave</a>.</p></noscript>
+    <tickwave-view id="analog" src="fixtures/session50-cut.tickwave" channels="SWCLK SWDIO" window="0 ns 2 us" open></tickwave-view>
+    <p><a href="open.html?src=fixtures/session50-cut.tickwave">Open the capture in the viewer</a></p>
   </div>
 </section>
 
@@ -106,28 +107,30 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
     <div class="two">
       <div>
         <p>The page includes one script, and a stylesheet that lays out the closed capture before the script has loaded. The capture and its sidecar of annotations sit beside them as files.</p>
-        <pre><code>&lt;script type="module" src="tickwave.js"&gt;
-&lt;/script&gt;
-&lt;link rel="stylesheet" href="tickwave.css"&gt;
+        <pre><code class="language-html"><span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">script</span> <span style="color:var(--code-type)">type</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"module"</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"tickwave.js"</span><span style="color:var(--code-operator)">&gt;</span>
+&lt;<span style="color:var(--code-operator)">/</span><span style="color:var(--code-function)">script</span><span style="color:var(--code-operator)">&gt;</span>
+<span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">link</span> <span style="color:var(--code-type)">rel</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"stylesheet"</span> <span style="color:var(--code-type)">href</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"tickwave.css"</span><span style="color:var(--code-operator)">&gt;</span>
 
-&lt;p&gt;Its first transfer
-  &lt;tickwave-ref for="capture"
-    annotation="dpidr-read"&gt;reads
-  the ID register&lt;/tickwave-ref&gt;.&lt;/p&gt;
+<span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">p</span><span style="color:var(--code-operator)">&gt;</span>Its first transfer
+  <span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">tickwave-ref</span> <span style="color:var(--code-type)">for</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"capture"</span>
+    <span style="color:var(--code-type)">annotation</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"dpidr-read"</span><span style="color:var(--code-operator)">&gt;</span>reads
+  the ID register<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">tickwave-ref</span><span style="color:var(--code-operator)">&gt;</span>.<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">p</span><span style="color:var(--code-operator)">&gt;</span>
 
-&lt;tickwave-view id="capture"
-  src="identify-swd.tickwave"
-  annotations="identify-swd.annotations.toml"&gt;
-  &lt;span slot="title"&gt;identify-swd.tickwave&lt;/span&gt;
-  &lt;span slot="facts"&gt;524 ms; 2 channels:
-    SWCLK, SWDIO; 4.6 KiB&lt;/span&gt;
-&lt;/tickwave-view&gt;</code></pre>
+<span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">tickwave-view</span> <span style="color:var(--code-type)">id</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"capture"</span>
+  <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"identify-swd.tickwave"</span>
+  <span style="color:var(--code-type)">annotations</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"identify-swd.annotations.toml"</span><span style="color:var(--code-operator)">&gt;</span>
+  <span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">span</span> <span style="color:var(--code-type)">slot</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"title"</span><span style="color:var(--code-operator)">&gt;</span>identify-swd.tickwave<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">span</span><span style="color:var(--code-operator)">&gt;</span>
+  <span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">span</span> <span style="color:var(--code-type)">slot</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"facts"</span><span style="color:var(--code-operator)">&gt;</span>524 ms; 2 channels:
+    SWCLK, SWDIO; 4.6 KiB<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">span</span><span style="color:var(--code-operator)">&gt;</span>
+<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">tickwave-view</span><span style="color:var(--code-operator)">&gt;</span>
+</code></pre>
         <p>The sidecar is a short TOML file. This entry names a transfer an SWD decoder found, and asks for the clock's rate over it:</p>
-        <pre><code>[[annotation]]
-id = "dpidr-read"
-ref = "swd/read/377094557"
-label = "Reading the debug port's ID register"
-measure = { channel = "SWCLK", what = "rate" }</code></pre>
+        <pre><code class="language-toml"><span style="color:var(--ink-2)">[[</span>annotation<span style="color:var(--ink-2)">]]</span>
+id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"dpidr-read"</span>
+ref <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"swd/read/377094557"</span>
+label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"Reading the debug port's ID register"</span>
+measure <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> channel <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWCLK"</span><span style="color:var(--ink-2)">,</span> what <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"rate"</span> <span style="color:var(--ink-2)">}</span>
+</code></pre>
       </div>
       <dl class="specs elements">
         <div><dt><code>tickwave-view</code></dt><dd>A whole recording, shown as its title and a summary until the reader opens it.</dd></div>
@@ -143,7 +146,7 @@ measure = { channel = "SWCLK", what = "rate" }</code></pre>
 <section id="docs">
   <div class="wrap">
     <div class="head"><h2><a href="docs/index.html">Docs</a></h2><p class="kicker">Written beside the code, in <a href="https://github.com/Escapement-Project/tickwave">tickwave's repository</a></p></div>
-    <dl class="doc-rows"><div><dt><a href="docs/index.html#using-it">Using it</a></dt><dd>Reading a recording in the viewer, and converting a capture into one, in the browser or on the command line.</dd></div><div><dt><a href="docs/index.html#in-your-page">In your page</a></dt><dd>The elements that put a capture in a page's text, and the charts that draw measurements.</dd></div><div><dt><a href="docs/index.html#the-files">The files</a></dt><dd>The recording format, and the sidecar of annotations that sits beside a recording.</dd></div></dl>
+    <dl class="doc-rows"><div><dt><a href="docs/index.html#using-it">Using it</a></dt><dd>Reading a recording in the viewer, and converting a capture into one, in the browser or on the command line.</dd></div><div><dt><a href="docs/index.html#in-your-page">In your page</a></dt><dd>The elements that put a capture in a page's text, and the charts that draw measurements.</dd></div><div><dt><a href="docs/index.html#the-files">The files</a></dt><dd>The recording format, and the sidecar of annotations that sits beside a recording.</dd></div><div><dt><a href="docs/index.html#for-authors">For program and decoder authors</a></dt><dd>How protocol decoding works and the rules a decoder keeps, and the Rust crate that draws recordings and their decoded tracks in an egui program.</dd></div><div><dt><a href="docs/index.html#building-it">Building it yourself</a></dt><dd>Building tickwave from source, and running its checks.</dd></div></dl>
   </div>
 </section>
 <script id="tickwave-mark" type="application/json">{"wait":0.1,"zoom":0.46,"hold":0.6,"end":1.62,"ease":3,"edge":38,"scale":3,"thirds":[1.6,2.4],"wave":{"width":5.5,"run":[2.0,62.0],"hi":7.25,"lo":31.25,"edges":[14.0,26.0,38.0,50.0],"low_first":true},"ticks":{"first":2.0,"step":6.0,"width":2.5,"major":[44.0,12.0],"minor":[49.0,7.0]}}</script>
