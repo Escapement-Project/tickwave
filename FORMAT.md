@@ -1008,6 +1008,10 @@ In order:
      id. Each item's start is a tick against the start of the item before it, the first's against
      0. A summary item that breaks a rule leaves its analysis without summaries, and the rest of
      the record stands.
+
+   The analyses' summaries hold at most 2^20 items, fields and links in all. A reader refuses a
+   head that holds more, so what it holds of the summaries stays bounded however few bytes they
+   take.
 4. The checkpoint frames: a list of `f` as the payload gives it, each: u32, the index of the wire
    analysis of the chain whose checkpoints it holds; then a list of its checkpoints, at least 1,
    each: `consumed`, a tick against the one before it in its chain, the first's against 0; u64, the

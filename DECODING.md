@@ -261,7 +261,9 @@ than once the group has closed there.
 
 A decoder keeps its summary kinds' items few: one a session or a group, never one a transfer. A
 count that a session holds, such as how many WAITs it saw, is one of its fields. So an error item
-reads its count from its session, and the error items stay out of the summaries.
+reads its count from its session, and the error items stay out of the summaries. A decode record
+holds at most 2^20 summary items, fields and links in all (FORMAT.md, "The head"): `tickwave decode
+--record` refuses a recording whose pass closes more, and a view decodes it without a record.
 
 ## Versions and state as data
 
