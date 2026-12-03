@@ -276,14 +276,15 @@ export class ViewDecode {
   }
 
   /** Resolves at the next window answered over tick `at` with no chain still deriving it and
-   * analysis `analysis`'s items derived there, not counted: where the decode holds its item at
-   * `at` as it now is, or holds none. */
+   * analysis `analysis`'s items derived there, not counted and not ahead of the pass: where the
+   * decode holds its item at `at` as it now is, or holds none. While the window is decoded ahead of
+   * the pass, `select` can miss an item it draws; it is decoded again once the pass is past it. */
   decodedAt(analysis: number, at: number): Promise<void> {
     return new Promise((resolve) =>
       this.#decoded.add({
         at: (asked, lanes) => {
           const lane = lanes.find((l) => l.analysis === analysis);
-          return asked.window.start <= at && at < asked.window.end && !!lane && !lane.skipped && lanes.every((l) => !l.deriving);
+          return asked.window.start <= at && at < asked.window.end && !!lane && !lane.skipped && !lane.provisional && lanes.every((l) => !l.deriving);
         },
         resolve,
       }),
