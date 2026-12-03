@@ -490,7 +490,7 @@ test("a chart's plot takes its height before its data arrives, and keeps it", as
     requestAnimationFrame(tick);
   });
   // The data comes a second late.
-  await page.route("**/figure1.chart.json", (r) => setTimeout(() => r.continue(), 1000));
+  await page.route("**/figure1.chart.json", (r) => setTimeout(() => void r.continue(), 1000));
   await page.goto(`${PAGE}?height`);
   await page.locator("#c1").evaluate((c) => (c as HTMLElement & { settled(): Promise<void> }).settled());
   const frames = await page.evaluate(() => (window as unknown as { frames: [string, number, boolean][] }).frames);
@@ -522,7 +522,7 @@ test("a chart in the page's markup keeps one height through its definition, its 
     };
     requestAnimationFrame(tick);
   });
-  await page.route("**/figure1.chart.json", (r) => setTimeout(() => r.continue(), 1000));
+  await page.route("**/figure1.chart.json", (r) => setTimeout(() => void r.continue(), 1000));
   await page.goto(`${RESERVE}?plot=15.625rem&lines=3`);
   await expect.poll(() => page.evaluate(() => (window as unknown as { frames: unknown[] }).frames.length)).toBeGreaterThan(20);
   await page.evaluate(() => (window as unknown as { define: () => Promise<unknown> }).define());

@@ -878,7 +878,7 @@ export class TickwaveChart extends HTMLElement {
       },
     };
     const place = () =>
-      computePosition(anchor, box, { strategy: "fixed", placement: "bottom", middleware: [offset(8), flip({ padding: 8 }), shift({ padding: 8 })] }).then(({ x, y }) => {
+      void computePosition(anchor, box, { strategy: "fixed", placement: "bottom", middleware: [offset(8), flip({ padding: 8 }), shift({ padding: 8 })] }).then(({ x, y }) => {
         box.style.left = `${x}px`;
         box.style.top = `${y}px`;
         // An open popover keeps clear of the readout where it now is.
@@ -1102,7 +1102,7 @@ export class TickwaveChart extends HTMLElement {
       },
     };
     const place = () =>
-      computePosition(anchor, pop, { strategy: "fixed", placement: "bottom", middleware: [offset(8), flip({ padding: 8 }), shift({ padding: 8 })] }).then(({ x, y }) => {
+      void computePosition(anchor, pop, { strategy: "fixed", placement: "bottom", middleware: [offset(8), flip({ padding: 8 }), shift({ padding: 8 })] }).then(({ x, y }) => {
         pop.style.left = `${x}px`;
         pop.style.top = `${y}px`;
       });

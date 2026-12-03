@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "off" },
+  "rules": {
+    "typescript/no-floating-promises": [
+      "error",
+      { "allowForKnownSafeCalls": [{ "from": "package", "name": ["test", "describe", "it"], "package": "node:test" }] }
+    ],
+    "typescript/no-misused-promises": "error"
+  },
+  "ignorePatterns": ["dist/**", "dev/vendor/**", "fixtures/**", "fixtures-local/**"]
+}

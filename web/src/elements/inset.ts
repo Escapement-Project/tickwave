@@ -549,7 +549,7 @@ export class TickwaveInset extends TickwaveElement {
     if (this.#lit !== null && !l.annotations.byId.has(this.#lit)) this.clear();
     this.#layout();
     this.#renderNote();
-    this.#renderMeasure();
+    void this.#renderMeasure();
     this.#renderKey();
     this.#renderHit();
     this.#readMore();

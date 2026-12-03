@@ -123,7 +123,7 @@ Then the web build and its tests, from `web/`:
 ```sh
 npm install
 npx playwright install chromium firefox   # once, for the browser tests
-npm run check                             # typecheck, unit tests, build and browser tests
+npm run check                             # typecheck, lint, unit tests, build and browser tests
 ```
 
 The docs' screenshots and clips in `site/docs/img/` come from the viewer itself. After a change

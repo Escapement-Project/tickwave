@@ -9,11 +9,12 @@
     "build": "node build.ts && node scripts/site.ts",
     "dev": "node scripts/generate.ts && node build.ts --serve",
     "typecheck": "tsc -p .",
+    "lint": "oxlint --type-aware",
     "test": "node --test --test-timeout=60000 \"test/**/*.test.ts\"",
     "e2e": "node scripts/generate.ts && playwright test",
     "fixtures": "node scripts/fixtures.ts",
     "vendor": "node scripts/vendor.ts",
-    "check": "npm run typecheck && npm run generate && npm test && npm run build && npm run e2e",
+    "check": "npm run typecheck && npm run lint && npm run generate && npm test && npm run build && npm run e2e",
     "generate": "node scripts/generate.ts",
     "site": "node scripts/site.ts",
     "figures": "node scripts/doc-figures.ts"
@@ -28,6 +29,8 @@
     "esbuild": "^0.28.2",
     "markdown-it": "^15.0.3",
     "markdown-it-anchor": "^10.1.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "send": "^1.2.1",
     "shiki": "^4.6.0",
     "typescript": "^7.0.2"

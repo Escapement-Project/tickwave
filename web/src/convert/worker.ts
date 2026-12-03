@@ -49,8 +49,9 @@ const reader = new FileReaderSync();
   },
 };
 
-scope.onmessage = async (e) => {
-  const m = e.data;
+scope.onmessage = (e) => void answer(e.data);
+
+async function answer(m: ToWorker): Promise<void> {
   try {
     await init({ module_or_path: new URL("./tickwave-convert.wasm", import.meta.url) });
     if (m.op === "edit") {
@@ -112,7 +113,7 @@ scope.onmessage = async (e) => {
   } catch (err) {
     post({ op: "failed", message: panic ?? (err instanceof Error ? err.message : String(err)) });
   }
-};
+}
 
 /** The files in `zip` the page opens: a stored one sliced from the zip, a deflated one from its
  * chunks, which come in the files' order. */

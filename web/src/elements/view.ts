@@ -1138,7 +1138,7 @@ export class TickwaveView extends TickwaveElement {
     if (w !== this.#windowAttr) {
       this.#windowAttr = w;
       const spec = parseWindow(w);
-      if (spec?.kind === "annotation") this.show(spec.id);
+      if (spec?.kind === "annotation") void this.show(spec.id);
       else if (spec) this.setWindow(toTicks(spec.start, l.info.timebase), toTicks(spec.end, l.info.timebase));
     }
     // The stored view's span, where the page gives no window: once a recording, as it opens.

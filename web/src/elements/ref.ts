@@ -533,7 +533,7 @@ export class TickwaveRef extends TickwaveElement {
     if (this.#pop.matches(":popover-open")) return;
     this.#pop.showPopover();
     const place = () =>
-      computePosition(this, this.#pop, {
+      void computePosition(this, this.#pop, {
         strategy: "fixed",
         placement: "bottom-start",
         middleware: [inline(), offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
