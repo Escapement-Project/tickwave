@@ -233,8 +233,11 @@ pub enum Mode {
         made: Arc<AtomicBool>,
     },
     /// Every analysis's states, as it wrote them at each turn, with its place in the stack.
-    Capture(Arc<Mutex<Vec<(usize, Vec<u8>)>>>),
+    Capture(Captured),
 }
+
+/// The states decoders wrote, each with its decoder's place in the stack.
+pub type Captured = Arc<Mutex<Vec<(usize, Vec<u8>)>>>;
 
 /// A restored decoder, writing its state before each turn: a state that restores may still be
 /// one no decoder wrote.
@@ -251,7 +254,7 @@ impl Decoder for Writing {
 struct Capturing {
     inner: Box<dyn Decoder>,
     k: usize,
-    into: Arc<Mutex<Vec<(usize, Vec<u8>)>>>,
+    into: Captured,
 }
 
 impl Decoder for Capturing {
