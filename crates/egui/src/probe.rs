@@ -33,7 +33,8 @@ const MEASURING: &str = "measuring…";
 /// Room between the reading and what it sits beside, and inside its box, in points.
 const GAP: f32 = 4.0;
 const PAD: f32 = 4.0;
-/// The pointer's arrow, as wide as a reading to its right keeps clear of, in points.
+/// The room a reading beside the pointer keeps from it on either side, in points: the pointer's
+/// arrow is as wide.
 const CURSOR: f32 = 12.0;
 /// A pulse's span marks: how far inside the lane's levels, as the web's sit, and their heads'
 /// length.
@@ -646,13 +647,15 @@ pub(crate) fn tallest(ui: &Ui, row: Row, flag_word: Option<&str>, palette: &Pale
 
 /// Where the reading goes, `size` points on its lines or `one` on one line, for the row `probed`
 /// read at `p`: inside a `tall` row, at the pointer's height and to its left, clear of the trace
-/// there; where a tall row has no place clear of it on either side of the pointer, and in every
-/// other row, beside the row, on the side toward the rows' middle, never over the row. Where no
-/// side of the row holds it inside `visible`, it goes on one line beside the row, or else over
-/// the time axis, clear of the Live toggle, as it does in a graph of one row with no room above
-/// or below it. Across, a marked pulse's reading is centred under the pulse; any other sits beside
-/// the pointer's x, on the side away from the marker's `tooltip` where one shows, else to its
-/// left, the right where the left has no room on screen. Whether it is on one line.
+/// there, inside the part of the row on screen; where a tall row has no place clear of it on
+/// either side of the pointer, and in every other row, beside the row, on the side toward the
+/// rows' middle, never over the row. Where no side of the row holds it inside `visible`, it goes
+/// on one line beside the row, or else over the time axis, clear of the Live toggle, as it does in
+/// a graph of one row with no room above or below it. Across, a marked pulse's reading is centred
+/// under the pulse; any other sits beside the pointer's x, `CURSOR` and `GAP` from it, on the side
+/// away from the marker's `tooltip` where one shows, else to its left, the right where the left
+/// has no room on screen. Always inside `visible`, its left and top edges on `visible`'s where it
+/// is wider or taller. Whether it is on one line.
 #[expect(
     clippy::too_many_arguments,
     reason = "a reading's sizes, the row it reads and where the graph's parts are"
@@ -673,9 +676,15 @@ pub(crate) fn place(
     let row = probed.rect;
     let plot = layout.plot;
     let keep = |r: Rect| {
-        let dx = (visible.left() - r.left()).max(0.0) + (visible.right() - r.right()).min(0.0);
-        let dy = (visible.top() - r.top()).max(0.0) + (visible.bottom() - r.bottom()).min(0.0);
-        r.translate(vec2(dx, dy))
+        let x = r
+            .left()
+            .min(visible.right() - r.width())
+            .max(visible.left());
+        let y = r
+            .top()
+            .min(visible.bottom() - r.height())
+            .max(visible.top());
+        Rect::from_min_size(pos2(x, y), r.size())
     };
     if tall {
         // Beside the pointer, at its height where the trace under it leaves room, else moved up
@@ -688,7 +697,10 @@ pub(crate) fn place(
                     .iter()
                     .all(|&(a, b)| y > b + GAP || y + size.y < a - GAP)
             };
-            let (lo, hi) = (row.top() + GAP, row.bottom() - GAP - size.y);
+            let (lo, hi) = (
+                row.top().max(visible.top()) + GAP,
+                row.bottom().min(visible.bottom()) - GAP - size.y,
+            );
             let at = (p.y - size.y / 2.0).clamp(lo, hi.max(lo));
             (0..)
                 .map(|k| k as f32 * 2.0)
@@ -696,7 +708,7 @@ pub(crate) fn place(
                 .flat_map(|d| [at - d, at + d])
                 .find(|&y| (lo..=hi).contains(&y) && free(y))
         };
-        let (left, right) = (p.x - GAP - size.x, p.x + CURSOR + GAP);
+        let (left, right) = (p.x - CURSOR - GAP - size.x, p.x + CURSOR + GAP);
         let room = |x: f32| {
             x >= plot.left().max(visible.left()) && x + size.x <= plot.right().min(visible.right())
         };
@@ -724,7 +736,7 @@ pub(crate) fn place(
             return (probed.under - w / 2.0).clamp(plot.left(), (right - w).max(plot.left()));
         }
         let (lo, hi) = (plot.left().max(visible.left()), right.min(visible.right()));
-        let (left, right) = (p.x - GAP - w, p.x + CURSOR + GAP);
+        let (left, right) = (p.x - CURSOR - GAP - w, p.x + CURSOR + GAP);
         let sides = match tooltip {
             Some(t) if t.center().x < p.x => [right, left],
             _ => [left, right],
@@ -749,18 +761,16 @@ pub(crate) fn place(
         || (row.top() - layout.rect.top()).max(layout.rect.bottom() - row.bottom()) >= size.y + GAP
     {
         if let Some(r) = beside(size) {
-            return (r, false);
+            return (keep(r), false);
         }
         if let Some(r) = beside(one) {
-            return (r, true);
+            return (keep(r), true);
         }
     }
     let axis = layout.axis;
     let x = across(one.x, live.map_or(plot.right(), |l| l.left() - GAP));
-    (
-        Rect::from_min_size(pos2(x, axis.center().y - one.y / 2.0), one),
-        true,
-    )
+    let r = Rect::from_min_size(pos2(x, axis.center().y - one.y / 2.0), one);
+    (keep(r), true)
 }
 
 /// The reading's lines laid out: the first in `ink`, the rest in `ink_2`, a level word set as

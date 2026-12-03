@@ -2140,3 +2140,195 @@ fn a_reading_beside_the_pointer_takes_the_side_away_from_a_markers_tooltip() {
         probed.under
     );
 }
+
+/// A graph's parts for `probe::place` alone, in points: a trace 300 tall over two lanes of 30 and
+/// the time axis, the plot from x 100 to 1000 beside a gutter.
+fn placing() -> crate::graph::Layout {
+    let r = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1))
+    };
+    crate::graph::Layout {
+        rect: r(0.0, 0.0, 1000.0, 384.0),
+        gutter: r(0.0, 0.0, 100.0, 384.0),
+        plot: r(100.0, 0.0, 1000.0, 300.0),
+        lanes: vec![
+            r(100.0, 300.0, 1000.0, 330.0),
+            r(100.0, 330.0, 1000.0, 360.0),
+        ],
+        axis: r(100.0, 360.0, 1000.0, 384.0),
+        label_row: 0.0,
+        key: None,
+    }
+}
+
+/// What the pointer read in `rect`, a reading of the trace or of lane `lane`, beside `under`.
+fn probed_in(row: crate::probe::Row, rect: Rect, under: f32) -> crate::probe::Probed {
+    crate::probe::Probed {
+        row,
+        rect,
+        name: "row".into(),
+        reading: Reading {
+            channel: 0,
+            tick: 0,
+            lines: vec!["high".into(), "1.000 µs".into()],
+            measuring: false,
+        },
+        mark: None,
+        spot: None,
+        under,
+        wants: None,
+        stale: None,
+    }
+}
+
+/// `probe::place` for a reading 100 by 40 points, 200 by 20 on one line: its rect.
+fn placed_in(
+    probed: &crate::probe::Probed,
+    tall: bool,
+    p: Pos2,
+    layout: &crate::graph::Layout,
+    visible: Rect,
+    trace: &[(f32, f32)],
+) -> Rect {
+    let (size, one) = (egui::vec2(100.0, 40.0), egui::vec2(200.0, 20.0));
+    crate::probe::place(
+        size,
+        one,
+        probed,
+        tall,
+        p,
+        layout,
+        true,
+        visible,
+        None,
+        None,
+        |_, _| trace.to_vec(),
+    )
+    .0
+}
+
+/// A reading beside the pointer keeps 16 points from it, its cursor's 12 and the gap's 4, whichever
+/// side it takes, in a tall row and beside a lane alike.
+#[test]
+fn a_reading_beside_the_pointer_keeps_the_cursors_room_on_either_side() {
+    use crate::probe::Row;
+    let layout = placing();
+    let (plot, lane) = (layout.plot, layout.lanes[0]);
+    for (row, rect, tall) in [(Row::Trace, plot, true), (Row::Lane(0), lane, false)] {
+        let y = rect.center().y;
+        // Mid-plot: to the left. By the plot's left edge, with no room there: to the right.
+        let mid = Pos2::new(500.0, y);
+        let r = placed_in(
+            &probed_in(row, rect, mid.x),
+            tall,
+            mid,
+            &layout,
+            layout.rect,
+            &[],
+        );
+        assert_eq!(
+            mid.x - r.right(),
+            16.0,
+            "{r:?} left of {mid:?}, tall {tall}"
+        );
+        let edge = Pos2::new(plot.left() + 20.0, y);
+        let r = placed_in(
+            &probed_in(row, rect, edge.x),
+            tall,
+            edge,
+            &layout,
+            layout.rect,
+            &[],
+        );
+        assert_eq!(
+            r.left() - edge.x,
+            16.0,
+            "{r:?} right of {edge:?}, tall {tall}"
+        );
+    }
+}
+
+/// A tall row scrolled half off screen: its reading stays in the part of the row on screen, clear
+/// of the trace there, rather than placed clear of it off screen and moved onto it.
+#[test]
+fn a_tall_rows_reading_keeps_to_the_part_of_the_row_on_screen() {
+    use crate::probe::Row;
+    let layout = placing();
+    let plot = layout.plot;
+    let visible = Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(1000.0, 384.0));
+    // The trace from 100 to 130 across the reading's width; the pointer just under it.
+    let band = Rect::from_min_max(
+        Pos2::new(plot.left(), 100.0),
+        Pos2::new(plot.right(), 130.0),
+    );
+    let p = Pos2::new(500.0, 110.0);
+    let r = placed_in(
+        &probed_in(Row::Trace, plot, p.x),
+        true,
+        p,
+        &layout,
+        visible,
+        &[(100.0, 130.0)],
+    );
+    assert!(visible.contains_rect(r), "{r:?} on screen, {visible:?}");
+    assert!(!r.intersects(band), "{r:?} clear of the trace {band:?}");
+}
+
+/// Every reading stays on screen: beside a lane, under a marked pulse whose middle is off screen,
+/// over a time axis off screen, and pinned at the left of what shows where wider than it.
+#[test]
+fn every_reading_stays_inside_what_shows_of_the_graph() {
+    use crate::probe::Row;
+    let layout = placing();
+    let lane = layout.lanes[0];
+    // A marked pulse whose middle, at x 150, is left of what shows from x 400.
+    let mut marked = probed_in(Row::Lane(0), lane, 150.0);
+    marked.mark = Some(crate::probe::Mark {
+        level: true,
+        start: 0,
+        end: 1,
+        next: None,
+    });
+    let right = Rect::from_min_max(Pos2::new(400.0, 0.0), Pos2::new(1000.0, 384.0));
+    let p = Pos2::new(450.0, lane.center().y);
+    let r = placed_in(&marked, false, p, &layout, right, &[]);
+    assert!(
+        right.contains_rect(r),
+        "{r:?} under the pulse, in {right:?}"
+    );
+    // One lane and its axis, the axis cut off at the foot of the screen: over it, on screen.
+    let one = crate::graph::Layout {
+        rect: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1000.0, 54.0)),
+        gutter: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(100.0, 54.0)),
+        plot: Rect::from_min_max(Pos2::new(100.0, 0.0), Pos2::new(1000.0, 0.0)),
+        lanes: vec![Rect::from_min_max(
+            Pos2::new(100.0, 0.0),
+            Pos2::new(1000.0, 30.0),
+        )],
+        axis: Rect::from_min_max(Pos2::new(100.0, 30.0), Pos2::new(1000.0, 54.0)),
+        label_row: 0.0,
+        key: None,
+    };
+    let cut = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1000.0, 40.0));
+    let p = Pos2::new(500.0, 15.0);
+    let probed = probed_in(Row::Lane(0), one.lanes[0], p.x);
+    let (size, wide) = (egui::vec2(100.0, 40.0), egui::vec2(200.0, 20.0));
+    let none = |_: f32, _: f32| Vec::new();
+    let (r, on_one) = crate::probe::place(
+        size, wide, &probed, false, p, &one, false, cut, None, None, none,
+    );
+    assert!(on_one, "over the axis, on one line");
+    assert!(cut.contains_rect(r), "{r:?} in {cut:?}");
+    // Wider than what shows: its left edge on what shows's.
+    let narrow = Rect::from_min_max(Pos2::new(300.0, 0.0), Pos2::new(380.0, 384.0));
+    let p = Pos2::new(340.0, lane.center().y);
+    let r = placed_in(
+        &probed_in(Row::Lane(0), lane, p.x),
+        false,
+        p,
+        &layout,
+        narrow,
+        &[],
+    );
+    assert_eq!(r.left(), narrow.left(), "{r:?} in {narrow:?}");
+}
