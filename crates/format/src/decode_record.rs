@@ -916,14 +916,6 @@ fn read_head(w: WHead) -> Result<Head, RecordError> {
             checkpoints: entries,
         });
     }
-    // A chain's frames lie together.
-    let mut seen: Vec<u32> = vec![];
-    for f in &frames {
-        if seen.last() != Some(&f.wire) {
-            check(!seen.contains(&f.wire), "a chain's frames apart")?;
-            seen.push(f.wire);
-        }
-    }
     Ok(Head {
         content_id: w.content_id,
         host_version: w.host_version,
@@ -2260,6 +2252,41 @@ mod tests {
             length: 1,
         };
         read_head(head(vec![one])).unwrap();
+    }
+
+    /// A chain's frames lie together: one whose wire analysis comes before the frame's before it
+    /// is refused, so a chain listed again after another's never reads.
+    #[test]
+    fn a_chains_frames_apart_are_refused_by_their_order() {
+        let wire = |id: &str| WAnalysis {
+            id: id.into(),
+            decoder: "d".into(),
+            major: 1,
+            output: 1,
+            state: 1,
+            inputs: vec![("p".into(), WInput::Channel("c".into()))],
+            settings: vec![],
+            summaries: vec![],
+        };
+        let frame = |wire| WFrame {
+            wire,
+            checkpoints: vec![WEntry {
+                consumed: 1,
+                observed: 1,
+                length: 1,
+            }],
+        };
+        let head = |wires: &[u32]| WHead {
+            content_id: [0; 32],
+            host_version: 1,
+            analyses: vec![wire("a"), wire("b")],
+            frames: wires.iter().map(|&w| frame(w)).collect(),
+        };
+        read_head(head(&[0, 0, 1])).unwrap();
+        assert_eq!(
+            read_head(head(&[0, 1, 0])),
+            bad("a chain's checkpoints out of the order of the analyses")
+        );
     }
 
     /// FORMAT.md, the record's analyses: a setting's choice, then its value; a decimal is 5, its
