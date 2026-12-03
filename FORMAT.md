@@ -10,8 +10,8 @@ show a few microseconds of one channel of a long capture without downloading the
 takes the file in order needs no footer. A file cut off at any byte, by a crash, a power cut or a
 full disk, still reads up to its last whole record, and so does a file a recorder is still writing.
 
-Status: draft. Version 1 is frozen when the first recording is published; files made before then
-may not read.
+Status: stable. Version 1.0 recordings are published, so a change that would break them comes as a
+new major version, and tickwave keeps reading version 1.
 
 ## Times
 

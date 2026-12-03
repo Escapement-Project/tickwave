@@ -4,7 +4,7 @@ Annotations mark spans and points on a recording: a transfer, an acknowledge, a 
 clock period. They live beside the recording in text files, so you can diff them, edit them by hand,
 and regenerate them without touching the recording. A page's text cites an annotation by its id.
 
-Status: draft, with the recording format.
+Status: stable, with the recording format.
 
 ## Files
 
