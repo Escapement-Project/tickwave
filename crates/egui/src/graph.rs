@@ -36,8 +36,8 @@ pub(crate) const LABEL_TOP: f32 = 4.0;
 /// Room above and below the key's labels.
 const KEY_PAD: f32 = 3.0;
 const MIN_TRACE: f32 = 40.0;
-/// A zoom step's ease, in seconds.
-const EASE: f64 = 0.15;
+/// A zoom step's ease, in seconds: a decode view's tracks slide and fade over it too.
+pub(crate) const EASE: f64 = 0.15;
 /// How near a marker's line, in points, the pointer reads it.
 const MARKER_REACH: f32 = 3.0;
 /// The Live toggle's word, and the room around it.
@@ -220,6 +220,12 @@ impl<'a> Graph<'a> {
     #[cfg(feature = "decode")]
     pub(crate) fn borrows(&self) -> (&'a Viewer, &'a Palette) {
         (self.viewer, self.palette)
+    }
+
+    /// Whether what moves eases (`motion`), for a widget that wraps it and moves things of its own.
+    #[cfg(feature = "decode")]
+    pub(crate) fn eases(&self) -> bool {
+        self.motion
     }
 
     /// The host's view state, for a widget that wraps it and moves the window.

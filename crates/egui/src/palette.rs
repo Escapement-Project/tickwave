@@ -93,7 +93,7 @@ impl Palette {
 }
 
 /// `a` mixed into `b`, `a` making up `share` of it, as CSS's `color-mix(in srgb, ...)` does.
-fn mix(a: Color32, b: Color32, share: f32) -> Color32 {
+pub(crate) fn mix(a: Color32, b: Color32, share: f32) -> Color32 {
     let channel =
         |x: u8, y: u8| (f32::from(x) * share + f32::from(y) * (1.0 - share)).round() as u8;
     Color32::from_rgba_premultiplied(

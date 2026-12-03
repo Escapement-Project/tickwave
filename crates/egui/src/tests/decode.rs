@@ -1996,6 +1996,8 @@ struct Configuring {
     lanes: Vec<usize>,
     /// The host's cursors A and B, where it has them.
     cursors: Option<(i64, i64)>,
+    /// The graph's `motion`: on, as a graph's is by default.
+    motion: bool,
 }
 
 fn configuring(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring> {
@@ -2007,16 +2009,34 @@ fn configuring_with(
     window: Range<i64>,
     options: DecodeOptions,
 ) -> Harness<'static, Configuring> {
+    // kittest's own step.
+    configured(recipe, window, options, 1.0 / 4.0)
+}
+
+/// `configuring`, its frames a 60th of a second apart rather than kittest's quarter, so an ease
+/// takes several.
+fn paced(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring> {
+    configured(recipe, window, DecodeOptions::default(), 1.0 / 60.0)
+}
+
+fn configured(
+    recipe: &str,
+    window: Range<i64>,
+    options: DecodeOptions,
+    step: f32,
+) -> Harness<'static, Configuring> {
     let rec = open();
     let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
     let ctx = egui::Context::default();
     Harness::builder()
+        .with_step_dt(step)
         .with_size(egui::vec2(1400.0, 900.0))
         .build_ui_state(
             |ui, v: &mut Configuring| {
                 let palette = palette();
                 let mut g = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
                     .lanes(&v.lanes)
+                    .motion(v.motion)
                     .decoded(&v.decode, &mut v.decoded)
                     .panel(Place::Beside(480.0));
                 if let Some((a, b)) = v.cursors {
@@ -2041,6 +2061,7 @@ fn configuring_with(
                 decoded: DecodeState::default(),
                 lanes,
                 cursors: None,
+                motion: true,
             },
         )
 }
@@ -3015,6 +3036,283 @@ fn a_track_moves_among_its_siblings_and_the_recordings_settings_put_its_order_ba
     h.run_steps(2);
     assert_eq!(ids(&h.state().decode), ["clock", "swd", "sessions"]);
     assert_eq!(runs(&h.state().decode), before, "nothing decodes again");
+}
+
+/// The tables' ids in the reader's recipe, in order.
+fn table_ids(d: &Decode) -> Vec<String> {
+    (d.recipe().analyses.iter()).map(|a| a.id.clone()).collect()
+}
+
+/// Each track `labels` names as the last frame drew its name in the gutter, top down: its label,
+/// its top, and its opacity, from the ink its words are drawn in.
+fn drawn_names(h: &Harness<'_, Configuring>, labels: &[&str]) -> Vec<(String, f32, f32)> {
+    let ink = palette().ink;
+    let mut out: Vec<(String, egui::Pos2, f32)> = vec![];
+    for s in &h.output().shapes {
+        let egui::Shape::Text(t) = &s.shape else {
+            continue;
+        };
+        let text = t.galley.text();
+        if !labels.contains(&text) {
+            continue;
+        }
+        let alpha = f32::from(t.fallback_color.a()) / f32::from(ink.a());
+        // The gutter's words are the leftmost: the panel may show the name too.
+        match out.iter_mut().find(|(l, ..)| l == text) {
+            Some((_, at, _)) if at.x <= t.pos.x => {}
+            Some(o) => *o = (text.to_owned(), t.pos, alpha),
+            None => out.push((text.to_owned(), t.pos, alpha)),
+        }
+    }
+    out.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    (out.into_iter()).map(|(l, at, a)| (l, at.y, a)).collect()
+}
+
+const TRACKS: [&str; 3] = ["SWD", "SWD sessions", "Clock"];
+
+/// The tracks of `SESSIONS_CLOCK` as the last frame drew them, top down.
+fn shown(h: &Harness<'_, Configuring>) -> Vec<String> {
+    (drawn_names(h, &TRACKS).into_iter())
+        .map(|(l, ..)| l)
+        .collect()
+}
+
+/// Track `label`'s opacity as the last frame drew it.
+fn opacity(h: &Harness<'_, Configuring>, label: &str) -> f32 {
+    drawn_names(h, &[label])[0].2
+}
+
+/// Track `label`'s grip, shown by the focus on its name, pressed and moved, held, to `y` over six
+/// frames; where the pointer is.
+fn hold_grip(h: &mut Harness<'_, Configuring>, label: &str, y: f32) -> egui::Pos2 {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    h.get(by().label(label).role(Role::Button)).focus();
+    h.run_steps(2);
+    let from = h.get_by_label(&format!("Move {label}")).rect().center();
+    h.event(egui::Event::PointerMoved(from));
+    h.step();
+    h.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.step();
+    for k in 1..=6 {
+        let at = egui::pos2(from.x, from.y + (y - from.y) * k as f32 / 6.0);
+        h.event(egui::Event::PointerMoved(at));
+        h.step();
+    }
+    egui::pos2(from.x, y)
+}
+
+/// The pointer's button let go at `at`, in one frame.
+fn let_go(h: &mut Harness<'_, Configuring>, at: egui::Pos2) {
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.step();
+}
+
+/// A track alone among those reading what it reads, SWD among the wire analyses or its sessions
+/// among SWD's readers, has its grip disabled, saying why on hover, with no grab cursor; a drag of
+/// it moves and fades nothing.
+#[test]
+fn a_lone_tracks_grip_is_disabled_and_says_why_and_a_drag_of_it_moves_nothing() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    let mut h = configuring(SESSIONS, 0..1_000_000);
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    for (label, reads) in [("SWD", "the channels"), ("SWD sessions", "SWD")] {
+        h.get(by().label(label).role(Role::Button)).focus();
+        h.run_steps(2);
+        let words = format!("Move {label}");
+        let grip = h.get_by_label(&words);
+        assert!(grip.accesskit_node().is_disabled(), "{label}'s grip");
+        h.hover_at(grip.rect().center());
+        h.run_steps(4);
+        h.get_by_label(&format!(
+            "Nothing to move {label} among: no other decoder reads {reads}"
+        ));
+        assert_ne!(
+            h.output().platform_output.cursor_icon,
+            egui::CursorIcon::Grab,
+            "{label}'s grip"
+        );
+    }
+    let swd = h
+        .get(by().label("SWD").role(Role::Button))
+        .rect()
+        .center()
+        .y;
+    hold_grip(&mut h, "SWD sessions", swd);
+    h.run_steps(2);
+    let drawn = drawn_names(&h, &["SWD", "SWD sessions"]);
+    let order: Vec<_> = drawn.iter().map(|(l, ..)| l.as_str()).collect();
+    assert_eq!(order, ["SWD", "SWD sessions"]);
+    assert_eq!(opacity(&h, "SWD sessions"), 1.0, "not faded while held");
+}
+
+/// Dragged by its grip, a track shows faded where it would land before it's let go, the tracks it
+/// passes moved aside, and nothing is changed until it is let go.
+#[test]
+fn a_dragged_track_shows_faded_where_it_would_land_and_changes_nothing_until_let_go() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    assert_eq!(shown(&h), TRACKS);
+    // The clock's grip held over SWD's first row, above the middle of SWD's track.
+    let swd = h
+        .get(by().label("SWD").role(Role::Button))
+        .rect()
+        .center()
+        .y;
+    hold_grip(&mut h, "Clock", swd);
+    h.run_steps(2);
+    assert_eq!(shown(&h), ["Clock", "SWD", "SWD sessions"]);
+    assert_eq!(opacity(&h, "Clock"), 0.4, "faded");
+    assert_eq!(opacity(&h, "SWD"), 1.0);
+    assert_eq!(opacity(&h, "SWD sessions"), 1.0);
+    assert_eq!(
+        table_ids(&h.state().decode),
+        ["swd", "sessions", "clock"],
+        "nothing changed while held"
+    );
+}
+
+/// Let go, a dragged track lands where it was shown, opaque: the move is made as it's let go, and
+/// no frame draws the tracks in their old order meanwhile. The graph's motion is off, so each frame
+/// draws its tracks where it lays them out, at the opacity they are going to.
+#[test]
+fn a_dragged_track_let_go_lands_where_it_was_shown_and_no_frame_shows_the_old_order() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
+    h.state_mut().motion = false;
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    let swd = h
+        .get(by().label("SWD").role(Role::Button))
+        .rect()
+        .center()
+        .y;
+    let at = hold_grip(&mut h, "Clock", swd);
+    assert_eq!(shown(&h), ["Clock", "SWD", "SWD sessions"]);
+    let_go(&mut h, at);
+    assert_eq!(table_ids(&h.state().decode), ["clock", "swd", "sessions"]);
+    // Off the clock's grip, which lands under it: its hover text names arrows egui's own fonts
+    // lack, and kittest fails on a glyph missing.
+    h.remove_cursor();
+    for frame in 0..6 {
+        assert_eq!(
+            shown(&h),
+            ["Clock", "SWD", "SWD sessions"],
+            "{frame} frames after"
+        );
+        assert_eq!(opacity(&h, "Clock"), 1.0, "{frame} frames after");
+        h.step();
+    }
+}
+
+/// Escape while a track is dragged puts the tracks back in their order and makes no change, even
+/// once the pointer is let go. SWD, dragged, takes its sessions with it.
+#[test]
+fn escape_while_a_track_is_dragged_puts_the_tracks_back_and_changes_nothing() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    // SWD's grip held past the middle of the clock's track.
+    let clock = h
+        .get(by().label("Clock").role(Role::Button))
+        .rect()
+        .center()
+        .y
+        + 30.0;
+    let at = hold_grip(&mut h, "SWD", clock);
+    h.run_steps(2);
+    assert_eq!(shown(&h), ["Clock", "SWD", "SWD sessions"]);
+    assert_eq!(opacity(&h, "SWD"), 0.4);
+    assert_eq!(opacity(&h, "SWD sessions"), 0.4, "with SWD");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(shown(&h), TRACKS);
+    for label in TRACKS {
+        assert_eq!(opacity(&h, label), 1.0, "{label}");
+    }
+    let_go(&mut h, at);
+    h.run_steps(2);
+    assert_eq!(shown(&h), TRACKS);
+    assert_eq!(table_ids(&h.state().decode), ["swd", "sessions", "clock"]);
+}
+
+/// Moved, a track slides from where it was to its place over several frames, quick at first, its
+/// name's button with it, each frame asking for the next; with the graph's motion off, it is there
+/// at once.
+#[test]
+fn a_moved_track_slides_to_its_place_and_with_motion_off_is_there_at_once() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let mut h = paced(SESSIONS_CLOCK, 0..1_000_000);
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    h.get(by().label("Clock").role(Role::Button)).focus();
+    h.run_steps(2);
+    h.get_by_label("Move Clock").focus();
+    h.run_steps(2);
+    let top = |h: &Harness<'_, Configuring>| drawn_names(h, &["Clock"])[0].1;
+    let asked = |h: &Harness<'_, Configuring>| {
+        (h.output().viewport_output.get(&egui::ViewportId::ROOT))
+            .is_some_and(|v| v.repaint_delay.is_zero())
+    };
+    let bottom = top(&h);
+    // Where it was drawn, frame by frame as it changed, and where a frame asked for none after it.
+    let (mut tops, mut quiet) = (vec![bottom], vec![]);
+    h.key_press(egui::Key::ArrowUp);
+    for frame in 0..30 {
+        let at = top(&h);
+        let name = h.get(by().label("Clock").role(Role::Button)).rect();
+        assert!(
+            (name.top() + 1.0 - at).abs() < 0.5,
+            "frame {frame}: its name's button at {name:?}, its name drawn at {at}"
+        );
+        if tops.last() != Some(&at) {
+            tops.push(at);
+            if !asked(&h) {
+                quiet.push(at);
+            }
+        }
+        h.step();
+    }
+    let up = *tops.last().unwrap();
+    assert!(tops.len() > 4, "{tops:?}");
+    assert!(tops.is_sorted_by(|a, b| a > b), "{tops:?}");
+    assert!(
+        quiet.iter().all(|&q| q == up),
+        "each frame on the way asks for the next: {quiet:?} of {tops:?}"
+    );
+    // Quick at first: past half way a third of the way through.
+    let third = tops[tops.len() / 3];
+    assert!(bottom - third > (bottom - up) / 2.0, "{tops:?}");
+    h.state_mut().motion = false;
+    let mut tops = vec![up];
+    h.key_press(egui::Key::ArrowDown);
+    for _ in 0..30 {
+        let at = top(&h);
+        if tops.last() != Some(&at) {
+            tops.push(at);
+        }
+        h.step();
+    }
+    assert_eq!(tops, [up, bottom]);
 }
 
 /// The dialog opened from the host's menu by the keys gives the focus back to the menu's button as
