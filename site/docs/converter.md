@@ -100,7 +100,7 @@ Here `<name>` is the name the channel takes in the recording, and a time is tick
 |---|---|
 | `-o`, `--output <file>` | where to write the recording |
 | `--title <text>` | the recording's title, which a view shows; without one, a view shows the file's name |
-| `--meta <key>=<value>` | free metadata, such as `--meta probe=verge`, as often as you like |
+| `--meta <key>=<value>` | free metadata, such as `--meta firmware=verge`, as often as you like |
 | `--offset <name>=<time>` | move a channel, later when the time is positive (above) |
 | `--keep <name>=<from>..<to>` | keep only that part of a channel (above) |
 | `--level <n>` | the zstd compression level, 19 by default |

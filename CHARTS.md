@@ -87,7 +87,7 @@ decimal string, as whatever measured it wrote it, so `"81.0"` keeps its last dig
 number would lose it. A readout shows a value with exactly the digits it came with, and groups the
 whole part's thousands with commas: `"1238.6"` reads "1,238.6".
 
-The landing page's Figure 1, cut to three clocks:
+The measurements page's SWD write chart, cut to three clocks:
 
 ```json
 {
@@ -299,7 +299,7 @@ A `<tickwave-ref>` cites a chart's points as well as an annotation. `for` names 
 and `points` names its points as `highlight` does:
 
 ```html
-Verge writes at <tickwave-ref for="figure-1" points="clang@50 stock@20">2.9×</tickwave-ref> the rate of NXP's firmware.
+Verge writes at <tickwave-ref for="figure-1" points="clang@50 stock@20">3.4×</tickwave-ref> the rate of NXP's firmware.
 ```
 
 While the pointer is on the reference, the focus is on it, or a finger has tapped it, the chart
@@ -372,5 +372,5 @@ sets new data can set the property beside it.
 
 A chart only reads chart data. The wire-clock charts plot figures that the decoders write into their
 session annotations as `values` (ANNOTATIONS.md): `asked`, `read_data`, `write_data` and `request`.
-mculink-bench's `extract.py` reads the sidecars and writes the chart's data, with each
+mculink-bench's `tools/wire/wire_chart.py` reads the sidecars and writes the chart's data, with each
 point's evidence, so the page keeps the choice of what a point leads to.

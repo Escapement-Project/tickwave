@@ -89,14 +89,13 @@ label = "The target's TDO"
 ```
 
 The tables run cJTAG on TCKC and TMSC, with JTAG, JTAG-DP, ADIv5 and MEM-AP stacked on it, and a
-clock decoder on TCKC. They're the tables the project's own sidecar for this recording holds.
+clock decoder on TCKC. They're the tables the project decodes this recording with.
 JTAG's `chain` gives the target's scan chain: a 4-bit TAP nearest TDO, then a 6-bit one. The roles
 name who drives TMSC, which cJTAG paints. The annotation at the end is an alias, which gives the
 TDO packet the page cites a label of its own, and an id a page can cite it by.
 
-The published recording is a bundle that carries the project's own sidecar, and `decode` runs that
-sidecar's tables without `--sidecar`. So you only write a sidecar of your own to add an alias, as
-this one does.
+Each command below gives your sidecar with `--sidecar`, so it decodes with these tables whatever the
+recording carries.
 
 ## Check for a decode record
 
@@ -113,10 +112,10 @@ tickwave decode gcc-oscan1-probe-rs.tickwave --sidecar gcc-oscan1-probe-rs.annot
 gcc-oscan1-probe-rs.tickwave: its decode record is current for 6 analyses
 ```
 
-The published recording holds a record written with these tables. `--check` writes nothing, and
-exits with status 0 where the record is current, as here. Where the record is missing, or stale
-for the tickwave you run, it exits with 3 and names the analysis that differs. Then write the
-record again, as the next section does.
+`--check` writes nothing. It exits with status 0 where the record is current, as here. Where the
+recording holds none, it says "no decode record", and where the record is stale for the tickwave you
+run, it names the analysis that differs. Either way it exits with 3, and you write the record, as
+the next section does.
 
 ## Where the record is missing or stale
 

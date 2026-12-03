@@ -280,8 +280,9 @@ own. Start from `Palette::from_visuals`, which takes the colours from your egui 
 elements take the system's colours on a page without tokens, and the web's opacities and line
 weight. Then set what your own tokens give. A `Palette` can't be built any other way, because a
 later version may add a field. `line_weight`, in points, draws the trace's lines and the lanes'
-levels and edges, 1.5 from `from_visuals`. verge fills it from its design tokens. The demo reads the
-project's tokens from `site/tokens.css`, in the day and the night face.
+levels and edges, 1.5 from `from_visuals`. verge keeps that weight and fills the colours and fonts
+from its design tokens. The demo reads the project's tokens from `site/tokens.css`, in the day and
+the night face.
 
 `trace` is the trace's colour and the lanes'. None, as `from_visuals` leaves it, takes the colour
 the recording stores ([ANNOTATIONS.md, "The stored view"](../../ANNOTATIONS.md#the-stored-view)) on

@@ -190,7 +190,7 @@ Committed, in `fixtures/`:
 | `jtag-dap.recipe.toml`, `cjtag.recipe.toml` | the recipes `crates/decoders/tests/expected.rs` runs over the decoders' synthetic fixtures, `testdata/decoders/jtag-dap.tickwave` and `cjtag.tickwave` |
 | `roles.annotations.toml` | another hand-written sidecar for `identify-swd.tickwave`: a stored view, probe and target declared as the SWD decoder declares them, and a third role with colours and a dash of its own, painting four turnarounds |
 | `identify-swd.tickwavefx` | the in-memory route's fixture, cut from the same export by `scripts/extract-fixtures.ts` |
-| `figure1.chart.json`, `evidence.chart.json`, `wire.chart.json` | chart data: the landing page's Figure 1, a chart whose points name annotations, and the 2026-11-04 request-clock chart |
+| `figure1.chart.json`, `evidence.chart.json`, `wire.chart.json` | chart data: the landing page's Figure 1, with NXP's points past 20 MHz and the limit from the measurements page's SWD write chart; a chart whose points name annotations; and the 2026-11-04 request-clock chart |
 | `crafted/` | recordings built to break a reader that trusts what a file states; its README says what each states |
 | `zip/` | zips as the tools people use write them, for the Open page and the zip reader; its README says what each holds, and `make.sh` writes them |
 
@@ -906,7 +906,7 @@ and until then by the citation.
 A reference whose `for` names a chart cites the chart's points instead:
 
 ```html
-Verge writes at <tickwave-ref for="figure-1" points="clang@50 stock@20">2.9×</tickwave-ref> the rate of NXP's firmware.
+Verge writes at <tickwave-ref for="figure-1" points="clang@50 stock@20">3.4×</tickwave-ref> the rate of NXP's firmware.
 ```
 
 While the pointer or the focus is on it, or a finger has tapped it, the chart rings the points, and
