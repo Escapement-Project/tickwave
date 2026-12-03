@@ -27,6 +27,8 @@ pub struct Cite {
     /// A citation a page watches (`Running::watch`) rather than an alias of the sidecar: resolved
     /// as one, and drawn nowhere.
     watched: bool,
+    /// Whether it may have changed since `take_changed` last said.
+    changed: bool,
 }
 
 impl Cite {
@@ -122,10 +124,9 @@ impl Running {
                 state: Cited::Pending("not resolved yet".into()),
                 deriving: None,
                 watched: false,
+                changed: true,
             })
             .collect();
-        self.changed.clear();
-        self.changed.extend(0..self.cites.len());
         self.link_cites();
     }
 
@@ -152,6 +153,7 @@ impl Running {
             state: Cited::Pending("not resolved yet".into()),
             deriving: None,
             watched: true,
+            changed: false,
         });
         self.link_cites();
         true
@@ -164,10 +166,10 @@ impl Running {
         let at: Vec<_> = (self.cites.iter())
             .map(|c| self.find(&c.alias.citation))
             .collect();
-        for (i, (c, at)) in self.cites.iter_mut().zip(at).enumerate() {
+        for (c, at) in self.cites.iter_mut().zip(at) {
             if c.at != at {
                 c.at = at;
-                self.changed.insert(i);
+                c.changed = true;
             }
         }
         for k in 0..self.lanes.len() {
@@ -187,7 +189,7 @@ impl Running {
     /// Starts again each alias of an analysis of the chains of wire analysis lanes `fresh`, which
     /// a change decodes again or has the record give again.
     pub(super) fn reset_cites(&mut self, fresh: &[usize]) {
-        for (i, c) in self.cites.iter_mut().enumerate() {
+        for c in &mut self.cites {
             let Ok((k, _)) = c.at else { continue };
             if !fresh.contains(&self.lanes[k].root) {
                 continue;
@@ -196,7 +198,7 @@ impl Running {
                 self.host.retire(w);
             }
             c.state = Cited::Pending("not resolved yet".into());
-            self.changed.insert(i);
+            c.changed = true;
         }
     }
 
@@ -210,10 +212,10 @@ impl Running {
             if state != self.cites[c].state {
                 self.cites[c].state = state;
                 changed = true;
-                self.changed.insert(c);
+                self.cites[c].changed = true;
             } else if deriving != self.cites[c].deriving.is_some() {
                 // A derive started or ended: the annotation says so, the marker doesn't.
-                self.changed.insert(c);
+                self.cites[c].changed = true;
             }
         }
         changed
@@ -588,10 +590,13 @@ impl Running {
     /// state or derive changed, or whose link a change moved. The first call after a bind gives
     /// every one.
     pub fn take_changed(&mut self) -> Vec<usize> {
-        let changed = std::mem::take(&mut self.changed);
-        (changed.into_iter())
-            .filter(|&c| self.cites.get(c).is_some_and(|c| !c.watched))
-            .collect()
+        let mut out = vec![];
+        for (i, c) in self.cites.iter_mut().enumerate() {
+            if std::mem::take(&mut c.changed) && !c.watched {
+                out.push(i);
+            }
+        }
+        out
     }
 
     /// The citations `watch` was given, for a decode bound afresh to watch again.
