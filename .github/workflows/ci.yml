@@ -47,6 +47,11 @@ jobs:
           cargo clippy -p escapement-tickwave-present --all-targets -- -D warnings
           cargo clippy -p escapement-tickwave-egui --all-targets -- -D warnings
 
+      # The fuzz crate is a workspace of its own; its seeds binary builds without libFuzzer.
+      - run: |
+          cargo clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings
+          cargo clippy --manifest-path fuzz/Cargo.toml --bins --no-default-features -- -D warnings
+
       - run: cargo test --workspace --no-fail-fast
 
       - run: cargo doc --workspace --no-deps --features escapement-tickwave-decode/recipe,escapement-tickwave-decoders/recipe,escapement-tickwave-egui/decode
@@ -151,8 +156,10 @@ jobs:
       - name: Each target over the seeds written from the fixtures and testdata
         run: |
           cargo run --no-default-features --bin seeds -- .. seeds
-          for t in $(cargo fuzz list); do
-            [ -d "seeds/$t" ] || continue
+          # Every target, which `cargo fuzz list` lists beside the seeds and show tools.
+          for f in fuzz_targets/*.rs; do
+            t=$(basename "$f" .rs)
+            [ -d "seeds/$t" ] || { echo "::error::no seeds for $t"; exit 1; }
             echo "== $t"
             cargo fuzz run "$t" "seeds/$t" -- -runs=0 -rss_limit_mb=2048 -malloc_limit_mb=1024 -timeout=60
           done
