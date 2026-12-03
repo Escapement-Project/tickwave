@@ -83,6 +83,14 @@ values as floats. A conversion stores an analog channel as the instrument's inte
 they give back every sample exactly, and as 32-bit floats otherwise. For the Rust crates, the import
 crate's `convert::Settings` has no `codes` field.
 
+For the Rust crates, a program builds the format crate's options and declarations through
+constructors rather than struct literals, so they can gain fields without a break. `WriteOptions`,
+`Finish`, `Shaping`, `View` and `Auxiliary` start from `Default`, and `Declaration`,
+`DeclaredChannel`, `Offset`, and the decode record's `Place` and `Expect` from `new`. A digital or
+analog `DeclaredKind` comes from `digital` or `analog`, `Bundle::Generated` from
+`Bundle::generated`, and `Derived` from `multiply` or `subtract`. Each `with_` method sets one
+field. `IntCoding` and `SourceHeader` start from `new`, and their fields are set after.
+
 `--block-kib` takes at most 2048, and a larger value is refused as the command line is read. The Open
 page's Block size refuses one too, before it converts.
 
