@@ -2120,6 +2120,53 @@ fn a_setting_changed_in_the_dialog_decodes_its_chain_again() {
     assert_eq!(counted(&h.state().decode), before);
 }
 
+/// Whether the test host's menu offers `words`, enabled: the menu opened and put away again.
+fn offers(h: &mut Harness<'_, Configuring>, words: &str) -> bool {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    h.get_by_label(super::HOST_MENU).click();
+    h.run_steps(2);
+    let enabled = (h.query(by().label(words).role(Role::Button)))
+        .is_some_and(|n| !n.accesskit_node().is_disabled());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    enabled
+}
+
+/// Save with nothing changed in an analysis's form makes no change: the dialog closes, as Cancel
+/// closes it, no chain decodes again, and the reader's analyses "Use the recording's settings"
+/// kept stay kept, which a change of the reader's own lets go.
+#[test]
+fn a_save_with_nothing_changed_makes_no_change() {
+    let all = kept();
+    let first = (all.store(all.index("swd").unwrap()).items().values())
+        .next()
+        .unwrap()
+        .start;
+    let mut h = configuring(SWD, first - 5_000..first + 45_000);
+    stepped(&mut h, "decoded", finished);
+    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
+    super::from_host(&mut h, "Use the recording's settings");
+    stepped(&mut h, "the recording's", |d| {
+        d.recipe() == Recipe::parse(SWD).unwrap()
+    });
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    assert!(offers(&mut h, "Use my settings"), "the reader's kept");
+    let runs = |d: &Decode| match &d.lock().phase {
+        Phase::Running(r) => (r.lanes.iter()).map(|l| r.host.run_id(l.id)).collect(),
+        _ => vec![],
+    };
+    let old = runs(&h.state().decode);
+    super::open_form(&mut h, "SWD");
+    h.get_by_label("Save").click();
+    h.run_steps(3);
+    assert!(!super::form_open(&h), "the dialog closed");
+    assert_eq!(runs(&h.state().decode), old, "no chain decoded again");
+    assert!(finished(&h.state().decode), "the passes at their ends");
+    assert!(offers(&mut h, "Use my settings"), "the reader's still kept");
+}
+
 /// SWD and its sessions, whose pause is a time.
 const SESSIONS: &str = r#"
 [[decode]]

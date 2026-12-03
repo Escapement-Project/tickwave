@@ -4,9 +4,10 @@
 //! it on that analysis's form, which also says what the analysis is, where its result comes from,
 //! what it has decoded or why none, and where each of the sidecar's citations of its items stands.
 //! A form gives each wire port a channel and each setting a value, and Save makes them one change:
-//! an analysis's form changes it, and one taken from the list adds it. A setting is named by its
-//! label, its key on hover, with its default beside it and what it does under it. A refusal keeps
-//! the dialog open, saying why and marking the setting it names.
+//! an analysis's form changes it, and one taken from the list adds it. Save with nothing changed
+//! makes none, and closes the dialog as Cancel does. A setting is named by its label, its key on
+//! hover, with its default beside it and what it does under it. A refusal keeps the dialog open,
+//! saying why and marking the setting it names.
 //!
 //! The focus goes to its first control as it opens, and back to what opened it as it closes.
 //! Escape closes a dropdown open in it first, then the dialog, as Cancel does.
@@ -150,6 +151,9 @@ impl DialogState {
     }
 }
 
+/// Why Save was refused, and the setting it names, by table and name, where it names one.
+type Refused = (String, Option<(usize, String)>);
+
 /// A form: an analysis's, or what is being added.
 #[derive(Clone, Debug)]
 struct Form {
@@ -161,8 +165,7 @@ struct Form {
     tables: Vec<Planned>,
     /// Each setting's value as the form holds it, by its table's place and its name.
     values: BTreeMap<(usize, String), Typed>,
-    /// Why Save was refused, and the setting it names, by table and name, where it names one.
-    refused: Option<(String, Option<(usize, String)>)>,
+    refused: Option<Refused>,
     /// Save was pressed: the next frame closes the dialog, unless the decode refused the change.
     saved: bool,
 }
@@ -638,7 +641,8 @@ impl<'a> Dialog<'a> {
                 }
                 if save.clicked() || (entered && ready) {
                     act = match self.saved(form, edited, stack) {
-                        Ok(c) => Act::Save(c),
+                        Ok(Some(c)) => Act::Save(c),
+                        Ok(None) => Act::Cancel,
                         Err(refused) => {
                             form.refused = Some(refused);
                             Act::Keep
@@ -729,7 +733,7 @@ impl<'a> Dialog<'a> {
         t: usize,
         decl: &SettingDecl,
         was: Option<String>,
-        refused: &Option<(String, Option<(usize, String)>)>,
+        refused: &Option<Refused>,
         opening: &mut bool,
     ) -> bool {
         let key = (t, decl.name.to_string());
@@ -840,13 +844,14 @@ impl<'a> Dialog<'a> {
     }
 
     /// The change Save makes of `form`: the analysis at `edited` with its ports and settings as the
-    /// form gives them, or its tables added. Or why not, and the setting it names.
+    /// form gives them, none where they are as bound, or its tables added. Or why not, and the
+    /// setting it names.
     fn saved(
         &self,
         form: &Form,
         edited: Option<usize>,
         stack: &Stack<'_>,
-    ) -> Result<Change, (String, Option<(usize, String)>)> {
+    ) -> Result<Option<Change>, Refused> {
         let registry = stack.registry;
         let mut tables = form.tables.clone();
         let all = form.tables.clone();
@@ -893,14 +898,16 @@ impl<'a> Dialog<'a> {
                         inputs.push((p.name.to_string(), channel));
                     }
                 }
-                let mut settings = held(a.definition, a.bound);
+                let bound = held(a.definition, a.bound);
+                let mut settings = bound.clone();
                 for (name, s) in given.into_iter().flatten() {
                     match settings.iter_mut().find(|(n, _)| *n == name) {
                         Some(slot) => slot.1 = s,
                         None => settings.push((name, s)),
                     }
                 }
-                Ok(Change::Edit(k, inputs, settings))
+                Ok((!inputs.is_empty() || settings != bound)
+                    .then_some(Change::Edit(k, inputs, settings)))
             }
             None => {
                 // Each table with the settings the form gives that aren't its decoder's default.
@@ -919,7 +926,7 @@ impl<'a> Dialog<'a> {
                         })
                         .collect();
                 }
-                Ok(Change::Add(Recipe { analyses: tables }))
+                Ok(Some(Change::Add(Recipe { analyses: tables })))
             }
         }
     }
