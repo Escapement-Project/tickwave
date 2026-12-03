@@ -22,6 +22,10 @@ pub const MAX_FRAME: usize = 8 << 20;
 pub const FRAME_AT: usize = 32 << 10;
 /// The most analyses a record holds.
 pub const MAX_ANALYSES: usize = 64;
+/// The most items, fields and links a head's summaries hold, every analysis's together. A reader
+/// holds each several times over once it binds them, so this bounds that as the head's decoded
+/// length alone doesn't.
+pub const MAX_SUMMARIES: usize = 1 << 20;
 /// Every tick, and every tick it is against, lies in `-TICK_LIMIT..TICK_LIMIT`.
 pub const TICK_LIMIT: i64 = 1 << 62;
 /// The coarsest density level's shift.
@@ -361,7 +365,7 @@ struct WAnalysis<S = Vec<WItem>> {
 
 /// The head as a reader reads it: its summaries and frames each read into their final form as
 /// they come, never held as a list of what was written first.
-type RHead = WHead<Vec<WAnalysis<Summaries>>, Frames>;
+type RHead = WHead<Analyses, Frames>;
 
 #[derive(Serialize, Deserialize)]
 enum WInput {
@@ -642,14 +646,17 @@ struct Items {
     out: Result<Vec<Item>, RecordError>,
     base: i64,
     chained: bool,
+    /// The items, fields and links it may still hold.
+    room: usize,
 }
 
 impl Items {
-    fn new(base: i64, chained: bool, capacity: usize) -> Self {
+    fn new(base: i64, chained: bool, capacity: usize, room: usize) -> Self {
         Self {
             out: Ok(Vec::with_capacity(capacity)),
             base,
             chained,
+            room,
         }
     }
 
@@ -657,6 +664,9 @@ impl Items {
     fn push(&mut self, w: WItem) {
         let Ok(out) = &mut self.out else {
             return;
+        };
+        let Some(room) = self.room.checked_sub(1 + w.fields.len() + w.links.len()) else {
+            return self.out = bad(PAST_SUMMARIES);
         };
         let item = match read_item(w, self.base) {
             Ok(item) if out.last().is_none_or(|p| p.id < item.id) => item,
@@ -666,16 +676,26 @@ impl Items {
         if self.chained {
             self.base = item.start;
         }
+        self.room = room;
         out.push(item);
     }
 }
 
 fn read_items(ws: Vec<WItem>, base: i64, chained: bool) -> Result<Vec<Item>, RecordError> {
-    let mut items = Items::new(base, chained, ws.len());
+    let mut items = Items::new(base, chained, ws.len(), usize::MAX);
     for w in ws {
         items.push(w);
     }
     items.out
+}
+
+const PAST_SUMMARIES: &str = "summaries of more than 2^20 items, fields and links in all";
+
+/// How many items, fields and links `items` holds.
+fn entries(items: &[Item]) -> usize {
+    (items.iter())
+        .map(|i| 1 + i.fields.len() + i.links.len())
+        .sum()
 }
 
 /// The entries a list read as it comes makes room for at first, as serde's own lists do: no more
@@ -685,8 +705,55 @@ fn cautious<T>(hint: Option<usize>) -> usize {
         .min((1 << 20) / std::mem::size_of::<T>().max(1))
 }
 
-/// An analysis's summaries, read into items as postcard hands each over.
+/// An analysis's summaries, read into items as postcard hands each over, at most `MAX_SUMMARIES`
+/// items, fields and links of them.
 struct Summaries(Result<Vec<Item>, RecordError>);
+
+/// A head's analyses as read: how many the list states, and each one, or why they are refused
+/// before their checks. Past `MAX_ANALYSES` of them, or `MAX_SUMMARIES` items, fields and links of
+/// their summaries together, those built are let go and the rest only read.
+struct Analyses {
+    count: usize,
+    read: Result<Vec<WAnalysis<Summaries>>, RecordError>,
+}
+
+impl<'de> Deserialize<'de> for Analyses {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Each;
+        impl<'de> serde::de::Visitor<'de> for Each {
+            type Value = Analyses;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a list of analyses")
+            }
+
+            fn visit_seq<S: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: S,
+            ) -> Result<Analyses, S::Error> {
+                let capacity = cautious::<WAnalysis<Summaries>>(seq.size_hint());
+                let mut read = Ok(Vec::with_capacity(capacity.min(MAX_ANALYSES)));
+                let (mut count, mut held) = (0, 0);
+                while let Some(a) = seq.next_element::<WAnalysis<Summaries>>()? {
+                    count += 1;
+                    let Ok(out) = &mut read else {
+                        continue;
+                    };
+                    held += (a.summaries.0.as_deref()).map_or(0, entries);
+                    if count > MAX_ANALYSES {
+                        read = bad("no analysis, or more than 64");
+                    } else if held > MAX_SUMMARIES {
+                        read = bad(PAST_SUMMARIES);
+                    } else {
+                        out.push(a);
+                    }
+                }
+                Ok(Analyses { count, read })
+            }
+        }
+        d.deserialize_seq(Each)
+    }
+}
 
 impl<'de> Deserialize<'de> for Summaries {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -703,7 +770,7 @@ impl<'de> Deserialize<'de> for Summaries {
                 mut seq: S,
             ) -> Result<Summaries, S::Error> {
                 let capacity = cautious::<Item>(seq.size_hint());
-                let mut items = Items::new(0, true, capacity);
+                let mut items = Items::new(0, true, capacity, MAX_SUMMARIES);
                 while let Some(w) = seq.next_element()? {
                     items.push(w);
                 }
@@ -1001,11 +1068,12 @@ fn read_frame(f: WFrame, chain: &mut Option<(u32, i64, u64)>) -> Result<Frame, R
 
 fn read_head(w: RHead) -> Result<Head, RecordError> {
     check(
-        (1..=MAX_ANALYSES).contains(&w.analyses.len()),
+        (1..=MAX_ANALYSES).contains(&w.analyses.count),
         "no analysis, or more than 64",
     )?;
-    let mut analyses: Vec<Analysis> = Vec::with_capacity(w.analyses.len());
-    for (k, a) in w.analyses.into_iter().enumerate() {
+    let read = w.analyses.read?;
+    let mut analyses: Vec<Analysis> = Vec::with_capacity(read.len());
+    for (k, a) in read.into_iter().enumerate() {
         let a = read_analysis(a, k)?;
         check(
             !analyses.iter().any(|b| b.id == a.id),

@@ -1,13 +1,13 @@
 //! What opening a decode record holds at once, counted by an allocator that tracks the bytes live:
 //! a density overview read in place, refused at its first broken rule with nothing collected after
-//! it, and a head's summaries built once each.
+//! it, and a head's summaries built once each and never past `MAX_SUMMARIES`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use escapement_tickwave_format::decode_record::{
-    Expect, Opened, PREFIX, VERSION, compress_frame, record,
+    Expect, Item, MAX_SUMMARIES, Opened, PREFIX, VERSION, compress_frame, record,
 };
 
 struct Counting;
@@ -145,16 +145,35 @@ fn a_density_overview_that_breaks_a_rule_holds_no_more_than_its_bytes() {
     );
 }
 
-/// A head of 2^20 summaries opens with each built once, the head held in a small multiple of its
-/// decoded bytes. Each item takes 128 bytes held against its 10 written, so read in one pass
+/// A head that lists past `MAX_SUMMARIES` summary items is refused once it reaches them, having
+/// built no more than that many, each once.
+#[test]
+fn a_head_past_the_summaries_it_may_hold_is_refused_before_it_builds_them() {
+    let _one = one();
+    let raw = head_of(3 * MAX_SUMMARIES as u64);
+    let rec = crafted(&raw, &[1, 0]);
+    let (opened, held) = peak(|| Opened::open_whole(&rec, &EXPECT).map(|_| ()));
+    assert_eq!(
+        opened.map_err(|e| e.0),
+        Err("summaries of more than 2^20 items, fields and links in all".into())
+    );
+    let most = raw.len() + MAX_SUMMARIES * size_of::<Item>();
+    assert!(
+        held < most + (1 << 20),
+        "held {held} against {most}: the head's bytes and a list of the summaries it may hold"
+    );
+}
+
+/// The most summaries a head may hold open: built once each, the head held in a small multiple of
+/// its decoded bytes. Each item takes 128 bytes held against its 10 written, so read in one pass
 /// it holds about 14 times its bytes, and built twice, once as written and once as read, about 27.
 #[test]
-fn a_heads_summaries_open_in_a_small_multiple_of_its_bytes() {
+fn the_most_summaries_a_head_holds_open_in_a_small_multiple_of_its_bytes() {
     let _one = one();
-    let raw = head_of(1 << 20);
+    let raw = head_of(MAX_SUMMARIES as u64);
     let rec = crafted(&raw, &[1, 0]);
     let (opened, held) = peak(|| Opened::open_whole(&rec, &EXPECT).unwrap());
-    assert_eq!(opened.head.analyses[0].summaries.len(), 1 << 20);
+    assert_eq!(opened.head.analyses[0].summaries.len(), MAX_SUMMARIES);
     assert!(
         held < 16 * raw.len(),
         "held {held}, {:.1} times the head's {} bytes",
