@@ -37,6 +37,22 @@ fn decoded(fixtures: &Path) -> Vec<u8> {
     out
 }
 
+/// `len` bytes of a fixed stream from `seed`: a structured target reads any bytes as an input.
+fn noise(seed: u64, len: usize) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 32) as u8
+        })
+        .collect()
+}
+
+/// The lengths of the structured targets' seeds.
+const NOISE: [usize; 4] = [64, 512, 4096, 16384];
+
 struct Quiet;
 
 impl Progress for Quiet {
@@ -346,22 +362,39 @@ fn main() {
     for (k, input) in fz::decode_record::seeds().iter().enumerate() {
         c.put("record", &format!("fixture-{k}"), input);
     }
-    // The restore target's, from no fixture: states the decoders wrote on a sample of their
-    // targets' local corpora, where those are there.
+    // The structured targets', from no fixture: a few lengths of a fixed stream each.
+    let noise: Vec<(String, Vec<u8>)> = (NOISE.iter().enumerate())
+        .map(|(k, &len)| (format!("noise-{len}"), noise(k as u64 + 1, len)))
+        .collect();
+    for target in [
+        "writer",
+        "host",
+        "decode_swd",
+        "decode_jtag",
+        "decode_cjtag",
+    ] {
+        for (name, bytes) in &noise {
+            c.put(target, name, bytes);
+        }
+    }
+    // The restore target's, from no fixture: states the decoders wrote on their targets' seeds,
+    // and on a sample of their local corpora, where those are there.
     for (stack, target) in ["decode_swd", "decode_jtag", "decode_cjtag"]
         .iter()
         .enumerate()
     {
-        let mut cases: Vec<PathBuf> = match fs::read_dir(repo.join("fuzz/corpus").join(target)) {
-            Ok(d) => d.flatten().map(|e| e.path()).collect(),
-            Err(_) => continue,
-        };
-        cases.sort();
-        let every = (cases.len() / 64).max(1);
-        for p in cases.iter().step_by(every) {
-            let case = fs::read(p).unwrap();
-            for (k, input) in fz::restore::seeds(stack, &case).iter().enumerate() {
-                c.put("restore", &format!("{}-{k}", stem(p)), input);
+        let mut cases = noise.clone();
+        if let Ok(d) = fs::read_dir(repo.join("fuzz/corpus").join(target)) {
+            let mut local: Vec<PathBuf> = d.flatten().map(|e| e.path()).collect();
+            local.sort();
+            let every = (local.len() / 64).max(1);
+            for p in local.iter().step_by(every) {
+                cases.push((stem(p), fs::read(p).unwrap()));
+            }
+        }
+        for (name, case) in &cases {
+            for (k, input) in fz::restore::seeds(stack, case).iter().enumerate() {
+                c.put("restore", &format!("{target}-{name}-{k}"), input);
             }
         }
     }
