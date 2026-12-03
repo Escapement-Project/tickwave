@@ -1,7 +1,7 @@
 # escapement-tickwave-decoders
 
-tickwave's reference protocol decoders, written against `escapement-tickwave-decode`'s contract
-alone, as a decoder loaded at run time would be.
+These are tickwave's reference protocol decoders, written against `escapement-tickwave-decode`'s
+contract alone, as a decoder loaded at run time would be.
 
 | Decoder | Reads | Decodes |
 |---|---|---|
@@ -34,9 +34,9 @@ SWCLK too. Whatever reads the recording takes a measure as an inset reads an ann
 | `ack-check` in a read, `turnaround` in a write | the longer of the periods after rises 11 and 12; the later where they are equal | period |
 | `data`, the data and parity | a read's 12 to 44, a write's 13 to 45 | rate |
 
-The `ack` part holds the transfer's acknowledge as its field `ack`, named as the transfer names
-it: "Turnaround and acknowledge: WAIT". A data part whose clock changes within the word says so in
-its label: one of the word's periods inside the quartile fences a measure keeps is over 1.5 times
+The `ack` part holds the transfer's acknowledge as its field `ack`, named as the transfer names it:
+"Turnaround and acknowledge: WAIT". A data part says in its label that its clock changes within the
+word where one of the word's periods inside the quartile fences a measure keeps is over 1.5 times
 another.
 
 The fields' drivers say who drives SWDIO. The probe drives it until rise 7, nobody through the
@@ -50,22 +50,22 @@ line left high) or `bad-ack` (any other pattern, its bits written most significa
 OK transfer whose data parity is wrong has a `parity` item over its data and parity.
 
 A transfer retries the one before it where that one was a WAIT to the same request, and its link
-`retry of` names it. A run of WAITs is the WAIT'd transfers linked so, an item of kind `wait-run`
-in a row of its own, "WAIT runs", under the errors. It starts at its first WAIT'd transfer's
-anchor, the rise that samples its request's start bit. A retry with any other acknowledge ends it
-at that retry's anchor. Where the next transfer is another request, the run ends at its last WAIT'd
-transfer's end. Its fields are its request (`dir`, `port`, `a`), `waits`, how many WAITs it holds,
-`lasted`, its span's length as text for its labels, in the unit its size takes, and `then`: the
+`retry of` names it. A run of WAITs is the WAIT'd transfers linked so, an item of kind `wait-run` in
+a row of its own, "WAIT runs", under the errors. It starts at its first WAIT'd transfer's anchor,
+the rise that samples its request's start bit. A retry with any other acknowledge ends it at that
+retry's anchor. Where the next transfer is another request, the run ends at its last WAIT'd
+transfer's end. Its fields are its request (`dir`, `port`, `a`); `waits`, how many WAITs it holds;
+`lasted`, its span's length as text for its labels, in the unit its size takes; and `then`, the
 retry's acknowledge, or "not retried". Its links name its first WAIT'd transfer (`first`) and the
 retry that ended it (`retry`). Each WAIT, and each WAIT'd transfer, links to its run (`run`). Its
 label reads "Read AP 0x0C: 3 WAIT in 2.4 µs, then OK".
 
-A gap in the recording ends a run open, and so does the recording's end: the run closes
-incomplete at its last WAIT'd transfer's end, holding the WAITs seen but neither `lasted` nor
-`then`. No transfer after a gap is taken as a retry. A run whose first WAIT is the first transfer
-since the decoder's start, a gap or a transfer it dropped may have begun before it: its `waits` and
-`lasted` are unknown, with that reason, and its label keeps its request and what ended it: "Read
-AP 0x0C: WAIT run, then OK".
+A gap in the recording ends a run open, and so does the recording's end: the run closes incomplete
+at its last WAIT'd transfer's end, holding the WAITs seen but neither `lasted` nor `then`. No
+transfer after a gap is taken as a retry. A run may have begun before its first WAIT where that WAIT
+is the first transfer since the decoder's start, a gap or a transfer it dropped. Then its `waits`
+and `lasted` are unknown, with that reason, and its label keeps its request and what ended it:
+"Read AP 0x0C: WAIT run, then OK".
 
 ## cJTAG's frames and paint
 
@@ -143,8 +143,8 @@ where bursts mix lengths, they centre on none of them.
 ## Settings
 
 Each setting gives what a decoder can't learn from a recording that starts partway through a
-session, or a choice the wire leaves open. A recipe names each by its key, below; a form shows its
-label, "Turnaround cycles" for `turnaround`:
+session, or a choice the wire leaves open. A recipe names each by its key, below, and a form shows
+its label, "Turnaround cycles" for `turnaround`:
 
 - `swd`: `turnaround`, one to four cycles, and `orundetect`, as they stand where the recording
   starts. Writes to DLCR and CTRL/STAT on the wire change both from there.
