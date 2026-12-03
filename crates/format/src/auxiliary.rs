@@ -27,22 +27,28 @@ pub type Found = Result<(Place, Vec<u8>), String>;
 
 /// Where the header's `auxiliary` places the decode record, fetching nothing: None where it places
 /// none, and why a reader ignores it where the place lies outside the records between the
-/// preamble and the footer.
+/// preamble and the footer, or its head is longer than the record.
 pub fn decode_place(footer: &Footer) -> Option<Result<Place, String>> {
     let place = footer.header.auxiliary.and_then(|a| a.decode)?;
     let fits = (place.offset.checked_add(place.length))
         .is_some_and(|end| end <= footer.trailer.footer_offset)
         && place.offset >= crate::header::PREAMBLE_LEN as u64;
-    Some(match fits {
-        true => Ok(place),
-        false => Err(format!(
+    Some(if !fits {
+        Err(format!(
             "the header places it at bytes {} to {}, outside the records between the preamble's \
              end at {} and the footer's start at {}",
             place.offset,
             place.offset.saturating_add(place.length),
             crate::header::PREAMBLE_LEN,
             footer.trailer.footer_offset
-        )),
+        ))
+    } else if place.head > place.length {
+        Err(format!(
+            "the header places a head of {} bytes in a record of {}",
+            place.head, place.length
+        ))
+    } else {
+        Ok(place)
     })
 }
 
@@ -604,6 +610,14 @@ mod tests {
             },
             Place {
                 offset: one.len() as u64 - 10,
+                ..good
+            },
+            Place {
+                head: good.length + 1,
+                ..good
+            },
+            Place {
+                head: u64::MAX,
                 ..good
             },
         ] {
