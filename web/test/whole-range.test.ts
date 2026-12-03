@@ -173,15 +173,26 @@ test("shown another analog channel, the plot keeps the canvas and draws nothing 
   const before = { left: plot.layout!.plotLeft, width: plot.canvas.width, height: plot.canvas.height, style: plot.canvas.style.height };
   const drawnBefore = drawn.length;
 
-  // The element's `channels` change: another set of rows, laid out at once.
-  plot.setRecording(source, await source.info(), [0, 1]);
+  // The element's `channels` change: another set of rows, laid out at once. Every read of B waits
+  // until the gate opens, so B's base is out however slow the machine.
+  let open!: () => void;
+  const gate = new Promise<void>((r) => (open = r));
+  const gated = new Proxy(source, {
+    get(s, k) {
+      const v: unknown = Reflect.get(s, k);
+      if (typeof v !== "function") return v;
+      return (...a: unknown[]) => (a[0] === 1 ? gate.then(() => v.apply(s, a)) : v.apply(s, a));
+    },
+  });
+  plot.setRecording(gated, await source.info(), [0, 1]);
   plot.resize(800, null);
-  await frames(frame, 2);
+  await frames(frame, 20);
   // Held while B's base is out: the canvas as it was, nothing drawn.
   assert.ok(!plot.tracks[1].baseSettled);
   assert.deepEqual({ left: before.left, width: plot.canvas.width, height: plot.canvas.height, style: plot.canvas.style.height }, before);
   assert.equal(drawn.length, drawnBefore);
 
+  open();
   await frames(frame, 40);
   assert.equal(said(), 2);
   const l = plot.layout!;
