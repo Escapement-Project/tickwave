@@ -223,6 +223,55 @@ test("a box's label at the plot's edge stays inside the plot", async ({ page }) 
   expect(left).toBeGreaterThanOrEqual(box.x + (await xOf(view, start)) - 1);
 });
 
+for (const [where, style] of [
+  ["under the stuck toolbar", "margin-bottom: 1500px"],
+  ["at the window's top, the toolbar gone with the page", "margin-bottom: 1500px; --tickwave-toolbar-top: none"],
+] as const) {
+  test(`a box's label and a column's tip sit above what they read, and below it where its track is ${where}: on screen, off the toolbar`, async ({ page }) => {
+    await page.setViewportSize({ width: 1000, height: 700 });
+    const reading = (view: Locator) => view.locator(".reading");
+    /** The reading's top and bottom on the page, and the toolbar's foot where it covers the
+     * window's top. */
+    const at = (view: Locator) =>
+      view.evaluate((v) => {
+        const r = v.shadowRoot!.querySelector(".reading")!.getBoundingClientRect();
+        const bar = v.shadowRoot!.querySelector(".toolbar")!.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, covered: Math.max(0, bar.bottom), bar: bar.height };
+      });
+    /** The pointer at tick `t` on the track's first row: the row's top on the page. */
+    const point = async (view: Locator, t: number) => {
+      const box = await canvasBox(view);
+      const top = box.y + (await laneTop(view, 0));
+      await page.mouse.move(box.x + (await xOf(view, t)), top + 12);
+      return top;
+    };
+    // The read's box, from 3 px to 21 px down its row: its label, two lines, goes above it, then,
+    // with the row 20 px under whatever covers the window's top, below it. A column of counts: its
+    // tip, one line, goes above the track's six rows, then under them, over the time axis.
+    for (const [query, t, text, [from, to]] of [
+      [`window=${READ.start}%20${READ.end}`, 377_120_000, READ_LABEL, [3, 21]],
+      ["", READ.start, "Click to zoom in", [0, TRACK - 4]],
+    ] as const) {
+      const view = await open(page, `src=${RECORD}&${query}&style=${encodeURIComponent(style)}`);
+      const top = await point(view, t);
+      await expect(reading(view).locator("div").first()).toHaveText(text);
+      const above = await at(view);
+      expect(above.bottom, `${text}: above what it reads`).toBeLessThanOrEqual(top + from);
+      const covered = style.includes("none") ? 0 : above.bar;
+      await page.evaluate((y) => window.scrollBy(0, y), top - covered - 20);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const moved = await point(view, t);
+      expect(moved, "the row 20 px under the toolbar's foot or the window's top").toBeCloseTo(covered + 20, 0);
+      await expect(reading(view).locator("div").first()).toHaveText(text);
+      const below = await at(view);
+      expect(below.covered, "the toolbar stuck, or gone").toBe(covered);
+      expect(below.top, `${text}: below what it reads, clear of the toolbar`).toBeGreaterThanOrEqual(moved + to);
+      expect(below.bottom, "on screen").toBeLessThanOrEqual(700);
+      await page.evaluate(() => window.scrollTo(0, 0));
+    }
+  });
+}
+
 test("zoomed out, each row draws where its own items start, and the parts row where they start together, from the record and from the pass", async ({ page }) => {
   for (const src of [RECORD, BUNDLE]) {
     await page.goto("about:blank");

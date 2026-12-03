@@ -331,6 +331,25 @@ test("in a tall view scrolled so its far edge is off screen, the label stays on 
   await expect(probe(view)).toBeVisible();
 });
 
+test("in a tall row whose top has scrolled under the stuck toolbar, the label stays under the toolbar", async ({ page }) => {
+  await page.goto(TALL);
+  const view = page.locator("#v");
+  await settle(view, 0, 2_880_000);
+  // V, the first row, its top scrolled 100 px past the toolbar's foot, the toolbar stuck at the
+  // window's top over it.
+  const plot = (await view.locator(".plot").boundingBox())!;
+  const bar = (await view.locator(".toolbar").boundingBox())!;
+  await scrollPage(page, plot.y - bar.height + 100);
+  const stuck = (await view.locator(".toolbar").boundingBox())!;
+  expect(stuck.y).toBe(0);
+  // The pointer in V, just under the toolbar, where the trace leaves room for the label at its
+  // height: that would reach up under the toolbar.
+  const p = (await view.locator(".plot").boundingBox())!;
+  await page.mouse.move(p.x + p.width * 0.65, stuck.height + 4);
+  await expect(probe(view)).toBeVisible();
+  expect((await probe(view).boundingBox())!.y).toBeGreaterThanOrEqual(stuck.height);
+});
+
 test("a plot of one short row reads over the time axis, on one line", async ({ page }) => {
   // SWCLK alone: one lane, no room above or below it for the label.
   await page.goto(`${VIEW}?open&channels=SWCLK`);

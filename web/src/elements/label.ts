@@ -108,14 +108,22 @@ export class PointerLabel {
     box.replaceChildren(...texts.map((text, i) => Object.assign(document.createElement("div"), { textContent: text, className: i > 0 ? "more" : "" })));
   }
 
-  /** A decoded box's label and its time, above its box at the pointer, inside the plot's width. */
+  /** A decoded box's label and its time at the pointer, inside the plot's width: above the box,
+   * or below it where the part of the plot on screen has no room above; where it has room for
+   * neither, over the time axis, as a reading with no room beside its row goes. On screen. */
   #showItem(lines: readonly string[], p: { x: number; y: number }, item: { top: number; height: number }): void {
     const box = this.#probeBox();
     this.#fill(box, lines, false);
     box.hidden = false;
     const l = this.#host.plot.layout!;
-    const x = Math.max(l.plotLeft, Math.min(l.plotRight - box.offsetWidth, p.x - box.offsetWidth / 2));
-    putAt(box, x, item.top - LABEL_GAP - box.offsetHeight);
+    const v = this.#visible();
+    const [w, h] = [box.offsetWidth, box.offsetHeight];
+    const [left, right] = [Math.max(l.plotLeft, v.left), Math.min(l.plotRight, v.right)];
+    const x = Math.max(left, Math.min(right - w, p.x - w / 2));
+    const fits = (y: number) => y >= v.top && y + h <= v.bottom;
+    const [above, below] = [item.top - LABEL_GAP - h, item.top + item.height + LABEL_GAP];
+    const y = [above, below].find(fits) ?? (l.axisTop + l.height) / 2 - h / 2;
+    putAt(box, x, Math.max(v.top, Math.min(v.bottom - h, y)));
   }
 
   /** The reading of row `row`, placed by placement.ts's rule under the pulse it measures (`span`)
@@ -178,7 +186,7 @@ export class PointerLabel {
   #clippers: Element[] | null = null;
 
   /** The part of the plot on screen, in its own pixels: its box within the viewport and every
-   * ancestor that clips. */
+   * ancestor that clips, below the view's toolbar where it is stuck over the plot. */
   #visible(): Rect {
     const plot = this.#host.plotBox.getBoundingClientRect();
     let [left, top, right, bottom] = [plot.left, plot.top, plot.right, plot.bottom];
@@ -187,6 +195,9 @@ export class PointerLabel {
     };
     cut({ left: 0, top: 0, right: document.documentElement.clientWidth, bottom: document.documentElement.clientHeight });
     for (const e of this.#clipping()) cut(e.getBoundingClientRect());
+    // The toolbar sits above the plot, or stuck over it as the page scrolls: past its foot either way.
+    const bar = this.#host.root.querySelector(".toolbar");
+    if (bar) top = Math.max(top, bar.getBoundingClientRect().bottom);
     return { left: left - plot.left, top: top - plot.top, right: right - plot.left, bottom: bottom - plot.top };
   }
 
