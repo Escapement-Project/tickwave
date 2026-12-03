@@ -359,6 +359,9 @@ test("a converted capture takes notes and decoders, and Save carries them into t
     await page.locator("#note-end").fill(end);
     if (channel) await pickFrom(page.locator("body"), "note-channels", channel, `libsigrok.${channel}`);
     await page.locator("#note-apply").click();
+    // Taken before the next New annotation, as noteAtA waits: one taken after it would show in the
+    // new one's place.
+    await expect(page.locator("#note-apply")).toHaveAccessibleName("Apply");
     await expect(page.locator("#note-problem")).toBeHidden();
   };
   await note("On D1", "5000", "6000", "D1");
@@ -453,6 +456,9 @@ async function noteAtA(page: Page, label: string): Promise<void> {
   await page.getByRole("button", { name: "New annotation" }).click();
   await page.locator("#note-label").fill(label);
   await page.locator("#note-apply").click();
+  // The editor takes the note after the click, then shows it, Add turned Apply, and focuses its
+  // label: typing into another field before then lands in the label.
+  await expect(page.locator("#note-apply")).toHaveAccessibleName("Apply");
   await expect(page.locator("#note-problem")).toBeHidden();
 }
 
