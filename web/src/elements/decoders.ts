@@ -141,6 +141,9 @@ export class DecoderDialog {
   #shown: readonly Shown[] = [];
   #lit = 0;
   #asked = 0;
+  /** Why the change it sent last, while open, was refused: none once it opens or closes, so it
+   * shows no refusal of another's change, or of one before. */
+  #refused: string | null = null;
   /** The form's control whose value was refused last. */
   #refusedKey: string | null = null;
   /** The control the next drawing focuses, by its key. */
@@ -187,6 +190,7 @@ export class DecoderDialog {
     this.#form = null;
     this.#typed = "";
     this.#lit = 0;
+    this.#refused = null;
     this.#refusedKey = null;
     this.#focus = "find";
     this.#show();
@@ -206,6 +210,7 @@ export class DecoderDialog {
     const decoder = a.decoders.find((d) => d.name === info.decoder && d.version === info.version);
     for (const p of decoder?.ports ?? []) if (!(p.name in bound)) (bound as Record<string, string | null>)[p.name] = null;
     this.#form = { key: `edit ${info.id}`, title: info.label, analysis: k, tables: [table], settings: [info.settings], given: [{}], bound };
+    this.#refused = null;
     this.#refusedKey = null;
     this.#focus = "form first";
     this.#show();
@@ -217,6 +222,7 @@ export class DecoderDialog {
     this.el.close();
     this.#adding = false;
     this.#form = null;
+    this.#refused = null;
     this.#refusedKey = null;
     this.#drawn = "";
     this.#page = "";
@@ -262,10 +268,10 @@ export class DecoderDialog {
     const focused = this.#focus ?? (active && this.el.contains(active) ? (active.dataset.key ?? null) : null);
     const caret = active instanceof HTMLInputElement && active.type === "text" ? ([active.selectionStart, active.selectionEnd] as const) : null;
     // Drawn from the same, it stays as it is: a control the pointer is pressing keeps its element.
-    const drawn = JSON.stringify([a, aliases?.lines ?? [], this.#form, this.#refusedKey, this.#adding, this.#shown.map((s) => [s.add.id, s.matched]), this.#lit]);
+    const drawn = JSON.stringify([a, aliases?.lines ?? [], this.#form, this.#refused, this.#refusedKey, this.#adding, this.#shown.map((s) => [s.add.id, s.matched]), this.#lit]);
     if (drawn === this.#drawn) return;
     // The add list as typed: its options drawn again, the field left as it is.
-    const page = JSON.stringify([a?.add, aliases?.lines ?? [], a?.refused, this.#adding, this.#form]);
+    const page = JSON.stringify([a?.add, aliases?.lines ?? [], this.#adding, this.#form]);
     if (this.#adding && !this.#form && this.el.contains(this.#find) && page === this.#page) {
       this.#drawn = drawn;
       this.#fillOptions();
@@ -296,11 +302,11 @@ export class DecoderDialog {
     if (caret && again instanceof HTMLInputElement) again.setSelectionRange(caret[0], caret[1]);
   }
 
-  /** The decoder's words for the status line: why the last change was refused. */
-  #status(a: Analyses): HTMLElement {
+  /** The decoder's words for the form's status line: why the change it sent was refused. */
+  #status(): HTMLElement {
     const status = el("div", "status");
     status.setAttribute("aria-live", "polite");
-    status.textContent = a.refused ? `Not done: ${a.refused}` : "";
+    status.textContent = this.#refused === null ? "" : `Not done: ${this.#refused}`;
     return status;
   }
 
@@ -393,7 +399,8 @@ export class DecoderDialog {
   }
 
   /** The add page: a field that filters the list, the list, and Cancel. The citations of
-   * analyses the tables lack say where they stand here, where adding their decoder resolves them. */
+   * analyses the tables lack say where they stand here, where adding their decoder resolves them.
+   * It sends no change, so it has no refusal to say. */
   #addList(a: Analyses, aliases: Aliases | null): HTMLElement[] {
     if (this.#find.value !== this.#typed) this.#find.value = this.#typed;
     this.#fillOptions();
@@ -402,7 +409,6 @@ export class DecoderDialog {
     const ids = new Set(a.analyses.map((x) => x.id));
     const orphans = (aliases?.lines ?? []).filter(([c]) => !ids.has(citedId(c)));
     if (orphans.length > 0) out.push(...this.#cited(orphans));
-    out.push(this.#status(a));
     const buttons = el("div", "buttons");
     buttons.append(button("Cancel", "cancel", () => this.close()));
     out.push(buttons);
@@ -529,7 +535,7 @@ export class DecoderDialog {
       const lines = (aliases?.lines ?? []).filter(([c]) => citedId(c) === info.id);
       if (lines.length > 0) out.push(...this.#cited(lines));
     }
-    out.push(this.#status(a));
+    out.push(this.#status());
     const buttons = el("div", "buttons");
     const reset = button("Reset", "form reset", () => {
       for (const [t, list] of form.settings.entries()) for (const s of list) form.given[t][s.name] = s.defaultText ?? s.default;
@@ -554,7 +560,7 @@ export class DecoderDialog {
     const has = s.name in given;
     const id = `form-${t}-${s.name}`;
     const named = s.label ?? s.name;
-    const invalid = this.#refusedKey === key && !!this.#host.decoding().analyses?.refused;
+    const invalid = this.#refusedKey === key;
     const typed = (value: string, size: number, label: string, take: (v: string) => void, k = key) => {
       const input = keyed(el("input", null), k) as HTMLInputElement;
       input.type = "text";
@@ -645,7 +651,8 @@ export class DecoderDialog {
   }
 
   /** Makes the form's change at once: its tables added, or the analysis's moved ports and the
-   * settings the reader gave, as one change. Refused, the form stays open and says why. */
+   * settings the reader gave, as one change. Refused, the form stays open and says why. With
+   * nothing to change, it sends nothing and closes. */
   async #save(form: Form): Promise<void> {
     if (this.#form !== form) return;
     let change: Change | null;
@@ -664,13 +671,18 @@ export class DecoderDialog {
       const values = form.given[0];
       change = Object.keys(inputs).length === 0 && Object.keys(values).length === 0 ? null : { edit: { analysis: form.analysis, inputs, values } };
     }
-    if (change) await this.#host.change(change);
+    if (!change) {
+      this.close();
+      return;
+    }
+    await this.#host.change(change);
     if (this.#form !== form) return;
     const refused = this.#host.decoding().analyses?.refused ?? null;
     if (refused === null) {
       this.close();
       return;
     }
+    this.#refused = refused;
     // The setting it refused a value of, where it was one, marked.
     const which = this.#host.decoding().analyses?.refusedSetting ?? null;
     this.#refusedKey = which ? `form ${which.table} ${which.name}` : null;

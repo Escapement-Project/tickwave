@@ -463,6 +463,42 @@ test("the add list offers a decoder on an analysis, and a stack, only while it c
   expect(buttons).toEqual(names);
 });
 
+test("the dialog says why only of a change it sent while open: opened again it says nothing, and Save with nothing changed closes it; the add list and a page's refused recipe leave it nothing to say", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const d = dialog(view);
+  const status = d.locator(".status");
+  const turnaround = () => d.getByRole("textbox", { name: "Turnaround cycles", exact: true });
+  // Refused: the form stays open, saying why, the setting marked.
+  await row(view, "SWD").click();
+  await turnaround().fill("9");
+  await d.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(status).toHaveText("Not done: Turnaround cycles: A whole number from 1 to 4.");
+  await expect(turnaround()).toHaveAttribute("aria-invalid", "true");
+  await d.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(d).toBeHidden();
+  // Opened again: the setting as bound, and nothing refused.
+  await row(view, "SWD").click();
+  await expect(turnaround()).toHaveValue("1");
+  await expect(status).toHaveText("");
+  await expect(turnaround()).toHaveAttribute("aria-invalid", "false");
+  // Save with nothing changed sends nothing, and closes it.
+  await d.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(d).toBeHidden();
+  // The add list sends nothing, so it has nothing refused to say.
+  await openAdd(view);
+  await expect(d).not.toContainText("Not done");
+  await page.keyboard.press("Escape");
+  await expect(d).toBeHidden();
+  // A recipe the page sets, refused: the view's notice says why; the dialog, which sent nothing,
+  // says nothing.
+  await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${WIRE_TABLE}settings = { turnaround = 9 }\n`);
+  await expect(view.locator('[part="notice"]')).toContainText("wire: setting turnaround does not take that value");
+  await row(view, "SWD").click();
+  await expect(turnaround()).toHaveValue("1");
+  await expect(d).not.toContainText("Not done");
+  expect(await recipes(page)).toEqual([]);
+});
+
 test("the add list ranks what is typed, its matched letters marked, the field staying where it is as the list shortens, and lists the picks made on the page first while nothing is typed; the keys move along it and Enter opens the form", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const d = await tab(view);

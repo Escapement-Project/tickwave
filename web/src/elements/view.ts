@@ -1383,9 +1383,9 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** A reader's change, from the decoder dialog or a track's name: fires `tickwave-recipe` once
-   * made. One refused changes nothing, and the dialog says why. The panel keeps its place on
-   * screen: the record line takes its room at once, as the change may have the record give less,
-   * and the page scrolls by what grew above the panel, a track added or the line. */
+   * made. One refused changes nothing; the dialog says why of a change it sent. The panel keeps its
+   * place on screen: the record line takes its room at once, as the change may have the record
+   * give less, and the page scrolls by what grew above the panel, a track added or the line. */
   async #readerChange(make: (d: ViewDecode) => Promise<void>): Promise<void> {
     const decode = this.#decode;
     if (!decode?.bound) return;
