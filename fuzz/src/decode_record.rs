@@ -7,7 +7,7 @@
 //! from each of the first checkpoints of each chain the reader takes. In mode 1 it is
 //! `[checkpoint u8][bytes]`, a checkpoint's decoded bytes against the fixture record's checkpoint
 //! of that index: restored on the SWD chain and a window derived from it. A seed is the fixture's
-//! payload, or one of its checkpoints.
+//! payload, or one of its checkpoints, or a payload crafted to cost a reader the most it can.
 
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Options, Reading};
@@ -272,7 +272,70 @@ fn checkpoint_of(f: &Fixture, rest: &[u8]) {
     }
 }
 
-/// The fixture record's payload as a mode 0 input, and each of its checkpoints as a mode 1 one.
+/// A payload of the head that decodes to `head`, the density overview that decodes to `density`,
+/// and the checkpoint frames `frames`, compressed already.
+fn payload(head: &[u8], density: &[u8], frames: &[&[u8]]) -> Vec<u8> {
+    let (h, d) = (rec::compress_frame(head), rec::compress_frame(density));
+    let (h, d) = (h.unwrap(), d.unwrap());
+    let mut out = rec::VERSION.to_le_bytes().to_vec();
+    for n in [frames.len(), head.len(), h.len(), density.len(), d.len()] {
+        out.extend((n as u32).to_le_bytes());
+    }
+    for f in frames {
+        out.extend((f.len() as u32).to_le_bytes());
+    }
+    out.extend(h);
+    out.extend(d);
+    out.extend(frames.concat());
+    out
+}
+
+fn varint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push(v as u8 | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+/// Two payloads that each decode to near 64 MiB from a few KB, as a reader's memory limit tests
+/// them: the fixture's, its first analysis's density overview 22 million rows that pass row 255
+/// and start again, which leaves it without one; and a head whose one analysis lists 6.7 million
+/// summary items of 10 bytes, past the most a head holds.
+fn crafted() -> Vec<Vec<u8>> {
+    let f = fixture();
+    let fixture = rec::result(&f.written.record[5..f.written.record.len() - 8]).unwrap();
+    let mut density = vec![];
+    varint(&mut density, f.written.head.analyses.len() as u64);
+    varint(&mut density, 22_000_000);
+    for k in 0..22_000_000u32 {
+        density.extend([k as u8, 0, 0]);
+    }
+    density.extend(vec![0; f.written.head.analyses.len() - 1]);
+    let opened = rec::Opened::open_whole(&f.written.record, &expect(f)).unwrap();
+    let frames: Vec<&[u8]> = (0..f.written.head.frames.len())
+        .map(|k| {
+            let (at, len) = opened.frame_at(k).unwrap();
+            &f.written.record[at as usize..(at + u64::from(len)) as usize]
+        })
+        .collect();
+    let rows = payload(&fixture.head, &density, &frames);
+    let mut head = vec![7u8; 32];
+    // The host version, one analysis: its id, decoder, versions, no inputs and no settings.
+    head.extend([1, 1, 1, b'a', 3, b's', b'w', b'd', 1, 0, 0, 0, 0]);
+    varint(&mut head, 6_700_000);
+    for _ in 0..6_700_000 {
+        // Its start a tick on, kind 0, anchor 0, discriminator 0, no parent, closed at its start
+        // with no cause, no fields and no links.
+        head.extend([2, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
+    }
+    head.push(0);
+    let summaries = payload(&head, &[1, 0], &[]);
+    vec![rows, summaries]
+}
+
+/// The fixture record's payload as a mode 0 input, each of its checkpoints as a mode 1 one, and
+/// the crafted payloads as mode 0 inputs.
 pub fn seeds() -> Vec<Vec<u8>> {
     let f = fixture();
     let record = &f.written.record;
@@ -284,5 +347,6 @@ pub fn seeds() -> Vec<Vec<u8>> {
             k = k.wrapping_add(1);
         }
     }
+    out.extend(crafted().into_iter().map(|p| [&[0u8][..], &p].concat()));
     out
 }
