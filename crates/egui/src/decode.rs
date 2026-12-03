@@ -963,9 +963,10 @@ fn dialog(ui: &mut Ui, decode: &Decode, state: &mut DecodeState, palette: &Palet
         },
         other => other,
     };
+    let unchanged = r.unchanged(&change);
     let rebound = r.apply(change, recipe, refused, registry);
     // A change of the reader's own lets go of what "Use the recording's settings" kept.
-    if refused.is_none() {
+    if refused.is_none() && !unchanged {
         *mine = None;
     }
     drop(g);

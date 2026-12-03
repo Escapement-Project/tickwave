@@ -937,6 +937,21 @@ impl Running {
         Ok(())
     }
 
+    /// Whether `change` changes nothing: settings, given with no port, that the analysis is bound
+    /// with already, each it takes as the table would give it. `apply` makes no such change, and
+    /// a host keeps what "Use the recording's settings" kept, as no change of the reader's.
+    pub fn unchanged(&self, change: &Change) -> bool {
+        let (k, settings) = match change {
+            Change::Settings(k, s) => (*k, s),
+            Change::Edit(k, ports, s) if ports.is_empty() => (*k, s),
+            _ => return false,
+        };
+        let Some(id) = self.lanes.get(k).map(|l| l.id) else {
+            return false;
+        };
+        self.settings_of(k, settings) == held(self.host.definition(id), self.host.settings(id))
+    }
+
     /// Binds the analysis in lane `k` with `settings`: the host decodes its chain again.
     pub fn rebind(&mut self, k: usize, settings: &[(String, Setting)]) -> Result<(), String> {
         let given: Vec<(&str, Setting)> = (settings.iter())
@@ -2296,6 +2311,10 @@ impl Running {
             *refused = Some(NO_SUCH_ANALYSIS.into());
             return None;
         }
+        if self.unchanged(&change) {
+            *refused = None;
+            return None;
+        }
         match change {
             Change::Settings(k, settings) => match self.rebind(k, &settings) {
                 Ok(()) => {
@@ -2486,6 +2505,36 @@ mod tests {
         assert_eq!(r.rebind(5, &turnaround), Err(NO_SUCH_ANALYSIS.into()));
         assert!(recipe.analyses[0].settings.is_empty());
         r.rebind(0, &turnaround).unwrap();
+    }
+
+    /// The settings as bound, as a host's form sends them saved with nothing changed, decode
+    /// nothing again: the chain's run stays the one it was. Another value runs it afresh.
+    #[test]
+    fn a_settings_change_to_the_settings_as_bound_decodes_nothing_again() {
+        let (mut r, mut recipe) = swd();
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        let id = r.lanes[0].id;
+        let run = r.host.run_id(id);
+        let as_bound = held(r.host.definition(id), r.host.settings(id));
+        assert!(
+            as_bound.iter().any(|(n, _)| n == "turnaround"),
+            "{as_bound:?}"
+        );
+        let mut refused = Some("an earlier refusal".to_owned());
+        let change = Change::Settings(0, as_bound.clone());
+        assert!(r.unchanged(&change));
+        assert!(r.unchanged(&Change::Edit(0, vec![], as_bound)));
+        assert_eq!(r.apply(change, &mut recipe, &mut refused, &registry), None);
+        assert_eq!((r.host.run_id(id), &refused), (run, &None), "the same run");
+        let turnaround = vec![("turnaround".to_owned(), Setting::Int(2))];
+        assert!(!r.unchanged(&Change::Settings(0, turnaround.clone())));
+        r.apply(
+            Change::Settings(0, turnaround),
+            &mut recipe,
+            &mut refused,
+            &registry,
+        );
+        assert_ne!(r.host.run_id(id), run, "decoded again");
     }
 
     /// A panel's choice moves the window only where it does not show the item whole: keeping its

@@ -1496,8 +1496,10 @@ impl Session {
             }
             other => other,
         };
+        // No change of the reader's: what "Use the recording's settings" kept stays.
+        let unchanged = self.running.unchanged(&change);
         self.change_to(change)?;
-        if self.refused.is_none() {
+        if self.refused.is_none() && !unchanged {
             self.mine = None;
         }
         Ok(())

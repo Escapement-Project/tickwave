@@ -807,6 +807,29 @@ fn a_change_of_an_analysis_not_held_is_refused_on_every_path() {
     assert_eq!(s.tables()[0]["settings"]["turnaround"], 2);
 }
 
+/// A change to the settings as bound is no change: nothing decodes again, and what "use the
+/// recording's settings" kept stays, so the reader's analyses can be put back. A change of their
+/// own lets it go.
+#[test]
+fn a_change_to_the_settings_as_bound_keeps_what_use_the_recordings_settings_kept() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    let turnaround = |s: &mut Session, n: u32| {
+        let change = json!({"settings": {"analysis": 0, "values": {"turnaround": n}}});
+        s.change(&change).unwrap();
+    };
+    turnaround(&mut s, 2);
+    s.use_recording_all(true).unwrap();
+    passed(&mut s);
+    let progress = s.progress();
+    assert_eq!(s.analyses()["mine"], true);
+    turnaround(&mut s, 1);
+    assert_eq!(s.progress(), progress, "1 is as bound: decoded once");
+    assert_eq!(s.analyses()["mine"], true, "kept");
+    turnaround(&mut s, 3);
+    assert_eq!(s.analyses()["mine"], false, "a change of the reader's own");
+}
+
 /// Each setting says the recording's value where it differs from it: none as bound, a time the
 /// tables give in another unit included; the turnaround stepped, its recording's 1; a flag turned
 /// on, its recording's "off", as its toggles say it; and none for an analysis the reader added.

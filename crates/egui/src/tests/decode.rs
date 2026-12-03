@@ -2186,6 +2186,40 @@ fn an_item_its_track_marks_says_why_and_the_lists_toggle_says_what_it_shows() {
     h.get_by_label_contains("Marked: ");
 }
 
+/// A change to the settings as bound is no change of the reader's: what "Use the recording's
+/// settings" kept stays, and "Use my settings" still puts the reader's back.
+#[test]
+fn a_change_to_the_settings_as_bound_keeps_what_use_the_recordings_settings_kept() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    use escapement_tickwave_present::decoding::{Change, held};
+    let mut h = configuring(SWD, 0..1_000_000);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
+    super::from_host(&mut h, "Use the recording's settings");
+    stepped(&mut h, "the recording's", |d| {
+        d.recipe() == Recipe::parse(SWD).unwrap()
+    });
+    h.run_steps(2);
+    // The settings as bound, as a form saved with nothing changed sends them.
+    let as_bound = match &h.state().decode.lock().phase {
+        Phase::Running(r) => {
+            let id = r.lanes[0].id;
+            held(r.host.definition(id), r.host.settings(id))
+        }
+        _ => panic!("not running"),
+    };
+    h.state_mut().decoded.dialog.change = Some(Change::Settings(0, as_bound));
+    h.run_steps(3);
+    h.get_by_label(super::HOST_MENU).click();
+    h.run_steps(2);
+    let mine = h.get(by().label("Use my settings").role(Role::Button));
+    assert!(!mine.accesskit_node().is_disabled(), "the reader's kept");
+}
+
 /// Each setting in an analysis's form is named by its label, its key on hover, with its default
 /// beside it and what it does under it; and where the value differs from the recording's tables,
 /// theirs, as it is typed.
