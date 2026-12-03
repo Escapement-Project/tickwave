@@ -864,8 +864,8 @@ integers, `offset`, the record's offset in the file, `length`, its length, frami
 `head`, its bytes from its start to the end of its density frame (below), which a reader with
 random access fetches first. A reader takes the record the header places and no other. It ignores
 it where those bytes are not a whole record of kind 192 of that length, ending before the footer
-starts, and wherever this section says it ignores it. It then decodes as it would without one, and
-says so.
+starts, where `head` is not the record's bytes to its density frame's end, and wherever this
+section says it ignores it. It then decodes as it would without one, and says so.
 
 Every tick in the record is on its analysis's timeline, its source's ticks moved by the channel's
 offset, as a decoded item's anchor is (ANNOTATIONS.md, "Decoded items"). The density overview's
