@@ -1,4 +1,4 @@
-import { indexAnnotations, NO_DECODE, NONE_DECLARED, readable, type Annotation, type Decode, type Declared, type Resolved, type Sidecar } from "../annotations.ts";
+import { indexAnnotations, NO_DECODE, NONE_DECLARED, placedAmong, readable, type Annotation, type Decode, type Declared, type Resolved, type Sidecar } from "../annotations.ts";
 import { parseSeries } from "../attributes.ts";
 import { onFaceChange, onFontsLoaded } from "../face.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
@@ -121,7 +121,9 @@ export async function readAnnotations(recording: URL, annotations: string | null
     notes = read?.notes ?? [];
     partial = read !== null && !read.complete;
   }
-  list = readable(list, (await infoFor(recording)).channels, errors);
+  const kept = readable(list, (await infoFor(recording)).channels, errors);
+  decode = { ...decode, pending: placedAmong(decode.pending, list, kept) };
+  list = kept;
   return indexAnnotations(list, errors, partial, { roles: declared.roles, view: declared.view }, notes, decode);
 }
 

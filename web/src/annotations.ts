@@ -182,6 +182,24 @@ export function readable(list: Annotation[], channels: readonly Channel[], error
   });
 }
 
+/** `pending` placed among `kept`, the annotations of `list` that `readable` keeps: each alias moves
+ * up one for each annotation left out before it, so the aliases keep their sidecar order. */
+export function placedAmong(pending: readonly Waiting[], list: readonly Annotation[], kept: readonly Annotation[]): readonly Waiting[] {
+  if (kept.length === list.length) return pending;
+  const stays = new Set(kept);
+  // How many of `list`'s first i annotations are left out.
+  const gone = [0];
+  for (const a of list) gone.push(gone[gone.length - 1] + (stays.has(a) ? 0 : 1));
+  // A place counts the annotations before the alias and the aliases placed before it.
+  const order = [...pending.keys()].sort((x, y) => pending[x].place - pending[y].place);
+  const out = [...pending];
+  order.forEach((j, before) => {
+    const w = pending[j];
+    out[j] = { ...w, place: w.place - gone[Math.min(w.place - before, list.length)] };
+  });
+  return out;
+}
+
 /** Indexes a resolved list. An alias's `ref` names the generated annotation it stands in for. */
 export function indexAnnotations(
   list: readonly Annotation[],
