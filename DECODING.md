@@ -517,13 +517,15 @@ the one their tracks show them in: each right under the one it reads, those on o
 tables' order (`Running::stack_order`), which an analysis added joins last and a move changes. Its
 words for a decoder are the session's; the dialog's own are its controls'. A change goes to the
 session as `change`, and a refusal comes back in `refused`, which the dialog shows on a line of its
-own. A track's name in the view opens its analysis's dialog; its grip and its ⋯ move it among its
-siblings (`{"move": ...}`) and remove it. On the Open page, a change from the dialog or a track's
-name reaches the sidecar's text: the editor puts the view's `recipe` in place of the file's
-`[[decode]]` tables, keeping the text of each table that doesn't change, and how each field that
-doesn't change is written (`format::edit`, `Op::Decode`), in the recipe's order, so a move reaches
-it too. A view handed that text keeps its decode, as its tables are the decode's own as the reader
-has them.
+own. A change of settings to those an analysis is bound with is no change: nothing decodes again,
+and the reader's analyses that using the recording's settings kept stay. A change of an analysis the
+session doesn't hold is an error rather than a refusal. A track's name in the view opens its
+analysis's dialog; its grip and its ⋯ move it among its siblings (`{"move": ...}`) and remove it. On
+the Open page, a change from the dialog or a track's name reaches the sidecar's text: the editor
+puts the view's `recipe` in place of the file's `[[decode]]` tables, keeping the text of each table
+that doesn't change, and how each field that doesn't change is written (`format::edit`,
+`Op::Decode`), in the recipe's order, so a move reaches it too. A view handed that text keeps its
+decode, as its tables are the decode's own as the reader has them.
 
 A reference's line asks the view's session where the cited alias stands, and whether
 the cited analysis, or one it reads down to the wire (`Running::decoded_from`), takes other
