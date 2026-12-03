@@ -2186,6 +2186,16 @@ fn an_item_its_track_marks_says_why_and_the_lists_toggle_says_what_it_shows() {
     h.get_by_label_contains("Marked: ");
 }
 
+/// The dialog's pass line is present's, as a view's is: a pass that has finished says how many
+/// items it decoded.
+#[test]
+fn the_dialogs_pass_line_is_presents() {
+    let mut h = configuring(SWD, 0..1_000_000);
+    stepped(&mut h, "decoded", finished);
+    super::open_form(&mut h, "SWD");
+    h.get_by_label("decoded: 191 items");
+}
+
 /// A change to the settings as bound is no change of the reader's: what "Use the recording's
 /// settings" kept stays, and "Use my settings" still puts the reader's back.
 #[test]
@@ -2335,7 +2345,7 @@ fn the_list_lists_the_selection_decoded_for_it_alone() {
     h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
     h.state_mut().decoded.panel.listed = Some(0);
     h.run_steps(3);
-    h.get_by_label("No items here.");
+    h.get_by_label("Zoom in to list items.");
     // Nothing to list besides the window yet.
     assert_eq!(items_over_options(&mut h), ["the window"]);
     let selection = first - 1_000..first + 200_000;
@@ -2389,7 +2399,7 @@ fn the_list_lists_the_selection_decoded_for_it_alone() {
         _ => Some(Listing::Waiting),
     };
     assert_eq!(state(&h.state().decode), None);
-    h.get_by_label("No items here.");
+    h.get_by_label("Zoom in to list items.");
     // A selection before the first item: a span with none.
     h.state_mut().state.selection = Some(0..first / 2);
     h.run_steps(2);

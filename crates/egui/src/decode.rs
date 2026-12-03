@@ -776,7 +776,8 @@ fn panel(
     let Phase::Running(r) = &mut g.phase else {
         return;
     };
-    let Some(window) = state.shown.as_ref().map(|s| s.window.clone()) else {
+    let Some((window, plot)) = (state.shown.as_ref()).map(|s| (s.window.clone(), s.plot.clone()))
+    else {
         return;
     };
     let analyses: Vec<_> = (0..r.lanes.len())
@@ -810,6 +811,9 @@ fn panel(
         listing: r.listed(),
         store: (state.panel.span.as_ref()).and_then(|s| r.listed_store(s.lane)),
         at_most: r.list_at_most(),
+        counted: (0..r.lanes.len())
+            .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
+            .collect(),
         ask: &mut ask,
     };
     let map = r.lanes.first().map_or(Mapping::IDENTITY, |l| l.map);

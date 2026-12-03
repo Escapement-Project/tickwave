@@ -655,6 +655,68 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     );
 }
 
+/// The List's and the Text's lines in place of rows, and the dialog's pass line, are the
+/// session's: still reading, waiting for the pass to count a span, how far the pass and a span's
+/// decode have come, too many items in a span, and no items: zoomed out where the window counts
+/// them, in a window, in the List's span, or none of its text.
+#[test]
+fn the_lists_text_and_pass_lines_are_the_sessions() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let with = BindWith {
+        list_at_most: 10,
+        ..BindWith::default()
+    };
+    let mut s = Session::bind_with(held, &tables(SYNTHETIC), vec![], with).unwrap();
+    let list = |s: &Session, hidden: &[u16], span| {
+        s.list(0, hidden, false, 0..10, None, span)["says"].clone()
+    };
+    let reading = json!("Still reading the decode.");
+    assert_eq!(
+        (list(&s, &[], false), s.text(0, 0..10, 0)["says"].clone()),
+        (reading.clone(), reading)
+    );
+    assert_eq!(s.progress()[0]["pass"], "decoding, 0 %: 0 items so far");
+    s.list_span(0, Some(READ.start..READ.end)).unwrap();
+    assert_eq!(
+        s.listing()["says"],
+        "Waiting for the decode to reach the end of the 300.000\u{a0}µs span: until then \
+         nothing counts its items."
+    );
+    s.list_span(0, None).unwrap();
+    passed(&mut s);
+    assert_eq!(s.progress()[0]["pass"], "decoded: 191 items");
+    s.window(&window(0, 1_600_000_000, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    assert_eq!(
+        list(&s, &[], false),
+        "Zoom in to list items.",
+        "the window counts them"
+    );
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    assert_eq!(list(&s, &[], false), Value::Null, "it lists them");
+    let every: Vec<u16> = (0..32).collect();
+    assert_eq!(
+        list(&s, &every, false),
+        "No items here.",
+        "every kind hidden"
+    );
+    assert_eq!(s.text(0, 0..10, 0)["says"], "No text decoded here yet.");
+    s.list_span(0, Some(0..1_600_000_000)).unwrap();
+    assert_eq!(
+        s.listing()["says"],
+        "This span holds about 191 items, and the List decodes 10 at most: choose a shorter span."
+    );
+    s.list_span(0, Some(0..100_000)).unwrap();
+    assert_eq!(
+        s.listing()["says"],
+        "Decoding 100.000\u{a0}µs for the List: 0 %"
+    );
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    assert_eq!(s.listing()["says"], Value::Null);
+    assert_eq!(list(&s, &[], true), "No items in this span.");
+}
+
 /// MEM-AP's reads give its text, each read's bytes in memory order, as the synthetic capture's
 /// reads of DRW hold them: 0, then 2654435761, then twice that, wrapping.
 #[test]

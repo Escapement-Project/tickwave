@@ -191,7 +191,7 @@ test("the panel's queries: an item selected, its analysis's List, and its Text",
   expect(list.rows.length).toBe(Math.min(10, list.total));
   for (const r of list.rows) expect(r.line).toContain(r.label);
   // No reference decoder declares a text.
-  expect(await ask<TextPage>(page, "a", "text", 0, [0, 10])).toEqual({ reading: false, total: 0, lines: [] });
+  expect(await ask<TextPage>(page, "a", "text", 0, [0, 10])).toEqual({ reading: false, total: 0, lines: [], says: "No text decoded here yet." });
 });
 
 test("a reader's changes: a setting changed and set back, a decoder and a preset added, one removed, and one refused", async ({ page }) => {

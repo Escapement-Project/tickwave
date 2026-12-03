@@ -54,8 +54,8 @@ use egui::{
     Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
-use escapement_tickwave_present::decoding::Listing;
 use escapement_tickwave_present::decoding::settings::grouped;
+use escapement_tickwave_present::decoding::{Listing, list_empty};
 use escapement_tickwave_present::selected::{self, Panelled, Selected, span_of};
 use escapement_tickwave_present::{self as present, Found, Index, Labels, Line, Row};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -132,6 +132,8 @@ pub(crate) struct Spans<'a> {
     pub store: Option<&'a Store>,
     /// The most items a span may hold (`Running::list_at_most`).
     pub at_most: u64,
+    /// Whether the window counts each analysis's items rather than holding them, by its place.
+    pub counted: Vec<bool>,
     /// What the List asked of the decode this frame: a span of an analysis's chain decoded, or
     /// with none, the span it decoded let go. A span the decode refuses puts the List back on the
     /// window (`PanelState::span`).
@@ -491,11 +493,8 @@ impl<'a> Panel<'a> {
                 .collect();
             ui.ctx().copy_text(text);
         }
-        if total == 0 {
-            let none = match self.state.span {
-                Some(_) => "No items in this span.",
-                None => "No items here.",
-            };
+        let counted = (spans.as_ref()).is_some_and(|s| s.counted.get(listed) == Some(&true));
+        if let Some(none) = list_empty(true, total, self.state.span.is_some(), counted) {
             ui.label(self.quiet(none));
             return;
         }

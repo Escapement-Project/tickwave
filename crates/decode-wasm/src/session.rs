@@ -14,7 +14,8 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, NO_SUCH_ANALYSIS,
-    Origin, Record, Running, cite, held, not_bound, on_channels, settings, tab_added,
+    Origin, Record, Running, cite, held, list_empty, not_bound, on_channels, pass_says, settings,
+    tab_added, text_empty,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -457,11 +458,13 @@ impl Session {
         let reached: Vec<Json> = (0..r.lanes.len())
             .map(|k| {
                 let (map, at) = (r.lanes[k].map, r.reached(k));
+                let (done, items) = (r.done(k), r.items(k));
                 json!({
                     "settled": tick(at.settled).map(|_| map.axis_saturating(at.settled) as f64),
                     "finished": at.finished.map(|f| map.axis_saturating(f) as f64),
-                    "done": r.done(k),
-                    "items": r.items(k),
+                    "done": done,
+                    "items": items,
+                    "pass": pass_says(items, done),
                 })
             })
             .collect();
@@ -820,14 +823,16 @@ impl Session {
         Ok(())
     }
 
-    /// Where the List's span stands: `{state, done, items}`, the share done while it decodes and
-    /// about how many items where it holds too many; null where the List lists the window. Listed
-    /// once the List has read its items too.
+    /// Where the List's span stands: `{state, done, items, says}`, the share done while it
+    /// decodes, about how many items where it holds too many, and what the List says in place of
+    /// its rows until it lists them; null where the List lists the window. Listed once the List
+    /// has read its items too.
     pub fn listing(&self) -> Json {
         let Some(state) = self.running.listed() else {
             return Json::Null;
         };
         let read = self.listed.as_ref().is_some_and(|(_, i)| i.read());
+        let says = self.running.span_line(read);
         let (state, done, items) = match state {
             Listing::Waiting => ("waiting", None, None),
             Listing::TooMany(n) => ("too many", None, Some(n)),
@@ -835,7 +840,8 @@ impl Session {
             Listing::Listed if !read => ("decoding", Some(1.0), None),
             Listing::Listed => ("listed", None, None),
         };
-        json!({"state": state, "done": done, "items": items, "atMost": self.running.list_at_most()})
+        let at_most = self.running.list_at_most();
+        json!({"state": state, "done": done, "items": items, "atMost": at_most, "says": says})
     }
 
     /// What each analysis draws over the window last asked for: how many of each row's items
@@ -926,7 +932,7 @@ impl Session {
                     ];
                     joined(scalars, moved)
                 };
-                if src.to_counts || src.density.crowded(w, asked.width) {
+                if src.counted(w, asked.width) {
                     let summaries = r.summaries_of(k).map(|s| s.items());
                     let drawn = summaries.map(|s| {
                         let reach = r.summary_reach(k);
@@ -1203,8 +1209,8 @@ impl Session {
     }
 
     /// Rows `from..to` of analysis `a`'s List, its kinds `hidden` left out, or only the items
-    /// holding a condition, and the row of `item` where it lists it: none while its store is
-    /// still being read.
+    /// holding a condition, the row of `item` where it lists it, and why it shows none where it
+    /// shows none (`says`): none while its store is still being read.
     /// With `span`, the rows of the span decoded for the List (`list_span`), while it is listed.
     pub fn list(
         &self,
@@ -1216,7 +1222,10 @@ impl Session {
         span: bool,
     ) -> Json {
         let r = &self.running;
-        let reading = json!({"reading": true, "total": 0, "rows": [], "row": null, "header": null});
+        let reading = json!({
+            "reading": true, "total": 0, "rows": [], "row": null, "header": null,
+            "says": list_empty(false, 0, span, false),
+        });
         let Some(lane) = r.lanes.get(a) else {
             return reading;
         };
@@ -1265,24 +1274,33 @@ impl Session {
             })
             .collect();
         let row = item.and_then(|k| shown.row(k.id()));
+        // Zoomed out, the window counts its items rather than holding them.
+        let counted = (self.asked.as_ref()).is_some_and(|(asked, _)| {
+            let w = &asked.window;
+            !span && r.source(a, w).counted(w, asked.width)
+        });
         let page = json!({
             "reading": false,
             "total": shown.len(),
             "row": row,
             "header": Row::header(kinds),
+            "says": list_empty(true, shown.len(), span, counted),
         });
         joined(page, [("rows", Json::Array(out))])
     }
 
     /// Lines `from..to` of analysis `a`'s text, each with its start on the axis and as a time,
-    /// and the item each character came from: none while its store is still being read.
+    /// and the item each character came from, and why it shows none where it shows none
+    /// (`says`): none while its store is still being read.
     pub fn text(&self, a: usize, lines: Range<usize>, columns: usize) -> Json {
         let r = &self.running;
+        let reading =
+            json!({"reading": true, "total": 0, "lines": [], "says": text_empty(false, 0)});
         let (Some(index), Some(lane)) = (self.indexes.get(a), r.lanes.get(a)) else {
-            return json!({"reading": true, "total": 0, "lines": []});
+            return reading;
         };
         if !index.read() {
-            return json!({"reading": true, "total": 0, "lines": []});
+            return reading;
         }
         let all = index.lines();
         // Each line as rows of `columns` characters at most, as the panel is wide: a row is a
@@ -1330,7 +1348,8 @@ impl Session {
                 joined(row, moved)
             })
             .collect();
-        let page = json!({"reading": false, "total": rows.len()});
+        let says = text_empty(true, rows.len());
+        let page = json!({"reading": false, "total": rows.len(), "says": says});
         joined(page, [("lines", Json::Array(out))])
     }
 

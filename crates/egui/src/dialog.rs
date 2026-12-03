@@ -19,10 +19,10 @@ use egui::{
 };
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
 use escapement_tickwave_decode::{Bound, Definition, InputId, Setting, SettingDecl, SettingType};
-use escapement_tickwave_present::decoding::settings::{
-    self, Given, Typed, default_of, grouped, typed,
+use escapement_tickwave_present::decoding::settings::{self, Given, Typed, default_of, typed};
+use escapement_tickwave_present::decoding::{
+    Change, Running, held, not_bound, on_channels, pass_says,
 };
-use escapement_tickwave_present::decoding::{Change, Running, held, not_bound, on_channels};
 
 use crate::palette::Palette;
 use crate::panel::pick::{self, Choice, Pick};
@@ -550,15 +550,7 @@ impl<'a> Dialog<'a> {
             // hover.
             ui.add(egui::Label::new(self.quiet(a.record_said.clone())).wrap())
                 .on_hover_text(format!("{}\n{}", a.record_said, a.record));
-            let items = grouped(a.items);
-            let pass = match a.done {
-                None => format!("decoded: {items} items"),
-                Some(done) => format!(
-                    "decoding, {:.0} %: {items} items so far",
-                    (done * 100.0).floor()
-                ),
-            };
-            ui.label(self.figures(pass));
+            ui.label(self.figures(pass_says(a.items, a.done)));
             // Why it may decode nothing, while it has decoded none.
             if let Some(why) = a.why_none.as_deref().filter(|_| a.items == 0) {
                 ui.add(egui::Label::new(self.quiet(why)).wrap());

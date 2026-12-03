@@ -24,12 +24,13 @@ use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Regi
 use escapement_tickwave_decode::record::Reading;
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Decimal, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId,
-    RunId, Schema, Setting, SettingId, SettingType, Span, Store, Tick, Time, WindowId,
+    RunId, Schema, Setting, SettingId, SettingType, Span, Store, Tick, Time, WindowId, grouped,
 };
 use escapement_tickwave_view::format::annotations::Pending;
 use escapement_tickwave_view::format::annotations::analyses::generator_named;
 use escapement_tickwave_view::format::decode_record::{self as rec, Expect};
 use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::{ChannelKind, Recording};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -67,6 +68,75 @@ pub enum Listing {
     Decoding(f64),
     /// Decoded: `Running::listed_store` holds its items.
     Listed,
+}
+
+/// What the List says of a span it decodes for itself in place of its rows: how far the span's
+/// decode has come, that it waits for the pass to count the span, or that the span holds more
+/// items than the List lists, `at_most`; None once its items are listed, `read` through. A span
+/// just asked, `listing` None, is at its start. `length` is the span's, as a time reads.
+pub fn span_says(
+    listing: Option<Listing>,
+    read: bool,
+    length: &str,
+    at_most: u64,
+) -> Option<String> {
+    let decoding = |done: f64| {
+        let done = (done * 100.0).floor();
+        format!("Decoding {length} for the List: {done:.0} %")
+    };
+    Some(match listing {
+        Some(Listing::TooMany(n)) => format!(
+            "This span holds about {} items, and the List decodes {} at most: choose a shorter \
+             span.",
+            grouped(n),
+            grouped(at_most)
+        ),
+        Some(Listing::Waiting) => format!(
+            "Waiting for the decode to reach the end of the {length} span: until then nothing \
+             counts its items."
+        ),
+        Some(Listing::Decoding(done)) => decoding(done),
+        Some(Listing::Listed) if !read => decoding(1.0),
+        Some(Listing::Listed) => return None,
+        None => decoding(0.0),
+    })
+}
+
+/// Why the List shows no rows, or None while it shows some: its store still being read, or no
+/// items in its `span`, or in the window, which a window whose items are `counted` rather than
+/// held has once zoomed in.
+pub fn list_empty(read: bool, total: usize, span: bool, counted: bool) -> Option<&'static str> {
+    Some(match (read, total, span, counted) {
+        (false, ..) => READING,
+        (_, 1.., ..) => return None,
+        (_, _, true, _) => "No items in this span.",
+        (_, _, false, true) => "Zoom in to list items.",
+        (_, _, false, false) => "No items here.",
+    })
+}
+
+/// Why the Text tab shows no lines, or None while it shows some.
+pub fn text_empty(read: bool, total: usize) -> Option<&'static str> {
+    match (read, total) {
+        (false, _) => Some(READING),
+        (_, 0) => Some("No text decoded here yet."),
+        _ => None,
+    }
+}
+
+const READING: &str = "Still reading the decode.";
+
+/// A pass as the decoder dialog says it: decoded, or how far, `done` the share settled while it
+/// runs, with the `items` it has counted so far.
+pub fn pass_says(items: u64, done: Option<f64>) -> String {
+    let items = grouped(items);
+    match done {
+        None => format!("decoded: {items} items"),
+        Some(done) => format!(
+            "decoding, {:.0} %: {items} items so far",
+            (done * 100.0).floor()
+        ),
+    }
 }
 
 /// A span the List decodes for itself, over lane `lane`'s chain: exactly `axis`, which is `span`
@@ -1059,6 +1129,15 @@ impl Running {
         }
     }
 
+    /// What the List says of its span in place of its rows, its items `read` through or not
+    /// (`span_says`): none where the List lists the window, or once its span is listed and read.
+    pub fn span_line(&self, read: bool) -> Option<String> {
+        let l = self.listing.as_ref()?;
+        let tb = self.recording.timebase();
+        let length = format_interval(l.axis.end - l.axis.start, tb, self.lanes[l.lane].map.m());
+        span_says(self.listed(), read, &length, self.list_at_most)
+    }
+
     /// Where the List's span stands; none where the List lists the window.
     pub fn listed(&self) -> Option<Listing> {
         let l = self.listing.as_ref()?;
@@ -1836,6 +1915,14 @@ pub struct Source<'a> {
     /// The window is left underived and no chain draws it: the lane draws its rows' counts, as
     /// where it is crowded, but for its rows of summary kinds (`summary_rows`).
     pub to_counts: bool,
+}
+
+impl Source<'_> {
+    /// Whether a view draws the analysis's rows as counts over `window`, `width` points wide:
+    /// left to the counts, or crowded there.
+    pub fn counted(&self, window: &Range<i64>, width: f32) -> bool {
+        self.to_counts || self.density.crowded(window, width)
+    }
 }
 
 impl Running {
