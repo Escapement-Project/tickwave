@@ -1295,7 +1295,9 @@ impl Session {
             })
             .collect();
         let tb = r.recording.timebase();
-        let range = lines.start.min(rows.len())..lines.end.min(rows.len());
+        // Asked past the end, or backwards, it answers no lines, as `list` answers no rows.
+        let from = lines.start.min(rows.len());
+        let range = from..lines.end.clamp(from, rows.len());
         let window = self.window_asked();
         let out: Vec<Json> = (rows[range].iter())
             .map(|&(k, at)| {

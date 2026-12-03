@@ -719,6 +719,23 @@ fn mem_aps_text_is_its_reads_words() {
         "{items:?}"
     );
     assert!(rows.iter().all(|r| r["items"] == whole["items"]));
+    // Lines and rows asked backwards, or past the end, are none.
+    let total = narrow["total"].clone();
+    let backwards = |start, end| std::ops::Range { start, end };
+    for lines in [
+        backwards(3, 1),
+        1_000_000..1_000_010,
+        backwards(usize::MAX, 0),
+    ] {
+        let t = s.text(2, lines.clone(), 8);
+        assert_eq!(
+            (&t["lines"], &t["total"]),
+            (&json!([]), &total),
+            "{lines:?}"
+        );
+        let l = s.list(2, &[], false, lines.clone(), None, false);
+        assert_eq!(l["rows"], json!([]), "{lines:?}");
+    }
 }
 
 #[test]
