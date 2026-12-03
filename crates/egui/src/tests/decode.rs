@@ -2167,6 +2167,38 @@ fn a_save_with_nothing_changed_makes_no_change() {
     assert!(offers(&mut h, "Use my settings"), "the reader's still kept");
 }
 
+/// The dialog says why of a change it sent while open alone: SWD added twice is refused, saying so
+/// in its form; closed, and opened again on the add list or SWD's form, it says nothing of it.
+#[test]
+fn the_dialog_says_why_of_its_own_change_alone() {
+    let mut h = configuring("", 0..1_000_000);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    super::add_from_list(&mut h, "SWD");
+    super::add_from_list(&mut h, "SWD");
+    h.get_by_label("Not done: SWD on SWCLK and SWDIO is here already");
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    super::from_host(&mut h, "Add decoder…");
+    assert!(
+        h.query_by_label("Cancel").is_some() && !super::form_open(&h),
+        "the add list open"
+    );
+    assert!(
+        h.query_by_label_contains("Not done").is_none(),
+        "the add list"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    super::open_form(&mut h, "SWD");
+    assert!(
+        h.query_by_label_contains("Not done").is_none(),
+        "SWD's form"
+    );
+}
+
 /// SWD and its sessions, whose pause is a time.
 const SESSIONS: &str = r#"
 [[decode]]

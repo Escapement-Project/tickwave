@@ -70,7 +70,7 @@ pub(crate) struct Stack<'a> {
     pub registry: &'a Registry,
     /// The recording's channels a wire port can read, by name.
     pub channels: &'a [String],
-    /// Why the last change asked for was refused.
+    /// Why the last change asked for was refused: the form that sent it reads it the next frame.
     pub refused: Option<&'a str>,
     /// Each decoded item the sidecar cites, and where it stands: current, pending or missing,
     /// and why.
@@ -366,7 +366,8 @@ impl<'a> Dialog<'a> {
 
     /// The list of what can be added, filtered as typed, the recent picks first; under it, the
     /// citations of analyses the tables lack, which adding their decoder resolves; then Cancel.
-    /// Taking one shows its form, its ports on the channels a form starts them on.
+    /// Taking one shows its form, its ports on the channels a form starts them on. It makes no
+    /// change, so it has no refusal to say.
     fn add_page(&mut self, ui: &mut Ui, stack: &Stack<'_>, id: Id, opening: &mut bool) -> Act {
         let registry = stack.registry;
         let started = |recipe: &Recipe| {
@@ -468,9 +469,6 @@ impl<'a> Dialog<'a> {
             .filter(|(c, _)| !stack.analyses.iter().any(|a| a.id == cited_id(c)))
             .collect();
         self.cited(ui, &orphans);
-        if let Some(why) = stack.refused {
-            ui.add(egui::Label::new(self.text(format!("Not done: {why}"))).wrap());
-        }
         let mut act = Act::Keep;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui.button("Cancel").clicked() {
