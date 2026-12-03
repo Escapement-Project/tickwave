@@ -1,14 +1,16 @@
 # tickwave
 
 tickwave is a web viewer for mixed-signal captures. It draws digital channels from their edges and
-analog channels from their samples, on one time axis. A page cites a stretch of a capture the way it
-cites a figure: a phrase in the text opens an inset of that stretch, and the whole capture is a
-click away.
+analog channels from their samples, all on one time axis. A page cites a stretch of a capture the
+way it cites a figure: a phrase in the text opens an inset of that stretch, and the whole capture
+is a click away.
 
-It is built to sit inside a page. Its custom elements take the page's colours and fonts, size with
-its layout, and fetch only the part of a recording a view shows. Nothing runs on a server: any
-static host serves a page and its recordings, and the viewer also opens files from the reader's
-computer.
+![A page with the whole capture in a closed view, its Open button at the end, and under it the sentence "The probe's first read asks for the debug port's ID." with the pointer on "first read" and its inset open under the phrase: "Reading the debug port's ID register", SWCLK and SWDIO, and the clock's measure](site/docs/img/readme/cites-day.webp)
+
+It's built to sit inside a page, so its custom elements take the page's colours and fonts, size
+with its layout, and only fetch the part of a recording a view shows. Nothing runs on a server, so
+any static host can serve a page and its recordings, and the viewer also opens files from the
+reader's computer.
 
 ## What is here
 
@@ -53,10 +55,10 @@ computer.
 
 ### The elements
 
-Each release puts the elements' files on tickwave's site, in a directory named after its version:
-`https://escapement-project.github.io/tickwave/v0.1.2/`. A published directory never changes, and
-its `SHA256SUMS` lists each file's SHA-256 digest. A page on any site loads the elements from
-there:
+Each release puts the elements' files on tickwave's site, in a directory named after its version,
+such as `https://escapement-project.github.io/tickwave/v0.1.2/`. A published directory never
+changes, and its `SHA256SUMS` lists each file's SHA-256 digest. A page on any site can load the
+elements from there:
 
 ```html
 <link rel="stylesheet" href="https://escapement-project.github.io/tickwave/v0.1.2/tickwave.css">
@@ -64,20 +66,20 @@ there:
 ```
 
 To serve them from the page's own host instead, copy the whole directory. `web/README.md` covers
-the elements themselves, and what a page with a Content-Security-Policy allows.
+the elements themselves, and what a page with a Content-Security-Policy has to allow.
 
 ### The converter
 
-Each release on GitHub attaches the `tickwave` command-line program, with the viewer that
-`tickwave open` shows a recording in, for Linux on x86_64, macOS on Apple silicon and Windows on
-x86_64. Each comes as `tickwave-vX.Y.Z-<target>.tar.gz`, or `.zip` for Windows, and the release's
+Each release on GitHub comes with the `tickwave` command-line program for Linux on x86_64, macOS on
+Apple silicon and Windows on x86_64, each with the viewer that `tickwave open` shows a recording
+in. Each comes as `tickwave-vX.Y.Z-<target>.tar.gz`, or `.zip` for Windows, and the release's
 `SHA256SUMS` lists each archive's SHA-256 digest. The Linux program is linked statically, so it
-doesn't depend on the system's C library. Building it from source is in "Building and testing",
-below.
+doesn't depend on the system's C library. "Building and testing", below, shows how to build it from
+source.
 
 ### The Rust crates
 
-The crates aren't on crates.io. Depend on them by git, at a release's tag:
+The crates aren't on crates.io, so depend on them by git, at a release's tag:
 
 ```toml
 [dependencies]
@@ -88,7 +90,7 @@ escapement-tickwave-format = { git = "https://github.com/Escapement-Project/tick
 
 ## Building and testing
 
-The Rust crates need a current Rust toolchain and a C compiler, for libzstd. The wasm32 build takes
+The Rust crates need a current Rust toolchain, and a C compiler for libzstd. The wasm32 build takes
 clang with the wasm32 target:
 
 ```sh
@@ -127,10 +129,12 @@ npm run check                             # typecheck, unit tests, build and bro
 The docs' screenshots and clips in `site/docs/img/` come from the viewer itself. After a change
 to what the viewer or the Open page shows, `npm run build` and then `npm run figures` takes them
 again, in both faces. It also checks what the docs quote about those screens, such as a
-transfer's heading and citation, and stops where one no longer holds. It needs ffmpeg.
+transfer's heading and citation, and stops where one no longer holds. It needs ffmpeg. Name pages
+after it, as `npm run figures -- viewer`, to take only theirs. The worked example's figures need
+its published recording, as `--worked-example=<file>`, and are skipped without it.
 
-The fuzz targets build with cargo-fuzz on nightly, from `fuzz/`. `seeds` writes each target's seed
-corpus from the fixtures and testdata. A reader target takes a structured input that it builds
+The fuzz targets build with cargo-fuzz on nightly, from `fuzz/`, and `seeds` writes each target's
+seed corpus from the fixtures and testdata. A reader target takes a structured input that it builds
 into a file with its checks right, so mutations get past the checksums:
 
 ```sh
@@ -143,7 +147,7 @@ cargo +nightly fuzz run reader corpus/reader seeds/reader -- \
 cargo run --no-default-features --bin show -- <input>   # the file an input builds, as read
 ```
 
-The protocol decoder targets take a structured input too, and their seeds, like the writer's, are a
+The protocol decoder targets take a structured input too. Their seeds, like the writer's, are a
 few fixed strings of bytes, which they read as inputs. `decode_swd`, `decode_jtag` and
 `decode_cjtag` build the lines a stack of reference decoders reads, and `host` builds the decoders
 it runs:
@@ -156,7 +160,7 @@ cargo +nightly fuzz run decode_swd corpus/decode_swd -- \
 
 `restore` makes one of those stacks' decoders from arbitrary bytes, as a decode record's
 checkpoint would, then runs the stack. `seeds` writes its seeds from the states the decoders wrote
-on the three decoder targets' seeds, and on a sample of their corpora where those are there:
+on the three decoder targets' seeds, and on a sample of their corpora where those exist:
 
 ```sh
 mkdir -p corpus/restore
@@ -172,8 +176,8 @@ cargo build --release -p escapement-tickwave-cli --features viewer
 ```
 
 CI runs all of this on every push to main and every pull request, in `.github/workflows/ci.yml`,
-with the browser tests in Chromium and Firefox. A release runs it again before it publishes. Each
-commit's checks on GitHub show its results. There, the tests that need the ignored
+with the browser tests in Chromium and Firefox, and a release runs it again before it publishes.
+Each commit's checks on GitHub show its results. In CI, the tests that need the ignored
 `web/fixtures-local/` or `web/dev/vendor/` skip, and the fuzz targets only replay their seeds.
 
 ## Licence
