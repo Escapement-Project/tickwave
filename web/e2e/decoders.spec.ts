@@ -1237,6 +1237,20 @@ for (const width of [390, 320]) {
         await page.evaluate(() => new Promise(requestAnimationFrame));
         await page.evaluate(() => new Promise(requestAnimationFrame));
         expect(await drawnNames(page)).toEqual(drawn);
+        // The focus ring of each reaches no further out than the gap before it, so it doesn't
+        // cover the name's last letter or the grip: with tickwave's ring, and a page's wider one.
+        const reach = (l: Locator) => l.evaluate((e) => parseFloat(getComputedStyle(e).outlineWidth) + parseFloat(getComputedStyle(e).outlineOffset));
+        for (const ring of [null, "4px"]) {
+          if (ring) await view.evaluate((v, w) => (v as HTMLElement).style.setProperty("--focus-width", w), ring);
+          await name.focus();
+          for (const [control, before] of [[box.locator(".track-grip"), n!.x + n!.width], [box.locator(".menu-button"), g!.x + g!.width]] as const) {
+            await page.keyboard.press("Tab");
+            await expect(control).toBeFocused();
+            const b = (await control.boundingBox())!;
+            expect(await reach(control), `${label}'s ${await control.getAttribute("class")} ring, --focus-width ${ring ?? "unset"}`).toBeLessThanOrEqual(b.x - before + 0.01);
+          }
+        }
+        await view.evaluate((v) => (v as HTMLElement).style.removeProperty("--focus-width"));
       }
     });
   });

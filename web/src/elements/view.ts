@@ -40,6 +40,8 @@ import { shownExtent, shownStart, summaryFacts } from "../summary.ts";
 const TRACK_GRIP_PX = 14;
 const TRACK_MORE_PX = 24;
 const TRACK_NAME_PX = 28;
+/** The gap before each of the grip and the ⋯, which its focus ring keeps within. */
+const TRACK_GAP_PX = 2;
 
 const CSS = `
 /* The view keeps its panel in place itself as a track comes in above it (#readerChange): the
@@ -134,6 +136,8 @@ canvas { display: block; }
 /* Dimmed as a menu's item that can't be chosen is, but opaque: it lies over the track's name. */
 .track-name > .track-grip[aria-disabled=true] { cursor: default; color: color-mix(in srgb, var(--ink, CanvasText) 45%, var(--page, Canvas)); }
 .track-name > .menu-button { width: ${TRACK_MORE_PX}px; }
+/* A ring wider than the gap grows inward, so it doesn't cover the name's last letter or the grip. */
+.track-name > .track-grip:focus-visible, .track-name > .menu-button:focus-visible { outline-offset: calc(${TRACK_GAP_PX}px - var(--focus-width, 2px)); }
 /* And while its menu is open, whose list lies outside it, so the focus can come back to the ⋯. */
 .track-name:hover > .track-grip, .track-name:focus-within > .track-grip, .track-name.moving > .track-grip,
 .track-name:has(> [aria-expanded=true]) > .track-grip,
@@ -1968,8 +1972,8 @@ export class TickwaveView extends TickwaveElement {
       t.top = this.#plot.drawnTrackTop(info.id) ?? row.top;
       t.box.style.top = `${t.top}px`;
       t.box.style.height = `${LANE_PX}px`;
-      const grip = NAME_LEFT + width + 2;
-      const more = grip + TRACK_GRIP_PX + 2;
+      const grip = NAME_LEFT + width + TRACK_GAP_PX;
+      const more = grip + TRACK_GRIP_PX + TRACK_GAP_PX;
       t.box.style.width = `${more + TRACK_MORE_PX}px`;
       t.box.dataset.analysis = info.id;
       t.name.style.width = `${width}px`;
