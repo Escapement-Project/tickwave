@@ -29,7 +29,105 @@ pub use cache::Cache;
 pub use escapement_tickwave_format as format;
 pub use markers::{Marker, MarkerCursor, Page, Paint};
 pub use query::{
-    AnalogColumns, Answer, Cut, Drawn, MarkerAnswer, MarkerQuery, Point, Query, StripAnswer,
+    AnalogColumns, Answer, Crowded, Cut, Drawn, MarkerAnswer, MarkerQuery, Point, Query, SpanEdges,
+    StripAnswer,
 };
 pub use recording::{ChannelInfo, ChannelKind, Error, Recording, Resolution, Revision};
 pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};
+
+/// The answer and its parts are `non_exhaustive`, so a field added later breaks no host: outside
+/// the view core none is built, by a literal or by a struct update, a pattern of one names its
+/// fields with `..`, and a match on `Drawn` has an arm for what it doesn't name.
+///
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &Answer) -> Answer { Answer { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &StripAnswer) -> StripAnswer { StripAnswer { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &Cut) -> Cut { Cut { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &MarkerAnswer) -> MarkerAnswer { MarkerAnswer { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &AnalogColumns) -> AnalogColumns { AnalogColumns { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &Point) -> Point { Point { ..*a } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &Statistics) -> Statistics { Statistics { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &ChannelStatistics) -> ChannelStatistics { ChannelStatistics { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &Page) -> Page { Page { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &Marker) -> Marker { Marker { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &Paint) -> Paint { Paint { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &SpanEdges) -> SpanEdges { SpanEdges { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0638
+/// # use escapement_tickwave_view::*;
+/// fn read(d: &Drawn) {
+///     if let Drawn::Analog { columns, samples, lost, fit } = d {}
+/// }
+/// ```
+/// ```compile_fail,E0638
+/// # use escapement_tickwave_view::*;
+/// fn read(d: &Drawn) {
+///     if let Drawn::Digital { columns, gaps, edges, crowded } = d {}
+/// }
+/// ```
+/// ```compile_fail,E0004
+/// # use escapement_tickwave_view::*;
+/// fn kind(d: &Drawn) -> u8 {
+///     match d {
+///         Drawn::Analog { .. } => 0,
+///         Drawn::Digital { .. } => 1,
+///         Drawn::Unavailable => 2,
+///     }
+/// }
+/// ```
+/// What a host does write:
+///
+/// ```
+/// # use escapement_tickwave_view::*;
+/// fn kind(d: &Drawn) -> u8 {
+///     match d {
+///         Drawn::Analog { columns, .. } => u8::from(columns.min.is_empty()),
+///         Drawn::Digital { edges, .. } => 2 + u8::from(edges.is_some()),
+///         _ => 4,
+///     }
+/// }
+/// fn first(e: &SpanEdges) -> Option<i64> {
+///     e.ticks.first().copied().filter(|&t| e.span.contains(&t))
+/// }
+/// fn named(a: &Answer, b: &Answer) -> bool {
+///     let mut a = a.clone();
+///     a.revision = b.revision;
+///     a == *b
+/// }
+/// ```
+#[cfg(doctest)]
+pub struct NonExhaustive;

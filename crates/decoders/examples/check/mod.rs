@@ -651,14 +651,15 @@ pub fn tally_lines(counts: &Keyed, most: usize) -> Vec<String> {
         .collect()
 }
 
-/// The chain (`--chain 4,6`) and the DP's TAP in it (`--dp 0`) the command line gives.
-pub fn chain_args() -> (Vec<u8>, Option<i64>) {
-    let args: Vec<String> = std::env::args().collect();
-    let after = |flag: &str| (args.iter().position(|a| a == flag)).and_then(|k| args.get(k + 1));
-    let chain = after("--chain")
-        .map(|c| c.split(',').filter_map(|l| l.parse().ok()).collect())
-        .unwrap_or_default();
-    (chain, after("--dp").and_then(|t| t.parse().ok()))
+/// The JTAG chain a check's command line gives.
+#[derive(clap::Args)]
+pub struct Taps {
+    /// Each TAP's IR length, nearest TDO first: `4,6`.
+    #[arg(long, value_delimiter = ',')]
+    pub chain: Vec<u8>,
+    /// JTAG-DP on this TAP of the chain, ADIv5 on it, each tallied.
+    #[arg(long)]
+    pub dp: Option<i64>,
 }
 
 /// JTAG-DP on TAP `tap` of JTAG analysis `j`'s chain and ADIv5 on it, each tallied.

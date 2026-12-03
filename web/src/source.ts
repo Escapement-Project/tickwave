@@ -703,6 +703,8 @@ export interface RecordingInfo {
   readonly meta?: Readonly<Record<string, string>>;
   /** The file bundles a sidecar, whose annotations a view reads when it first asks for them. */
   readonly bundled?: boolean;
+  /** The file holds a decode record, written from its sidecar's `[[decode]]` tables. */
+  readonly decodeRecorded?: boolean;
 }
 
 export interface Edges {
@@ -846,8 +848,9 @@ export function sampleAtOrBefore(c: AnalogChannel, tick: number): number | null 
 /**
  * An error whose `name` says what went wrong, so a page can explain it: `TickwaveNetworkError` (no
  * answer, which a refused cross-origin request looks like too), `TickwaveHttpError` (an answer that
- * was not the bytes), `TickwaveNotRecording`, `TickwaveSidecarError`, `TickwaveNoLoader` (a URL no
- * loader reads).
+ * was not the bytes), `TickwaveNotRecording`, `TickwaveUnfinished` (a recording cut off before its
+ * footer, or still being written), `TickwaveSidecarError`, `TickwaveNoLoader` (a URL no loader
+ * reads).
  */
 export function named(name: string, message: string): Error {
   const e = new Error(message);

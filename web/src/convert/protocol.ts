@@ -1,6 +1,8 @@
 // The converter's messages between the page and its worker, and the WASM module's requests, which
 // the worker and Node's host (scripts/node-convert.ts) both send.
 
+import type { Analysis } from "../annotations.ts";
+
 export type SourceKind = "saleae" | "sigrok" | "vcd";
 
 /** A file the worker holds, by its index there. */
@@ -23,8 +25,6 @@ export interface Settings {
   blockKib: number;
   /** Analog channels' units, by name, where the source states none. */
   units: [string, string][];
-  /** Store analog values as exact integer codes where some reproduce them. */
-  codes: boolean;
   /** A Saleae export's sample rate as typed, such as 50M; null to take the rate its files record,
    * or to infer it from the edges where they record none. */
   rate: string | null;
@@ -36,7 +36,7 @@ export interface Settings {
   keeps: [string, string | null, string | null][];
 }
 
-export const DEFAULTS: Settings = { channels: [], title: null, meta: [], level: 19, blockKib: 1024, units: [], codes: true, rate: null, offsets: [], keeps: [] };
+export const DEFAULTS: Settings = { channels: [], title: null, meta: [], level: 19, blockKib: 1024, units: [], rate: null, offsets: [], keeps: [] };
 
 /** A recording a merge takes, and what to take of it. */
 export interface MergeInput {
@@ -110,7 +110,11 @@ export type Edit =
   | { op: "insert"; index: number; fields: Fields }
   | { op: "replace"; index: number; fields: Fields }
   | { op: "remove"; index: number }
-  | { op: "move"; from: number; to: number };
+  | { op: "move"; from: number; to: number }
+  /** The file's `[[decode]]` tables become those of `recipe`, a view's `recipe`, or `tables`,
+   * which the WASM module writes as a recipe writes them. */
+  | { op: "decode"; recipe: string }
+  | { op: "decode"; tables: readonly Analysis[] };
 
 /** An annotation as the hand-written file holds it, any key it has included. */
 export type HandAnnotation = Fields & Record<string, unknown>;
@@ -122,12 +126,20 @@ export type ToWorker =
   /** `edit` applied to `text`, or `text` only read when it is null. */
   | { op: "edit"; text: string; edit: Edit | null }
   /** The files in a zip whose names end in one of `ends` (lower case), out of their folders. */
-  | { op: "unzip"; file: File; ends: string[] };
+  | { op: "unzip"; file: File; ends: string[] }
+  /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it. */
+  | { op: "bundle"; file: File; files: Record<string, string> }
+  /** `choices` ranked against `typed`, as the viewer's filtered lists rank theirs. */
+  | { op: "rank"; typed: string; choices: string[] };
 
 export type FromWorker =
   | { op: "described"; described: Described }
   | { op: "edited"; text: string; hand: HandAnnotation[] }
   | { op: "unzipped"; files: File[] }
+  /** The bundled recording: `file`'s first `keep` bytes, then `tail`. */
+  | { op: "bundled"; keep: number; tail: ArrayBuffer }
+  /** The places of the choices that match, best first, and of each one's characters that matched. */
+  | { op: "ranked"; order: number[]; matched: number[][] }
   | { op: "start"; pass: Pass; channel: string; total: number }
   | { op: "step"; n: number }
   | { op: "converted"; file: ArrayBuffer; codes: [string, number | null][]; seconds: number }

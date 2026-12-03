@@ -115,6 +115,7 @@ impl Trailer {
 /// The first record: what a writer knows about a recording before any data. The footer's header
 /// holds the same values.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Declaration {
     pub timebase: Ratio,
     pub channels: Vec<DeclaredChannel>,
@@ -134,6 +135,7 @@ pub struct Declaration {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "RawChannel")]
+#[non_exhaustive]
 pub struct DeclaredChannel {
     pub name: String,
     pub source_name: String,
@@ -154,6 +156,122 @@ pub struct DeclaredChannel {
     /// none, so a channel that states one is unavailable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec: Option<String>,
+}
+
+impl Declaration {
+    /// A recording of `channels` from `sources`, its axis ticking `timebase`, that declares no
+    /// derived channel, title, metadata or requirement, its finest overview level at shift 0.
+    pub fn new(
+        timebase: Ratio,
+        channels: Vec<DeclaredChannel>,
+        sources: Vec<SourceHeader>,
+    ) -> Self {
+        Self {
+            timebase,
+            channels,
+            derived: Vec::new(),
+            sources,
+            title: None,
+            meta: BTreeMap::new(),
+            overview_shift: 0,
+            requires: Vec::new(),
+        }
+    }
+
+    /// Its derived channels.
+    #[must_use]
+    pub fn with_derived(mut self, derived: Vec<Derived>) -> Self {
+        self.derived = derived;
+        self
+    }
+
+    /// Its title.
+    #[must_use]
+    pub fn with_title(mut self, title: Option<String>) -> Self {
+        self.title = title;
+        self
+    }
+
+    /// Its metadata.
+    #[must_use]
+    pub fn with_meta(mut self, meta: BTreeMap<String, String>) -> Self {
+        self.meta = meta;
+        self
+    }
+
+    /// Its finest overview level's shift.
+    #[must_use]
+    pub fn with_overview_shift(mut self, overview_shift: u8) -> Self {
+        self.overview_shift = overview_shift;
+        self
+    }
+
+    /// The features a reader must know to read it.
+    #[must_use]
+    pub fn with_requires(mut self, requires: Vec<String>) -> Self {
+        self.requires = requires;
+        self
+    }
+}
+
+impl DeclaredChannel {
+    /// Channel `name`, of `data`, from source 0 under the same name, as the source recorded it:
+    /// moved and trimmed by nothing, its overview from the recording's shift, requiring nothing,
+    /// in FORMAT.md's blocks.
+    pub fn new(name: String, data: DeclaredKind) -> Self {
+        Self {
+            source_name: name.clone(),
+            name,
+            source: 0,
+            data,
+            shaping: Shaping::default(),
+            overview_shift: None,
+            requires: Vec::new(),
+            codec: None,
+        }
+    }
+
+    /// Its name in its source.
+    #[must_use]
+    pub fn with_source_name(mut self, source_name: String) -> Self {
+        self.source_name = source_name;
+        self
+    }
+
+    /// Its source's index in the declaration's `sources`.
+    #[must_use]
+    pub fn with_source(mut self, source: u32) -> Self {
+        self.source = source;
+        self
+    }
+
+    /// What a converter did to it that the instrument did not.
+    #[must_use]
+    pub fn with_shaping(mut self, shaping: Shaping) -> Self {
+        self.shaping = shaping;
+        self
+    }
+
+    /// Its finest overview level's shift; None takes the recording's.
+    #[must_use]
+    pub fn with_overview_shift(mut self, overview_shift: Option<u8>) -> Self {
+        self.overview_shift = overview_shift;
+        self
+    }
+
+    /// The features a reader must know to read it.
+    #[must_use]
+    pub fn with_requires(mut self, requires: Vec<String>) -> Self {
+        self.requires = requires;
+        self
+    }
+
+    /// How its blocks are stored, where not as FORMAT.md's "Blocks" says.
+    #[must_use]
+    pub fn with_codec(mut self, codec: Option<String>) -> Self {
+        self.codec = codec;
+        self
+    }
 }
 
 /// A derived channel's operation. It reads and writes as its name, and keeps a name this
@@ -206,6 +324,7 @@ impl fmt::Display for Op {
 /// A channel computed from analog channels, which blocks do not store: FORMAT.md's derived
 /// channels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Derived {
     pub name: String,
     #[serde(default)]
@@ -248,6 +367,13 @@ impl Derived {
             significant: None,
             requires: Vec::new(),
         }
+    }
+
+    /// At most `significant` significant figures in a reading.
+    #[must_use]
+    pub fn with_significant(mut self, significant: Option<u8>) -> Self {
+        self.significant = significant;
+        self
     }
 
     /// Whether this version knows how to compute it, from its own entry: an operation it
@@ -308,6 +434,7 @@ impl DerivedHeader {
 /// channels. A channel as the source recorded it states neither, and its entry has no key for
 /// them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Shaping {
     #[serde(flatten)]
     pub offset: Option<Offset>,
@@ -316,6 +443,20 @@ pub struct Shaping {
 }
 
 impl Shaping {
+    /// The ticks it was moved by, and why.
+    #[must_use]
+    pub fn with_offset(mut self, offset: Option<Offset>) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    /// Where it holds what the source recorded.
+    #[must_use]
+    pub fn with_kept(mut self, kept: Option<Kept>) -> Self {
+        self.kept = kept;
+        self
+    }
+
     /// Whether the channel states neither: it is as the source recorded it.
     pub fn is_whole(&self) -> bool {
         self.offset.is_none() && self.kept.is_none()
@@ -324,6 +465,7 @@ impl Shaping {
 
 /// The ticks a channel was moved by, positive later, and why: `offset` and `offset_kind`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Offset {
     #[serde(rename = "offset")]
     pub ticks: i64,
@@ -332,6 +474,11 @@ pub struct Offset {
 }
 
 impl Offset {
+    /// A move of `ticks`, positive later, for the reason `kind` names.
+    pub fn new(ticks: i64, kind: String) -> Self {
+        Self { ticks, kind }
+    }
+
     /// A known delay in the channel's path.
     pub const DELAY: &str = "delay";
 }
@@ -361,10 +508,12 @@ impl From<Kept> for (i64, i64) {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum DeclaredKind {
+    #[non_exhaustive]
     Digital {
         /// The level at the channel's start before any edge there.
         initial: bool,
     },
+    #[non_exhaustive]
     Analog {
         unit: String,
         /// Source ticks from one sample to the next, at least 1.
@@ -380,6 +529,44 @@ pub enum DeclaredKind {
     /// A kind a later version defines, as `ChannelKind::Other`.
     #[serde(untagged)]
     Other { kind: String },
+}
+
+impl DeclaredKind {
+    /// A digital channel whose level is `initial` before any edge.
+    pub fn digital(initial: bool) -> Self {
+        Self::Digital { initial }
+    }
+
+    /// An analog channel of `unit`, `period` source ticks a sample, stored as `coding`, with no
+    /// bound on its significant figures and its first run on a whole tick.
+    pub fn analog(unit: String, period: Ratio, coding: AnalogCoding) -> Self {
+        Self::Analog {
+            unit,
+            period,
+            coding,
+            significant: None,
+            phase: None,
+        }
+    }
+
+    /// An analog channel with at most `to` significant figures in a reading; any other kind as
+    /// it is.
+    #[must_use]
+    pub fn with_significant(mut self, to: Option<u8>) -> Self {
+        if let Self::Analog { significant, .. } = &mut self {
+            *significant = to;
+        }
+        self
+    }
+
+    /// An analog channel whose first run lies `at` past its whole tick; any other kind as it is.
+    #[must_use]
+    pub fn with_phase(mut self, at: Option<Ratio>) -> Self {
+        if let Self::Analog { phase, .. } = &mut self {
+            *phase = at;
+        }
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -405,16 +592,31 @@ pub struct Header {
     /// The number of annotation parts, at least 1; None where there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotation_parts: Option<u64>,
-    /// Where it is stated: where a later version's auxiliary records are. Not content, and never
-    /// written, so a tool that writes a recording again drops it.
-    #[serde(default, skip_serializing)]
+    /// Where the file's auxiliary records are (FORMAT.md, "Records"). Not content. It stays the
+    /// header's last field, as FORMAT.md has a writer state it, and a tool that writes the
+    /// recording again leaves it out with the records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auxiliary: Option<Auxiliary>,
 }
 
-/// A header's `auxiliary` object: what a later version says of its auxiliary records. This
-/// version defines no key of it, and a reader leaves out every key it holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Auxiliary;
+/// A header's `auxiliary` object: where its auxiliary records are. `decode` places the decode
+/// record, None where the key is missing or isn't an object of three whole numbers: a reader then
+/// decodes as without a record, and still reads the file. A reader leaves out every other key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct Auxiliary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decode: Option<crate::decode_record::Place>,
+}
+
+impl Auxiliary {
+    /// Where its decode record is.
+    #[must_use]
+    pub fn with_decode(mut self, decode: Option<crate::decode_record::Place>) -> Self {
+        self.decode = decode;
+        self
+    }
+}
 
 impl<'de> Deserialize<'de> for Auxiliary {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -428,14 +630,100 @@ impl<'de> Deserialize<'de> for Auxiliary {
                 self,
                 mut map: A,
             ) -> Result<Auxiliary, A::Error> {
-                while map
-                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
-                    .is_some()
-                {}
-                Ok(Auxiliary)
+                let mut decode = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "decode" && decode.is_none() {
+                        decode = Some(map.next_value_seed(Lenient::Place)?);
+                    } else {
+                        map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(Auxiliary {
+                    decode: decode.flatten().and_then(|w| match w {
+                        Read::Place(p) => Some(p),
+                        Read::Whole(_) => None,
+                    }),
+                })
             }
         }
         d.deserialize_map(Object)
+    }
+}
+
+/// What `Auxiliary`'s reader takes at one level of `decode`: the place's object, or one of its
+/// numbers. Either takes any value, and one not of its shape reads as None.
+#[derive(Clone, Copy)]
+enum Lenient {
+    Place,
+    Whole,
+}
+
+enum Read {
+    Place(crate::decode_record::Place),
+    Whole(u64),
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for Lenient {
+    type Value = Option<Read>;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Option<Read>, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Lenient {
+    type Value = Option<Read>;
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("any value")
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Option<Read>, E> {
+        Ok(matches!(self, Lenient::Whole).then_some(Read::Whole(v)))
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Option<Read>, E> {
+        let whole = matches!(self, Lenient::Whole);
+        Ok(u64::try_from(v).ok().filter(|_| whole).map(Read::Whole))
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<Option<Read>, E> {
+        Ok(None)
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<Option<Read>, E> {
+        Ok(None)
+    }
+    fn visit_str<E>(self, _: &str) -> Result<Option<Read>, E> {
+        Ok(None)
+    }
+    fn visit_unit<E>(self) -> Result<Option<Read>, E> {
+        Ok(None)
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> Result<Option<Read>, A::Error> {
+        while s.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Option<Read>, A::Error> {
+        let mut at = [None; 3];
+        while let Some(key) = m.next_key::<String>()? {
+            let k = ["offset", "length", "head"].iter().position(|n| *n == key);
+            match k.filter(|_| matches!(self, Lenient::Place)) {
+                Some(k) => {
+                    at[k] = match m.next_value_seed(Lenient::Whole)? {
+                        Some(Read::Whole(v)) => Some(v),
+                        _ => None,
+                    }
+                }
+                None => {
+                    m.next_value::<serde::de::IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(match at {
+            [Some(offset), Some(length), Some(head)] => {
+                Some(Read::Place(crate::decode_record::Place {
+                    offset,
+                    length,
+                    head,
+                }))
+            }
+            _ => None,
+        })
     }
 }
 
@@ -616,6 +904,7 @@ impl From<Exact> for [i64; 2] {
 
 /// An `int` coding: integer samples, each a value exactly, `offset + code × scale`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct IntCoding {
     /// 1 to 64.
     pub bits: u8,
@@ -635,6 +924,20 @@ impl IntCoding {
             scale: None,
             offset: None,
         }
+    }
+
+    /// Its codes scaled by `scale`; None for 1.
+    #[must_use]
+    pub const fn with_scale(mut self, scale: Option<Exact>) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// Its codes offset by `offset`; None for 0.
+    #[must_use]
+    pub const fn with_offset(mut self, offset: Option<Exact>) -> Self {
+        self.offset = offset;
+        self
     }
 
     #[inline]
@@ -1407,6 +1710,7 @@ impl Header {
 
 /// Where a recording's channels came from: FORMAT.md's sources.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SourceHeader {
     pub format: SourceFormat,
     pub files: Vec<String>,

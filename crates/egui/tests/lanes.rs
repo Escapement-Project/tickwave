@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 
 use escapement_tickwave_decode::{Id, KindDecl, KindId, Op, Schema, Span, Status, Store, Tick};
-use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
-use escapement_tickwave_egui::track::{Density, Labels, Track, driver_paints};
+use escapement_tickwave_decoders::{adiv5, cjtag, jtag, sessions, swd};
+use escapement_tickwave_egui::track::{Density, Kept, Labels, Track, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -18,7 +18,7 @@ fn a_tracks_height_follows_the_rows_and_lanes_its_schema_declares() {
     let shown = Shown::new(0..1000, 0.0..500.0);
     let items = BTreeMap::new();
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(&items, &map, |_| false);
+    let density = Density::default();
     let labels = Labels::default();
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let height = |schema: &Schema, parts: bool| {
@@ -30,14 +30,15 @@ fn a_tracks_height_follows_the_rows_and_lanes_its_schema_declares() {
     };
     let swd = swd::definition().schema.clone();
     let adi = adiv5::adi_definition().schema.clone();
-    let one = height(&swd, false);
+    let one = height(&Schema::new(vec![KindDecl::new("a")]), false);
     assert!(one > 0.0);
     assert_eq!(
         height(&adi, false),
         2.0 * one,
         "ADIv5's AP reads declare two lanes"
     );
-    assert_eq!(height(&swd, true), 2.0 * one, "and a row for the parts");
+    assert_eq!(height(&swd, false), 5.0 * one, "SWD's five rows");
+    assert_eq!(height(&swd, true), 6.0 * one, "and a row for the parts");
     let three = Schema::new(vec![KindDecl::new("a"), KindDecl::new("b").with_lanes(3)]);
     assert_eq!(
         height(&three, true),
@@ -57,8 +58,9 @@ fn a_tracks_height_follows_the_rows_and_lanes_its_schema_declares() {
     );
     assert_eq!(
         height(&cjtag::schema(), false),
-        4.0 * one,
-        "the format, the level, what is inside it, and the bits"
+        7.0 * one,
+        "the format, the level, what is inside it, the bits, the frames in two lanes and their \
+         TDO packets"
     );
 }
 
@@ -93,7 +95,7 @@ fn boxes(schema: &Schema, items: &[(u16, Tick, Tick)]) -> (Vec<egui::Rect>, usiz
     }
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(schema, store.items(), &map, |_| false);
     let labels = Labels::default();
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let ctx = egui::Context::default();
@@ -104,7 +106,7 @@ fn boxes(schema: &Schema, items: &[(u16, Tick, Tick)]) -> (Vec<egui::Rect>, usiz
         )),
         ..egui::RawInput::default()
     };
-    let mut height = 0.0;
+    let (mut height, mut left) = (0.0, 0.0);
     let mut out = ctx.run_ui(input, |ui| {
         let track = Track::new(
             &shown,
@@ -119,19 +121,22 @@ fn boxes(schema: &Schema, items: &[(u16, Tick, Tick)]) -> (Vec<egui::Rect>, usiz
         height = track.height();
         let r = ui.add(track);
         assert_eq!(r.rect.height(), height, "the rows never grow");
+        // The plot starts at the track's left: it has no gutter.
+        left = r.rect.left();
     });
-    fn walk(s: &egui::Shape, boxes: &mut Vec<egui::Rect>, marks: &mut usize) {
+    // In the plot: a row of more than one lane has a bracket in the gutter, left of it.
+    fn walk(s: &egui::Shape, plot: f32, boxes: &mut Vec<egui::Rect>, marks: &mut usize) {
         match s {
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, boxes, marks)),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, plot, boxes, marks)),
             egui::Shape::Rect(r) if r.stroke.width > 0.0 => boxes.push(r.rect),
-            egui::Shape::LineSegment { .. } => *marks += 1,
+            egui::Shape::LineSegment { points, .. } if points[0].x >= plot => *marks += 1,
             _ => {}
         }
     }
     out.textures_delta.clear();
     let (mut boxes, mut marks) = (vec![], 0);
     for c in &out.shapes {
-        walk(&c.shape, &mut boxes, &mut marks);
+        walk(&c.shape, left, &mut boxes, &mut marks);
     }
     (boxes, marks, height)
 }
@@ -180,6 +185,27 @@ fn kinds_in_different_rows_do_not_compete_for_lanes() {
 }
 
 #[test]
+fn items_under_a_point_that_follow_each_other_share_a_lane() {
+    // 2 ticks a point. A long item of kind 0 keeps the track out of density; kinds 1 and 2
+    // share the row under it, one lane.
+    let schema = Schema::new(vec![
+        KindDecl::new("a"),
+        KindDecl::new("b").with_row(1),
+        KindDecl::new("c").with_row(1),
+    ]);
+    let long = (0, 0, 1000);
+    let (b, m, _) = drawn(
+        &schema,
+        &[long, (1, 100, 101), (1, 101, 102), (1, 102, 103)],
+    );
+    assert_eq!((b, m), (4, 0), "half a point each, one after another");
+    let (b, m, _) = drawn(&schema, &[long, (1, 100, 102), (1, 101, 103)]);
+    assert_eq!((b, m), (2, 1), "overlapping by a tick");
+    let (b, m, _) = drawn(&schema, &[long, (1, 100, 100), (2, 100, 100)]);
+    assert_eq!((b, m), (2, 1), "two instants at one tick");
+}
+
+#[test]
 fn lost_input_shades_the_spans_the_window_meets_and_no_others() {
     let lost = [
         (-500, -400),
@@ -192,10 +218,10 @@ fn lost_input_shades_the_spans_the_window_meets_and_no_others() {
     let items = BTreeMap::new();
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(&items, &map, |_| false);
+    let schema = Schema::new(vec![KindDecl::new("a")]);
+    let density = Density::of(&schema, &items, &map, |_| false);
     let labels = Labels::default();
     let palette = Palette::from_visuals(&egui::Visuals::default());
-    let schema = Schema::new(vec![KindDecl::new("a")]);
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -265,7 +291,7 @@ fn a_long_or_open_item_from_far_before_the_window_still_draws_beside_the_short_o
         store.apply_batch(chunk, 8).unwrap();
     }
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let labels = Labels::default();
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let input = egui::RawInput {
@@ -338,7 +364,8 @@ fn a_density_over_items_either_side_of_zero_is_built_and_drawn() {
         n += 1;
     }
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let schema = Schema::new(vec![KindDecl::new("a")]);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     assert_eq!(density.items(), n);
     // Zoomed out across zero, as density bins.
     let shown = Shown::new(-100_000..100_000, 0.0..500.0);
@@ -346,7 +373,6 @@ fn a_density_over_items_either_side_of_zero_is_built_and_drawn() {
         Labels::default(),
         Palette::from_visuals(&egui::Visuals::default()),
     );
-    let schema = Schema::new(vec![KindDecl::new("a")]);
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -371,17 +397,10 @@ fn a_density_over_items_either_side_of_zero_is_built_and_drawn() {
     });
     out.textures_delta.clear();
     // Zero is at x 250: bins on both sides of it.
-    let mut xs = vec![];
-    fn walk(s: &egui::Shape, out: &mut Vec<f32>) {
-        match s {
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-            egui::Shape::Rect(r) => out.push(r.rect.center().x),
-            _ => {}
-        }
-    }
-    for c in &out.shapes {
-        walk(&c.shape, &mut xs);
-    }
+    let xs: Vec<f32> = (out.shapes.iter())
+        .flat_map(|c| filled(&c.shape))
+        .map(|r| r.center().x)
+        .collect();
     assert!(
         xs.iter().any(|&x| x < 240.0) && xs.iter().any(|&x| x > 260.0),
         "{xs:?}"
@@ -426,7 +445,7 @@ fn a_wire_is_painted_by_its_parts_only_where_the_track_draws_their_items_apart()
         store.apply_batch(&ops, 8).unwrap();
     }
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let paints = |window: std::ops::Range<i64>, width: f32| {
         driver_paints(&schema, store.items(), &density, &map, &window, width)
     };
@@ -484,7 +503,7 @@ fn shapes_on(
     let mut shown = Shown::new(window, 0.0..500.0);
     shown.grid = grid;
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let (labels, palette) = (
         Labels::default(),
         Palette::from_visuals(&egui::Visuals::default()),
@@ -526,6 +545,25 @@ fn shapes_on(
     all
 }
 
+/// The filled rectangles in `shape`: a filled rect shape's, or each of a mesh's quads, as a track
+/// draws its bins.
+fn filled(shape: &egui::Shape) -> Vec<egui::Rect> {
+    let mut out = vec![];
+    let mut walk = |s: &egui::Shape| match s {
+        egui::Shape::Rect(r) if r.stroke.width == 0.0 => out.push(r.rect),
+        egui::Shape::Mesh(m) => out.extend(
+            (m.vertices.as_chunks::<4>().0.iter())
+                .map(|q| egui::Rect::from_points(&q.iter().map(|v| v.pos).collect::<Vec<_>>())),
+        ),
+        _ => {}
+    };
+    match shape {
+        egui::Shape::Vec(v) => v.iter().for_each(&mut walk),
+        s => walk(s),
+    }
+    out
+}
+
 /// Zoomed out, the density's bins lie in the lanes' columns where the graph drew them, here a
 /// third of a point off the plot's own; without them, in the plot's points.
 #[test]
@@ -535,12 +573,7 @@ fn a_crowded_tracks_bins_lie_in_the_lanes_columns() {
     // Each bin's left edge, past the first, which the plot's edge clips.
     let lefts = |grid: Option<Grid>| -> Vec<f32> {
         let shapes = shapes_on(&items, 0..10_000, false, grid, None);
-        let mut xs: Vec<f32> = (shapes.iter())
-            .filter_map(|s| match s {
-                egui::Shape::Rect(r) if r.stroke.width == 0.0 => Some(r.rect.left()),
-                _ => None,
-            })
-            .collect();
+        let mut xs: Vec<f32> = (shapes.iter()).flat_map(filled).map(|r| r.left()).collect();
         xs.sort_by(f32::total_cmp);
         xs.split_off(1)
     };
@@ -633,7 +666,7 @@ fn texts(labels: Labels, part: (Tick, Tick)) -> Vec<String> {
     store.apply_batch(&ops, 8).unwrap();
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -722,7 +755,7 @@ fn click(at: egui::Pos2, selected: Option<Id>) -> (Option<Id>, Vec<egui::Stroke>
     }
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let (labels, palette) = (
         Labels::default(),
         Palette::from_visuals(&egui::Visuals::default()),
@@ -855,7 +888,7 @@ fn a_lit_span_washes_the_track_between_hairlines() {
 fn gutter_texts(name: &str, schema: &Schema) -> (f32, Vec<(String, egui::Rect)>) {
     let items = BTreeMap::new();
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(&items, &map, |_| false);
+    let density = Density::of(schema, &items, &map, |_| false);
     let (labels, palette) = (
         Labels::default(),
         Palette::from_visuals(&egui::Visuals::default()),
@@ -920,8 +953,18 @@ fn a_tracks_gutter_holds_its_name_and_each_rows_name_beside_the_row() {
         assert!(name.right() < r.left(), "the name clear of {row}");
     }
     assert_eq!(texts.len(), 4, "{texts:?}");
+    // SWD's sessions, whose name and first row's a names column narrower than they are runs
+    // together: the gutter holds both whole, the room between them kept.
+    let (plot, texts) = gutter_texts("SWD sessions", &sessions::schema());
+    let name = (texts.iter()).find(|(s, _)| s == "SWD sessions").unwrap().1;
+    let first = (texts.iter()).find(|(s, _)| s == "sessions").unwrap().1;
+    assert!(first.right() <= plot, "{first:?}, {plot}");
+    assert!(
+        first.left() - name.right() >= 12.0,
+        "the name 12 px clear of its first row's: {name:?}, {first:?}"
+    );
     // A schema that names no rows: the name alone, and the gutter only as wide as it.
-    let (plot, texts) = gutter_texts("SWD", &swd::definition().schema);
+    let (plot, texts) = gutter_texts("SWD", &Schema::new(vec![KindDecl::new("transfer")]));
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].1.right() < plot && plot - texts[0].1.right() < 12.0);
 }
@@ -960,7 +1003,7 @@ fn a_label_naming_a_field_the_item_lacks_gives_way_to_the_next() {
     store.apply_batch(&ops, 8).unwrap();
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let labels = Labels::default();
     let input = egui::RawInput {
@@ -998,13 +1041,124 @@ fn a_label_naming_a_field_the_item_lacks_gives_way_to_the_next() {
     assert!(!drawn.iter().any(|t| t.contains("done")), "{drawn:?}");
 }
 
-/// Resting the pointer on a box shows its fullest label, its start and its length, even where the
-/// box is too narrow for any label.
+/// A member's label reads its group's count once the group has closed, and leaves it out until
+/// then.
+#[test]
+fn a_label_reads_a_linked_items_field_once_that_item_has_closed() {
+    use escapement_tickwave_decode::{
+        FieldDecl, FieldId, FieldType, Label, LinkDecl, LinkId, LinkTo, Ref, Value,
+    };
+    let schema = Schema::new(vec![
+        KindDecl::new("group").with_fields(vec![FieldDecl::new("n", FieldType::Word { bits: 8 })]),
+        KindDecl::new("member")
+            .with_row(1)
+            .with_links(vec![LinkDecl::new(
+                "group",
+                vec![LinkTo::Own("group".into())],
+            )])
+            .with_labels(vec![
+                Label::default()
+                    .text("member of ")
+                    .linked(LinkId(0), FieldId(0)),
+                Label::default().text("member"),
+            ]),
+    ])
+    .with_rows(["groups", "members"]);
+    let drawn = |closed: bool| {
+        let mut store = Store::with_keep(vec![Span {
+            start: Tick::MIN,
+            end: Tick::MAX,
+        }]);
+        let (g, m) = (Id::new(KindId(0), 50), Id::new(KindId(1), 100));
+        let mut ops = vec![
+            Op::Open {
+                id: g,
+                parent: None,
+                start: 50,
+            },
+            Op::Set {
+                id: g,
+                field: FieldId(0),
+                value: Value::Word { value: 2, bits: 8 },
+                span: None,
+                driver: None,
+            },
+            Op::Open {
+                id: m,
+                parent: None,
+                start: 100,
+            },
+            Op::Link {
+                id: m,
+                link: LinkId(0),
+                other: Ref::Own(g),
+            },
+            Op::Close {
+                id: m,
+                end: 900,
+                status: Status::Complete,
+            },
+        ];
+        if closed {
+            ops.push(Op::Close {
+                id: g,
+                end: 950,
+                status: Status::Complete,
+            });
+        }
+        store.apply_batch(&ops, 8).unwrap();
+        let shown = Shown::new(0..1000, 0.0..500.0);
+        let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+        let density = Density::of(&schema, store.items(), &map, |_| false);
+        let palette = Palette::from_visuals(&egui::Visuals::default());
+        let labels = Labels::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 200.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut out = egui::Context::default().run_ui(input, |ui| {
+            ui.add(Track::new(
+                &shown,
+                "t",
+                &schema,
+                store.items(),
+                &density,
+                &labels,
+                &palette,
+                map,
+            ));
+        });
+        out.textures_delta.clear();
+        fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                _ => {}
+            }
+        }
+        let mut drawn = vec![];
+        for c in &out.shapes {
+            walk(&c.shape, &mut drawn);
+        }
+        drawn
+    };
+    let done = drawn(true);
+    assert!(done.contains(&"member of 0x02".to_owned()), "{done:?}");
+    let open = drawn(false);
+    assert!(open.contains(&"member".to_owned()), "{open:?}");
+    assert!(!open.iter().any(|t| t.contains("of")), "{open:?}");
+}
+
+/// Resting the pointer on a box shows its first label that applies, a value it could not know as a
+/// question mark, then its start and its length, even where the box is too narrow for any label.
 #[test]
 fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use escapement_tickwave_decode::{FieldDecl, FieldId, FieldType, Label, Value};
+    use escapement_tickwave_decode::{FieldDecl, FieldId, FieldType, Label, Reason, Value};
     let schema = Schema::new(vec![
         KindDecl::new("a")
             .with_fields(vec![FieldDecl::new("value", FieldType::Word { bits: 8 })])
@@ -1042,9 +1196,34 @@ fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
         },
     ];
     store.apply_batch(&ops, 8).unwrap();
+    // A second box, whose value is not known: a heading would pass its first label over.
+    let unsure = Id::new(KindId(0), 300);
+    let ops = [
+        Op::Open {
+            id: unsure,
+            parent: None,
+            start: 300,
+        },
+        Op::Set {
+            id: unsure,
+            field: FieldId(0),
+            value: Value::Unknown {
+                reason: Reason(0),
+                needs: None,
+            },
+            span: None,
+            driver: None,
+        },
+        Op::Close {
+            id: unsure,
+            end: 308,
+            status: Status::Complete,
+        },
+    ];
+    store.apply_batch(&ops, 8).unwrap();
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let labels = Labels::default();
     // A tick a microsecond.
@@ -1082,6 +1261,10 @@ fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
     let shows = |h: &Harness<'_>, t: &str| h.query_all_by_label_contains(t).next().is_some();
     // Figures and units joined by a no-break space.
     assert!(shows(&h, "value 0x2A\n100\u{a0}µs for 8\u{a0}µs"));
+    let x = corner.x + 304.0 * (500.0 - corner.x) / 1000.0;
+    h.event(egui::Event::PointerMoved(egui::pos2(x, corner.y + 12.0)));
+    h.run_steps(4);
+    assert!(shows(&h, "value ?\n300\u{a0}µs for 8\u{a0}µs"));
     // Away from the box, nothing.
     h.event(egui::Event::PointerMoved(egui::pos2(
         300.0,
@@ -1119,7 +1302,7 @@ fn selection_ticks(selected: Id, provisional: bool) -> Vec<(f32, egui::Color32)>
     }
     let shown = Shown::new(0..10_000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, |_| false);
+    let density = Density::of(&schema, store.items(), &map, |_| false);
     let (labels, palette) = (
         Labels::default(),
         Palette::from_visuals(&egui::Visuals::default()),
@@ -1228,7 +1411,7 @@ fn a_label_of_one_narrow_glyph_draws_where_it_fits() {
         store.apply_batch(&ops, 8).unwrap();
         let shown = Shown::new(0..1000, 0.0..500.0);
         let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-        let density = Density::of(store.items(), &map, |_| false);
+        let density = Density::of(&schema, store.items(), &map, |_| false);
         let labels = Labels::default();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -1266,4 +1449,109 @@ fn a_label_of_one_narrow_glyph_draws_where_it_fits() {
     assert!(glyph > 1.0, "{glyph}");
     assert!(drawn(glyph + 0.5), "room for the glyph");
     assert!(!drawn(glyph - 1.0), "a point short of it");
+}
+
+/// Items 100 ticks long, 90 apart, so each overlaps the next and they alternate between their
+/// row's two lanes, drawn in a window 1,000 ticks wide panned by half of it, six times: each
+/// item's lane in each window where the track draws it whole, by its start. With `kept`, the
+/// lanes kept from window to window; without, each laid afresh.
+fn panned(mut kept: Option<&mut Kept>) -> BTreeMap<Tick, Vec<usize>> {
+    let schema = Schema::new(vec![KindDecl::new("frame").with_lanes(2)]);
+    let mut store = Store::with_keep(vec![Span {
+        start: Tick::MIN,
+        end: Tick::MAX,
+    }]);
+    for start in (0..40).map(|i| i * 90) {
+        let id = Id::new(KindId(0), start);
+        let (parent, end, status) = (None, start + 100, Status::Complete);
+        let ops = [
+            Op::Open { id, parent, start },
+            Op::Close { id, end, status },
+        ];
+        store.apply_batch(&ops, 8).unwrap();
+    }
+    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+    let density = Density::of(&schema, store.items(), &map, |_| false);
+    let labels = Labels::default();
+    let palette = Palette::from_visuals(&egui::Visuals::default());
+    let ctx = egui::Context::default();
+    let mut lanes: BTreeMap<Tick, Vec<usize>> = BTreeMap::new();
+    for pan in 0..7 {
+        let window = 1000 + pan * 500..2000 + pan * 500;
+        let shown = Shown::new(window.clone(), 0.0..500.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 200.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut rect = egui::Rect::NOTHING;
+        let mut out = ctx.run_ui(input, |ui| {
+            let track = Track::new(
+                &shown,
+                "t",
+                &schema,
+                store.items(),
+                &density,
+                &labels,
+                &palette,
+                map,
+            );
+            let track = match kept.as_deref_mut() {
+                Some(kept) => track.kept(kept),
+                None => track,
+            };
+            rect = ui.add(track).rect;
+        });
+        out.textures_delta.clear();
+        fn walk(s: &egui::Shape, boxes: &mut Vec<egui::Rect>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, boxes)),
+                egui::Shape::Rect(r) if r.stroke.width > 0.0 => boxes.push(r.rect),
+                _ => {}
+            }
+        }
+        let mut boxes = vec![];
+        for c in &out.shapes {
+            walk(&c.shape, &mut boxes);
+        }
+        // Half a point a tick; a box cut at the plot's edge is left out.
+        let whole = boxes
+            .iter()
+            .filter(|b| b.left() > rect.left() + 1.0 && b.right() < rect.left() + 499.0);
+        for b in whole {
+            let start = window.start + ((b.left() - rect.left()) * 2.0).round() as Tick;
+            let lane = ((b.center().y - rect.top()) / (rect.height() / 2.0)) as usize;
+            lanes.entry(start).or_default().push(lane);
+        }
+    }
+    lanes
+}
+
+#[test]
+fn an_item_keeps_its_lane_while_it_stays_in_the_window() {
+    let moved = |lanes: &BTreeMap<Tick, Vec<usize>>| -> Vec<Tick> {
+        (lanes.iter())
+            .filter(|(_, l)| l.iter().any(|&x| x != l[0]))
+            .map(|(&t, _)| t)
+            .collect()
+    };
+    let afresh = panned(None);
+    assert!(
+        !moved(&afresh).is_empty(),
+        "laid afresh, some item takes the other lane as the window moves: {afresh:?}"
+    );
+    let mut kept = Kept::default();
+    let lanes = panned(Some(&mut kept));
+    let twice = lanes.values().filter(|l| l.len() > 1).count();
+    assert!(
+        twice > 5,
+        "drawn whole in more than one window: {twice}, {lanes:?}"
+    );
+    assert!(
+        lanes.values().flatten().any(|&l| l == 1),
+        "the second lane is drawn: {lanes:?}"
+    );
+    assert_eq!(moved(&lanes), Vec::<Tick>::new(), "{lanes:?}");
 }

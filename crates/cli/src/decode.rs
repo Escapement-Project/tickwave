@@ -1,0 +1,843 @@
+//! `tickwave decode`: a recipe's analyses run over a recording from its start, each item written
+//! out as it closes.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::Path;
+use std::sync::{Arc, atomic::AtomicBool};
+
+use anyhow::{Context, Result, bail};
+use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
+use escapement_tickwave_decode::{
+    AnalysisId, HostOptions, Id, Item, KindId, LabelPiece, LinkTo, Measure, Ref, Schema, Status,
+    Tick, Value, citation,
+};
+use escapement_tickwave_format::times::{Time, ticks};
+use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::readouts::format_count;
+use escapement_tickwave_view::{Cache, Recording};
+use serde::Serialize;
+use serde::ser::{SerializeMap, Serializer};
+use std::collections::HashMap;
+use tracing::info_span;
+use tracing_indicatif::span_ext::IndicatifSpanExt;
+
+/// What the decoded blocks may hold, in bytes, as a view's cache.
+const CACHE: usize = 64 << 20;
+/// Host steps between moves of the progress bar.
+const STEPS_A_BAR: u64 = 4096;
+
+/// Which items to write out.
+#[derive(Clone, Debug, Default)]
+pub struct Asked {
+    /// Kinds, each `<kind>` of any analysis or `<analysis>/<kind>`; every kind where empty.
+    pub kinds: Vec<String>,
+    /// Items that meet [from, to), times on the recording's axis: whole ticks, or decimals with a
+    /// unit.
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// One JSON object a line for each item, rather than counts.
+    pub json: bool,
+}
+
+/// An analysis as the pass reads it.
+struct Run {
+    id: AnalysisId,
+    name: String,
+    schema: Schema,
+    map: Mapping,
+    /// The analysis it reads, by name, and its schema.
+    upstream: Option<(String, Schema)>,
+    /// Each kind's measure and the channel it reads, by kind.
+    measures: Vec<Option<(Measure, usize, String)>>,
+    /// Whether each kind is written out, by kind.
+    written: Vec<bool>,
+    /// Items written out, by kind.
+    counts: Vec<u64>,
+    /// The kinds a label reads a field of through a link, and their items once closed.
+    targets: Vec<KindId>,
+    closed: HashMap<Id, Item>,
+}
+
+/// The kinds `schema`'s labels read a field of through a link.
+fn label_targets(schema: &Schema) -> Vec<KindId> {
+    let mut out = vec![];
+    for k in &schema.kinds {
+        for l in &k.labels {
+            for p in &l.0 {
+                let LabelPiece::Linked { link, .. } = p else {
+                    continue;
+                };
+                let to = k.links.get(usize::from(link.0)).map(|l| &l.to[..]);
+                if let Some([LinkTo::Own(n)]) = to
+                    && let Some(t) = schema.kind_id(n)
+                    && !out.contains(&t)
+                {
+                    out.push(t);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What a pass does with the items handed over.
+enum Pass {
+    /// Keeps the closed items of the kinds labels read through links, and writes nothing.
+    Linked,
+    /// Writes or counts the items asked for, their labels reading the items of `closed`, by
+    /// analysis.
+    Write(HashMap<String, HashMap<Id, Item>>),
+}
+
+/// The span, the times asked for and the items asked for, which every pass takes alike.
+struct Asking<'a> {
+    from: Option<i64>,
+    to: Option<i64>,
+    json: bool,
+    wanted: &'a BTreeMap<String, Vec<String>>,
+}
+
+/// Runs `recipe`'s analyses over the recording at `path` through `registry`, writing the items
+/// `asked` names to `out`. Where a label written out reads a field of an item it links to,
+/// a first pass keeps the items labels read, so the second writes every line whole in the order
+/// the items close.
+pub fn decode(
+    registry: &Registry,
+    path: &Path,
+    mut recipe: Recipe,
+    asked: &Asked,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let rec = Arc::new(
+        Recording::open(Arc::new(file), Cache::new(CACHE))
+            .with_context(|| format!("reading {}", path.display()))?,
+    );
+    let axis = |t: &Option<String>| -> Result<Option<i64>> {
+        let Some(t) = t else {
+            return Ok(None);
+        };
+        let time = match t.trim().parse::<i64>() {
+            Ok(n) => Time::Ticks(n),
+            Err(_) => Time::Text(t.clone()),
+        };
+        Ok(Some(
+            ticks(&time, rec.timebase()).map_err(anyhow::Error::msg)?,
+        ))
+    };
+    let (from, to) = (axis(&asked.from)?, axis(&asked.to)?);
+    if let (Some(f), Some(t)) = (from, to)
+        && f >= t
+    {
+        bail!("--from {f} is not before --to {t}, in ticks");
+    }
+    let wanted = wanted_kinds(registry, &recipe, &asked.kinds)?;
+    // Only what the asked kinds need: their analyses and those they read, near or far.
+    let mut needed: Vec<&str> = wanted.keys().map(String::as_str).collect();
+    let mut k = 0;
+    while k < needed.len() {
+        let a = recipe.analyses.iter().find(|a| a.id == needed[k]);
+        for (_, input) in a.map_or(&[][..], |a| &a.inputs[..]) {
+            if let recipe::Input::Analysis(up) = input
+                && !needed.contains(&up.as_str())
+            {
+                needed.push(up);
+            }
+        }
+        k += 1;
+    }
+    let unneeded: Vec<String> = (recipe.analyses.iter())
+        .filter(|a| !needed.contains(&a.id.as_str()))
+        .map(|a| a.id.clone())
+        .collect();
+    for id in unneeded {
+        recipe = recipe.without(&id);
+    }
+    let asking = Asking {
+        from,
+        to,
+        json: asked.json,
+        wanted: &wanted,
+    };
+    let closed = if asked.json && reads_links(registry, &recipe, &wanted) {
+        let runs = pass(registry, &rec, &recipe, &asking, Pass::Linked, out)?;
+        runs.into_iter().map(|r| (r.name, r.closed)).collect()
+    } else {
+        HashMap::new()
+    };
+    let runs = pass(registry, &rec, &recipe, &asking, Pass::Write(closed), out)?;
+    if !asked.json {
+        for run in &runs {
+            for (k, kind) in run.schema.kinds.iter().enumerate() {
+                if run.written[k] {
+                    let n = format_count(run.counts[k] as i64);
+                    writeln!(out, "{}/{}: {n}", run.name, kind.name)?;
+                }
+            }
+        }
+    }
+    out.flush()?;
+    Ok(())
+}
+
+/// Whether a label of a kind `wanted` names reads a field of an item it links to.
+fn reads_links(
+    registry: &Registry,
+    recipe: &Recipe,
+    wanted: &BTreeMap<String, Vec<String>>,
+) -> bool {
+    (recipe.analyses.iter()).any(|a| {
+        let (Some(kinds), Some(e)) = (wanted.get(&a.id), registry.find(&a.decoder, a.version))
+        else {
+            return false;
+        };
+        let schema = &e.definition.schema;
+        (schema.kinds.iter().enumerate()).any(|(k, kind)| {
+            let id = KindId(u16::try_from(k).unwrap_or(u16::MAX));
+            (kinds.is_empty() || kinds.iter().any(|n| *n == kind.name)) && schema.reads_links(id)
+        })
+    })
+}
+
+/// One pass of `recipe`'s analyses over `rec`, from its start until every item asked for that
+/// starts before `--to` has closed, doing with each item handed over what `mode` says.
+fn pass(
+    registry: &Registry,
+    rec: &Arc<Recording>,
+    recipe: &Recipe,
+    asking: &Asking<'_>,
+    mode: Pass,
+    out: &mut dyn Write,
+) -> Result<Vec<Run>> {
+    let window = recipe::window(rec);
+    let mut bound = recipe.bind(registry, rec, window, &[], HostOptions::default())?;
+    let host = &mut bound.host;
+    let (collect, mut closed) = match mode {
+        Pass::Linked => (true, HashMap::new()),
+        Pass::Write(closed) => (false, closed),
+    };
+    let mut runs: Vec<Run> = vec![];
+    for b in &bound.analyses {
+        let name = host.name(b.id).to_owned();
+        let schema = host.definition(b.id).schema.clone();
+        let upstream = host.bound(b.id).map(|up| {
+            let up = up.analysis;
+            (host.name(up).to_owned(), host.definition(up).schema.clone())
+        });
+        let analysis = recipe.analyses.iter().find(|a| a.id == name);
+        // A stacked analysis's measure reads its chain's wire.
+        let measures = (schema.kinds.iter())
+            .map(|kind| {
+                let m = kind.measure.as_ref()?;
+                let c = recipe.chain_channel(&analysis?.id, &m.port)?;
+                Some((m.what, rec.channel(c)?, c.to_owned()))
+            })
+            .collect();
+        let wants = asking.wanted.get(&name);
+        let written: Vec<bool> = (schema.kinds.iter())
+            .map(|k| wants.is_some_and(|w| w.is_empty() || w.iter().any(|n| *n == k.name)))
+            .collect();
+        let targets = label_targets(&schema);
+        // The first pass needs only the items labels read; the second, those it writes.
+        let handed = written.contains(&true) && (!collect || !targets.is_empty());
+        if handed {
+            host.hand_over(b.id);
+        }
+        runs.push(Run {
+            id: b.id,
+            counts: vec![0; schema.kinds.len()],
+            targets,
+            closed: closed.remove(&name).unwrap_or_default(),
+            name,
+            schema,
+            map: b.map,
+            upstream,
+            measures,
+            written,
+        });
+    }
+    let span = if collect {
+        info_span!("linked items")
+    } else {
+        info_span!("decode")
+    };
+    span.pb_set_style(
+        &indicatif::ProgressStyle::with_template("{span_name} {wide_bar} {percent}% {eta}")
+            .expect("a fixed template"),
+    );
+    let length = rec.length().max(1);
+    span.pb_set_length(length as u64);
+    let entered = span.enter();
+    let roots: Vec<usize> = (0..runs.len())
+        .filter(|&k| host.bound(runs[k].id).is_none())
+        .collect();
+    let never = AtomicBool::new(false);
+    let (mut steps, mut text) = (0u64, vec![]);
+    let (from, to) = (asking.from, asking.to);
+    loop {
+        let more = host.step()?;
+        for run in &mut runs {
+            for item in host.handed(run.id) {
+                if collect {
+                    if run.targets.contains(&item.id.kind) {
+                        run.closed.insert(item.id, item);
+                    }
+                    continue;
+                }
+                let k = usize::from(item.id.kind.0);
+                if !run.written.get(k).copied().unwrap_or(false) {
+                    continue;
+                }
+                let start = run.map.axis_saturating(item.start);
+                let end = run.map.axis_saturating(item.end.unwrap_or(item.start));
+                let meets = to.is_none_or(|t| start < t)
+                    && from.is_none_or(|f| f < end.max(start.saturating_add(1)));
+                if !meets {
+                    continue;
+                }
+                run.counts[k] += 1;
+                if asking.json {
+                    write_line(out, &mut text, run, rec, &item, &never)?;
+                }
+            }
+        }
+        if !more {
+            break;
+        }
+        let writing = || runs.iter().filter(|r| r.written.contains(&true));
+        if let Some(t) = to
+            && writing().all(|r| past(host, r, t))
+        {
+            break;
+        }
+        steps += 1;
+        if steps.is_multiple_of(STEPS_A_BAR) {
+            let reached = (roots.iter())
+                .map(|&k| runs[k].map.axis_saturating(host.consumed(runs[k].id)))
+                .min()
+                .unwrap_or(0);
+            span.pb_set_position(reached.clamp(0, length) as u64);
+        }
+    }
+    drop(entered);
+    Ok(runs)
+}
+
+/// Whether analysis `r` will hand over no more items that start before axis tick `to`: it has
+/// finished, or promised to start nothing more before it and holds nothing open from before it.
+fn past(host: &escapement_tickwave_decode::Host, r: &Run, to: i64) -> bool {
+    let t = r.map.first_at(to);
+    host.finished(r.id).is_some()
+        || (host.start_frontier(r.id) >= t
+            && (host.store(r.id).earliest_open()).is_none_or(|s| s >= t))
+}
+
+/// The kinds `kinds` names, by the id of the recipe's analysis that has them: none for every
+/// kind of it. Every analysis's every kind where `kinds` is empty.
+fn wanted_kinds(
+    registry: &Registry,
+    recipe: &Recipe,
+    kinds: &[String],
+) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut wanted: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if kinds.is_empty() {
+        for a in &recipe.analyses {
+            wanted.insert(a.id.clone(), vec![]);
+        }
+        return Ok(wanted);
+    }
+    for asked in kinds {
+        let (analysis, kind) = match asked.split_once('/') {
+            Some((a, k)) => (Some(a), k),
+            None => (None, asked.as_str()),
+        };
+        let mut found = false;
+        for a in &recipe.analyses {
+            if analysis.is_some_and(|n| n != a.id) {
+                continue;
+            }
+            let has = (registry.find(&a.decoder, a.version))
+                .is_some_and(|e| e.definition.schema.kind_id(kind).is_some());
+            if has {
+                found = true;
+                wanted
+                    .entry(a.id.clone())
+                    .or_default()
+                    .push(kind.to_owned());
+            }
+        }
+        if !found {
+            bail!("--kinds {asked}: no analysis of the recipe has that kind");
+        }
+    }
+    Ok(wanted)
+}
+
+/// Writes `item` as a JSON line, whole, so a closed pipe comes back as the write's own error.
+fn write_line(
+    out: &mut dyn Write,
+    text: &mut Vec<u8>,
+    run: &Run,
+    rec: &Recording,
+    item: &Item,
+    never: &AtomicBool,
+) -> Result<()> {
+    text.clear();
+    serde_json::to_writer(&mut *text, &line(run, rec, item, never)?)?;
+    text.push(b'\n');
+    out.write_all(text)?;
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct Line<'a> {
+    citation: String,
+    analysis: &'a str,
+    kind: &'a str,
+    start: i64,
+    end: i64,
+    /// Why it closed incomplete; None when it closed complete.
+    incomplete: Option<&'a str>,
+    parent: Option<String>,
+    label: String,
+    fields: Fields<'a>,
+    links: Vec<Link<'a>>,
+    paint: Vec<Paint<'a>>,
+    measure: Option<MeasureLine<'a>>,
+}
+
+/// An item's fields as a map by name, in the order they were set.
+struct Fields<'a>(Vec<(&'a str, FieldLine<'a>)>);
+
+impl Serialize for Fields<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut m = s.serialize_map(Some(self.0.len()))?;
+        for (name, f) in &self.0 {
+            m.serialize_entry(name, f)?;
+        }
+        m.end()
+    }
+}
+
+#[derive(Serialize)]
+struct FieldLine<'a> {
+    /// As a label writes it; a bool as itself; None for a part with no value or one not known.
+    value: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unknown: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    needs: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    end: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct Link<'a> {
+    role: &'a str,
+    to: String,
+}
+
+#[derive(Serialize)]
+struct Paint<'a> {
+    role: &'a str,
+    start: i64,
+    end: i64,
+}
+
+#[derive(Serialize)]
+struct MeasureLine<'a> {
+    channel: &'a str,
+    what: &'static str,
+    value: Option<String>,
+    note: Option<String>,
+    /// The line an inset's foot shows: the channel, the value and the note; empty where the
+    /// span says nothing.
+    text: String,
+}
+
+/// `item` of analysis `run` as one line of JSON. Times are axis ticks.
+fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> Result<Line<'a>> {
+    let schema = &run.schema;
+    let kind = schema.kind(item.id.kind).context("an item of no kind")?;
+    let axis = |t: Tick| run.map.axis_saturating(t);
+    let named = |list: &'a [escapement_tickwave_decode::Name], k: u16| {
+        list.get(usize::from(k)).map_or("?", |n| n.as_ref())
+    };
+    let mut fields = Vec::with_capacity(item.fields.len());
+    let mut paint = vec![];
+    for f in &item.fields {
+        let decl = kind.fields.get(usize::from(f.field.0));
+        let name = decl.map_or("?", |d| d.name.as_ref());
+        let (value, unknown, needs) = match &f.value {
+            Value::Phase => (serde_json::Value::Null, None, None),
+            Value::Bool(b) => (serde_json::Value::Bool(*b), None, None),
+            Value::Unknown { reason, needs } => (
+                serde_json::Value::Null,
+                Some(named(&schema.reasons, reason.0)),
+                needs.map(|n| named(&schema.needs, n.0)),
+            ),
+            v => (
+                serde_json::Value::String(schema.value_text(item.id.kind, f.field, v)),
+                None,
+                None,
+            ),
+        };
+        if let (Some(s), Some(d)) = (f.span, f.driver)
+            && s.start < s.end
+        {
+            paint.push(Paint {
+                role: named(&schema.roles, d.0),
+                start: axis(s.start),
+                end: axis(s.end),
+            });
+        }
+        fields.push((
+            name,
+            FieldLine {
+                value,
+                unknown,
+                needs,
+                start: f.span.map(|s| axis(s.start)),
+                end: f.span.map(|s| axis(s.end)),
+            },
+        ));
+    }
+    // Who drives the line, a stretch a role, adjacent stretches of one role joined.
+    paint.sort_by_key(|p| (p.start, p.end));
+    paint.dedup_by(|next, prev| {
+        let joined = prev.role == next.role && prev.end == next.start;
+        if joined {
+            prev.end = next.end;
+        }
+        joined
+    });
+    let links = (item.links.iter())
+        .map(|(l, to)| {
+            let role = kind.links.get(usize::from(l.0)).map_or("?", |d| &d.role);
+            let to = match to {
+                Ref::Own(id) => citation(&run.name, schema, id),
+                Ref::Upstream(id) => match &run.upstream {
+                    Some((name, up)) => citation(name, up, id),
+                    None => citation("?", schema, id),
+                },
+                _ => "?".into(),
+            };
+            Link { role, to }
+        })
+        .collect();
+    let measure = match run.measures.get(usize::from(item.id.kind.0)) {
+        Some(Some((what, channel, name))) => {
+            let span = escapement_tickwave_decode::Span {
+                start: item.start,
+                end: item.end.unwrap_or(item.start),
+            };
+            let r = recipe::reading(rec, *channel, &run.map, span, *what, cancel)?;
+            let text = r
+                .as_ref()
+                .map_or_else(String::new, |r| format!("{name} {} {}", r.value, r.note));
+            Some(MeasureLine {
+                channel: name,
+                what: what.name(),
+                value: r.as_ref().map(|r| r.value.clone()),
+                note: r.map(|r| r.note),
+                text,
+            })
+        }
+        _ => None,
+    };
+    Ok(Line {
+        citation: citation(&run.name, schema, &item.id),
+        analysis: &run.name,
+        kind: &kind.name,
+        start: axis(item.start),
+        end: axis(item.end.unwrap_or(item.start)),
+        incomplete: match item.status {
+            Some(Status::Incomplete(c)) => Some(named(&schema.causes, c.0)),
+            _ => None,
+        },
+        parent: item.parent.map(|p| citation(&run.name, schema, &p)),
+        label: schema.heading_with(item, &|id| run.closed.get(id)),
+        fields: Fields(fields),
+        links,
+        paint,
+        measure,
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use escapement_tickwave_decode::recipe::Entry;
+    use escapement_tickwave_decode::{
+        Decoder, Definition, Exchange, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl,
+        LinkId, LinkTo, Notation, Pause, Request, field, name,
+    };
+    use escapement_tickwave_format::header::{
+        Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat, SourceHeader,
+    };
+    use escapement_tickwave_format::model::Ratio;
+    use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+
+    /// Reads the wire 100 ticks a turn, its frontier at what it has read. It opens one item at
+    /// tick 1010 and closes it at 3000: an item that starts before `--to` and stays open long
+    /// after the frontier has passed it.
+    struct Late {
+        at: Tick,
+        open: bool,
+    }
+
+    const ITEM: Id = Id::new(KindId(0), 1010);
+
+    impl Decoder for Late {
+        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
+            if let Some(w) = ex.reply() {
+                if (w.from..w.upto).contains(&ITEM.anchor) {
+                    ex.out.open(ITEM, None, ITEM.anchor);
+                    self.open = true;
+                }
+                if self.open && w.upto >= 3000 {
+                    ex.out.close(ITEM, 3000, Status::Complete);
+                    self.open = false;
+                }
+                self.at = w.upto;
+                ex.frontier(w.upto);
+                if let Some(end) = w.end {
+                    ex.finish(end);
+                    return Pause::Finished;
+                }
+            }
+            ex.request(Request::Window {
+                from: self.at,
+                upto: self.at + 100,
+            });
+            Pause::Input
+        }
+    }
+
+    fn registry() -> Registry {
+        let schema = Schema::new(vec![KindDecl::new("span")]);
+        let def = Definition::new("late", 1, schema).with_ports(["line"]);
+        let entry = Entry::new(Arc::new(def), "Late", |_| {
+            Box::new(|_, _| Box::new(Late { at: 0, open: false }))
+        });
+        Registry {
+            decoders: vec![entry],
+            presets: vec![],
+        }
+    }
+
+    /// A recording of a channel `line` with no edges, its source's tick 0 at axis tick `origin`
+    /// and its data from the axis's tick 0 or its source's, whichever is later, for 5,000 ticks.
+    /// Beside it, a channel of a source that starts at the axis's tick 0.
+    pub(crate) fn recording(path: &Path, origin: i64) {
+        let timebase = Ratio::integer(1_000_000).unwrap();
+        let from = (-origin).max(0);
+        let length = origin + from + 5000;
+        // A recording of several sources states each channel's kept span.
+        let channel = |name: &str, source: u32, kept: Kept| {
+            DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+                .with_source(source)
+                .with_shaping(Shaping::default().with_kept(Some(kept)))
+        };
+        let source = |origin| {
+            let mut s = SourceHeader::new(SourceFormat::Other("t".into()), timebase);
+            s.origin = origin;
+            s
+        };
+        let line = Kept {
+            from,
+            to: from + 5000,
+        };
+        let other = Kept {
+            from: 0,
+            to: length,
+        };
+        let d = Declaration::new(
+            timebase,
+            vec![channel("line", 1, line), channel("other", 0, other)],
+            vec![source(0), source(origin)],
+        )
+        .with_overview_shift(6);
+        let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+        let mut bytes = w.take_output();
+        let finished = w.finish(length, &[line.to, length], Finish::default());
+        bytes.extend(&finished.unwrap().tail);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn recipe(text: &str) -> Recipe {
+        Recipe::parse(text).unwrap()
+    }
+
+    const RECIPE: &str = r#"
+[[decode]]
+id = "late"
+decoder = "late"
+version = 1
+inputs = { line = "line" }
+"#;
+
+    /// The item spans 1010 to 3000 of its timeline: on the axis, `origin` later.
+    #[test]
+    fn the_pass_runs_on_until_what_started_before_the_span_ends_has_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        for origin in [0, 1000, -1000] {
+            let path = dir.path().join(format!("line{origin}.tickwave"));
+            recording(&path, origin);
+            let lines = |from: i64, to: i64| {
+                let a = Asked {
+                    from: Some(from.to_string()),
+                    to: Some(to.to_string()),
+                    json: true,
+                    ..Asked::default()
+                };
+                let mut out = vec![];
+                decode(&registry(), &path, recipe(RECIPE), &a, &mut out).unwrap();
+                String::from_utf8(out).unwrap()
+            };
+            let (start, end) = (origin + 1010, origin + 3000);
+            let got = lines(0, start + 100);
+            let item: serde_json::Value = serde_json::from_str(got.trim()).unwrap();
+            assert_eq!(
+                item["citation"], "late/span/1010",
+                "the anchor is the timeline's"
+            );
+            assert_eq!(
+                (&item["start"], &item["end"]),
+                (&start.into(), &end.into()),
+                "the span is the axis's"
+            );
+            assert_eq!(lines(0, start + 1), got, "it starts at {start}");
+            assert_eq!(lines(0, start), "");
+            assert_eq!(lines(end - 1, end + 1000), got);
+            assert_eq!(lines(end, end + 1000), "", "it ends at {end}");
+        }
+    }
+
+    /// Reads the wire 100 ticks a turn. A group opens at 100 and closes at 1000 with its count,
+    /// and two members of it close well before it does, at 300 and 500.
+    pub(crate) struct Groups {
+        pub(crate) at: Tick,
+    }
+
+    const GROUP: Id = Id::new(KindId(0), 100);
+
+    impl Decoder for Groups {
+        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
+            if let Some(w) = ex.reply() {
+                let inside = |t: Tick| (w.from..w.upto).contains(&t);
+                if inside(GROUP.anchor) {
+                    ex.out.open(GROUP, None, GROUP.anchor);
+                }
+                for (a, z) in [(200, 300), (400, 500)] {
+                    if inside(a) {
+                        let m = Id::new(KindId(1), a);
+                        ex.out.open(m, None, a);
+                        ex.out.link(m, LinkId(0), Ref::Own(GROUP));
+                        ex.out.close(m, z, Status::Complete);
+                    }
+                }
+                if inside(1000) {
+                    let count = Value::Word { value: 2, bits: 64 };
+                    ex.out.set(GROUP, FieldId(0), count);
+                    ex.out.close(GROUP, 1000, Status::Complete);
+                }
+                self.at = w.upto;
+                ex.frontier(w.upto);
+                if let Some(end) = w.end {
+                    ex.finish(end);
+                    return Pause::Finished;
+                }
+            }
+            ex.request(Request::Window {
+                from: self.at,
+                upto: self.at + 100,
+            });
+            Pause::Input
+        }
+    }
+
+    fn groups_registry() -> Registry {
+        let count = FieldId(0);
+        let schema = Schema::new(vec![
+            KindDecl::new("group")
+                .with_fields(vec![
+                    field("count", FieldType::Word { bits: 64 }).in_notation(Notation::Grouped),
+                ])
+                .with_labels(vec![Label::default().field(count).text(" members")]),
+            KindDecl::new("member")
+                .with_links(vec![LinkDecl::new(
+                    "group",
+                    vec![LinkTo::Own(name("group"))],
+                )])
+                .with_labels(vec![
+                    Label::default()
+                        .text("a member of ")
+                        .linked(LinkId(0), count),
+                    Label::default().text("a member"),
+                ]),
+        ])
+        .with_open_at_most(2);
+        let def = Definition::new("groups", 1, schema).with_ports(["line"]);
+        let entry = Entry::new(Arc::new(def), "Groups", |_| {
+            Box::new(|_, _| Box::new(Groups { at: 0 }))
+        });
+        Registry {
+            decoders: vec![entry],
+            presets: vec![],
+        }
+    }
+
+    const GROUPS: &str = r#"
+[[decode]]
+id = "groups"
+decoder = "groups"
+version = 1
+inputs = { line = "line" }
+"#;
+
+    /// A label that reads a linked item is whole in every line, which come out in the order the
+    /// items close.
+    #[test]
+    fn an_item_whose_label_reads_a_linked_item_is_headed_with_it_in_close_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("line.tickwave");
+        recording(&path, 0);
+        let lines = |kinds: Option<&str>| {
+            let a = Asked {
+                json: true,
+                kinds: kinds.into_iter().map(str::to_owned).collect(),
+                ..Asked::default()
+            };
+            let mut out = vec![];
+            decode(&groups_registry(), &path, recipe(GROUPS), &a, &mut out).unwrap();
+            (String::from_utf8(out).unwrap().lines())
+                .map(|l| {
+                    let v: serde_json::Value = serde_json::from_str(l).unwrap();
+                    let text = |k: &str| v[k].as_str().unwrap().to_owned();
+                    (text("citation"), text("label"))
+                })
+                .collect::<Vec<_>>()
+        };
+        let pair = |c: &str, l: &str| (c.to_owned(), l.to_owned());
+        let members = [
+            pair("groups/member/200", "a member of 2"),
+            pair("groups/member/400", "a member of 2"),
+        ];
+        let mut all = members.to_vec();
+        all.push(pair("groups/group/100", "2 members"));
+        assert_eq!(
+            lines(None),
+            all,
+            "the members before the group, which closes last"
+        );
+        assert_eq!(
+            lines(Some("groups/member")),
+            members,
+            "and for a group not written out"
+        );
+    }
+}

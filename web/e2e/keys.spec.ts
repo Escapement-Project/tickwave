@@ -40,3 +40,29 @@ for (const [what, url, selector, keys] of [
     for (const key of keys) expect(await taken(target, key), key).toEqual(PLAIN_ONLY);
   });
 }
+
+test("the keyboard bringing the focus to the plot shows its keys over it until a key is pressed there; a click on it shows none", async ({ page }) => {
+  await page.goto("/e2e/pages/view.html?open");
+  const view = page.locator("#v");
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  const [plot, hint] = [view.locator(".plot"), view.locator(".hint")];
+  await plot.click();
+  await expect(plot).toBeFocused();
+  await expect(hint).not.toHaveClass(/shown/);
+  // Away and back by the keyboard, on a wide page and a phone's.
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.keyboard.press("Shift+Tab");
+    await expect(plot).not.toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(plot).toBeFocused();
+    await expect(hint).toHaveText("← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears");
+    await expect(hint).toHaveClass(/shown/);
+    // Inside the plot, as wide as it is at most, its words wrapped inside it.
+    const [h, p] = [(await hint.boundingBox())!, (await plot.boundingBox())!];
+    expect(h.x >= p.x && h.x + h.width <= p.x + p.width, `${width}: ${JSON.stringify([h, p])}`).toBe(true);
+    expect(await hint.evaluate((e) => e.scrollWidth <= e.clientWidth), `${width}: the words inside`).toBe(true);
+    await page.keyboard.press("ArrowRight");
+    await expect(hint).not.toHaveClass(/shown/);
+  }
+});

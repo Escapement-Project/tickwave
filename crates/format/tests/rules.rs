@@ -38,10 +38,7 @@ fn ratio(n: u64, d: u64) -> Ratio {
 }
 
 fn coding() -> IntCoding {
-    IntCoding {
-        scale: Exact::new(1, 1000),
-        ..IntCoding::new(12, true)
-    }
+    IntCoding::new(12, true).with_scale(Exact::new(1, 1000))
 }
 
 fn analog(name: &str) -> Channel {
@@ -124,15 +121,9 @@ fn base_recording() -> Recording {
             analog("V"),
             analog("I"),
         ],
-        derived: vec![escapement_tickwave_format::header::Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["V".into(), "I".into()],
-            params: BTreeMap::new(),
-            significant: None,
-            requires: Vec::new(),
-        }],
+        derived: vec![escapement_tickwave_format::header::Derived::multiply(
+            "P", "W", "V", "I",
+        )],
         sources: vec![Source::new(
             SourceFormat::Other("rules".into()),
             Ratio::integer(1_000_000).unwrap(),
@@ -585,36 +576,23 @@ fn live_declaration() -> escapement_tickwave_format::header::Declaration {
         Declaration, DeclaredChannel, DeclaredKind, SourceHeader,
     };
     let timebase = Ratio::integer(1_000_000).unwrap();
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "D".into(),
-            source_name: "d".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("live".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+    )
+    .with_overview_shift(4)
 }
 
 fn live_writer() -> escapement_tickwave_format::writer::Writer {
     use escapement_tickwave_format::writer::{WriteOptions, Writer};
-    let options = WriteOptions {
-        level: 3,
-        ..WriteOptions::default()
-    };
+    let options = WriteOptions::default().with_level(3);
     Writer::new(live_declaration(), options).unwrap()
 }
 
@@ -1031,9 +1009,16 @@ fn cases(b: &[u8]) -> Vec<Case> {
         reheadered(b, |h| data(h, "A")["edges"] = json!(1u64 << 53)),
     ));
     out.push(case(
+        "HD06-source-timebase-2-53",
+        Footer,
+        "source 0's timebase has a term past 2^53",
+        "Header: the terms of every `timebase` are below 2^53",
+        reheadered(b, |h| h["sources"][0]["timebase"] = json!([1u64 << 53, 1])),
+    ));
+    out.push(case(
         "HD07-origin-magnitude",
         Footer,
-        "",
+        "origin or align is past 2^53",
         "Header: every `origin` has a magnitude below 2^53",
         reheadered(b, |h| h["sources"][0]["origin"] = json!(-(1i64 << 53))),
     ));
@@ -1054,7 +1039,7 @@ fn cases(b: &[u8]) -> Vec<Case> {
     out.push(case(
         "HD10-stretch-past-2",
         Footer,
-        "",
+        "stretch lies outside 1/2 to 2",
         "Header: a `stretch` lies in 1/2..=2",
         reheadered(b, |h| h["sources"][0]["stretch"] = json!([3, 1])),
     ));
@@ -1509,14 +1494,14 @@ fn cases(b: &[u8]) -> Vec<Case> {
     out.push(case(
         "HD16-m-below-half",
         Footer,
-        "",
+        "is below 1/2",
         "Times: a reader refuses a source whose `m_s` is below 1/2",
         two_sources(Value::Null, json!([4_000_000, 1])),
     ));
     out.push(case(
         "HD17-m-terms-past-2-53",
         Footer,
-        "",
+        "has a term past 2^53 in lowest terms",
         "Times: a reader refuses a source whose `a` or `b` reaches 2^53",
         two_sources(json!([(1u64 << 52) + 1, 1u64 << 52]), json!([3, 1])),
     ));
@@ -1631,6 +1616,14 @@ fn cases(b: &[u8]) -> Vec<Case> {
         "",
         "Blocks: a reader refuses an edge whose axis tick lies outside its block's span",
         lebs_edited(b, a0, |v| v[1] = 15_000),
+    ));
+    out.push(case(
+        "HD02-edge-past-2-53",
+        InOrder,
+        "past source tick 2^53",
+        "Header: every edge's source tick lies in 0..2^53",
+        // An interval that takes the edge to 2^63, where it would read as a negative i64.
+        lebs_edited(b, a0, |v| v[2] = (1u64 << 63).div_ceil(v[0])),
     ));
     out.push(case(
         "BL06-bytes-after-last-edge",
@@ -1988,10 +1981,7 @@ fn kept_live() -> Vec<u8> {
     for ch in &mut d.channels {
         ch.shaping.kept = Some(Kept { from: 0, to: 500 });
     }
-    let options = WriteOptions {
-        level: 3,
-        ..WriteOptions::default()
-    };
+    let options = WriteOptions::default().with_level(3);
     let mut w = Writer::new(d, options).unwrap();
     for t in [10, 20, 30] {
         w.edge(0, t).unwrap();
@@ -2144,6 +2134,266 @@ fn each_rule_is_refused_where_the_spec_puts_it() {
         failed.is_empty(),
         "not refused as the rule says: {failed:?}"
     );
+}
+
+// --- What verify says ---------------------------------------------------------------------------
+
+/// Channel `name`'s digital data in `r`.
+fn digital_in<'a>(r: &'a mut Recording, name: &str) -> &'a mut Digital {
+    let c = r.channels.iter_mut().find(|c| c.name == name).unwrap();
+    let ChannelData::Digital(d) = &mut c.data else {
+        panic!("{name} is digital")
+    };
+    d
+}
+
+/// Channel `name`'s analog data in `r`.
+fn analog_in<'a>(r: &'a mut Recording, name: &str) -> &'a mut Analog {
+    let c = r.channels.iter_mut().find(|c| c.name == name).unwrap();
+    let ChannelData::Analog(a) = &mut c.data else {
+        panic!("{name} is analog")
+    };
+    a
+}
+
+/// The base recording with `edit` made to it.
+fn recording_with(edit: impl FnOnce(&mut Recording)) -> Recording {
+    let mut r = base_recording();
+    edit(&mut r);
+    r
+}
+
+/// Channel `c`'s overview block record `n`.
+fn overview_block_of(file: &[u8], c: u32, n: usize) -> Rec {
+    of_channel(file, Kind::OverviewBlock, c)[n]
+}
+
+/// What `verify` says of `base()`, or of it edited, against `base_recording()`, or it changed: one
+/// case for each mismatch it names, with the message it gives. The rest it can't give of a file a
+/// reader takes whole, listed under the table.
+#[test]
+fn verify_names_each_way_a_file_and_its_recording_differ() {
+    use escapement_tickwave_format::header::{Kept, Offset};
+    use escapement_tickwave_format::verify::VerifyError;
+    let b = base();
+    let base_file = || b.clone();
+    let mut cases: Vec<(String, Vec<u8>, Recording)> = vec![
+        (
+            "the timebase differs".into(),
+            base_file(),
+            recording_with(|r| r.timebase = Ratio::integer(2_000_000).unwrap()),
+        ),
+        (
+            "the channel count differs".into(),
+            base_file(),
+            recording_with(|r| {
+                r.channels.remove(1);
+            }),
+        ),
+        (
+            "the derived channels differ".into(),
+            base_file(),
+            recording_with(|r| r.derived[0].unit = "mW".into()),
+        ),
+        (
+            "the number of sources differs".into(),
+            base_file(),
+            recording_with(|r| {
+                let again = r.sources[0].clone();
+                r.sources.push(again);
+            }),
+        ),
+        (
+            "source 0: the format, timebase, origin, align or stretch differs".into(),
+            base_file(),
+            recording_with(|r| r.sources[0].format = SourceFormat::Other("else".into())),
+        ),
+        (
+            "channel A: the names differ".into(),
+            base_file(),
+            recording_with(|r| r.channels[0].source_name = "b".into()),
+        ),
+        (
+            "channel A: the source differs".into(),
+            base_file(),
+            recording_with(|r| r.channels[0].source = 1),
+        ),
+        (
+            "channel A: the offset or the kept span differs".into(),
+            base_file(),
+            recording_with(|r| {
+                r.channels[0].shaping.offset = Some(Offset::new(5, "delay".into()));
+                r.channels[0].shaping.kept = Some(Kept {
+                    from: 0,
+                    to: LENGTH,
+                });
+            }),
+        ),
+        (
+            "channel A: the kind, initial level, sampling or coding differs".into(),
+            base_file(),
+            recording_with(|r| digital_in(r, "A").initial = true),
+        ),
+        (
+            "channel A: a gap differs".into(),
+            base_file(),
+            recording_with(|r| digital_in(r, "A").gaps[0].level = false),
+        ),
+        (
+            "channel V: a run differs".into(),
+            base_file(),
+            recording_with(|r| analog_in(r, "V").breaks[0].lost = 4),
+        ),
+        // V's block holding tick 1,000 is the first to end past it.
+        (
+            "channel V: a block ends at tick 1060, past the source's length, 1000".into(),
+            base_file(),
+            recording_with(|r| r.length = 1_000),
+        ),
+        (
+            "channel A: edge at source tick 34 differs".into(),
+            base_file(),
+            recording_with(|r| {
+                let mut edges = edges_a();
+                edges[3] = 35;
+                digital_in(r, "A").edges = Box::new(edges.into_iter());
+            }),
+        ),
+        (
+            "channel V: sample 10 differs".into(),
+            base_file(),
+            recording_with(|r| {
+                analog_in(r, "V").samples = Samples::I64(
+                    coding(),
+                    Box::new((0..COUNT).map(|i| (i % 4000) as i64 - 2000 + i64::from(i == 10))),
+                )
+            }),
+        ),
+        (
+            "channel A: the end, count or gaps differ".into(),
+            base_file(),
+            recording_with(|r| digital_in(r, "A").end = LENGTH - 1),
+        ),
+        (
+            "channel V: the first tick, count, breaks or losses differ".into(),
+            base_file(),
+            recording_with(|r| analog_in(r, "V").lost_after = 1),
+        ),
+        (
+            "channel A: the source holds more than the file".into(),
+            base_file(),
+            recording_with(|r| {
+                let mut edges = edges_a();
+                edges.push(900);
+                digital_in(r, "A").edges = Box::new(edges.into_iter());
+            }),
+        ),
+        (
+            "the content id does not match the content".into(),
+            reheadered(&b, |h| {
+                let id = h["content_id"].as_str().unwrap().to_owned();
+                let last = if id.ends_with('0') { "1" } else { "0" };
+                h["content_id"] = json!(format!("{}{last}", &id[..id.len() - 1]));
+            }),
+            base_recording(),
+        ),
+        // A recording longer than the file: its blocks never reach its length, so the content
+        // ends no ladder, and settles none of the blocks the file writes at its end.
+        (
+            "channel 0: overview block 0 of level 2^4 is out of place: the content settles no \
+             such block there"
+                .into(),
+            base_file(),
+            recording_with(|r| r.length = LENGTH + 1_000),
+        ),
+    ];
+    // An overview block whose frame holds other numbers, of the same length decoded.
+    let r = overview_block_of(&b, 0, 0);
+    let (head, frame) =
+        escapement_tickwave_format::record::OverviewHead::parse(&b[r.payload()]).unwrap();
+    let mut raw = zstd::bulk::decompress(frame, 1 << 22).unwrap();
+    raw[0] ^= 1;
+    let edited = repayloaded(&b, r, |p| {
+        p.truncate(escapement_tickwave_format::record::OverviewHead::LEN);
+        p.extend_from_slice(&escapement_tickwave_format::compress::compress(&raw, 3).unwrap());
+    });
+    cases.push((
+        format!(
+            "channel 0: overview level 2^{}, block {}: differs from the content",
+            head.shift, head.k
+        ),
+        edited,
+        base_recording(),
+    ));
+    // A derived channel this version can't compute, in the file and the recording alike.
+    let params = |r: &mut Recording| {
+        r.derived[0].params.insert("k".into(), "1".into());
+    };
+    cases.push((
+        "channel P is unavailable to this version, which can't check it".into(),
+        redeclared(&b, |d| d["derived"][0]["params"] = json!({"k": "1"})),
+        recording_with(params),
+    ));
+    // A recording of no channels, which no block ends: its length is checked against the file's,
+    // and against itself it passes.
+    let empty = |length| Recording {
+        timebase: Ratio::integer(1_000_000).unwrap(),
+        length,
+        channels: Vec::new(),
+        derived: Vec::new(),
+        sources: Vec::new(),
+    };
+    let none = encode(empty(1_000), &Options::default()).unwrap();
+    cases.push(("the length differs".into(), none.clone(), empty(2_000)));
+    let mut wrong = Vec::new();
+    if let Err(e) = verify(&none[..], empty(1_000)) {
+        wrong.push(format!(
+            "a recording of no channels against itself\n    got {e:?}"
+        ));
+    }
+    for (want, file, source) in cases {
+        match verify(&file[..], source) {
+            Err(VerifyError::Mismatch(got)) if got == want => {}
+            got => wrong.push(format!("{want}\n    got {got:?}")),
+        }
+    }
+    // A file cut off: the one decode error verify makes itself.
+    let footer = nth(&b, Kind::Footer, 0);
+    match verify(&b[..b.len() - 8], base_recording()) {
+        Err(VerifyError::Decode(DecodeError::Corrupt(why)))
+            if why
+                == format!(
+                    "the file stops being whole at byte {}: the record there is cut off or does \
+                     not check",
+                    footer.at
+                ) => {}
+        got => wrong.push(format!("the file stops being whole\n    got {got:?}")),
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // What verify can't say of a file a reader takes whole:
+    // - "the overview blocks come in an order that holds back ...": the file's overview blocks of one
+    //   level would have to come after more than `HOLD` bytes of the others' (4 × MAX_DECODED); the
+    //   writer writes each as it settles. Not built: a file of that size.
+    // - "channel ...: a gap has no place", "... sample ... has no place": the reader holds every gap
+    //   and run inside its channel's span, which maps inside the axis.
+    // - "channel ...: a gap after the block that ends the recording": the writer writes no gap
+    //   record after the block that ends its channel, and one that runs past the length is left
+    //   out of the header, which verify passes over first. A's last gap moved after the last block
+    //   is refused by the reader first: "the block starts at the wrong level".
+    // - the derived channels' pairing (`Pair::unpaired`): the writer refuses a derived channel whose
+    //   operands don't pair ("derived channel P: V has sample 99 that I lacks"); a file edited to
+    //   unpair them needs a block, its index rows and its header rewritten. Not built.
+    // - "a block of a channel this version can't read": the reader gives such blocks only for a
+    //   channel this version can't read, which verify refuses at the declaration (above).
+    // - "the file has no footer": the reader ends whole only after the footer and the trailer, and a
+    //   file without them ends cut off, which verify says first (above).
+    // - "the file lacks overview blocks the content settles": the writer writes each block its
+    //   ladders settle, and the reader refuses one cut out ("a page record that no table's entries
+    //   give"). A file that also lacks its index rows and footer counts was not built.
+    // - "channel ...: the kind differs": the declaration's check holds every channel's kind first.
+    // - "the blocks don't reach the length": a channel's last block would have to end short of
+    //   the length, where Index has it run to `length`. Not built, and so not established whether
+    //   the reader refuses such a file first.
 }
 
 /// Writes the bases, the cases kept as vectors and their listing into the empty directory

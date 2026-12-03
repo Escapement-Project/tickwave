@@ -1,0 +1,807 @@
+// A decode's tracks in <tickwave-view>, on e2e/pages/view.html: the SWD capture with its sidecar's
+// `[[decode]]` table bundled, with a decode record (decoding.record.tickwave, which
+// scripts/generate.ts writes with the CLI) and without (decoding.bundle.tickwave). Their rows from
+// the first frame, each row's density zoomed out, boxes zoomed in, the pointer's wash and hover
+// text, and a selection; SWDIO painted by who drives it, on swd-long, whose sidecar paints nothing
+// itself; and a view without tables, which loads nothing of decoding.
+
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+
+const VIEW = "/e2e/pages/view.html";
+const RECORD = "fixtures/decoding.record.tickwave";
+const BUNDLE = "fixtures/decoding.bundle.tickwave";
+const PLAIN = "fixtures/identify-swd.bundle.tickwave";
+const LONG = "fixtures/swd-long.record.tickwave";
+const LONG_PLAIN = "fixtures/swd-long.tickwave";
+const CLI = "../target/release/tickwave";
+
+test.skip(![RECORD, BUNDLE, PLAIN, LONG, LONG_PLAIN, CLI].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
+
+/** SWD's track: its five rows and its parts row, 24 px each, under the rows with a 4 px gap. */
+const TRACK = 4 + 6 * 24;
+/** The axis under the tracks, and the 2 px above it. */
+const AXIS = 24 + 2;
+/** The capture's first read, the transfer that reads DPIDR. */
+const READ = { start: 377_000_000, end: 377_150_000 };
+const READ_LABEL = "Read DP 0x00: OK, 0x6BA02477";
+
+/** Opens `src` in the view and records the canvas's height at every frame from the first drawn. */
+async function open(page: Page, query: string): Promise<Locator> {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { heights: string[] }).heights = seen;
+    const watch = () => {
+      const h = document.querySelector("#v")?.shadowRoot?.querySelector("canvas")?.style.height ?? "";
+      if (h !== "" && seen[seen.length - 1] !== h) seen.push(h);
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  });
+  await page.goto(`${VIEW}?open&${query}`);
+  const view = page.locator("#v");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await settled(view);
+  return view;
+}
+
+const settled = (view: Locator) => view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+const heights = (page: Page) => page.evaluate(() => (window as unknown as { heights: string[] }).heights);
+
+/** Where the canvas is on the page, and its height. */
+async function canvasBox(view: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  return view.evaluate((v) => {
+    const r = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  });
+}
+
+/** The canvas x of tick `t`, from the view's own mapping (`tickAt`). */
+async function xOf(view: Locator, t: number): Promise<number> {
+  const box = await canvasBox(view);
+  return view.evaluate(
+    (v, [t, box]) => {
+      const at = (x: number) => (v as unknown as { tickAt(x: number): number | null }).tickAt(box.x + x)!;
+      const [a, b] = [box.width * 0.4, box.width * 0.6];
+      const [ta, tb] = [at(a), at(b)];
+      return a + ((t - ta) / (tb - ta)) * (b - a);
+    },
+    [t, box] as const,
+  );
+}
+
+/** Lane `lane`'s top in the canvas: the track sits last before the axis. */
+async function laneTop(view: Locator, lane: number): Promise<number> {
+  const { height } = await canvasBox(view);
+  return height - AXIS - TRACK + 4 + lane * 24;
+}
+
+/** The canvas's pixels in CSS-pixel rect (x, y, w, h), as [r, g, b, a] each. */
+function pixels(view: Locator, x: number, y: number, w: number, h: number): Promise<number[][]> {
+  return view.evaluate(
+    (v, [x, y, w, h]) => {
+      const c = v.shadowRoot!.querySelector("canvas")!;
+      const s = c.width / c.getBoundingClientRect().width;
+      const d = c.getContext("2d")!.getImageData(Math.round(x * s), Math.round(y * s), Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))).data;
+      const out: number[][] = [];
+      for (let i = 0; i < d.length; i += 4) out.push([d[i], d[i + 1], d[i + 2], d[i + 3]]);
+      return out;
+    },
+    [x, y, w, h] as const,
+  );
+}
+
+const inked = (px: number[][]) => px.filter((p) => p[3] > 40).length;
+
+test("a view asks for a part's bits at the width a digit's ink takes in the parts row's font, and a pixel, not its advance", async ({ page }) => {
+  // Each window the view asks of the decode worker, as it posts it.
+  await page.addInitScript(() => {
+    const asked: number[] = [];
+    (window as unknown as { bits: number[] }).bits = asked;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+      const w = (m as { op?: string; window?: { bit?: number } } | null)?.window;
+      if ((m as { op?: string } | null)?.op === "window" && w?.bit !== undefined) asked.push(w.bit);
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    } as typeof Worker.prototype.postMessage;
+  });
+  await page.goto(`${VIEW}?open&src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const view = page.locator("#v");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { bits: number[] }).bits.length), { timeout: 20_000 }).toBeGreaterThan(0);
+  const bit = await page.evaluate(() => (window as unknown as { bits: number[] }).bits.at(-1)!);
+  // The parts row's font: 11 px figures, as the view's palette resolves them.
+  const { ink, advance } = await view.evaluate((v) => {
+    const probe = document.createElement("span");
+    probe.style.fontFamily = "var(--font-figures, ui-monospace, monospace)";
+    v.shadowRoot!.append(probe);
+    const family = getComputedStyle(probe).fontFamily;
+    probe.remove();
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    ctx.font = `400 11px ${family}`;
+    const m = (d: string) => ctx.measureText(d);
+    const inked = (d: string) => m(d).actualBoundingBoxLeft + m(d).actualBoundingBoxRight;
+    return { ink: Math.max(inked("0"), inked("1")), advance: Math.max(m("0").width, m("1").width) };
+  });
+  expect(ink).toBeLessThan(advance);
+  expect(bit).toBeCloseTo(ink + 1, 5);
+});
+
+test("a decoded view lays its tracks out from its first frame, and its height holds to settled", async ({ page }) => {
+  for (const query of [`src=${RECORD}`, `src=${BUNDLE}`, `src=${RECORD}&window=${READ.start}%20${READ.end}`]) {
+    await page.goto("about:blank");
+    await open(page, query);
+    const seen = await heights(page);
+    expect(seen, query).toHaveLength(1);
+  }
+  // The same capture and sidecar lane without tables: the track's rows are what the decode adds.
+  await page.goto("about:blank");
+  await open(page, `src=${PLAIN}`);
+  const plain = parseFloat((await heights(page))[0]);
+  await page.goto("about:blank");
+  await open(page, `src=${RECORD}`);
+  expect(parseFloat((await heights(page))[0])).toBe(plain + TRACK);
+});
+
+test("panned by half a window at a time, each of cJTAG's frames keeps the lane it took while it stays in view", async ({ page }) => {
+  // Each item's lanes, answer after answer, as the decode worker gives them to the tracks: its
+  // replies to a window and the answers it pushes.
+  await page.addInitScript(() => {
+    const laid: Record<string, { lanes: number[]; second: boolean }> = {};
+    (window as unknown as { laid: typeof laid }).laid = laid;
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (!String(url).includes("decode")) return;
+        this.addEventListener("message", (e: MessageEvent) => {
+          const answer: unknown = e.data?.push === "window" ? e.data.lanes : e.data?.value;
+          if (!Array.isArray(answer)) return;
+          for (const l of answer as { analysis?: number; deriving?: boolean; items?: { key: unknown; lane: number | null; row: number }[] }[]) {
+            if (l?.deriving === undefined) continue;
+            for (const i of l.items ?? []) {
+              if (i.lane === null) continue;
+              const at = (laid[`${l.analysis} ${JSON.stringify(i.key)}`] ??= { lanes: [], second: false });
+              if (at.lanes.at(-1) !== i.lane) at.lanes.push(i.lane);
+              at.second ||= i.lane > i.row;
+            }
+          }
+        });
+      }
+    };
+  });
+  const view = await open(page, "src=fixtures/cjtag.record.tickwave&window=12000%2014000");
+  await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), readFileSync("fixtures/cjtag.recipe.toml", "utf8"));
+  await settled(view);
+  await view.locator(".plot").focus();
+  for (let k = 0; k < 6; k++) {
+    await page.keyboard.press("Shift+ArrowRight");
+    await settled(view);
+  }
+  const laid = await page.evaluate(() => (window as unknown as { laid: Record<string, { lanes: number[]; second: boolean }> }).laid);
+  const seen = Object.entries(laid);
+  expect(seen.filter(([, l]) => l.second).length, "items on their row's second lane").toBeGreaterThan(5);
+  expect(seen.filter(([, l]) => l.lanes.length > 1).map(([k, l]) => `${k}: ${l.lanes.join(", ")}`)).toEqual([]);
+});
+
+test("zoomed out, a track draws how many items start where; zoomed in, each item's box", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}`);
+  const top = await laneTop(view, 0);
+  // The capture's SWD traffic is all between 376 and 390 ms.
+  const [x376, x390, x100, x500] = await Promise.all([376_000_000, 390_000_000, 100_000_000, 500_000_000].map((t) => xOf(view, t)));
+  expect(inked(await pixels(view, x376, top, x390 - x376, 24))).toBeGreaterThan(20);
+  expect(inked(await pixels(view, x100 - 20, top, 40, 24))).toBe(0);
+  expect(inked(await pixels(view, x500 - 20, top, 40, 24))).toBe(0);
+
+  await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), READ);
+  await settled(view);
+  // The pointer on the read's box: its label and time.
+  const box = await canvasBox(view);
+  const x = await xOf(view, 377_120_000);
+  const y = (await laneTop(view, 0)) + 12;
+  await page.mouse.move(box.x + x, box.y + y);
+  const reading = view.locator(".reading");
+  await expect(reading).toBeVisible();
+  const lines = await reading.locator("div").allTextContents();
+  expect(lines[0]).toBe(READ_LABEL);
+  expect(lines[1]).toMatch(/^377\.09/);
+});
+
+test("a box's label at the plot's edge stays inside the plot", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}`);
+  // The read's box starts just inside the window: its label, centred on the pointer, would run
+  // past the plot's left edge.
+  const start = 377_100_000;
+  await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), { start, end: start + 150_000 });
+  await settled(view);
+  const box = await canvasBox(view);
+  await page.mouse.move(box.x + (await xOf(view, start + 4_000)), box.y + (await laneTop(view, 0)) + 12);
+  const reading = view.locator(".reading");
+  await expect(reading).toBeVisible();
+  await expect(reading.locator("div").first()).toHaveText(READ_LABEL);
+  const left = (await reading.boundingBox())!.x;
+  expect(left).toBeGreaterThanOrEqual(box.x + (await xOf(view, start)) - 1);
+});
+
+for (const [where, style] of [
+  ["under the stuck toolbar", "margin-bottom: 1500px"],
+  ["at the window's top, the toolbar gone with the page", "margin-bottom: 1500px; --tickwave-toolbar-top: none"],
+] as const) {
+  test(`a box's label and a column's tip sit above what they read, and below it where its track is ${where}: on screen, off the toolbar`, async ({ page }) => {
+    await page.setViewportSize({ width: 1000, height: 700 });
+    const reading = (view: Locator) => view.locator(".reading");
+    /** The reading's top and bottom on the page, and the toolbar's foot where it covers the
+     * window's top. */
+    const at = (view: Locator) =>
+      view.evaluate((v) => {
+        const r = v.shadowRoot!.querySelector(".reading")!.getBoundingClientRect();
+        const bar = v.shadowRoot!.querySelector(".toolbar")!.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, covered: Math.max(0, bar.bottom), bar: bar.height };
+      });
+    /** The pointer at tick `t` on the track's first row: the row's top on the page. */
+    const point = async (view: Locator, t: number) => {
+      const box = await canvasBox(view);
+      const top = box.y + (await laneTop(view, 0));
+      await page.mouse.move(box.x + (await xOf(view, t)), top + 12);
+      return top;
+    };
+    // The read's box, from 3 px to 21 px down its row: its label, two lines, goes above it, then,
+    // with the row 20 px under whatever covers the window's top, below it. A column of counts: its
+    // tip, one line, goes above the track's six rows, then under them, over the time axis.
+    for (const [query, t, text, [from, to]] of [
+      [`window=${READ.start}%20${READ.end}`, 377_120_000, READ_LABEL, [3, 21]],
+      ["", READ.start, "Click to zoom in", [0, TRACK - 4]],
+    ] as const) {
+      const view = await open(page, `src=${RECORD}&${query}&style=${encodeURIComponent(style)}`);
+      const top = await point(view, t);
+      await expect(reading(view).locator("div").first()).toHaveText(text);
+      const above = await at(view);
+      expect(above.bottom, `${text}: above what it reads`).toBeLessThanOrEqual(top + from);
+      const covered = style.includes("none") ? 0 : above.bar;
+      await page.evaluate((y) => window.scrollBy(0, y), top - covered - 20);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const moved = await point(view, t);
+      expect(moved, "the row 20 px under the toolbar's foot or the window's top").toBeCloseTo(covered + 20, 0);
+      await expect(reading(view).locator("div").first()).toHaveText(text);
+      const below = await at(view);
+      expect(below.covered, "the toolbar stuck, or gone").toBe(covered);
+      expect(below.top, `${text}: below what it reads, clear of the toolbar`).toBeGreaterThanOrEqual(moved + to);
+      expect(below.bottom, "on screen").toBeLessThanOrEqual(700);
+      await page.evaluate(() => window.scrollTo(0, 0));
+    }
+  });
+}
+
+test("zoomed out, each row draws where its own items start, and the parts row where they start together, from the record and from the pass", async ({ page }) => {
+  for (const src of [RECORD, BUNDLE]) {
+    await page.goto("about:blank");
+    const view = await open(page, `src=${src}`);
+    const [x376, x390, x100, x500] = await Promise.all([376_000_000, 390_000_000, 100_000_000, 500_000_000].map((t) => xOf(view, t)));
+    // The transfers, their request and acknowledge, what follows the acknowledge, and the parts row
+    // under the errors row.
+    for (const lane of [0, 1, 2, 4]) {
+      const top = await laneTop(view, lane);
+      expect(inked(await pixels(view, x376, top, x390 - x376, 24)), `${src}, lane ${lane}`).toBeGreaterThan(20);
+      expect(inked(await pixels(view, x100 - 20, top, 40, 24)), `${src}, lane ${lane}`).toBe(0);
+      expect(inked(await pixels(view, x500 - 20, top, 40, 24)), `${src}, lane ${lane}`).toBe(0);
+    }
+  }
+});
+
+/** The SWD capture with SWD and its sessions, with a decode record and without. */
+const SESSIONS = { record: "fixtures/sessions.record.tickwave", pass: "fixtures/sessions.bundle.tickwave" };
+/** Its one session, and the window zoomed out around it. */
+const SESSION = { start: 377_094_557, end: 389_759_129, citation: "sessions/session/377095057", label: "175 transfers, 159 OK, 16 WAIT" };
+const AROUND = { start: 370_000_000, end: 400_000_000 };
+
+test("zoomed out, the sessions' track draws the session's box and label, from the record and from the pass, and a click selects it with its span", async ({ page }) => {
+  test.skip(!existsSync(SESSIONS.record), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
+  await page.addInitScript(() => {
+    const w = window as unknown as { texts: Set<string> };
+    w.texts = new Set();
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
+      w.texts.add(text);
+      return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
+    };
+  });
+  const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  for (const [from, src] of Object.entries(SESSIONS)) {
+    await page.goto("about:blank");
+    const view = await open(page, `src=${src}&window=${AROUND.start}%20${AROUND.end}`);
+    // From the pass, once it has handed the session over.
+    const texts = () => page.evaluate(() => [...(window as unknown as { texts: Set<string> }).texts]);
+    await expect.poll(texts, { message: `${from}: the session's label`, timeout: 20_000 }).toContainEqual(expect.stringMatching(new RegExp(`^${SESSION.label}`)));
+    // Down the tracks at the session's middle until the pointer reads it.
+    const box = await canvasBox(view);
+    const x = box.x + (await xOf(view, (SESSION.start + SESSION.end) / 2));
+    const reading = view.locator(".reading div").first();
+    let y = box.y;
+    for (; y < box.y + box.height; y += 6) {
+      await page.mouse.move(x, y);
+      await frame();
+      if ((await reading.isVisible()) && (await reading.textContent())?.startsWith(SESSION.label)) break;
+    }
+    expect(y, `${from}: the pointer on the session's box`).toBeLessThan(box.y + box.height);
+    await page.mouse.click(x, y);
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation), from).toBe(SESSION.citation);
+    await expect(view.locator(".panel .when"), from).toHaveText(/^377\.094557\sms for 12\.664572\sms$/);
+  }
+});
+
+test("zoomed out, a steady run of items draws one band the lane's height, as a crowded channel draws", async ({ page }) => {
+  // swd-long's reads run at one rate from 1 to 47 ms, about one to a column at this zoom.
+  const view = await open(page, `src=${LONG}`);
+  const top = await laneTop(view, 0);
+  const [x1, x47] = await Promise.all([1_000_000, 47_000_000].map((t) => xOf(view, t)));
+  // Each device column's topmost and bottommost inked row in the lane, counted from its top.
+  const extents = await view.evaluate(
+    (v, [x0, x1, top]) => {
+      const c = v.shadowRoot!.querySelector("canvas")!;
+      const s = c.width / c.getBoundingClientRect().width;
+      const [left, right, y0, h] = [Math.round(x0 * s), Math.round(x1 * s), Math.round(top * s), Math.round(24 * s)];
+      const d = c.getContext("2d")!.getImageData(left, y0, right - left, h).data;
+      const out: string[] = [];
+      for (let x = 0; x < right - left; x++) {
+        let [first, last] = [-1, -1];
+        for (let y = 0; y < h; y++) {
+          if (d[(y * (right - left) + x) * 4 + 3] <= 40) continue;
+          if (first < 0) first = y;
+          last = y;
+        }
+        if (first >= 0) out.push(`${first}-${last}`);
+      }
+      return out;
+    },
+    [x1, x47, top] as const,
+  );
+  expect(extents.length).toBeGreaterThan(100);
+  expect(new Set(extents)).toEqual(new Set([extents[0]]));
+});
+
+/** The SWD track's rows in `view`, as the last track before the axis: how many pixels are inked,
+ * and a hash of them all. */
+async function trackPixels(view: Locator): Promise<{ inked: number; hash: number }> {
+  const top = await laneTop(view, 0);
+  return view.evaluate(
+    (v, [top, height]) => {
+      const c = v.shadowRoot!.querySelector("canvas")!;
+      const s = c.width / c.getBoundingClientRect().width;
+      const d = c.getContext("2d")!.getImageData(0, Math.round(top * s), c.width, Math.round(height * s)).data;
+      let [inked, hash] = [0, 2166136261];
+      for (let i = 0; i < d.length; i++) {
+        if (i % 4 === 3 && d[i] > 40) inked++;
+        hash = Math.imul(hash ^ d[i], 16777619) >>> 0;
+      }
+      return { inked, hash };
+    },
+    [top, TRACK - 4] as const,
+  );
+}
+
+const windowOf = (view: Locator) => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
+const setWindow = (view: Locator, w: { start: number; end: number }) =>
+  view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), w);
+
+test("a click on a column a crowded track counts zooms in until the track draws its items as boxes; a click where it counts none does nothing", async ({ page }) => {
+  for (const src of [RECORD, BUNDLE]) {
+    await page.goto("about:blank");
+    const view = await open(page, `src=${src}`);
+    const whole = await windowOf(view);
+    const box = await canvasBox(view);
+    const plot = view.locator(".plot");
+    const y = box.y + (await laneTop(view, 0)) + 12;
+    // Nothing at 100 ms: no zoom-in, and a click leaves the window.
+    await page.mouse.move(box.x + (await xOf(view, 100_000_000)), y);
+    await expect(plot).not.toHaveCSS("cursor", "zoom-in");
+    await page.mouse.down();
+    await page.mouse.up();
+    await settled(view);
+    expect(await windowOf(view), src).toEqual(whole);
+    // The column the first read starts in.
+    await page.mouse.move(box.x + (await xOf(view, READ.start)), y);
+    await expect(plot).toHaveCSS("cursor", "zoom-in");
+    await page.mouse.down();
+    await page.mouse.up();
+    // Zoomed in until the read's box shows its label under the pointer.
+    await expect
+      .poll(
+        async () => {
+          await settled(view);
+          await page.mouse.move(box.x + (await xOf(view, 377_120_000)), y);
+          return view.locator(".reading div").first().textContent({ timeout: 500 }).catch(() => null);
+        },
+        { timeout: 20_000 },
+      )
+      .toBe(READ_LABEL);
+    const w = await windowOf(view);
+    expect(w.end - w.start, src).toBeLessThan(whole.end - whole.start);
+    expect(w.start <= READ.start && READ.start < w.end, src).toBe(true);
+  }
+});
+
+/** The crowded column under the pointer washed across its track, the plot and the tip drawn no
+ * more as the pointer crosses columns, and the tip on whole device pixels. */
+async function crossColumns(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { clears: number; fills: number };
+    w.clears = 0;
+    const clear = CanvasRenderingContext2D.prototype.clearRect;
+    CanvasRenderingContext2D.prototype.clearRect = function (...a) {
+      w.clears++;
+      return clear.apply(this, a);
+    };
+    // The label's lines written again: the tip over each column is the same.
+    w.fills = 0;
+    const replace = Element.prototype.replaceChildren;
+    Element.prototype.replaceChildren = function (...a) {
+      if (this.classList.contains("reading")) w.fills++;
+      return replace.apply(this, a);
+    };
+  });
+  const view = await open(page, `src=${RECORD}`);
+  const box = await canvasBox(view);
+  const wash = view.locator(".column-wash");
+  const top = box.y + (await laneTop(view, 0));
+  const x = box.x + (await xOf(view, READ.start));
+  await page.mouse.move(x, top + 12);
+  await expect(wash).toBeVisible();
+  const at = (await wash.boundingBox())!;
+  // Over the column under the pointer, across the track's five rows and its parts row.
+  expect(at.x <= x && x <= at.x + at.width, JSON.stringify(at)).toBe(true);
+  expect([Math.round(at.y - top), Math.round(at.height)]).toEqual([0, TRACK - 4]);
+  await settled(view);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const before = await page.evaluate(() => (window as unknown as { clears: number }).clears);
+  const fills = () => page.evaluate(() => (window as unknown as { fills: number }).fills);
+  const filled = await fills();
+  // Chromium counts the layouts: the tip that follows the pointer is moved without one.
+  const cdp = test.info().project.name === "chromium" ? await page.context().newCDPSession(page) : null;
+  await cdp?.send("Performance.enable");
+  const layouts = async () => (cdp ? (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "LayoutCount")!.value : 0);
+  const laidOut = await layouts();
+  const xs = new Set<number>();
+  // Where the tip's transform puts it off whole device pixels, in device pixels.
+  const offGrid: number[] = [];
+  for (let dx = 1; dx <= 30; dx++) {
+    await page.mouse.move(x + dx, top + 12);
+    const b = await wash.boundingBox();
+    if (b) xs.add(Math.round(b.x));
+    offGrid.push(
+      ...(await view.locator(".reading").evaluate((r) => {
+        const m = new DOMMatrix(getComputedStyle(r).transform);
+        return [m.e, m.f].map((v) => v * devicePixelRatio).filter((v) => !Number.isInteger(v));
+      })),
+    );
+  }
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  expect(xs.size, "the wash moves from column to column").toBeGreaterThan(1);
+  expect(await page.evaluate(() => (window as unknown as { clears: number }).clears)).toBe(before);
+  expect(await fills(), "the tip's line written again").toBe(filled);
+  expect((await layouts()) - laidOut, "layouts as the tip follows the pointer").toBe(0);
+  expect(offGrid, "the tip off whole device pixels, where its text rasterises off the grid").toEqual([]);
+  // Off the plot, it goes.
+  await page.mouse.move(box.x + box.width / 2, box.y - 40);
+  await expect(wash).toBeHidden();
+}
+
+test("the crowded column under the pointer is washed across its track, and neither the plot nor the tip is drawn again as the pointer crosses columns", ({ page }) => crossColumns(page));
+
+test.describe("at two device pixels a CSS pixel", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test("the crowded column under the pointer is washed across its track, the tip on whole device pixels", ({ page }) => crossColumns(page));
+});
+
+test("an item a pixel wide is found with the pointer a pixel or two beside it", async ({ page }) => {
+  // The first WAIT, about a pixel wide in a 10 ms window.
+  const wait = 379_065_159;
+  const view = await open(page, `src=${RECORD}&window=${wait - 5_000_000}%20${wait + 5_000_000}`);
+  const box = await canvasBox(view);
+  const x = box.x + (await xOf(view, wait)) + 2.5;
+  const tip = view.locator(".reading");
+  const tips: string[] = [];
+  for (let lane = 0; lane < 5; lane++) {
+    await page.mouse.move(x, box.y + (await laneTop(view, lane)) + 12);
+    tips.push((await tip.isVisible()) ? ((await tip.textContent()) ?? "") : "");
+  }
+  expect(tips.some((t) => t.startsWith("WAIT")), JSON.stringify(tips)).toBe(true);
+});
+
+test("over a column of counts the tip says a click zooms in; once the window moves under a still pointer, the wash covers only a column of counts under it", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}`);
+  const box = await canvasBox(view);
+  const wash = view.locator(".column-wash");
+  const tip = view.locator(".reading");
+  const y = box.y + (await laneTop(view, 0)) + 12;
+  const x = box.x + (await xOf(view, READ.start));
+  await page.mouse.move(x, y);
+  await expect(wash).toBeVisible();
+  await expect(tip).toHaveText("Click to zoom in");
+  /** The wash where it shows: a column wide, over the nearest column of counts within a click's
+   * reach of the pointer (COLUMN_PX), or gone. */
+  const fits = async () => {
+    const b = await wash.boundingBox();
+    return b === null || (b.x <= x + 4 && x - 4 <= b.x + b.width && b.width < 12) ? "fits" : `${x} not in ${JSON.stringify(b)}`;
+  };
+  // Ctrl+wheel, the pointer still: the counts under it are counted again, the wash with them.
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -240);
+  await page.keyboard.up("Control");
+  await settled(view);
+  await expect.poll(fits).toBe("fits");
+  // A click zooms in on the column: the wash keeps to a column of counts under the pointer, or
+  // goes where the track draws boxes there now.
+  const before = await windowOf(view);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(async () => (await windowOf(view)).end - (await windowOf(view)).start, { timeout: 20_000 }).toBeLessThan(before.end - before.start);
+  await settled(view);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await expect.poll(fits).toBe("fits");
+});
+
+test.describe("at 390 on a touch screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("a tap on a column a crowded track counts zooms in until the track draws its items as boxes, and a tap there then selects one", async ({ page }) => {
+    const view = await open(page, `src=${RECORD}`);
+    const whole = await windowOf(view);
+    const box = await canvasBox(view);
+    const y = box.y + (await laneTop(view, 0)) + 12;
+    await page.touchscreen.tap(box.x + (await xOf(view, READ.start)), y);
+    // Zoomed in, the window still once each answer is in.
+    let last = whole;
+    await expect
+      .poll(
+        async () => {
+          await settled(view);
+          const w = await windowOf(view);
+          const still = w.start === last.start && w.end === last.end && w.end - w.start < whole.end - whole.start;
+          last = w;
+          return still;
+        },
+        { timeout: 20_000, intervals: [500] },
+      )
+      .toBe(true);
+    await page.touchscreen.tap(box.x + (await xOf(view, 377_120_000)), y);
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { label: string } | null }).selectedItem?.label ?? null)).toBe(READ_LABEL);
+  });
+});
+
+// swd-long's traffic runs its whole 48 ms. Zoomed in near its start, a chain derives the few
+// transfers there; zoomed out, the window is crowded and derives nothing, and the record's overview
+// draws it.
+const DEEP = { start: 963_345, end: 963_374 };
+
+test("zoomed far in by the wheel and back out, a track draws the record's overview of the whole capture again", async ({ page }) => {
+  const view = await open(page, `src=${LONG}`);
+  const whole = await windowOf(view);
+  const opened = await trackPixels(view);
+  expect(opened.inked).toBeGreaterThan(1000);
+  // As a reader turns it: 30 notches in with Ctrl held, then 40 out.
+  const box = await canvasBox(view);
+  await page.mouse.move(box.x + (await xOf(view, DEEP.start)), box.y + (await laneTop(view, 0)) - 40);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 30; i++) {
+    await page.mouse.wheel(0, -240);
+    await page.waitForTimeout(60);
+  }
+  await settled(view);
+  const deep = await windowOf(view);
+  expect(deep.end - deep.start).toBeLessThan(1000);
+  for (let i = 0; i < 40; i++) {
+    await page.mouse.wheel(0, 240);
+    await page.waitForTimeout(60);
+  }
+  await page.keyboard.up("Control");
+  await page.mouse.move(0, 0);
+  await settled(view);
+  expect(await windowOf(view)).toEqual(whole);
+  expect(await trackPixels(view)).toEqual(opened);
+});
+
+test("set far in and then to the whole capture, a track draws the record's overview of it again", async ({ page }) => {
+  const view = await open(page, `src=${LONG}`);
+  const whole = await windowOf(view);
+  const opened = await trackPixels(view);
+  await setWindow(view, DEEP);
+  await settled(view);
+  await setWindow(view, whole);
+  await settled(view);
+  expect(await trackPixels(view)).toEqual(opened);
+});
+
+/** Channel row `row`'s pixels, the 28 CSS pixels above its handle, across the canvas. */
+function rowPixels(view: Locator, row: number): Promise<number[][]> {
+  return view.evaluate((v, row) => {
+    const root = v.shadowRoot!;
+    const c = root.querySelector("canvas")!;
+    const s = c.width / c.getBoundingClientRect().width;
+    const handle = root.querySelectorAll<HTMLElement>('[part="row-handle"]')[row];
+    const top = Math.round((handle.offsetTop - 28) * s);
+    const d = c.getContext("2d")!.getImageData(0, top, c.width, Math.round(28 * s)).data;
+    const out: number[][] = [];
+    for (let i = 0; i < d.length; i += 4) out.push([d[i], d[i + 1], d[i + 2], d[i + 3]]);
+    return out;
+  }, row);
+}
+
+test("the decode paints SWDIO in the look of who drives each part of its transfers, and SWCLK in none", async ({ page }) => {
+  // The writes' requests and data, then a read's request, are the probe's; their acks and the
+  // read's data the target's. Nothing in either sidecar paints. The bundled one decodes SWD alone;
+  // the other a clock on SWCLK first, which paints nothing, so SWD's paint is the second
+  // analysis's.
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", LONG_PLAIN], { encoding: "utf8" }))![0];
+  const sidecar = [
+    'format = "tickwave-annotations/1.1"',
+    `recording_id = "${id}"`,
+    "",
+    "[[decode]]",
+    'id = "clock"',
+    'decoder = "clock"',
+    "version = 1",
+    'inputs = { clock = "SWCLK" }',
+    "",
+    "[[decode]]",
+    'id = "wire"',
+    'decoder = "swd"',
+    "version = 1",
+    'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }',
+  ].join("\n");
+  await page.route("**/fixtures/clock-first.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  const style = encodeURIComponent("--tickwave-role-probe: rgb(0, 0, 230); --tickwave-role-target: rgb(230, 0, 0)");
+  const count = (px: number[][], [r, g, b]: number[]) => px.filter((p) => p[3] > 200 && Math.abs(p[0] - r) < 30 && Math.abs(p[1] - g) < 30 && Math.abs(p[2] - b) < 30).length;
+  for (const query of [`src=${LONG}`, `src=${LONG_PLAIN}&annotations=fixtures/clock-first.annotations.toml`]) {
+    await page.goto("about:blank");
+    const view = await open(page, `${query}&window=0%2060000&style=${style}`);
+    expect(await view.evaluate((v) => v.shadowRoot!.querySelectorAll('[part="row-handle"]').length), query).toBe(2);
+    const [swclk, swdio] = [await rowPixels(view, 0), await rowPixels(view, 1)];
+    expect([count(swdio, [0, 0, 230]) > 50, count(swdio, [230, 0, 0]) > 50], query).toEqual([true, true]);
+    expect([count(swclk, [0, 0, 230]), count(swclk, [230, 0, 0])], query).toEqual([0, 0]);
+  }
+});
+
+test("the pointer washes the box it is on without a plot draw, and a click selects the item, outlined in ink, with tickwave-item", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { clears: number };
+    w.clears = 0;
+    const clear = CanvasRenderingContext2D.prototype.clearRect;
+    CanvasRenderingContext2D.prototype.clearRect = function (...a) {
+      w.clears++;
+      return clear.apply(this, a);
+    };
+  });
+  // The panel the click opens under the rows, so the plot keeps its width and the outline its place.
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("--tickwave-panel-beside: none")}`);
+  const box = await canvasBox(view);
+  const x = await xOf(view, 377_120_000);
+  const top = await laneTop(view, 0);
+  const wash = view.locator(".box-wash");
+  // Onto the box along its lane from before the transfer, where the lane draws nothing: the wash
+  // comes, and the plot draws nothing for it.
+  await page.mouse.move(box.x + (await xOf(view, 377_010_000)), box.y + top + 12);
+  await expect(wash).toBeHidden();
+  await settled(view);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const clears = () => page.evaluate(() => (window as unknown as { clears: number }).clears);
+  const drawn = await clears();
+  await page.mouse.move(box.x + x, box.y + top + 12);
+  await expect(wash).toBeVisible();
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  expect(await clears()).toBe(drawn);
+  // Over the box under the pointer, inside the lane's first row.
+  const at = (await wash.boundingBox())!;
+  expect(at.x <= box.x + x && box.x + x <= at.x + at.width, JSON.stringify(at)).toBe(true);
+  expect(at.y >= box.y + top && at.y + at.height <= box.y + top + 24, JSON.stringify(at)).toBe(true);
+  const edge = () => pixels(view, x, top + 4, 1, 1);
+  const unselected = (await edge())[0];
+  await view.evaluate((v) => {
+    const items: unknown[] = [];
+    (window as unknown as { items: unknown[] }).items = items;
+    v.addEventListener("tickwave-item", (e) => items.push((e as CustomEvent).detail));
+  });
+  await page.mouse.click(box.x + x, box.y + top + 12);
+  const items = () => page.evaluate(() => (window as unknown as { items: unknown[] }).items);
+  await expect.poll(async () => (await items()).length).toBe(1);
+  const detail = (await items())[0] as { citation: string; analysis: string; kind: string; start: number; end: number; label: string };
+  expect(detail).toMatchObject({ analysis: "wire", kind: "transfer", label: READ_LABEL });
+  expect(detail.citation).toMatch(/^wire\/transfer\/377\d{6}$/);
+  expect(detail.start).toBeLessThan(detail.end);
+  expect(await view.evaluate((v) => (v as unknown as { selectedItem: unknown }).selectedItem)).toEqual(detail);
+  // The outline, two pixels of ink, darker than the box's own.
+  await expect.poll(async () => (await edge())[0][3]).toBeGreaterThan(unselected[3]);
+});
+
+test("a view without [[decode]] tables loads neither the decode worker nor its module", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(r.url()));
+  await open(page, `src=${PLAIN}`);
+  expect(asked.filter((u) => u.includes("tickwave-decode"))).toEqual([]);
+  // The same page with a decoded view loads both, so the check sees a worker's requests.
+  await page.goto("about:blank");
+  await open(page, `src=${RECORD}`);
+  expect(asked.filter((u) => /tickwave-decode(-worker\.js|\.wasm)$/.test(u)).length).toBe(2);
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("a tap on a box selects its item", async ({ page }) => {
+    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+    const box = await canvasBox(view);
+    const x = await xOf(view, 377_120_000);
+    const top = await laneTop(view, 0);
+    await page.touchscreen.tap(box.x + x, box.y + top + 12);
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { label: string } | null }).selectedItem?.label ?? null)).toBe(READ_LABEL);
+  });
+});
+
+test("quick pans ask the decode worker for each pan's window at once: it drops the windows they supersede, and the tracks settle on the last", async ({ page }) => {
+  // SWD and ADIv5 on swd-long, with no record: each window is decoded ahead of the pass.
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", LONG_PLAIN], { encoding: "utf8" }))![0];
+  const sidecar = [
+    'format = "tickwave-annotations/1.1"',
+    `recording_id = "${id}"`,
+    "",
+    "[[decode]]",
+    'id = "wire"',
+    'decoder = "swd"',
+    "version = 1",
+    'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }',
+    "",
+    "[[decode]]",
+    'id = "adi"',
+    'decoder = "adiv5"',
+    "version = 1",
+    'inputs = { transfers = { analysis = "wire" } }',
+  ].join("\n");
+  await page.route("**/fixtures/pans.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  // Each window the view asks the decode worker for, and each reply, as they pass.
+  await page.addInitScript(() => {
+    type Seen = { at: number; id: number; ask?: [number, number]; reply?: string };
+    const seen: Seen[] = [];
+    (window as unknown as { traffic: Seen[] }).traffic = seen;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+      const all = (m as { op?: string; requests?: unknown[] })?.op === "batch" ? (m as { requests: unknown[] }).requests : [m];
+      for (const r of all as { op?: string; id: number; window?: { start: number; end: number } }[]) {
+        if (r?.op === "window") seen.push({ at: performance.now(), id: r.id, ask: [r.window!.start, r.window!.end] });
+      }
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    } as typeof Worker.prototype.postMessage;
+    const handler = Object.getOwnPropertyDescriptor(Worker.prototype, "onmessage")!;
+    Object.defineProperty(Worker.prototype, "onmessage", {
+      ...handler,
+      set(this: Worker, f: ((e: MessageEvent) => void) | null) {
+        handler.set!.call(this, (e: MessageEvent) => {
+          const d = e.data as { id?: number; ok?: boolean; name?: string; push?: string } | null;
+          if (d && d.id !== undefined && d.push === undefined) seen.push({ at: performance.now(), id: d.id, reply: d.ok ? "answered" : (d.name ?? "failed") });
+          f?.(e);
+        });
+      },
+    });
+  });
+  const [start, span] = [24_000_000, 600_000];
+  const view = await open(page, `src=${LONG_PLAIN}&annotations=fixtures/pans.annotations.toml&window=${start}%20${start + span}`);
+  type Seen = { at: number; id: number; ask?: [number, number]; reply?: string };
+  const traffic = () => page.evaluate(() => (window as unknown as { traffic: Seen[] }).traffic);
+  await page.evaluate(() => ((window as unknown as { traffic: Seen[] }).traffic.length = 0));
+  // Four pans of half a window each, a frame apart: the view asks once a frame, for where it is
+  // going.
+  await view.locator(".plot").focus();
+  for (let k = 0; k < 4; k++) {
+    await page.keyboard.press("Shift+ArrowRight");
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  }
+  await settled(view);
+  const seen = await traffic();
+  const asks = seen.filter((e) => e.ask);
+  const replyTo = (a: Seen) => seen.find((e) => e.reply !== undefined && e.id === a.id)!;
+  expect(asks.length).toBeGreaterThan(1);
+  expect(asks.at(-1)!.ask![0], "the last asked for is where the view went").toBe(start + 2 * span);
+  // A window asked for while the one before it is out, not once it is answered.
+  expect(asks.some((a, k) => k > 0 && a.at < replyTo(asks[k - 1]).at)).toBe(true);
+  for (const a of asks.slice(0, -1)) expect(["answered", "AbortError"]).toContain(replyTo(a).reply);
+  expect(replyTo(asks.at(-1)!).reply).toBe("answered");
+});

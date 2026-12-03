@@ -4,17 +4,25 @@
 //!
 //!     cargo run -p escapement-tickwave-import --example reshift -- IN OUT SHIFT
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use clap::Parser;
 use escapement_tickwave_format::encode::{Bundle, Options, encode};
 use escapement_tickwave_import::recording::{read_bundled, rewrite_check};
 
+#[derive(Parser)]
+struct Args {
+    input: PathBuf,
+    output: PathBuf,
+    /// The finest overview level's shift, for every channel.
+    shift: u8,
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let [input, output, shift] = args.as_slice() else {
-        return Err("usage: reshift IN OUT SHIFT".into());
-    };
-    let input: Arc<dyn escapement_tickwave_import::input::Input> = Arc::new(std::fs::read(input)?);
+    let args = Args::parse();
+    let input: Arc<dyn escapement_tickwave_import::input::Input> =
+        Arc::new(std::fs::read(&args.input)?);
     if let Some(why) = rewrite_check(&*input, "reshifting")? {
         return Err(why.into());
     }
@@ -24,10 +32,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         o.title = header.title.clone();
         o.meta = header.meta.clone();
         o.analog = header.channels.iter().map(|c| c.coding()).collect();
-        o.overview_shift = Some(shift.parse()?);
+        o.overview_shift = Some(args.shift);
         o.bundle = bundled.map(Bundle::Files);
         o
     })?;
-    std::fs::write(output, out)?;
+    std::fs::write(&args.output, out)?;
     Ok(())
 }

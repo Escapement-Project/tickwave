@@ -1,7 +1,7 @@
 // The worker that holds the WASM decoder and every recording the page has opened. The page posts
 // requests; each answer goes back with its arrays transferred, not copied.
 
-import init, { footerStart, Recording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
+import init, { cutOff, footerStart, Recording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
 import { FileBytes, HttpBytes, type Bytes } from "./bytes.ts";
 import { handJson } from "./hand.ts";
 import { Opened, setCacheBytes, type WasmApi } from "./opened.ts";
@@ -11,7 +11,7 @@ let api: Promise<WasmApi> | null = null;
 // By import.meta.url, never self.location: a page on another origin runs this module from a blob
 // of its own (client.ts), so self.location is that blob.
 const loadApi = () =>
-  (api ??= init({ module_or_path: new URL("./tickwave.wasm", import.meta.url) }).then(() => ({ footerStart, Recording })));
+  (api ??= init({ module_or_path: new URL("./tickwave.wasm", import.meta.url) }).then(() => ({ footerStart, cutOff, Recording })));
 
 const opened = new Map<string, Promise<Opened>>();
 const running = new Map<number, AbortController>();
@@ -59,8 +59,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
     case "overview":
       return (await recording(m.key)).overview(m.channel, m.start, m.end, m.maxBucket, signal);
     case "sidecar": {
-      const r = await recording(m.key);
-      const { hand, names, texts } = await sidecar(m.url, signal);
+      // The page posts the open first, so the recording is opening, or open.
+      const [r, { hand, names, texts }] = await Promise.all([recording(m.key), sidecar(m.url, signal)]);
       return { json: r.resolveAnnotations(hand, names, texts, m.recordingFile), names };
     }
     case "resolve":
@@ -74,9 +74,15 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
     case "includes":
       if (m.url) return handJson(await fetchText(m.url, signal), decodeURIComponent(new URL(m.url).pathname)).include;
       return handJson(m.hand ?? "", m.where).include;
+    case "tail":
+      return (await recording(m.key)).tail();
     case "bundled":
       // Read the first time a view asks: a first draw reads nothing past the footer.
       return (await recording(m.key)).annotations(m.span, signal);
+    case "bundleHand":
+      return (await recording(m.key)).bundleHand(signal);
+    case "bundledText":
+      return (await recording(m.key)).textAnnotations(m.hand, signal);
   }
 }
 

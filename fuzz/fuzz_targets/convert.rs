@@ -29,7 +29,6 @@ fuzz_target!(|data: &[u8]| {
     let settings = Settings {
         level: 1,
         block_kib: 1 + u32::from(knob & 7),
-        codes: knob & 8 != 0,
         ..Settings::default()
     };
     let open: Open<'_> = match kind % 3 {

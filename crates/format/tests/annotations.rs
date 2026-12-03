@@ -126,7 +126,9 @@ fn included(text: &str) -> Vec<Included<'_>> {
 
 #[test]
 fn resolves_hand_written_generated_and_refs() {
-    let got = resolve(HAND, &included(GENERATED), &header(), Some("rec.tickwave")).unwrap();
+    let got = resolve(HAND, &included(GENERATED), &header(), Some("rec.tickwave"))
+        .unwrap()
+        .annotations;
     let ids: Vec<&str> = got.iter().map(|a| a.id.as_str()).collect();
     // Sidecar order, not time order: the generated misread at 412,000 comes before the drive at
     // 400,000 because its file lists it first.
@@ -178,7 +180,9 @@ fn included_files_follow_the_include_list_not_the_callers_order() {
             text: b,
         },
     ];
-    let got = resolve(&hand, &given, &header(), Some("rec.tickwave")).unwrap();
+    let got = resolve(&hand, &given, &header(), Some("rec.tickwave"))
+        .unwrap()
+        .annotations;
     let ids: Vec<&str> = got.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(
         ids,
@@ -317,6 +321,56 @@ fn includes_must_match() {
     );
 }
 
+/// Each of a sidecar's parts is held to its rules one way each: a file given that the TOML file
+/// doesn't include, an included file with nothing in it or of another format, a generated line
+/// that names a ref, and a hand-written annotation with no start or an end that isn't a time.
+#[test]
+fn each_part_of_a_sidecar_is_held_to_its_rules() {
+    let not_listed = HAND.replace("include = [\"rec.wire_swd.jsonl\"]\n", "");
+    let found = resolve(&not_listed, &included(GENERATED), &header(), None).unwrap_err();
+    assert_problem(&found, "rec.wire_swd.jsonl: provided but not included");
+    assert_problem(&problems(HAND, "\n\n"), "rec.wire_swd.jsonl: empty");
+    let other = GENERATED.replace(
+        "\"format\": \"tickwave-annotations/1\"",
+        "\"format\": \"tickwave-annotations/2\"",
+    );
+    assert_problem(
+        &problems(HAND, &other),
+        "rec.wire_swd.jsonl: format \"tickwave-annotations/2\", not",
+    );
+    let referring = format!(
+        "{GENERATED}{{\"id\": \"again/1\", \"ref\": \"misread/412000\", \"start\": 1000}}\n"
+    );
+    assert_problem(
+        &problems(HAND, &referring),
+        "only hand-written annotations take a ref",
+    );
+    let unstarted = HAND.replace("start = \"317.858 us\"\n", "");
+    assert_problem(&problems(&unstarted, GENERATED), "no start");
+    let untimed = HAND.replace("end = \"317.95 us\"", "end = \"317.95 parsecs\"");
+    assert_problem(&problems(&untimed, GENERATED), "end: ");
+}
+
+/// A ref's own fields stand over its target's: a channel list given, a label given.
+#[test]
+fn a_refs_own_fields_stand_over_its_targets() {
+    let hand = HAND.replace(
+        "label = \"Misreads at 25 MHz\"\n",
+        "label = \"Misreads at 25 MHz\"\nchannels = [\"SWCLK\"]\n",
+    );
+    let checked = resolve(&hand, &included(GENERATED), &header(), Some("rec.tickwave")).unwrap();
+    let a = (checked.annotations.iter())
+        .find(|a| a.id == "first-misread")
+        .unwrap();
+    assert_eq!(a.channels, ["SWCLK"], "not the target's SWDIO");
+    assert_eq!(a.label.as_deref(), Some("Misreads at 25 MHz"));
+    assert_eq!(
+        (a.start, a.end),
+        (412_000, Some(412_900)),
+        "the target's span"
+    );
+}
+
 #[test]
 fn the_file_name_must_match_when_known() {
     let found = resolve(
@@ -361,7 +415,9 @@ fn values(a: &escapement_tickwave_format::annotations::Annotation) -> Option<Vec
 
 #[test]
 fn values_resolve_and_an_alias_takes_its_targets() {
-    let got = resolve(HAND, &included(GENERATED), &header(), Some("rec.tickwave")).unwrap();
+    let got = resolve(HAND, &included(GENERATED), &header(), Some("rec.tickwave"))
+        .unwrap()
+        .annotations;
     assert_eq!(values(&got[0]), Some(vec![("rate", "26.7 MHz")]));
     // The alias states none of its own, so it takes the generated annotation's.
     assert_eq!(
@@ -400,7 +456,10 @@ fn values_are_a_decimal_and_its_unit_under_a_plain_name() {
             &header(),
             None,
         );
-        assert_eq!(values(&got.unwrap()[0]), Some(vec![("read_data2", good)]));
+        assert_eq!(
+            values(&got.unwrap().annotations[0]),
+            Some(vec![("read_data2", good)])
+        );
     }
     for bad in [
         "50MHz",
@@ -611,7 +670,7 @@ fn later(minor: &str) -> (String, String) {
     let hand = HAND.replace(
         "format = \"tickwave-annotations/1\"",
         &format!("format = \"tickwave-annotations/1.{minor}\""),
-    ) + "\n[[decode]]\nanalysis = \"swd\"\nbinding = { clock = \"SWCLK\" }\n";
+    ) + "\n[[chart]]\nseries = \"rate\"\nby = { channel = \"SWCLK\" }\n";
     let generated = GENERATED.replacen(
         "{\"format\": \"tickwave-annotations/1\", ",
         &format!("{{\"format\": \"tickwave-annotations/1.{minor}\", \"schema\": 3, "),
@@ -623,7 +682,7 @@ fn later(minor: &str) -> (String, String) {
 #[test]
 fn a_later_minor_version_reads_as_this_one_without_what_it_adds() {
     let want = resolve(HAND, &included(GENERATED), &header(), Some("rec.tickwave")).unwrap();
-    let (hand, generated) = later("1");
+    let (hand, generated) = later("2");
     let got = resolve(
         &hand,
         &included(&generated),
@@ -668,21 +727,23 @@ fn roles_of(hand: &str) -> Vec<escapement_tickwave_format::annotations::Role> {
 /// knows, or of a later one holding nothing new, gets no note.
 #[test]
 fn what_this_reader_leaves_out_of_a_later_minor_version_is_noted() {
-    let (hand, generated) = later("1");
+    let (hand, generated) = later("2");
     let want = [
-        "the TOML file: \"tickwave-annotations/1.1\" is newer than this reader, which leaves out decode",
-        "rec.wire_swd.jsonl: \"tickwave-annotations/1.1\" is newer than this reader, which leaves out schema",
+        "the TOML file: \"tickwave-annotations/1.2\" is newer than this reader, which leaves out chart",
+        "rec.wire_swd.jsonl: \"tickwave-annotations/1.2\" is newer than this reader, which leaves out schema",
     ];
     assert_eq!(notes(&hand, &included(&generated)), want);
     let json = serde_json::to_string(&toml::from_str::<toml::Value>(&hand).unwrap()).unwrap();
     assert_eq!(notes_json(&json, &included(&generated)), want);
     let bare = HAND.replace(
         "format = \"tickwave-annotations/1\"",
-        "format = \"tickwave-annotations/1.1\"",
+        "format = \"tickwave-annotations/1.2\"",
     );
     assert!(notes(&bare, &included(GENERATED)).is_empty());
-    let (hand, generated) = later("0");
-    assert!(notes(&hand, &included(&generated)).is_empty());
+    for known in ["0", "1"] {
+        let (hand, generated) = later(known);
+        assert!(notes(&hand, &included(&generated)).is_empty(), "{known}");
+    }
     assert!(notes(HAND, &included(GENERATED)).is_empty());
 }
 
@@ -724,14 +785,15 @@ fn later_inside(minor: &str) -> (String, String) {
 /// version each is a problem, as an unknown top-level key is.
 #[test]
 fn a_later_minor_versions_keys_inside_the_files_are_left_out_and_noted() {
-    let (hand, generated) = later_inside("1");
+    let (hand, generated) = later_inside("2");
     let got = resolve(
         &hand,
         &included(&generated),
         &header(),
         Some("rec.tickwave"),
     )
-    .unwrap();
+    .unwrap()
+    .annotations;
     let ids: Vec<&str> = got.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(
         ids,
@@ -761,7 +823,8 @@ fn a_later_minor_versions_keys_inside_the_files_are_left_out_and_noted() {
             &header(),
             Some("rec.tickwave")
         )
-        .unwrap(),
+        .unwrap()
+        .annotations,
         got
     );
     let (declared, refused) = roles(&hand, &included(&generated));
@@ -770,10 +833,10 @@ fn a_later_minor_versions_keys_inside_the_files_are_left_out_and_noted() {
     assert_eq!(names, ["probe", "target"]);
     assert_eq!(view(&hand, &header()), Ok(Some(Default::default())));
     let want = [
-        "the TOML file: \"tickwave-annotations/1.1\" is newer than this reader, which leaves out \
+        "the TOML file: \"tickwave-annotations/1.2\" is newer than this reader, which leaves out \
          annotation.confidence, annotation.measure.what \"duty\", annotation.measure.window, \
-         decode, role.glow, view.zoom",
-        "rec.wire_swd.jsonl: \"tickwave-annotations/1.1\" is newer than this reader, which leaves \
+         chart, role.glow, view.zoom",
+        "rec.wire_swd.jsonl: \"tickwave-annotations/1.2\" is newer than this reader, which leaves \
          out annotation.confidence, annotation.measure.what \"skew\", role.shade, schema",
     ];
     assert_eq!(notes(&hand, &included(&generated)), want);
@@ -787,7 +850,7 @@ fn a_later_minor_versions_keys_inside_the_files_are_left_out_and_noted() {
     assert_eq!(
         lines_note("rec.wire_swd.jsonl", &generated, &left).as_deref(),
         Some(
-            "rec.wire_swd.jsonl: \"tickwave-annotations/1.1\" is newer than this reader, which \
+            "rec.wire_swd.jsonl: \"tickwave-annotations/1.2\" is newer than this reader, which \
              leaves out annotation.confidence"
         )
     );
@@ -859,7 +922,9 @@ fn a_measure_on_a_channel_of_a_kind_this_version_doesnt_know_is_not_refused() {
     h.channels[0].data = ChannelKind::Other {
         kind: "events".into(),
     };
-    let got = resolve(HAND, &included(GENERATED), &h, Some("rec.tickwave")).unwrap();
+    let got = resolve(HAND, &included(GENERATED), &h, Some("rec.tickwave"))
+        .unwrap()
+        .annotations;
     assert_eq!(got[0].measure.as_ref().unwrap().channel, "SWCLK");
     // An analog channel's is refused, as ever.
     let hand = HAND.replace(r#"channel = "SWCLK", what"#, r#"channel = "V", what"#);
@@ -876,7 +941,7 @@ fn a_measure_on_a_channel_of_a_kind_this_version_doesnt_know_is_not_refused() {
 fn a_key_named_twice_in_a_generators_line_is_refused_whatever_the_version() {
     let line = r#"{"id": "misread/412000", "kind": "misread", "start": 412000, "end": 412900, "channels": ["SWDIO"], "label": "parity wrong", "values": {"read_data": "24.9 MHz", "asked": "25 MHz"}}"#;
     assert!(GENERATED.contains(line));
-    for minor in ["", ".1"] {
+    for minor in ["", ".2"] {
         let generated = GENERATED.replacen(
             "tickwave-annotations/1\"",
             &format!("tickwave-annotations/1{minor}\""),
@@ -912,11 +977,13 @@ fn a_key_named_twice_in_a_generators_line_is_refused_whatever_the_version() {
 /// A key this reader doesn't know, in a file of a version it knows, is still a mistake.
 #[test]
 fn an_unknown_key_at_this_minor_version_is_refused() {
-    let (hand, generated) = later("0");
-    assert_problem(&problems(&hand, GENERATED), "unknown field `decode`");
-    assert_problem(&problems(HAND, &generated), "unknown field `schema`");
-    let bare = HAND.to_string() + "\n[[decode]]\nanalysis = \"swd\"\n";
-    assert_problem(&problems(&bare, GENERATED), "unknown field `decode`");
+    for known in ["0", "1"] {
+        let (hand, generated) = later(known);
+        assert_problem(&problems(&hand, GENERATED), "unknown field `chart`");
+        assert_problem(&problems(HAND, &generated), "unknown field `schema`");
+    }
+    let bare = HAND.to_string() + "\n[[chart]]\nseries = \"rate\"\n";
+    assert_problem(&problems(&bare, GENERATED), "unknown field `chart`");
 }
 
 #[test]
@@ -944,9 +1011,78 @@ fn another_major_version_or_a_malformed_minor_is_another_format() {
 /// and never from another format.
 #[test]
 fn a_generator_file_is_named_by_its_head_of_this_major_version_only() {
-    let (_, later) = later("1");
+    let (_, later) = later("2");
     assert_eq!(generator_source(&later).as_deref(), Some("wire_swd"));
     assert_eq!(generator_source(GENERATED).as_deref(), Some("wire_swd"));
     let other = GENERATED.replacen("tickwave-annotations/1", "tickwave-annotations/2", 1);
     assert_eq!(generator_source(&other), None);
+}
+
+/// A hand-written file's include order and annotation count read through `toml_edit` as the
+/// `toml` crate's serde reads them: the same lists and counts, and None for the same files, over
+/// the fixtures' sidecars and files that give either key another shape, or aren't TOML.
+#[test]
+fn include_order_and_count_read_as_the_toml_crate_reads_them() {
+    use escapement_tickwave_format::annotations::{hand_written_count, include_order};
+    #[derive(serde::Deserialize)]
+    struct Include {
+        #[serde(default)]
+        include: Vec<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Annotations {
+        #[serde(default)]
+        annotation: Vec<toml::Value>,
+    }
+    let fixtures = ["identify-swd", "roles"].map(|f| {
+        let path = format!(
+            "{}/../../web/fixtures/{f}.annotations.toml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(path).unwrap()
+    });
+    let mut cases: Vec<String> = fixtures.to_vec();
+    cases.extend(
+        [
+            "",
+            "# nothing\n",
+            "x = 1\n",
+            "include = []\n",
+            "include = ['a.jsonl', \"b.jsonl\"]\n",
+            "\"include\" = ['a.jsonl']\n",
+            "include = 'a.jsonl'\n",
+            "include = [1]\n",
+            "include = ['a.jsonl', 1]\n",
+            "include = [['a.jsonl']]\n",
+            "[[include]]\nx = 1\n",
+            "[include]\na = 'b'\n",
+            "include.a = 'b'\n",
+            "include = ['a']\ninclude = ['b']\n",
+            "include = [\n",
+            "[[annotation]]\nid = 'a'\n\n[[annotation]]\nid = 'b'\n",
+            "annotation = [1, 'x', {}]\n",
+            "annotation = []\n",
+            "annotation = 1\n",
+            "[annotation]\nid = 'a'\n",
+            "annotation.id = 'a'\n",
+            "include = ['a.jsonl']\n\n[[annotation]]\nid = 'a'\n",
+            "[[annotation]]\nid = 'a'\n[annotation.values]\nx = '1'\n",
+            "[[annotation]\n",
+            "a = \n",
+        ]
+        .map(str::to_owned),
+    );
+    let (mut refused, mut read) = (0, 0);
+    for text in &cases {
+        let theirs = toml::from_str::<Include>(text).ok().map(|i| i.include);
+        assert_eq!(include_order(text), theirs, "{text}");
+        let count = toml::from_str::<Annotations>(text)
+            .ok()
+            .map(|a| a.annotation.len());
+        assert_eq!(hand_written_count(text), count, "{text}");
+        refused += usize::from(theirs.is_none()) + usize::from(count.is_none());
+        read += usize::from(theirs.is_some_and(|i| !i.is_empty()))
+            + usize::from(count.is_some_and(|n| n > 0));
+    }
+    assert!(refused > 8 && read > 8, "{refused} refused, {read} read");
 }

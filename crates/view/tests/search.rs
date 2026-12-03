@@ -1,7 +1,6 @@
 //! The probe's searches over a recording: probe.test.ts's async cases, on its recordings written
 //! to files. Expected values are worked by hand there.
 
-use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_format::header::{
@@ -24,36 +23,19 @@ const WHOLE: Known = Known {
 /// would pick, in blocks of `block_bytes`.
 fn digital(edges: &[i64], block_bytes: usize) -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "CLK".into(),
-            source_name: "clk".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new("CLK".into(), DeclaredKind::digital(false))
+                .with_source_name("clk".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 12,
-        requires: Vec::new(),
-    };
-    let mut w = Writer::new(
-        d,
-        WriteOptions {
-            block_bytes,
-            ..WriteOptions::default()
-        },
     )
-    .unwrap();
+    .with_overview_shift(12);
+    let mut w = Writer::new(d, WriteOptions::default().with_block_bytes(block_bytes)).unwrap();
     for &t in edges {
         w.edge(0, t).unwrap();
     }
@@ -145,28 +127,17 @@ fn a_search_past_the_buckets_the_overview_has_reads_the_edges_there() {
     assert_eq!(find(i64::MIN, i64::MAX, true), Some(100));
 
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "CLK".into(),
-            source_name: "clk".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new("CLK".into(), DeclaredKind::digital(false))
+                .with_source_name("clk".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 0,
-        requires: Vec::new(),
-    };
+    );
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     w.edge(0, 10).unwrap();
     w.flush(20).unwrap();

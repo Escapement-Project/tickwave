@@ -12,7 +12,7 @@
     <div>
       <p class="lede">tickwave shows a logic or mixed-signal capture inside a web page, beside the text that cites it.</p>
       <p>It draws digital channels from their edges and analog channels from their samples, on one time axis. A phrase in the text can name a stretch of the capture: point at it to see that stretch, or click it to open the whole capture there. The Escapement Project's pages show their bench's recordings with it.</p>
-      <p class="ways"><a href="open.html">Open a recording</a><a href="#page">See it in a page</a><a href="docs/index.html">All docs</a></p>
+      <p class="ways"><a href="docs/getting-started.html">Get started</a><a href="open.html">Open a recording</a><a href="#page">See it in a page</a><a href="docs/index.html">All docs</a></p>
     </div>
     <div class="product-figure">
       <figure>
@@ -35,9 +35,9 @@
       <li><h3>Annotations</h3><p>A sidecar names spans and points, shown above the channels. Step through one kind of them, such as every WAIT.</p></li>
     </ul>
     <p class="after">Try them on this capture of an SWD bus, from a mixed-signal analyser's two analog inputs at a billion samples a second. The analyser read each sample as an integer code, and the recording stores those codes. One code step is about 2.5 mV, so a readout stops at the millivolt.</p>
-    <noscript><p class="quiet">The view needs JavaScript. Its recording is <a href="fixtures/swd50-cut.tickwave" download>swd50-cut.tickwave</a>.</p></noscript>
-    <tickwave-view id="analog" src="fixtures/swd50-cut.tickwave" channels="SWCLK SWDIO" window="0 ns 10 us" open></tickwave-view>
-    <p><a href="open.html?src=fixtures/swd50-cut.tickwave">Open the capture in the viewer</a></p>
+    <noscript><p class="quiet">The view needs JavaScript. Its recording is <a href="fixtures/session50-cut.tickwave" download>session50-cut.tickwave</a>.</p></noscript>
+    <tickwave-view id="analog" src="fixtures/session50-cut.tickwave" channels="SWCLK SWDIO" window="0 ns 2 us" open></tickwave-view>
+    <p><a href="open.html?src=fixtures/session50-cut.tickwave">Open the capture in the viewer</a></p>
   </div>
 </section>
 
@@ -66,7 +66,7 @@
     <div class="two">
       <div>
         <p>The page includes one script, and a stylesheet that lays out the closed capture before the script has loaded. The capture and its sidecar of annotations sit beside them as files.</p>
-        <pre><code>&lt;script type="module" src="tickwave.js"&gt;
+        <pre><code class="language-html">&lt;script type="module" src="tickwave.js"&gt;
 &lt;/script&gt;
 &lt;link rel="stylesheet" href="tickwave.css"&gt;
 
@@ -83,7 +83,7 @@
     SWCLK, SWDIO; 4.6 KiB&lt;/span&gt;
 &lt;/tickwave-view&gt;</code></pre>
         <p>The sidecar is a short TOML file. This entry names a transfer an SWD decoder found, and asks for the clock's rate over it:</p>
-        <pre><code>[[annotation]]
+        <pre><code class="language-toml">[[annotation]]
 id = "dpidr-read"
 ref = "swd/read/377094557"
 label = "Reading the debug port's ID register"

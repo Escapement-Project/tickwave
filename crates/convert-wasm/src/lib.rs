@@ -1,7 +1,8 @@
 //! tickwave's converter for the browser: the CLI's conversion, run in a worker over files the
 //! reader picked. JavaScript keeps the files and reads them for it through `tickwaveConvert.read`,
 //! a slice at a time, so a Saleae export larger than WASM's memory still converts. It also edits a
-//! sidecar's hand-written file for the annotation editor.
+//! sidecar's hand-written file for the annotation editor, bundles a sidecar into a recording, and
+//! ranks a filtered list's choices as the viewer's do.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -255,7 +256,6 @@ struct Request {
     block_kib: u32,
     #[serde(default)]
     units: Vec<(String, String)>,
-    codes: bool,
     /// A Saleae export's sample rate as typed, such as `50M`: none to take the rate its files
     /// record, or to infer it.
     #[serde(default)]
@@ -360,7 +360,9 @@ pub fn unzip(request: &str) -> Result<String, JsError> {
 
 /// Applies one edit to a sidecar's hand-written TOML `text` and returns the new text. `op` is
 /// JSON: `{op: "start", recording, recording_id}` on empty text, `{op: "insert" | "replace",
-/// index, fields}`, `{op: "remove", index}` or `{op: "move", from, to}`. Throws with a message
+/// index, fields}`, `{op: "remove", index}`, `{op: "move", from, to}`, or `{op: "decode",
+/// recipe}` or `{op: "decode", tables}`, which puts a recipe's `[[decode]]` tables, or tables
+/// given as JSON, in place of the file's. Throws with a message
 /// when the edit can't be made. Needs nothing from `tickwaveConvert`, so a page can call it from
 /// a worker that never converts.
 #[wasm_bindgen(js_name = editAnnotations)]
@@ -368,9 +370,20 @@ pub fn edit_annotations(text: &str, op: &str) -> Result<String, JsError> {
     escapement_tickwave_format::edit::edit_json(text, op).map_err(js)
 }
 
+/// `choices`, a JSON array of strings, ranked against `typed` as the viewer's filtered lists rank
+/// theirs (`present::rank`): `{order, matched}`, the places of those that match, best first, and
+/// the places of each one's characters that matched. Needs nothing from `tickwaveConvert`.
+#[wasm_bindgen]
+pub fn rank(typed: &str, choices: &str) -> Result<String, JsError> {
+    let choices: Vec<String> = serde_json::from_str(choices).map_err(js)?;
+    let ranked = escapement_tickwave_present::rank(typed, &choices);
+    let (order, matched): (Vec<usize>, Vec<Vec<u32>>) = ranked.into_iter().unzip();
+    serde_json::to_string(&serde_json::json!({"order": order, "matched": matched})).map_err(js)
+}
+
 /// Converts a source as `tickwave convert` does, with the same defaults and checks, so the same
 /// source and settings give the same bytes. `request` is `{kind, files, channels, title, meta,
-/// level, blockKib, units, codes, offsets, keeps}`, as JSON.
+/// level, blockKib, units, rate, offsets, keeps}`, as JSON.
 #[wasm_bindgen]
 pub fn convert(request: &str) -> Result<Converted, JsError> {
     hook();
@@ -381,7 +394,6 @@ pub fn convert(request: &str) -> Result<Converted, JsError> {
         level: r.level,
         block_kib: r.block_kib,
         units: r.units,
-        codes: r.codes,
         offsets: r.offsets,
         keeps: r.keeps,
     };
@@ -532,4 +544,174 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
         report: serde_json::to_string(&report).map_err(js)?,
         file: out.into_inner(),
     })
+}
+
+#[derive(Deserialize)]
+struct BundleRequest {
+    file: FileRef,
+    /// The sidecar's files by name: its hand-written `.toml` file, and files it may include.
+    files: std::collections::BTreeMap<String, String>,
+}
+
+/// A recording with its sidecar's files in it: the recording's first `keep` bytes, then `tail`.
+#[wasm_bindgen]
+pub struct Bundled {
+    keep: f64,
+    tail: Vec<u8>,
+}
+
+#[wasm_bindgen]
+impl Bundled {
+    /// The recording's bytes the copy starts with: none where `tail` is the whole copy.
+    #[wasm_bindgen(getter)]
+    pub fn keep(&self) -> f64 {
+        self.keep
+    }
+
+    /// The copy's bytes after them, copied out of the module.
+    #[wasm_bindgen(getter)]
+    pub fn tail(&self) -> Vec<u8> {
+        self.tail.clone()
+    }
+}
+
+/// Of a sidecar's `files`, by name, those a bundle holds: its hand-written file, its one TOML file,
+/// and those it includes. Refused where they hold no TOML file or more than one, as `tickwave`
+/// refuses a bundled sidecar that holds more than one.
+fn bundled_files(
+    mut files: std::collections::BTreeMap<String, String>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    use escapement_tickwave_format::annotations::{hand_written, include_order};
+    let hand = hand_written(files.keys().map(String::as_str))
+        .map_err(|n| format!("the sidecar holds {n} TOML files, not one hand-written one"))?
+        .to_owned();
+    let included = include_order(&files[&hand]).unwrap_or_default();
+    files.retain(|name, _| *name == hand || included.contains(name));
+    Ok(files)
+}
+
+/// Bundles a sidecar into a recording as `tickwave bundle` does, at the converter's level: a
+/// bundle the recording held is replaced. `request` is `{file: {id, name, size}, files: {name:
+/// text}}`, as JSON; of the files, the hand-written one and those it includes go in, as the CLI
+/// reads only those. Where the recording's annotation parts lie among its data, as a recorder
+/// writes them, the copy is written again whole; else it keeps the recording's bytes up to its old
+/// tail.
+#[wasm_bindgen]
+pub fn bundle(request: &str) -> Result<Bundled, JsError> {
+    use escapement_tickwave_format::bundle::{Tail, bundled_tail};
+    use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
+    use escapement_tickwave_format::recut::Recutter;
+    use escapement_tickwave_format::writer::WriteOptions;
+    hook();
+    let BundleRequest { file, files } = serde_json::from_str(request).map_err(js)?;
+    let files = bundled_files(files).map_err(|e| JsError::new(&e))?;
+    let input = file.input();
+    let len = input.size();
+    let fetch = |at: u64, n: u32| -> Result<Vec<u8>, DecodeError> {
+        if at.checked_add(u64::from(n)).is_none_or(|end| end > len) {
+            return Err(DecodeError::Corrupt(format!(
+                "bytes {at} to {at} + {n} past the recording's end"
+            )));
+        }
+        let mut out = vec![0; n as usize];
+        input.read_at(at, &mut out);
+        Ok(out)
+    };
+    let mut from = len.saturating_sub(FIRST_READ as u64);
+    let footer = loop {
+        let tail = fetch(from, (len - from) as u32).map_err(js)?;
+        match Footer::parse(&tail, len) {
+            Ok(footer) => break footer,
+            Err(DecodeError::NeedFrom(at)) if at < from => from = at,
+            Err(e) => return Err(js(e)),
+        }
+    };
+    let record = fetch(footer.trailer.footer_offset, footer.trailer.footer_len).map_err(js)?;
+    let level = Settings::default().level;
+    match bundled_tail(&record, &footer, files, level, fetch).map_err(js)? {
+        Tail::Append { keep, tail } => {
+            // As `tickwave bundle` checks its copy: the same recording, by its content id.
+            let total = keep + tail.len() as u64;
+            let copy = |at: u64| -> Result<Vec<u8>, DecodeError> {
+                let mut out = if at < keep {
+                    fetch(at, (keep - at) as u32)?
+                } else {
+                    vec![]
+                };
+                out.extend_from_slice(&tail[(at.max(keep) - keep) as usize..]);
+                Ok(out)
+            };
+            let mut from = total.saturating_sub(FIRST_READ as u64);
+            let check = loop {
+                match Footer::parse(&copy(from).map_err(js)?, total) {
+                    Ok(footer) => break footer,
+                    Err(DecodeError::NeedFrom(at)) if at < from => from = at,
+                    Err(e) => return Err(js(e)),
+                }
+            };
+            if check.header.content_id != footer.header.content_id {
+                return Err(JsError::new("bundling changed the content id"));
+            }
+            Ok(Bundled {
+                keep: keep as f64,
+                tail,
+            })
+        }
+        Tail::Recut(files) => {
+            let mut recutter = Recutter::new(WriteOptions::default().with_level(level));
+            recutter.sidecar(files);
+            let mut out = Vec::new();
+            let mut chunk = vec![0; 1 << 20];
+            let mut at = 0;
+            while at < len {
+                let n = (len - at).min(chunk.len() as u64) as usize;
+                input.read_at(at, &mut chunk[..n]);
+                recutter.feed(&chunk[..n]).map_err(js)?;
+                out.extend_from_slice(recutter.output());
+                let written = recutter.output().len();
+                recutter.consume(written);
+                at += n as u64;
+            }
+            out.extend_from_slice(&recutter.finish().map_err(js)?.tail);
+            Ok(Bundled {
+                keep: 0.0,
+                tail: out,
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bundle holds the sidecar's one TOML file and those it includes; a sidecar of no TOML file,
+    /// or two, as a recipe beside it would make, is refused rather than bundled by which name
+    /// sorts first.
+    #[test]
+    fn a_sidecar_bundles_its_one_toml_file_and_what_it_includes() {
+        let files = |names: &[&str]| -> std::collections::BTreeMap<String, String> {
+            let hand = "include = [\"g.jsonl\"]\n";
+            (names.iter())
+                .map(|&n| {
+                    (
+                        n.to_owned(),
+                        if n == "r.annotations.toml" { hand } else { "" },
+                    )
+                })
+                .map(|(n, t)| (n, t.to_owned()))
+                .collect()
+        };
+        let kept = bundled_files(files(&["r.annotations.toml", "g.jsonl", "other.jsonl"]));
+        let names: Vec<String> = kept.unwrap().into_keys().collect();
+        assert_eq!(names, ["g.jsonl", "r.annotations.toml"]);
+        assert_eq!(
+            bundled_files(files(&["a.recipe.toml", "r.annotations.toml", "g.jsonl"])),
+            Err("the sidecar holds 2 TOML files, not one hand-written one".into())
+        );
+        assert_eq!(
+            bundled_files(files(&["g.jsonl"])),
+            Err("the sidecar holds 0 TOML files, not one hand-written one".into())
+        );
+    }
 }

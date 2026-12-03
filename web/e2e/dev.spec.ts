@@ -2,6 +2,7 @@
 // Expected figures are hand-derived from the export (see test/), never read back from the code.
 
 import { test, expect, type Page, type Locator } from "@playwright/test";
+import { fromMenu } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { blockRows, layout, leaves, levelRows, partRows, range } from "../test/layout.ts";
@@ -126,7 +127,7 @@ test.describe("stress fixtures zoomed fully out and fully in", () => {
       await waitReady(page, [id]);
       const view = page.locator(`#${id}`);
       await view.scrollIntoViewIfNeeded();
-      await view.locator(".fit").click();
+      await fromMenu(view, "toolbar", /^Fit the whole capture/);
       await settle(view);
       mkdirSync("screenshots", { recursive: true });
       await view.screenshot({ path: `screenshots/${info.project.name}-${id}-out.png` });
@@ -150,8 +151,11 @@ async function served(tag: string): Promise<{ port: number; url: string; range: 
   return log.filter((e) => new URL(e.url, "http://x").pathname.endsWith(".tickwave"));
 }
 
-// Repeats of a test run side by side: each needs a tag of its own, or they share the server's read count.
-const tagged = (info: { project: { name: string }; repeatEachIndex: number }, what: string) => `${what}-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
+// Tests and their repeats run side by side: each needs a tag of its own, or they share the server's
+// read count. Two that start in one millisecond on two workers differ by the worker's process.
+let tags = 0;
+const tagged = (info: { project: { name: string }; repeatEachIndex: number }, what: string) =>
+  `${what}-${info.project.name}-${info.repeatEachIndex}-${process.pid}-${tags++}-${Date.now()}`;
 
 /** Each read the server logged as [from, to): `bytes=a-b` is [a, b + 1). */
 function ranges(log: { range: string | null }[]): [number, number][] {
@@ -667,6 +671,54 @@ test.describe("the identify view", () => {
     await view.scrollIntoViewIfNeeded();
   });
 
+  test("with both cursors placed, the readout gives each digital channel's periods between them, as a selection's readout gives one's", async ({ page }) => {
+    const view = page.locator("#identify");
+    const box = (await plotOf(view).boundingBox())!;
+    const readout = view.locator(".readout");
+    // The last row's middle, and the axis: every edge is between them, as in the drag below.
+    const row = box.y + box.height - 26 - 14;
+    const [left, right] = [box.x + 70, box.x + box.width - 12];
+    await page.mouse.click(left, row);
+    await page.mouse.click(right, row);
+    const between = (name: string) => readout.locator(".line", { hasText: `${name} from A to B` });
+    // 7643 rising SWCLK edges, so 7642 periods; SWDIO's too.
+    await expect(between("SWCLK")).toContainText("count 7,642");
+    for (const name of ["SWCLK", "SWDIO"]) for (const word of ["count", "min", "median", "max", "clock"]) await expect(between(name)).toContainText(word);
+    // The selection over the same span gives SWCLK's figures alike.
+    const y = box.y + box.height - 10;
+    await page.mouse.move(left, y);
+    await page.mouse.down();
+    await page.mouse.move(right, y, { steps: 8 });
+    await page.mouse.up();
+    const periods = readout.locator(".line", { hasText: "Periods of" });
+    await expect(periods).toContainText("count 7,642");
+    const figures = async (l: typeof periods) => {
+      const t = (await l.textContent()) ?? "";
+      return t.slice(t.indexOf("count"));
+    };
+    expect(await figures(between("SWCLK"))).toBe(await figures(periods));
+  });
+
+  test("coming onto the time axis, the plot says a drag there selects, until the reader has selected there", async ({ page }) => {
+    const view = page.locator("#identify");
+    const box = (await plotOf(view).boundingBox())!;
+    const hint = view.locator(".hint");
+    const [axis, row] = [box.y + box.height - 10, box.y + box.height - 26 - 14];
+    await page.mouse.move(box.x + 300, row);
+    await page.mouse.move(box.x + 300, axis);
+    await expect(hint).toHaveText("Drag along the time axis, or Shift-drag on the plot, to select a span");
+    await expect(hint).toHaveClass(/shown/);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 500, axis, { steps: 4 });
+    await page.mouse.up();
+    await expect(hint).not.toHaveClass(/shown/);
+    await page.mouse.move(box.x + 300, row);
+    await page.mouse.move(box.x + 300, axis);
+    await page.waitForTimeout(300);
+    // Read once: the hint would hide again on its own.
+    expect(await hint.getAttribute("class")).not.toMatch(/shown/);
+  });
+
   test("a drag on the axis selects a span and counts every edge", async ({ page }) => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
@@ -798,7 +850,7 @@ test.describe("the identify view", () => {
     await page.waitForTimeout(200);
     expect(await page.evaluate(() => scrollY)).toBeGreaterThan(scrolled);
     expect(await win()).toEqual(window2);
-    await expect(view.locator(".hint")).toHaveText(/^(Ctrl|Cmd) \+ scroll to zoom$/);
+    await expect(view.locator(".hint")).toHaveText(/^Click the plot and scroll to zoom, or (Ctrl|Cmd) \+ scroll$/);
     await expect(view.locator(".hint")).toHaveCSS("opacity", "1");
     // The keys still pan and zoom.
     await plotOf(view).focus();
@@ -815,6 +867,43 @@ test.describe("the identify view", () => {
     await page.keyboard.press("ArrowDown");
     const window6 = await win();
     expect(window6.end - window6.start).toBeGreaterThan(window5.end - window5.start);
+  });
+
+  test("after a press in the plot the plain wheel zooms about the pointer, until the pointer leaves it; then it scrolls the page again", async ({ page }) => {
+    const view = page.locator("#identify");
+    const box = (await plotOf(view).boundingBox())!;
+    const x = Math.round(box.x + box.width * 0.7);
+    const y = Math.round(box.y + 60);
+    const at = (x: number) => view.evaluate((v, x) => (v as unknown as { tickAt(x: number): number }).tickAt(x), x);
+    const win = () => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
+    const before = await at(x);
+    const window0 = await win();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.up();
+    const scrolled = await page.evaluate(() => scrollY);
+    await page.mouse.wheel(0, -400);
+    await page.waitForTimeout(200);
+    const window1 = await win();
+    expect(window1.end - window1.start).toBeLessThan(window0.end - window0.start);
+    expect(Math.abs((await at(x)) - before)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => scrollY)).toBe(scrolled);
+    // Shift with it still pans.
+    await page.keyboard.down("Shift");
+    await page.mouse.wheel(0, 200);
+    await page.keyboard.up("Shift");
+    await page.waitForTimeout(100);
+    const window2 = await win();
+    expect(window2.start).toBeGreaterThan(window1.start);
+    expect(window2.end - window2.start).toBeCloseTo(window1.end - window1.start, 3);
+    // Out and back in, the plain wheel scrolls the page and says how to zoom.
+    await page.mouse.move(x, box.y - 40);
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, 200);
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => scrollY)).toBeGreaterThan(scrolled);
+    expect(await win()).toEqual(window2);
+    await expect(view.locator(".hint")).toHaveText(/^Click the plot and scroll to zoom, or (Ctrl|Cmd) \+ scroll$/);
   });
 
   test("stepping through one kind reads n of N", async ({ page }) => {
@@ -875,6 +964,21 @@ test("the target's drive draws heavier than the probe's, so the roles differ wit
     const runs = await measure();
     return [(runs[3] ?? 0) > 100, (runs[5] ?? 0) > 100];
   }).toEqual([true, true]);
+});
+
+test.describe("at 390 on a touch screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("a tap on the time axis says a drag there selects", async ({ page }) => {
+    await page.goto("/e2e/pages/view.html?open");
+    const view = page.locator("#v");
+    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+    await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+    const box = (await view.locator(".plot").boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height - 10);
+    await expect(view.locator(".hint")).toHaveText("Drag along the time axis, or Shift-drag on the plot, to select a span");
+    await expect(view.locator(".hint")).toHaveClass(/shown/);
+  });
 });
 
 test.describe("a reference", () => {

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The decode worker, through its page side</title>
+<!--
+  ?from=  an origin to load the page side from, and with it the worker and its module
+-->
+<script type="module">
+const from = new URLSearchParams(location.search).get("from");
+await import(from ? `${from}/dist/e2e-decode.js` : "../../dist/e2e-decode.js");
+window.ready = true;
+</script>
+</head>
+<body>
+</body>
+</html>

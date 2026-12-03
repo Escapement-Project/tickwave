@@ -5,121 +5,39 @@
 //! time against the pass alone, and how long stopping the worker blocks the thread that stops it.
 //!
 //! `cargo run --release -p escapement-tickwave-decoders --example view_times -- REC STACK
-//! [WINDOW] [FPS] [DRAW_MS]`; STACK as `step_times` takes it. Run under `taskset -c 0` for one
-//! core. With `VIEW_TIMES_TRACE` set, the worker prints its progress to stderr each second.
+//! [WINDOW] [FPS] [DRAW_MS]`. Run under `taskset -c 0` for one core. With `VIEW_TIMES_TRACE` set,
+//! the worker prints its progress to stderr each second.
 
-use escapement_tickwave_decode::{
-    AnalysisId, Host, InputSpec, Keeping, Span, Tick, WindowId, name, wire::WireSource,
-};
-use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
+#[path = "times/mod.rs"]
+mod times;
+
+use clap::Parser;
+use escapement_tickwave_decode::{AnalysisId, Host, Keeping, Span, Tick, WindowId};
 use escapement_tickwave_view::{Cache, Recording};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use times::{Error, busy, quantiles, stack};
 
-type Error = Box<dyn std::error::Error + Send + Sync>;
-
-/// The stack, keeping nothing, and its wire analysis.
-fn stack(rec: &Arc<Recording>, kind: &str, window: Tick) -> Result<(Host, AnalysisId), Error> {
-    let channel = |n: &str| rec.channel(n).ok_or_else(|| format!("no {n}"));
-    let wire = |channels: Vec<Option<usize>>| -> Result<InputSpec, Error> {
-        Ok(InputSpec::Wire {
-            source: Box::new(WireSource::with_ports(rec.clone(), channels)?),
-            local: None,
-        })
-    };
-    let mut h = Host::default();
-    let root = match kind {
-        "swd" => {
-            let ports = vec![Some(channel("SWCLK")?), Some(channel("SWDIO")?)];
-            let s = h.add(
-                name("swd"),
-                swd::definition(),
-                wire(ports)?,
-                swd::Swd::factory(window),
-                &[],
-                vec![],
-            )?;
-            let a = h.add(
-                name("adiv5"),
-                adiv5::adi_definition(),
-                InputSpec::Upstream(s),
-                adiv5::Adi::factory(),
-                &[],
-                vec![],
-            )?;
-            h.add(
-                name("mem-ap"),
-                adiv5::mem_definition(),
-                InputSpec::Upstream(a),
-                adiv5::Mem::factory(),
-                &[],
-                vec![],
-            )?;
-            s
-        }
-        "jtag" => {
-            let mut ports: Vec<_> = ["TCK", "TMS", "TDI"]
-                .iter()
-                .map(|n| channel(n).map(Some))
-                .collect::<Result<_, _>>()?;
-            ports.push(rec.channel("TDO"));
-            h.add(
-                name("jtag"),
-                jtag::definition(),
-                wire(ports)?,
-                jtag::Jtag::factory(window),
-                &[],
-                vec![],
-            )?
-        }
-        "cjtag" => {
-            let ports = vec![Some(channel("TCKC")?), Some(channel("TMSC")?)];
-            let c = h.add(
-                name("cjtag"),
-                cjtag::definition(),
-                wire(ports)?,
-                cjtag::Cjtag::factory(window),
-                &[cjtag::assume_qualified(true)],
-                vec![],
-            )?;
-            h.add(
-                name("jtag"),
-                jtag::definition(),
-                InputSpec::Upstream(c),
-                jtag::Jtag::factory(window),
-                &[],
-                vec![],
-            )?;
-            c
-        }
-        _ => return Err(format!("no stack {kind}").into()),
-    };
-    Ok((h, root))
+#[derive(Parser)]
+struct Args {
+    rec: PathBuf,
+    /// `swd` (SWD, ADIv5 and MEM-AP), `jtag` or `cjtag` (cJTAG with JTAG on it).
+    #[arg(default_value = "swd")]
+    stack: String,
+    /// The wire decoder's window, in ticks.
+    #[arg(default_value_t = 100_000)]
+    window: Tick,
+    /// The UI's frames a second.
+    #[arg(default_value_t = 60.0)]
+    fps: f64,
+    /// How long the UI holds the host each frame, in milliseconds.
+    #[arg(default_value_t = 1.0)]
+    draw_ms: f64,
 }
 
-fn quantiles(v: &mut [Duration]) -> String {
-    if v.is_empty() {
-        return "none".into();
-    }
-    v.sort_unstable();
-    let at = |q: f64| v[((v.len() - 1) as f64 * q) as usize].as_secs_f64() * 1e3;
-    format!(
-        "n {}  p50 {:.3}  p90 {:.3}  p99 {:.3}  max {:.3} ms",
-        v.len(),
-        at(0.5),
-        at(0.9),
-        at(0.99),
-        at(1.0)
-    )
-}
-
-fn busy(d: Duration) {
-    let t = Instant::now();
-    while t.elapsed() < d {
-        std::hint::spin_loop();
-    }
-}
+const QUANTILES: [f64; 3] = [0.5, 0.9, 0.99];
 
 /// What the UI asks of the worker, and what the worker reports back.
 #[derive(Default)]
@@ -197,23 +115,22 @@ fn work(
 }
 
 fn main() -> Result<(), Error> {
-    let args: Vec<String> = std::env::args().collect();
-    let path = args.get(1).ok_or("give a recording")?;
-    let kind = args.get(2).map_or("swd", String::as_str);
-    let arg = |k: usize, d: f64| args.get(k).and_then(|a| a.parse().ok()).unwrap_or(d);
-    let window = arg(3, 100_000.0) as Tick;
-    let fps = arg(4, 60.0);
-    let draw = Duration::from_secs_f64(arg(5, 1.0) / 1e3);
+    let args = Args::parse();
+    let (kind, window, fps) = (args.stack.as_str(), args.window, args.fps);
+    let draw = Duration::from_secs_f64(args.draw_ms / 1e3);
     let frame = Duration::from_secs_f64(1.0 / fps);
-    let file = std::fs::File::open(path)?;
+    let file = std::fs::File::open(&args.rec)?;
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20))?);
     let tb = rec.timebase();
     let per_s = tb.num() as f64 / tb.den() as f64;
     let ticks = |s: f64| (s * per_s) as Tick;
-    println!("{path}: {kind}, window {window} ticks, {fps} frames a second, draw {draw:?}");
+    println!(
+        "{}: {kind}, window {window} ticks, {fps} frames a second, draw {draw:?}",
+        args.rec.display()
+    );
 
     // The pass alone, keeping nothing, as the baseline.
-    let (mut h, _) = stack(&rec, kind, window)?;
+    let (mut h, _) = stack(&rec, kind, window, false)?;
     let all = Instant::now();
     h.run_until(|_| false)?;
     let alone = all.elapsed();
@@ -222,7 +139,7 @@ fn main() -> Result<(), Error> {
 
     // The same, each analysis tallying what it closes, taken after every step as a view does.
     if std::env::var_os("VIEW_TIMES_TALLY").is_some() {
-        let (mut h, _) = stack(&rec, kind, window)?;
+        let (mut h, _) = stack(&rec, kind, window, false)?;
         let analyses: Vec<AnalysisId> = (0..).map_while(|k| h.index(&format!("{k}"))).collect();
         let ids: Vec<AnalysisId> = ["swd", "adiv5", "mem-ap", "jtag", "cjtag"]
             .iter()
@@ -244,7 +161,7 @@ fn main() -> Result<(), Error> {
         );
     }
 
-    let (mut h, root) = stack(&rec, kind, window)?;
+    let (mut h, root) = stack(&rec, kind, window, false)?;
     h.keep_checkpoints(
         root,
         Keeping::new(ticks(1.0), 64 << 20).with_events(100_000),
@@ -290,9 +207,9 @@ fn main() -> Result<(), Error> {
     worker.join().map_err(|_| "the worker panicked")??;
     let pass = all.elapsed();
     let mut drawn = std::mem::take(&mut asks.lock().map_err(|_| "poisoned")?.drawn);
-    println!("the UI's wait {}", quantiles(&mut waits));
-    println!("frame work {}", quantiles(&mut frames));
-    println!("asked to drawn {}", quantiles(&mut drawn));
+    println!("the UI's wait {}", quantiles(&mut waits, &QUANTILES));
+    println!("frame work {}", quantiles(&mut frames, &QUANTILES));
+    println!("asked to drawn {}", quantiles(&mut drawn, &QUANTILES));
     println!(
         "pass {:.3} s ({:.2}x alone)",
         pass.as_secs_f64(),
@@ -302,7 +219,7 @@ fn main() -> Result<(), Error> {
     // Stopping: a worker stopped at a point in the pass, timed from the stop to its join.
     let mut stops = vec![];
     for k in 0..10u64 {
-        let (h, root) = stack(&rec, kind, window)?;
+        let (h, root) = stack(&rec, kind, window, false)?;
         let host = Arc::new(Mutex::new(h));
         let stop = Arc::new(AtomicBool::new(false));
         let worker = {
@@ -316,6 +233,6 @@ fn main() -> Result<(), Error> {
         worker.join().map_err(|_| "the worker panicked")??;
         stops.push(t.elapsed());
     }
-    println!("stop to joined {}", quantiles(&mut stops));
+    println!("stop to joined {}", quantiles(&mut stops, &QUANTILES));
     Ok(())
 }

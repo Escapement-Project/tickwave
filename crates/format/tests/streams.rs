@@ -19,67 +19,40 @@ use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::repair::{RepairError, repair};
 use escapement_tickwave_format::writer::{Compression, Finish, WriteError, WriteOptions, Writer};
 
-/// verge's channels: V and I, 32-bit codes a pair every 1,500 ticks at 150 MHz, P their product,
-/// and DIO0.
+/// V and I, 32-bit codes, a sample every 1,500 ticks at 150 MHz; P, their product; and DIO0:
+/// verge's channels but for its range flags.
 fn verge() -> Declaration {
     let timebase = Ratio::integer(150_000_000).unwrap();
-    let analog = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(1500).unwrap(),
-            coding: AnalogCoding::Int(IntCoding::new(32, false)),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                Ratio::integer(1500).unwrap(),
+                AnalogCoding::Int(IntCoding::new(32, false)),
+            ),
+        )
+        .with_source_name(name.to_lowercase())
     };
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("V"),
             analog("I"),
-            DeclaredChannel {
-                name: "DIO0".into(),
-                source_name: "dio0".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("DIO0".into(), DeclaredKind::digital(false))
+                .with_source_name("dio0".into()),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("verge".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 17,
-        requires: Vec::new(),
-    }
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_overview_shift(17)
 }
 
 fn options(level: i32) -> WriteOptions {
-    WriteOptions {
-        level,
-        ..WriteOptions::default()
-    }
+    WriteOptions::default().with_level(level)
 }
 
 /// Every record of `file`: its kind, offset and payload, up to the first that is not whole.
@@ -93,7 +66,7 @@ fn records(file: &[u8]) -> Vec<(u8, usize, Vec<u8>)> {
     out
 }
 
-/// Pair `i`'s codes: V about 3.3 V in mV, I stepping in nA.
+/// Sample `i`'s codes: V about 3.3 V in mV, I stepping in nA.
 fn pair(i: u64) -> (u64, u64) {
     (3300 + i % 7, 1_000_000 + (i * 7919) % 100_000)
 }
@@ -212,14 +185,7 @@ fn each_channel_takes_its_own_order_and_refuses_an_item_before_its_promise() {
 /// its items before it close, and those at or after it stay.
 #[test]
 fn a_full_block_closes_only_at_a_promise_and_keeps_what_comes_after_it() {
-    let mut w = Writer::new(
-        verge(),
-        WriteOptions {
-            block_bytes: 16,
-            ..options(3)
-        },
-    )
-    .unwrap();
+    let mut w = Writer::new(verge(), options(3).with_block_bytes(16)).unwrap();
     w.run(0, 0, 0).unwrap();
     w.run(1, 0, 0).unwrap();
     for i in 0..100u64 {
@@ -242,7 +208,7 @@ fn a_full_block_closes_only_at_a_promise_and_keeps_what_comes_after_it() {
         (1, 0, 100),
         "every sample in the open block"
     );
-    // Every item before pair 60's tick is in.
+    // Every item before sample 60's tick is in.
     w.promise(60 * 1500).unwrap();
     let s = w.snapshot();
     let u = open(&s, 0);
@@ -264,7 +230,7 @@ fn a_flush_splits_open_blocks_at_its_tick_and_writes_its_known_through_record_af
     w.run(0, 0, 0).unwrap();
     w.run(1, 0, 0).unwrap();
     w.edge(2, 100).unwrap();
-    // V and I to pair 99, at 148,500, past the flush at 90,000.
+    // V and I to sample 99, at 148,500, past the flush at 90,000.
     for i in 0..100u64 {
         let (v, a) = pair(i);
         w.sample(0, v).unwrap();
@@ -387,9 +353,9 @@ fn a_known_through_record_holds_items_and_not_a_gap_reported_after_it() {
     );
 }
 
-/// verge's capture as its recorder writes it: `seconds` of `rate` pairs a second, flushed every
-/// `flush` pairs, with a pause from `pause.0` to `pause.1` seconds where nothing comes but the
-/// flushes, DIO0 toggling every 250 pairs.
+/// A live capture in verge's channels but for its range flags, as a live recorder writes one:
+/// `seconds` of `rate` samples a second, flushed every `flush` samples, with a pause from
+/// `pause.0` to `pause.1` seconds that only flushes cross, DIO0 toggling every 250 samples.
 fn capture(rate: u64, seconds: u64, flush: u64, pause: (u64, u64)) -> (Vec<u8>, Vec<u64>) {
     let period = 150_000_000 / rate as i64;
     let mut d = verge();
@@ -458,7 +424,7 @@ fn items(file: &[u8]) -> (Vec<Vec<i64>>, Vec<Vec<u64>>) {
 /// cut at the latest known-through record, V and I as long as each other.
 #[test]
 fn a_live_capture_with_a_long_pause_cut_anywhere_recovers_to_a_prefix() {
-    // 1,000 pairs a second for 12 s, flushed every 100 pairs, paused from 3 s to 9 s.
+    // 1,000 samples a second for 12 s, flushed every 100 samples, paused from 3 s to 9 s.
     let (file, ends) = capture(1000, 12, 100, (3, 9));
     let (all_edges, all_samples) = items(&file);
     let mut cuts: Vec<u64> = ends.clone();
@@ -528,11 +494,9 @@ fn a_live_capture_with_a_long_pause_cut_anywhere_recovers_to_a_prefix() {
 fn a_cut_between_a_derived_channels_operands_repairs_without_known_through_records() {
     let mut w = Writer::new(
         verge(),
-        WriteOptions {
-            block_bytes: 400,
-            promise_with_items: true,
-            ..options(3)
-        },
+        options(3)
+            .with_block_bytes(400)
+            .with_promise_with_items(true),
     )
     .unwrap();
     let mut file = w.take_output();
@@ -607,14 +571,7 @@ fn losses_at_either_end_sit_on_the_runs_grid_and_enter_the_content_id() {
             w.sample(1, a)?;
         }
         let lost: BTreeMap<usize, u64> = [(0, after), (1, after)].into();
-        let f = w.finish(
-            length,
-            &[length],
-            Finish {
-                lost_after: lost,
-                ..Finish::default()
-            },
-        )?;
+        let f = w.finish(length, &[length], Finish::default().with_lost_after(lost))?;
         file.extend(f.tail);
         Ok::<_, WriteError>((file, f.header))
     };
@@ -665,10 +622,7 @@ fn losses_at_either_end_sit_on_the_runs_grid_and_enter_the_content_id() {
         .finish(
             10_000,
             &[10_000],
-            Finish {
-                lost_after: [(0, 1)].into(),
-                ..Finish::default()
-            },
+            Finish::default().with_lost_after([(0, 1)].into()),
         )
         .unwrap_err();
     assert!(
@@ -693,35 +647,23 @@ fn losses_at_either_end_sit_on_the_runs_grid_and_enter_the_content_id() {
 #[test]
 fn a_channel_past_the_directory_threshold_gets_directory_pages() {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "D".into(),
-            source_name: "d".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 40,
-        requires: Vec::new(),
-    };
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
+        ],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(40);
     // An edge every 10 ticks, a block each: 70,000 blocks, 18 pages, one directory.
     const N: i64 = 70_000;
     let mut w = Writer::new(
         d,
-        WriteOptions {
-            block_bytes: 1,
-            promise_with_items: true,
-            level: 1,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_block_bytes(1)
+            .with_promise_with_items(true)
+            .with_level(1),
     )
     .unwrap();
     let mut file = w.take_output();
@@ -791,8 +733,8 @@ fn a_channel_past_the_directory_threshold_gets_directory_pages() {
     assert!(err.to_string().contains("depth 1 and 1 entries"), "{err}");
 }
 
-/// Writes verge's layout at 100,000 pairs a second for `seconds`, flushed every second, through
-/// `options`.
+/// Writes V and I samples and a DIO lane, as verge's energy captures have when they record a DIO
+/// pin, at 100,000 samples a second for `seconds`, flushed every second, through `options`.
 fn verge_live(options: WriteOptions, seconds: u64) -> Vec<u8> {
     let mut w = Writer::new(verge(), options).unwrap();
     let mut file = w.take_output();
@@ -866,13 +808,7 @@ fn each_call_compresses_one_slice_and_the_records_leave_in_file_order() {
 #[test]
 fn the_offload_gives_the_bytes_the_spread_gives() {
     let spread = verge_live(options(16), 3);
-    let offloaded = verge_live(
-        WriteOptions {
-            compression: Compression::Offload,
-            ..options(16)
-        },
-        3,
-    );
+    let offloaded = verge_live(options(16).with_compression(Compression::Offload), 3);
     assert!(spread == offloaded, "the offload's bytes differ");
     Index::of_file(&spread).unwrap();
 }
@@ -887,14 +823,7 @@ fn a_derived_channels_operands_close_their_blocks_together() {
         panic!()
     };
     *coding = AnalogCoding::Int(IntCoding::new(16, false));
-    let mut w = Writer::new(
-        d,
-        WriteOptions {
-            block_bytes: 400,
-            ..options(3)
-        },
-    )
-    .unwrap();
+    let mut w = Writer::new(d, options(3).with_block_bytes(400)).unwrap();
     let mut file = w.take_output();
     w.run(0, 0, 0).unwrap();
     w.run(1, 0, 0).unwrap();
@@ -907,7 +836,7 @@ fn a_derived_channels_operands_close_their_blocks_together() {
         }
         file.extend(w.take_output());
     }
-    // I's samples to pair 1,999 and its promise with them; V's stay at pair 999.
+    // I's samples to index 1,999 and its promise with them; V's stay at index 999.
     for i in 1000..2000u64 {
         w.sample(1, pair(i).1).unwrap();
         w.promise_channel(1, (i as i64 + 1) * 1500).unwrap();
@@ -942,35 +871,23 @@ fn a_derived_channels_operands_close_their_blocks_together() {
 #[test]
 fn a_snapshot_reads_only_the_pages_after_those_a_view_holds() {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "D".into(),
-            source_name: "d".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: Some(0),
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 0,
-        requires: Vec::new(),
-    };
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into())
+                .with_overview_shift(Some(0)),
+        ],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    );
     // An edge a block, 2,000 to 4,000 ticks apart, so each overview block of 4,096 one-tick
     // buckets holds a change at its own place and none join a run: past 4,096 of either, a page.
     let mut w = Writer::new(
         d,
-        WriteOptions {
-            block_bytes: 1,
-            promise_with_items: true,
-            level: 1,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_block_bytes(1)
+            .with_promise_with_items(true)
+            .with_level(1),
     )
     .unwrap();
     let mut file = w.take_output();
@@ -1026,14 +943,12 @@ fn a_snapshot_reads_only_the_pages_after_those_a_view_holds() {
 fn a_cut_before_a_high_channels_only_block_repairs_with_it_never_known() {
     let mut d = verge();
     d.derived.clear();
-    d.channels[2].data = DeclaredKind::Digital { initial: true };
+    d.channels[2].data = DeclaredKind::digital(true);
     let mut w = Writer::new(
         d,
-        WriteOptions {
-            block_bytes: 400,
-            promise_with_items: true,
-            ..options(3)
-        },
+        options(3)
+            .with_block_bytes(400)
+            .with_promise_with_items(true),
     )
     .unwrap();
     let mut file = w.take_output();
@@ -1095,14 +1010,7 @@ fn a_partners_promise_closes_a_full_block_that_waited_on_it() {
         panic!()
     };
     *coding = AnalogCoding::Int(IntCoding::new(16, false));
-    let mut w = Writer::new(
-        d,
-        WriteOptions {
-            block_bytes: 400,
-            ..options(3)
-        },
-    )
-    .unwrap();
+    let mut w = Writer::new(d, options(3).with_block_bytes(400)).unwrap();
     w.run(0, 0, 0).unwrap();
     w.run(1, 0, 0).unwrap();
     for i in 0..150u64 {
@@ -1130,11 +1038,7 @@ fn a_partners_promise_closes_a_full_block_that_waited_on_it() {
 fn a_block_tables_short_last_page_is_refused() {
     let mut w = Writer::new(
         verge(),
-        WriteOptions {
-            block_bytes: 1,
-            promise_with_items: true,
-            ..options(3)
-        },
+        options(3).with_block_bytes(1).with_promise_with_items(true),
     )
     .unwrap();
     let mut file = w.take_output();
@@ -1274,11 +1178,7 @@ fn a_converted_file_cut_in_its_finish_repairs_to_the_file_it_was() {
 fn a_channels_items_at_one_tick_share_a_block() {
     let mut w = Writer::new(
         verge(),
-        WriteOptions {
-            block_bytes: 1,
-            promise_with_items: true,
-            ..options(3)
-        },
+        options(3).with_block_bytes(1).with_promise_with_items(true),
     )
     .unwrap();
     let mut file = w.take_output();
@@ -1329,7 +1229,7 @@ fn an_operand_sample_its_partner_never_pairs_is_refused() {
 }
 
 /// Verify takes a file's overview blocks in any order across channels and levels: a live
-/// writer's, flushed each 1,000 pairs, the encoder's of the same content, and the encoder's with
+/// writer's, flushed each 1,000 samples, the encoder's of the same content, and the encoder's with
 /// its overview records moved coarsest first.
 #[test]
 fn verify_takes_the_overview_blocks_of_a_span_in_any_order() {

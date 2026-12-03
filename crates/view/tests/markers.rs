@@ -61,55 +61,34 @@ impl Counted {
 }
 
 fn analog(name: &str) -> DeclaredChannel {
-    DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(10).unwrap(),
-            coding: AnalogCoding::Int(IntCoding {
-                scale: Exact::new(1, 1000),
-                ..IntCoding::new(16, false)
-            }),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    }
+    DeclaredChannel::new(
+        name.into(),
+        DeclaredKind::analog(
+            "V".into(),
+            Ratio::integer(10).unwrap(),
+            AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000))),
+        ),
+    )
+    .with_source_name(name.to_lowercase())
 }
 
 fn digital(name: &str) -> DeclaredChannel {
-    DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    }
+    DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+        .with_source_name(name.to_lowercase())
 }
 
 fn declaration(channels: Vec<DeclaredChannel>, derived: Vec<Derived>) -> Declaration {
     let timebase = Ratio::integer(1000).unwrap();
-    Declaration {
+    Declaration::new(
         timebase,
         channels,
-        derived,
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+    )
+    .with_derived(derived)
+    .with_overview_shift(4)
 }
 
 fn object(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
@@ -147,12 +126,9 @@ fn written(length: i64, marks: &[i64], files: Option<BTreeMap<String, String>>) 
     }
     let bundle = match files {
         Some(files) => Bundle::Files(files),
-        None => Bundle::Generated { stem: "rec".into() },
+        None => Bundle::generated("rec".into()),
     };
-    let finish = Finish {
-        bundle: Some(bundle),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(bundle));
     let mut file = w.take_output();
     file.extend(w.finish(length, &[], finish).unwrap().tail);
     file
@@ -317,13 +293,13 @@ fn a_later_minor_versions_lines_read_without_what_this_version_doesnt_know() {
             .collect();
         (ids, rec.markers_left_out().to_vec())
     };
-    let (ids, left) = bundled(".1");
+    let (ids, left) = bundled(".2");
     assert_eq!(ids, ["beta/x/0", "beta/x/1"]);
     assert_eq!(
         left,
         [
-            "rec.b.jsonl: \"tickwave-annotations/1.1\" is newer than this reader, which leaves out \
-          annotation.confidence, annotation.measure.what \"skew\""
+            "rec.b.jsonl: \"tickwave-annotations/1.2\" is newer than this reader, which leaves out \
+             annotation.confidence, annotation.measure.what \"skew\""
         ]
     );
     let (ids, left) = bundled("");
@@ -529,10 +505,7 @@ fn a_channel_this_version_cant_read_keeps_its_place_and_its_markers_are_left_out
         w.annotation("verge", object(m)).unwrap();
     }
     let mut file = w.take_output();
-    let finish = Finish {
-        bundle: Some(Bundle::Generated { stem: "rec".into() }),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::generated("rec".into())));
     file.extend(w.finish(100, &[100], finish).unwrap().tail);
     let mut header = Footer::parse_file(&file).unwrap().header;
     for c in [0, 2] {
@@ -646,8 +619,8 @@ fn a_later_minor_version_gives_the_same_markers_and_names_what_it_left_out() {
     };
     let known = bundled("tickwave-annotations/1", "");
     let later = bundled(
-        "tickwave-annotations/1.1",
-        "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\n",
+        "tickwave-annotations/1.2",
+        "[[chart]]\nid = \"rate\"\nseries = \"swd\"\n",
     );
     assert_eq!(within(&later, 0..100_000), within(&known, 0..100_000));
     assert_eq!(within(&later, 0..100_000).len(), 2);
@@ -655,8 +628,38 @@ fn a_later_minor_version_gives_the_same_markers_and_names_what_it_left_out() {
     assert_eq!(
         later.markers_left_out(),
         [
-            "the TOML file: \"tickwave-annotations/1.1\" is newer than this reader, which leaves \
-             out decode"
+            "the TOML file: \"tickwave-annotations/1.2\" is newer than this reader, which leaves \
+             out chart"
         ]
     );
+}
+
+/// A bundle's hand-written file is its one TOML file (FORMAT.md, "Annotations"). A bundle that
+/// holds two says so, and neither gives markers, the first by name no more than the other.
+#[test]
+fn a_bundle_holding_two_toml_files_says_so_and_gives_neither_ones_markers() {
+    let plain = written(100_000, &[], Some(BTreeMap::new()));
+    let footer = Footer::parse_file(&plain).unwrap();
+    let id = footer.header.content_id;
+    let hand = |mark: &str| {
+        format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\
+             [[annotation]]\nid = \"{mark}\"\nstart = 30\n"
+        )
+    };
+    let files = BTreeMap::from([
+        ("a.annotations.toml".to_owned(), hand("a")),
+        ("rec.annotations.toml".to_owned(), hand("h")),
+    ]);
+    let file = escapement_tickwave_format::bundle::bundle(&plain, &footer, files, 3).unwrap();
+    let rec = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();
+    let says = "the annotations: the bundled sidecar holds 2 TOML files, not one";
+    assert_eq!(rec.load_markers().unwrap_err().to_string(), says);
+    let err = rec
+        .try_markers(0..100_000, None, 10)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(err, says);
+    assert!(within(&rec, 0..100_000).is_empty());
+    assert!(rec.roles().is_err());
 }

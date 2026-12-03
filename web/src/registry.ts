@@ -2,7 +2,7 @@
 // What reads a URL is up to the loaders registered here: tickwave.js registers one for .tickwave
 // files; the dev page registers one for its fixtures.
 
-import { NONE_DECLARED, type Annotation, type Declared, type Sidecar } from "./annotations.ts";
+import { NONE_DECLARED, type Analysis, type Annotation, type Declared, type Sidecar, type Waiting } from "./annotations.ts";
 import { named, type RecordingInfo, type Source } from "./source.ts";
 
 /** Bundled annotations as far as they are read: a recording's parts are read a range at a time
@@ -19,6 +19,12 @@ export interface BundledRead {
   /** The roles and the stored view the bundle declares, whole before any part is read; none
    * where a loader gives none. */
   readonly declared?: Declared;
+  /** The analyses the bundle's `[[decode]]` tables give, and its hand-written file's aliases of
+   * decoded items, each at the index it takes in `annotations`, where a loader gives them. */
+  readonly analyses?: readonly Analysis[];
+  readonly pending?: readonly Waiting[];
+  /** The bundle's generators' names, where a loader gives them. */
+  readonly generators?: readonly string[];
 }
 
 /** A loader's answer as a sidecar: a list alone declares nothing. */
@@ -39,8 +45,12 @@ export interface Loader {
    * where `span` is null. A loader without it serves `bundled`, whole. */
   bundledIn?(recording: URL, source: Source, span: readonly [number, number] | null): Promise<BundledRead | null>;
   /** The resolved annotations of a sidecar whose hand-written file is `text`, with its includes
-   * beside `base` (or the recording's local files when `base` is null). */
+   * beside `base` (or, when `base` is null, the recording's local files, else the files it
+   * bundles). */
   annotationsText?(text: string, base: URL | null, recording: URL, source: Source): Promise<Annotation[] | Sidecar>;
+  /** The hand-written file of the sidecar bundled into the recording, by name, or null where it
+   * bundles none. */
+  bundledHand?(recording: URL, source: Source): Promise<{ name: string; text: string } | null>;
 }
 
 const loaders: Loader[] = [];
@@ -154,13 +164,19 @@ export function bundledFor(recording: URL): Promise<Sidecar | null> {
   });
 }
 
+/** The hand-written file of the sidecar bundled into the recording, by name, or null. */
+export async function bundledHandFor(recording: URL): Promise<{ name: string; text: string } | null> {
+  const loader = await loaderFor(recording);
+  return loader.bundledHand ? loader.bundledHand(recording, await sourceFor(recording)) : null;
+}
+
 /** The bundled annotations ticks `span` meet, with any read before, or every one where `span` is
  * null; null where the recording bundles none. Not cached here: the loader keeps what it reads. */
 export async function bundledIn(recording: URL, span: readonly [number, number] | null): Promise<BundledRead | null> {
   const loader = await loaderFor(recording);
   if (loader.bundledIn) return loader.bundledIn(recording, await sourceFor(recording), span);
   const whole = await bundledFor(recording);
-  return whole && { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole };
+  return whole && { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending, generators: whole.generators };
 }
 
 /** A span no annotation part meets: a read of a bundled sidecar's annotations for it reads the
@@ -172,6 +188,7 @@ export const BUNDLE_ONLY: readonly [number, number] = [0, 0];
  * parts until something reads their span. */
 export async function prefetch(src: URL, annotations: URL | null): Promise<void> {
   const s = await sourceFor(src);
-  await s.prefetch();
-  await Promise.allSettled([infoFor(src), annotations ? annotationsFor(annotations, src) : bundledIn(src, BUNDLE_ONLY)]);
+  // A sidecar's read goes out beside the head's. A bundled sidecar's waits for the footer, which
+  // bundledIn reads first.
+  await Promise.allSettled([s.prefetch(), infoFor(src), annotations ? annotationsFor(annotations, src) : bundledIn(src, BUNDLE_ONLY)]);
 }

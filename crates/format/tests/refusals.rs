@@ -583,36 +583,26 @@ fn significant_past_17_is_refused_whatever_its_size() {
     assert!(err.contains("floating point"), "{err}");
     // The writer refuses what a reader would, of a channel and of a derived channel.
     let timebase = Ratio::integer(1000).unwrap();
-    let declaration = |channel: Option<u8>, derived: Option<u8>| Declaration {
-        timebase,
-        channels: ["I", "V"]
-            .into_iter()
-            .map(|name| escapement_tickwave_format::header::DeclaredChannel {
-                name: name.into(),
-                source_name: name.to_lowercase(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::ONE,
-                    coding: AnalogCoding::F32,
-                    significant: channel,
-                    phase: None,
-                },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            })
-            .collect(),
-        derived: vec![Derived {
-            significant: derived,
-            ..Derived::multiply("P", "W", "I", "V")
-        }],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 4,
-        requires: Vec::new(),
+    let declaration = |channel: Option<u8>, derived: Option<u8>| {
+        Declaration::new(
+            timebase,
+            ["I", "V"]
+                .into_iter()
+                .map(|name| {
+                    escapement_tickwave_format::header::DeclaredChannel::new(
+                        name.into(),
+                        DeclaredKind::analog("V".into(), Ratio::ONE, AnalogCoding::F32)
+                            .with_significant(channel),
+                    )
+                    .with_source_name(name.to_lowercase())
+                })
+                .collect(),
+            vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        )
+        .with_derived(vec![
+            Derived::multiply("P", "W", "I", "V").with_significant(derived),
+        ])
+        .with_overview_shift(4)
     };
     let refused = |d| match Writer::new(d, WriteOptions::default()) {
         Ok(_) => panic!("taken"),
@@ -777,33 +767,23 @@ fn a_float_the_declaration_s_json_cannot_hold_is_refused() {
         Declaration, DeclaredChannel, DeclaredKind, SourceHeader,
     };
     use escapement_tickwave_format::writer::{WriteError, WriteOptions, Writer};
-    let declaration = |coding, begin_s| Declaration {
-        timebase: Ratio::ONE,
-        channels: vec![DeclaredChannel {
-            name: "V".into(),
-            source_name: "v".into(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: "V".into(),
-                period: Ratio::ONE,
-                coding,
-                significant: None,
-                phase: None,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader {
-            begin_s,
-            ..SourceHeader::new(SourceFormat::Other("t".into()), Ratio::ONE)
-        }],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 10,
-        requires: Vec::new(),
+    let declaration = |coding, begin_s| {
+        Declaration::new(
+            Ratio::ONE,
+            vec![
+                DeclaredChannel::new(
+                    "V".into(),
+                    DeclaredKind::analog("V".into(), Ratio::ONE, coding),
+                )
+                .with_source_name("v".into()),
+            ],
+            vec![{
+                let mut s = SourceHeader::new(SourceFormat::Other("t".into()), Ratio::ONE);
+                s.begin_s = begin_s;
+                s
+            }],
+        )
+        .with_overview_shift(10)
     };
     let codes = |scale, offset| AnalogCoding::Codes {
         bits: 8,
@@ -846,41 +826,24 @@ fn an_annotation_its_bundle_would_not_resolve_is_refused_at_the_call() {
         Declaration, DeclaredChannel, DeclaredKind, SourceHeader,
     };
     use escapement_tickwave_format::writer::{Bundle, Finish, WriteError, WriteOptions, Writer};
-    let channel = |name: &str, data| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data,
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let channel = |name: &str, data| {
+        DeclaredChannel::new(name.into(), data).with_source_name(name.to_lowercase())
     };
-    let d = Declaration {
-        timebase: Ratio::ONE,
-        channels: vec![
-            channel("D", DeclaredKind::Digital { initial: false }),
+    let d = Declaration::new(
+        Ratio::ONE,
+        vec![
+            channel("D", DeclaredKind::digital(false)),
             channel(
                 "V",
-                DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::ONE,
-                    coding: AnalogCoding::F32,
-                    significant: None,
-                    phase: None,
-                },
+                DeclaredKind::analog("V".into(), Ratio::ONE, AnalogCoding::F32),
             ),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("t".into()),
             Ratio::ONE,
         )],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 10,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(10);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     let start = w.take_output();
     let mut take = |source: &str, line: serde_json::Value| -> Result<(), String> {
@@ -955,10 +918,7 @@ fn an_annotation_its_bundle_would_not_resolve_is_refused_at_the_call() {
         json!({"id": "m/1", "start": 3, "end": 9, "channels": ["D"]}),
     )
     .unwrap();
-    let finish = Finish {
-        bundle: Some(Bundle::Generated { stem: "rec".into() }),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::generated("rec".into())));
     let finished = w.finish(5, &[5], finish).unwrap();
     let header = finished.header;
     let mut file = start;
@@ -974,7 +934,9 @@ fn an_annotation_its_bundle_would_not_resolve_is_refused_at_the_call() {
         .filter(|(name, _)| name.ends_with(".jsonl"))
         .map(|(name, text)| escapement_tickwave_format::annotations::Included { name, text })
         .collect();
-    let resolved = resolve(&files["rec.annotations.toml"], &included, &header, None).unwrap();
+    let resolved = resolve(&files["rec.annotations.toml"], &included, &header, None)
+        .unwrap()
+        .annotations;
     let spans: Vec<_> = resolved.iter().map(|a| (a.id.as_str(), a.end)).collect();
     // The span past the length ends there. The generators go in the order of their first
     // annotations, verge's first.

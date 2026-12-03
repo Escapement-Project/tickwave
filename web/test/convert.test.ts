@@ -49,11 +49,11 @@ const CASES: Case[] = [
     args: ["--channel", "digital_4_0=SWCLK", "--channel", "analog_0=VTREF", "--channel", "analog_1=I", "--unit", "I=mA"],
   },
   {
-    name: "swd50-cut as f32, level 3, 64 KiB blocks",
+    name: "swd50-cut, level 3, 64 KiB blocks",
     kind: "saleae",
     source: "saleae/swd50-cut",
-    settings: { channels: [["analog_0", "VTREF"]], codes: false, level: 3, blockKib: 64 },
-    args: ["--channel", "analog_0=VTREF", "--no-codes", "--level", "3", "--block-kib", "64"],
+    settings: { channels: [["analog_0", "VTREF"]], level: 3, blockKib: 64 },
+    args: ["--channel", "analog_0=VTREF", "--level", "3", "--block-kib", "64"],
   },
   {
     name: "identify-swd as version 0, its rate inferred",

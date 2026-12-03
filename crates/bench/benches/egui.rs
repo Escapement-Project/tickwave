@@ -1,27 +1,51 @@
 //! A frame of egui's graph, as instructions and estimated cycles under Callgrind: the trace of I
-//! and DIO0 to DIO3 in lanes, in a window 2,000 points wide, its answer landed and nothing
-//! asked, so the query thread idles and the count is the frame's alone, egui's own work
-//! included. Three frames: verge's layout plain; the same with four painted spans, two of them
-//! dashed; and the plain one moved past what its answer covers, the viewer let go of its file so
-//! nothing is asked, its lanes drawn from their columns over the extent.
+//! and DIO0 to DIO3 in lanes, in a window 2,000 points wide, its answer landed and nothing asked,
+//! so the query thread idles and the count is the frame's alone, egui's own work included. Seven
+//! frames: the bench crate's layout plain; the same with four painted spans, two of them dashed;
+//! the plain one moved past what its answer covers, the viewer let go of its file so nothing is
+//! asked, its lanes drawn from their columns over the extent; and the plain one with the pointer
+//! resting in the trace's row, and on DIO0, where the probe reads, and moved a point in each.
+//!
+//! And `decoded_frame`, a frame of the graph with its decode on the bench's swd-long capture
+//! (`Capture::SwdLong`), drawn as egui's `frame_times` test draws a decode: SWCLK and SWDIO in
+//! lanes under SWD, ADIv5 and MEM-AP's tracks and the side panel, 1,920 points wide, the pass
+//! finished, over 440 reads in the middle, about as crowded as the tracks still draw boxes in.
+//! Its wires painted by who drives them (the default), with the pointer away or resting on a
+//! read's box; and unpainted.
+//!
+//! And `decoded_roles`, the painted frame with SWD's three driver roles each in a colour of the
+//! host's own, as a host with role tokens draws them, so a row's stretches differ: over the 440
+//! reads (`coloured`), where the lanes draw solid, and over 40 of them (`zoomed_40`), where SWDIO
+//! draws its lines.
 use std::hint::black_box;
+use std::ops::Range;
+use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{Pos2, RawInput, Rect, vec2};
-use escapement_tickwave_bench::{CLOCK_HZ, Capture};
-use escapement_tickwave_egui::{Graph, Palette, ViewState, Viewer, Window};
+use escapement_tickwave_bench::{CLOCK_HZ, Capture, SWD_BEFORE, SWD_PERIOD};
+use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_egui::track::ROW;
+use escapement_tickwave_egui::{
+    Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Progress, ViewState, Viewer, Window,
+};
+use escapement_tickwave_view::{Cache, Recording};
 use gungraun::prelude::*;
 use gungraun::{Callgrind, FlamegraphConfig};
 
 const DIR: &str = env!("CARGO_TARGET_TMPDIR");
 const SECOND: i64 = CLOCK_HZ as i64;
 
-/// What a host keeps for its graph.
+/// What a host keeps for its graph, the graph's rect from the last frame, and where the pointer
+/// rests, if it does.
 struct Host {
     ctx: egui::Context,
     viewer: Viewer,
     state: ViewState,
     palette: Palette,
+    rect: Rect,
+    pointer: Option<Pos2>,
 }
 
 fn frame(host: &mut Host) -> egui::FullOutput {
@@ -30,17 +54,25 @@ fn frame(host: &mut Host) -> egui::FullOutput {
         viewer,
         state,
         palette,
+        rect,
+        pointer,
     } = host;
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 900.0))),
+        events: pointer
+            .iter()
+            .map(|&p| egui::Event::PointerMoved(p))
+            .collect(),
         ..RawInput::default()
     };
     ctx.run_ui(input, |ui| {
-        ui.add(
-            Graph::new(viewer, state, palette, 1)
-                .lanes(&[4, 5, 6, 7])
-                .motion(false),
-        );
+        *rect = ui
+            .add(
+                Graph::new(viewer, state, palette, 1)
+                    .lanes(&[4, 5, 6, 7])
+                    .motion(false),
+            )
+            .rect;
     })
 }
 
@@ -73,8 +105,29 @@ fn landed(capture: Capture) -> Host {
         ctx,
         viewer,
         state,
+        rect: Rect::NOTHING,
+        pointer: None,
     };
     settle(&mut host);
+    host
+}
+
+/// `landed`'s, the pointer resting `(across, up)` of the graph's width from its left, and points
+/// up from its foot: in the trace's row, or on a lane, the time axis 24 points and each lane 24.
+fn pointed((capture, across, up): (Capture, f32, f32)) -> Host {
+    let mut host = landed(capture);
+    let r = host.rect;
+    host.pointer = Some(Pos2::new(r.left() + across * r.width(), r.bottom() - up));
+    for _ in 0..5 {
+        frame(&mut host);
+    }
+    host
+}
+
+/// `pointed`'s, the pointer moved a point right in the frame counted.
+fn moved(at: (Capture, f32, f32)) -> Host {
+    let mut host = pointed(at);
+    host.pointer = host.pointer.map(|p| p + vec2(1.0, 0.0));
     host
 }
 
@@ -95,12 +148,238 @@ fn past_around(capture: Capture) -> Host {
 #[bench::plain(args = (Capture::Verge,), setup = landed)]
 #[bench::painted(args = (Capture::Painted,), setup = landed)]
 #[bench::past_around(args = (Capture::Verge,), setup = past_around)]
+#[bench::pointed_trace(args = ((Capture::Verge, 0.5, 400.0),), setup = pointed)]
+#[bench::pointed_lane(args = ((Capture::Verge, 0.5, 108.0),), setup = pointed)]
+#[bench::moved_trace(args = ((Capture::Verge, 0.5, 400.0),), setup = moved)]
+#[bench::moved_lane(args = ((Capture::Verge, 0.5, 108.0),), setup = moved)]
 fn graph_frame(mut host: Host) -> Host {
     black_box(frame(&mut host));
     host
 }
 
-library_benchmark_group!(name = egui_graph, benchmarks = [graph_frame]);
+const SWD: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+label = "SWD"
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+
+[[decode]]
+id = "mem"
+decoder = "mem-ap"
+version = 1
+inputs = { accesses = { analysis = "adi" } }
+"#;
+
+/// Reads of the window, and the read in the window's middle. The plot is 1,448 points wide at this
+/// layout. Over that width, `frame_times` on this capture with SWD and ADIv5 finds 463 transfers
+/// in the widest window that still draws boxes; 440 reads stay under it.
+const WINDOW_READS: i64 = 440;
+const MIDDLE_READ: i64 = 2000;
+/// Ticks a read.
+const READ: i64 = 48 * SWD_PERIOD;
+
+/// What a host keeps for its graph with a decode, and where the pointer rests.
+struct Decoded {
+    host: Host,
+    decode: Decode,
+    state: DecodeState,
+    /// Where the pointer moves at the next frame: it rests there after, as egui's tooltip waits.
+    pointer: Option<Pos2>,
+    painted: bool,
+    /// The frames' clock, a 60th of a second a frame, so a tooltip's delay passes as it would.
+    time: f64,
+}
+
+/// The decoded graph's frame, the pointer moved where it rests; with the plot's ends and the
+/// top of its first track, whether a box's hover text shows, and the window it drew.
+fn decoded(d: &mut Decoded) -> (egui::FullOutput, (f32, f32, f32), bool, Option<Range<i64>>) {
+    let Decoded {
+        host,
+        decode,
+        state,
+        pointer,
+        painted,
+        time,
+    } = d;
+    *time += 1.0 / 60.0;
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 600.0))),
+        events: (pointer.take())
+            .map(egui::Event::PointerMoved)
+            .into_iter()
+            .collect(),
+        time: Some(*time),
+        ..RawInput::default()
+    };
+    let mut drawn = (0.0, 0.0, 0.0);
+    let mut window = None;
+    let out = host.ctx.run_ui(input, |ui| {
+        let graph = Graph::lanes_only(&host.viewer, &mut host.state, &host.palette)
+            .lanes(&[0, 1])
+            .decoded(decode, state)
+            .panel(Place::Beside(360.0));
+        let r = match painted {
+            true => ui.add(graph),
+            false => ui.add(graph.painted(&[])),
+        };
+        if let Some(s) = Graph::shown(&r) {
+            drawn = (
+                s.plot.start,
+                s.plot.end,
+                r.rect.bottom() + ui.spacing().item_spacing.y,
+            );
+            window = Some(s.window);
+        }
+    });
+    let hover = (out.shapes.iter()).any(|c| match &c.shape {
+        egui::Shape::Text(t) => t.galley.text().contains(" for "),
+        _ => false,
+    });
+    (out, drawn, hover, window)
+}
+
+fn finished(d: &Decode) -> bool {
+    matches!(d.progress(), Progress::Running(r) if r.iter().all(|x| x.finished.is_some()))
+}
+
+/// swd-long's decode, its pass finished, its window the reads around the middle one, painted
+/// where `painted`; the pointer on that read's box where `pointed`.
+fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
+    let ctx = egui::Context::default();
+    let path = Capture::SwdLong.path(DIR);
+    let viewer = Viewer::open(&ctx, &path).unwrap();
+    let start = 10 + (SWD_BEFORE + MIDDLE_READ * 48) * SWD_PERIOD - WINDOW_READS / 2 * READ;
+    let mut state = ViewState::default();
+    state.window = Window::At(start..start + WINDOW_READS * READ);
+    let open = move || {
+        let file = std::fs::File::open(&path)?;
+        Ok(Arc::new(Recording::open(
+            Arc::new(file),
+            Cache::new(64 << 20),
+        )?))
+    };
+    let recipe = Recipe::parse(SWD).unwrap();
+    let decode = Decode::start(&ctx, DecodeOptions::default(), registry(), recipe, open);
+    let mut d = Decoded {
+        host: Host {
+            palette: Palette::from_visuals(&egui::Visuals::dark()),
+            ctx,
+            viewer,
+            state,
+            rect: Rect::NOTHING,
+            pointer: None,
+        },
+        decode,
+        state: DecodeState::default(),
+        pointer: None,
+        painted,
+        time: 0.0,
+    };
+    let mut quiet = 0;
+    let mut drawn = (0.0, 0.0, 0.0);
+    for _ in 0..200_000 {
+        drawn = decoded(&mut d).1;
+        let idle = d.host.viewer.answer().is_some() && !d.host.viewer.busy();
+        if idle && finished(&d.decode) {
+            quiet += 1;
+            if quiet == 5 {
+                break;
+            }
+        } else {
+            quiet = 0;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert!(quiet == 5, "the decode never settled");
+    if pointed {
+        // The middle read's box: its middle, in the first of the tracks' rows that holds it.
+        let (left, right, top) = drawn;
+        let w = start..start + WINDOW_READS * READ;
+        let middle = 10 + (SWD_BEFORE + MIDDLE_READ * 48) * SWD_PERIOD + READ / 2;
+        let per = (w.end - w.start) as f32 / (right - left);
+        let x = left + (middle - w.start) as f32 / per;
+        // A second of frames at rest: the box's hover text shows once egui's tooltip delay passes.
+        let on = (0..8).find(|&row| {
+            d.pointer = Some(Pos2::new(x, top + (row as f32 + 0.5) * ROW));
+            (0..60).map(|_| decoded(&mut d).2).last().unwrap()
+        });
+        assert!(on.is_some(), "the pointer rests on no box");
+    }
+    d
+}
+
+// The host is returned, so dropping it, and the decode's and viewer's threads with it, isn't
+// counted.
+#[library_benchmark]
+#[bench::crowded(args = ((true, false),), setup = decoded_landed)]
+#[bench::pointed(args = ((true, true),), setup = decoded_landed)]
+#[bench::unpainted(args = ((false, false),), setup = decoded_landed)]
+fn decoded_frame(mut d: Decoded) -> Decoded {
+    black_box(decoded(&mut d));
+    d
+}
+
+/// `decoded_landed((true, false))` with SWD's driver roles each in a colour of the host's.
+fn coloured(_: ()) -> Decoded {
+    let mut d = decoded_landed((true, false));
+    for (role, c) in [
+        ("probe", egui::Color32::from_rgb(220, 120, 40)),
+        ("target", egui::Color32::from_rgb(40, 160, 220)),
+        ("neither", egui::Color32::from_rgb(150, 150, 150)),
+    ] {
+        let h = escapement_tickwave_view::roles::Host {
+            colour: Some(c),
+            ..Default::default()
+        };
+        d.host.palette.roles.insert(role.to_owned(), h);
+    }
+    for _ in 0..3 {
+        decoded(&mut d);
+    }
+    d
+}
+
+/// `coloured` zoomed to `reads` reads around the middle one. The pass has finished, and the
+/// window lies inside the one `decoded_landed` drew, whose chain holds it final: so it is drawn
+/// final once the graph shows it and the viewer has its lanes' answer.
+fn zoomed(reads: i64) -> Decoded {
+    let mut d = coloured(());
+    let start = 10 + (SWD_BEFORE + MIDDLE_READ * 48) * SWD_PERIOD - reads / 2 * READ;
+    let window = start..start + reads * READ;
+    d.host.state.window = Window::At(window.clone());
+    let landed = (0..200_000).any(|_| {
+        let shown = decoded(&mut d).3;
+        let idle = d.host.viewer.answer().is_some() && !d.host.viewer.busy();
+        if idle && finished(&d.decode) && shown.as_ref() == Some(&window) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        false
+    });
+    assert!(landed, "the zoomed window never landed");
+    d
+}
+
+#[library_benchmark]
+#[bench::coloured(args = ((),), setup = coloured)]
+#[bench::zoomed_40(args = (40,), setup = zoomed)]
+fn decoded_roles(mut d: Decoded) -> Decoded {
+    black_box(decoded(&mut d));
+    d
+}
+
+library_benchmark_group!(
+    name = egui_graph,
+    benchmarks = [graph_frame, decoded_frame, decoded_roles]
+);
 
 main!(
     config = LibraryBenchmarkConfig::default()

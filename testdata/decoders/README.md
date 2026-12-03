@@ -1,0 +1,25 @@
+# The decoders' synthetic fixtures
+
+Recordings for the reference decoders' expected output (`crates/decoders/tests/expected.rs`), for
+the decoders no committed capture exercises. The tests' encoders write them, and they are
+committed, so the expected output is pinned to these inputs. A change to an encoder leaves them as
+they are.
+
+| File | What it holds | Decoders |
+| --- | --- | --- |
+| `jtag-dap.tickwave` | TCK, TMS, TDI and TDO at a 1 µs period: a chain of a DAP with a 4-bit IR, nearest TDO, and a 6-bit TAP. The DAP's IDCODE, then accesses through JTAG-DP: a DP write, an AP's IDR read whose result comes back a scan later, a WAIT, then a memory read with CSW and TAR written and DRW read. (`crates/decoders/tests/common/jtag_wire.rs`, `dap_session_then(memory_read)`, its times ten times longer.) | `jtag`, `jtag-dp`, `adiv5`, `mem-ap` |
+| `cjtag.tickwave` | TCKC and TMSC: two cJTAG OScan1 sessions, each from its own activation, with IDCODE through IR and DR and a 256-bit DR scan. (`crates/decoders/tests/common/cjtag_wire.rs`, `synth_with(&[], 2)`, its times three times longer.) | `cjtag`, and `jtag` on it |
+| `swd-wait-runs.tickwave` | SWCLK and SWDIO at a 1 µs period: runs of WAITs to one request. One the recording starts in, one of three that a retry ends OK, one a FAULT ends, one not retried, one of 40 that several of the record's checkpoints fall inside, and one the recording ends in. (`crates/decoders/tests/expected.rs`, `wait_runs`, through `crates/decoders/tests/common/mod.rs`'s `bits` and `wires`.) | `swd` |
+
+Each is spread over several of the 100 µs windows a decode record's pass reads, so the record
+takes checkpoints between them.
+
+To write them again:
+
+```sh
+TICKWAVE_FIXTURES=write cargo test -p escapement-tickwave-decoders --features recipe --test expected the_synthetic_fixtures
+```
+
+Their content ids change only where their bytes do. Writing them again with a change then needs the
+expected output written again too: `TICKWAVE_EXPECTED=overwrite`, as DECODING.md's "Writing a
+decoder" says.

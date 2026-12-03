@@ -14,13 +14,20 @@ use escapement_tickwave_view::scale::{ValueRange, range_marks};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, Cut, Drawn, Marker, Paint, Point, StripAnswer};
 
-use crate::graph::{Decoded, LABEL_TOP, Layout, View, fitted};
+use crate::graph::{CitedLook, Decoded, LABEL_TOP, Layout, View, fitted};
 use crate::palette::Palette;
 use crate::viewer::{Facts, Held};
 
 /// A lane's high level sits this far under its top, its low level `LANE_SWING` under that.
 const LANE_PAD: f32 = 3.0;
 const LANE_SWING: f32 = 14.0;
+
+/// The heights of a lane's high and low levels in `rect`: what its lines are drawn at, and what a
+/// pulse's marks sit inside.
+pub(crate) fn lane_levels(rect: Rect) -> (f32, f32) {
+    let high = rect.top() + LANE_PAD;
+    (high, high + LANE_SWING)
+}
 const DOT_RADIUS: f32 = 2.5;
 /// Single samples get a dot each once they stand this many points apart.
 const DOT_SPACING: f32 = 6.0;
@@ -30,16 +37,6 @@ const NOTE: &str = "More markers: zoom in or use the list";
 const SWATCH: f32 = 18.0;
 const SWATCH_GAP: f32 = 5.0;
 const KEY_GAP: f32 = 12.0;
-
-/// The columns of `g` that any tick of [from, to) falls in, as the view core picks a window's.
-pub(crate) fn columns_over(g: &Grid, from: i64, to: i64) -> Range<usize> {
-    let c0 = ((from as f64 - g.x0) / g.per).floor().max(0.0);
-    let c1 = ((to as f64 - g.x0) / g.per).ceil().min(g.count as f64);
-    if c1 <= c0 || c1.is_nan() || c0.is_nan() {
-        return 0..0;
-    }
-    c0 as usize..c1 as usize
-}
 
 /// One column of a trace, or the part of one, in ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,7 +89,7 @@ impl<'a> Trace<'a> {
                     lost,
                     cut: &s.cut,
                 }),
-                Drawn::Digital { .. } | Drawn::Unavailable => None,
+                _ => None,
             },
             _ => None,
         };
@@ -151,6 +148,35 @@ impl<'a> Trace<'a> {
         fit
     }
 
+    /// The value ranges the trace draws over `w`: each sample whose time reaches into it with the
+    /// step from the one before, or each column, with its join to the one before.
+    pub fn ranges(&self, w: &Range<i64>) -> Vec<(f64, f64)> {
+        let mut out = Vec::new();
+        let mut last: Option<f64> = None;
+        for p in self.samples.unwrap_or_default() {
+            if p.end <= w.start || p.tick >= w.end || p.value.is_nan() {
+                last = (!p.value.is_nan()).then_some(p.value);
+                continue;
+            }
+            let from = match (p.joined, last) {
+                (true, Some(v)) => v,
+                _ => p.value,
+            };
+            out.push((from.min(p.value), from.max(p.value)));
+            last = Some(p.value);
+        }
+        let mut before: Option<Piece> = None;
+        for p in self.pieces(w) {
+            let (mut lo, mut hi) = (p.min, p.max);
+            if let Some(b) = before.filter(|_| p.joined) {
+                (lo, hi) = (lo.min(b.max), hi.max(b.min));
+            }
+            out.push((lo, hi));
+            before = Some(p);
+        }
+        out
+    }
+
     /// The lost spans over `w`: the answer's in `around`, the strip's past it.
     fn lost(&self, w: &Range<i64>) -> Vec<Range<i64>> {
         let a = &self.around;
@@ -183,7 +209,7 @@ fn part(c: &Columns, from: i64, to: i64, clip: bool, out: &mut Vec<Piece>) {
         return;
     }
     let (g, cols) = (c.grid, c.columns);
-    let ks = columns_over(g, from, to);
+    let ks = g.columns_over(from, to);
     let first = ks.start;
     for k in ks {
         let (mut s, mut e) = (g.x0 + k as f64 * g.per, g.x0 + (k + 1) as f64 * g.per);
@@ -249,6 +275,17 @@ pub(crate) struct Frame<'a> {
     pub pixels_per_point: f32,
     /// Where the Live toggle sits, which the axis's labels keep clear of.
     pub live: Option<Rect>,
+    /// The row the probe reads, a lane's name drawn in ink, washed across the plot where `wash`.
+    pub probed: Option<(crate::probe::Row, Rect)>,
+    /// Whether the row read is washed: not where the reading sits inside it.
+    pub wash: bool,
+    /// The spot an analog reading reads, at its x.
+    pub spot: Option<(f32, crate::probe::Spot)>,
+    /// The pulse the probe measures, marked in the lane it is in.
+    pub mark: Option<(Rect, crate::probe::Mark)>,
+    /// The marker under the pointer, by its place in the window's page: its label washed, as
+    /// the web washes the note under the pointer.
+    pub lit_marker: Option<usize>,
 }
 
 impl Frame<'_> {
@@ -370,11 +407,13 @@ impl Ink {
     }
 }
 
-/// What each stretch of a row reads of its ink, worked out once for the row: each line's first
-/// and last x, and, where a stretch dashes, each line's lengths along its chain (`Ink::lengths`)
-/// and each chain's lines.
+/// What each stretch of a row reads of its ink, worked out once for the row: where its lines,
+/// fills and dots lie along x, and, where a stretch dashes, each line's lengths along its chain
+/// (`Ink::lengths`) and each chain's lines.
 struct Measured {
-    spans: Vec<(f32, f32)>,
+    lines: Spans,
+    fills: Spans,
+    dots: Spans,
     lengths: Vec<(f64, Vec<f64>)>,
     chains: std::collections::HashMap<u32, Vec<usize>>,
 }
@@ -383,10 +422,16 @@ impl Measured {
     /// `ink`'s, for `stretches` stretches, one of them at least dashed where `dashed`: a row in one
     /// stretch draws whole and takes no spans.
     fn of(ink: &Ink, stretches: usize, dashed: bool) -> Self {
-        let spans = (ink.lines.iter())
-            .take(if stretches > 1 { usize::MAX } else { 0 })
-            .map(|(points, _, _)| (points[0].x, points[points.len() - 1].x))
-            .collect();
+        let cut = stretches > 1;
+        let spans = |spans: &mut dyn Iterator<Item = (f32, f32)>| match cut {
+            true => Spans::of(spans.collect()),
+            false => Spans::default(),
+        };
+        let lines = spans(
+            &mut (ink.lines.iter()).map(|(points, _, _)| (points[0].x, points[points.len() - 1].x)),
+        );
+        let fills = spans(&mut ink.fills.iter().map(|(r, _)| (r.left(), r.right())));
+        let dots = spans(&mut (ink.dots.iter()).map(|(q, _)| (q.x - DOT_RADIUS, q.x + DOT_RADIUS)));
         let mut chains: std::collections::HashMap<u32, Vec<usize>> =
             std::collections::HashMap::new();
         if dashed {
@@ -395,9 +440,52 @@ impl Measured {
             }
         }
         Self {
-            spans,
+            lines,
+            fills,
+            dots,
             lengths: if dashed { ink.lengths() } else { Vec::new() },
             chains,
+        }
+    }
+}
+
+/// Where a row's lines, fills or dots lie along x, to find those meeting a stretch by halving:
+/// each one's first and last x, their places by first x, and at each of those the furthest any up
+/// to it reaches.
+#[derive(Default)]
+struct Spans {
+    spans: Vec<(f32, f32)>,
+    order: Vec<u32>,
+    reached: Vec<f32>,
+}
+
+impl Spans {
+    fn of(spans: Vec<(f32, f32)>) -> Self {
+        let mut order: Vec<u32> = (0..spans.len() as u32).collect();
+        order.sort_by(|&a, &b| spans[a as usize].0.total_cmp(&spans[b as usize].0));
+        let mut far = f32::NEG_INFINITY;
+        let reached = (order.iter())
+            .map(|&i| {
+                far = far.max(spans[i as usize].1);
+                far
+            })
+            .collect();
+        Self {
+            spans,
+            order,
+            reached,
+        }
+    }
+
+    /// The places of those reaching into `lo` to `hi`, in order, into `out`.
+    fn meeting(&self, lo: f32, hi: f32, out: &mut Vec<u32>) {
+        out.clear();
+        let from = self.reached.partition_point(|&x| x < lo);
+        let to = (self.order).partition_point(|&i| self.spans[i as usize].0 <= hi);
+        let some = self.order.get(from..to).unwrap_or_default();
+        out.extend(some.iter().filter(|&&i| self.spans[i as usize].1 >= lo));
+        if !out.is_sorted() {
+            out.sort_unstable();
         }
     }
 }
@@ -505,42 +593,98 @@ fn within(line: &[Pos2], lo: f32, hi: f32, out: &mut Vec<Pos2>) -> Option<(usize
     (out.len() >= 2).then_some((first, cut))
 }
 
-/// Draws `ink` in `pen`, clipped to `clip`: its fills, then its lines and dots. Where `whole`,
-/// `clip` is the row's own and every part is drawn; else only the parts that reach into it, and of
-/// a line only its part in reach of the clip, so a row's stretches together tessellate it about
-/// once.
-fn paint(ui: &Ui, ink: &Ink, measured: &Measured, pen: &Pen, clip: Rect, whole: bool) {
-    let reaches = |a: f32, b: f32| whole || (b >= clip.left() && a <= clip.right());
+/// What `paint` keeps from one stretch to the next: a tessellator, a path and its parts, the places
+/// of the parts meeting a stretch, and the meshes a stretch is drawn into before each is handed to
+/// the painter at its own size.
+struct Scratch {
+    t: Tessellator,
+    path: PathShape,
+    part: Vec<Pos2>,
+    at: Vec<u32>,
+    origins: std::collections::HashMap<u32, f64>,
+    fills: Mesh,
+    mesh: Mesh,
+}
+
+impl Scratch {
+    fn new(ui: &Ui) -> Self {
+        Self {
+            t: tessellator(ui),
+            path: PathShape::line(Vec::new(), Stroke::NONE),
+            part: Vec::new(),
+            at: Vec::new(),
+            origins: std::collections::HashMap::new(),
+            fills: Mesh::default(),
+            mesh: Mesh::default(),
+        }
+    }
+}
+
+/// What `paint` draws of an ink in its clip.
+#[derive(Clone, Copy, PartialEq)]
+enum Draw {
+    /// The clip is the row's own: every part.
+    Whole,
+    /// The parts that reach into the clip, and of a line only its part in reach of it, so a row's
+    /// stretches together tessellate it about once.
+    Reaching,
+    /// As `Reaching`, but no fills: they are drawn cut to the stretches (`fills_cut`).
+    Lines,
+}
+
+/// Draws `ink` in `pen`, clipped to `clip`, as `draw` says: its fills, then its lines and dots.
+fn paint(
+    ui: &Ui,
+    s: &mut Scratch,
+    ink: &Ink,
+    measured: &Measured,
+    pen: &Pen,
+    clip: Rect,
+    draw: Draw,
+) {
+    let whole = draw == Draw::Whole;
+    // The places of the parts meeting the clip, of `spans` of `count`.
+    let meeting = |spans: &Spans, count: usize, at: &mut Vec<u32>| match whole {
+        true => {
+            at.clear();
+            at.extend(0..count as u32);
+        }
+        false => spans.meeting(clip.left(), clip.right(), at),
+    };
     let (lo, hi) = (
         clip.left() - reach(pen.width),
         clip.right() + reach(pen.width),
     );
-    let mut fills = Mesh::default();
-    for (r, t) in &ink.fills {
-        if reaches(r.left(), r.right()) {
-            fills.add_colored_rect(*r, t.of(pen.colour));
+    let Scratch {
+        t,
+        path,
+        part,
+        at,
+        origins,
+        fills,
+        mesh,
+    } = s;
+    fills.clear();
+    mesh.clear();
+    origins.clear();
+    if draw != Draw::Lines {
+        meeting(&measured.fills, ink.fills.len(), at);
+        for &i in at.iter() {
+            let (r, tint) = &ink.fills[i as usize];
+            fills.add_colored_rect(*r, tint.of(pen.colour));
         }
     }
-    let options = ui.ctx().tessellation_options(|o| *o);
-    let size = ui.ctx().fonts(|f| f.font_image_size());
-    let mut t = Tessellator::new(ui.ctx().pixels_per_point(), options, size, Vec::new());
     t.set_clip_rect(clip);
-    let mut mesh = Mesh::default();
-    // One path's points, kept from line to line and dash to dash.
-    let mut path = PathShape::line(Vec::new(), Stroke::new(pen.width, pen.colour));
-    let mut part = Vec::new();
-    let mut origins: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
-    for (i, (points, tint, chain)) in ink.lines.iter().enumerate() {
+    meeting(&measured.lines, ink.lines.len(), at);
+    for &i in at.iter() {
+        let i = i as usize;
+        let (points, tint, chain) = &ink.lines[i];
         // The line, or the part of it in reach of the clip and where that starts (`within`).
         let (shown, start): (&[Pos2], (usize, f32)) = if whole {
             (points, (0, 0.0))
         } else {
-            let (a, b) = measured.spans[i];
-            if !reaches(a, b) {
-                continue;
-            }
-            match within(points, lo, hi, &mut part) {
-                Some(start) => (&part, start),
+            match within(points, lo, hi, part) {
+                Some(start) => (part, start),
                 None => continue,
             }
         };
@@ -549,7 +693,7 @@ fn paint(ui: &Ui, ink: &Ink, measured: &Measured, pen: &Pen, clip: Rect, whole: 
             None => {
                 path.points.clear();
                 path.points.extend_from_slice(shown);
-                t.tessellate_path(&path, &mut mesh);
+                t.tessellate_path(path, mesh);
             }
             Some(pattern) => {
                 // One phase along each chain from where the stretch starts, or the chain does.
@@ -570,25 +714,109 @@ fn paint(ui: &Ui, ink: &Ink, measured: &Measured, pen: &Pen, clip: Rect, whole: 
                 let mut dash = std::mem::take(&mut path.points);
                 dashes(shown, pattern, phase, &mut dash, |d| {
                     std::mem::swap(&mut path.points, d);
-                    t.tessellate_path(&path, &mut mesh);
+                    t.tessellate_path(path, mesh);
                     std::mem::swap(&mut path.points, d);
                 });
                 path.points = dash;
             }
         }
     }
-    for (q, tint) in &ink.dots {
-        if !reaches(q.x - DOT_RADIUS, q.x + DOT_RADIUS) {
-            continue;
-        }
+    meeting(&measured.dots, ink.dots.len(), at);
+    for &i in at.iter() {
+        let (q, tint) = ink.dots[i as usize];
         t.tessellate_shape(
-            Shape::Circle(CircleShape::filled(*q, DOT_RADIUS, tint.of(pen.colour))),
-            &mut mesh,
+            Shape::Circle(CircleShape::filled(q, DOT_RADIUS, tint.of(pen.colour))),
+            mesh,
         );
     }
     let painter = ui.painter().with_clip_rect(clip);
-    painter.add(Shape::mesh(fills));
-    painter.add(Shape::mesh(mesh));
+    for m in [fills, mesh] {
+        if !m.is_empty() {
+            painter.add(Shape::mesh(std::mem::take(m)));
+        }
+    }
+}
+
+/// A tessellator for `ui`'s frame, as its painter's shapes are tessellated.
+fn tessellator(ui: &Ui) -> Tessellator {
+    let options = ui.ctx().tessellation_options(|o| *o);
+    let size = ui.ctx().fonts(|f| f.font_image_size());
+    Tessellator::new(ui.ctx().pixels_per_point(), options, size, Vec::new())
+}
+
+/// Draws a row's stretches `cut`, each from the ink of `inks` that `ink` picks for its pen: a row
+/// in one stretch whole, a dashed stretch alone (`paint`), and each solid pen's stretches with
+/// their fills in one mesh cut to them (`fills_cut`) and their lines and dots each alone,
+/// neighbours in one pen as one, so no part's edge shows where nothing changes.
+fn paint_row(
+    ui: &Ui,
+    rect: Rect,
+    cut: &[(Rect, &Pen)],
+    inks: &[(Ink, Measured)],
+    ink: impl Fn(&Pen) -> usize,
+) {
+    let mut s = Scratch::new(ui);
+    if let [(clip, pen)] = cut {
+        let (i, m) = &inks[ink(pen)];
+        paint(ui, &mut s, i, m, pen, *clip, Draw::Whole);
+        return;
+    }
+    let mut looks: Vec<(&Pen, Vec<(f32, f32)>)> = Vec::new();
+    for &(clip, pen) in cut {
+        if pen.dash.is_some() {
+            let (i, m) = &inks[ink(pen)];
+            paint(ui, &mut s, i, m, pen, clip, Draw::Reaching);
+            continue;
+        }
+        let band = (clip.left(), clip.right());
+        match looks.iter_mut().find(|(p, _)| *p == pen) {
+            Some((_, bands)) => match bands.last_mut() {
+                Some(last) if last.1 == band.0 => last.1 = band.1,
+                _ => bands.push(band),
+            },
+            None => looks.push((pen, vec![band])),
+        }
+    }
+    for (pen, bands) in &looks {
+        let (i, m) = &inks[ink(pen)];
+        // A pen in one band draws in its clip, fills and all.
+        if let [(a, b)] = bands[..] {
+            let clip = Rect::from_x_y_ranges(a..=b, rect.y_range());
+            paint(ui, &mut s, i, m, pen, clip, Draw::Reaching);
+            continue;
+        }
+        fills_cut(ui, i, m, pen, bands, rect);
+        for &(a, b) in bands {
+            let clip = Rect::from_x_y_ranges(a..=b, rect.y_range());
+            paint(ui, &mut s, i, m, pen, clip, Draw::Lines);
+        }
+    }
+}
+
+/// Solid `pen`'s fills of a row, `row` its rect, in one mesh: those meeting each of `bands`, x
+/// spans left to right, cut to it at the device pixel a clip rect's edge would round to.
+fn fills_cut(ui: &Ui, ink: &Ink, measured: &Measured, pen: &Pen, bands: &[(f32, f32)], row: Rect) {
+    let ppp = ui.ctx().pixels_per_point();
+    let pixel = |x: f32| (x * ppp).round() / ppp;
+    let mut at = Vec::new();
+    let mut fills = Mesh::default();
+    for &(a, b) in bands {
+        let (lo, hi) = (pixel(a), pixel(b));
+        measured.fills.meeting(a, b, &mut at);
+        for &i in &at {
+            let (r, t) = &ink.fills[i as usize];
+            let (x0, x1) = (r.left().max(lo), r.right().min(hi));
+            if x0 < x1 {
+                fills.add_colored_rect(
+                    Rect::from_x_y_ranges(x0..=x1, r.y_range()),
+                    t.of(pen.colour),
+                );
+            }
+        }
+    }
+    if !fills.is_empty() {
+        ui.painter().with_clip_rect(row).add(Shape::mesh(fills));
+    }
 }
 
 /// Role `name`'s pen: its look (`roles::look`), the host's over the declaration's, in the trace's
@@ -653,32 +881,63 @@ fn over(top: &[Stretch], under: &[Stretch]) -> Vec<(Stretch, bool)> {
     out
 }
 
+/// The pens a frame's rows draw in, worked out once a frame: the trace's own, and each role's as
+/// itself and as it paints from a provisional window, pale and dashed where its look has no dash.
+struct Pens {
+    plain: Pen,
+    roles: Vec<(Pen, Pen)>,
+}
+
+impl Pens {
+    fn of(f: &Frame) -> Self {
+        let p = f.palette;
+        let plain = Pen {
+            colour: f.ink,
+            width: p.line_weight,
+            dash: None,
+        };
+        let roles = (f.roles.iter())
+            .map(|r| {
+                let pen = role_pen(f, &r.name).unwrap_or_else(|| plain.clone());
+                let mut pale = pen.clone();
+                pale.colour = pale.colour.gamma_multiply(p.pale);
+                pale.dash.get_or_insert_with(|| PROVISIONAL_DASH.to_vec());
+                (pen, pale)
+            })
+            .collect();
+        Self { plain, roles }
+    }
+}
+
 /// Row `rect` of channel `c` cut where the role painting it changes (`roles::stretches`), each
-/// stretch the part of `rect` it covers and its pen: the latest paint with a declared role draws a
-/// column, the sidecar's over decoded paint, and the trace's own pen the rest. Decoded paint from
-/// a provisional window draws pale and dashed. `rect` alone, in the trace's pen, where nothing
-/// paints it.
-fn stretches(f: &Frame, c: usize, rect: Rect) -> Vec<(Rect, Pen)> {
-    let p = f.palette;
-    let plain = Pen {
-        colour: f.ink,
-        width: p.line_weight,
-        dash: None,
-    };
+/// stretch the part of `rect` it covers and its pen of `pens`: the latest paint with a declared
+/// role draws a column, the sidecar's over decoded paint, and the trace's own pen the rest.
+/// Decoded paint from an analysis's provisional window draws pale and dashed, another analysis's
+/// as it is. `rect` alone, in the trace's pen, where nothing paints it.
+fn stretches<'p>(f: &Frame, pens: &'p Pens, c: usize, rect: Rect) -> Vec<(Rect, &'p Pen)> {
     let name = f.facts.channels.get(c).map(|i| i.name.as_str());
     let (Some(name), false) = (name, f.roles.is_empty()) else {
-        return vec![(rect, plain)];
+        return vec![(rect, &pens.plain)];
     };
     let ppp = f.pixels_per_point;
     let column = |t: i64| ((f.view.x(t as f64) - rect.left()) * ppp).round() as i64;
-    let d = f.decoded;
-    let painted = d.channels.is_empty() || d.channels.iter().any(|n| n == name);
-    let decoded: Vec<(i64, i64, &str)> = (d.paints.iter().filter(|_| painted))
-        .filter_map(|q| {
-            let role = d.roles.get(usize::from(q.role))?;
-            Some((column(q.span.start), column(q.span.end), role.name.as_str()))
-        })
-        .collect();
+    // Each role by its place, and as it paints from a provisional window by its place after them
+    // all, so the cut keeps which analysis's paint draws each column and whether its window is
+    // provisional.
+    let n = f.roles.len();
+    let mut decoded: Vec<(i64, i64, usize)> = Vec::new();
+    for set in (f.decoded.paints.iter())
+        .filter(|set| set.channels.is_empty() || set.channels.iter().any(|n| n == name))
+    {
+        let twin = if set.provisional { n } else { 0 };
+        let places: Vec<Option<usize>> = (set.roles.iter())
+            .map(|role| f.roles.iter().position(|r| r.name == role.name))
+            .collect();
+        decoded.extend((set.paints.iter()).filter_map(|q| {
+            let at = (*places.get(usize::from(q.role))?)?;
+            Some((column(q.span.start), column(q.span.end), at + twin))
+        }));
+    }
     let sidecar: Vec<(i64, i64, &str)> = (f.paints.iter())
         .filter(|q| q.channels.is_empty() || q.channels.iter().any(|n| n == name))
         .map(|q| (column(q.span.start), column(q.span.end), q.role.as_str()))
@@ -686,22 +945,20 @@ fn stretches(f: &Frame, c: usize, rect: Rect) -> Vec<(Rect, Pen)> {
     let w = (rect.width() * ppp).round() as i64;
     let cut = over(
         &roles::stretches(&sidecar, f.roles, 0, w),
-        &roles::stretches(&decoded, f.roles, 0, w),
+        &roles::stretches_by_place(&decoded, 0, w),
     );
     if cut.iter().all(|(s, _)| s.role.is_none()) {
-        return vec![(rect, plain)];
+        return vec![(rect, &pens.plain)];
     }
     cut.into_iter()
         .map(|(s, under)| {
             let x = |px: i64| rect.left() + px as f32 / ppp;
             let clip = Rect::from_x_y_ranges(x(s.px0)..=x(s.px1), rect.y_range());
-            let mut pen = (s.role)
-                .and_then(|r| role_pen(f, &f.roles[r].name))
-                .unwrap_or_else(|| plain.clone());
-            if under && d.provisional {
-                pen.colour = pen.colour.gamma_multiply(p.pale);
-                pen.dash.get_or_insert_with(|| PROVISIONAL_DASH.to_vec());
-            }
+            let pen = match s.role.and_then(|r| Some((r, pens.roles.get(r % n)?))) {
+                Some((r, (_, pale))) if under && r >= n => pale,
+                Some((_, (pen, _))) => pen,
+                None => &pens.plain,
+            };
             (clip, pen)
         })
         .collect()
@@ -792,24 +1049,19 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
         axes(ui, f, field)
     };
     let plot = ui.painter().with_clip_rect(l.plot);
+    let pens = Pens::of(f);
     if let Some(c) = f.channel {
         let _span = tracing::debug_span!("trace").entered();
         let ink = trace(f, px, &plot);
-        let cut = stretches(f, c, l.plot);
-        let whole = cut.len() == 1;
-        let measured = Measured::of(
-            &ink,
-            cut.len(),
-            cut.iter().any(|(_, pen)| pen.dash.is_some()),
-        );
+        let cut = stretches(f, &pens, c, l.plot);
+        let dashed = cut.iter().any(|(_, pen)| pen.dash.is_some());
+        let measured = Measured::of(&ink, cut.len(), dashed);
         let _span = tracing::debug_span!("tessellate").entered();
-        for (clip, pen) in &cut {
-            paint(ui, &ink, &measured, pen, *clip, whole);
-        }
+        paint_row(ui, l.plot, &cut, &[(ink, measured)], |_| 0);
     }
     for (&c, rect) in f.lanes.iter().zip(&l.lanes) {
         let _span = tracing::debug_span!("lane", channel = c).entered();
-        lane(ui, f, c, *rect, px);
+        lane(ui, f, &pens, c, *rect, px);
     }
     if let Some(s) = f.selection
         && let Some((a, b)) = f.across(s.start as f64, s.end as f64, px)
@@ -836,17 +1088,26 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
             );
         }
     }
+    if let Some((_, rect)) = f.probed.filter(|_| f.wash) {
+        painter.rect_filled(rect, 0.0, p.wash);
+    }
+    if let Some((lane, mark)) = &f.mark {
+        crate::probe::paint_mark(ui, mark, *lane, f.view, p);
+    }
+    if let Some((x, spot)) = f.spot {
+        crate::probe::paint_spot(ui, spot, x, |v| f.y_at(v), l.plot, p);
+    }
     {
         let _span = tracing::debug_span!("markers").entered();
         markers(f, &plot);
     }
-    for (text, pos, align, font) in axis {
-        let galley = painter.layout_no_wrap(text, font, p.ink_2);
+    for (text, pos, align, font, ink) in axis {
+        let galley = painter.layout_no_wrap(text, font, ink);
         let at = align.anchor_size(pos, galley.size());
         if f.live.is_some_and(|r| r.intersects(at)) {
             continue;
         }
-        painter.galley(at.min, galley, p.ink_2);
+        painter.galley(at.min, galley, ink);
     }
     if let Some(rect) = l.key {
         key(ui, f, rect);
@@ -887,8 +1148,9 @@ fn key(ui: &Ui, f: &Frame, rect: Rect) {
     }
 }
 
-/// The rules across the field, and the labels of both axes and the lanes for drawing last.
-fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::FontId)> {
+/// The rules across the field, and the labels of both axes and the lanes for drawing last: each
+/// in `ink_2`, but the name of the lane the probe reads, in `ink`.
+fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::FontId, Color32)> {
     let l = f.layout;
     let p = f.palette;
     let painter = ui.painter().with_clip_rect(l.rect);
@@ -921,6 +1183,7 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
             pos2(x, l.axis.top() + 5.0),
             Align2::CENTER_TOP,
             p.figures.clone(),
+            p.ink_2,
         ));
     }
     let unit = (f.channel)
@@ -953,20 +1216,23 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
                     pos2(right, y + nudge),
                     align,
                     p.figures.clone(),
+                    p.ink_2,
                 ));
             }
         }
     }
-    for (&c, rect) in f.lanes.iter().zip(&l.lanes) {
+    for (i, (&c, rect)) in f.lanes.iter().zip(&l.lanes).enumerate() {
         if let Some(info) = f.facts.channels.get(c) {
+            let read = matches!(f.probed, Some((crate::probe::Row::Lane(k), _)) if k == i);
             labels.push((
                 info.name.clone(),
-                pos2(
-                    l.gutter.right() - 6.0,
-                    rect.top() + LANE_PAD + LANE_SWING / 2.0,
-                ),
+                pos2(l.gutter.right() - 6.0, {
+                    let (high, low) = lane_levels(*rect);
+                    (high + low) / 2.0
+                }),
                 Align2::RIGHT_CENTER,
                 p.labels.clone(),
+                if read { p.ink } else { p.ink_2 },
             ));
         }
     }
@@ -1046,20 +1312,20 @@ fn trace(f: &Frame, px: f32, plot: &egui::Painter) -> Ink {
 /// band between the levels and each level's rail at the opacities `shade` gives them, each
 /// stretch in its pen. Inside the answer's `around`, the answer's columns; past it, the channel's
 /// columns over the extent, so a window the answer doesn't yet cover draws its levels too.
-fn lane(ui: &Ui, f: &Frame, c: usize, rect: Rect, px: f32) {
+fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
     let p = f.palette;
     let Some(held) = f.held else { return };
     let Some(at) = held.request.channels.iter().position(|&x| x == c) else {
         return;
     };
-    let Some(Drawn::Digital { columns, gaps }) = held.answer.channels.get(at) else {
+    let Some(Drawn::Digital { columns, gaps, .. }) = held.answer.channels.get(at) else {
         return;
     };
     let strip = (held.request.fallbacks.iter())
         .position(|&(x, _)| x == c)
         .and_then(|i| held.answer.fallbacks.get(i));
     let fallback = strip.and_then(|s| match &s.channel {
-        Drawn::Digital { columns, gaps } => Some((&s.grid, columns, gaps)),
+        Drawn::Digital { columns, gaps, .. } => Some((&s.grid, columns, gaps)),
         _ => None,
     });
     // The parts outside `around` of the fallback's columns it cuts, read again, each a column of
@@ -1080,8 +1346,7 @@ fn lane(ui: &Ui, f: &Frame, c: usize, rect: Rect, px: f32) {
         })
         .collect();
     let painter = ui.painter().with_clip_rect(rect);
-    let high = rect.top() + LANE_PAD;
-    let low = high + LANE_SWING;
+    let (high, low) = lane_levels(rect);
     let w = &f.view.window;
     let a = &held.answer.around;
     // The answer's gaps inside `around`, the fallback's past it, so none is shaded twice.
@@ -1117,7 +1382,7 @@ fn lane(ui: &Ui, f: &Frame, c: usize, rect: Rect, px: f32) {
             .zip(cuts.iter().find(|x| x.2 == before))
     };
     if let Some((fg, fc, _)) = fallback {
-        let mut ks = columns_over(fg, w.start, w.end.min(a.start));
+        let mut ks = fg.columns_over(w.start, w.end.min(a.start));
         let cut = cut_at(fg, a.start, true).filter(|(k, _)| ks.contains(k));
         if let Some((k, _)) = cut {
             ks.end = k;
@@ -1136,12 +1401,12 @@ fn lane(ui: &Ui, f: &Frame, c: usize, rect: Rect, px: f32) {
     runs.push(Run {
         grid: g,
         columns,
-        ks: columns_over(g, w.start.max(a.start), w.end.min(a.end)),
+        ks: g.columns_over(w.start.max(a.start), w.end.min(a.end)),
         from: f64::NEG_INFINITY,
         to: f64::INFINITY,
     });
     if let Some((fg, fc, _)) = fallback {
-        let mut ks = columns_over(fg, w.start.max(a.end), w.end);
+        let mut ks = fg.columns_over(w.start.max(a.end), w.end);
         let cut = cut_at(fg, a.end, false).filter(|(k, _)| ks.contains(k));
         if let Some((k, (cg, cc, _))) = cut {
             ks.start = k + 1;
@@ -1155,26 +1420,27 @@ fn lane(ui: &Ui, f: &Frame, c: usize, rect: Rect, px: f32) {
             to: f64::INFINITY,
         });
     }
-    let cut = stretches(f, c, rect);
-    let whole = cut.len() == 1;
+    let cut = stretches(f, pens, c, rect);
     // A lane's geometry follows its line's width: one ink a width its stretches draw at.
-    let mut inks: Vec<(f32, Ink, Measured)> = Vec::new();
-    for (clip, pen) in &cut {
-        let at = match inks.iter().position(|(width, ..)| *width == pen.width) {
-            Some(at) => at,
-            None => {
-                let ink = lane_ink(f, &runs, rect, px, pen.width);
-                // Dashed if any stretch at this width is.
-                let dashed = (cut.iter()).any(|(_, p)| p.width == pen.width && p.dash.is_some());
-                let measured = Measured::of(&ink, cut.len(), dashed);
-                inks.push((pen.width, ink, measured));
-                inks.len() - 1
-            }
-        };
-        let _span = tracing::debug_span!("tessellate").entered();
-        let (_, ink, measured) = &inks[at];
-        paint(ui, ink, measured, pen, *clip, whole);
+    let mut widths: Vec<f32> = Vec::new();
+    for (_, pen) in &cut {
+        if !widths.contains(&pen.width) {
+            widths.push(pen.width);
+        }
     }
+    let inks: Vec<(Ink, Measured)> = (widths.iter())
+        .map(|&width| {
+            let ink = lane_ink(f, &runs, rect, px, width);
+            // Dashed if any stretch at this width is.
+            let dashed = (cut.iter()).any(|(_, p)| p.width == width && p.dash.is_some());
+            let measured = Measured::of(&ink, cut.len(), dashed);
+            (ink, measured)
+        })
+        .collect();
+    let _span = tracing::debug_span!("tessellate").entered();
+    paint_row(ui, rect, &cut, &inks, |pen| {
+        widths.iter().position(|&w| w == pen.width).unwrap_or(0)
+    });
 }
 
 /// A run of a lane's columns: `ks` of `columns` on `grid`, each across no more of the ticks than
@@ -1215,8 +1481,7 @@ struct Col {
 /// A lane's levels as lines and its crowded columns as fills, for a line `weight` points wide,
 /// from its `runs` in order.
 fn lane_ink(f: &Frame, runs: &[Run], rect: Rect, px: f32, weight: f32) -> Ink {
-    let high = rect.top() + LANE_PAD;
-    let low = high + LANE_SWING;
+    let (high, low) = lane_levels(rect);
     let width = f64::from(weight / px);
     let mut cols: Vec<Col> = Vec::with_capacity(runs.iter().map(|r| r.ks.len()).sum());
     for (i, r) in runs.iter().enumerate() {
@@ -1374,28 +1639,66 @@ fn lane_ink(f: &Frame, runs: &[Run], rect: Rect, px: f32, weight: f32) -> Ink {
     ink
 }
 
-/// The window's markers: a line each with a halo, and labels in up to three rows across the
-/// plot's top, each in the first row with room for it, drawn once every line is.
+/// The window's markers, the recording's and those a decode resolves, in order of tick and then
+/// of sidecar order: a line each with a halo, and labels in up to three rows across the plot's
+/// top, each in the first row with room for it, drawn once every line is. A cited marker pending
+/// draws pale and dashed, and one missing dashed in the attention ink, each keeping its label.
 fn markers(f: &Frame, plot: &egui::Painter) {
-    let Some(held) = f.held else { return };
     let p = f.palette;
     let rect = f.layout.plot;
-    let page = &held.answer.markers.window;
+    let page = f.held.map(|h| &h.answer.markers.window);
+    let own = page.into_iter().flat_map(|page| &page.entries);
+    let mut all: Vec<(i64, u64, String, CitedLook, bool)> = (own.enumerate())
+        .map(|(i, m)| {
+            (
+                m.cursor.tick,
+                m.cursor.arrival,
+                marker_text(m),
+                CitedLook::Current,
+                f.lit_marker == Some(i),
+            )
+        })
+        .chain(
+            f.decoded
+                .cited
+                .iter()
+                .map(|m| (m.tick, m.arrival, m.text.clone(), m.look, false)),
+        )
+        .collect();
+    all.sort_by_key(|&(tick, arrival, _, _, _)| (tick, arrival));
     let mut occupied = [rect.left() - 1.0; 3];
     let mut labels = Vec::new();
-    for m in &page.entries {
-        let x = f.view.x(m.cursor.tick as f64);
+    for (tick, _, text, look, lit) in all {
+        let x = f.view.x(tick as f64);
         if x < rect.left() || x > rect.right() {
             continue;
         }
+        if lit {
+            let band = Rect::from_min_max(pos2(x - 3.0, rect.top()), pos2(x + 3.0, rect.bottom()));
+            plot.rect_filled(band, 0.0, p.wash);
+        }
+        let ink = match look {
+            CitedLook::Current => p.ink,
+            CitedLook::Pending => p.ink_2.gamma_multiply(p.pale),
+            CitedLook::Missing => p.attention_ink,
+        };
         let line = [pos2(x, rect.top()), pos2(x, rect.bottom())];
-        plot.line_segment(line, Stroke::new(3.0, p.surface));
-        plot.line_segment(line, Stroke::new(1.0, p.ink));
-        let text = marker_text(m);
+        if !lit {
+            plot.line_segment(line, Stroke::new(3.0, p.surface));
+        }
+        match look {
+            CitedLook::Current => {
+                plot.line_segment(line, Stroke::new(1.0, ink));
+            }
+            _ => {
+                let [dash, gap] = PROVISIONAL_DASH;
+                plot.extend(Shape::dashed_line(&line, Stroke::new(1.0, ink), dash, gap));
+            }
+        }
         if text.is_empty() {
             continue;
         }
-        let galley = plot.layout_no_wrap(text, p.labels.clone(), p.ink);
+        let galley = plot.layout_no_wrap(text, p.labels.clone(), ink);
         let left = (x + 3.0)
             .min(rect.right() - galley.size().x)
             .max(rect.left());
@@ -1406,14 +1709,18 @@ fn markers(f: &Frame, plot: &egui::Painter) {
         {
             *right = left + galley.size().x + 8.0;
             let top = rect.top() + LABEL_TOP + row as f32 * f.layout.label_row;
-            labels.push((pos2(left, top), galley));
+            labels.push((pos2(left, top), galley, ink, lit));
         }
     }
-    for (pos, galley) in labels {
-        plot.rect_filled(Rect::from_min_size(pos, galley.size()), 0.0, p.surface);
-        plot.galley(pos, galley, p.ink);
+    for (pos, galley, ink, lit) in labels {
+        let ground = Rect::from_min_size(pos, galley.size());
+        match lit {
+            true => plot.rect_filled(ground.expand(2.0), 0.0, p.wash),
+            false => plot.rect_filled(ground, 0.0, p.surface),
+        };
+        plot.galley(pos, galley, ink);
     }
-    if page.next.is_some() {
+    if page.is_some_and(|page| page.next.is_some()) {
         let galley = plot.layout_no_wrap(NOTE.into(), p.labels.clone(), p.ink_2);
         let pos = pos2(rect.left() + 6.0, rect.bottom() - 6.0 - galley.size().y);
         plot.rect_filled(Rect::from_min_size(pos, galley.size()), 0.0, p.surface);
@@ -1466,7 +1773,15 @@ pub(crate) fn strip(
                 dash: None,
             };
             let _span = tracing::debug_span!("tessellate").entered();
-            paint(ui, &ink, &Measured::of(&ink, 1, false), &pen, rect, true);
+            paint(
+                ui,
+                &mut Scratch::new(ui),
+                &ink,
+                &Measured::of(&ink, 1, false),
+                &pen,
+                rect,
+                Draw::Whole,
+            );
         }
     }
     if let Some((a, b)) = across(&view, rect, window.start as f64, window.end as f64, px) {
@@ -1511,12 +1826,35 @@ pub(crate) fn strip_axis(ui: &Ui, rect: Rect, extent: &Range<i64>, timebase: Rat
 
 #[cfg(test)]
 mod tests {
-    use egui::epaint::{PathShape, TessellationOptions, Tessellator};
-    use egui::{Color32, Mesh, Pos2, Rect, Stroke, pos2};
+    use egui::epaint::{ClippedShape, PathShape, TessellationOptions, Tessellator};
+    use egui::{Color32, Mesh, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
     use escapement_tickwave_view::format::annotations::Role;
     use escapement_tickwave_view::roles::{self, Stretch};
 
-    use super::{over, reach, within};
+    use super::{
+        Draw, Ink, Measured, PROVISIONAL_DASH, Pen, Scratch, Tint, over, paint, paint_row, reach,
+        within,
+    };
+
+    /// A provisional window's look is the web's: its opacity and its dash, as
+    /// `testdata/present/provisional.json` holds them for both views' tests.
+    #[test]
+    fn a_provisional_window_draws_as_the_shared_file_says() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/present/provisional.json"
+        );
+        let shared: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let dash: Vec<f32> = (shared["dash"].as_array().unwrap().iter())
+            .map(|d| d.as_f64().unwrap() as f32)
+            .collect();
+        assert_eq!(dash, PROVISIONAL_DASH);
+        for visuals in [egui::Visuals::light(), egui::Visuals::dark()] {
+            let pale = crate::Palette::from_visuals(&visuals).pale;
+            assert_eq!(pale, shared["pale"].as_f64().unwrap() as f32);
+        }
+    }
 
     /// The sidecar's paint cut over decoded paint cut apart is the one cut of both in sidecar
     /// order, as the lanes drew them before decoded paint could be provisional; and a stretch is
@@ -1656,5 +1994,355 @@ mod tests {
         // Wholly inside: the line as it is.
         assert_eq!(within(&line, -1.0, 10.0, &mut part), Some((0, 0.0)));
         assert_eq!(part, line);
+    }
+
+    /// What `shapes` show over `size` device pixels at `ppp` a point, premultiplied, at two
+    /// samples a pixel each way, nudged off the edges a cut makes, as a renderer with four a pixel
+    /// takes them: under each triangle holding a sample inside its shape's clip, rounded to
+    /// pixels, one over the last.
+    fn raster(shapes: &[ClippedShape], ppp: f32, size: [usize; 2]) -> Vec<[f32; 4]> {
+        let (w, h) = (size[0] * 2, size[1] * 2);
+        let mut samples = vec![[0.0f32; 4]; w * h];
+        for s in shapes {
+            let Shape::Mesh(mesh) = &s.shape else {
+                continue;
+            };
+            let c = s.clip_rect;
+            let clip = Rect::from_min_max(
+                pos2((c.left() * ppp).round(), (c.top() * ppp).round()),
+                pos2((c.right() * ppp).round(), (c.bottom() * ppp).round()),
+            );
+            for t in mesh.indices.as_chunks::<3>().0 {
+                let v = t.map(|i| mesh.vertices[i as usize]);
+                let p = v.map(|v| pos2(v.pos.x * ppp, v.pos.y * ppp));
+                let d = (p[1] - p[0]).x * (p[2] - p[0]).y - (p[1] - p[0]).y * (p[2] - p[0]).x;
+                if d.abs() < 1e-12 {
+                    continue;
+                }
+                let lo = |k: usize| p.iter().map(|q| q[k]).fold(f32::INFINITY, f32::min);
+                let hi = |k: usize| p.iter().map(|q| q[k]).fold(f32::NEG_INFINITY, f32::max);
+                let first = |v: f32| ((v * 2.0).floor().max(0.0)) as usize;
+                let last =
+                    |v: f32, most: usize| (((v * 2.0).ceil().max(0.0)) as usize + 1).min(most);
+                for sy in first(lo(1))..last(hi(1), h) {
+                    for sx in first(lo(0))..last(hi(0), w) {
+                        let q = pos2((sx as f32 + 0.5123) / 2.0, (sy as f32 + 0.5371) / 2.0);
+                        if q.x < clip.left()
+                            || q.x >= clip.right()
+                            || q.y < clip.top()
+                            || q.y >= clip.bottom()
+                        {
+                            continue;
+                        }
+                        let area = |a: Pos2, b: Pos2| (a - q).x * (b - q).y - (a - q).y * (b - q).x;
+                        let w3 = [
+                            area(p[1], p[2]) / d,
+                            area(p[2], p[0]) / d,
+                            area(p[0], p[1]) / d,
+                        ];
+                        if w3.iter().any(|&w| w < 0.0) {
+                            continue;
+                        }
+                        let at = &mut samples[sy * w + sx];
+                        let colour: [f32; 4] = std::array::from_fn(|ch| {
+                            (0..3)
+                                .map(|k| f32::from(v[k].color[ch]) * w3[k])
+                                .sum::<f32>()
+                                / 255.0
+                        });
+                        for ch in 0..4 {
+                            at[ch] = colour[ch] + at[ch] * (1.0 - colour[3]);
+                        }
+                    }
+                }
+            }
+        }
+        let pixel = |x: usize, y: usize| {
+            let at = |dx: usize, dy: usize| samples[(2 * y + dy) * w + 2 * x + dx];
+            let four = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+            std::array::from_fn(|ch| four.iter().map(|s| s[ch]).sum::<f32>() / 4.0)
+        };
+        (0..size[1])
+            .flat_map(|y| (0..size[0]).map(move |x| (x, y)))
+            .map(|(x, y)| pixel(x, y))
+            .collect()
+    }
+
+    /// The shapes `draw` paints in a frame `size` points wide at `ppp` pixels a point.
+    fn frame(ppp: f32, size: [f32; 2], draw: impl Fn(&Ui)) -> Vec<ClippedShape> {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(ppp);
+        let raw = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(size[0], size[1]))),
+            ..Default::default()
+        };
+        ctx.run_ui(raw(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(raw(), |ui| draw(ui));
+        out.textures_delta.clear();
+        out.shapes
+    }
+
+    /// A row's solid stretches drawn a pen at a time, a mesh of fills a pen cut to its stretches
+    /// and each stretch's lines and dots alone, show as each stretch drawn alone in its clip,
+    /// neighbours in one solid pen as one: a digital level crowded past a pixel an edge, a zigzag
+    /// sharper than a right angle, a slope, fills and dots, in three pens, a fourth alike the
+    /// first, and a dashed one drawn alone.
+    #[test]
+    fn a_rows_solid_stretches_drawn_a_pen_at_a_time_show_as_each_alone_in_its_clip() {
+        let mut rng = 0x5eed_u64;
+        let mut next = |n: u64| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng % n
+        };
+        let size = [300.0f32, 60.0];
+        let rect = Rect::from_min_max(pos2(4.3, 2.0), pos2(290.7, 58.0));
+        let solid = |colour, width| Pen {
+            colour,
+            width,
+            dash: None,
+        };
+        let pens = [
+            solid(Color32::from_rgb(0, 200, 0), 1.0),
+            solid(Color32::from_rgb(0, 0, 230), 2.0),
+            solid(Color32::from_rgb(230, 40, 0), 1.5),
+            solid(Color32::from_rgb(0, 200, 0), 1.0),
+            Pen {
+                colour: Color32::from_rgb(230, 0, 230).gamma_multiply(0.35),
+                width: 1.0,
+                dash: Some(PROVISIONAL_DASH.to_vec()),
+            },
+        ];
+        let mut ink = Ink::default();
+        // A level stepping between two rails, edges from a third of a point to eight apart, in
+        // three lines along one chain.
+        let mut x = rect.left() - 6.0;
+        let mut high = false;
+        let mut level = Vec::new();
+        while x < rect.right() + 6.0 {
+            let y = if high { 12.0 } else { 26.0 };
+            level.push(pos2(x, y));
+            x += 0.3 + next(80) as f32 / 10.0;
+            level.push(pos2(x, y));
+            high = !high;
+            if next(40) == 0 {
+                ink.line(&mut level, Tint::FULL, 0);
+                x += 4.0;
+            }
+        }
+        ink.line(&mut level, Tint::FULL, 0);
+        let mut zigzag: Vec<Pos2> = (0..60)
+            .map(|k| pos2(60.0 + k as f32 * 2.5, if k % 2 == 0 { 30.0 } else { 54.0 }))
+            .collect();
+        ink.line(&mut zigzag, Tint(0.35, 1.0), 1);
+        let mut slope: Vec<Pos2> = (0..400)
+            .map(|k| pos2(k as f32 * 0.75, 40.0 + 10.0 * (k as f32 / 9.0).sin()))
+            .collect();
+        ink.line(&mut slope, Tint::FULL, 2);
+        // Short lines, each ending near a stretch's edge somewhere.
+        let mut x = rect.left();
+        while x < rect.right() {
+            let length = 1.0 + next(50) as f32 / 10.0;
+            let mut short = vec![pos2(x, 44.0), pos2(x + length, 44.0)];
+            ink.line(&mut short, Tint::FULL, 3);
+            x += length + 0.5 + next(25) as f32 / 10.0;
+        }
+        for _ in 0..30 {
+            let a = next(290) as f32 + next(10) as f32 / 10.0;
+            let r = Rect::from_x_y_ranges(a..=a + 0.4 + next(300) as f32 / 10.0, 14.0..=24.0);
+            ink.fills.push((r, Tint(1.0, 0.3)));
+        }
+        for _ in 0..40 {
+            let q = pos2(next(2900) as f32 / 10.0, 30.0 + next(200) as f32 / 10.0);
+            ink.dots.push((q, Tint::FULL));
+        }
+        for ppp in [1.0f32, 1.5] {
+            // Stretches of a column to a dozen, in pens picked at random.
+            let w = (rect.width() * ppp).round() as i64;
+            let x = |px: i64| rect.left() + px as f32 / ppp;
+            let mut cut: Vec<(Rect, &Pen)> = Vec::new();
+            let mut k = 0;
+            while k < w {
+                let end = (k + 1 + next(12) as i64).min(w);
+                let clip = Rect::from_x_y_ranges(x(k)..=x(end), rect.y_range());
+                cut.push((clip, &pens[next(pens.len() as u64) as usize]));
+                k = end;
+            }
+            let measured = Measured::of(&ink, cut.len(), true);
+            let inks = [(ink, measured)];
+            let mut stretches: Vec<(Rect, &Pen)> = Vec::new();
+            for &(clip, pen) in &cut {
+                match stretches.last_mut() {
+                    Some((last, p)) if pen.dash.is_none() && *p == pen => *last = last.union(clip),
+                    _ => stretches.push((clip, pen)),
+                }
+            }
+            let alone = frame(ppp, size, |ui| {
+                let mut s = Scratch::new(ui);
+                for &(clip, pen) in &stretches {
+                    paint(
+                        ui,
+                        &mut s,
+                        &inks[0].0,
+                        &inks[0].1,
+                        pen,
+                        clip,
+                        Draw::Reaching,
+                    );
+                }
+            });
+            let together = frame(ppp, size, |ui| paint_row(ui, rect, &cut, &inks, |_| 0));
+            [ink] = inks.map(|(i, _)| i);
+            // A mesh of fills a solid look, clipped to the row.
+            let looks = 3;
+            let row = together.iter().filter(|s| s.clip_rect == rect).count();
+            assert_eq!(row, looks, "at {ppp} a point");
+            let pixels = [(size[0] * ppp) as usize, (size[1] * ppp) as usize];
+            let (a, b) = (raster(&alone, ppp, pixels), raster(&together, ppp, pixels));
+            assert!(
+                a.iter().filter(|p| p[3] > 0.2).count() > pixels[0] * 10,
+                "little drawn at {ppp} a point"
+            );
+            let (mut worst, mut at) = (0.0f32, 0);
+            for (i, (p, q)) in a.iter().zip(&b).enumerate() {
+                let most = (0..4).map(|ch| (p[ch] - q[ch]).abs()).fold(0.0, f32::max);
+                if most > worst {
+                    (worst, at) = (most, i);
+                }
+            }
+            // A unit of a channel: a cut corner's colour is rounded to one.
+            assert!(
+                worst <= 1.0 / 255.0,
+                "{worst} apart at pixel {:?} at {ppp} a point: {:?} alone, {:?} together",
+                (at % pixels[0], at / pixels[0]),
+                a[at],
+                b[at]
+            );
+        }
+    }
+
+    /// Each stretch of a row, drawn alone, draws the lines, fills and dots that reach into it, in
+    /// the row's order, and no other, as each one's span held to the stretch says: over many
+    /// stretches, with parts that end or start exactly on a stretch's edge, and over two.
+    #[test]
+    fn a_stretch_drawn_alone_draws_each_part_reaching_into_it_in_the_rows_order() {
+        let mut rng = 0x5eed_u64;
+        let mut next = |n: u64| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng % n
+        };
+        // Edges on whole points, so a part can end exactly on one.
+        let rect = Rect::from_min_max(pos2(4.5, 2.0), pos2(290.5, 58.0));
+        let pen = Pen {
+            colour: Color32::from_rgb(0, 200, 0),
+            width: 2.0,
+            dash: None,
+        };
+        let x = |px: i64| rect.left() + px as f32;
+        let mut many = vec![0];
+        while *many.last().unwrap() < 286 {
+            many.push((many.last().unwrap() + 1 + next(12) as i64).min(286));
+        }
+        for columns in [many, vec![0, 143, 286]] {
+            let cut: Vec<Rect> = (columns.windows(2))
+                .map(|w| Rect::from_x_y_ranges(x(w[0])..=x(w[1]), rect.y_range()))
+                .collect();
+            // Each part's span, by kind: a line, a fill or a dot, at its place in the ink.
+            let (mut lines, mut fills, mut dots) = (Vec::new(), Vec::new(), Vec::new());
+            for k in 0..40 {
+                let a = next(3000) as f32 / 10.0 - 5.0;
+                let length = match k % 4 {
+                    0 => 30.0 + next(600) as f32 / 10.0,
+                    _ => 0.5 + next(80) as f32 / 10.0,
+                };
+                lines.push((a, a + length));
+            }
+            for _ in 0..16 {
+                let a = next(2900) as f32 / 10.0;
+                fills.push((a, a + 0.4 + next(300) as f32 / 10.0));
+                dots.push(next(2900) as f32 / 10.0);
+            }
+            // Ending and starting exactly on some of the edges inside the row.
+            for &c in columns[1..columns.len() - 1].iter().step_by(4) {
+                let e = x(c);
+                lines.extend([(e - 3.0, e), (e, e + 3.0)]);
+                fills.extend([(e - 2.0, e), (e, e + 2.0)]);
+                dots.extend([e - super::DOT_RADIUS, e + super::DOT_RADIUS]);
+            }
+            let (nl, nf) = (lines.len(), fills.len());
+            let n = nl + nf + dots.len();
+            let colour = |k: usize| Tint((k + 1) as f32 / (n + 1) as f32, 1.0).of(pen.colour);
+            let mut ink = Ink::default();
+            for (k, &(a, b)) in lines.iter().enumerate() {
+                let mut line = vec![pos2(a, 20.0), pos2((a + b) / 2.0, 30.0), pos2(b, 20.0)];
+                ink.line(
+                    &mut line,
+                    Tint((k + 1) as f32 / (n + 1) as f32, 1.0),
+                    k as u32,
+                );
+            }
+            for (k, &(a, b)) in fills.iter().enumerate() {
+                let r = Rect::from_x_y_ranges(a..=b, 14.0..=24.0);
+                ink.fills
+                    .push((r, Tint((nl + k + 1) as f32 / (n + 1) as f32, 1.0)));
+            }
+            for (k, &q) in dots.iter().enumerate() {
+                let t = Tint((nl + nf + k + 1) as f32 / (n + 1) as f32, 1.0);
+                ink.dots.push((pos2(q, 40.0), t));
+            }
+            let spans: Vec<(f32, f32)> = (lines.iter().copied())
+                .chain(fills.iter().copied())
+                .chain(
+                    dots.iter()
+                        .map(|&q| (q - super::DOT_RADIUS, q + super::DOT_RADIUS)),
+                )
+                .collect();
+            let of: std::collections::HashMap<Color32, usize> =
+                (0..n).map(|k| (colour(k), k)).collect();
+            assert_eq!(of.len(), n, "a tint a part");
+            let measured = Measured::of(&ink, cut.len(), false);
+            let shapes = frame(1.0, [300.0, 60.0], |ui| {
+                let mut s = Scratch::new(ui);
+                for clip in &cut {
+                    paint(ui, &mut s, &ink, &measured, &pen, *clip, Draw::Reaching);
+                }
+            });
+            let (mut drawn, mut across) = (0, 0);
+            for clip in &cut {
+                let want: Vec<usize> = (0..n)
+                    .filter(|&k| spans[k].1 >= clip.left() && spans[k].0 <= clip.right())
+                    .collect();
+                let mut got = Vec::new();
+                for s in shapes.iter().filter(|s| s.clip_rect == *clip) {
+                    let Shape::Mesh(mesh) = &s.shape else {
+                        continue;
+                    };
+                    // Each part as it first shows in the mesh: in the row's order.
+                    let mut firsts: Vec<usize> = Vec::new();
+                    for v in &mesh.vertices {
+                        if let Some(&k) = of.get(&v.color)
+                            && !firsts.contains(&k)
+                        {
+                            firsts.push(k);
+                        }
+                    }
+                    assert!(firsts.is_sorted(), "{firsts:?} in {:?}", clip.x_range());
+                    got.extend(firsts);
+                }
+                got.sort_unstable();
+                assert_eq!(got, want, "in {:?}", clip.x_range());
+                drawn += want.len();
+                across += want.iter().filter(|&&k| spans[k].0 < clip.left()).count();
+            }
+            // Enough parts, and enough from before a stretch's left edge, that one missed shows.
+            assert!(
+                drawn > 2 * cut.len() && across >= cut.len(),
+                "{drawn} and {across} over {}",
+                cut.len()
+            );
+        }
     }
 }

@@ -28,63 +28,35 @@ fn analog(
     period: Ratio,
     phase: Option<Ratio>,
 ) -> DeclaredChannel {
-    DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period,
-            coding,
-            significant: None,
-            phase,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    }
+    DeclaredChannel::new(
+        name.into(),
+        DeclaredKind::analog("V".into(), period, coding).with_phase(phase),
+    )
+    .with_source_name(name.to_lowercase())
 }
 
 fn digital(name: &str, initial: bool) -> DeclaredChannel {
-    DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    }
+    DeclaredChannel::new(name.into(), DeclaredKind::digital(initial))
+        .with_source_name(name.to_lowercase())
 }
 
 fn int(bits: u8, signed: bool, scale: (i64, i64)) -> AnalogCoding {
-    AnalogCoding::Int(IntCoding {
-        scale: Exact::new(scale.0, scale.1),
-        ..IntCoding::new(bits, signed)
-    })
+    AnalogCoding::Int(IntCoding::new(bits, signed).with_scale(Exact::new(scale.0, scale.1)))
 }
 
 fn declaration(channels: Vec<DeclaredChannel>, derived: Vec<Derived>) -> Declaration {
     let timebase = Ratio::integer(1_000_000).unwrap();
-    Declaration {
+    Declaration::new(
         timebase,
         channels,
-        derived,
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_derived(derived)
+    .with_overview_shift(4)
 }
 
 fn options() -> WriteOptions {
-    WriteOptions {
-        level: 3,
-        ..WriteOptions::default()
-    }
+    WriteOptions::default().with_level(3)
 }
 
 fn refused(d: Declaration) -> String {
@@ -199,11 +171,11 @@ fn every_header_ratio_is_in_lowest_terms_and_a_period_at_least_a_tick() {
             "channel V's offset is not in lowest terms",
         ),
     ] {
-        let coding = AnalogCoding::Int(IntCoding {
-            scale,
-            offset,
-            ..IntCoding::new(12, false)
-        });
+        let coding = AnalogCoding::Int(
+            IntCoding::new(12, false)
+                .with_scale(scale)
+                .with_offset(offset),
+        );
         let d = declaration(vec![analog("V", coding, Ratio::ONE, None)], vec![]);
         assert_eq!(refused(d), format!("the declaration: {why}"));
     }
@@ -379,11 +351,9 @@ fn three_channels(edges: i64, block_bytes: usize) -> Vec<u8> {
         vec![Derived::multiply("P", "W", "I", "V")],
     );
     d.title = Some("x".repeat(200));
-    let options = WriteOptions {
-        block_bytes,
-        promise_with_items: true,
-        ..options()
-    };
+    let options = options()
+        .with_block_bytes(block_bytes)
+        .with_promise_with_items(true);
     let mut w = Writer::new(d, options).unwrap();
     for c in 0..2 {
         w.run(c, 0, 0).unwrap();
@@ -1371,10 +1341,7 @@ fn a_blocks_gaps_count_toward_its_target_and_a_flush_closes_at_one() {
     // closes at the promise after gaps 99, 199, ... 999, and the last at the finish.
     let mut w = Writer::new(
         declaration(vec![digital("D", false)], vec![]),
-        WriteOptions {
-            block_bytes: 1700,
-            ..options()
-        },
+        options().with_block_bytes(1700),
     )
     .unwrap();
     for k in 0..1000 {
@@ -1387,10 +1354,7 @@ fn a_blocks_gaps_count_toward_its_target_and_a_flush_closes_at_one() {
     // before it, and closes nothing.
     let mut w = Writer::new(
         declaration(vec![digital("D", false)], vec![]),
-        WriteOptions {
-            block_bytes: 1700,
-            ..options()
-        },
+        options().with_block_bytes(1700),
     )
     .unwrap();
     for k in 0..100 {
@@ -1447,13 +1411,9 @@ fn a_difference_of_int_channels_is_exact_on_the_greatest_common_scale() {
     // Scales 1/1000 and 1/1500: s = gcd(1500, 1000) / 1,500,000 = 1/3000, ka 3, kb 2. 16-bit
     // codes: 3 × [0, 65535] − 2 × [0, 65535] = [−131,070, 196,605], 19 bits signed.
     let a = int(16, false, (1, 1000));
-    let b = AnalogCoding::Int(IntCoding {
-        offset: Exact::new(1, 4),
-        ..IntCoding {
-            scale: Exact::new(1, 1500),
-            ..IntCoding::new(16, false)
-        }
-    });
+    let b = AnalogCoding::Int(
+        (IntCoding::new(16, false).with_scale(Exact::new(1, 1500))).with_offset(Exact::new(1, 4)),
+    );
     let Product::Difference {
         ka,
         kb,

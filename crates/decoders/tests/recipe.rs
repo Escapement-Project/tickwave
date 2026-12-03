@@ -143,12 +143,17 @@ fn every_rule_of_the_table_is_held_to() {
     let refused = |text: &str| bind(text).err().map(|e| e.to_string()).unwrap_or_default();
     assert!(matches!(bind("decode = 3"), Err(RecipeError::Table(_))));
     assert!(matches!(bind("[view]\n"), Err(RecipeError::Table(_))));
-    assert!(matches!(bind("[[decode]"), Err(RecipeError::Toml(_))));
-    assert!(refused(&wire("colour = \"red\"")).contains("takes no colour"));
+    assert!(refused("[[decode]").starts_with("the recipe: "), "not TOML");
+    assert!(refused(&wire("colour = \"red\"")).contains("unknown field \"colour\""));
+    let no_inputs = wire("").replace("inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n", "");
+    assert!(
+        refused(&no_inputs).contains("has no inputs"),
+        "as a sidecar's table, it needs them"
+    );
     assert!(
         refused(&wire("").replace("\"swd\"\ndecoder", "\"s w\"\ndecoder")).contains("whitespace")
     );
-    assert!(refused(&format!("{}{}", wire(""), wire(""))).contains("named twice"));
+    assert!(refused(&format!("{}{}", wire(""), wire(""))).contains("id is used twice"));
     assert!(matches!(
         bind(&wire("").replace("version = 1", "version = 2")),
         Err(RecipeError::UnknownDecoder { .. })
@@ -177,10 +182,10 @@ fn every_rule_of_the_table_is_held_to() {
         )
     };
     assert!(bind(&stacked("{ transfers = { analysis = \"swd\" } }")).is_ok());
-    assert!(matches!(
-        bind(&stacked("{ transfers = { analysis = \"jtag\" } }")),
-        Err(RecipeError::UnknownAnalysis { .. })
-    ));
+    assert!(
+        refused(&stacked("{ transfers = { analysis = \"jtag\" } }"))
+            .contains("no [[decode]] table is \"jtag\"")
+    );
     assert!(matches!(
         bind(&stacked("{ scans = { analysis = \"swd\" } }")),
         Err(RecipeError::UnknownPort { .. })
@@ -193,10 +198,11 @@ fn every_rule_of_the_table_is_held_to() {
     ));
     let cycle = "[[decode]]\nid = \"a\"\ndecoder = \"adiv5\"\nversion = 1\ninputs = { transfers = { analysis = \"b\" } }\n\
                  [[decode]]\nid = \"b\"\ndecoder = \"adiv5\"\nversion = 1\ninputs = { transfers = { analysis = \"a\" } }\n";
-    assert!(matches!(bind(cycle), Err(RecipeError::Cycle)));
+    assert!(refused(cycle).contains("the analyses read each other in a cycle, a reads b reads a"));
     let missing = cycle.replace("{ analysis = \"a\" }", "{ analysis = \"x\" }");
     assert!(
-        matches!(bind(&missing), Err(RecipeError::UnknownAnalysis { analysis, upstream }) if analysis == "b" && upstream == "x"),
+        refused(&missing)
+            .contains("decode \"b\": input \"transfers\": no [[decode]] table is \"x\""),
         "the analysis that names one missing, though another is first"
     );
     let analyses = |n: usize| -> String {
@@ -256,4 +262,52 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         let a = h.index(decodes).unwrap();
         assert!(h.store(a).counts.closes > 0, "{}", reg.presets[preset].name);
     }
+}
+
+/// Each reference decoder writes its state, so the registry holds what makes one from it, and
+/// marks as summary kinds the sessions' and the clock's own: each session, each SWD group and each
+/// clock example.
+#[test]
+fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds() {
+    let r = registry();
+    let mut summaries = vec![];
+    for e in &r.decoders {
+        let d = &e.definition;
+        let versions = if d.name == "swd" { (2, 2) } else { (1, 1) };
+        assert_eq!((d.output, d.state), versions, "{}", d.name);
+        assert!(e.restorer(64).is_some(), "{} has no restorer", d.name);
+        for k in d.schema.kinds.iter().filter(|k| k.summary) {
+            summaries.push(format!("{}/{}", d.name, k.name));
+        }
+    }
+    assert_eq!(
+        summaries,
+        [
+            "swd-sessions/session",
+            "swd-sessions/group",
+            "clock/session",
+            "clock/clock"
+        ]
+    );
+}
+
+/// A form names each setting by its label: every registered decoder labels every one, in words of
+/// its own, not its key.
+#[test]
+fn every_decoders_every_setting_has_a_label() {
+    let mut unlabelled = vec![];
+    for e in &registry().decoders {
+        let d = &e.definition;
+        for s in &d.settings {
+            match s.label.as_deref() {
+                Some(l) if !l.is_empty() && l != s.name.as_ref() => {}
+                _ => unlabelled.push(format!("{} {}", d.name, s.name)),
+            }
+        }
+    }
+    assert_eq!(unlabelled, Vec::<String>::new());
+    let settings: usize = (registry().decoders.iter())
+        .map(|e| e.definition.settings.len())
+        .sum();
+    assert!(settings >= 16, "{settings} settings");
 }

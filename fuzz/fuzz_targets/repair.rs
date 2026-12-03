@@ -11,7 +11,7 @@ fuzz_target!(|data: &[u8]| {
     let file = escapement_tickwave_fuzz::file(data);
     let mut r = Repairer::new(1);
     if data.first().is_some_and(|b| b & 1 == 1) {
-        r.bundle(Bundle::Generated { stem: "r".into() });
+        r.bundle(Bundle::generated("r".into()));
     }
     for piece in escapement_tickwave_fuzz::chunks(&file, data.len() as u64) {
         if r.feed(piece).is_err() {

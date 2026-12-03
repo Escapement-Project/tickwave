@@ -15,7 +15,8 @@
     "vendor": "node scripts/vendor.ts",
     "check": "npm run typecheck && npm run generate && npm test && npm run build && npm run e2e",
     "generate": "node scripts/generate.ts",
-    "site": "node scripts/site.ts"
+    "site": "node scripts/site.ts",
+    "figures": "node scripts/doc-figures.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",

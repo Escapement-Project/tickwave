@@ -4,7 +4,6 @@
 //!
 //!     cargo run -p escapement-tickwave-format --example gaps -- web/fixtures
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use escapement_tickwave_format::header::{
@@ -18,30 +17,20 @@ const LENGTH: i64 = 1_000_000;
 /// Two digital channels at 1 GS/s over 1 ms. A has `gap`, then a clock of 10 µs periods from
 /// 400 µs; B is known throughout, with one pulse from 100 to 200 µs.
 fn write(gap: Gap) -> Vec<u8> {
-    let channel = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let channel = |name: &str| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
     };
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![channel("A"), channel("B")],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![channel("A"), channel("B")],
+        vec![SourceHeader::new(
             SourceFormat::Other("crafted".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 12,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(12);
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     // The writer takes a gap where the items reach it; no edge lies in `from..=to`.
     let (from, to) = (gap.from, gap.to);

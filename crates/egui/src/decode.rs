@@ -1,78 +1,42 @@
-//! A decode view's analyses: a recipe bound over a recording, its host's forward pass running on a
-//! worker thread, and what a view draws of each analysis. `Graph::decoded` draws them under a
-//! graph, and its side panel's Decoders tab changes them: a setting changed decodes the
-//! analysis's chain again, a decoder added joins the host, and one removed binds the recipe again
-//! without it.
-//!
-//! The forward pass keeps no items. Each analysis's tally of what it decoded, counted as items
-//! close, draws zoomed out; zoomed in, the window the graph shows and a width either side of it
-//! is derived again in a window chain from the nearest checkpoint before it, whose items the
-//! tracks and the panel read. The chain a new one replaces stays drawn until the new one is.
+//! A decode view's analyses on a worker thread, and the widget that draws them. `Decode` binds a
+//! recipe over a recording, as `present`'s `decoding::Running` holds it, and steps its host on a
+//! thread of its own. `Graph::decoded` draws the analyses under a graph, and the decoder dialog
+//! changes them, opened from a track's name or the host's menu (`Decode::menu`): a setting changed
+//! decodes the analysis's chain again, a decoder added joins the host, and one removed binds the
+//! recipe again without it. A track's name also moves its analysis among its siblings, which
+//! decodes nothing again. A span the panel's List asks for is decoded on the same worker, in a
+//! chain of its own (`Running::list_span`).
 
-use crate::graph::{Graph, Shown};
+use crate::dialog::{Configured, Dialog, DialogState, Stack};
+use crate::graph::{CitedLook, CitedMarker, DecodedPaint, Graph, Shown};
 use crate::palette::Palette;
-use crate::panel::{Analysis as PanelAnalysis, Change, Configured, Panel, PanelState, Stack, Tab};
+use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans};
 use crate::state::Window;
-use crate::track::{
-    self, Density, Labels, Track, condition, decoder_roles, driver_paints, track_height,
+use crate::track::{self, Track, decoder_roles, driver_paints, track_height};
+use egui::{
+    Button, CursorIcon, EventFilter, Key, Modifiers, Popup, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
 };
-use egui::{Response, Ui, Widget};
-use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
-use escapement_tickwave_decode::{
-    AnalysisId, Host, HostOptions, Id, Item, Keeping, RunId, Schema, Setting, SettingType, Span,
-    Store, Tick, WindowId,
-};
-use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_decode::AnalysisId;
+use escapement_tickwave_decode::recipe::{Recipe, Registry};
+use escapement_tickwave_present::Kept;
+use escapement_tickwave_present::decoding::Open;
+use escapement_tickwave_present::decoding::cite::{Look, Marker};
+use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::{ChannelKind, Recording};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{JoinHandle, Thread};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-/// Why opening the recording failed.
-pub type BindFailure = Box<dyn std::error::Error + Send + Sync>;
-
-/// Opens the recording a decode binds its recipe over, again on `reopen`.
-type Open = dyn Fn() -> Result<Arc<Recording>, BindFailure> + Send + Sync;
-
-/// The most items a window may hold, by the tally's count, for a chain to derive it; a window
-/// with more draws as the tally's density.
-pub const WINDOW_ITEMS_AT_MOST: u64 = 50_000;
-
-/// The longest window a chain derives ahead of the forward pass, from a local start: the tally
-/// cannot say how many items a window it has not reached holds, so a longer one waits for it.
-pub const AHEAD_AT_MOST: Duration = Duration::from_millis(10);
-
-/// The window a view shows, on the axis, over a plot `width` points wide, its ticks
-/// `per_second` a second.
-#[derive(Clone, Debug)]
-pub(crate) struct Asked {
-    pub(crate) window: Range<i64>,
-    pub(crate) width: f32,
-    pub(crate) per_second: f64,
-}
-
-/// How `Decode` runs. `Default`: a 64 MiB checkpoint budget, and a repaint at most every 100 ms
-/// while the pass runs.
-#[derive(Clone, Debug)]
-pub struct DecodeOptions {
-    /// What the checkpoints may hold, in bytes.
-    pub checkpoint_budget: usize,
-    /// The least time between repaints while the pass runs.
-    pub repaint_every: Duration,
-}
-
-impl Default for DecodeOptions {
-    fn default() -> Self {
-        Self {
-            checkpoint_budget: 64 << 20,
-            repaint_every: Duration::from_millis(100),
-        }
-    }
-}
+pub use escapement_tickwave_present::decoding::{
+    AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
+};
+pub(crate) use escapement_tickwave_present::decoding::{Asked, Change, Running, bring, tab_added};
+#[cfg(test)]
+pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
 
 /// Where decoding stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,15 +50,6 @@ pub enum Progress {
     Refused(String),
     /// Released, until `reopen`.
     Released,
-}
-
-/// How far an analysis's forward pass has gone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Reached {
-    /// Nothing before it on its timeline will change.
-    pub settled: Tick,
-    /// Where it finished, once it has.
-    pub finished: Option<Tick>,
 }
 
 /// A recording's analyses, as a recipe names them, decoded on a worker thread. Send and Sync: a
@@ -123,7 +78,13 @@ pub(crate) struct Inner {
     shown: Option<Asked>,
     /// The analyses as the reader has them, which a reopen binds.
     recipe: Recipe,
-    /// Why the last change the Decoders tab asked for was refused.
+    /// The analyses as the decode was started with them, the recording's tables: what the decoder
+    /// dialog marks a setting against, and what "Use the recording's settings" takes.
+    started: Recipe,
+    /// The reader's analyses, kept while "Use the recording's settings" has the recording's in
+    /// their place, for "Use my settings" to put back. Any other change lets them go.
+    mine: Option<Recipe>,
+    /// Why the last change the reader asked for was refused.
     refused: Option<String>,
 }
 
@@ -132,70 +93,6 @@ pub(crate) enum Phase {
     Running(Box<Running>),
     Refused(String),
     Released,
-}
-
-pub(crate) struct Running {
-    pub(crate) host: Host,
-    pub(crate) lanes: Vec<Lane>,
-    /// Each wire analysis's window chains, by the lane of its wire analysis.
-    pub(crate) chains: Vec<Chains>,
-    recording: Arc<Recording>,
-    /// A wire decoder's window of input, in ticks.
-    window: Tick,
-    /// The recording's digital channels, by name: what a wire port can read.
-    channels: Vec<String>,
-    budget: usize,
-    /// What the panel reads where no chain meets the window, as the tracks draw nothing there.
-    empty: Store,
-}
-
-/// An analysis as the view draws it.
-pub(crate) struct Lane {
-    pub(crate) id: AnalysisId,
-    pub(crate) name: String,
-    pub(crate) map: Mapping,
-    pub(crate) schema: Schema,
-    pub(crate) labels: Labels,
-    /// What the forward pass decoded, tallied as items closed: what draws zoomed out.
-    pub(crate) tally: Density,
-    /// The forward run the tally counts; a run that replaces it counts afresh.
-    run: RunId,
-    /// What the last finished run before a setting changed counted, while the new one has not
-    /// finished: where items lie, for deciding which windows to derive ahead of the pass.
-    pub(crate) estimate: Option<Density>,
-    /// The channel whose source's timeline its items are on.
-    timeline: usize,
-    /// The lane of the analysis it is stacked on, and of the wire analysis under it all.
-    pub(crate) reads: Option<usize>,
-    pub(crate) root: usize,
-}
-
-impl Lane {
-    /// What its pass counted, or, where the pass has not `counted` what is asked about, what the
-    /// pass before a setting changed counted, while that is kept.
-    fn counting(&self, counted: bool) -> &Density {
-        match (counted, &self.estimate) {
-            (false, Some(e)) => e,
-            _ => &self.tally,
-        }
-    }
-}
-
-/// A wire analysis's window chains: the one drawn, and the one being derived to replace it.
-#[derive(Default)]
-pub(crate) struct Chains {
-    pub(crate) drawn: Option<Chain>,
-    pub(crate) pending: Option<Chain>,
-}
-
-pub(crate) struct Chain {
-    pub(crate) id: WindowId,
-    /// What it derives, on its wire analysis's timeline, and the same on the axis.
-    span: Span,
-    pub(crate) axis: Range<i64>,
-    pub(crate) provisional: bool,
-    /// Each lane's density over the chain's store, by lane; None for a lane not in the chain.
-    pub(crate) densities: Vec<Option<Density>>,
 }
 
 impl Decode {
@@ -214,7 +111,9 @@ impl Decode {
                 inner: Mutex::new(Inner {
                     phase: Phase::Binding,
                     shown: None,
+                    started: recipe.clone(),
                     recipe,
+                    mine: None,
                     refused: None,
                 }),
                 wants: AtomicBool::new(false),
@@ -290,7 +189,7 @@ impl Decode {
         }
     }
 
-    /// The recipe as the reader has it: the one started with, as the Decoders tab changed it.
+    /// The recipe as the reader has it: the one started with, as the reader changed it.
     pub fn recipe(&self) -> Recipe {
         self.lock().recipe.clone()
     }
@@ -311,21 +210,17 @@ impl Decode {
         }
     }
 
-    /// Where decoding stands.
+    /// Where decoding stands. An analysis whose chain the recording's decode record gives whole
+    /// runs no pass, and has finished at the recording's end.
     pub fn progress(&self) -> Progress {
         let g = self.lock();
         match &g.phase {
             Phase::Binding => Progress::Binding,
             Phase::Refused(why) => Progress::Refused(why.clone()),
             Phase::Released => Progress::Released,
-            Phase::Running(r) => Progress::Running(
-                (r.lanes.iter())
-                    .map(|l| Reached {
-                        settled: r.host.settled(l.id),
-                        finished: r.host.finished(l.id),
-                    })
-                    .collect(),
-            ),
+            Phase::Running(r) => {
+                Progress::Running((0..r.lanes.len()).map(|k| r.reached(k)).collect())
+            }
         }
     }
 
@@ -461,288 +356,40 @@ fn lock(shared: &Shared) -> MutexGuard<'_, Inner> {
     shared.inner.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-impl Running {
-    /// Opens the recording and binds `recipe` over it.
-    pub(crate) fn bind(
-        open: &Open,
-        registry: &Registry,
-        recipe: &Recipe,
-        options: &DecodeOptions,
-    ) -> Result<Self, String> {
-        let recording = open().map_err(|e| e.to_string())?;
-        let window = recipe::window(&recording);
-        let b = (recipe.bind(registry, &recording, window, &[], HostOptions::default()))
-            .map_err(|e| e.to_string())?;
-        let channels = (recording.channels().iter())
-            .filter(|c| matches!(c.kind, ChannelKind::Digital))
-            .map(|c| c.name.clone())
-            .collect();
-        let mut r = Self {
-            host: b.host,
-            lanes: Vec::with_capacity(b.analyses.len()),
-            chains: vec![],
-            recording,
-            window,
-            channels,
-            budget: options.checkpoint_budget,
-            empty: Store::default(),
-        };
-        for a in b.analyses {
-            r.lane(a)?;
-        }
-        Ok(r)
-    }
-
-    /// Draws analysis `a`, as the recipe bound it, in a lane of its own after the others: its
-    /// forward pass keeps no items and tallies them, and a wire analysis keeps checkpoints.
-    fn lane(&mut self, a: recipe::Bound) -> Result<(), String> {
-        let reads = match self.host.bound(a.id) {
-            Some(up) => Some(
-                (self.lanes.iter().position(|l| l.id == up.analysis))
-                    .ok_or("an analysis reads one the view does not draw")?,
-            ),
-            None => None,
-        };
-        let mut root = self.lanes.len();
-        if let Some(up) = reads {
-            root = self.lanes[up].root;
-        }
-        self.host.set_keep(a.id, vec![]);
-        self.host.tally(a.id);
-        if reads.is_none() {
-            let keeping = Keeping::new(Tick::MAX, self.budget).with_events(100_000);
-            (self.host.keep_checkpoints(a.id, keeping)).map_err(|e| e.to_string())?;
-        }
-        self.lanes.push(Lane {
-            id: a.id,
-            name: a.label,
-            map: a.map,
-            schema: self.host.definition(a.id).schema.clone(),
-            labels: Labels::default(),
-            tally: Density::default(),
-            run: self.host.run_id(a.id),
-            estimate: None,
-            timeline: a.timeline,
-            reads,
-            root,
-        });
-        self.chains.push(Chains::default());
-        Ok(())
-    }
-
-    /// Binds the analysis in lane `k` with `settings`: the host decodes its chain again.
-    pub(crate) fn rebind(
-        &mut self,
-        k: usize,
-        settings: &[(String, Setting)],
-    ) -> Result<(), String> {
-        let given: Vec<(&str, Setting)> = (settings.iter())
-            .map(|(n, v)| (n.as_str(), v.clone()))
-            .collect();
-        let root = self.lanes[k].root;
-        let whole = self.host.finished(self.lanes[root].id).is_some();
-        (self.host.rebind(self.lanes[k].id, &given)).map_err(|e| e.to_string())?;
-        self.restarted(root, whole);
-        Ok(())
-    }
-
-    /// Adds `planned`, as the recipe would bind it, in a lane after the others. Stacked on a
-    /// chain that has run, the host decodes the chain again.
-    fn add(&mut self, registry: &Registry, planned: &Planned) -> Result<(), String> {
-        let bound: Vec<recipe::Bound> = (self.lanes.iter())
-            .map(|l| recipe::Bound {
-                id: l.id,
-                label: l.name.clone(),
-                timeline: l.timeline,
-                map: l.map,
-            })
-            .collect();
-        let runs: Vec<RunId> = self.lanes.iter().map(|l| self.host.run_id(l.id)).collect();
-        let whole: Vec<bool> = (self.lanes.iter())
-            .map(|l| self.host.finished(l.id).is_some())
-            .collect();
-        let a = (planned.add(
-            &mut self.host,
-            registry,
-            &self.recording,
-            &bound,
-            self.window,
-            &[],
-        ))
-        .map_err(|e| e.to_string())?;
-        self.lane(a)?;
-        let k = self.lanes.len() - 1;
-        let root = self.lanes[k].root;
-        if let Some(up) = self.lanes[k].reads
-            && self.host.run_id(self.lanes[up].id) != runs[up]
-        {
-            self.restarted(root, whole[root]);
-        }
-        Ok(())
-    }
-
-    /// After the host decoded wire analysis lane `root`'s chain again: its lanes count afresh, and
-    /// its window chains, which the host retired, are gone. Where the pass before had finished,
-    /// `whole`, what it counted is the estimate; a pass cut short counts nothing past where it
-    /// reached, so an estimate from an earlier finished pass stays.
-    fn restarted(&mut self, root: usize, whole: bool) {
-        for l in self.lanes.iter_mut().filter(|l| l.root == root) {
-            let counted = std::mem::take(&mut l.tally);
-            if whole {
-                l.estimate = Some(counted);
-            }
-            l.run = self.host.run_id(l.id);
-        }
-        self.chains[root] = Chains::default();
-    }
-
-    /// Takes in the window the view shows: each wire analysis whose items there are few enough
-    /// derives it and a width either side in a chain, unless its chains cover it already. Ahead
-    /// of the forward pass, where the tally has not counted them, only a short one, unless a pass
-    /// before a setting changed counted them.
-    pub(crate) fn ask(&mut self, asked: &Asked) -> Result<(), String> {
-        let (window, width) = (&asked.window, asked.width);
-        let w = window.end.saturating_sub(window.start).max(1);
-        let wide = window.start.saturating_sub(w)..window.end.saturating_add(w);
-        for root in 0..self.lanes.len() {
-            if self.lanes[root].reads.is_some() {
-                continue;
-            }
-            let covers = |c: &Option<Chain>| {
-                c.as_ref()
-                    .is_some_and(|c| c.axis.start <= window.start && window.end <= c.axis.end)
-            };
-            if covers(&self.chains[root].drawn) || covers(&self.chains[root].pending) {
-                continue;
-            }
-            let lanes = || self.lanes.iter().filter(|l| l.root == root);
-            let map = self.lanes[root].map;
-            let span = Span {
-                start: map.first_at(wide.start),
-                end: map.first_at(wide.end),
-            };
-            let counted = self.host.finished(self.lanes[root].id).is_some()
-                || self.host.consumed(self.lanes[root].id) >= span.end;
-            let estimated = self.lanes[root].estimate.is_some();
-            let skip = if counted || estimated {
-                let items: u64 = lanes()
-                    .map(|l| l.counting(counted).count(wide.start, wide.end, 0.0).0)
-                    .sum();
-                let crowded = self.lanes[root].counting(counted).crowded(window, width);
-                items > WINDOW_ITEMS_AT_MOST || (crowded && items > 0)
-            } else {
-                let seconds = wide.end.saturating_sub(wide.start) as f64 / asked.per_second;
-                seconds > AHEAD_AT_MOST.as_secs_f64()
-            };
-            if skip {
-                continue;
-            }
-            let root_id = self.lanes[root].id;
-            let derived = self.host.derive(root_id, span).map_err(|e| e.to_string())?;
-            let densities = (self.lanes.iter())
-                .map(|l| (l.root == root).then(Density::default))
-                .collect();
-            let chain = Chain {
-                id: derived.window,
-                span,
-                axis: wide.clone(),
-                provisional: derived.provisional,
-                densities,
-            };
-            if let Some(old) = self.chains[root].pending.replace(chain) {
-                self.host.retire(old.id);
-            }
-        }
-        Ok(())
-    }
-
-    /// After a step: the tally of what each forward run closed, and each chain's density; a
-    /// pending chain whose window is drawn replaces the drawn one. Whether one did.
-    fn after_step(&mut self) -> bool {
-        for l in &mut self.lanes {
-            let run = self.host.run_id(l.id);
-            if run != l.run {
-                (l.tally, l.run) = (Density::default(), run);
-            }
-            let closed = self.host.closed(l.id);
-            l.tally.tally(&closed, &l.map);
-        }
-        for k in 0..self.lanes.len() {
-            if self
-                .host
-                .finished(self.lanes[self.lanes[k].root].id)
-                .is_some()
-            {
-                self.lanes[k].estimate = None;
-            }
-        }
-        let mut swapped = false;
-        for root in 0..self.chains.len() {
-            // A window derived ahead of the forward pass, without context, is derived again from a
-            // checkpoint once the pass is past it; it stays drawn until the new one is.
-            let redo = (self.chains[root].drawn.as_ref())
-                .filter(|c| c.provisional && self.chains[root].pending.is_none())
-                .filter(|c| self.host.consumed(self.lanes[root].id) >= c.span.end)
-                .map(|c| (c.span, c.axis.clone()));
-            if let Some((span, axis)) = redo
-                && let Ok(d) = self.host.derive(self.lanes[root].id, span)
-            {
-                let densities = (self.lanes.iter())
-                    .map(|l| (l.root == root).then(Density::default))
-                    .collect();
-                self.chains[root].pending = Some(Chain {
-                    id: d.window,
-                    span,
-                    axis,
-                    provisional: d.provisional,
-                    densities,
-                });
-            }
-            // Drawn once no analysis in it will emit an item starting before the window's end: a
-            // decoder can hold what it has read past, as SWD's recogniser holds rises ahead.
-            let ready = self.chains[root].pending.as_ref().is_some_and(|p| {
-                (self.lanes.iter().filter(|l| l.root == root)).all(|l| {
-                    (self.host.window_run(p.id, l.id))
-                        .is_some_and(|r| r.finished().is_some() || r.start_frontier() >= p.span.end)
-                })
-            });
-            if ready {
-                let new = self.chains[root].pending.take();
-                if let Some(old) = std::mem::replace(&mut self.chains[root].drawn, new) {
-                    self.host.retire(old.id);
-                }
-                swapped = true;
-            }
-            let Chains { drawn, pending } = &mut self.chains[root];
-            for c in [drawn, pending].into_iter().flatten() {
-                for (k, d) in c.densities.iter_mut().enumerate() {
-                    let (Some(d), Some(run)) = (d, self.host.window_run(c.id, self.lanes[k].id))
-                    else {
-                        continue;
-                    };
-                    d.grow(
-                        run.store().items(),
-                        &self.lanes[k].map,
-                        condition,
-                        run.start_frontier(),
-                    );
-                }
-            }
-        }
-        swapped
-    }
-}
-
 /// A decode view's state, which its host owns, as it owns a graph's `ViewState`.
 #[derive(Clone, Debug, Default)]
 pub struct DecodeState {
     pub panel: PanelState,
+    /// The decoder dialog, and what a track's name or the host's menu asked of the decode.
+    pub(crate) dialog: DialogState,
     /// What the graph drew last frame, where this frame's decoded paint comes from.
     shown: Option<Shown>,
     /// The window a panel control asked for, to bring its item into view: set on the graph's view
     /// state before the graph draws again.
     jump: Option<Range<i64>>,
+    /// A column a click on a crowded track asked to zoom in on, while it does.
+    zoom: Option<Zoom>,
+    /// The lanes each analysis's items took on its track last frame, by the analysis's id.
+    kept: BTreeMap<AnalysisId, Kept>,
 }
+
+/// Zooming in on the items a crowded track counts in a column, for a click there: the window in
+/// which the decode draws them apart, and again while the track still counts them there once its
+/// chain has drawn that window, `ZOOM_ROUNDS` windows in all.
+#[derive(Clone, Debug)]
+struct Zoom {
+    /// The analysis's lane, and the column's middle on the axis.
+    lane: usize,
+    at: i64,
+    /// The windows it may still go to.
+    left: u8,
+    /// The window the graph showed after the last jump: another means the reader moved on. None
+    /// until the graph has shown one.
+    shown: Option<Range<i64>>,
+}
+
+/// The most windows a click on a crowded column zooms through, as the web view's `CITE_ROUNDS`.
+const ZOOM_ROUNDS: u8 = 3;
 
 impl DecodeState {
     /// Whether a panel control's window waits to be set.
@@ -750,23 +397,12 @@ impl DecodeState {
     pub(crate) fn jumping(&self) -> bool {
         self.jump.is_some()
     }
-}
 
-/// The window that brings an item spanning `item` (axis ticks) into view from `window`: none
-/// where the window shows it whole. Else the window keeps its span and centres the item, and an
-/// item longer than the window fills it with a quarter of its length either side.
-pub(crate) fn bring(window: &Range<i64>, item: Range<i64>) -> Option<Range<i64>> {
-    if window.start <= item.start && item.end <= window.end {
-        return None;
+    /// The lanes analysis `a`'s track laid its items on last frame.
+    #[cfg(test)]
+    pub(crate) fn kept(&self, a: AnalysisId) -> Option<&Kept> {
+        self.kept.get(&a)
     }
-    let span = window.end.saturating_sub(window.start);
-    let length = item.end.saturating_sub(item.start);
-    if length <= span {
-        let start = (item.start.saturating_add(length / 2)).saturating_sub(span / 2);
-        return Some(start..start.saturating_add(span));
-    }
-    let pad = length / 4;
-    Some(item.start.saturating_sub(pad)..item.end.saturating_add(pad))
 }
 
 /// Where a decode view puts its side panel.
@@ -793,6 +429,7 @@ impl<'a> Graph<'a> {
             state,
             place: Place::Nowhere,
             painted: None,
+            cursors: None,
         }
     }
 }
@@ -810,6 +447,7 @@ pub struct DecodedGraph<'a> {
     state: &'a mut DecodeState,
     place: Place,
     painted: Option<&'a [String]>,
+    cursors: Option<Range<i64>>,
 }
 
 impl<'a> DecodedGraph<'a> {
@@ -818,18 +456,26 @@ impl<'a> DecodedGraph<'a> {
         self
     }
 
-    /// Paints `channels` by who drives each part of the first analysis's items, as
-    /// `Graph::decoded_paint` does.
+    /// Paints `channels` by who drives each part of the first analysis's items, in place of the
+    /// channels the decode paints itself: each bound to a port that several drivers take turns
+    /// on, of an analysis that reads the wire, as SWD's SWDIO, by its own analysis's items. None
+    /// where `channels` is empty.
     pub fn painted(mut self, channels: &'a [String]) -> Self {
         self.painted = Some(channels);
+        self
+    }
+
+    /// The host's cursors A and B on the axis, where it has both: the panel's List offers the span
+    /// between them, "A to B", where they are apart.
+    pub fn cursors(mut self, a: i64, b: i64) -> Self {
+        self.cursors = (a != b).then(|| a.min(b)..a.max(b));
         self
     }
 }
 
 impl Decode {
-    /// The decoded tracks' height as `state` leaves them, item spacing included: for a host that
-    /// lays out before it draws.
-    pub fn tracks_height(&self, _state: &DecodeState) -> f32 {
+    /// The decoded tracks' height, item spacing included: for a host that lays out before it draws.
+    pub fn tracks_height(&self) -> f32 {
         let gap = self.ctx.global_style().spacing.item_spacing.y;
         let g = self.lock();
         let Phase::Running(r) = &g.phase else {
@@ -849,33 +495,41 @@ impl Widget for DecodedGraph<'_> {
             state,
             place,
             painted,
+            cursors,
         } = self;
         if let Some(window) = state.jump.take() {
             graph.state_mut().window = Window::At(window);
         }
+        // What the panel's List can list besides the window, as the graph had them last frame.
+        let marks = Marks {
+            selection: graph.state_mut().selection.clone(),
+            cursors,
+        };
         let (viewer, palette) = graph.borrows();
         let timebase = viewer.recording(|r| r.timebase());
         let place = match place {
             Place::Beside(w) if !Panel::fits_beside(ui.available_width(), w) => Place::Under(UNDER),
             p => p,
         };
-        match place {
+        // A track's name has its controls where the panel shows: the tracks alone keep it plain.
+        let named = place != Place::Nowhere;
+        let response = match place {
             Place::Beside(w) => {
                 ui.horizontal_top(|ui| {
                     let reserved = Panel::reserved(&state.panel, w);
                     let gap = ui.spacing().item_spacing.x;
                     let response = (ui.vertical(|ui| {
                         ui.set_width(ui.available_width() - reserved - gap);
-                        tracked(ui, graph, decode, state, painted)
+                        tracked(ui, graph, decode, state, painted, named)
                     }))
                     .inner;
-                    panel(ui, decode, state, palette, timebase, w, None);
+                    panel(ui, decode, state, palette, timebase, w, None, marks);
                     response
                 })
                 .inner
             }
             Place::Under(h) => {
-                let response = tracked(ui, graph, decode, state, painted);
+                let response = tracked(ui, graph, decode, state, painted, named);
                 panel(
                     ui,
                     decode,
@@ -884,97 +538,78 @@ impl Widget for DecodedGraph<'_> {
                     timebase,
                     ui.available_width(),
                     Some(h),
+                    marks,
                 );
                 response
             }
-            Place::Nowhere => tracked(ui, graph, decode, state, painted),
-        }
+            Place::Nowhere => tracked(ui, graph, decode, state, painted, named),
+        };
+        dialog(ui, decode, state, palette);
+        response
     }
 }
 
-static NOTHING: BTreeMap<Id, Item> = BTreeMap::new();
-
-/// What a lane draws this frame: the drawn chain's items where it meets the window, else none, over
-/// the tally's density.
-pub(crate) struct Source<'a> {
-    pub(crate) items: &'a BTreeMap<Id, Item>,
-    pub(crate) store: &'a Store,
-    density: &'a Density,
-    settled: Tick,
-    lost: &'a [Span],
-    provisional: bool,
-}
-
-impl Running {
-    pub(crate) fn source(&self, k: usize, window: &Range<i64>) -> Source<'_> {
-        let lane = &self.lanes[k];
-        let chain = (self.chains[lane.root].drawn.as_ref())
-            .filter(|c| c.axis.start < window.end && window.start < c.axis.end)
-            .and_then(|c| {
-                Some((
-                    c,
-                    self.host.window_run(c.id, lane.id)?,
-                    c.densities.get(k)?.as_ref()?,
-                ))
-            });
-        match chain {
-            Some((c, run, density)) => Source {
-                items: run.store().items(),
-                store: run.store(),
-                density,
-                // The chain has emitted every item starting before its frontier; one still open
-                // there draws as open, not as input not decoded yet.
-                settled: run.start_frontier(),
-                lost: run.lost(),
-                provisional: c.provisional,
-            },
-            None => Source {
-                items: &NOTHING,
-                store: &self.empty,
-                density: &lane.tally,
-                settled: self.host.settled(lane.id),
-                lost: self.host.lost(lane.id),
-                provisional: false,
-            },
-        }
-    }
-}
-
-/// The graph, then a track for each analysis on its time axis.
+/// The graph, then a track for each analysis on its time axis, its name's controls over it where
+/// `named`.
 fn tracked(
     ui: &mut Ui,
     graph: Graph<'_>,
     decode: &Decode,
     state: &mut DecodeState,
     painted: Option<&[String]>,
+    named: bool,
 ) -> Response {
     let (viewer, palette) = graph.borrows();
-    let (mut paints, mut roles, mut gutter) = (vec![], vec![], 0.0f32);
+    let (mut gutter, mut cited, mut sets) = (0.0f32, vec![], vec![]);
     let g = decode.lock();
     if let Phase::Running(r) = &g.phase {
         for lane in &r.lanes {
             gutter = gutter.max(track::gutter(ui, palette, &lane.name, &lane.schema));
         }
-        // The decoded paint from the first analysis, on the window drawn last frame.
-        if let (Some(_), Some(s), Some(lane)) = (painted, &state.shown, r.lanes.first()) {
-            let src = r.source(0, &s.window);
-            paints = driver_paints(
-                &lane.schema,
-                src.items,
-                src.density,
-                &lane.map,
-                &s.window,
-                s.plot.end - s.plot.start,
-            );
-            roles = decoder_roles(&lane.schema);
+        cited = (r.cited_markers().into_iter()).map(cited_marker).collect();
+        // Who paints which channels: the host's from the first analysis, else each analysis the
+        // decode paints with, on the channels it paints.
+        let mut by: Vec<(usize, Vec<String>)> = vec![];
+        match painted {
+            Some(on) if !r.lanes.is_empty() => by.push((0, on.to_vec())),
+            Some(_) => {}
+            None => {
+                for (c, k) in r.painted() {
+                    match by.iter_mut().find(|(a, _)| *a == k) {
+                        Some((_, on)) => on.push(c),
+                        None => by.push((k, vec![c])),
+                    }
+                }
+            }
+        }
+        // Each one's paint on the window drawn last frame. A set naming no channel would paint
+        // every one.
+        if let Some(s) = &state.shown {
+            for (k, on) in by.into_iter().filter(|(_, on)| !on.is_empty()) {
+                let lane = &r.lanes[k];
+                let src = r.source(k, &s.window);
+                let paints = driver_paints(
+                    &lane.schema,
+                    src.items,
+                    src.density,
+                    &lane.map,
+                    &s.window,
+                    s.plot.end - s.plot.start,
+                );
+                sets.push((paints, on, decoder_roles(&lane.schema), src.provisional));
+            }
         }
     }
     drop(g);
-    let graph = match painted {
-        Some(channels) => graph.decoded_paint(&paints, channels, &roles),
-        None => graph,
-    }
-    .gutter(gutter);
+    let paints: Vec<DecodedPaint<'_>> = (sets.iter())
+        .map(|(paints, channels, roles, provisional)| DecodedPaint {
+            paints,
+            channels,
+            roles,
+            provisional: *provisional,
+        })
+        .collect();
+    let graph = graph.decoded_paint(&paints).cited(&cited).gutter(gutter);
     let response = ui.add(graph);
     let Some(shown) = Graph::shown(&response) else {
         return response;
@@ -988,7 +623,15 @@ fn tracked(
     );
     let g = decode.lock();
     if let Phase::Running(r) = &g.phase {
-        for (k, lane) in r.lanes.iter().enumerate() {
+        let order = r.stack_order();
+        state
+            .kept
+            .retain(|id, _| r.lanes.iter().any(|l| l.id == *id));
+        // Each track's rect, and a grip let go: its lane, and where the pointer was.
+        let mut rects: Vec<(usize, Rect)> = vec![];
+        let mut dropped = None;
+        for &k in &order {
+            let lane = &r.lanes[k];
             let src = r.source(k, &shown.window);
             let selected = (state.panel.selected)
                 .filter(|(s, _)| *s == k)
@@ -1007,12 +650,60 @@ fn tracked(
             .lost(src.lost)
             .parts(lane.reads.is_none())
             .provisional(src.provisional)
+            .summaries((r.summaries_of(k)).map(|s| (s.items(), r.summary_reach(k))))
+            .to_counts(src.to_counts)
             .selected(selected)
             .lit(state.panel.lit)
-            .timebase(tb);
-            let r = ui.add(track);
-            if let Some(id) = Track::clicked(&r) {
+            .timebase(tb)
+            .kept(state.kept.entry(lane.id).or_default());
+            let t = ui.add(track);
+            if let Some(id) = Track::clicked(&t) {
                 state.panel.selected = Some((k, id));
+            }
+            if let Some(at) = Track::zoomed(&t) {
+                state.zoom = Some(Zoom {
+                    lane: k,
+                    at,
+                    left: ZOOM_ROUNDS,
+                    shown: Some(shown.window.clone()),
+                });
+            }
+            if named {
+                let siblings = siblings(r, &order, k);
+                let at = (siblings.iter().position(|&j| j == k), siblings.len());
+                let id = r.host.name(lane.id);
+                let asked = name_controls(ui, palette, t.rect, &lane.name, id, at, state);
+                match asked {
+                    Some(Named::Move(to)) => state.dialog.change = Some(Change::Move(k, to)),
+                    Some(Named::Remove) => state.dialog.change = Some(Change::Remove(k)),
+                    Some(Named::Dropped(y)) => dropped = Some((k, y)),
+                    None => {}
+                }
+            }
+            rects.push((k, t.rect));
+        }
+        // A grip let go: its track takes the place among its siblings of the tracks whose middles
+        // the pointer is past.
+        if let Some((k, y)) = dropped {
+            let middle = |j: usize| {
+                (rects.iter())
+                    .find(|(i, _)| *i == j)
+                    .map(|(_, r)| r.center().y)
+            };
+            let siblings = siblings(r, &order, k);
+            let to = (siblings.iter())
+                .filter(|&&j| j != k && middle(j).is_some_and(|m| m < y))
+                .count();
+            if siblings.iter().position(|&j| j == k) != Some(to) {
+                state.dialog.change = Some(Change::Move(k, to));
+            }
+        }
+        if let Some(z) = state.zoom.take() {
+            let width = shown.plot.end - shown.plot.start;
+            state.zoom = zoomed(r, z, &shown.window, width, per_second, &mut state.jump);
+            if state.jump.is_some() {
+                ui.ctx().request_discard("a click zoomed in on a column");
+                ui.ctx().request_repaint();
             }
         }
     }
@@ -1021,8 +712,54 @@ fn tracked(
     response
 }
 
+/// A step of `z` over the window the graph shows, `width` points wide: once lane `z.lane`'s chain
+/// has drawn it, the next window where its track still counts its items there, set in `jump`;
+/// what is left of `z`, none once it is done or the reader has moved on.
+fn zoomed(
+    r: &Running,
+    mut z: Zoom,
+    window: &Range<i64>,
+    width: f32,
+    per_second: f64,
+    jump: &mut Option<Range<i64>>,
+) -> Option<Zoom> {
+    match &z.shown {
+        None => z.shown = Some(window.clone()),
+        Some(w) if w != window => return None,
+        Some(_) => {}
+    }
+    if r.deriving(z.lane, window) {
+        return Some(z);
+    }
+    let src = r.source(z.lane, window);
+    if !(src.to_counts || src.density.crowded(window, width)) || z.left == 0 {
+        return None;
+    }
+    let asked = Asked {
+        window: window.clone(),
+        width,
+        per_second,
+    };
+    let to = r.window_apart(z.lane, z.at, &asked);
+    if to == *window {
+        return None;
+    }
+    *jump = Some(to);
+    z.left -= 1;
+    z.shown = None;
+    Some(z)
+}
+
+/// The marks on the graph the panel's List can list the span of: the graph's selection, and the
+/// host's cursors, from A to B.
+struct Marks {
+    selection: Option<Range<i64>>,
+    cursors: Option<Range<i64>>,
+}
+
 /// The side panel over what the tracks drew, `width` wide, beside the plot or `under` it; then
 /// what a control in it asked for.
+#[expect(clippy::too_many_arguments, reason = "each is the panel's own")]
 fn panel(
     ui: &mut Ui,
     decode: &Decode,
@@ -1031,68 +768,54 @@ fn panel(
     timebase: Ratio,
     width: f32,
     under: Option<f32>,
+    marks: Marks,
 ) {
     let mut g = decode.lock();
-    let Inner {
-        phase,
-        recipe,
-        refused,
-        ..
-    } = &mut *g;
-    let Phase::Running(r) = phase else {
+    let Phase::Running(r) = &mut g.phase else {
         return;
     };
-    let Some(window) = state.shown.as_ref().map(|s| s.window.clone()) else {
+    let Some((window, plot)) = (state.shown.as_ref()).map(|s| (s.window.clone(), s.plot.clone()))
+    else {
         return;
     };
-    // With nothing decoded, the only tab with anything to show.
-    if r.lanes.is_empty() {
-        state.panel.tab = Tab::Decoders;
-    }
     let analyses: Vec<_> = (0..r.lanes.len())
         .map(|k| {
             let lane = &r.lanes[k];
             PanelAnalysis {
+                id: r.host.name(lane.id),
                 name: &lane.name,
                 schema: &lane.schema,
                 labels: &lane.labels,
                 store: r.source(k, &window).store,
                 reads: lane.reads,
+                map: lane.map,
             }
         })
         .collect();
-    let length = r.recording.length().max(1);
-    let configured = (r.lanes.iter())
-        .map(|l| {
-            let id = r.host.name(l.id);
-            let inputs =
-                (recipe.analyses.iter().find(|a| a.id == id)).map_or(&[][..], |a| &a.inputs);
-            let done = r.host.finished(l.id).is_none().then(|| {
-                let at = l.map.axis_saturating(r.host.settled(l.id)).clamp(0, length);
-                at as f64 / length as f64
-            });
-            Configured {
-                id,
-                inputs,
-                label: &l.name,
-                definition: r.host.definition(l.id),
-                bound: r.host.settings(l.id),
-                reads: l.reads,
-                done,
-                items: l.tally.items(),
-            }
-        })
-        .collect();
-    let mut change = None;
-    let stack = Stack {
-        analyses: configured,
-        registry: &decode.registry,
-        channels: &r.channels,
-        refused: refused.as_deref(),
-        change: &mut change,
+    // The selected item's span, where it is a summary with a length, as the List's dropdown offers
+    // it: a session, say.
+    let item = state.panel.selected.and_then(|(k, id)| {
+        let lane = r.lanes.get(k)?;
+        let kind = lane.schema.kind(id.kind).filter(|k| k.summary)?;
+        let item = analyses[k].store.items().get(&id)?;
+        let (start, end) = (item.start, item.end?);
+        let span = lane.map.axis_saturating(start)..lane.map.axis_saturating(end);
+        (span.end > span.start).then(|| (kind.name.to_string(), span))
+    });
+    let mut ask = None;
+    let spans = Spans {
+        selection: marks.selection,
+        cursors: marks.cursors,
+        item,
+        listing: r.listed(),
+        store: (state.panel.span.as_ref()).and_then(|s| r.listed_store(s.lane)),
+        at_most: r.list_at_most(),
+        counted: (0..r.lanes.len())
+            .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
+            .collect(),
+        ask: &mut ask,
     };
-    let map = r.lanes.first().map_or(Mapping::IDENTITY, |l| l.map);
-    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase, map).stack(stack);
+    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase).spans(spans);
     let response = ui.add(match under {
         Some(h) => p.under(h),
         None => p,
@@ -1100,81 +823,387 @@ fn panel(
     // An item a panel control chose, where the window does not show it whole: the window that
     // brings it into view, set before the graph draws again. The panel draws after the graph, so
     // this frame is drawn once more, which sends the new window's queries a frame sooner; a host
-    // that allows egui one pass gets it next frame.
+    // that allows egui one pass gets it next frame. A row of the List's span may lie outside the
+    // window's items.
     let chosen = Panel::went(&response).and_then(|(k, id)| {
-        let item = analyses.get(k)?.store.items().get(&id)?;
+        let item = (analyses.get(k)?.store.items().get(&id))
+            .or_else(|| r.listed_store(k)?.items().get(&id))?;
         let map = r.lanes[k].map;
         let end = item.end.unwrap_or(item.start);
         Some(map.axis_saturating(item.start)..map.axis_saturating(end))
     });
-    if let Some(to) = chosen.and_then(|item| bring(&window, item)) {
+    // Zoomed to the selected item: its span with a quarter of its length either side; an item
+    // with no length keeps the window's span about its start.
+    let framed = std::mem::take(&mut state.panel.frame)
+        .then_some(state.panel.selected)
+        .flatten()
+        .and_then(|(k, id)| {
+            let item = analyses.get(k)?.store.items().get(&id)?;
+            let map = r.lanes[k].map;
+            let end = item.end.unwrap_or(item.start);
+            let (start, end) = (map.axis_saturating(item.start), map.axis_saturating(end));
+            let length = end - start;
+            let span = if length > 0 {
+                length + length / 2
+            } else {
+                window.end - window.start
+            };
+            let at = start + length / 2 - span / 2;
+            Some(at..at + span)
+        });
+    if let Some(to) = framed.or_else(|| chosen.and_then(|item| bring(&window, item))) {
         state.jump = Some(to);
         ui.ctx().request_discard("a panel control moved the window");
         ui.ctx().request_repaint();
     }
-    let Some(change) = change else {
+    // The List's span, decoded on the worker; one the decode refuses puts the List back on the
+    // window.
+    if let Some(asked) = ask {
+        let listing = asked.is_some_and(|(k, axis)| r.list_span(k, axis).is_ok());
+        if !listing {
+            r.drop_list();
+            state.panel.span = None;
+        }
+        decode.wake();
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The decoder dialog where open, then what it, a track's name or the host's menu asked of the
+/// decode this frame: the recording's tables in place of the reader's analyses or the reader's
+/// back, a change from the dialog, or a move or a removal.
+fn dialog(ui: &mut Ui, decode: &Decode, state: &mut DecodeState, palette: &Palette) {
+    let mut g = decode.lock();
+    let Inner {
+        phase,
+        recipe,
+        started,
+        mine,
+        refused,
+        ..
+    } = &mut *g;
+    let Phase::Running(r) = phase else {
         return;
     };
-    match change {
-        Change::Settings(k, settings) => match r.rebind(k, &settings) {
-            Ok(()) => {
-                *refused = None;
-                let id = r.host.name(r.lanes[k].id);
-                let def = r.host.definition(r.lanes[k].id);
-                if let Some(a) = recipe.analyses.iter_mut().find(|a| a.id == id) {
-                    a.settings = not_default(def, settings);
+    let registry = &decode.registry;
+    let mut change = None;
+    state.dialog.refocus(ui.ctx());
+    if state.dialog.is_open() {
+        let configured = (r.lanes.iter().enumerate())
+            .map(|(k, l)| {
+                let id = r.host.name(l.id);
+                let inputs =
+                    (recipe.analyses.iter().find(|a| a.id == id)).map_or(&[][..], |a| &a.inputs);
+                Configured {
+                    id,
+                    inputs,
+                    label: &l.name,
+                    definition: r.host.definition(l.id),
+                    bound: r.host.settings(l.id),
+                    reads: l.reads,
+                    done: r.done(k),
+                    items: r.items(k),
+                    record: r.recorded(k),
+                    record_said: r.recorded_plainly(k),
+                    why_none: r.why_none(k),
+                    recorded: r.settings_in_bound(k, started).unwrap_or_default(),
                 }
-            }
-            Err(why) => *refused = Some(why),
-        },
-        Change::Add(added) => {
-            let added = added.fresh(|id| recipe.analyses.iter().any(|a| a.id == id));
-            *refused = None;
-            for a in added.analyses {
-                match r.add(&decode.registry, &a) {
-                    Ok(()) => recipe.analyses.push(a),
-                    Err(why) => {
-                        *refused = Some(why);
-                        break;
+            })
+            .collect();
+        let stack = Stack {
+            analyses: configured,
+            registry,
+            channels: &r.channels,
+            refused: refused.as_deref(),
+            cited: r.cited_lines(),
+            running: r,
+            recipe,
+        };
+        change = Dialog::new(palette, &mut state.dialog).show(ui, &stack);
+    }
+    let change = change.or_else(|| state.dialog.change.take());
+    // The recording's tables in place of the reader's analyses, or the reader's back.
+    if let Some(on) = state.dialog.switch.take() {
+        let to = match on {
+            true => Some(started.clone()),
+            false => mine.clone(),
+        };
+        if let Some(to) = to {
+            let theirs = recipe.clone();
+            let afresh = r.take_recipe(recipe, &to, refused, registry);
+            if refused.is_none() {
+                match on {
+                    true => {
+                        mine.get_or_insert(theirs);
                     }
+                    false => *mine = None,
                 }
             }
-        }
-        Change::Remove(k) => {
-            let without = recipe.without(r.host.name(r.lanes[k].id));
             drop(g);
-            state.panel.forget();
-            decode.rebuild(without);
+            if let Some(to) = afresh {
+                state.panel.forget();
+                decode.rebuild(to);
+            } else {
+                decode.wake();
+            }
             ui.ctx().request_repaint();
             return;
         }
     }
+    let Some(change) = change else {
+        return;
+    };
+    let change = match change {
+        Change::Add(added) => match tab_added(recipe, r.generators(), &added, registry) {
+            Ok(rest) => Change::Add(rest),
+            Err(why) => {
+                *refused = Some(why);
+                drop(g);
+                ui.ctx().request_repaint();
+                return;
+            }
+        },
+        other => other,
+    };
+    let unchanged = r.unchanged(&change);
+    let rebound = r.apply(change, recipe, refused, registry);
+    // A change of the reader's own lets go of what "Use the recording's settings" kept.
+    if refused.is_none() && !unchanged {
+        *mine = None;
+    }
     drop(g);
-    decode.wake();
+    match rebound {
+        Some(without) => {
+            state.panel.forget();
+            decode.rebuild(without);
+        }
+        None => decode.wake(),
+    }
     ui.ctx().request_repaint();
 }
 
-/// Of `settings`, those not at their default, as a recipe keeps them.
-fn not_default(
-    def: &escapement_tickwave_decode::Definition,
-    settings: Vec<(String, Setting)>,
-) -> Vec<(String, Setting)> {
-    (settings.into_iter())
-        .filter(|(n, v)| {
-            let Some(d) = def.settings.iter().find(|d| d.name == n.as_str()) else {
-                return true;
-            };
-            let default = match &d.ty {
-                SettingType::Flag { default } => Setting::Flag(*default),
-                SettingType::Int { default, .. } => Setting::Int(*default),
-                SettingType::Choice { names, default } => match names.get(*default) {
-                    Some(n) => Setting::Name(n.clone()),
-                    None => return true,
-                },
-                SettingType::List { default, .. } => Setting::List(default.clone()),
-                _ => return true,
-            };
-            *v != default
-        })
+impl Decode {
+    /// "Add decoder…", then "Use the recording's settings", or "Use my settings" while the
+    /// recording's tables stand in for the reader's analyses: items for a menu the host owns, as a
+    /// page's view has them in its toolbar's ⋯ menu. A host must place them, for nothing else adds
+    /// a decoder; `state` is the decode view's. "Add decoder…" opens the decoder dialog on what can
+    /// be added, and gives the focus back, as it closes, to what had it as the menu opened.
+    /// "Use the recording's settings" is offered where the reader's analyses differ from the
+    /// recording's tables, their order included; a recording without tables has none to go back
+    /// to. Each takes effect as the decode view next draws.
+    pub fn menu(&self, ui: &mut Ui, state: &mut DecodeState) {
+        let g = self.lock();
+        let Phase::Running(r) = &g.phase else {
+            ui.add_enabled(false, Button::new("Add decoder…"));
+            return;
+        };
+        let mine = g.mine.is_some();
+        let can =
+            mine || (!g.started.analyses.is_empty() && r.recipe_differs(&g.started, &g.recipe));
+        drop(g);
+        // What had the focus outside the menu as it opened: kept while the menu shows.
+        let pass = ui.ctx().cumulative_pass_nr();
+        let outside = (ui.memory(|m| m.focused()))
+            .filter(|id| (ui.ctx().read_response(*id)).is_none_or(|r| r.layer_id != ui.layer_id()));
+        let opener = match state.dialog.menu {
+            Some((seen, kept)) if seen + 1 >= pass => kept.or(outside),
+            _ => outside,
+        };
+        state.dialog.menu = Some((pass, opener));
+        if ui.button("Add decoder…").clicked() {
+            state.dialog.add(opener);
+            ui.ctx().request_repaint();
+        }
+        let words = match mine {
+            true => "Use my settings",
+            false => "Use the recording's settings",
+        };
+        if ui.add_enabled(can, Button::new(words)).clicked() {
+            state.dialog.switch = Some(!mine);
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// The analyses `order` lists that read what analysis `k` reads, its own place among them: those
+/// reading the same analysis, or the wire analyses.
+fn siblings(r: &Running, order: &[usize], k: usize) -> Vec<usize> {
+    let reads = r.lanes[k].reads;
+    (order.iter().copied())
+        .filter(|&j| r.lanes[j].reads == reads)
         .collect()
+}
+
+/// What a track's name's controls asked for this frame: a move to a place among its siblings, its
+/// removal, or its grip let go with the pointer this high.
+enum Named {
+    Move(usize),
+    Remove,
+    Dropped(f32),
+}
+
+/// A track's grip and ⋯ over its name's row, in points wide.
+const GRIP: f32 = 14.0;
+const MORE: f32 = 24.0;
+
+/// Track `label`'s controls over its name, the track drawn at `rect`, its analysis's id `id`: the
+/// name, a button that opens its dialog; a grip after it, which a drag up or down moves among its
+/// siblings, as do the up and down arrows while it has the focus; and a ⋯ after that with Move up
+/// and Move down, each disabled at its end of the siblings, and Remove. `at` is its place among
+/// them, where known, and how many they are. The grip and the ⋯ show over the start of the name's
+/// row's label while the pointer is over the row, or a control of the three has the focus, so the
+/// name stays whole.
+fn name_controls(
+    ui: &mut Ui,
+    palette: &Palette,
+    rect: Rect,
+    label: &str,
+    id: &str,
+    at: (Option<usize>, usize),
+    state: &mut DecodeState,
+) -> Option<Named> {
+    let name = track::name_rect(ui, palette, rect, label);
+    let (grip_left, more_left) = (name.right() + 2.0, name.right() + 2.0 + GRIP + 2.0);
+    let row = Rect::from_min_max(
+        pos2(rect.left(), name.center().y - track::ROW / 2.0),
+        pos2(more_left + MORE, name.center().y + track::ROW / 2.0),
+    );
+    let base = ui.make_persistent_id(("tickwave track name", id));
+    let (grip_id, more_id) = (base.with("grip"), base.with("more"));
+    let ctx = ui.ctx().clone();
+    let shown = ui.rect_contains_pointer(row)
+        || ui.memory(|m| [base, grip_id, more_id].iter().any(|&i| m.has_focus(i)))
+        || Popup::is_id_open(&ctx, more_id.with("popup"))
+        || ctx.is_being_dragged(grip_id);
+    let mut asked = None;
+    let n = ui.interact(name.expand2(vec2(2.0, 1.0)), base, Sense::click());
+    n.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    // Hue-free: the ink's wash under the pointer, an ink ring for the focus.
+    if n.hovered() {
+        ui.painter().rect_filled(n.rect, 4.0, palette.wash);
+    }
+    if n.has_focus() {
+        let ring = Stroke::new(1.5, palette.ink);
+        ui.painter()
+            .rect_stroke(n.rect, 4.0, ring, StrokeKind::Outside);
+    }
+    let n = n.on_hover_text(format!("{label}: its ports and settings"));
+    if n.clicked() {
+        state.dialog.edit(id, base);
+    }
+    if !shown {
+        return None;
+    }
+    let (place, count) = at;
+    // On the surface, so the name under it doesn't show through; its sign drawn, not set in the
+    // host's font, which may lack the grip's dots.
+    let control = |r: Rect, grip: bool| {
+        let p = ui.painter();
+        p.rect_filled(r, 4.0, palette.surface);
+        p.rect_stroke(r, 4.0, Stroke::new(1.0, palette.hair), StrokeKind::Inside);
+        let dots: &[(f32, f32)] = match grip {
+            true => &[
+                (-2.0, -4.0),
+                (2.0, -4.0),
+                (-2.0, 0.0),
+                (2.0, 0.0),
+                (-2.0, 4.0),
+                (2.0, 4.0),
+            ],
+            false => &[(-4.0, 0.0), (0.0, 0.0), (4.0, 0.0)],
+        };
+        for &(x, y) in dots {
+            p.circle_filled(r.center() + vec2(x, y), 1.0, palette.ink);
+        }
+    };
+    let inset = |r: Rect| r.shrink2(vec2(0.0, 2.0));
+    let grip_rect = inset(Rect::from_min_max(
+        pos2(grip_left, row.top()),
+        pos2(grip_left + GRIP, row.bottom()),
+    ));
+    let g = ui.interact(grip_rect, grip_id, Sense::click_and_drag());
+    g.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Move {label}")));
+    control(grip_rect, true);
+    if g.has_focus() {
+        let ring = Stroke::new(1.5, palette.ink);
+        ui.painter()
+            .rect_stroke(grip_rect, 4.0, ring, StrokeKind::Outside);
+        // The arrows move the track, not the focus.
+        let filter = EventFilter {
+            vertical_arrows: true,
+            ..EventFilter::default()
+        };
+        ui.memory_mut(|m| m.set_focus_lock_filter(grip_id, filter));
+        let (up, down) = ui.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
+            )
+        });
+        if let Some(k) = place {
+            if up && k > 0 {
+                asked = Some(Named::Move(k - 1));
+            }
+            if down && k + 1 < count {
+                asked = Some(Named::Move(k + 1));
+            }
+        }
+    }
+    if g.dragged() {
+        ctx.set_cursor_icon(CursorIcon::Grabbing);
+    } else if g.hovered() {
+        ctx.set_cursor_icon(CursorIcon::Grab);
+    }
+    if g.drag_stopped()
+        && let Some(p) = g.interact_pointer_pos()
+    {
+        asked = Some(Named::Dropped(p.y));
+    }
+    g.on_hover_text(format!("Move {label}: drag it up or down, or press ↑ or ↓"));
+    let more_rect = inset(Rect::from_min_max(
+        pos2(more_left, row.top()),
+        row.right_bottom(),
+    ));
+    let m = ui.interact(more_rect, more_id, Sense::click());
+    m.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("More for {label}")));
+    control(more_rect, false);
+    if m.has_focus() {
+        let ring = Stroke::new(1.5, palette.ink);
+        ui.painter()
+            .rect_stroke(more_rect, 4.0, ring, StrokeKind::Outside);
+    }
+    Popup::menu(&m).show(|ui| {
+        let up = place.is_some_and(|k| k > 0);
+        let down = place.is_some_and(|k| k + 1 < count);
+        if ui.add_enabled(up, Button::new("Move up")).clicked() {
+            asked = place.map(|k| Named::Move(k - 1));
+        }
+        if ui.add_enabled(down, Button::new("Move down")).clicked() {
+            asked = place.map(|k| Named::Move(k + 1));
+        }
+        let remove = ui.button("Remove");
+        if remove
+            .on_hover_text(format!("Remove {label}, and every decoder that reads it"))
+            .clicked()
+        {
+            asked = Some(Named::Remove);
+        }
+    });
+    m.on_hover_text(format!("More for {label}"));
+    asked
+}
+
+/// An alias's marker as the graph draws it.
+fn cited_marker(m: Marker) -> CitedMarker {
+    CitedMarker {
+        tick: m.tick,
+        arrival: m.arrival,
+        text: m.text,
+        look: match m.look {
+            Look::Current => CitedLook::Current,
+            Look::Pending => CitedLook::Pending,
+            Look::Missing => CitedLook::Missing,
+        },
+        hover: m.hover,
+    }
 }

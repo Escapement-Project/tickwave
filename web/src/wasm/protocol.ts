@@ -15,6 +15,14 @@ export type Request =
   /** The bundled annotations the parts meeting ticks `span` hold, with every part read before; all
    * of them where `span` is null. */
   | { id: number; op: "bundled"; key: string; span: readonly [number, number] | null }
+  /** The bundled sidecar's hand-written file, `{ name, text }`, or null where it bundles none. */
+  | { id: number; op: "bundleHand"; key: string }
+  /** The annotations of a sidecar whose hand-written file is `hand` and whose includes are the
+   * bundle's files with every part's lines; null where the recording bundles none. */
+  | { id: number; op: "bundledText"; key: string; hand: string }
+  /** A copy of the file's end as the open read it, for the decode worker: `{ from, bytes, size }`,
+   * or null for a local file. */
+  | { id: number; op: "tail"; key: string }
   | { id: number; op: "resolve"; key: string; hand: string; names: string[]; texts: string[]; recordingFile: string | null }
   | { id: number; op: "sidecarText"; key: string; hand: string; base: string | null; recordingFile: string | null }
   /** The names a hand-written file includes, in its order: the file at `url`, else `hand`, which

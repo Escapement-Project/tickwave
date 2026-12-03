@@ -7,10 +7,10 @@ use escapement_tickwave_decode::{
     AnalysisId, Batch, BindError, Bound, CONTRACT, Cause, CheckpointError, Contract, Decoder,
     Definition, Delivery, Element, ElementType, Exchange, FieldDecl, FieldId, FieldType, Host,
     HostOptions, Id, InputDecl, InputId, InputSpec, Keeping, KindDecl, KindId, LinkDecl, LinkId,
-    LinkTo, LogEntry, MAX_PHRASE, Mismatch, Mode, Name, Need, Notation, Observation, Op, Pause,
-    PortDecl, Reason, Ref, Refusal, Refused, Reply, Request, Role, RunView, Schema, SchemaError,
-    Seek, SeqId, Setting, SettingDecl, SettingId, Source, SourceError, Span, Status, Tick,
-    UpstreamDecl, Value, Window, WindowId, field, name, seq,
+    LinkTo, LogEntry, MAX_PHRASE, Measure, Mismatch, Mode, Name, Need, Notation, Observation, Op,
+    Pause, PortDecl, Reason, Ref, Refusal, Refused, Reply, Request, Role, RunView, Schema,
+    SchemaError, Seek, SeqId, Setting, SettingDecl, SettingId, Source, SourceError, Span, Status,
+    Tick, TickLength, Time, UpstreamDecl, Value, Window, WindowId, field, name, seq,
 };
 use std::sync::{Arc, Mutex, atomic::Ordering::Relaxed};
 
@@ -230,6 +230,21 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
         (
             toy_schema().with_roles(["probe", "target", "probe"]),
             SchemaError::DuplicateRole(name("probe")),
+        ),
+        (
+            schema(vec![kind(
+                "k",
+                vec![],
+                vec![],
+                vec![
+                    LinkDecl::new("l", vec![LinkTo::Own(name("k"))]),
+                    LinkDecl::new("l", vec![LinkTo::Own(name("k"))]),
+                ],
+            )]),
+            SchemaError::Duplicate {
+                kind: name("k"),
+                name: name("l"),
+            },
         ),
         (
             Schema::new(vec![
@@ -2391,8 +2406,9 @@ fn a_source_error_keeps_the_recordings_error_as_its_source() {
     );
 }
 
-/// A source with nothing on it and `.0` its ports, true where one has a channel.
-struct Ports(Vec<bool>);
+/// A source with nothing on it and `.0` its ports, true where one has a channel, its ticks `.1`
+/// long where it says.
+struct Ports(Vec<bool>, Option<TickLength>);
 
 impl Source for Ports {
     fn window(
@@ -2411,6 +2427,10 @@ impl Source for Ports {
 
     fn ports(&self) -> Vec<bool> {
         self.0.clone()
+    }
+
+    fn tick(&self) -> Option<TickLength> {
+        self.1
     }
 }
 
@@ -2438,13 +2458,23 @@ fn bound(
     ports: Vec<bool>,
     settings: &[(&str, Setting)],
 ) -> Result<Bound, BindError> {
+    bound_at(def, ports, settings, None)
+}
+
+/// `bound`, on a source whose ticks are `tick` long where it says.
+fn bound_at(
+    def: Arc<Definition>,
+    ports: Vec<bool>,
+    settings: &[(&str, Setting)],
+    tick: Option<TickLength>,
+) -> Result<Bound, BindError> {
     let seen = Arc::new(Mutex::new(None));
     let s = seen.clone();
     Host::default().add(
         name("set"),
         def,
         InputSpec::Wire {
-            source: Box::new(Ports(ports)),
+            source: Box::new(Ports(ports, tick)),
             local: None,
         },
         Box::new(move |b, _| {
@@ -2518,6 +2548,320 @@ fn a_decoder_is_made_with_the_settings_given_by_name_and_the_rest_at_their_defau
     );
 }
 
+/// A tick of a nanosecond, and of a 150 MHz clock.
+const NS: TickLength = TickLength {
+    num: 1,
+    den: 1_000_000_000,
+};
+const MHZ_150: TickLength = TickLength {
+    num: 1,
+    den: 150_000_000,
+};
+
+#[test]
+fn a_time_is_a_decimal_a_space_and_a_unit_written_back_in_the_largest_unit_it_fills() {
+    let parse = Time::parse;
+    assert_eq!(parse("20 ms"), Some(Time::ms(20)));
+    assert_eq!(parse("5 us"), Some(Time::us(5)));
+    assert_eq!(parse("5 µs"), Some(Time::us(5)));
+    assert_eq!(parse("2 s"), Some(Time::ms(2000)));
+    assert_eq!(parse("1.5 ns"), Some(Time::ps(1500)));
+    assert_eq!(parse("0.001 ns"), Some(Time::ps(1)));
+    assert_eq!(parse("7 ps"), Some(Time::ps(7)));
+    assert_eq!(parse("0 ns"), Some(Time::ZERO));
+    let most = "18446744073709551615 ps";
+    assert_eq!(parse(most), Some(Time::ps(u64::MAX)));
+    for bad in [
+        "20ms",
+        "20  ms",
+        " 20 ms",
+        "20 min",
+        "20 MS",
+        "-1 ms",
+        "+1 ms",
+        ".5 ns",
+        "5. ns",
+        "1.0005 ns",
+        "1e3 ns",
+        "1,000 ns",
+        "",
+        "ms",
+        "18446744073709551616 ps",
+        "99999999999 s",
+        "100000000000000000000 s",
+    ] {
+        assert_eq!(parse(bad), None, "{bad:?}");
+    }
+    for (t, text) in [
+        (Time::ms(20), "20 ms"),
+        (Time::us(5), "5 us"),
+        (Time::ms(2000), "2 s"),
+        (Time::ps(1500), "1500 ps"),
+        (Time::ZERO, "0 ns"),
+    ] {
+        assert_eq!(t.to_string(), text);
+        assert_eq!(parse(text), Some(t), "{text} reads back");
+    }
+}
+
+#[test]
+fn a_time_is_the_nearest_whole_number_of_ticks_half_up() {
+    assert_eq!(Time::ms(20).ticks(NS), Some(20_000_000));
+    // At 150 MHz: 50 ns is 7.5 ticks, 40 ns 6, 43 ns 6.45 and 47 ns 7.05.
+    assert_eq!(Time::ns(50).ticks(MHZ_150), Some(8));
+    assert_eq!(Time::ns(40).ticks(MHZ_150), Some(6));
+    assert_eq!(Time::ns(43).ticks(MHZ_150), Some(6));
+    assert_eq!(Time::ns(47).ticks(MHZ_150), Some(7));
+    let four_ns = TickLength {
+        num: 4,
+        den: 1_000_000_000,
+    };
+    assert_eq!(Time::ns(2).ticks(four_ns), Some(1), "half a tick, up");
+    assert_eq!(Time::ps(1999).ticks(four_ns), Some(0));
+    let fs = TickLength {
+        num: 1,
+        den: 1_000_000_000_000_000,
+    };
+    assert_eq!(Time::ps(u64::MAX).ticks(fs), None, "past a tick count");
+    let none = TickLength { num: 0, den: 1 };
+    assert_eq!(Time::ns(1).ticks(none), None);
+    // Ticks to a time and back, where a tick is a picosecond or longer.
+    for tick in [NS, MHZ_150, four_ns] {
+        for t in [0, 1, 7, 8, 1000, 3_000_000] {
+            let back = Time::from_ticks(t, tick).and_then(|x| x.ticks(tick));
+            assert_eq!(back, Some(t), "{t} ticks of {tick:?}");
+        }
+    }
+    assert_eq!(Time::from_ticks(8, MHZ_150), Some(Time::ps(53_333)));
+    assert_eq!(Time::from_ticks(-1, NS), None);
+    let huge = TickLength {
+        num: u64::MAX,
+        den: 1,
+    };
+    assert_eq!(Time::from_ticks(i64::MAX, huge), None, "past 2^64 ps");
+}
+
+/// A pause and a gap, the gap zero unless given.
+fn timed() -> Vec<SettingDecl> {
+    vec![
+        SettingDecl::time("pause", Time::ms(20)),
+        SettingDecl::time("gap", Time::ZERO),
+    ]
+}
+
+#[test]
+fn a_time_setting_binds_in_ticks_of_the_sources_timeline() {
+    let (pause, gap) = (SettingId(0), SettingId(1));
+    let at =
+        |given: &[(&str, Setting)], tick| bound_at(configured(timed()), vec![true; 2], given, tick);
+    let b = at(&[], Some(NS)).unwrap();
+    assert_eq!((b.time(pause), b.time(gap)), (Some(20_000_000), Some(0)));
+    assert_eq!(b.tick(), Some(NS));
+    assert_eq!(b.int(pause), None, "a time reads only as one");
+    let given = [
+        ("pause", Setting::Name(name("5 us"))),
+        ("gap", Setting::Time(Time::ns(50))),
+    ];
+    let b = at(&given, Some(MHZ_150)).unwrap();
+    assert_eq!((b.time(pause), b.time(gap)), (Some(750), Some(8)));
+    // Without a tick length, zero binds and nothing else does.
+    let zero = [("pause", Setting::Name(name("0 ms")))];
+    assert!(at(&zero, None).is_ok());
+    assert_eq!(at(&[], None), Err(BindError::NoTick(name("pause"))));
+    for bad in [
+        Setting::Name(name("20ms")),
+        Setting::Name(name("fast")),
+        Setting::Int(20),
+        Setting::Flag(true),
+    ] {
+        let e = at(&[("gap", bad.clone())], Some(NS));
+        assert_eq!(e, Err(BindError::SettingValue(name("gap"))), "{bad:?}");
+    }
+    let fs = TickLength {
+        num: 1,
+        den: 1_000_000_000_000_000,
+    };
+    let past = [("gap", Setting::Time(Time::ps(u64::MAX)))];
+    assert_eq!(
+        at(&past, Some(fs)),
+        Err(BindError::SettingValue(name("gap"))),
+        "more ticks than a tick count holds"
+    );
+}
+
+/// A decimal is written in as few places as hold it, and read back from what it writes; anything
+/// else, more than 18 places, or past an i64 of units is no decimal.
+#[test]
+fn a_decimal_is_held_exactly_in_its_places_and_written_in_as_few() {
+    use escapement_tickwave_decode::Decimal;
+    let d = |t: &str| Decimal::parse(t).unwrap_or_else(|| panic!("{t}"));
+    assert_eq!((d("0.5").units(), d("0.5").places()), (5, 1));
+    assert_eq!(
+        (d("2.50").units(), d("2.50").places()),
+        (25, 1),
+        "no place to spare"
+    );
+    assert_eq!((d("-1.25").units(), d("-1.25").places()), (-125, 2));
+    for (text, written) in [
+        ("0.5", "0.5"),
+        ("2", "2"),
+        ("2.0", "2"),
+        ("0.05", "0.05"),
+        ("-0.05", "-0.05"),
+        ("100.00", "100"),
+        ("12.340", "12.34"),
+    ] {
+        assert_eq!(d(text).to_string(), written, "{text}");
+    }
+    assert_eq!(d("0.5").at(2), Some(50));
+    assert_eq!(d("0.25").at(1), None, "two places don't fit in one");
+    assert_eq!(d("2").at(2), Some(200));
+    assert_eq!(
+        Decimal::new(250, 2).map(|x| x.to_string()),
+        Some("2.5".into())
+    );
+    assert_eq!(Decimal::new(1, 19), None);
+    for junk in [
+        "",
+        "-",
+        ".",
+        "1.",
+        ".5",
+        "1.2.3",
+        "1,5",
+        "+1",
+        "1e3",
+        "0x10",
+        " 1",
+        "--1",
+        "0.1234567890123456789",
+        "9223372036854775808",
+    ] {
+        assert_eq!(Decimal::parse(junk), None, "{junk:?}");
+    }
+    assert_eq!(d("9223372036854775807").at(1), None, "past an i64 of units");
+}
+
+/// A decimal setting binds in units of its places: a whole number or a decimal with no more places
+/// than it takes, in its range. More places is refused, saying how many it takes.
+#[test]
+fn a_decimal_setting_binds_in_units_of_its_places() {
+    use escapement_tickwave_decode::Decimal;
+    let share = SettingId(0);
+    let decls = vec![SettingDecl::decimal("share", 2, 0..=10_000, 200)];
+    let at = |given: &[(&str, Setting)]| {
+        bound_at(configured(decls.clone()), vec![true; 2], given, Some(NS))
+    };
+    assert_eq!(at(&[]).unwrap().decimal(share), Some(200), "2 by default");
+    let decimal = |t: &str| Setting::Decimal(Decimal::parse(t).unwrap());
+    for (given, units) in [
+        (Setting::Int(2), 200),
+        (decimal("0.5"), 50),
+        (decimal("0.25"), 25),
+        (decimal("100"), 10_000),
+        (Setting::Int(0), 0),
+    ] {
+        assert_eq!(
+            at(&[("share", given.clone())]).unwrap().decimal(share),
+            Some(units),
+            "{given:?}"
+        );
+    }
+    assert_eq!(
+        at(&[]).unwrap().int(share),
+        None,
+        "a decimal reads only as one"
+    );
+    assert_eq!(
+        at(&[("share", decimal("0.125"))]),
+        Err(BindError::SettingPlaces(name("share"), 2))
+    );
+    assert_eq!(
+        BindError::SettingPlaces(name("share"), 2).to_string(),
+        "setting share takes a number with at most 2 decimal places"
+    );
+    for bad in [
+        decimal("100.01"),
+        decimal("-0.01"),
+        Setting::Int(101),
+        Setting::Int(i64::MAX),
+        Setting::Name(name("0.5")),
+        Setting::Flag(true),
+    ] {
+        assert_eq!(
+            at(&[("share", bad.clone())]),
+            Err(BindError::SettingValue(name("share"))),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stacked_analysis_binds_times_in_its_chains_ticks_and_so_does_a_rebinding() {
+    let mut h = Host::default();
+    let swallow = || -> escapement_tickwave_decode::Factory { Box::new(|_, _| Box::new(Swallow)) };
+    let source = InputSpec::Wire {
+        source: Box::new(Ports(vec![true, true], Some(MHZ_150))),
+        local: None,
+    };
+    let root = h
+        .add(
+            name("root"),
+            configured(vec![]),
+            source,
+            swallow(),
+            &[],
+            all(),
+        )
+        .unwrap();
+    let seen = Arc::new(Mutex::new(None));
+    let s = seen.clone();
+    let input = || UpstreamDecl::new("in", Mode::Completed);
+    let mid = stacked("mid", pulses_schema(), input());
+    let mid = h
+        .add(
+            name("mid"),
+            mid,
+            InputSpec::Upstream(root),
+            swallow(),
+            &[],
+            all(),
+        )
+        .unwrap();
+    let def = Definition::new("top", 1, pulses_schema())
+        .with_inputs([input()])
+        .with_settings(timed());
+    let factory: escapement_tickwave_decode::Factory = Box::new(move |b, _| {
+        *s.lock().unwrap() = Some(b.clone());
+        Box::new(Swallow)
+    });
+    let given = [("gap", Setting::Time(Time::ns(50)))];
+    let top = h.add(
+        name("top"),
+        Arc::new(def),
+        InputSpec::Upstream(mid),
+        factory,
+        &given,
+        all(),
+    );
+    let top = top.unwrap();
+    let b = seen.lock().unwrap().take().expect("the decoder was made");
+    assert_eq!(
+        (b.time(SettingId(0)), b.time(SettingId(1))),
+        (Some(3_000_000), Some(8))
+    );
+    assert_eq!(b.tick(), Some(MHZ_150));
+    h.rebind(top, &[("gap", Setting::Name(name("40 ns")))])
+        .unwrap();
+    run_all(&mut h);
+    let b = seen
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the decoder was made again");
+    assert_eq!(b.time(SettingId(1)), Some(6));
+}
+
 #[test]
 fn a_binding_may_leave_out_an_optional_port_and_no_other() {
     let b = bound(configured(vec![]), vec![true, false], &[]).unwrap();
@@ -2587,6 +2931,10 @@ fn a_definition_whose_settings_or_ports_clash_is_refused() {
     );
     assert_eq!(
         refused(vec![SettingDecl::flag("n", false).about("")]),
+        schema(SchemaError::BadPhrase)
+    );
+    assert_eq!(
+        refused(vec![SettingDecl::flag("n", false).label("")]),
         schema(SchemaError::BadPhrase)
     );
     assert_eq!(
@@ -2850,6 +3198,51 @@ fn a_label_that_shows_a_field_its_kind_does_not_declare_is_refused() {
         ])),
         Err(BindError::Schema(SchemaError::TooMany { .. }))
     ));
+}
+
+/// A label naming a linked item's field names a link to one kind of the analysis's own, and a
+/// field that kind declares.
+#[test]
+fn a_label_that_shows_a_linked_items_field_names_one_own_kind_and_a_field_of_it() {
+    let schema = |links: Vec<LinkDecl>, field_of: u16| {
+        Schema::new(vec![
+            KindDecl::new("group").with_fields(vec![field("count", FieldType::Word { bits: 8 })]),
+            KindDecl::new("pulse").with_links(links).with_labels(vec![
+                escapement_tickwave_decode::Label::default().linked(LinkId(0), FieldId(field_of)),
+            ]),
+        ])
+    };
+    let add = |schema: Schema| {
+        Host::default().add(
+            name("a"),
+            Arc::new(Definition::new("a", 1, schema).with_ports(["line"])),
+            InputSpec::Wire {
+                source: Box::new(Nothing::default()),
+                local: None,
+            },
+            Box::new(|_, _| Box::new(Swallow)),
+            &[],
+            all(),
+        )
+    };
+    let to = |kinds: &[&'static str]| {
+        let to = kinds.iter().map(|k| LinkTo::Own(name(k))).collect();
+        vec![LinkDecl::new("group", to)]
+    };
+    assert!(add(schema(to(&["group"]), 0)).is_ok());
+    let refused =
+        |s| matches!(add(s), Err(BindError::Schema(SchemaError::LabelField(k))) if k == "pulse");
+    assert!(refused(schema(to(&["group"]), 1)), "a field the kind lacks");
+    assert!(
+        refused(schema(to(&["group", "pulse"]), 0)),
+        "a link to two kinds"
+    );
+    assert!(refused(schema(vec![], 0)), "no such link");
+    let upstream = vec![LinkDecl::new("group", vec![LinkTo::Upstream(name("x"))])];
+    assert!(
+        refused(schema(upstream, 0)),
+        "a link to another analysis's item"
+    );
 }
 
 #[test]
@@ -3141,4 +3534,334 @@ fn an_analysis_added_on_a_chain_under_way_decodes_it_from_the_start() {
     let rp = h.run_id(p);
     pairs_on(&mut h, p);
     assert_eq!(h.run_id(p), rp, "nothing had run");
+}
+
+/// `pulses_schema` with its pulse taking a duration over the channel bound to `port`.
+fn measuring(port: &'static str) -> Schema {
+    let mut s = pulses_schema();
+    s.kinds[0] = s.kinds[0].clone().with_measure(Measure::Duration, port);
+    s
+}
+
+fn measured(port: &'static str) -> Definition {
+    Definition::new("set", 1, measuring(port))
+        .with_ports(["clock"])
+        .with_optional_ports(["data"])
+}
+
+#[test]
+fn a_measure_reads_a_wire_port_of_its_decoder_under_the_contract_that_adds_it() {
+    let refused = |e| Err(BindError::Schema(e));
+    assert!(bound(Arc::new(measured("clock")), vec![true, true], &[]).is_ok());
+    assert!(bound(Arc::new(measured("data")), vec![true, true], &[]).is_ok());
+    assert_eq!(
+        bound(Arc::new(measured("strobe")), vec![true, true], &[]),
+        refused(SchemaError::MeasurePort {
+            kind: name("pulse"),
+            port: name("strobe")
+        })
+    );
+    let first = Contract { major: 1, minor: 0 };
+    assert_eq!(
+        bound(
+            Arc::new(measured("clock").with_contract(first)),
+            vec![true, true],
+            &[]
+        ),
+        refused(SchemaError::MeasureContract {
+            kind: name("pulse"),
+            targets: first
+        })
+    );
+    let unmeasured = Definition::new("set", 1, pulses_schema()).with_ports(["clock"]);
+    assert!(
+        bound(Arc::new(unmeasured.with_contract(first)), vec![true], &[]).is_ok(),
+        "a decoder of 1.0 without measures still runs"
+    );
+    // A decoder that takes no wire input measures a port of its chain's wire analysis, which
+    // binding it checks (below): its definition alone is not refused.
+    let stacked = measured("strobe").with_inputs([UpstreamDecl::new("in", Mode::Completed)]);
+    assert_eq!(
+        bound(Arc::new(stacked), vec![true, true], &[]),
+        Err(BindError::NoWireInput)
+    );
+}
+
+/// `root` on a source of `ports`, `mid` stacked on it, and `top` on `mid` with its pulse
+/// measuring `port`.
+fn measured_chain(ports: Vec<bool>, port: &'static str) -> Result<(), BindError> {
+    let mut h = Host::default();
+    let swallow = || -> escapement_tickwave_decode::Factory { Box::new(|_, _| Box::new(Swallow)) };
+    let source = InputSpec::Wire {
+        source: Box::new(Ports(ports, None)),
+        local: None,
+    };
+    let root = h.add(
+        name("root"),
+        configured(vec![]),
+        source,
+        swallow(),
+        &[],
+        all(),
+    )?;
+    let input = || UpstreamDecl::new("in", Mode::Completed);
+    let mid = stacked("mid", pulses_schema(), input());
+    let mid = h.add(
+        name("mid"),
+        mid,
+        InputSpec::Upstream(root),
+        swallow(),
+        &[],
+        all(),
+    )?;
+    let top = Arc::new(Definition::new("top", 1, measuring(port)).with_inputs([input()]));
+    h.add(
+        name("top"),
+        top,
+        InputSpec::Upstream(mid),
+        swallow(),
+        &[],
+        all(),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_decoder_of_1_0_declares_none_of_what_1_1_adds_for_summaries() {
+    let first = Contract { major: 1, minor: 0 };
+    let at = |def: Definition| bound(Arc::new(def.with_contract(first)), vec![true], &[]);
+    let refused = |what: &str| {
+        Err(BindError::Schema(SchemaError::Addition {
+            what: what.to_string().into(),
+            targets: first,
+        }))
+    };
+    let of = |schema| Definition::new("set", 1, schema).with_ports(["clock"]);
+    assert!(at(of(pulses_schema())).is_ok());
+    let time = of(pulses_schema()).with_settings(vec![SettingDecl::time("pause", Time::ZERO)]);
+    assert_eq!(at(time), refused("setting pause is a time"));
+    let decimal =
+        of(pulses_schema()).with_settings(vec![SettingDecl::decimal("share", 2, 0..=1, 0)]);
+    assert_eq!(at(decimal), refused("setting share is a decimal"));
+    let mut grouped = pulses_schema();
+    let width = grouped.kinds[0].fields[0].clone();
+    grouped.kinds[0].fields[0] = width.in_notation(Notation::Grouped);
+    assert_eq!(
+        at(of(grouped)),
+        refused("kind pulse's field width is grouped")
+    );
+    let mut linked = pulses_schema();
+    let prev = LinkDecl::new("prev", vec![LinkTo::Own(name("pulse"))]);
+    let label = escapement_tickwave_decode::Label::default().linked(LinkId(0), FieldId(0));
+    linked.kinds[0] = (linked.kinds[0].clone())
+        .with_links(vec![prev])
+        .with_labels(vec![label]);
+    assert_eq!(
+        at(of(linked.clone())),
+        refused("kind pulse's label names a linked item's field")
+    );
+    let current = |schema| bound(Arc::new(of(schema)), vec![true], &[]);
+    assert!(current(linked).is_ok(), "1.1 takes each");
+}
+
+#[test]
+fn a_decoder_of_1_0_gives_no_output_or_state_version_and_marks_no_summary_kind() {
+    let first = Contract { major: 1, minor: 0 };
+    let at = |def: Definition| bound(Arc::new(def.with_contract(first)), vec![true], &[]);
+    let refused = |what: &str| {
+        Err(BindError::Schema(SchemaError::Addition {
+            what: what.to_string().into(),
+            targets: first,
+        }))
+    };
+    let of = |schema| Definition::new("set", 1, schema).with_ports(["clock"]);
+    assert!(at(of(pulses_schema())).is_ok());
+    let refuses_versions = "it gives an output or a state version";
+    assert_eq!(
+        at(of(pulses_schema()).with_versions(1, 0)),
+        refused(refuses_versions)
+    );
+    assert_eq!(
+        at(of(pulses_schema()).with_versions(0, 1)),
+        refused(refuses_versions)
+    );
+    let mut summary = pulses_schema();
+    summary.kinds[0] = summary.kinds[0].clone().as_summary();
+    assert_eq!(
+        at(of(summary.clone())),
+        refused("kind pulse is a summary kind")
+    );
+    let current = |def| bound(Arc::new(def), vec![true], &[]);
+    assert!(
+        current(of(summary).with_versions(3, 2)).is_ok(),
+        "1.1 takes each"
+    );
+}
+
+#[test]
+fn a_summary_kinds_parents_are_summary_kinds() {
+    let kinds = |parent_summary: bool| {
+        let session = KindDecl::new("session");
+        let session = if parent_summary {
+            session.as_summary()
+        } else {
+            session
+        };
+        let group = KindDecl::new("group")
+            .with_parents(["session"])
+            .as_summary();
+        Definition::new("sessions", 1, Schema::new(vec![session, group])).with_ports(["clock"])
+    };
+    assert!(bound(Arc::new(kinds(true)), vec![true], &[]).is_ok());
+    assert_eq!(
+        bound(Arc::new(kinds(false)), vec![true], &[]),
+        Err(BindError::Schema(SchemaError::SummaryParent {
+            kind: name("group"),
+            parent: name("session"),
+        }))
+    );
+}
+
+#[test]
+fn a_stacked_kind_measures_a_port_its_chains_wire_analysis_binds() {
+    assert_eq!(measured_chain(vec![true, true], "clock"), Ok(()));
+    assert_eq!(measured_chain(vec![true, true], "data"), Ok(()));
+    let unmeasured = |port: &'static str| {
+        Err(BindError::Unmeasured {
+            kind: name("pulse"),
+            port: name(port),
+        })
+    };
+    assert_eq!(
+        measured_chain(vec![true, false], "data"),
+        unmeasured("data"),
+        "the wire analysis leaves the port out"
+    );
+    assert_eq!(
+        measured_chain(vec![true, true], "strobe"),
+        unmeasured("strobe"),
+        "the wire analysis has no such port"
+    );
+}
+
+#[test]
+fn a_binding_that_leaves_out_a_port_a_kind_measures_is_refused() {
+    let def = Arc::new(measured("data"));
+    assert_eq!(
+        bound(def.clone(), vec![true, false], &[]),
+        Err(BindError::Unmeasured {
+            kind: name("pulse"),
+            port: name("data")
+        })
+    );
+    assert!(bound(def, vec![true, true], &[]).is_ok());
+    assert!(
+        bound(Arc::new(measured("clock")), vec![true, false], &[]).is_ok(),
+        "a port no kind measures may still be left out"
+    );
+}
+
+/// What an item holds besides its elements, to compare items handed over with items kept.
+fn whole(i: &escapement_tickwave_decode::Item) -> String {
+    format!(
+        "{:?}",
+        (
+            i.id, i.parent, i.start, i.end, i.status, &i.fields, &i.links
+        )
+    )
+}
+
+/// A pass keeping nothing hands each item over whole as it closes, as a pass keeping everything
+/// holds it: kept, held for a checkpoint, or dropped at once. Window chains and checkpoints hold
+/// none of it, and a run that replaces the forward one hands over from its own start.
+#[test]
+fn a_forward_run_hands_each_item_over_whole_as_it_closes() {
+    let input = || {
+        // A gap from inside the pulse that rises at 510.
+        let mut l = line(80, 3, 20, vec![]);
+        l.gaps = vec![Span {
+            start: 511,
+            end: 560,
+        }];
+        l
+    };
+    // Each pulse ends 5 past its fall, so some end past the input a checkpoint has taken.
+    let host = || pulses_host_tail(input(), 15, None, HostOptions::default(), 5);
+    let (mut all, [ap, aq]) = host();
+    run_all(&mut all);
+    let want = |a| -> Vec<String> { all.store(a).items().values().map(whole).collect() };
+    let (want_p, want_q) = (want(ap), want(aq));
+    assert!(
+        (all.store(ap).items().values()).any(|i| matches!(i.status, Some(Status::Incomplete(_)))),
+        "a pulse the gap cuts"
+    );
+    assert!(all.store(aq).items().values().all(|i| !i.links.is_empty()));
+    let handed = |keep: bool, checkpoints: bool| {
+        let (mut h, [p, q]) = host();
+        if !keep {
+            h.set_keep(p, vec![]);
+            h.set_keep(q, vec![]);
+        }
+        if checkpoints {
+            h.keep_checkpoints(p, Keeping::new(1, usize::MAX)).unwrap();
+        }
+        h.hand_over(p);
+        h.hand_over(q);
+        let (mut got_p, mut got_q) = (vec![], vec![]);
+        while h.step().unwrap() {
+            got_p.extend(h.handed(p));
+            got_q.extend(h.handed(q));
+        }
+        let sorted = |mut v: Vec<escapement_tickwave_decode::Item>| {
+            assert!(v.iter().all(|i| i.end.is_some() && i.status.is_some()));
+            v.sort_by_key(|i| i.id);
+            v.iter().map(whole).collect::<Vec<_>>()
+        };
+        (sorted(got_p), sorted(got_q), h, [p, q])
+    };
+    for (keep, checkpoints) in [(false, false), (false, true), (true, false)] {
+        let (got_p, got_q, h, [_, q]) = handed(keep, checkpoints);
+        let case = format!("keeping {keep}, checkpoints {checkpoints}");
+        assert_eq!(got_p, want_p, "{case}");
+        assert_eq!(got_q, want_q, "{case}");
+        assert_eq!(h.store(q).items().is_empty(), !keep, "{case}");
+    }
+
+    let (_, _, mut h, [p, q]) = handed(false, true);
+    let (mut unhanded, [u, v]) = host();
+    unhanded.set_keep(u, vec![]);
+    unhanded.set_keep(v, vec![]);
+    unhanded
+        .keep_checkpoints(u, Keeping::new(1, usize::MAX))
+        .unwrap();
+    run_all(&mut unhanded);
+    assert_eq!(
+        h.kept(p).map(|k| k.bytes),
+        unhanded.kept(u).map(|k| k.bytes),
+        "a checkpoint holds nothing to hand over"
+    );
+    let window = Span {
+        start: 700,
+        end: 800,
+    };
+    let w = h.derive(p, window).unwrap().window;
+    run_all(&mut h);
+    assert!(!win(&h, w, q).store().items().is_empty());
+    assert!(
+        h.handed(p).is_empty() && h.handed(q).is_empty(),
+        "the window hands over nothing"
+    );
+    h.seek(p, 700).unwrap();
+    run_all(&mut h);
+    let again = h.handed(q);
+    assert!(
+        !again.is_empty() && again.len() < want_q.len(),
+        "from the checkpoint on"
+    );
+    assert_eq!(h.seek(p, Tick::MIN).unwrap(), Seek::FromStart);
+    run_all(&mut h);
+    assert_eq!(h.handed(q).len(), want_q.len(), "from the start, all again");
+    let (mut off, [o, _]) = host();
+    run_all(&mut off);
+    assert!(off.handed(o).is_empty(), "nothing where it is not asked");
 }

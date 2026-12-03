@@ -19,7 +19,6 @@
 //! the footer's header after it finishes. The content id covers neither, so it stays the
 //! recording's.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use escapement_tickwave_format::decode::Footer;
@@ -41,66 +40,43 @@ fn main() {
             .expect("the directory to write into"),
     );
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let analog = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(PERIOD as u64).unwrap(),
-            coding: AnalogCoding::Int(IntCoding {
-                scale: Exact::new(1, 1000),
-                ..IntCoding::new(16, false)
-            }),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                Ratio::integer(PERIOD as u64).unwrap(),
+                AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000))),
+            ),
+        )
+        .with_source_name(name.to_lowercase())
     };
-    let digital = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |name: &str| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
     };
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("V"),
             analog("I"),
             analog("J"),
             digital("D"),
             digital("E"),
         ],
-        derived: vec![
-            Derived::multiply("P", "W", "I", "V"),
-            Derived::multiply("Q", "V²", "I", "J"),
-            Derived::subtract("S", "V", "I", "J"),
-        ],
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("unavailable".into()),
             timebase,
         )],
-        title: Some("Channels this version can't read".into()),
-        meta: BTreeMap::new(),
-        overview_shift: 10,
-        requires: Vec::new(),
-    };
-    let mut w = Writer::new(
-        declaration,
-        WriteOptions {
-            level: 19,
-            ..WriteOptions::default()
-        },
     )
-    .unwrap();
+    .with_derived(vec![
+        Derived::multiply("P", "W", "I", "V"),
+        Derived::multiply("Q", "V²", "I", "J"),
+        Derived::subtract("S", "V", "I", "J"),
+    ])
+    .with_title(Some("Channels this version can't read".into()))
+    .with_overview_shift(10);
+    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     for c in 0..3 {
         w.run(c, 0, 0).unwrap();
     }
@@ -146,12 +122,7 @@ fn main() {
         .finish(
             LENGTH,
             &[LENGTH; 2],
-            Finish {
-                bundle: Some(Bundle::Generated {
-                    stem: "unavailable".into(),
-                }),
-                ..Finish::default()
-            },
+            Finish::default().with_bundle(Some(Bundle::generated("unavailable".into()))),
         )
         .unwrap();
     file.extend(finished.tail);

@@ -289,11 +289,7 @@ fn a_reopen_after_compaction_reads_the_file_renamed_over_the_live_one() {
     file.write_all(&cap.finish(w)).unwrap();
     file.flush().unwrap();
     let finished = std::fs::read(&path).unwrap();
-    let mut recut = Recutter::new(WriteOptions {
-        level: 1,
-        block_bytes: 1 << 20,
-        ..WriteOptions::default()
-    });
+    let mut recut = Recutter::new(WriteOptions::default().with_level(1));
     recut.feed(&finished).unwrap();
     let mut compacted = recut.take_output();
     compacted.extend(recut.finish().unwrap().tail);

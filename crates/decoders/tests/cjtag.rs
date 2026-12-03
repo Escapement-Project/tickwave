@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::cjtag_wire::*;
 use common::*;
 use escapement_tickwave_decode::{
     AnalysisId, Counts, Decoder, Exchange, Host, HostOptions, InputDecl, InputSpec, Item, KindId,
@@ -19,189 +20,6 @@ fn all() -> Vec<Span> {
         start: Tick::MIN,
         end: Tick::MAX,
     }]
-}
-
-// ---- TAP.7 sequences ----------------------------------------------------------------------------
-
-/// TMS bits that make a zero-bit DR scan from Run-Test/Idle back to it.
-const ZBS: [u8; 5] = [1, 0, 1, 1, 0];
-
-/// A DR scan from Run-Test/Idle that shifts `n` bits, back to Run-Test/Idle.
-fn dr_scan(n: u32) -> Vec<u8> {
-    if n == 0 {
-        return ZBS.to_vec();
-    }
-    let mut v = vec![1, 0, 0];
-    v.extend(std::iter::repeat_n(0, n as usize - 1));
-    v.extend([1, 1, 0]);
-    v
-}
-
-/// A command from Run-Test/Idle at control level two: CP1 and CP2.
-fn command(opcode: u8, operand: u8) -> Vec<u8> {
-    let mut v = dr_scan(u32::from(opcode));
-    v.extend(dr_scan(u32::from(operand)));
-    v
-}
-
-/// TMS bits that lock control level two from Run-Test/Idle: two zero-bit scans, a shifting scan.
-fn enter_command_level() -> Vec<u8> {
-    let mut v = ZBS.repeat(2);
-    v.extend(dr_scan(1));
-    v
-}
-
-// ---- A synthetic OScan1 session -----------------------------------------------------------------
-
-/// Builds TCKC and TMSC at 20 MHz with 1 ns ticks. TMSC changes with TCKC low; an escape toggles it
-/// with TCKC high.
-struct Gen {
-    t: Tick,
-    line: bool,
-    edges: [Vec<Tick>; 2],
-}
-
-/// The commands the activation sends in OScan1: STMC 4 (SGC = 0), MSC 0, ECL.
-const ACTIVATION_OSCAN1: [(u8, u8); 3] = [(0, 4), (7, 0), (0, 1)];
-
-impl Gen {
-    fn line_to(&mut self, v: bool) {
-        if self.line != v {
-            self.edges[1].push(self.t);
-            self.line = v;
-        }
-    }
-
-    fn bit(&mut self, value: bool, toggles: usize) {
-        self.t += 10;
-        self.line_to(value);
-        self.t += 15;
-        self.edges[0].push(self.t);
-        for _ in 0..toggles {
-            self.t += 2;
-            let v = !self.line;
-            self.line_to(v);
-        }
-        self.t += 25 - 2 * toggles as Tick;
-        let fall = self.t.max(self.edges[0].last().copied().unwrap_or(0) + 1);
-        self.edges[0].push(fall);
-    }
-
-    /// The activation the project's probe sends: a reset escape; in JScan, control level two,
-    /// SREDGE = 1 and STFMT 9, then a check packet; in OScan1, STMC 4, MSC 0 and ECL, each followed
-    /// by a scan packet that does not advance the TAP and a check packet.
-    fn activate_oscan1(&mut self) {
-        self.bit(true, 10);
-        let mut jscan = vec![1, 1, 1, 1, 1, 0];
-        jscan.extend(enter_command_level());
-        jscan.extend(command(1, 1));
-        jscan.extend(command(3, 9));
-        for b in jscan {
-            self.bit(b == 1, 0);
-        }
-        self.check();
-        for (opcode, operand) in ACTIVATION_OSCAN1 {
-            for b in command(opcode, operand) {
-                self.clock_oscan1(b == 1, false, true);
-            }
-            self.clock_oscan1(false, false, true);
-            self.check();
-        }
-    }
-
-    /// A check packet that continues.
-    fn check(&mut self) {
-        for _ in 0..4 {
-            self.bit(false, 0);
-        }
-    }
-
-    /// One JTAG clock as an OScan1 scan packet: nTDI, TMS, TDO.
-    fn clock_oscan1(&mut self, tms: bool, tdi: bool, tdo: bool) {
-        self.bit(!tdi, 0);
-        self.bit(tms, 0);
-        self.bit(tdo, 0);
-    }
-}
-
-const IDCODE: u32 = 0x4BA0_0477;
-const DR_TEXT: &[u8; 32] = b"tickwave over cJTAG, OScan1 sel.";
-
-/// The JTAG clocks of one session from Run-Test/Idle, where the activation leaves the TAPC: IDCODE
-/// through IR and DR, a 256-bit DR scan of text, and idle clocks. No Test-Logic-Reset: in the
-/// Advanced Protocol it brings back the Standard Protocol (table 11-8).
-fn session_clocks() -> Vec<(bool, bool, bool)> {
-    let mut clocks = vec![];
-    let tms = |c: &mut Vec<(bool, bool, bool)>, seq: &[u8]| {
-        c.extend(seq.iter().map(|&b| (b == 1, true, true)))
-    };
-    let shift = |c: &mut Vec<(bool, bool, bool)>, tdi: &[bool], tdo: &[bool]| {
-        for k in 0..tdi.len() {
-            c.push((k == tdi.len() - 1, tdi[k], tdo[k]));
-        }
-    };
-    let bits = |v: u64, n: usize| -> Vec<bool> { (0..n).map(|k| v >> k & 1 == 1).collect() };
-    let text: Vec<bool> = (DR_TEXT.iter())
-        .flat_map(|b| (0..8).map(move |k| b >> k & 1 == 1))
-        .collect();
-    tms(&mut clocks, &[0, 0]);
-    tms(&mut clocks, &[1, 1, 0, 0]);
-    shift(&mut clocks, &bits(0b1110, 4), &bits(0b0001, 4));
-    tms(&mut clocks, &[1, 0, 1, 0, 0]);
-    shift(&mut clocks, &bits(0, 32), &bits(IDCODE.into(), 32));
-    tms(&mut clocks, &[1, 0, 1, 1, 0, 0]);
-    shift(&mut clocks, &bits(0b1010, 4), &bits(0b0001, 4));
-    tms(&mut clocks, &[1, 0, 1, 0, 0]);
-    let inverted: Vec<bool> = text.iter().map(|b| !b).collect();
-    shift(&mut clocks, &text, &inverted);
-    tms(&mut clocks, &[1, 0, 0, 0, 0]);
-    clocks
-}
-
-/// The session `sessions` times over, each from its own activation, with each `(line, from, to)`
-/// a gap in TCKC (0) or TMSC (1).
-fn synth_with(gaps: &[(usize, Tick, Tick)], sessions: usize) -> (Wires, Gen) {
-    let mut g = Gen {
-        t: 1_000,
-        line: false,
-        edges: Default::default(),
-    };
-    let clocks = session_clocks();
-    for k in 0..sessions {
-        if k > 0 {
-            g.t += 1_000;
-        }
-        g.activate_oscan1();
-        for &(m, i, o) in &clocks {
-            g.clock_oscan1(m, i, o);
-        }
-    }
-    let mut lines = vec![
-        Line {
-            edges: g.edges[0].clone(),
-            ..Line::default()
-        },
-        Line {
-            edges: g.edges[1].clone(),
-            ..Line::default()
-        },
-    ];
-    for &(k, from, to) in gaps {
-        lines[k].gaps.push(Span {
-            start: from,
-            end: to,
-        });
-    }
-    let w = Wires {
-        lines,
-        end: g.t + 100,
-        reversed: false,
-    };
-    (w, g)
-}
-
-fn synth() -> Wires {
-    synth_with(&[], 1).0
 }
 
 // ---- Running it ---------------------------------------------------------------------------------
@@ -447,6 +265,21 @@ fn length(i: &Item) -> Option<u64> {
     }
 }
 
+/// That the only items cJTAG closed incomplete are its last frame and that frame's TDO packet,
+/// which the recording ends before the rise that would end them.
+fn only_the_last_frame_is_cut(h: &Host, c: AnalysisId) {
+    let cut: Vec<Item> = (h.store(c).items().values())
+        .filter(|i| matches!(i.status, Some(Status::Incomplete(_))))
+        .cloned()
+        .collect();
+    let last = of(h, c, &[cjtag::FRAME]).pop().unwrap();
+    let kinds: Vec<KindId> = cut.iter().map(|i| i.id.kind).collect();
+    assert_eq!(kinds, [cjtag::FRAME, cjtag::TDO_PACKET], "{cut:?}");
+    assert_eq!(cut[0].id, last.id);
+    let ends = Some(Status::Incomplete(cjtag::RECORDING_ENDS));
+    assert!(cut.iter().all(|i| i.status == ends), "{cut:?}");
+}
+
 /// The 256-bit DR scan with TDI, the first at or after `after`.
 fn long_scan(h: &Host, j: AnalysisId, after: Tick) -> Item {
     of(h, j, &[jtag::DR_SCAN])
@@ -549,7 +382,7 @@ fn the_activation_and_the_packets_decode() {
     );
     let long = long_scan(&h, j, 0);
     assert_eq!(bytes_of(long.seq(jtag::TDI_BITS)), DR_TEXT);
-    assert_eq!(h.store(c).counts.incomplete, 0);
+    only_the_last_frame_is_cut(&h, c);
     assert!(h.lost(c).is_empty() && h.lost(j).is_empty());
 }
 
@@ -636,6 +469,92 @@ fn a_control_path_dr_scan_s_tdo_is_driven_by_no_one_but_a_cr_scan_s_is() {
             .iter()
             .all(|p| p.field(cjtag::PACKET_TDO).unwrap().driver == Some(cjtag::TARGET))
     );
+}
+
+type Driver = Option<escapement_tickwave_decode::Role>;
+
+/// For each of `packets`, clocked with TMS bits `tms` from Run-Test/Idle: its index, its TDO
+/// element's driver, and the driver it should have, `shift` in Shift-DR and the target elsewhere.
+fn tdo_drivers_by_state(
+    packets: &[Item],
+    tms: &[u8],
+    shift: Driver,
+) -> Vec<(usize, Driver, Driver)> {
+    // Run-Test/Idle, Select-DR, Capture-DR, Shift-DR, Exit1-DR, Update-DR: enough for DR scans.
+    let mut state = 0;
+    let mut out = vec![];
+    for (k, (&b, p)) in tms.iter().zip(packets).enumerate() {
+        let want = if state == 3 {
+            shift
+        } else {
+            Some(cjtag::TARGET)
+        };
+        out.push((k, p.field(cjtag::PACKET_TDO).unwrap().driver, want));
+        state = match (state, b) {
+            (0, 1) => 1,
+            (1, 0) => 2,
+            (2 | 3, 0) => 3,
+            (2 | 3, 1) => 4,
+            (4, 1) => 5,
+            (5, 0) => 0,
+            (s, _) => panic!("TMS {b} in state {s}: not a DR scan from Run-Test/Idle"),
+        };
+    }
+    out
+}
+
+#[test]
+fn on_the_control_path_tdo_is_driven_but_in_a_command_parts_shift_dr() {
+    // Table 14-4 with the Control Path: a TDO bit outside Shift-DR is driven, jointly. In Shift-DR
+    // a command part's is not, and a control level four or five DR scan's is driven by the only
+    // Conditional Group Member (tables 13-15, 14-3). After a reset there is none until MCM makes
+    // this controller, which has the reset's ID 0, the one.
+    let mut g = Gen::new();
+    g.activate_oscan1();
+    g.oscan1(&enter_command_level());
+    let at = |g: &Gen| {
+        let (h, [c, _]) = decode(g, false);
+        of(&h, c, &[cjtag::PACKET]).len()
+    };
+    let command_from = at(&g);
+    g.oscan1_command(7, 0);
+    // Out of the control level through Select-IR, then into level `n`.
+    let to_level = |n| {
+        let mut v = vec![1, 1, 0, 1, 1, 0];
+        v.extend(ZBS.repeat(n));
+        v.extend(dr_scan(1));
+        v
+    };
+    g.oscan1(&to_level(4));
+    let alone_from = at(&g);
+    g.oscan1(&dr_scan(8));
+    g.oscan1(&to_level(2));
+    g.oscan1_command(6, 0);
+    g.oscan1(&to_level(4));
+    let member_from = at(&g);
+    g.oscan1(&dr_scan(8));
+    let (h, [c, _]) = decode(&g, false);
+    let packets = of(&h, c, &[cjtag::PACKET]);
+    let levels: Vec<_> = (of(&h, c, &[cjtag::LEVEL]).iter())
+        .map(|l| value(l, cjtag::CONTROL_LEVEL))
+        .collect();
+    let word = |n| Some(Value::Word { value: n, bits: 3 });
+    assert_eq!(
+        levels[levels.len() - 4..],
+        [word(2), word(4), word(2), word(4)]
+    );
+    let check = |from: usize, tms: &[u8], shift| {
+        let got = tdo_drivers_by_state(&packets[from..], tms, shift);
+        assert_eq!(got.len(), tms.len());
+        let wrong: Vec<_> = got.iter().filter(|(_, d, w)| d != w).collect();
+        assert!(wrong.is_empty(), "packets from {from}: {wrong:?}");
+    };
+    check(command_from, &command(7, 0), None);
+    check(alone_from, &dr_scan(8), None);
+    check(member_from, &dr_scan(8), Some(cjtag::TARGET));
+    let no_one = Some(Value::Name(2));
+    let shifted = &packets[alone_from + 3..alone_from + 11];
+    assert!(shifted.iter().all(|p| value(p, cjtag::DRIVER) == no_one));
 }
 
 #[test]
@@ -1184,7 +1103,7 @@ fn a_deselection_parks_the_controller_offline_and_a_selection_brings_oscan1_back
     );
     assert_eq!(of(&h, c, &[cjtag::PACKET]).len(), session_clocks().len());
     assert!(idcode_read(&h, j), "JTAG follows the parked TAP through it");
-    assert_eq!(h.store(c).counts.incomplete, 0);
+    only_the_last_frame_is_cut(&h, c);
 }
 
 #[test]
@@ -2144,4 +2063,44 @@ fn the_scan_format_row_shows_a_jscan_format_stfmt_stores_and_ends_at_test_logic_
         .collect();
     assert_eq!(tms.len(), 7);
     assert!(formats[0].end.unwrap() <= tms[5].cell.start, "{formats:?}");
+}
+
+/// Windows of a few ticks end turns inside every escape, selection, command, Scan Packet and its
+/// elements, a TCKC high phase among its TMSC toggles, and a gap.
+#[test]
+fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+    let mid = 30_000;
+    let (gapped, _) = synth_with(&[(0, mid, mid + 400), (1, mid + 300, mid + 700)], 2);
+    let settings = [
+        vec![cjtag::assume_qualified(true)],
+        vec![cjtag::assume_qualified(false)],
+        vec![cjtag::assume_qualified(true), cjtag::start_up(true)],
+    ];
+    for w in [synth(), gapped] {
+        for set in &settings {
+            for (window, every) in [(13, 1), (100, 1), (100, 3), (1000, 1)] {
+                let (want, a, _) = cjtag_stack(w.clone(), window, set, None);
+                let (got, _, written) = cjtag_stack(w.clone(), window, set, Some(every));
+                let case = format!("windows of {window}, every {every}, {set:?}");
+                assert_eq!(
+                    a.map(|x| got.store(x).counts),
+                    a.map(|x| want.store(x).counts),
+                    "{case}"
+                );
+                assert!(
+                    written.iter().all(|w| !w.lock().unwrap().is_empty()),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
+    let (h, a, written) = cjtag_stack(synth(), 13, &[cjtag::assume_qualified(true)], Some(1));
+    let restorers = [Cjtag::restorer(13), jtag::Jtag::restorer(1 << 16)];
+    for ((r, &x), w) in restorers.iter().zip(&a).zip(&written) {
+        refuses_broken_states(r, h.settings(x), &w.lock().unwrap());
+    }
 }

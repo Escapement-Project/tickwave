@@ -5,22 +5,35 @@
 //!   built: the per-transfer path from framing to admission and delivery.
 //! - `cjtag_session`: cJTAG with JTAG stacked on it over an OScan1 session of about 2,700 Scan
 //!   Packets: per-bit framing, packets and the TAP engine stacked by pieces.
+//! - `sessions_session`: SWD and its sessions stacked on it over the 2,000 transfers: per
+//!   transfer, its clocks, its group, its own item and its label read from SWD's.
+//! - `clock_bursts`: the clock over 2,000 bursts of 64 periods: per rise, bursts, medians and
+//!   groups.
+//! - `clock_jitter`: the clock over 40 bursts of 5,000 periods, each one of 16 lengths in no
+//!   order: a burst holding more lengths than a few.
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in
 //!   on six Scan Packets, inside the control level that spans them all.
 //! - `driver_paint`: the paint by driving role a graph takes from the SWD track's parts each
 //!   frame, over 2,000 points: zoomed out on all the transfers, on 600 of them, and on six.
+//! - `summary_rows`: the rows of summary kinds a crowded track draws each frame, over 100,000
+//!   summary items: a window at their end of 300, drawn apart, and of 3,000, too many to.
+use std::collections::BTreeMap;
 use std::hint::black_box;
+use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 use egui::{Pos2, RawInput, Rect, vec2};
+use escapement_tickwave_bench::cjtag_wires;
 use escapement_tickwave_decode::{
-    Host, InputSpec, Observed, Schema, Source, SourceError, Span, Store, Tick, Window, name,
+    Host, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Source, SourceError, Span,
+    Status, Store, Tick, TickLength, Window, name,
 };
-use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, sessions, swd};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
+use escapement_tickwave_present as present;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use gungraun::prelude::*;
@@ -28,6 +41,8 @@ use gungraun::{Callgrind, FlamegraphConfig};
 
 /// A bit every 10 ticks.
 const PERIOD: Tick = 10;
+/// The axis's ticks a second a host gives a track, as swd-long's recording runs.
+const TICKS_A_SECOND: u64 = 1_000_000_000;
 const TRANSFERS: usize = 2_000;
 
 /// SWD bits for a session of SELECT, TAR and DRW reads and writes, one turnaround cycle.
@@ -154,116 +169,73 @@ impl Source for Wires {
     fn ports(&self) -> Vec<bool> {
         vec![true; 2]
     }
+
+    /// Ticks of a nanosecond, so a decoder's time settings bind.
+    fn tick(&self) -> Option<TickLength> {
+        Some(NS)
+    }
 }
 
-/// TCKC and TMSC at 20 MHz with 1 ns ticks, as the cJTAG tests build them: TMSC changes with TCKC
-/// low, and an escape toggles it with TCKC high.
-struct Gen {
-    t: Tick,
-    line: bool,
-    edges: [Vec<Tick>; 2],
+const NS: TickLength = TickLength {
+    num: 1,
+    den: 1_000_000_000,
+};
+
+/// One clock line rising at `rises`, low between, served from its edges.
+struct Clock {
+    edges: Vec<Tick>,
+    end: Tick,
 }
 
-impl Gen {
-    fn line_to(&mut self, v: bool) {
-        if self.line != v {
-            self.edges[1].push(self.t);
-            self.line = v;
+impl Source for Clock {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        _: usize,
+        _: &AtomicBool,
+    ) -> Result<Option<Window>, SourceError> {
+        let mut w = Window::new(from, upto);
+        let before = self.edges.partition_point(|&e| e < from);
+        w.events.push(Observed::Start {
+            port: 0,
+            level: (from > 0).then_some(before % 2 == 1),
+        });
+        if from <= 0 {
+            w.events.push(Observed::Known {
+                at: 0,
+                port: 0,
+                level: false,
+            });
         }
-    }
-
-    fn bit(&mut self, value: bool, toggles: usize) {
-        self.t += 10;
-        self.line_to(value);
-        self.t += 15;
-        self.edges[0].push(self.t);
-        for _ in 0..toggles {
-            self.t += 2;
-            let v = !self.line;
-            self.line_to(v);
+        let after = self.edges.partition_point(|&e| e < upto.min(self.end));
+        for (k, &at) in self.edges[before..after].iter().enumerate() {
+            let level = (before + k) % 2 == 0;
+            w.events.push(Observed::Edge { at, port: 0, level });
         }
-        self.t += 25 - 2 * toggles as Tick;
-        self.edges[0].push(self.t);
-    }
-
-    fn tms(&mut self, seq: &[u8]) {
-        for &b in seq {
-            self.bit(b == 1, 0);
+        if self.end < upto {
+            w.end = Some(self.end);
         }
+        Ok(Some(w))
     }
 
-    fn oscan1(&mut self, tms: bool, tdi: bool, tdo: bool) {
-        self.bit(!tdi, 0);
-        self.bit(tms, 0);
-        self.bit(tdo, 0);
+    fn binding(&self) -> escapement_tickwave_decode::Binding {
+        escapement_tickwave_decode::Binding::new([self.end as u64, self.edges.len() as u64])
     }
 
-    fn check(&mut self) {
-        for _ in 0..4 {
-            self.bit(false, 0);
-        }
+    fn ports(&self) -> Vec<bool> {
+        vec![true]
+    }
+
+    fn tick(&self) -> Option<TickLength> {
+        Some(NS)
     }
 }
 
-/// A DR scan from Run-Test/Idle shifting `n` bits, back to Run-Test/Idle; zero-bit for 0.
-fn dr_scan(n: u32) -> Vec<u8> {
-    if n == 0 {
-        return vec![1, 0, 1, 1, 0];
-    }
-    let mut v = vec![1, 0, 0];
-    v.extend(std::iter::repeat_n(0, n as usize - 1));
-    v.extend([1, 1, 0]);
-    v
-}
-
-fn command(opcode: u8, operand: u8) -> Vec<u8> {
-    let mut v = dr_scan(u32::from(opcode));
-    v.extend(dr_scan(u32::from(operand)));
-    v
-}
-
-/// The probe's activation into OScan1, then JTAG clocks as Scan Packets: IR and DR scans of a
-/// 36-bit width, as the project's captures hold, about 2,700 packets in all.
+/// cJTAG's wires over 60 scans: about 2,700 Scan Packets.
 fn oscan1() -> Wires {
-    let mut g = Gen {
-        t: 1_000,
-        line: false,
-        edges: Default::default(),
-    };
-    g.bit(true, 10);
-    let mut jscan = vec![1, 1, 1, 1, 1, 0];
-    jscan.extend([1, 0, 1, 1, 0, 1, 0, 1, 1, 0]);
-    jscan.extend(dr_scan(1));
-    jscan.extend(command(1, 1));
-    jscan.extend(command(3, 9));
-    g.tms(&jscan);
-    g.check();
-    for (opcode, operand) in [(0, 4), (7, 0), (0, 1)] {
-        for b in command(opcode, operand) {
-            g.oscan1(b == 1, false, true);
-        }
-        g.oscan1(false, false, true);
-        g.check();
-    }
-    // From Run-Test/Idle, where the activation leaves the TAPC: in the Advanced Protocol,
-    // Test-Logic-Reset would bring back the Standard Protocol.
-    for &b in &[0u8, 0] {
-        g.oscan1(b == 1, true, true);
-    }
-    for k in 0..60u64 {
-        for &b in &[1u8, 0, 0] {
-            g.oscan1(b == 1, true, true);
-        }
-        for i in 0..36 {
-            let v = (k * 2_654_435_761) >> (i % 32) & 1 == 1;
-            g.oscan1(i == 35, v, !v);
-        }
-        for &b in &[1u8, 0, 0, 0] {
-            g.oscan1(b == 1, true, true);
-        }
-    }
-    let end = g.t + 100;
-    Wires::of(g.edges, end)
+    let (edges, end) = cjtag_wires(60);
+    Wires::of(edges, end)
 }
 
 /// cJTAG and JTAG over it, counting their items only.
@@ -366,6 +338,109 @@ fn swd_session(mut h: Host) -> Host {
     h
 }
 
+/// SWD and its sessions over the session, counting their items only.
+fn sessions_host(_: ()) -> Host {
+    let mut h = Host::default();
+    let s = h
+        .add(
+            name("swd"),
+            swd::definition(),
+            InputSpec::Wire {
+                source: Box::new(Wires::new()),
+                local: None,
+            },
+            swd::Swd::factory(4096),
+            &[],
+            vec![],
+        )
+        .unwrap();
+    h.add(
+        name("sessions"),
+        sessions::definition(),
+        InputSpec::Upstream(s),
+        sessions::Sessions::factory(),
+        &[],
+        vec![],
+    )
+    .unwrap();
+    h
+}
+
+#[library_benchmark]
+#[bench::counted(args = ((),), setup = sessions_host)]
+fn sessions_session(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
+/// The clock over 2,000 bursts of 64 periods, 33 ns and 34 ns in turn as a 30 MHz clock sampled
+/// each nanosecond reads, 6 us apart; counting its items only.
+fn clock_host(_: ()) -> Host {
+    let mut edges = vec![];
+    let mut at = 100;
+    for _ in 0..2_000 {
+        for k in 0..65 {
+            edges.extend([at, at + 10]);
+            at += if k % 3 == 2 { 34 } else { 33 };
+        }
+        at += 6_000;
+    }
+    clock_over(edges, at)
+}
+
+#[library_benchmark]
+#[bench::counted(args = ((),), setup = clock_host)]
+fn clock_bursts(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
+/// The clock alone over `edges`, ending at `end`, counting its items only.
+fn clock_over(edges: Vec<Tick>, end: Tick) -> Host {
+    let mut h = Host::default();
+    h.add(
+        name("clock"),
+        clock::definition(),
+        InputSpec::Wire {
+            source: Box::new(Clock { edges, end }),
+            local: None,
+        },
+        clock::Clock::factory(1 << 16),
+        &[],
+        vec![],
+    )
+    .unwrap();
+    h
+}
+
+/// 40 bursts of 5,000 periods, 6 us apart, each period 90 to 105 ns in no order, as a clock that
+/// jitters reads when sampled each nanosecond.
+fn jitter_host(_: ()) -> Host {
+    let mut edges = vec![];
+    let (mut at, mut x) = (100, 0x2545_f491_u64);
+    for _ in 0..40 {
+        for _ in 0..5_001 {
+            edges.extend([at, at + 40]);
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            at += 90 + (x % 16) as Tick;
+        }
+        at += 6_000;
+    }
+    clock_over(edges, at)
+}
+
+#[library_benchmark]
+#[bench::counted(args = ((),), setup = jitter_host)]
+fn clock_jitter(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
 /// What a host keeps to draw a track.
 struct Drawn {
     name: &'static str,
@@ -395,11 +470,12 @@ fn track(
     let a = h.index(analysis).unwrap();
     let store = h.store(a).clone();
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, condition);
+    let schema = h.definition(a).schema.clone();
+    let density = Density::of(&schema, store.items(), &map, condition);
     let mut d = Drawn {
         name,
         palette: Palette::from_visuals(&egui::Visuals::default()),
-        schema: h.definition(a).schema.clone(),
+        schema,
         store,
         density,
         labels,
@@ -432,7 +508,8 @@ fn frame(d: &mut Drawn) -> egui::FullOutput {
                 &d.palette,
                 map,
             )
-            .parts(true),
+            .parts(true)
+            .timebase(Ratio::integer(TICKS_A_SECOND).unwrap()),
         );
     })
 }
@@ -516,9 +593,52 @@ fn driver_paint(d: Drawn) -> Drawn {
     d
 }
 
+/// Summary items of one summary kind, `SUMMARIES` of them, each 1 µs long and 10 µs after the
+/// last, their reach, as a lane keeps it as they arrive, and the window over the last `shown` of
+/// them.
+const SUMMARIES: i64 = 100_000;
+const SUMMARY_EVERY: Tick = 10_000;
+
+fn summaries(shown: i64) -> (Schema, BTreeMap<Id, Item>, present::Reach, Range<i64>) {
+    let schema = Schema::new(vec![KindDecl::new("session").as_summary()]);
+    let items: BTreeMap<Id, Item> = (0..SUMMARIES)
+        .map(|k| {
+            let start = k * SUMMARY_EVERY;
+            let mut i = Item::new(Id::new(KindId(0), start), start);
+            (i.end, i.status) = (Some(start + 1_000), Some(Status::Complete));
+            (i.id, i)
+        })
+        .collect();
+    let reach = present::Reach::of(items.values());
+    let end = SUMMARIES * SUMMARY_EVERY;
+    (schema, items, reach, end - shown * SUMMARY_EVERY..end)
+}
+
+// The summaries returned, so dropping them isn't counted.
+#[library_benchmark]
+#[bench::apart(args = (300,), setup = summaries)]
+#[bench::crowded(args = (3_000,), setup = summaries)]
+fn summary_rows(
+    (schema, items, reach, window): (Schema, BTreeMap<Id, Item>, present::Reach, Range<i64>),
+) -> (Schema, BTreeMap<Id, Item>) {
+    let map = Mapping::IDENTITY;
+    let rows = present::summary_rows(&schema, &items, &reach, &map, &window, 1_200.0, Tick::MAX);
+    black_box((rows.rows.len(), rows.items.len()));
+    (schema, items)
+}
+
 library_benchmark_group!(
     name = decode,
-    benchmarks = [swd_session, cjtag_session, track_frame, driver_paint]
+    benchmarks = [
+        swd_session,
+        cjtag_session,
+        sessions_session,
+        clock_bursts,
+        clock_jitter,
+        track_frame,
+        driver_paint,
+        summary_rows
+    ]
 );
 
 main!(

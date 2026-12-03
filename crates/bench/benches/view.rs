@@ -1,14 +1,16 @@
 //! The view's queries on small recordings, as instructions and estimated cycles under Callgrind.
 //! Each set-up opens the recording and, for a warm query, asks it once first, so the bench counts
-//! the query alone.
+//! the query alone. `merge_clocked` and `merge_shared` count the cursors a decoder's wire input
+//! reads instead.
 use std::hint::black_box;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_bench::{CLOCK_HZ, Capture, RATE, Synth};
+use escapement_tickwave_bench::{CLOCK_HZ, Capture, DIO0, RATE, SHARED_LINES, Synth, stamps};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::snapshot::Snapshot;
+use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Seen, Until};
 use escapement_tickwave_view::roles::length_at;
 use escapement_tickwave_view::{Answer, Bytes, Cache, MarkerQuery, Query, Recording};
 use gungraun::prelude::*;
@@ -102,10 +104,10 @@ fn markers_by_range(rec: Recording) {
     black_box(rec.markers(0..rec.length(), None, 512));
 }
 
-/// Verge's layout live: a second written with `markers` markers, every one still in lines no
-/// part holds yet, and the recording made live from a snapshot then; and the snapshot after a
-/// 10 ms batch more, to update it with. A recorder writing a marker a minute has 60 pending an
-/// hour in, and 600 ten hours in.
+/// The bench crate's layout live: a second written with `markers` markers, every one still in lines
+/// no part holds yet, and the recording made live from a snapshot then; and the snapshot after a 10
+/// ms batch more, to update it with. A recorder writing a marker a minute has 60 pending an hour
+/// in, and 600 ten hours in.
 fn live(markers: u64) -> (Recording, Snapshot) {
     let mut s = Synth::new(Ratio::integer(CLOCK_HZ / RATE).unwrap(), RATE, 1);
     s.second(0, true, markers);
@@ -130,6 +132,24 @@ fn live(markers: u64) -> (Recording, Snapshot) {
 fn live_update((mut rec, next): (Recording, Snapshot)) -> Recording {
     rec.update(black_box(next)).unwrap();
     rec
+}
+
+/// A writer's first snapshot after a second with `markers` markers in pending lines, the file as
+/// written by then, and a cache.
+fn first_snapshot(markers: u64) -> (Snapshot, Arc<dyn Bytes>, Cache) {
+    let mut s = Synth::new(Ratio::integer(CLOCK_HZ / RATE).unwrap(), RATE, 1);
+    s.second(0, true, markers);
+    let first = s.writer.snapshot();
+    (first, Arc::new(s.file), Cache::new(64 << 20))
+}
+
+// A recording made live from that snapshot. The recording is returned, so dropping it isn't
+// counted.
+#[library_benchmark]
+#[bench::one_marker_pending(args = (1,), setup = first_snapshot)]
+#[bench::six_hundred_markers_pending(args = (600,), setup = first_snapshot)]
+fn make_live((first, bytes, cache): (Snapshot, Arc<dyn Bytes>, Cache)) -> Recording {
+    Recording::live(black_box(first), bytes, cache).unwrap()
 }
 
 /// The clock's 1,920 columns of DIO0 alone, `per` ticks a column from the second's start: a
@@ -238,10 +258,10 @@ fn extend_followed((rec, (held, asked, q)): (Recording, (Answer, Query, Query)))
     rec
 }
 
-/// Verge's layout live as verge-probe writes it, 1 MiB blocks closed only at its flush a second:
-/// a second flushed, then `pairs` of the next unflushed, so the open block holds them; the
-/// recording made live from a snapshot then and followed as `followed`'s is; and the snapshot
-/// after a 10 ms batch more.
+/// The bench crate's layout live, written as verge-probe writes, 1 MiB blocks closed only at its
+/// flush a second: a second flushed, then `pairs` of the next unflushed, so the open block holds
+/// them; the recording made live from a snapshot then and followed as `followed`'s is; and the
+/// snapshot after a 10 ms batch more.
 fn open_block(pairs: u64) -> (Recording, (Answer, Query, Snapshot)) {
     let mut s = Synth::new(Ratio::integer(CLOCK_HZ / RATE).unwrap(), RATE, 1);
     s.second(0, true, 1);
@@ -261,7 +281,7 @@ fn open_block(pairs: u64) -> (Recording, (Answer, Query, Snapshot)) {
     (rec, (held, q, next))
 }
 
-// A live update by a 10 ms batch, the open block holding 10 ms or 900 ms of pairs before it.
+// A live update by a 10 ms batch, the open block holding 10 ms or 900 ms of samples before it.
 #[library_benchmark]
 #[bench::open_10ms(args = (RATE / 100,), setup = open_block)]
 #[bench::open_900ms(args = (9 * RATE / 10,), setup = open_block)]
@@ -319,15 +339,144 @@ fn dash_phase(paths: Vec<Vec<f64>>) -> Vec<Vec<f64>> {
     paths
 }
 
+/// A merge over `channels` of `rec` from its start, the channels its ports in that order.
+fn merge_of(rec: &Recording, channels: std::ops::Range<usize>) -> Merge {
+    let cancel = AtomicBool::new(false);
+    let cursors = channels
+        .map(|c| DigitalCursor::seek(rec, c, 0, &Budget::LARGE, &cancel).unwrap())
+        .collect();
+    Merge::new(cursors)
+}
+
+/// The clock's channels from its start, as a wire source reads them: a merge over DIO0 alone, or
+/// over DIO0 to DIO3, three of them idle as a JTAG chain's are while its clock runs.
+fn merged(ports: usize) -> (Recording, Merge) {
+    let rec = open(Capture::Clock);
+    let merge = merge_of(&rec, DIO0..DIO0 + ports);
+    (rec, merge)
+}
+
+/// What a wire source reads of a merge for a host's turn: a window, and at most so many groups.
+const WINDOW: i64 = 1 << 17;
+const TURN: Budget = Budget {
+    items: 512,
+    ..Budget::LARGE
+};
+
+// What a merge costs an edge of a running clock: 100,000 of DIO0's, in a wire source's windows.
+#[library_benchmark]
+#[bench::one_port(args = (1,), setup = merged)]
+#[bench::four_ports(args = (4,), setup = merged)]
+fn merge_clocked((rec, mut merge): (Recording, Merge)) -> usize {
+    let cancel = AtomicBool::new(false);
+    let (mut groups, mut seen, mut from) = (Groups::new(), 0, 0i64);
+    while seen < 100_000 {
+        groups.clear();
+        let b = merge
+            .next_in(
+                &rec,
+                Until::Axis(from + WINDOW),
+                &TURN,
+                &cancel,
+                &mut groups,
+            )
+            .unwrap();
+        seen += groups.len();
+        from = b.reached;
+    }
+    black_box(seen)
+}
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+/// An edge of port `port` at `tick` leaving `level`, mixed (splitmix64's finaliser) so that sums
+/// over different sets of edges differ.
+fn edge_key(port: usize, tick: i64, level: bool) -> u64 {
+    let mut z = (tick as u64) << 4 | (port as u64) << 1 | u64::from(level);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// An edge count and FNV-1a over groups, with a group of `edges` edges whose keys sum to `sum`
+/// added: the groups' order changes it, the order of edges within a group doesn't.
+fn add_group((count, hash): (u64, u64), edges: u64, sum: u64) -> (u64, u64) {
+    (count + edges, (hash ^ sum).wrapping_mul(FNV_PRIME))
+}
+
+/// Shared's lines from its start, as a wire source reads them, and the digest of their edges as
+/// written merged in order: a group a timestamp.
+fn shared_merged() -> (Recording, Merge, (u64, u64)) {
+    let rec = open(Capture::Shared);
+    let merge = merge_of(&rec, 0..SHARED_LINES);
+    let (mut expected, mut levels) = ((0, FNV_OFFSET), [false; SHARED_LINES]);
+    for (t, lines) in stamps() {
+        let (mut edges, mut sum) = (0, 0u64);
+        for (c, level) in levels.iter_mut().enumerate() {
+            if lines >> c & 1 == 1 {
+                *level = !*level;
+                (edges, sum) = (edges + 1, sum.wrapping_add(edge_key(c, t, *level)));
+            }
+        }
+        expected = add_group(expected, edges, sum);
+    }
+    (rec, merge, expected)
+}
+
+// Lines that toggle together, merged in time order to their end in a wire source's windows: which
+// edges each group at one tick holds, and the groups' order, checked against the edges as written.
+// A group's edges may come in any order, as `Merge` promises none.
+#[library_benchmark]
+#[bench::eight_lines(setup = shared_merged)]
+fn merge_shared((rec, mut merge, expected): (Recording, Merge, (u64, u64))) -> (Recording, Merge) {
+    let cancel = AtomicBool::new(false);
+    let (mut groups, mut from, mut digest) = (Groups::new(), 0i64, (0, FNV_OFFSET));
+    while from < rec.length() {
+        groups.clear();
+        let b = merge
+            .next_in(
+                &rec,
+                Until::Axis(from + WINDOW),
+                &TURN,
+                &cancel,
+                &mut groups,
+            )
+            .unwrap();
+        for g in groups.iter() {
+            let (mut edges, mut sum) = (0, 0u64);
+            for &(port, seen) in g.seen {
+                if let Seen::Edge(e) = seen {
+                    edges += 1;
+                    sum = sum.wrapping_add(edge_key(port, e.axis, e.level));
+                }
+            }
+            if edges > 0 {
+                digest = add_group(digest, edges, sum);
+            }
+        }
+        from = b.reached;
+    }
+    assert_eq!(
+        black_box(digest),
+        expected,
+        "the edges merged, group by group"
+    );
+    (rec, merge)
+}
+
 library_benchmark_group!(
     name = view,
     benchmarks = [
+        merge_clocked,
+        merge_shared,
         query_warm,
         query_cold,
         open_recording,
         statistics_each_sample,
         markers_by_range,
         live_update,
+        make_live,
         query_dense,
         query_fallbacks,
         query_live_fallbacks,

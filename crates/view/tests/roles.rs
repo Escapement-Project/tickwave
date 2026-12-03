@@ -39,29 +39,19 @@ impl Bytes for Counted {
 
 fn declaration() -> Declaration {
     let timebase = Ratio::integer(1000).unwrap();
-    let digital = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |name: &str| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
     };
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: vec![digital("C"), digital("D")],
-        derived: vec![],
-        sources: vec![SourceHeader::new(
+        vec![digital("C"), digital("D")],
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+    )
+    .with_overview_shift(4)
 }
 
 /// The paint of the generator's line `i`, of 1,000: "late" first at 600 and "early" first at
@@ -116,10 +106,7 @@ fn written() -> Vec<u8> {
         let mut w = Writer::new(declaration(), WriteOptions::default()).unwrap();
         w.edge(0, 10).unwrap();
         w.edge(1, 20).unwrap();
-        let finish = Finish {
-            bundle: files.map(Bundle::Files),
-            ..Finish::default()
-        };
+        let finish = Finish::default().with_bundle(files.map(Bundle::Files));
         let mut file = w.take_output();
         file.extend(w.finish(LENGTH, &[LENGTH, LENGTH], finish).unwrap().tail);
         file
@@ -149,15 +136,16 @@ fn the_stored_view_and_the_declared_roles_read_from_the_bundle_before_any_part()
     bytes.reads.lock().unwrap().clear();
     assert_eq!(
         rec.stored_view().unwrap(),
-        Some(View {
-            channels: Some(vec!["D".into()]),
-            start: Some(100),
-            end: Some(150),
-            colour: Some(Colour {
-                day: "#d9480f".into(),
-                night: "#ff8a50".into()
-            }),
-        })
+        Some(
+            View::default()
+                .with_channels(Some(vec!["D".into()]))
+                .with_start(Some(100))
+                .with_end(Some(150))
+                .with_colour(Some(Colour {
+                    day: "#d9480f".into(),
+                    night: "#ff8a50".into()
+                }))
+        )
     );
     let read = bytes.reads.lock().unwrap().clone();
     assert!(
@@ -201,6 +189,48 @@ fn the_roles_are_those_declared_in_declaration_order_and_read_no_part() {
             .any(|p| read.iter().any(|r| r.start == p.offset)),
         "a part read for the roles"
     );
+}
+
+/// The names of the sidecar's generators, which an analysis a reader adds doesn't take: the
+/// bundle's read with its roles, no part read; a host's sidecar's from the files it includes.
+#[test]
+fn the_generators_names_come_from_the_bundle_with_no_part_read_or_from_a_hosts_sidecar() {
+    let (bytes, rec) = opened();
+    let file = &bytes.bytes;
+    let parts = Footer::parse_file(file)
+        .unwrap()
+        .part_rows(|at, len| Ok::<_, DecodeError>(file[at as usize..][..len as usize].to_vec()))
+        .unwrap();
+    bytes.reads.lock().unwrap().clear();
+    assert_eq!(rec.generators().unwrap(), ["dec"]);
+    let read = bytes.reads.lock().unwrap().clone();
+    assert!(
+        !parts
+            .iter()
+            .any(|p| read.iter().any(|r| r.start == p.offset)),
+        "a part read for the generators"
+    );
+    let id = Footer::parse_file(file).unwrap().header.content_id;
+    let hand = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\ninclude = [\"rec.swd.jsonl\"]\n"
+    );
+    let head = generator_head("swd", None, id, &[]) + "\n";
+    let included = [Included {
+        name: "rec.swd.jsonl",
+        text: &head,
+    }];
+    let open = || Recording::open(Arc::new(bytes.bytes.clone()), Cache::new(1 << 20)).unwrap();
+    assert_eq!(
+        open()
+            .with_sidecar(&hand, &included)
+            .unwrap()
+            .generators()
+            .unwrap(),
+        ["swd"]
+    );
+    let none = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
+    let bare = open().with_sidecar(&none, &[] as &[Included<'_>]).unwrap();
+    assert_eq!(bare.generators().unwrap(), [] as [String; 0]);
 }
 
 #[test]
@@ -325,15 +355,13 @@ fn a_hosts_sidecar_gives_its_own_roles_and_view() {
 
 #[test]
 fn a_writers_own_view_reads_back_as_the_stored_view() {
-    let stored = View {
-        channels: Some(vec!["D".into(), "C".into()]),
-        start: Some(100),
-        end: None,
-        colour: Some(Colour {
+    let stored = View::default()
+        .with_channels(Some(vec!["D".into(), "C".into()]))
+        .with_start(Some(100))
+        .with_colour(Some(Colour {
             day: "#d9480f".into(),
             night: "#ff8a50".into(),
-        }),
-    };
+        }));
     for (marked, view) in [
         (true, Some(stored.clone())),
         (false, Some(stored)),
@@ -347,11 +375,9 @@ fn a_writers_own_view_reads_back_as_the_stored_view() {
             };
             w.annotation("verge", m).unwrap();
         }
-        let finish = Finish {
-            bundle: Some(Bundle::Generated { stem: "rec".into() }),
-            view: view.clone(),
-            ..Finish::default()
-        };
+        let finish = Finish::default()
+            .with_bundle(Some(Bundle::generated("rec".into())))
+            .with_view(view.clone());
         let mut file = w.take_output();
         file.extend(w.finish(LENGTH, &[LENGTH, LENGTH], finish).unwrap().tail);
         let rec = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();

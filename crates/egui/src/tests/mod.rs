@@ -1,6 +1,9 @@
-//! The graph's behaviour, held through egui_kittest: recordings laid out as verge's energy
-//! captures are, a host that keeps a `ViewState`, and readers of what a frame painted.
+//! The graph's behaviour, held through egui_kittest: recordings with V and I samples, `under_range`
+//! and DIO lanes, as verge's energy captures have when they record DIO pins, a host that keeps a
+//! `ViewState`, and readers of what a frame painted.
 
+#[cfg(feature = "decode")]
+mod cite;
 #[cfg(feature = "decode")]
 mod decode;
 mod ease;
@@ -9,6 +12,11 @@ mod graph;
 mod host;
 mod lanes;
 mod live;
+#[cfg(feature = "decode")]
+mod measure;
+mod probe;
+#[cfg(feature = "decode")]
+mod record;
 mod roles;
 mod strip;
 mod tail;
@@ -63,6 +71,12 @@ pub struct Capture {
     pub under: fn(u64) -> bool,
     /// (tick, number, label)
     pub markers: Vec<(i64, u64, String)>,
+    /// Each item promises every channel to its tick (`WriteOptions::promise_with_items`); verge
+    /// writes with it off. Without it items move no promise: a channel's is the later of the
+    /// writer's, which `Writer::promise` and a flush move, and its own `promise_channel`. This
+    /// capture flushes at each second and calls neither, so its channels are known to the last
+    /// flush.
+    pub promise_with_items: bool,
 }
 
 impl Capture {
@@ -78,6 +92,7 @@ impl Capture {
             dio_gaps: Vec::new(),
             under: |_| false,
             markers: Vec::new(),
+            promise_with_items: true,
         }
     }
 
@@ -105,42 +120,27 @@ impl Capture {
     }
 
     pub fn writer(&self) -> (Writer, Vec<u8>) {
-        let int = |den| {
-            AnalogCoding::Int(IntCoding {
-                scale: Exact::new(1, den),
-                ..IntCoding::new(32, false)
-            })
+        let int = |den| AnalogCoding::Int(IntCoding::new(32, false).with_scale(Exact::new(1, den)));
+        let analog = |name: &str, unit: &str, coding| {
+            DeclaredChannel::new(
+                name.into(),
+                DeclaredKind::analog(
+                    unit.into(),
+                    Ratio::integer(self.period() as u64).unwrap(),
+                    coding,
+                )
+                .with_significant(Some(4)),
+            )
+            .with_source_name(name.to_lowercase())
         };
-        let analog = |name: &str, unit: &str, coding| DeclaredChannel {
-            name: name.into(),
-            source_name: name.to_lowercase(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: unit.into(),
-                period: Ratio::integer(self.period() as u64).unwrap(),
-                coding,
-                significant: Some(4),
-                phase: None,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        };
-        let digital = |name: &str| DeclaredChannel {
-            name: name.into(),
-            source_name: name.to_lowercase(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+        let digital = |name: &str| {
+            DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+                .with_source_name(name.to_lowercase())
         };
         let timebase = Ratio::integer(SECOND as u64).unwrap();
-        let declaration = Declaration {
+        let declaration = Declaration::new(
             timebase,
-            channels: vec![
+            vec![
                 analog("V", "V", int(1000)),
                 analog("I", "A", int(1_000_000_000)),
                 digital("under_range"),
@@ -149,33 +149,20 @@ impl Capture {
                 digital("DIO2"),
                 digital("DIO3"),
             ],
-            derived: vec![Derived {
-                name: "P".into(),
-                unit: "W".into(),
-                op: escapement_tickwave_format::header::Op::Multiply,
-                operands: vec!["I".into(), "V".into()],
-                params: Default::default(),
-                requires: Vec::new(),
-                significant: None,
-            }],
-            sources: vec![SourceHeader::new(
+            vec![SourceHeader::new(
                 SourceFormat::Other("verge-energy".into()),
                 timebase,
             )],
-            title: None,
-            meta: BTreeMap::new(),
-            // The Recorder's rule: round(log2(1024 × ticks a pair)).
-            overview_shift: (1024.0 * self.period() as f64).log2().round() as u8,
-            requires: Vec::new(),
-        };
+        )
+        .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+        // The Recorder's rule: round(log2(1024 × ticks a pair)).
+        .with_overview_shift((1024.0 * self.period() as f64).log2().round() as u8);
         let mut w = Writer::new(
             declaration,
-            WriteOptions {
-                level: 1,
-                block_bytes: 1 << 16,
-                promise_with_items: true,
-                ..WriteOptions::default()
-            },
+            WriteOptions::default()
+                .with_level(1)
+                .with_block_bytes(1 << 16)
+                .with_promise_with_items(self.promise_with_items),
         )
         .unwrap();
         let out = w.take_output();
@@ -194,7 +181,12 @@ impl Capture {
         let mut under = before.is_some_and(self.under);
         let mut flushed = self.tick(pairs.start) / SECOND;
         let start = self.tick(pairs.start);
-        let mut gaps = self.dio_gaps.iter().filter(|g| g.end > start).peekable();
+        // A gap is written once a pair reaches its end: those the pairs before reached are in.
+        let reached = pairs
+            .start
+            .checked_sub(1)
+            .map_or(i64::MIN, |j| self.tick(j));
+        let mut gaps = self.dio_gaps.iter().filter(|g| g.end > reached).peekable();
         let mut markers = self.markers.iter().filter(|m| m.0 >= start).peekable();
         let last = pairs.end == self.count;
         for i in pairs {
@@ -248,12 +240,8 @@ impl Capture {
 
     pub fn finish(&self, w: Writer) -> Vec<u8> {
         let length = self.length();
-        let finish = Finish {
-            bundle: (!self.markers.is_empty()).then(|| Bundle::Generated {
-                stem: "capture".into(),
-            }),
-            ..Finish::default()
-        };
+        let finish = Finish::default()
+            .with_bundle((!self.markers.is_empty()).then(|| Bundle::generated("capture".into())));
         w.finish(length, &[length; 5], finish).unwrap().tail
     }
 }
@@ -330,6 +318,11 @@ impl Gate {
     /// Reads waiting for it to open.
     pub fn holding(&self) -> u64 {
         self.holding.load(Ordering::Relaxed)
+    }
+
+    /// The reads it lets through before it closes; None while it is open.
+    pub fn left(&self) -> Option<u64> {
+        *self.reads.lock().unwrap()
     }
 }
 
@@ -472,17 +465,24 @@ pub struct Host {
     pub motion: bool,
     /// What the graph's response said it drew, through `Graph::shown`.
     pub shown: Option<crate::Shown>,
-    /// Whether the decoded paint comes from a provisional window.
-    pub provisional: bool,
     /// A span lit from elsewhere, in axis ticks.
     pub lit: Option<std::ops::Range<i64>>,
-    /// Paint from decoded output, the channels it paints and the decoder's roles.
-    pub decoded: (
-        Vec<crate::Driven>,
-        Vec<String>,
-        Vec<escapement_tickwave_view::format::annotations::Role>,
-    ),
+    /// Paint from decoded output, an analysis's at a time.
+    pub decoded: Vec<PaintSet>,
+    /// Whether the probe reads; on, as a graph's is by default.
+    pub probe: bool,
+    /// The probe's word for flagged samples.
+    pub flag_word: Option<&'static str>,
 }
+
+/// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
+/// whether it comes from a provisional window.
+pub type PaintSet = (
+    Vec<crate::Driven>,
+    Vec<String>,
+    Vec<escapement_tickwave_view::format::annotations::Role>,
+    bool,
+);
 
 pub fn harness(state: ViewState) -> Harness<'static, Host> {
     harness_at(state, 1.0)
@@ -490,6 +490,17 @@ pub fn harness(state: ViewState) -> Harness<'static, Host> {
 
 /// A harness at `pixels_per_point` device pixels a point.
 pub fn harness_at(state: ViewState, pixels_per_point: f32) -> Harness<'static, Host> {
+    harness_sized(state, egui::vec2(1080.0, 700.0), pixels_per_point, false)
+}
+
+/// A harness `size` points, at `pixels_per_point` device pixels a point, rendering through wgpu
+/// where `wgpu`.
+pub fn harness_sized(
+    state: ViewState,
+    size: Vec2,
+    pixels_per_point: f32,
+    wgpu: bool,
+) -> Harness<'static, Host> {
     let host = Host {
         viewer: None,
         state,
@@ -508,53 +519,68 @@ pub fn harness_at(state: ViewState, pixels_per_point: f32) -> Harness<'static, H
         motion: false,
         shown: None,
         decoded: Default::default(),
-        provisional: false,
         lit: None,
+        probe: true,
+        flag_word: None,
     };
-    Harness::builder()
-        .with_size(egui::vec2(1080.0, 700.0))
+    let builder = Harness::builder()
+        .with_size(size)
         .with_pixels_per_point(pixels_per_point)
         // A frame's time, so two clicks a few frames apart make a double click.
-        .with_step_dt(1.0 / 60.0)
-        .build_ui_state(
-            |ui, host: &mut Host| {
-                let Some(viewer) = &host.viewer else { return };
-                host.id = Some(ui.make_persistent_id(IdSalt::new(SALT)));
-                let graph = match host.trace {
-                    Some(t) => Graph::new(viewer, &mut host.state, &host.palette, t),
-                    None => Graph::lanes_only(viewer, &mut host.state, &host.palette),
-                };
-                let mut graph = graph
-                    .flag(host.flag)
-                    .lanes(&host.lanes)
-                    .include_zero(host.include_zero)
-                    .extras(host.extras)
-                    .now(host.now)
-                    .motion(host.motion)
-                    .decoded_paint(&host.decoded.0, &host.decoded.1, &host.decoded.2)
-                    .decoded_provisional(host.provisional)
-                    .lit(host.lit.clone())
-                    .id_salt(SALT);
-                if host.strip {
-                    graph = graph.height(ui.available_height() - STRIP - 8.0);
-                }
-                let response = ui.add(graph);
-                host.changed |= response.changed();
-                host.shown = Graph::shown(&response);
-                if host.strip {
-                    host.strip_id = Some(ui.make_persistent_id(IdSalt::new(STRIP_SALT)));
-                    let response = ui.add(
-                        Strip::new(viewer, &mut host.state, &host.palette)
-                            .include_zero(host.include_zero)
-                            .now(host.now)
-                            .height(STRIP)
-                            .id_salt(STRIP_SALT),
-                    );
-                    host.strip_changed |= response.changed();
-                }
-            },
-            host,
-        )
+        .with_step_dt(1.0 / 60.0);
+    let builder = if wgpu { builder.wgpu() } else { builder };
+    builder.build_ui_state(
+        |ui, host: &mut Host| {
+            let Some(viewer) = &host.viewer else { return };
+            host.id = Some(ui.make_persistent_id(IdSalt::new(SALT)));
+            let decoded: Vec<crate::DecodedPaint<'_>> = (host.decoded.iter())
+                .map(
+                    |(paints, channels, roles, provisional)| crate::DecodedPaint {
+                        paints,
+                        channels,
+                        roles,
+                        provisional: *provisional,
+                    },
+                )
+                .collect();
+            let graph = match host.trace {
+                Some(t) => Graph::new(viewer, &mut host.state, &host.palette, t),
+                None => Graph::lanes_only(viewer, &mut host.state, &host.palette),
+            };
+            let mut graph = graph
+                .flag(host.flag)
+                .lanes(&host.lanes)
+                .include_zero(host.include_zero)
+                .extras(host.extras)
+                .now(host.now)
+                .motion(host.motion)
+                .decoded_paint(&decoded)
+                .lit(host.lit.clone())
+                .probe(host.probe)
+                .id_salt(SALT);
+            if let Some(word) = host.flag_word {
+                graph = graph.flag_word(word);
+            }
+            if host.strip {
+                graph = graph.height(ui.available_height() - STRIP - 8.0);
+            }
+            let response = ui.add(graph);
+            host.changed |= response.changed();
+            host.shown = Graph::shown(&response);
+            if host.strip {
+                host.strip_id = Some(ui.make_persistent_id(IdSalt::new(STRIP_SALT)));
+                let response = ui.add(
+                    Strip::new(viewer, &mut host.state, &host.palette)
+                        .include_zero(host.include_zero)
+                        .now(host.now)
+                        .height(STRIP)
+                        .id_salt(STRIP_SALT),
+                );
+                host.strip_changed |= response.changed();
+            }
+        },
+        host,
+    )
 }
 
 /// A harness showing `file` through a gate, with `state`.
@@ -617,6 +643,26 @@ pub fn followed(h: &mut Harness<'_, Host>, end: i64) -> Arc<Answer> {
         "no answer following to {end}: {:?}",
         viewer(h).answer().map(|a| (a.window.clone(), a.grid))
     );
+}
+
+/// A notch of the wheel out with Ctrl or Cmd held, the pointer on the plot's middle, and the frames
+/// it takes to settle.
+pub fn notch_out(h: &mut Harness<'_, Host>) {
+    h.event(egui::Event::PointerMoved(plot(h).center()));
+    h.step();
+    h.event_modifiers(
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -40.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+        egui::Modifiers::COMMAND,
+    );
+    for _ in 0..30 {
+        h.step();
+    }
 }
 
 /// Steps, ten seconds at most, until `done`.
@@ -759,6 +805,17 @@ pub fn rects_of(h: &Harness<'_, Host>, clip: Rect, colour: Color32) -> Vec<Rect>
         .collect()
 }
 
+/// The words of every text in `shapes`.
+#[cfg(feature = "decode")]
+pub fn texts_of(shapes: &[ClippedShape]) -> Vec<String> {
+    (shapes.iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Every text painted, and where.
 pub fn texts(h: &Harness<'_, Host>) -> Vec<(String, Rect)> {
     shapes(h)
@@ -771,4 +828,141 @@ pub fn texts(h: &Harness<'_, Host>) -> Vec<(String, Rect)> {
             _ => None,
         })
         .collect()
+}
+
+/// The label a test host gives the menu it places a decode view's items in (`Decode::menu`).
+#[cfg(feature = "decode")]
+pub const HOST_MENU: &str = "Host";
+
+/// The menu a test host places, over the screen's foot at its left so it moves nothing of the
+/// decode view and stays in sight: a button `HOST_MENU` names, which holds a decode view's items.
+#[cfg(feature = "decode")]
+pub fn host_menu(ui: &mut egui::Ui, decode: &crate::Decode, state: &mut crate::DecodeState) {
+    let id = ui.make_persistent_id("test host menu");
+    egui::Area::new(id)
+        .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(4.0, -4.0))
+        .show(ui.ctx(), |ui| {
+            ui.menu_button(HOST_MENU, |ui| decode.menu(ui, state));
+        });
+}
+
+/// Whether the decoder dialog shows a form: its Save.
+#[cfg(feature = "decode")]
+pub fn form_open<S>(h: &Harness<'_, S>) -> bool {
+    use egui_kittest::kittest::Queryable;
+    h.query_by_label("Save").is_some()
+}
+
+/// The frames a click on what opens the decoder dialog takes to show it: the one that takes the
+/// click, the dialog's first, which only sizes it, and the one that shows it.
+#[cfg(feature = "decode")]
+pub const DIALOG_STEPS: usize = 3;
+
+/// The decoder dialog opened on the form of the analysis `label` names, from its track's name.
+#[cfg(feature = "decode")]
+pub fn open_form<S>(h: &mut Harness<'_, S>, label: &str) {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{Queryable, by};
+    h.get(by().label(label).role(Role::Button)).click();
+    h.run_steps(DIALOG_STEPS);
+}
+
+/// Track `label`'s ⋯ menu, shown by the focus on its name: the item `item` taken.
+#[cfg(feature = "decode")]
+pub fn from_track_menu<S>(h: &mut Harness<'_, S>, label: &str, item: &str) {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{Queryable, by};
+    h.get(by().label(label).role(Role::Button)).focus();
+    h.run_steps(2);
+    h.get_by_label(&format!("More for {label}")).click();
+    h.run_steps(2);
+    h.get_by_label(item).click();
+    h.run_steps(2);
+}
+
+/// The test host's menu's item `item` taken.
+#[cfg(feature = "decode")]
+pub fn from_host<S>(h: &mut Harness<'_, S>, item: &str) {
+    use egui_kittest::kittest::Queryable;
+    h.get_by_label(HOST_MENU).click();
+    h.run_steps(2);
+    h.get_by_label(item).click();
+    h.run_steps(DIALOG_STEPS);
+}
+
+/// In the decoder dialog: the form of the analysis `label` names opened, each setting `values`
+/// names by its label typed as given, and the form saved, as one change.
+#[cfg(feature = "decode")]
+pub fn set_in_form<S>(h: &mut Harness<'_, S>, label: &str, values: &[(&str, &str)]) {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{Queryable, by};
+    if !form_open(h) {
+        open_form(h, label);
+    }
+    for (name, text) in values {
+        let field = || by().label(name).role(Role::TextInput);
+        h.get(field()).focus();
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.get(field()).type_text(text);
+        h.run_steps(1);
+    }
+    // Enter in the last field saves, as Save does.
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+}
+
+/// The decoder dialog's add list, opened from the test host's menu: the choice `words` names taken,
+/// the last of its name, as a track's may be too.
+#[cfg(feature = "decode")]
+pub fn take_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
+    use egui_kittest::kittest::Queryable;
+    from_host(h, "Add decoder…");
+    (h.get_all_by_label(words))
+        .last()
+        .unwrap_or_else(|| panic!("the list's {words}"))
+        .click();
+    h.run_steps(2);
+}
+
+/// From the test host's "Add decoder…": the choice `words` names taken, and its form saved.
+#[cfg(feature = "decode")]
+pub fn add_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
+    use egui_kittest::kittest::Queryable;
+    take_from_list(h, words);
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+}
+
+/// A ⋯ menu's item `item` taken: the `nth` ⋯ on screen opened first.
+#[cfg(feature = "decode")]
+pub fn from_menu<S>(h: &mut Harness<'_, S>, nth: usize, item: &str) {
+    use egui_kittest::kittest::Queryable;
+    h.get_all_by_label("⋯")
+        .nth(nth)
+        .expect("the menu's ⋯")
+        .click();
+    h.run_steps(2);
+    h.get_by_label(item).click();
+    // One frame, whose output holds what the item copied.
+    h.step();
+}
+
+/// What each analysis `labels` names takes from the decode record, in plain words, as its decoder
+/// dialog says it: each opened in turn, and closed again.
+#[cfg(feature = "decode")]
+pub fn record_lines<S>(h: &mut Harness<'_, S>, labels: &[&str]) -> Vec<String> {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let mut out = vec![];
+    for label in labels {
+        open_form(h, label);
+        // A text's words are its node's value.
+        let said = (h.query_all_by_label_contains("From "))
+            .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Label)
+            .filter_map(|n| n.accesskit_node().value())
+            .collect::<Vec<_>>();
+        out.push(said.join(" | "));
+        h.get_by_label("Cancel").click();
+        h.run_steps(2);
+    }
+    out
 }

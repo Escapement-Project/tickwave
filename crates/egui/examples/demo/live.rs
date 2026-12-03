@@ -1,9 +1,10 @@
-//! A synthetic recorder for the demo's `--live`: a capture laid out as verge's energy captures
-//! are (crates/view/examples/synth.rs), written in real time to a temporary file on a thread of
-//! its own, as verge-probe's Recorder writes one: a batch of pairs every 10 ms, as the
-//! instrument's messages arrive, and a snapshot for the viewer at most once a 16 ms frame.
+//! A synthetic recorder for the demo's `--live`: a capture with V and I samples, a range flag,
+//! `under_range` and DIO lanes, as verge's energy captures have when they record DIO pins (the
+//! bench crate's layout, which view's `synth` example writes too), written in real time to a
+//! temporary file on a thread of its own, as verge-probe's Recorder writes one: a batch of samples
+//! every 10 ms, as the instrument's messages arrive, and a snapshot for the viewer at most once a
+//! 16 ms frame.
 
-use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
@@ -12,17 +13,14 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use escapement_tickwave_bench::{CLOCK_HZ, NOISE, codes, edges, marker};
 use escapement_tickwave_egui::Viewer;
-use escapement_tickwave_format::header::{
-    AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, IntCoding,
-    SourceFormat, SourceHeader,
-};
+use escapement_tickwave_format::header::Declaration;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
 use tracing::{error, info, warn};
 
-const CLOCK_HZ: u64 = 96_000_000;
-/// How often a batch of pairs arrives, as the instrument's messages do.
+/// How often a batch of samples arrives, as the instrument's messages do.
 const BATCH: Duration = Duration::from_millis(10);
 const BATCHES_A_SECOND: u64 = 100;
 /// The least time between two snapshots: one a 60 Hz frame.
@@ -30,102 +28,11 @@ const FRAME: Duration = Duration::from_millis(16);
 /// How far the host's now runs ahead of the data, at most.
 const AHEAD: Duration = Duration::from_millis(50);
 
-/// The digital channels' edges in second `s`, in order: (tick, channel). synth.rs's.
-fn edges(s: u64) -> Vec<(i64, usize)> {
-    let second = (s * CLOCK_HZ) as i64;
-    let mut out = Vec::new();
-    let mut every = |channel: usize, period: u64, width: u64| {
-        let mut t = 0;
-        while t < CLOCK_HZ {
-            out.push((second + t as i64, channel));
-            out.push((second + (t + width) as i64, channel));
-            t += period;
-        }
-    };
-    // DIO0 a 10 Hz square wave, DIO1 1 Hz, DIO2 a 1 ms pulse every 250 ms.
-    every(4, CLOCK_HZ / 10, CLOCK_HZ / 20);
-    every(5, CLOCK_HZ, CLOCK_HZ / 2);
-    every(6, CLOCK_HZ / 4, CLOCK_HZ / 1000);
-    // range: high for 7 s of every 13; under_range a 1 ms pulse every 3 s; DIO3 every 30 s.
-    if s.is_multiple_of(13) || s % 13 == 7 {
-        out.push((second, 2));
-    }
-    if s % 3 == 1 {
-        out.push((second + 1000, 3));
-        out.push((second + 1000 + CLOCK_HZ as i64 / 1000, 3));
-    }
-    if s % 30 == 29 {
-        out.push((second + CLOCK_HZ as i64 / 2, 7));
-    }
-    out.sort();
-    out
-}
-
+/// The bench crate's layout, a sample every `period` ticks.
 fn declaration(period: u64) -> Declaration {
-    let timebase = Ratio::integer(CLOCK_HZ).unwrap();
-    let int = |den| {
-        AnalogCoding::Int(IntCoding {
-            scale: Exact::new(1, den),
-            ..IntCoding::new(32, false)
-        })
-    };
-    let analog = |name: &str, unit: &str, coding| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: unit.into(),
-            period: Ratio::integer(period).unwrap(),
-            coding,
-            significant: Some(4),
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    };
-    let digital = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    };
-    Declaration {
-        timebase,
-        channels: vec![
-            analog("V", "V", int(1000)),
-            analog("I", "A", int(1_000_000_000)),
-            digital("range"),
-            digital("under_range"),
-            digital("DIO0"),
-            digital("DIO1"),
-            digital("DIO2"),
-            digital("DIO3"),
-        ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(
-            SourceFormat::Other("verge-energy".into()),
-            timebase,
-        )],
-        title: Some("A synthetic energy capture, live".into()),
-        meta: BTreeMap::new(),
-        // The Recorder's rule: round(log2(1024 × ticks a pair)), at most 24.
-        overview_shift: ((1024.0 * period as f64).log2().round() as u8).min(24),
-        requires: Vec::new(),
-    }
+    let mut d = escapement_tickwave_bench::declaration(Ratio::integer(period).unwrap());
+    d.title = Some("A synthetic energy capture, live".into());
+    d
 }
 
 /// The recorder's state between batches.
@@ -134,7 +41,7 @@ struct Synth {
     file: File,
     rate: u64,
     period: u64,
-    /// Pairs written.
+    /// Samples written.
     pairs: u64,
     /// The xorshift noise's state.
     noise: u64,
@@ -143,12 +50,12 @@ struct Synth {
 }
 
 impl Synth {
-    /// Where the data ends: the end of the last pair's time.
+    /// Where the data ends: the end of the last sample's time.
     fn end(&self) -> i64 {
         (self.pairs * self.period) as i64
     }
 
-    /// The edges left in the second under way, after its last pair.
+    /// The edges left in the second under way, after its last sample.
     fn rest(&mut self) -> Result<(), String> {
         while let Some((t, c)) = self.due.pop() {
             self.writer.edge(c, t).map_err(|e| e.to_string())?;
@@ -156,7 +63,7 @@ impl Synth {
         Ok(())
     }
 
-    /// Writes pairs up to `to` with their edges, flushing at each whole second, and the bytes to
+    /// Writes samples up to `to` with their edges, flushing at each whole second, and the bytes to
     /// the file.
     fn write(&mut self, to: u64) -> Result<(), String> {
         let e = |e: &dyn std::fmt::Display| e.to_string();
@@ -174,16 +81,7 @@ impl Synth {
                 self.due = edges(s);
                 self.due.reverse();
                 if s % 60 == 30 {
-                    let number = s / 60 + 1;
-                    let serde_json::Value::Object(marker) = serde_json::json!({
-                        "id": format!("marker/{number}"),
-                        "kind": "marker",
-                        "start": (s * CLOCK_HZ) as i64,
-                        "label": format!("Marker {number}"),
-                        "values": {"number": number.to_string()},
-                    }) else {
-                        unreachable!("an object")
-                    };
+                    let marker = marker(s / 60 + 1, (s * CLOCK_HZ) as i64);
                     self.writer.annotation("verge", marker).map_err(|x| e(&x))?;
                 }
             }
@@ -194,18 +92,9 @@ impl Synth {
                 self.writer.edge(c, t).map_err(|x| e(&x))?;
                 self.due.pop();
             }
-            let x = &mut self.noise;
-            *x ^= *x << 13;
-            *x ^= *x >> 7;
-            *x ^= *x << 17;
-            // About 3.3 V with a few mV of noise; 1 to 50 mA in steps every few seconds.
-            let step = (s / 5) % 10;
-            self.writer
-                .sample(0, 3300 - step + (*x & 7))
-                .map_err(|x| e(&x))?;
-            self.writer
-                .sample(1, 1_000_000 + step * 5_000_000 + ((*x >> 8) & 0xfff))
-                .map_err(|x| e(&x))?;
+            let (mv, na) = codes(s, &mut self.noise);
+            self.writer.sample(0, mv).map_err(|x| e(&x))?;
+            self.writer.sample(1, na).map_err(|x| e(&x))?;
             self.pairs += 1;
         }
         self.file
@@ -247,7 +136,7 @@ impl Drop for Live {
     }
 }
 
-/// Starts recording `rate` pairs a second, for `seconds` if given, then finished and reopened.
+/// Starts recording `rate` samples a second, for `seconds` if given, then finished and reopened.
 /// The first `from` seconds are written as fast as they can be, and the viewer is made from the
 /// snapshot of the batch after them.
 pub fn start(
@@ -258,7 +147,7 @@ pub fn start(
 ) -> Result<(Arc<Viewer>, Live), String> {
     if rate == 0 || !CLOCK_HZ.is_multiple_of(rate) {
         return Err(format!(
-            "{rate} pairs a second: 96 MHz must be a multiple of the rate"
+            "{rate} samples a second: 96 MHz must be a multiple of the rate"
         ));
     }
     let period = CLOCK_HZ / rate;
@@ -266,12 +155,9 @@ pub fn start(
     let path: PathBuf = dir.path().join("live.tickwave");
     let mut writer = Writer::new(
         declaration(period),
-        WriteOptions {
-            level: 16,
-            block_bytes: 1 << 20,
-            promise_with_items: true,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_level(16)
+            .with_promise_with_items(true),
     )
     .map_err(|e| e.to_string())?;
     let mut file = File::create(&path).map_err(|e| e.to_string())?;
@@ -285,7 +171,7 @@ pub fn start(
         rate,
         period,
         pairs: 0,
-        noise: 0x2545_f491_4f6c_dd1d,
+        noise: NOISE,
         due: Vec::new(),
     };
     for s in 0..from {
@@ -320,8 +206,8 @@ pub fn start(
     ))
 }
 
-/// The pairs written by the end of batch `n`: a rate that 100 doesn't divide puts one more in
-/// some batches than in others, and below 100 pairs a second some batches hold none.
+/// The samples written by the end of batch `n`: a rate that 100 doesn't divide puts one more in
+/// some batches than in others, and below 100 samples a second some batches hold none.
 fn due(n: u64, rate: u64) -> u64 {
     (u128::from(n) * u128::from(rate) / u128::from(BATCHES_A_SECOND)) as u64
 }
@@ -377,12 +263,7 @@ fn record(
                 return;
             }
             let length = synth.end();
-            let finish = Finish {
-                bundle: Some(Bundle::Generated {
-                    stem: "live".into(),
-                }),
-                ..Finish::default()
-            };
+            let finish = Finish::default().with_bundle(Some(Bundle::generated("live".into())));
             let finished = synth
                 .writer
                 .finish(length, &[length; 6], finish)

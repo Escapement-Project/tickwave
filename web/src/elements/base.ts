@@ -1,4 +1,4 @@
-import { indexAnnotations, NONE_DECLARED, readable, type Annotation, type Declared, type Resolved } from "../annotations.ts";
+import { indexAnnotations, NO_DECODE, NONE_DECLARED, placedAmong, readable, type Annotation, type Decode, type Declared, type Resolved, type Sidecar } from "../annotations.ts";
 import { parseSeries } from "../attributes.ts";
 import { onFaceChange, onFontsLoaded } from "../face.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
@@ -51,6 +51,29 @@ export async function loadRecording(src: string, annotations: string | null, tex
   return { ...head, annotations: await loadAnnotations(head.src, annotations, text) };
 }
 
+/** The reads `sidecarAhead` started, by sidecar and recording, until `readAnnotations` takes one. */
+const ahead = new Map<string, Promise<Sidecar>>();
+
+/** Starts the read of the sidecar at `annotations` beside the recording's head, not after it.
+ * `loadAnnotations` takes it, read, under way or failed: a sidecar that fails is fetched once, and
+ * its problem comes from that call. */
+export function sidecarAhead(src: string, annotations: string | null): void {
+  if (annotations === null) return;
+  const [at, recording] = [absolute(annotations), absolute(src)];
+  const read = annotationsFor(at, recording);
+  read.catch(() => {});
+  ahead.set(`${at.href}\n${recording.href}`, read);
+}
+
+/** The read `sidecarAhead` started for this sidecar and recording, taken once whatever came of it;
+ * else a read of its own, which the registry shares while it is under way or once it has read. */
+function sidecarRead(at: URL, recording: URL): Promise<Sidecar> {
+  const key = `${at.href}\n${recording.href}`;
+  const early = ahead.get(key);
+  ahead.delete(key);
+  return early ?? annotationsFor(at, recording);
+}
+
 /** The recording at `src` without its annotations: what a first draw needs. */
 export async function loadHead(src: string): Promise<Omit<Loaded, "annotations">> {
   const url = absolute(src);
@@ -78,25 +101,30 @@ export async function loadAnnotations(recording: URL, annotations: string | null
 export async function readAnnotations(recording: URL, annotations: string | null, text: string | null, span: readonly [number, number] | null): Promise<Resolved> {
   let list: Annotation[];
   let declared: Declared = NONE_DECLARED;
+  let decode: Decode = NO_DECODE;
   const errors: string[] = [];
   let notes: readonly string[] = [];
   let partial = false;
   const at = annotations ? absolute(annotations) : null;
   if (text !== null || at) {
-    const sidecar = text !== null ? await annotationsFromText(text, at, recording) : await annotationsFor(at!, recording);
+    const sidecar = text !== null ? await annotationsFromText(text, at, recording) : await sidecarRead(at!, recording);
     list = sidecar.annotations;
     declared = sidecar;
+    decode = { analyses: sidecar.analyses ?? [], pending: sidecar.pending ?? [], generators: sidecar.generators ?? [] };
     notes = sidecar.notes ?? [];
   } else {
     const read = await bundledIn(recording, span);
     list = read?.annotations ?? [];
     declared = read?.declared ?? NONE_DECLARED;
+    decode = { analyses: read?.analyses ?? [], pending: read?.pending ?? [], generators: read?.generators ?? [] };
     errors.push(...(read?.problems ?? []));
     notes = read?.notes ?? [];
     partial = read !== null && !read.complete;
   }
-  list = readable(list, (await infoFor(recording)).channels, errors);
-  return indexAnnotations(list, errors, partial, { roles: declared.roles, view: declared.view }, notes);
+  const kept = readable(list, (await infoFor(recording)).channels, errors);
+  decode = { ...decode, pending: placedAmong(decode.pending, list, kept) };
+  list = kept;
+  return indexAnnotations(list, errors, partial, { roles: declared.roles, view: declared.view }, notes, decode);
 }
 
 export abstract class TickwaveElement extends HTMLElement {

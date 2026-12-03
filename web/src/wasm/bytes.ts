@@ -61,6 +61,23 @@ export class HttpBytes implements Bytes {
     this.#otherOrigin = origin !== undefined && new URL(url).origin !== origin;
   }
 
+  /** The whole file, once a server has sent it whole. */
+  get whole(): Uint8Array | null {
+    return this.#whole;
+  }
+
+  /** The file's end it holds, from `from`: the first read and the rest of a footer read after it,
+   * or, of a file a server sent whole, `END_CAP` bytes at most; null before a read from the end.
+   * The decode worker holds what it is given within its bound, so a whole file it couldn't keep
+   * would be read again. */
+  get end(): { readonly from: number; readonly bytes: Uint8Array } | null {
+    if (this.#whole) {
+      const from = Math.max(0, this.#whole.length - END_CAP);
+      return { from, bytes: this.#whole.subarray(from) };
+    }
+    return this.#endFrom === Infinity ? null : { from: this.#endFrom, bytes: this.#end };
+  }
+
   async #get(range: string, signal?: AbortSignal, allow416 = false): Promise<Response> {
     if (signal?.aborted) throw aborted();
     let res: Response;

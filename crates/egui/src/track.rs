@@ -3,196 +3,50 @@
 //! Its rows are reserved from the first frame and keep their height: the rows its schema's kinds
 //! declare, each with its lanes, and where asked for, a row of their parts and bits. The gutter
 //! holds the analysis's name and the name the schema gives each row. The pointer resting on a box
-//! shows its fullest label, start and length. Zoomed out, where items would crowd, it draws how
-//! many start in each pixel column from a `Density` ladder instead, so a frame's work follows the
-//! columns on screen, not the capture. Conditions (an item closed incomplete, a value unknown,
-//! anything the host marks) show at every zoom, and so does the selected item, as an ink tick at
-//! its start while the track draws density. Lost input is shaded as the waveform's lost time is,
-//! input not decoded yet is hatched, and decoded input with nothing in it is left bare, so the
-//! three differ without hue.
+//! shows its fullest label, start and length. Zoomed out, where items would crowd, it draws where
+//! each row's items start from a `Density` ladder instead, as a crowded lane draws its edges, and
+//! in the parts row where its rows' items start together, so a frame's work follows the columns on
+//! screen, not the capture. Rows of summary kinds draw their items there still, from the analysis's
+//! summaries, where few enough meet the window. The pointer on a column a row counts washes it, and
+//! a click there asks the host to zoom in on it (`Track::zoomed`). Conditions (an item closed
+//! incomplete, a value unknown, anything the host marks) show at every zoom, and so does the
+//! selected item, as an ink tick at its start while the track draws density. Lost input is shaded
+//! as the waveform's lost time is, input not decoded yet is hatched, and decoded input with nothing
+//! in it is left bare, so the three differ without hue.
 
-use egui::{Align2, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2};
-use escapement_tickwave_decode::{
-    Closed, Element, FieldId, FieldType, Id, Item, KindId, Label, LabelPiece, Notation, Schema,
-    Span, Status, Tick, Value,
-};
+use egui::{Align2, CursorIcon, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2};
+use escapement_tickwave_decode::{Element, Id, Item, Schema, Span, Tick};
+use escapement_tickwave_present::{self as present, when};
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::readouts::format_interval;
-use std::collections::BTreeMap;
+use escapement_tickwave_view::shade;
 
-use crate::graph::{Driven, Shown};
+use crate::graph::Shown;
 use crate::palette::Palette;
+
+pub use escapement_tickwave_present::{
+    Density, Kept, Labels, closed_condition, condition, driver_paint as driver_paints,
+};
 
 /// A row's height, as a lane's.
 pub const ROW: f32 = 24.0;
 /// A provisional item's dashed outline: its dashes and the gaps between them, in points.
 const DASH: f32 = crate::draw::PROVISIONAL_DASH[0];
 const GAP: f32 = crate::draw::PROVISIONAL_DASH[1];
-/// Items narrower than this, on average, are drawn as density.
-const CROWDED: f32 = 3.0;
-/// A sequence's elements get their values once a cell is this wide.
-const BIT: f32 = 9.0;
 const PAD: f32 = 3.0;
 const HATCH: f32 = 6.0;
 /// Room in the gutter at either side of its names, and between a track's name and its rows'.
 const GUTTER_PAD: f32 = 6.0;
+/// How near a column the pointer finds it, in points: a crowded track's columns are a few wide.
+const COLUMN_PT: f32 = 3.0;
+/// The parts row's name: the row under a wire analysis's own, of its items' parts and their bits.
+pub const PARTS_ROW: &str = "bits";
 const NAME_GAP: f32 = 12.0;
-
-/// Labels a host gives over those the schema declares, by kind, fullest first: a track draws the
-/// first that applies to its item and fits it, else none.
-#[derive(Clone, Debug, Default)]
-pub struct Labels {
-    by_kind: Vec<(KindId, Vec<Label>)>,
-}
-
-impl Labels {
-    /// `kind`'s labels in place of its schema's.
-    pub fn kind(mut self, kind: KindId, labels: Vec<Label>) -> Self {
-        self.by_kind.push((kind, labels));
-        self
-    }
-
-    fn of(&self, kind: KindId) -> Option<&[Label]> {
-        (self.by_kind.iter())
-            .find(|(k, _)| *k == kind)
-            .map(|(_, l)| l.as_slice())
-    }
-}
-
-/// A field's value as a label shows it: a word in hex as wide as its bits, a name by its
-/// declared name, a bool as 1 or 0, an unknown one as a question mark.
-pub fn value_text(schema: &Schema, kind: KindId, field: FieldId, value: &Value) -> String {
-    let decl = schema
-        .kind(kind)
-        .and_then(|k| k.fields.get(usize::from(field.0)));
-    let notation = decl.and_then(|d| d.notation).unwrap_or(Notation::Hex);
-    match value {
-        Value::Word { value, bits } => match notation {
-            Notation::Decimal => value.to_string(),
-            Notation::Binary => format!("0b{value:0width$b}", width = usize::from(*bits).max(1)),
-            _ => {
-                let digits = usize::from(bits.div_ceil(4)).max(1);
-                format!("0x{value:0digits$X}")
-            }
-        },
-        Value::Name(n) => match decl.map(|d| &d.ty) {
-            Some(FieldType::Name(list)) => list
-                .get(usize::from(*n))
-                .map_or_else(|| "?".into(), |s| s.to_string()),
-            _ => "?".into(),
-        },
-        Value::Bool(b) => u8::from(*b).to_string(),
-        Value::Text(t) => t.clone(),
-        Value::Bits { bytes, bits } if notation == Notation::Binary => (0..*bits as usize)
-            .rev()
-            .map(|k| bytes.get(k / 8).is_some_and(|b| b >> (k % 8) & 1 == 1))
-            .map(|bit| if bit { '1' } else { '0' })
-            .collect(),
-        Value::Bits { bytes, .. } => bytes.iter().rev().map(|b| format!("{b:02X}")).collect(),
-        Value::Phase => String::new(),
-        _ => "?".into(),
-    }
-}
-
-fn label(schema: &Schema, item: &Item, t: &Label) -> String {
-    let mut out = String::new();
-    for p in &t.0 {
-        match p {
-            LabelPiece::Text(s) => out.push_str(s),
-            LabelPiece::Field(f) => {
-                if let Some(x) = item.field(*f) {
-                    out.push_str(&value_text(schema, item.id.kind, *f, &x.value));
-                }
-            }
-            // A piece newer than this view: left out.
-            _ => {}
-        }
-    }
-    out.trim().to_string()
-}
-
-/// The labels that apply to `item`, fullest first: `labels`' for its kind, else its schema's, each
-/// only where the item holds every field it names.
-fn applying<'s>(
-    schema: &'s Schema,
-    labels: &'s Labels,
-    item: &'s Item,
-) -> impl Iterator<Item = &'s Label> {
-    let declared = schema.kind(item.id.kind).map_or(&[][..], |k| &k.labels[..]);
-    let held = |t: &&Label| {
-        (t.0.iter()).all(|p| match p {
-            LabelPiece::Field(f) => item.field(*f).is_some(),
-            _ => true,
-        })
-    };
-    (labels.of(item.id.kind).unwrap_or(declared).iter()).filter(held)
-}
-
-/// The fullest label that applies to the item, is not empty and holds no value the item could not
-/// know; else its kind's name.
-pub(crate) fn heading(schema: &Schema, labels: &Labels, item: &Item) -> String {
-    let known = |t: &&Label| {
-        !(t.0.iter()).any(|p| match p {
-            LabelPiece::Field(f) => item
-                .field(*f)
-                .is_some_and(|x| matches!(x.value, Value::Unknown { .. })),
-            _ => false,
-        })
-    };
-    applying(schema, labels, item)
-        .filter(known)
-        .map(|t| label(schema, item, t))
-        .find(|t| !t.is_empty())
-        .unwrap_or_else(|| kind_name(schema, item))
-}
-
-/// The fullest label that applies to the item and is not empty, a value it could not know as a
-/// question mark; else its kind's name.
-fn fullest(schema: &Schema, labels: &Labels, item: &Item) -> String {
-    applying(schema, labels, item)
-        .map(|t| label(schema, item, t))
-        .find(|t| !t.is_empty())
-        .unwrap_or_else(|| kind_name(schema, item))
-}
-
-fn kind_name(schema: &Schema, item: &Item) -> String {
-    schema
-        .kind(item.id.kind)
-        .map_or_else(|| "?".into(), |k| k.name.to_string())
-}
-
-/// A tick of an item's timeline as a time on the recording's axis, `timebase`'s ticks a second,
-/// to the axis's resolution.
-pub(crate) fn time(map: &Mapping, timebase: Ratio, t: Tick) -> String {
-    format_interval(map.axis_saturating(t), timebase, map.m())
-}
-
-/// The axis time from `from` to `to`, two ticks of an item's timeline.
-fn interval(map: &Mapping, timebase: Ratio, from: Tick, to: Tick) -> String {
-    let ticks = map.axis_saturating(to) - map.axis_saturating(from);
-    format_interval(ticks, timebase, map.m())
-}
-
-/// A span's start and length, "1.250 ms for 4.000 µs", or its start alone while it is open.
-pub(crate) fn when(map: &Mapping, timebase: Ratio, start: Tick, end: Option<Tick>) -> String {
-    match end {
-        Some(e) => format!(
-            "{} for {}",
-            time(map, timebase, start),
-            interval(map, timebase, start, e)
-        ),
-        None => time(map, timebase, start),
-    }
-}
-
-/// Whether an item is a condition: closed incomplete, or holding a value it could not know.
-pub fn condition(item: &Item) -> bool {
-    matches!(item.status, Some(Status::Incomplete(_)))
-        || (item.fields.iter()).any(|f| matches!(f.value, Value::Unknown { .. }))
-}
+/// How far left of the plot a row of more than one lane has its bracket, between its name, which
+/// ends `GUTTER_PAD` left of the plot, and the plot.
+pub(crate) const BRACKET: f32 = 4.0;
 
 /// The height a track of `schema` takes, its parts row with `parts`: `Track::height` before there
 /// is a track.
@@ -211,7 +65,8 @@ fn named_rows<'s>(schema: &'s Schema, rows: &[std::ops::Range<usize>]) -> Vec<(u
 }
 
 /// The gutter a track of `schema` named `name` takes: its name at the left, then its rows'
-/// names. A host drawing tracks under a graph passes the widest to `Graph::gutter`.
+/// names. A host drawing tracks under a graph passes the widest to `Graph::gutter`. The parts
+/// row's name sits in a lane of its own, under the name, so it needs no room beside it.
 pub fn gutter(ui: &Ui, palette: &Palette, name: &str, schema: &Schema) -> f32 {
     let measure = |t: String| {
         let galley = ui
@@ -226,44 +81,13 @@ pub fn gutter(ui: &Ui, palette: &Palette, name: &str, schema: &Schema) -> f32 {
     (2.0 * GUTTER_PAD + measure(name.to_owned()) + widest).ceil()
 }
 
-/// `condition`, of an item as it closed.
-pub fn closed_condition(c: &Closed) -> bool {
-    matches!(c.status, Status::Incomplete(_)) || c.unknown
-}
-
-/// The parts of the items in `window` (axis ticks), each by the role that drives it, its index
-/// in the schema's roles as `decoder_roles` gives them: what a graph's `decoded_paint` takes to
-/// draw a wire by who drives it. Empty where a track `width` points wide draws the window as
-/// density, since its parts are then under a pixel.
-pub fn driver_paints(
-    schema: &Schema,
-    items: &std::collections::BTreeMap<Id, Item>,
-    density: &Density,
-    map: &Mapping,
-    window: &std::ops::Range<i64>,
-    width: f32,
-) -> Vec<Driven> {
-    let mut out = Vec::new();
-    if density.crowded(window, width) {
-        return out;
-    }
-    let axis = |t: Tick| map.axis_saturating(t);
-    for item in density.meeting(items, map, window, Tick::MAX) {
-        for f in &item.fields {
-            let (Some(span), Some(d)) = (f.span, f.driver) else {
-                continue;
-            };
-            if usize::from(d.0) >= schema.roles.len() {
-                continue;
-            }
-            let span = axis(span.start)..axis(span.end);
-            if span.end <= window.start || span.start >= window.end {
-                continue;
-            }
-            out.push(Driven { role: d.0, span });
-        }
-    }
-    out
+/// Where a track drawn at `rect` draws its analysis's name, `name`: at the gutter's left, across
+/// its first row's middle.
+pub(crate) fn name_rect(ui: &Ui, palette: &Palette, rect: Rect, name: &str) -> Rect {
+    let galley =
+        (ui.painter()).layout_no_wrap(name.to_owned(), palette.labels.clone(), palette.ink);
+    let at = pos2(rect.left() + GUTTER_PAD, rect.top() + ROW / 2.0);
+    Align2::LEFT_CENTER.anchor_size(at, galley.size())
 }
 
 /// The roles a decoder declares, as a graph takes them: named, labelled with their names, with
@@ -278,567 +102,6 @@ pub fn decoder_roles(schema: &Schema) -> Vec<Role> {
             dash: None,
         })
         .collect()
-}
-
-/// One level of a density ladder: counts of items starting in each bucket of `2^shift` axis
-/// ticks, from bucket `first`, and how many of them are conditions.
-#[derive(Clone, Debug)]
-struct Level {
-    shift: u8,
-    first: i64,
-    counts: Vec<u32>,
-    marked: Vec<u32>,
-}
-
-impl Level {
-    /// Widens the level to hold buckets `lo..=hi`.
-    fn cover(&mut self, lo: i64, hi: i64) {
-        if lo < self.first {
-            let n = (self.first - lo) as usize;
-            self.counts.splice(0..0, std::iter::repeat_n(0, n));
-            self.marked.splice(0..0, std::iter::repeat_n(0, n));
-            self.first = lo;
-        }
-        let len = (hi - self.first + 1) as usize;
-        if len > self.counts.len() {
-            self.counts.resize(len, 0);
-            self.marked.resize(len, 0);
-        }
-    }
-
-    /// The level above it: each bucket the sum of two of its own.
-    fn above(&self) -> Self {
-        let first = self.first >> 1;
-        let len = ((self.first + self.counts.len() as i64 - 1) >> 1) - first + 1;
-        let mut next = Self {
-            shift: self.shift + 1,
-            first,
-            counts: vec![0; len as usize],
-            marked: vec![0; len as usize],
-        };
-        for (k, (&c, &m)) in self.counts.iter().zip(&self.marked).enumerate() {
-            let j = (((self.first + k as i64) >> 1) - first) as usize;
-            next.counts[j] = next.counts[j].saturating_add(c);
-            next.marked[j] = next.marked[j].saturating_add(m);
-        }
-        next
-    }
-}
-
-/// An item a density holds apart, with its span on the axis: a long one, or one open when it was
-/// counted. `marked` says whether it was counted as a condition.
-#[derive(Clone, Copy, Debug)]
-struct Held {
-    id: Id,
-    start: i64,
-    end: Option<i64>,
-    marked: bool,
-}
-
-/// Which items, by anchor, a density has counted.
-#[derive(Clone, Copy, Debug, Default)]
-enum Counted {
-    #[default]
-    None,
-    Before(Tick),
-    All,
-}
-
-/// How many items start where, on the axis, at a ladder of bucket sizes: what a zoomed-out
-/// track draws. It grows with its store (`grow`), counting each item once, so a frame costs
-/// nothing past the columns drawn and a snapshot only what it added.
-#[derive(Clone, Debug)]
-pub struct Density {
-    levels: Vec<Level>,
-    /// The first and last start counted, on the axis.
-    lo: i64,
-    hi: i64,
-    /// The longest closed item, in axis ticks.
-    longest: i64,
-    items: u64,
-    /// Where a window finds its items: closed ones shorter than `2^(long - 1)` ticks start at
-    /// most `reach` before it, and the rest are held in `held`, in id order, so a few long items
-    /// do not make every window walk back as far as they reach. `long` only rises: lowering it
-    /// would need the spans of short items, which are not kept.
-    long: u32,
-    reach: i64,
-    held: Vec<Held>,
-    /// Closed items counted, by length class: what `long` is chosen from.
-    classes: [u64; 65],
-    counted: Counted,
-}
-
-/// The most buckets the finest level holds.
-const FINEST: usize = 1 << 20;
-
-/// The most items a density holds apart as long.
-const LONG_AT_MOST: u64 = 1 << 16;
-
-/// An item's length class: lengths from `2^(k-1)` up to `2^k` are class `k`.
-fn class(len: i64) -> u32 {
-    64 - len.max(0).leading_zeros()
-}
-
-/// The class from which items are held apart: the one that makes a window's walk least, about the
-/// items starting within reach of it plus every held one, with `classes` closed and `open` open
-/// over `span` axis ticks.
-fn pick_long(classes: &[u64; 65], open: u64, span: u128) -> u32 {
-    let n = classes.iter().sum::<u64>() + open;
-    let per_tick = n as f64 / span.max(1) as f64;
-    let (mut long, mut least, mut above) = (65u32, f64::INFINITY, open);
-    for k in (0..=65u32).rev() {
-        if k < 65 {
-            above += classes[k as usize];
-        }
-        if above > LONG_AT_MOST {
-            break;
-        }
-        let reach = if k == 0 { 0.0 } else { 2f64.powi(k as i32 - 1) };
-        let cost = per_tick * 2.0 * reach + above as f64;
-        if cost < least {
-            (long, least) = (k, cost);
-        }
-    }
-    long
-}
-
-impl Default for Density {
-    fn default() -> Self {
-        Self {
-            levels: vec![],
-            lo: 0,
-            hi: 0,
-            longest: 0,
-            items: 0,
-            long: 0,
-            reach: 0,
-            held: vec![],
-            classes: [0; 65],
-            counted: Counted::None,
-        }
-    }
-}
-
-impl Density {
-    /// The ladder of `items`, placed on the axis by `map`, with `marked` saying which are
-    /// conditions. It counts every item there, so `grow` only settles those still open.
-    pub fn of(items: &BTreeMap<Id, Item>, map: &Mapping, marked: impl Fn(&Item) -> bool) -> Self {
-        let mut d = Self::default();
-        d.take(items, map, &marked, std::ops::Bound::Unbounded);
-        d
-    }
-
-    /// Counts the items of `items`, the store it grows with, that it has not counted and whose
-    /// anchors lie before `frontier`, and settles those it counted open that have closed since.
-    /// `frontier` is the host's start frontier for the analysis: no item starts before it from
-    /// then on, and an item's anchor lies at or after its start, so every item anchored before it
-    /// is in the store already. One that has left the store uncounted, as an unkept closed item
-    /// does, is not counted.
-    pub fn grow(
-        &mut self,
-        items: &BTreeMap<Id, Item>,
-        map: &Mapping,
-        marked: impl Fn(&Item) -> bool,
-        frontier: Tick,
-    ) {
-        self.take(items, map, &marked, std::ops::Bound::Excluded(frontier));
-    }
-
-    fn take(
-        &mut self,
-        items: &BTreeMap<Id, Item>,
-        map: &Mapping,
-        marked: &dyn Fn(&Item) -> bool,
-        upto: std::ops::Bound<Tick>,
-    ) {
-        use std::ops::Bound;
-        let axis = |t: Tick| map.axis_saturating(t);
-        self.settle(items, &axis, marked);
-        let from = match self.counted {
-            Counted::None => Bound::Unbounded,
-            Counted::Before(t) => Bound::Included(Id::new(KindId(0), t)),
-            Counted::All => return,
-        };
-        let to = match upto {
-            Bound::Excluded(t) => Bound::Excluded(Id::new(KindId(0), t)),
-            _ => Bound::Unbounded,
-        };
-        if let (Bound::Included(a), Bound::Excluded(b)) = (from, to)
-            && b <= a
-        {
-            return;
-        }
-        let new = || items.range((from, to)).map(|(_, i)| i);
-        // The cut between short and long, over what is counted and what comes now.
-        let (mut classes, mut open) = (self.classes, self.open());
-        let (mut lo, mut hi) = (self.lo, self.hi);
-        let mut any = self.items > 0;
-        for i in new() {
-            let start = axis(i.start);
-            (lo, hi) = if any {
-                (lo.min(start), hi.max(start))
-            } else {
-                (start, start)
-            };
-            any = true;
-            match i.end {
-                Some(e) => classes[class(axis(e).saturating_sub(start)) as usize] += 1,
-                None => open += 1,
-            }
-        }
-        if any {
-            let span = hi.saturating_sub(lo) as u128;
-            self.raise_long(pick_long(&classes, open, span));
-            (self.lo, self.hi) = (lo, hi);
-            self.widen();
-            // Counted at the finest level, then carried up over the buckets they touched.
-            let (mut a, mut b) = (i64::MAX, i64::MIN);
-            for i in new() {
-                let at = self.add(i, &axis, marked);
-                (a, b) = (a.min(at), b.max(at));
-            }
-            if a <= b {
-                self.carry(a, b);
-            }
-        }
-        self.counted = match upto {
-            Bound::Excluded(t) => Counted::Before(t),
-            _ => Counted::All,
-        };
-    }
-
-    /// Counts the items a forward run tallied as they closed (`Host::tally`), each once: the
-    /// density of a pass that keeps no items, which a zoomed-out track draws. It finds no items in
-    /// a store, so a zoomed-in track takes the density of the store it draws.
-    pub fn tally(&mut self, closed: &[Closed], map: &Mapping) {
-        if closed.is_empty() {
-            return;
-        }
-        let axis = |t: Tick| map.axis_saturating(t);
-        let mut classes = self.classes;
-        let (mut lo, mut hi) = (self.lo, self.hi);
-        let mut any = self.items > 0;
-        for c in closed {
-            let start = axis(c.start);
-            (lo, hi) = if any {
-                (lo.min(start), hi.max(start))
-            } else {
-                (start, start)
-            };
-            any = true;
-            classes[class(axis(c.end).saturating_sub(start)) as usize] += 1;
-        }
-        let span = hi.saturating_sub(lo) as u128;
-        self.raise_long(pick_long(&classes, self.open(), span));
-        (self.lo, self.hi) = (lo, hi);
-        self.widen();
-        let (mut a, mut b) = (i64::MAX, i64::MIN);
-        for c in closed {
-            let (start, end) = (axis(c.start), axis(c.end));
-            let at = self.add_at(c.id, start, Some(end), closed_condition(c));
-            (a, b) = (a.min(at), b.max(at));
-        }
-        self.carry(a, b);
-        self.held.sort_unstable_by_key(|h| h.id);
-        self.counted = Counted::All;
-    }
-
-    /// How many held items are open.
-    fn open(&self) -> u64 {
-        self.held.iter().filter(|h| h.end.is_none()).count() as u64
-    }
-
-    /// Holds items apart from class `long` up, where that is higher than now.
-    fn raise_long(&mut self, long: u32) {
-        if long <= self.long {
-            return;
-        }
-        self.long = long;
-        let mut reach = self.reach;
-        self.held.retain(|h| match h.end {
-            Some(e) if class(e.saturating_sub(h.start)) < long => {
-                reach = reach.max(e.saturating_sub(h.start));
-                false
-            }
-            _ => true,
-        });
-        self.reach = reach;
-    }
-
-    /// Counts item `i` at the finest level, which `widen` has made hold it, and returns its
-    /// bucket there; the levels above owe a `carry`.
-    fn add(
-        &mut self,
-        i: &Item,
-        axis: &impl Fn(Tick) -> i64,
-        marked: &dyn Fn(&Item) -> bool,
-    ) -> i64 {
-        self.add_at(i.id, axis(i.start), i.end.map(axis), marked(i))
-    }
-
-    /// Counts an item starting at `start` (on the axis), closed at `end` or open, as `add` does.
-    fn add_at(&mut self, id: Id, start: i64, end: Option<i64>, m: bool) -> i64 {
-        self.items += 1;
-        let l = &mut self.levels[0];
-        let at = start >> l.shift;
-        let k = (at - l.first) as usize;
-        if let (Some(c), Some(n)) = (l.counts.get_mut(k), l.marked.get_mut(k)) {
-            *c = c.saturating_add(1);
-            *n = n.saturating_add(u32::from(m));
-        }
-        let held = Held {
-            id,
-            start,
-            end: None,
-            marked: m,
-        };
-        match end {
-            Some(e) => self.closed(held, e),
-            None => self.held.push(held),
-        }
-        at
-    }
-
-    /// Item `h`, counted, closed at `end`: held if long, else within reach.
-    fn closed(&mut self, h: Held, end: i64) {
-        let len = end.saturating_sub(h.start);
-        self.longest = self.longest.max(len);
-        self.classes[class(len) as usize] += 1;
-        if class(len) < self.long {
-            self.reach = self.reach.max(len);
-        } else {
-            self.held.push(Held {
-                end: Some(end),
-                ..h
-            });
-        }
-    }
-
-    /// Settles the items it counted open that have closed since: their lengths, and whether they
-    /// closed as conditions. One gone from the store closed unkept, its end unknown.
-    fn settle(
-        &mut self,
-        items: &BTreeMap<Id, Item>,
-        axis: &impl Fn(Tick) -> i64,
-        marked: &dyn Fn(&Item) -> bool,
-    ) {
-        let open: Vec<Held> = (self.held.iter())
-            .filter(|h| h.end.is_none())
-            .copied()
-            .collect();
-        for h in open {
-            let item = items.get(&h.id);
-            if item.is_some_and(|i| i.end.is_none()) {
-                continue;
-            }
-            self.held.retain(|x| x.id != h.id);
-            let Some(i) = item else { continue };
-            if !h.marked && marked(i) {
-                self.mark(h.start, 1);
-            }
-            if let Some(e) = i.end {
-                self.closed(h, axis(e));
-            }
-        }
-        self.held.sort_unstable_by_key(|h| h.id);
-    }
-
-    /// Widens the ladder to the starts counted, `lo..=hi`: coarser levels on top until one holds
-    /// them in two buckets, and the finest dropped while it would hold more than `FINEST`.
-    fn widen(&mut self) {
-        let (lo, hi) = (self.lo, self.hi);
-        let need = |l: &Level| (hi >> l.shift) - (lo >> l.shift) + 1;
-        if self.levels.is_empty() {
-            self.levels.push(Level {
-                shift: 0,
-                first: lo,
-                counts: vec![0],
-                marked: vec![0],
-            });
-        }
-        while let Some(top) = self.levels.last().filter(|l| need(l) > 2) {
-            let next = top.above();
-            self.levels.push(next);
-        }
-        while self.levels.len() > 1 && need(&self.levels[0]) > FINEST as i64 {
-            self.levels.remove(0);
-        }
-        for l in &mut self.levels {
-            l.cover(lo >> l.shift, hi >> l.shift);
-        }
-    }
-
-    /// Sums the finest level's buckets `a..=b`, changed since, into the levels above.
-    fn carry(&mut self, mut a: i64, mut b: i64) {
-        for k in 1..self.levels.len() {
-            (a, b) = (a >> 1, b >> 1);
-            let (below, above) = self.levels.split_at_mut(k);
-            let (from, to) = (&below[k - 1], &mut above[0]);
-            let at = |j: i64| {
-                let i = usize::try_from(j - from.first).ok()?;
-                Some((*from.counts.get(i)?, *from.marked.get(i)?))
-            };
-            for j in a..=b {
-                let (c, m) = [at(2 * j), at(2 * j + 1)]
-                    .into_iter()
-                    .flatten()
-                    .fold((0u32, 0u32), |(c, m), (x, y)| {
-                        (c.saturating_add(x), m.saturating_add(y))
-                    });
-                let i = (j - to.first) as usize;
-                if let (Some(x), Some(y)) = (to.counts.get_mut(i), to.marked.get_mut(i)) {
-                    (*x, *y) = (c, m);
-                }
-            }
-        }
-    }
-
-    /// Adds `marked` conditions to every level at `at`, a start already counted.
-    fn mark(&mut self, at: i64, marked: u32) {
-        for l in &mut self.levels {
-            let k = ((at >> l.shift) - l.first) as usize;
-            if let Some(m) = l.marked.get_mut(k) {
-                *m = m.saturating_add(marked);
-            }
-        }
-    }
-
-    /// How many items it counts.
-    pub fn items(&self) -> u64 {
-        self.items
-    }
-
-    /// Whether `window` (axis ticks) over `width` points is too crowded to draw items apart: the
-    /// longest a few points wide, or more of them than the width shows apart.
-    pub(crate) fn crowded(&self, window: &std::ops::Range<i64>, width: f32) -> bool {
-        let per = (window.end - window.start) as f64 / f64::from(width);
-        let (count, _) = self.count(window.start, window.end, 0.0);
-        (self.longest as f64 / per) < f64::from(CROWDED) || count as f32 * CROWDED > width
-    }
-
-    /// The items of `items` (the store it grows with) that meet `window` (axis ticks), in id
-    /// order, an open one reaching `settled`.
-    fn meeting<'a>(
-        &'a self,
-        items: &'a BTreeMap<Id, Item>,
-        map: &'a Mapping,
-        window: &'a std::ops::Range<i64>,
-        settled: Tick,
-    ) -> impl Iterator<Item = &'a Item> + 'a {
-        let axis = |t: Tick| map.axis_saturating(t);
-        let meets = move |start: i64, end: Option<i64>| {
-            start < window.end && end.unwrap_or(axis(settled)) >= window.start
-        };
-        let counted = move |id: &Id| match self.counted {
-            Counted::None => false,
-            Counted::Before(t) => id.anchor < t,
-            Counted::All => true,
-        };
-        // An item's anchor lies at or after its start and within it, on its timeline: the first
-        // that can meet the window starts `reach` before it on the axis.
-        let lo = Id::new(
-            KindId(0),
-            map.first_at(window.start.saturating_sub(self.reach.saturating_add(1))),
-        );
-        let short = (items.range(lo..).map(|(_, i)| i))
-            .take_while(move |i| counted(&i.id))
-            .take_while(move |i| axis(i.start) < window.end.saturating_add(self.reach))
-            .filter(move |i| {
-                let start = axis(i.start);
-                let end = i.end.map(axis);
-                let short = end.is_some_and(|e| class(e.saturating_sub(start)) < self.long);
-                short && meets(start, end)
-            });
-        // Items not yet counted, past where it has grown to: few, so each is tried.
-        let tail = match self.counted {
-            Counted::None => Some(items.range(..)),
-            Counted::Before(t) => Some(items.range(Id::new(KindId(0), t)..)),
-            Counted::All => None,
-        };
-        let tail = (tail.into_iter().flatten().map(|(_, i)| i))
-            .filter(move |i| meets(axis(i.start), i.end.map(axis)));
-        let long = (self.held.iter())
-            .filter(move |h| meets(h.start, h.end))
-            .filter_map(|h| items.get(&h.id));
-        Merge {
-            a: short.chain(tail).peekable(),
-            b: long.peekable(),
-        }
-    }
-
-    /// Items starting in `[from, to)` and how many are conditions, at the coarsest level whose
-    /// buckets are no wider than `per`; with `per` 0, the finest.
-    pub(crate) fn count(&self, from: i64, to: i64, per: f64) -> (u64, u64) {
-        self.level(per)
-            .map_or((0, 0), |at| self.count_at(at, from, to))
-    }
-
-    /// The coarsest level whose buckets are no wider than `per`, else the finest; none before a
-    /// level is built. It depends on the scale alone, so a frame chooses it once.
-    fn level(&self, per: f64) -> Option<usize> {
-        (0..self.levels.len())
-            .rev()
-            .find(|&k| ((1u128 << self.levels[k].shift) as f64) <= per)
-            .or((!self.levels.is_empty()).then_some(0))
-    }
-
-    /// As `count`, at level `at`.
-    fn count_at(&self, at: usize, from: i64, to: i64) -> (u64, u64) {
-        let shift = self.levels[at].shift;
-        // Buckets `a..b` of that level, by their index from zero. A level's bucket is the sum of
-        // two of the level below's, so each level takes the odd one at either end, and the rest
-        // the level above holds.
-        let (mut a, mut b) = (from >> shift, ((to - 1) >> shift) + 1);
-        let (mut c, mut m) = (0u64, 0u64);
-        for (k, l) in self.levels[at..].iter().enumerate() {
-            (a, b) = (a.max(l.first), b.min(l.first + l.counts.len() as i64));
-            if a >= b {
-                break;
-            }
-            let i = |j: i64| (j - l.first) as usize;
-            if at + k + 1 == self.levels.len() {
-                c += l.counts[i(a)..i(b)]
-                    .iter()
-                    .map(|&x| u64::from(x))
-                    .sum::<u64>();
-                m += l.marked[i(a)..i(b)]
-                    .iter()
-                    .map(|&x| u64::from(x))
-                    .sum::<u64>();
-                break;
-            }
-            if a & 1 == 1 {
-                c += u64::from(l.counts[i(a)]);
-                m += u64::from(l.marked[i(a)]);
-                a += 1;
-            }
-            if b & 1 == 1 {
-                b -= 1;
-                c += u64::from(l.counts[i(b)]);
-                m += u64::from(l.marked[i(b)]);
-            }
-            (a, b) = (a >> 1, b >> 1);
-        }
-        (c, m)
-    }
-}
-
-/// Two iterators of items in id order, merged in id order.
-struct Merge<A: Iterator, B: Iterator> {
-    a: std::iter::Peekable<A>,
-    b: std::iter::Peekable<B>,
-}
-
-impl<'a, A: Iterator<Item = &'a Item>, B: Iterator<Item = &'a Item>> Iterator for Merge<A, B> {
-    type Item = &'a Item;
-
-    fn next(&mut self) -> Option<&'a Item> {
-        match (self.a.peek(), self.b.peek()) {
-            (Some(x), Some(y)) if y.id < x.id => self.b.next(),
-            (Some(_), _) => self.a.next(),
-            (None, _) => self.b.next(),
-        }
-    }
 }
 
 /// An analysis's items under a graph, on the window and plot the graph drew last.
@@ -858,9 +121,12 @@ pub struct Track<'a> {
     selected: Option<Id>,
     lit: Option<Span>,
     timebase: Option<Ratio>,
+    summaries: Option<(&'a std::collections::BTreeMap<Id, Item>, present::Reach)>,
+    to_counts: bool,
     /// The lanes its rows take together, and each kind's range of them.
     lanes: usize,
     rows: Vec<std::ops::Range<usize>>,
+    kept: Option<&'a mut Kept>,
 }
 
 impl<'a> Track<'a> {
@@ -894,9 +160,20 @@ impl<'a> Track<'a> {
             selected: None,
             lit: None,
             timebase: None,
+            summaries: None,
+            to_counts: false,
             lanes,
             rows,
+            kept: None,
         }
+    }
+
+    /// The lanes its items took when it was last drawn: an item still in the window keeps its
+    /// lane, though those before it leave. The host keeps one for each analysis, from frame to
+    /// frame; without one, the items are laid afresh.
+    pub fn kept(mut self, kept: &'a mut Kept) -> Self {
+        self.kept = Some(kept);
+        self
     }
 
     /// Where decoding has reached, on the analysis's timeline.
@@ -932,10 +209,29 @@ impl<'a> Track<'a> {
         self
     }
 
-    /// The ticks of the recording's axis a second, for the times its hover text gives. Without it
-    /// the text gives only the item's label.
+    /// The ticks of the recording's axis a second, for the times its hover text gives and the rate
+    /// a crowded column shades by. Without it the text gives only the item's label, and a crowded
+    /// column draws in full.
     pub fn timebase(mut self, timebase: Ratio) -> Self {
         self.timebase = Some(timebase);
+        self
+    }
+
+    /// The analysis's summary items (`Running::summaries_of`) and their reach
+    /// (`Running::summary_reach`): where the track draws density, its rows of summary kinds draw
+    /// these, where few enough meet the window (`summary_rows`).
+    pub fn summaries(
+        mut self,
+        summaries: Option<(&'a std::collections::BTreeMap<Id, Item>, present::Reach)>,
+    ) -> Self {
+        self.summaries = summaries;
+        self
+    }
+
+    /// Whether the window is left to the counts with no chain drawn for it (`Source::to_counts`):
+    /// the track draws density, as where it is crowded.
+    pub fn to_counts(mut self, on: bool) -> Self {
+        self.to_counts = on;
         self
     }
 
@@ -944,6 +240,16 @@ impl<'a> Track<'a> {
         response
             .ctx
             .data(|d| d.get_temp::<Option<Id>>(response.id))
+            .flatten()
+    }
+
+    /// Where a click on a column the crowded track with `response` counts landed this frame, if
+    /// one did, on the axis: the middle of the column, which the host zooms in on until the track
+    /// draws its items apart (`Running::window_apart`).
+    pub fn zoomed(response: &Response) -> Option<i64> {
+        response
+            .ctx
+            .data(|d| d.get_temp::<Option<i64>>(response.id.with("zoomed")))
             .flatten()
     }
 
@@ -967,6 +273,9 @@ impl<'a> Track<'a> {
     }
 }
 
+/// The item under the pointer, and the store its label reads linked fields from.
+type Pointed<'s> = (&'s Item, &'s std::collections::BTreeMap<Id, Item>);
+
 /// The window's axis ticks across the plot's x range.
 struct Scale {
     from: f64,
@@ -982,8 +291,10 @@ impl Scale {
 }
 
 impl Widget for Track<'_> {
-    fn ui(self, ui: &mut Ui) -> Response {
+    fn ui(mut self, ui: &mut Ui) -> Response {
         let _span = tracing::debug_span!("track", name = self.name).entered();
+        let mut own = Kept::default();
+        let kept = self.kept.take().unwrap_or(&mut own);
         let p = self.palette;
         let height = self.height();
         let (rect, response) =
@@ -992,7 +303,7 @@ impl Widget for Track<'_> {
             .clicked()
             .then(|| response.interact_pointer_pos())
             .flatten();
-        let (mut clicked, mut pointed) = (None, None);
+        let (mut clicked, mut pointed, mut zoomed) = (None, None, None);
         let plot = Rect::from_min_max(
             pos2(self.shown.plot.start.max(rect.left()), rect.top()),
             pos2(self.shown.plot.end.min(rect.right()), rect.bottom()),
@@ -1006,13 +317,14 @@ impl Widget for Track<'_> {
         };
         // The analysis's name at the gutter's left, and each named row's beside it, as a lane's.
         painter.text(
-            pos2(rect.left() + GUTTER_PAD, row(0).center().y),
+            name_rect(ui, p, rect, self.name).left_center(),
             Align2::LEFT_CENTER,
             self.name,
             p.labels.clone(),
             p.ink,
         );
-        for (lane, name) in named_rows(self.schema, &self.rows) {
+        let parts = self.parts.then_some((self.lanes, PARTS_ROW));
+        for (lane, name) in named_rows(self.schema, &self.rows).into_iter().chain(parts) {
             painter.text(
                 pos2(plot.left() - GUTTER_PAD, row(lane).center().y),
                 Align2::RIGHT_CENTER,
@@ -1020,6 +332,18 @@ impl Widget for Track<'_> {
                 p.labels.clone(),
                 p.ink_2,
             );
+        }
+        // A row of more than one lane bracketed down its lanes beside the plot, so a lane under
+        // its name, or under the track's where the row has none, reads as the row's.
+        let stroke = Stroke::new(1.0, p.ink_2);
+        for lanes in present::spans(&self.rows) {
+            let x = plot.left() - BRACKET + 0.5;
+            let top = row(lanes.start).top() + PAD + 0.5;
+            let bottom = row(lanes.end - 1).bottom() - PAD - 0.5;
+            let foot = x + BRACKET - 2.0;
+            painter.line_segment([pos2(x, top), pos2(x, bottom)], stroke);
+            painter.line_segment([pos2(x, top), pos2(foot, top)], stroke);
+            painter.line_segment([pos2(x, bottom), pos2(foot, bottom)], stroke);
         }
         let w = &self.shown.window;
         if plot.width() < 1.0 || w.end <= w.start {
@@ -1055,16 +379,64 @@ impl Widget for Track<'_> {
             }
         }
         // Crowded where the longest item is a few points wide, or where the window holds more
-        // items than its columns could show apart.
-        let crowded = self.density.crowded(w, plot.width());
+        // items than its columns could show apart; and where it has no items to draw, the window
+        // left to the counts.
+        let crowded = self.to_counts || self.density.crowded(w, plot.width());
         let lanes: Vec<Rect> = (0..self.lanes).map(row).collect();
         let drawn = shapes.len();
+        let parts = self.parts.then(|| row(self.lanes));
+        let mut summary = present::SummaryRows::default();
         if crowded {
+            if let Some((items, reach)) = &self.summaries {
+                let (map, settled, width) = (&self.map, self.settled, plot.width());
+                summary = present::summary_rows(self.schema, items, reach, map, w, width, settled);
+            }
             let grid = bin_columns(self.shown, &s, ui.pixels_per_point());
-            self.density_bins(&s, grid, lanes[0], &mut shapes);
+            self.density_bins(&s, grid, &lanes, parts, &summary.rows, &mut shapes);
+            if let Some((items, _)) = self.summaries.filter(|_| !summary.rows.is_empty()) {
+                let meeting = summary.items.iter().copied();
+                (clicked, pointed) = self.items(
+                    ui,
+                    &s,
+                    &lanes,
+                    parts,
+                    click,
+                    meeting,
+                    items,
+                    kept,
+                    &mut shapes,
+                );
+            }
+            // Off its items, the column it counts under the pointer is washed, and a click there
+            // zooms in on it.
+            let hover = response.hover_pos().filter(|_| pointed.is_none());
+            let column = |x: f32| self.counted_column(&s, &grid, &summary.rows, x);
+            if let Some((a, b)) = hover.and_then(|p| column(p.x)) {
+                let x0 = s.x(a).max(plot.left());
+                let x1 = s.x(b).min(plot.right()).max(x0 + 1.0);
+                let band = Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom()));
+                shapes.push(Shape::rect_filled(band, 0.0, p.wash));
+                ui.ctx().set_cursor_icon(CursorIcon::ZoomIn);
+            }
+            if let Some((a, b)) = click
+                .filter(|_| clicked.is_none())
+                .and_then(|c| column(c.x))
+            {
+                zoomed = Some(((a + b) / 2.0) as i64);
+            }
         } else {
-            let parts = self.parts.then(|| row(self.lanes));
-            (clicked, pointed) = self.items(ui, &s, &lanes, parts, click, &mut shapes);
+            let meeting = self.density.meeting(self.items, &self.map, w, self.settled);
+            (clicked, pointed) = self.items(
+                ui,
+                &s,
+                &lanes,
+                parts,
+                click,
+                meeting,
+                self.items,
+                kept,
+                &mut shapes,
+            );
         }
         if self.provisional {
             let decoded = shapes.split_off(drawn);
@@ -1076,8 +448,9 @@ impl Widget for Track<'_> {
                 shapes.extend(Shape::dashed_line(&line, stroke, DASH, GAP));
             }
         }
-        // After the decoded shapes, so a provisional window's paling leaves it in ink.
-        if crowded {
+        // After the decoded shapes, so a provisional window's paling leaves it in ink. A
+        // selection drawn as a box is outlined there instead.
+        if crowded && !(summary.items.iter()).any(|i| Some(i.id) == self.selected) {
             self.selection_tick(&s, lanes[0], &mut shapes);
         }
         // Lost input, across every row, as the waveform shades its lost time: only the spans the
@@ -1103,9 +476,12 @@ impl Widget for Track<'_> {
             }
         }
         painter.extend(shapes);
-        ui.data_mut(|d| d.insert_temp(response.id, clicked));
+        ui.data_mut(|d| {
+            d.insert_temp(response.id, clicked);
+            d.insert_temp(response.id.with("zoomed"), zoomed);
+        });
         match pointed {
-            Some(item) => response.on_hover_text_at_pointer(self.hover(item)),
+            Some((item, store)) => response.on_hover_text_at_pointer(self.hover(item, store)),
             None => response,
         }
     }
@@ -1148,27 +524,36 @@ fn bin_columns(shown: &Shown, s: &Scale, pixels_per_point: f32) -> Grid {
 }
 
 impl Track<'_> {
-    /// Each of `grid`'s columns' count of items starting in it, as a bar whose height grows with
-    /// the count's logarithm, and a mark at the top where any is a condition.
-    fn density_bins(&self, s: &Scale, grid: Grid, row: Rect, shapes: &mut Vec<Shape>) {
+    /// Where each row's items start in each of `grid`'s columns, in the row's lanes, as a crowded
+    /// lane draws its edges: a column where any does filled to the row's height, at the band's
+    /// opacity for the rate they start at (`shade::band`), so a steady run reads as one band and
+    /// changes only at its edges; a mark along the row's top where any is a condition. In the parts
+    /// row, `parts`, where its rows' items start together: a part lies inside its item, so parts
+    /// are where items are. The rows numbered in `items` draw their items instead.
+    fn density_bins(
+        &self,
+        s: &Scale,
+        grid: Grid,
+        lanes: &[Rect],
+        parts: Option<Rect>,
+        items: &[usize],
+        shapes: &mut Vec<Shape>,
+    ) {
         let p = self.palette;
-        let Some(level) = self.density.level(grid.per) else {
-            return;
-        };
-        let mut bins = Vec::with_capacity(grid.count);
-        let mut most = 1u64;
-        for k in 0..grid.count {
-            let (x0, x1) = (
-                grid.x0 + k as f64 * grid.per,
-                grid.x0 + (k + 1) as f64 * grid.per,
-            );
-            let a = x0.floor() as i64;
-            let b = (x1.floor() as i64).max(a + 1);
-            let (c, m) = self.density.count_at(level, a, b);
-            most = most.max(c);
-            bins.push((x0, x1, a, b, c, m));
-        }
-        let scale = (most as f32 + 1.0).log2();
+        let d = self.density;
+        // Each row's place in the density, the lanes it takes, and its levels at this scale.
+        let rows: Vec<(usize, Rect, present::RowScale)> = (d.rows().iter().enumerate())
+            .filter(|(_, n)| !items.contains(n))
+            .filter_map(|(r, &n)| {
+                let (_, taken) =
+                    (self.schema.kinds.iter().zip(&self.rows)).find(|(k, _)| k.row == n)?;
+                let (first, last) = (
+                    lanes.get(taken.start)?,
+                    lanes.get(taken.end.checked_sub(1)?)?,
+                );
+                Some((r, first.union(*last), d.row_scale(r, grid.per)))
+            })
+            .collect();
         let lost = |a: i64, b: i64| {
             (self.lost.iter()).any(|l| {
                 let (la, lb) = (
@@ -1178,33 +563,104 @@ impl Track<'_> {
                 la < b && a < lb
             })
         };
-        for &(x0, x1, a, b, c, m) in &bins {
-            if c == 0 {
-                continue;
+        // The band's ink for `c` starts a column, the last worked kept for each strip, the parts
+        // row's last: a steady run's columns count alike.
+        let opacity = |c: u64| {
+            (self.timebase).map_or(1.0, |tb| {
+                shade::band(shade::rate(c as f64, grid.per, tb)) as f32
+            })
+        };
+        let mut last: Vec<(u64, f32)> = vec![(0, 0.0); rows.len() + 1];
+        let mut ink = |strip: usize, c: u64| {
+            let l = &mut last[strip];
+            if l.0 != c {
+                *l = (c, opacity(c));
             }
+            l.1
+        };
+        // Every strip's bands and marks in one mesh, as a lane's fills are.
+        let mut mesh = egui::Mesh::default();
+        for k in 0..grid.count {
+            let (x0, x1) = (
+                grid.x0 + k as f64 * grid.per,
+                grid.x0 + (k + 1) as f64 * grid.per,
+            );
+            let a = x0.floor() as i64;
+            let b = (x1.floor() as i64).max(a + 1);
             let x = s.x(x0).max(s.left);
             let x1 = s.x(x1).min(s.right).max(x);
-            let h = ((c as f32 + 1.0).log2() / scale * (row.height() - 2.0 * PAD)).max(1.0);
-            let ink = match lost(a, b) {
-                true => p.ink_2.gamma_multiply(p.pale),
-                false => p.ink_2,
+            let mut lost_here = None;
+            let mut band = |opacity: f32, rect: Rect, mesh: &mut egui::Mesh| {
+                let ink = match *lost_here.get_or_insert_with(|| lost(a, b)) {
+                    true => p.ink.gamma_multiply(opacity * p.pale),
+                    false => p.ink.gamma_multiply(opacity),
+                };
+                mesh.add_colored_rect(
+                    Rect::from_min_max(pos2(x, rect.top() + PAD), pos2(x1, rect.bottom() - PAD)),
+                    ink,
+                );
             };
-            shapes.push(Shape::rect_filled(
-                Rect::from_min_max(
-                    pos2(x, row.bottom() - PAD - h),
-                    pos2(x1, row.bottom() - PAD),
-                ),
-                0.0,
-                ink,
-            ));
-            if m > 0 {
-                shapes.push(Shape::rect_filled(
-                    Rect::from_min_max(pos2(x, row.top()), pos2(x1, row.top() + PAD)),
-                    0.0,
-                    p.attention_ink,
-                ));
+            let mut all = 0;
+            for (strip, &(r, rect, scale)) in rows.iter().enumerate() {
+                let (c, m) = d.row_count(r, scale, a, b);
+                all += c;
+                if c > 0 {
+                    band(ink(strip, c), rect, &mut mesh);
+                }
+                if m > 0 {
+                    mesh.add_colored_rect(
+                        Rect::from_min_max(pos2(x, rect.top()), pos2(x1, rect.top() + PAD)),
+                        p.attention_ink,
+                    );
+                }
+            }
+            if let Some(prow) = parts
+                && all > 0
+            {
+                band(ink(rows.len(), all), prow, &mut mesh);
             }
         }
+        if !mesh.is_empty() {
+            shapes.push(Shape::mesh(mesh));
+        }
+    }
+
+    /// The column of `grid` the track counts items in nearest `x`, within a few points, as
+    /// `density_bins` draws them, its rows numbered in `items` left out: the column's axis ticks.
+    fn counted_column(
+        &self,
+        s: &Scale,
+        grid: &Grid,
+        items: &[usize],
+        x: f32,
+    ) -> Option<(f64, f64)> {
+        let d = self.density;
+        let points = (grid.per / s.per) as f32;
+        if grid.count == 0 || points.is_nan() || points <= 0.0 {
+            return None;
+        }
+        let rows: Vec<(usize, present::RowScale)> = (d.rows().iter().enumerate())
+            .filter(|(_, n)| !items.contains(n))
+            .map(|(r, _)| (r, d.row_scale(r, grid.per)))
+            .collect();
+        let span = |k: i64| {
+            let x0 = grid.x0 + k as f64 * grid.per;
+            (x0, x0 + grid.per)
+        };
+        let counts = |k: i64| {
+            let (x0, x1) = span(k);
+            let a = x0.floor() as i64;
+            let b = (x1.floor() as i64).max(a + 1);
+            (rows.iter()).any(|&(r, scale)| d.row_count(r, scale, a, b) != (0, 0))
+        };
+        let tick = s.from + f64::from(x - s.left) * s.per;
+        let at = ((tick - grid.x0) / grid.per).floor() as i64;
+        let reach = (COLUMN_PT / points).ceil() as i64;
+        let last = grid.count as i64 - 1;
+        (at.saturating_sub(reach).max(0)..=at.saturating_add(reach).min(last))
+            .filter(|&k| counts(k))
+            .min_by_key(|&k| k.abs_diff(at))
+            .map(span)
     }
 
     /// The selected item's start, where the window holds it, as an ink tick across the density's
@@ -1226,49 +682,69 @@ impl Track<'_> {
         ));
     }
 
-    /// The items the window meets: boxes with the fullest label that fits, conditions outlined
-    /// in the attention ink, and in the parts row their spanned fields and elements. The item
-    /// drawn under `click`, a point clicked this frame, if any, and the one under the pointer.
-    fn items(
+    /// The items of `meeting`, which meet the window, from `store`: boxes with the fullest label
+    /// that fits, its linked fields read from `store`, conditions outlined in the attention ink,
+    /// and in the parts row their spanned fields and elements, each on the lane `kept` lays it on.
+    /// The item drawn under `click`, a point clicked this frame, if any, and the one under the
+    /// pointer, with its store.
+    #[expect(clippy::too_many_arguments, reason = "each is the frame's own")]
+    fn items<'s>(
         &self,
         ui: &Ui,
         s: &Scale,
         lanes: &[Rect],
         parts: Option<Rect>,
         click: Option<egui::Pos2>,
+        meeting: impl Iterator<Item = &'s Item>,
+        store: &'s std::collections::BTreeMap<Id, Item>,
+        kept: &mut Kept,
         shapes: &mut Vec<Shape>,
-    ) -> (Option<Id>, Option<&Item>) {
+    ) -> (Option<Id>, Option<Pointed<'s>>) {
         let (mut clicked, mut pointed) = (None, None);
         let p = self.palette;
-        let w = &self.shown.window;
         let axis = |t: Tick| self.map.axis_saturating(t) as f64;
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let least = Least::new(ui);
-        // Where each lane's last item ends, in points.
-        let mut ends = vec![f32::NEG_INFINITY; lanes.len()];
-        let meeting = self.density.meeting(self.items, &self.map, w, self.settled);
-        for item in meeting {
-            let start = axis(item.start);
-            let end = axis(item.end.unwrap_or(self.settled));
+        let mut laid = present::Lanes::new(lanes.len(), &self.rows);
+        let ticks = |i: &Item| (axis(i.start), axis(i.end.unwrap_or(self.settled)));
+        let meeting: Vec<&Item> = meeting.collect();
+        // Where a row has more than one lane, the items are laid through the lanes kept, ahead of
+        // drawing them; otherwise each as it comes, as nothing is kept.
+        let at = match self.rows.iter().any(|r| r.len() > 1) {
+            true => {
+                let ticked: Vec<(Id, f64, f64)> = (meeting.iter())
+                    .map(|&i| {
+                        let (start, end) = ticks(i);
+                        (i.id, start, end)
+                    })
+                    .collect();
+                Some(kept.lay(&mut laid, &ticked, self.provisional))
+            }
+            false => None,
+        };
+        for (n, &item) in meeting.iter().enumerate() {
+            let (start, end) = ticks(item);
+            let lane = match at {
+                Some(at) => at[n],
+                None => laid.place(item.id.kind, start, end),
+            };
             let (x0, x1) = (s.x(start).max(s.left), s.x(end).min(s.right));
             let x1 = x1.max(x0 + 1.0);
-            let row = (self.rows.get(usize::from(item.id.kind.0))).map_or(0..1, Clone::clone);
-            let Some(lane) = row.clone().find(|&l| ends[l] <= x0) else {
-                // Every lane of its row busy: an overflow mark over the first, never a box over
-                // another.
-                let top = lanes[row.start].top();
+            let Some(lane) = lane else {
+                // Every lane of its row holds an item it overlaps: an overflow mark over the
+                // first lane instead of a box.
+                let top = lanes[laid.row(item.id.kind).start].top();
                 shapes.push(Shape::line_segment(
                     [pos2(x0, top), pos2(x0, top + PAD)],
                     Stroke::new(1.0, p.attention_ink),
                 ));
                 continue;
             };
-            ends[lane] = x1;
             let row = lanes[lane];
             let r = Rect::from_min_max(pos2(x0, row.top() + PAD), pos2(x1, row.bottom() - PAD));
             if pointer.is_some_and(|q| r.contains(q)) {
                 shapes.push(Shape::rect_filled(r, 2.0, p.wash));
-                pointed = Some(item);
+                pointed = Some((item, store));
             }
             if click.is_some_and(|q| r.contains(q)) {
                 clicked = Some(item.id);
@@ -1282,18 +758,14 @@ impl Track<'_> {
             shapes.push(Shape::rect_stroke(r, 2.0, stroke, egui::StrokeKind::Inside));
             let room = r.width() - 2.0 * PAD;
             // A box narrower than any glyph holds no label: none is formatted or laid out.
-            let holds = least.holds(room, &p.labels);
-            let tried = applying(self.schema, self.labels, item).filter(|_| holds);
-            for t in tried {
-                let text = label(self.schema, item, t);
-                if text.is_empty() {
-                    continue;
-                }
-                let galley = ui.painter().layout_no_wrap(text, p.labels.clone(), p.ink);
-                if galley.size().x <= room {
-                    let at = pos2(r.left() + PAD, r.center().y - galley.size().y / 2.0);
-                    shapes.push(Shape::galley(at, galley, p.ink));
-                    break;
+            if least.holds(room, &p.labels) {
+                for text in present::candidates(self.schema, self.labels, store, item) {
+                    let galley = ui.painter().layout_no_wrap(text, p.labels.clone(), p.ink);
+                    if galley.size().x <= room {
+                        let at = pos2(r.left() + PAD, r.center().y - galley.size().y / 2.0);
+                        shapes.push(Shape::galley(at, galley, p.ink));
+                        break;
+                    }
                 }
             }
             if let Some(prow) = parts {
@@ -1346,10 +818,8 @@ impl Track<'_> {
                     .map(|i| escapement_tickwave_decode::SeqId(i as u16))
             });
             let elements: &[Element] = seq.map_or(&[], |q| item.seq(q));
-            let cell = elements
-                .first()
-                .map_or(0.0, |e| s.x(axis(e.cell.end)) - s.x(axis(e.cell.start)));
-            if cell >= BIT {
+            let bit = least.bit(&p.figures);
+            if present::every_cell(elements, &self.map, |w| (w / s.per) as f32 >= bit) {
                 for e in elements {
                     let (a, b) = (s.x(axis(e.cell.start)), s.x(axis(e.cell.end)));
                     if b < s.left || a > s.right {
@@ -1376,14 +846,7 @@ impl Track<'_> {
             if !least.holds(r.width() - 2.0 * PAD, &p.figures) {
                 continue;
             }
-            // Its value where that fits, else its field's name, else the short name its field
-            // declares or the name's first three letters, else nothing.
-            let value = value_text(self.schema, item.id.kind, f.field, &f.value);
-            let field = name.map_or(String::new(), |n| n.to_string());
-            let decl = kind.and_then(|k| k.fields.get(usize::from(f.field.0)));
-            let short = (decl.and_then(|d| d.short.as_ref()))
-                .map_or_else(|| field.chars().take(3).collect(), |s| s.to_string());
-            for text in [value, field, short] {
+            for text in present::part_texts(self.schema, item, f) {
                 if text.is_empty() {
                     continue;
                 }
@@ -1401,9 +864,10 @@ impl Track<'_> {
 }
 
 impl Track<'_> {
-    /// What resting the pointer on `item` shows: its fullest label, then its start and duration.
-    fn hover(&self, item: &Item) -> String {
-        let label = fullest(self.schema, self.labels, item);
+    /// What resting the pointer on `item` shows: the first of its labels that applies
+    /// (`present::label`), its linked fields read from `store`, then its start and duration.
+    fn hover(&self, item: &Item, store: &std::collections::BTreeMap<Id, Item>) -> String {
+        let label = present::label(self.schema, self.labels, store, item);
         match self.timebase {
             Some(tb) => format!("{label}\n{}", when(&self.map, tb, item.start, item.end)),
             None => label,
@@ -1413,10 +877,12 @@ impl Track<'_> {
 
 /// Whether a room holds any text: none is narrower than its font's narrowest glyph. That is
 /// measured for each font at most once a frame, and only for a room narrower than the font's size,
-/// which holds the narrowest glyph of any font.
+/// which holds the narrowest glyph of any font. And the least width a sequence's cell takes for its
+/// value to show, measured once a frame.
 struct Least<'u> {
     ui: &'u Ui,
     fonts: std::cell::RefCell<Vec<(egui::FontId, f32)>>,
+    bit: std::cell::OnceCell<f32>,
 }
 
 impl<'u> Least<'u> {
@@ -1424,7 +890,22 @@ impl<'u> Least<'u> {
         Self {
             ui,
             fonts: Default::default(),
+            bit: Default::default(),
         }
+    }
+
+    /// The least width, in points, a sequence's cell takes for its value in `font` to show: the
+    /// wider of "0" and "1" by the ink they leave, not by their advance, and a pixel.
+    fn bit(&self, font: &egui::FontId) -> f32 {
+        *self.bit.get_or_init(|| {
+            let ink = |d: &str| {
+                let painter = self.ui.painter();
+                let galley =
+                    painter.layout_no_wrap(d.to_owned(), font.clone(), egui::Color32::BLACK);
+                galley.mesh_bounds.width()
+            };
+            ink("0").max(ink("1")) + 1.0 / self.ui.ctx().pixels_per_point()
+        })
     }
 
     fn holds(&self, room: f32, font: &egui::FontId) -> bool {
@@ -1486,14 +967,22 @@ fn provisional(decoded: Vec<Shape>, pale: f32, out: &mut Vec<Shape>) {
                 t.opacity_factor *= pale;
                 out.push(Shape::Text(t));
             }
+            Shape::Mesh(m) => {
+                let mut m = std::sync::Arc::unwrap_or_clone(m);
+                for v in &mut m.vertices {
+                    v.color = v.color.gamma_multiply(pale);
+                }
+                out.push(Shape::mesh(m));
+            }
             other => out.push(other),
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use escapement_tickwave_decode::{KindId, Status};
 
     /// A density bins in the lanes' columns where the graph drew them at this scale, across the
     /// whole window though the answer held covers less; at another scale, or with none, in the
@@ -1528,111 +1017,6 @@ mod tests {
         }
     }
 
-    /// `count` summed bucket by bucket at the level it picks.
-    fn flat(d: &Density, from: i64, to: i64, per: f64) -> (u64, u64) {
-        let Some(l) = (d.levels.iter())
-            .rev()
-            .find(|l| ((1u128 << l.shift) as f64) <= per)
-            .or(d.levels.first())
-        else {
-            return (0, 0);
-        };
-        let a = ((from >> l.shift) - l.first).max(0) as usize;
-        let b = ((((to - 1) >> l.shift) - l.first + 1).max(0) as usize).min(l.counts.len());
-        if a >= b {
-            return (0, 0);
-        }
-        let c = l.counts[a..b].iter().map(|&x| u64::from(x)).sum();
-        let m = l.marked[a..b].iter().map(|&x| u64::from(x)).sum();
-        (c, m)
-    }
-
-    /// Items starting in time order, some long and some closing incomplete, opened and closed in
-    /// batches as a forward pass would, with a density grown after each to the start frontier.
-    /// The store keeps `keep`. Each snapshot is the density, the store's items and the frontier.
-    #[expect(clippy::type_complexity, reason = "a test's tuple")]
-    fn grown(
-        seed: u64,
-        keep: Span,
-    ) -> (
-        escapement_tickwave_decode::Store,
-        Density,
-        Vec<(Density, BTreeMap<Id, Item>, Tick)>,
-    ) {
-        use escapement_tickwave_decode::{Cause, Op, Store};
-        let mut rng = seed;
-        let mut next = |n: u64| {
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            rng % n
-        };
-        let map = Mapping::new(
-            0,
-            0,
-            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
-        );
-        // (start, end, incomplete, anchor), by start; one in five anchored inside it.
-        let mut items = vec![];
-        let mut t = -2_000_000i64;
-        for _ in 0..4_000 {
-            t += 1 + next(1_000) as i64;
-            let len = match next(50) {
-                0 => 200_000 + next(2_000_000) as i64,
-                _ => 1 + next(800) as i64,
-            };
-            let anchor = if next(5) == 0 {
-                t + next(len as u64) as i64
-            } else {
-                t
-            };
-            items.push((t, t + len, next(7) == 0, anchor));
-        }
-        // The first long and anchored near its end, so it is counted after items starting later.
-        if let Some(first) = items.first_mut() {
-            *first = (first.0, first.0 + 1_000_000, false, first.0 + 999_000);
-        }
-        let mut store = Store::with_keep(vec![keep]);
-        let mut d = Density::default();
-        let mut snapshots = vec![];
-        let (mut opened, mut closed) = (0, vec![false; items.len()]);
-        while opened < items.len() || closed.iter().any(|c| !c) {
-            // Open up to the next few starts, then close everything ending before the last.
-            let upto = (opened + 1 + next(60) as usize).min(items.len());
-            let now = items.get(upto).map_or(i64::MAX, |i| i.0);
-            let mut ops = vec![];
-            for (k, &(start, _, _, anchor)) in items.iter().enumerate().take(upto).skip(opened) {
-                let id = Id::new(KindId((k % 3) as u16), anchor);
-                ops.push(Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                });
-            }
-            opened = upto;
-            for (k, &(_, end, bad, anchor)) in items.iter().enumerate().take(opened) {
-                if !closed[k] && end <= now {
-                    let id = Id::new(KindId((k % 3) as u16), anchor);
-                    let status = if bad {
-                        Status::Incomplete(Cause(0))
-                    } else {
-                        Status::Complete
-                    };
-                    ops.push(Op::Close { id, end, status });
-                    closed[k] = true;
-                }
-            }
-            store.apply_batch(&ops, 1 << 20).unwrap();
-            // A host's frontier can lag where the items are: no new one starts before it. At no
-            // lag, the next item is anchored at the frontier itself.
-            let lag = if next(3) == 0 { 0 } else { next(5_000) as i64 };
-            let frontier = now.saturating_sub(lag);
-            d.grow(store.items(), &map, condition, frontier);
-            snapshots.push((d.clone(), store.items().clone(), frontier));
-        }
-        (store, d, snapshots)
-    }
-
     fn all() -> Span {
         Span {
             start: Tick::MIN,
@@ -1640,316 +1024,444 @@ mod tests {
         }
     }
 
-    /// A density tallied from a pass that keeps nothing, batch by batch in the order items close,
-    /// counts as one built from a store that kept them all.
-    #[test]
-    fn a_tallied_density_counts_as_one_built_from_the_kept_items() {
-        let map = Mapping::new(
-            0,
-            0,
-            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
-        );
-        let (store, _, _) = grown(0x7a11, all());
-        let built = Density::of(store.items(), &map, condition);
-        let mut closed: Vec<Closed> = store.items().values().filter_map(Closed::of).collect();
-        closed.sort_by_key(|c| (c.end, c.id));
-        let mut tallied = Density::default();
-        let mut rng = 0x9e37_u64;
-        let mut next = |n: u64| {
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            rng % n
-        };
-        let mut rest = &closed[..];
-        while !rest.is_empty() {
-            let (batch, more) = rest.split_at((1 + next(90) as usize).min(rest.len()));
-            tallied.tally(batch, &map);
-            rest = more;
-        }
-        assert_eq!(tallied.items(), built.items());
-        assert_eq!(tallied.longest, built.longest);
-        for _ in 0..400 {
-            let from = -2_100_000 + next(4_500_000) as i64;
-            let to = from + 1 + next(3_000_000) as i64;
-            let per = [0.0, 1.0, 37.0, 4096.0, 1e9][next(5) as usize];
-            assert_eq!(tallied.count(from, to, per), built.count(from, to, per));
-            let w = from..to;
-            assert_eq!(tallied.crowded(&w, 800.0), built.crowded(&w, 800.0));
-        }
-        let marked = closed.iter().filter(|c| closed_condition(c)).count() as u64;
-        assert!(marked > 0);
-        assert_eq!(tallied.count(i64::MIN / 2, i64::MAX / 2, 1e18).1, marked);
-    }
-
-    #[test]
-    fn a_density_grown_with_its_store_counts_as_one_built_at_the_end() {
-        let map = Mapping::new(
-            0,
-            0,
-            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
-        );
-        let (store, grown, _) = grown(0x5eed, all());
-        let built = Density::of(store.items(), &map, condition);
-        assert_eq!(grown.items(), built.items());
-        assert_eq!(grown.items(), store.items().len() as u64);
-        assert_eq!(grown.longest, built.longest);
-        // The long items, 200,000 ticks and more, held apart; the short ones within reach.
-        assert!(grown.reach <= 800, "{}", grown.reach);
-        let long = (store.items().values())
-            .filter(|i| i.end.unwrap() - i.start >= 200_000)
-            .count();
-        assert_eq!(grown.held.len(), long);
-        let mut rng = 0x1234_u64;
-        let mut next = |n: u64| {
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            rng % n
-        };
-        for _ in 0..400 {
-            let from = -2_100_000 + next(4_500_000) as i64;
-            let to = from + 1 + next(3_000_000) as i64;
-            let per = [0.0, 1.0, 37.0, 4096.0, 1e9][next(5) as usize];
-            assert_eq!(grown.count(from, to, per), built.count(from, to, per));
-            let w = from..to;
-            let ids = |d: &Density| -> Vec<Id> {
-                d.meeting(store.items(), &map, &w, Tick::MAX)
-                    .map(|i| i.id)
-                    .collect()
-            };
-            assert_eq!(ids(&grown), ids(&built), "{w:?}");
-        }
-    }
-
-    #[test]
-    fn a_growing_density_finds_every_item_and_counts_every_counted_one_at_each_snapshot() {
-        let map = Mapping::new(
-            0,
-            0,
-            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
-        );
-        let (_, _, snapshots) = grown(0xfeed, all());
-        let mut rng = 0x77_u64;
-        let mut next = |n: u64| {
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            rng % n
-        };
-        assert!(snapshots.len() > 50);
-        for (d, items, frontier) in snapshots.iter().step_by(5) {
-            let levels = &d.levels;
-            assert!(levels[0].counts.len() <= FINEST && levels.last().unwrap().counts.len() <= 2);
-            assert!(levels.windows(2).all(|l| l[1].shift == l[0].shift + 1));
-            // Counted: the items anchored before the frontier, as a density built over them.
-            let counted: BTreeMap<Id, Item> = (items.iter())
-                .filter(|(id, _)| id.anchor < *frontier)
-                .map(|(id, i)| (*id, i.clone()))
-                .collect();
-            let built = Density::of(&counted, &map, condition);
-            assert_eq!(d.items(), built.items());
-            for _ in 0..40 {
-                let from = -2_100_000 + next(4_500_000) as i64;
-                let w = from..from + 1 + next(400_000) as i64;
-                let per = [0.0, 1.0, 37.0, 4096.0, 1e9][next(5) as usize];
-                assert_eq!(
-                    d.count(w.start, w.end, per),
-                    built.count(w.start, w.end, per)
-                );
-                // And at the finest level, against the counted items' starts bucket by bucket.
-                let s = d.levels[0].shift;
-                let (a, b) = (w.start >> s, (w.end - 1) >> s);
-                let inside = (counted.values()).filter(|i| (a..=b).contains(&(i.start >> s)));
-                let marked = inside.clone().filter(|i| condition(i)).count() as u64;
-                assert_eq!(
-                    d.count(w.start, w.end, 0.0),
-                    (inside.count() as u64, marked)
-                );
-                // Found: every item the window meets, an open one reaching past it.
-                let want: Vec<Id> = (items.values())
-                    .filter(|i| i.start < w.end && i.end.unwrap_or(Tick::MAX) >= w.start)
-                    .map(|i| i.id)
-                    .collect();
-                let got: Vec<Id> = (d.meeting(items, &map, &w, Tick::MAX))
-                    .map(|i| i.id)
-                    .collect();
-                assert_eq!(got, want, "{w:?} at {frontier}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_growing_density_over_a_store_that_keeps_a_span_finds_only_what_it_keeps() {
-        let map = Mapping::new(
-            0,
-            0,
-            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
-        );
-        let keep = Span {
-            start: -500_000,
-            end: 500_000,
-        };
-        let (store, d, _) = grown(0xabcd, keep);
-        let w = -3_000_000..3_000_000;
-        let found: Vec<Id> = (d.meeting(store.items(), &map, &w, Tick::MAX))
-            .map(|i| i.id)
-            .collect();
-        let kept: Vec<Id> = store.items().keys().copied().collect();
-        assert_eq!(found, kept);
-    }
-
-    #[test]
-    fn the_cut_between_short_and_long_rises_as_long_items_become_common() {
-        use escapement_tickwave_decode::{Op, Store};
-        let map = Mapping::new(
-            0,
-            0,
-            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
-        );
-        let mut store = Store::with_keep(vec![all()]);
-        let put = |store: &mut Store, k: i64, len: i64| {
-            let (id, start) = (Id::new(KindId(0), k * 100), k * 100);
-            let ops = [
-                Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                },
-                Op::Close {
-                    id,
-                    end: start + len,
-                    status: Status::Complete,
-                },
-            ];
-            store.apply_batch(&ops, 8).unwrap();
-        };
-        // A few items 3,000 ticks long among short ones: held apart.
-        for k in 0..25 {
-            put(&mut store, k, if k % 5 == 0 { 3_000 } else { 1 + k % 10 });
-        }
-        let mut d = Density::default();
-        d.grow(store.items(), &map, condition, 2_500);
-        let long = d.long;
-        assert_eq!(d.held.len(), 5);
-        // Then two thousand more of them: holding them all apart would cost more than reaching.
-        for k in 25..2_025 {
-            put(&mut store, k, 3_000);
-        }
-        d.grow(store.items(), &map, condition, Tick::MAX);
-        assert!(d.long > long && d.held.is_empty() && d.reach >= 3_000);
-        for from in (-5_000..210_000).step_by(1_700) {
-            let w = from..from + 900;
-            let want: Vec<Id> = (store.items().values())
-                .filter(|i| i.start < w.end && i.end.unwrap() >= w.start)
-                .map(|i| i.id)
-                .collect();
-            let got: Vec<Id> = (d.meeting(store.items(), &map, &w, Tick::MAX))
-                .map(|i| i.id)
-                .collect();
-            assert_eq!(got, want, "{w:?}");
-        }
-    }
-
-    /// On a timeline that is not the axis, as an aligned source's or one slower than the axis's,
-    /// a window finds every item it meets on the axis.
-    #[test]
-    fn a_density_finds_what_a_window_meets_on_a_timeline_that_is_not_the_axis() {
-        use escapement_tickwave_decode::{Op, Store};
-        use escapement_tickwave_view::format::model::Ratio;
-        let mut store = Store::with_keep(vec![all()]);
-        for k in 0..1_000 {
-            let (id, start) = (Id::new(KindId(0), k * 100), k * 100);
-            let ops = [
-                Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                },
-                Op::Close {
-                    id,
-                    end: start + 40,
-                    status: Status::Complete,
-                },
-            ];
-            store.apply_batch(&ops, 8).unwrap();
-        }
-        let m = |n| Ratio::integer(n).unwrap();
-        for map in [
-            Mapping::new(1_000_000, 0, m(1)),
-            Mapping::new(0, 0, m(2)),
-            Mapping::new(-300, 50, m(3)),
-        ] {
-            let mut d = Density::default();
-            d.grow(store.items(), &map, condition, Tick::MAX);
-            let axis = |t| map.axis_saturating(t);
-            for at in (0..100_000).step_by(7_919) {
-                let w = axis(at)..axis(at) + 500;
-                let want: Vec<Id> = (store.items().values())
-                    .filter(|i| axis(i.start) < w.end && axis(i.end.unwrap()) >= w.start)
-                    .map(|i| i.id)
-                    .collect();
-                let got: Vec<Id> = (d.meeting(store.items(), &map, &w, Tick::MAX))
-                    .map(|i| i.id)
-                    .collect();
-                assert!(!want.is_empty());
-                assert_eq!(got, want, "{w:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_count_through_the_levels_is_the_sum_of_its_buckets() {
-        let mut rng = 0x5eed_u64;
-        let mut next = |n: u64| {
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            rng % n
-        };
-        let map = Mapping::new(
-            0,
-            0,
-            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
-        );
-        for origin in [0i64, -3_000_000, -1_500_017] {
-            let all = Span {
-                start: Tick::MIN,
-                end: Tick::MAX,
-            };
-            let mut store = escapement_tickwave_decode::Store::with_keep(vec![all]);
-            for _ in 0..5_000 {
-                let start = origin + next(4_000_000) as i64;
-                let id = Id::new(KindId(next(2) as u16), start);
-                if store.items().contains_key(&id) {
-                    continue;
+    /// Each filled rectangle in `shape` and its colour: a filled rect shape's, or each of a mesh's
+    /// quads, as `Mesh::add_colored_rect` adds them.
+    pub(crate) fn fills(shape: &Shape) -> Vec<(Rect, egui::Color32)> {
+        let mut out = vec![];
+        let mut walk = |s: &Shape| match s {
+            Shape::Rect(r) if r.stroke.width == 0.0 => out.push((r.rect, r.fill)),
+            Shape::Mesh(m) => {
+                for q in m.vertices.as_chunks::<4>().0 {
+                    let rect = Rect::from_points(&q.iter().map(|v| v.pos).collect::<Vec<_>>());
+                    out.push((rect, q[0].color));
                 }
-                let status = match next(5) {
-                    0 => Status::Incomplete(escapement_tickwave_decode::Cause(0)),
-                    _ => Status::Complete,
-                };
-                let end = start + 1 + next(1000) as i64;
-                let ops = [
-                    escapement_tickwave_decode::Op::Open {
-                        id,
-                        parent: None,
-                        start,
-                    },
-                    escapement_tickwave_decode::Op::Close { id, end, status },
-                ];
-                store.apply_batch(&ops, 8).unwrap();
             }
-            let d = Density::of(store.items(), &map, condition);
-            for _ in 0..400 {
-                let from = origin - 100_000 + next(4_200_000) as i64;
-                let to = from + 1 + next(4_000_000) as i64;
-                let per = [0.0, 1.0, 37.0, 4096.0, 1e9][next(5) as usize];
-                assert_eq!(
-                    d.count(from, to, per),
-                    flat(&d, from, to, per),
-                    "{from}..{to} at {per}"
-                );
+            _ => {}
+        };
+        match shape {
+            Shape::Vec(v) => v.iter().for_each(&mut walk),
+            s => walk(s),
+        }
+        out
+    }
+
+    /// Zoomed out, a steady run of items draws as a crowded lane draws its edges: each column it
+    /// covers filled to one height, the row's. Where items start about 2.5 to a column, so the
+    /// columns count 2 and 3 in turn, their opacities differ by little; where they start faster
+    /// than `shade::RATE_TOP` a second, the band takes its top opacity.
+    #[test]
+    fn a_steady_run_of_items_draws_one_band_of_the_rows_height() {
+        use escapement_tickwave_decode::{Op, Store};
+        use escapement_tickwave_view::shade::TOP;
+        // A tick a nanosecond: 400 ticks apart over the first 100,000 ticks, then 4 apart.
+        let starts = (0..250i64)
+            .map(|k| k * 400)
+            .chain((0..25_000).map(|k| 100_000 + k * 4));
+        let mut store = Store::with_keep(vec![all()]);
+        for t in starts {
+            let id = Id::new(KindId(0), t);
+            let ops = [
+                Op::Open {
+                    id,
+                    parent: None,
+                    start: t,
+                },
+                Op::Close {
+                    id,
+                    end: t + 1,
+                    status: Status::Complete,
+                },
+            ];
+            store.apply_batch(&ops, 8).unwrap();
+        }
+        let schema = Schema::new(vec![escapement_tickwave_decode::KindDecl::new("item")]);
+        let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+        let density = Density::of(&schema, store.items(), &map, condition);
+        // 1,000 ticks a point.
+        let shown = Shown::new(0..200_000, 0.0..200.0);
+        let (labels, palette) = (
+            Labels::default(),
+            Palette::from_visuals(&egui::Visuals::default()),
+        );
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 100.0))),
+            ..egui::RawInput::default()
+        };
+        let mut out = egui::Context::default().run_ui(input, |ui| {
+            let track = Track::new(
+                &shown,
+                "t",
+                &schema,
+                store.items(),
+                &density,
+                &labels,
+                &palette,
+                map,
+            )
+            .timebase(Ratio::integer(1_000_000_000).unwrap());
+            ui.add(track);
+        });
+        out.textures_delta.clear();
+        let bars: Vec<(Rect, egui::Color32)> = (out.shapes.iter())
+            .flat_map(|c| fills(&c.shape))
+            .filter(|(r, _)| r.height() > PAD)
+            .collect();
+        assert_eq!(bars.len(), 200, "a column each: {bars:?}");
+        let heights: std::collections::BTreeSet<_> = (bars.iter())
+            .map(|(r, _)| (r.top().to_bits(), r.bottom().to_bits()))
+            .collect();
+        assert_eq!(heights.len(), 1, "one height: {bars:?}");
+        let alpha =
+            |r: std::ops::Range<usize>| -> Vec<u8> { bars[r].iter().map(|b| b.1.a()).collect() };
+        // From 2 to 3 a column moves the opacity 0.4 * log2(1.5) / log2(1e8), 2.2 parts in 255.
+        // The column each side of where the rate changes counts some of both: the ladder's
+        // buckets can be wider than a column.
+        let sparse = alpha(1..99);
+        let (lo, hi) = (sparse.iter().min().unwrap(), sparse.iter().max().unwrap());
+        assert!(hi - lo <= 5, "2.5 a column: {sparse:?}");
+        let top = palette.ink.gamma_multiply(TOP as f32);
+        assert!(
+            bars[101..].iter().all(|b| b.1 == top),
+            "faster than the top rate"
+        );
+    }
+
+    /// The fills a track draws of an item of 2,000 ticks in its first row and its part in the
+    /// second, closing incomplete at 1,900, zoomed out at 1,000 ticks a column: the parts row
+    /// under them where `parts`, the window provisional where `provisional`. And its palette.
+    fn item_and_part(parts: bool, provisional: bool) -> (Vec<(Rect, egui::Color32)>, Palette) {
+        item_and_part_in(parts, provisional, 1)
+    }
+
+    /// `item_and_part`, the part's row `lanes` lanes high.
+    fn item_and_part_in(
+        parts: bool,
+        provisional: bool,
+        lanes: usize,
+    ) -> (Vec<(Rect, egui::Color32)>, Palette) {
+        use escapement_tickwave_decode::{Cause, Op, Store};
+        let mut store = Store::with_keep(vec![all()]);
+        let (id, part) = (Id::new(KindId(0), 0), Id::new(KindId(1), 1_900));
+        let ops = [
+            Op::Open {
+                id,
+                parent: None,
+                start: 0,
+            },
+            Op::Open {
+                id: part,
+                parent: Some(id),
+                start: 1_900,
+            },
+            Op::Close {
+                id: part,
+                end: 1_950,
+                status: Status::Incomplete(Cause(0)),
+            },
+            Op::Close {
+                id,
+                end: 2_000,
+                status: Status::Complete,
+            },
+        ];
+        store.apply_batch(&ops, 8).unwrap();
+        let schema = Schema::new(vec![
+            escapement_tickwave_decode::KindDecl::new("item"),
+            (escapement_tickwave_decode::KindDecl::new("part").with_parents(["item"]))
+                .with_row(1)
+                .with_lanes(lanes),
+        ]);
+        let map = Mapping::new(
+            0,
+            0,
+            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
+        );
+        let density = Density::of(&schema, store.items(), &map, condition);
+        let shown = Shown::new(0..100_000, 0.0..100.0);
+        let (labels, palette) = (
+            Labels::default(),
+            Palette::from_visuals(&egui::Visuals::default()),
+        );
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 100.0))),
+            ..egui::RawInput::default()
+        };
+        let mut out = egui::Context::default().run_ui(input, |ui| {
+            let track = Track::new(
+                &shown,
+                "t",
+                &schema,
+                store.items(),
+                &density,
+                &labels,
+                &palette,
+                map,
+            )
+            .parts(parts)
+            .provisional(provisional);
+            ui.add(track);
+        });
+        out.textures_delta.clear();
+        let fills = out.shapes.iter().flat_map(|c| fills(&c.shape)).collect();
+        (fills, palette)
+    }
+
+    /// Whether `r` lies in the track's `row`th strip from its top.
+    fn in_row(r: &Rect, row: f32) -> bool {
+        r.top() >= row * ROW && r.bottom() <= (row + 1.0) * ROW
+    }
+
+    /// Zoomed out, each row draws its own items: the item in the first row, its part in the
+    /// second, where the part's condition marks the column it starts in, and no mark in the first.
+    #[test]
+    fn a_parts_condition_marks_the_column_it_starts_in_in_its_own_row() {
+        let (fills, palette) = item_and_part(false, false);
+        let (mut marks, mut bars) = (vec![], vec![]);
+        // Without a timebase, a column's band draws in full ink.
+        for (r, fill) in fills {
+            if fill == palette.ink {
+                bars.push(r);
+            } else if r.height() <= PAD {
+                marks.push(r);
             }
         }
+        // The first row's lane from the track's top, the second's a row below it.
+        let first: Vec<&Rect> = bars.iter().filter(|r| in_row(r, 0.0)).collect();
+        let second: Vec<&Rect> = bars.iter().filter(|r| in_row(r, 1.0)).collect();
+        assert_eq!(first.len(), 1, "the item's column: {bars:?}");
+        assert_eq!(first.len() + second.len(), bars.len(), "{bars:?}");
+        // The columns whose ticks meet the bucket the part starts in, all after the item's.
+        let after = |m: &&Rect| m.left() >= first[0].right();
+        assert!(!second.is_empty() && second.iter().all(after), "{second:?}");
+        assert!(!marks.is_empty(), "the part's columns");
+        assert!(
+            marks.iter().all(|m| in_row(m, 1.0) && after(&m)),
+            "{marks:?} in the second row, after {first:?}"
+        );
+    }
+
+    /// Zoomed out, the parts row draws where its rows' items start together: the item's columns
+    /// and its part's, each where the rows above draw it.
+    #[test]
+    fn zoomed_out_the_parts_row_draws_where_the_rows_items_start_together() {
+        let (fills, palette) = item_and_part(true, false);
+        let bands = |row: f32| -> Vec<(f32, f32)> {
+            (fills.iter())
+                .filter(|(r, fill)| *fill == palette.ink && in_row(r, row))
+                .map(|(r, _)| (r.left(), r.right()))
+                .collect()
+        };
+        let (item, part, parts) = (bands(0.0), bands(1.0), bands(2.0));
+        assert!(!item.is_empty() && !part.is_empty(), "{fills:?}");
+        let mut both = [item, part].concat();
+        both.sort_by(|a, b| a.0.total_cmp(&b.0));
+        both.dedup();
+        assert_eq!(parts, both);
+    }
+
+    /// Zoomed out, a row of two lanes bands its columns over both, from the top of the first to
+    /// the bottom of the second, less the pad at each, as a row of one lane bands its own.
+    #[test]
+    fn zoomed_out_a_row_of_two_lanes_bands_over_both() {
+        let (fills, palette) = item_and_part_in(false, false, 2);
+        // The item's row in the track's first lane; the part's in its second and third.
+        let part: Vec<Rect> = (fills.iter())
+            .filter(|(r, fill)| *fill == palette.ink && r.top() >= ROW)
+            .map(|(r, _)| *r)
+            .collect();
+        assert!(!part.is_empty(), "{fills:?}");
+        for r in part {
+            assert_eq!((r.top(), r.bottom()), (ROW + PAD, 3.0 * ROW - PAD), "{r:?}");
+        }
+    }
+
+    /// A provisional window's bands and marks draw pale, at the palette's `pale`.
+    #[test]
+    fn a_provisional_windows_bands_draw_pale() {
+        let (exact, palette) = item_and_part(true, false);
+        let (pale, _) = item_and_part(true, true);
+        let ink = |f: &[(Rect, egui::Color32)], colour: egui::Color32| -> Vec<Rect> {
+            (f.iter())
+                .filter(|(_, c)| *c == colour)
+                .map(|(r, _)| *r)
+                .collect()
+        };
+        let bands = ink(&exact, palette.ink);
+        assert!(!bands.is_empty());
+        assert_eq!(ink(&pale, palette.ink.gamma_multiply(palette.pale)), bands);
+        let marks = ink(&exact, palette.attention_ink);
+        assert!(!marks.is_empty());
+        assert_eq!(
+            ink(&pale, palette.attention_ink.gamma_multiply(palette.pale)),
+            marks
+        );
+    }
+
+    /// Zoomed out, a row of summary kinds draws its items as boxes from the analysis's summaries,
+    /// beside the other rows' bands, and the selection drawn as a box takes no tick; where the
+    /// track is handed no summaries, every row bands.
+    #[test]
+    fn zoomed_out_a_summary_row_draws_its_items_beside_the_other_rows_bands() {
+        use escapement_tickwave_decode::{KindDecl, Op, Store};
+        // A session from 20,000 to 150,000 ticks over 250 transfers, a tick a nanosecond.
+        let schema = Schema::new(vec![
+            KindDecl::new("session").as_summary(),
+            KindDecl::new("transfer").with_row(1),
+        ]);
+        let mut store = Store::with_keep(vec![all()]);
+        let item = |kind: u16, start: i64, end: i64| {
+            let id = Id::new(KindId(kind), start);
+            [
+                Op::Open {
+                    id,
+                    parent: None,
+                    start,
+                },
+                Op::Close {
+                    id,
+                    end,
+                    status: Status::Complete,
+                },
+            ]
+        };
+        store.apply_batch(&item(0, 20_000, 150_000), 8).unwrap();
+        for k in 0..250 {
+            let t = 20_000 + k * 500;
+            store.apply_batch(&item(1, t, t + 100), 8).unwrap();
+        }
+        let summaries: std::collections::BTreeMap<Id, Item> = (store.items().iter())
+            .filter(|(id, _)| id.kind == KindId(0))
+            .map(|(id, i)| (*id, i.clone()))
+            .collect();
+        let session = Id::new(KindId(0), 20_000);
+        let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+        let density = Density::of(&schema, store.items(), &map, condition);
+        // 1,000 ticks a point.
+        let shown = Shown::new(0..200_000, 0.0..200.0);
+        let (labels, palette) = (
+            Labels::default(),
+            Palette::from_visuals(&egui::Visuals::default()),
+        );
+        let drawn = |summaries: Option<&std::collections::BTreeMap<Id, Item>>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 100.0))),
+                ..egui::RawInput::default()
+            };
+            let mut out = egui::Context::default().run_ui(input, |ui| {
+                let track = Track::new(
+                    &shown,
+                    "t",
+                    &schema,
+                    store.items(),
+                    &density,
+                    &labels,
+                    &palette,
+                    map,
+                )
+                .summaries(summaries.map(|s| (s, present::Reach::of(s.values()))))
+                .selected(Some(session));
+                ui.add(track);
+            });
+            out.textures_delta.clear();
+            let shapes: Vec<Shape> = out.shapes.into_iter().map(|c| c.shape).collect();
+            let row = |r: &Rect| (r.center().y / ROW) as usize;
+            let bands: std::collections::BTreeSet<usize> = (shapes.iter())
+                .flat_map(fills)
+                .filter(|(r, _)| r.height() > PAD)
+                .map(|(r, _)| row(&r))
+                .collect();
+            let boxes: Vec<(usize, f32, f32)> = (shapes.iter())
+                .filter_map(|s| match s {
+                    Shape::Rect(r) if r.stroke.width > 0.0 => {
+                        Some((row(&r.rect), r.rect.left(), r.rect.right()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let ticks = (shapes.iter())
+                .filter(|s| matches!(s, Shape::LineSegment { stroke, .. } if stroke.width == 2.0))
+                .count();
+            (bands, boxes, ticks)
+        };
+        let (bands, boxes, ticks) = drawn(Some(&summaries));
+        assert_eq!(bands, [1].into(), "the transfers' row bands");
+        assert_eq!(boxes, [(0, 20.0, 150.0)], "the session's box");
+        assert_eq!(ticks, 0, "the selection outlined, not ticked");
+        let (bands, boxes, ticks) = drawn(None);
+        assert_eq!((bands, boxes, ticks), ([0, 1].into(), vec![], 1));
+    }
+
+    /// A part's bits draw in its cells only once its narrowest cell holds a digit: a write's data,
+    /// its first cell 80 ticks as after a turnaround held and its other 31 cells 20 ticks, at 5
+    /// ticks a point draws no digit, at 2 ticks a point all 32.
+    #[test]
+    fn a_parts_bits_draw_once_its_narrowest_cell_holds_a_digit() {
+        use escapement_tickwave_decode::{
+            Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, Observation,
+            SeqDecl, SeqId, Value,
+        };
+        let schema = Schema::new(vec![
+            KindDecl::new("transfer")
+                .with_fields(vec![FieldDecl::new("data", FieldType::Word { bits: 32 })])
+                .with_sequences(vec![SeqDecl::new("data", ElementType::Bit)]),
+        ]);
+        let mut item = Item::new(Id::new(KindId(0), 0), 0);
+        item.end = Some(700);
+        let mut f = Field::new(
+            FieldId(0),
+            Value::Word {
+                value: 0x0008_0027,
+                bits: 32,
+            },
+        );
+        f.span = Some(Span { start: 0, end: 700 });
+        item.fields = vec![f];
+        let cell = |start, end| Element::new(1, Observation::Wire(start), Span { start, end });
+        let cells =
+            std::iter::once(cell(0, 80)).chain((0..31).map(|i| cell(80 + i * 20, 100 + i * 20)));
+        item.seqs = vec![(SeqId(0), cells.collect())];
+        let items: std::collections::BTreeMap<Id, Item> = [(item.id, item)].into();
+        let map = Mapping::IDENTITY;
+        let density = Density::of(&schema, &items, &map, condition);
+        let (labels, palette) = (
+            Labels::default(),
+            Palette::from_visuals(&egui::Visuals::default()),
+        );
+        let digits = |per: f32| {
+            let shown = Shown::new(0..(per * 400.0) as i64, 0.0..400.0);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 100.0))),
+                ..egui::RawInput::default()
+            };
+            let mut out = egui::Context::default().run_ui(input, |ui| {
+                let track = Track::new(
+                    &shown, "t", &schema, &items, &density, &labels, &palette, map,
+                )
+                .parts(true);
+                ui.add(track);
+            });
+            out.textures_delta.clear();
+            (out.shapes.iter())
+                .filter(|c| matches!(&c.shape, Shape::Text(t) if t.galley.text() == "1"))
+                .count()
+        };
+        assert_eq!(digits(5.0), 0, "its first cell wide enough, the others not");
+        assert_eq!(digits(2.0), 32);
+        // A cell as wide as a digit's ink and a pixel holds it, and a narrower one doesn't. (In
+        // this font a digit's ink and a pixel are wider than its advance.)
+        let (advance, ink) = {
+            let mut sizes = (0.0, 0.0);
+            let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+                let font = palette.figures.clone();
+                let g = (ui.painter()).layout_no_wrap("0".into(), font, egui::Color32::BLACK);
+                sizes = (g.size().x, g.mesh_bounds.width());
+            });
+            out.textures_delta.clear();
+            sizes
+        };
+        assert_eq!((ink, advance), (6.0, 6.625), "the figures font's 0");
+        assert_eq!(digits(20.0 / 8.0), 32, "8 points against 7");
+        assert_eq!(digits(20.0 / 7.0), 32, "7 points against 7");
+        assert_eq!(digits(20.0 / 6.75), 0, "6.75 points against 7");
     }
 }

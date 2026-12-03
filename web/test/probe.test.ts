@@ -16,15 +16,20 @@ import {
   denseFromOverview,
   findEdge,
   formatDuty,
+  knownSpan,
   pulseFigures,
   pulseFromEdges,
+  type Dense,
   type EdgeAt,
 } from "../src/probe.ts";
-import { inChannel, type AnalogChannel, type Source } from "../src/source.ts";
+import { inChannel, type AnalogChannel, type DigitalChannel, type Source } from "../src/source.ts";
 import { ratio, runTable } from "./tables.ts";
 
 /** An edge as the table writes it: undefined, where the edges in hand don't reach it, is "unread". */
 const edge = (e: EdgeAt) => (e === undefined ? "unread" : e);
+
+/** A crowded pixel as the table writes it: an absent exact or share is null. */
+const dense = (d: Dense) => ({ edges: [...d.edges], ticks: d.ticks, exact: d.exact ?? null, share: d.share ? [...d.share] : null });
 
 runTable("probe", {
   pulse_from_edges: (a) => {
@@ -41,6 +46,15 @@ runTable("probe", {
     return analogFromSamples(c, { first: a.samples.first, values: Float64Array.from(a.samples.values) }, a.t0, a.t1, a.tick);
   },
   analog_from_overview: (a) => analogFromOverview({ kind: "analog", bucket: a.overview.bucket, start: a.overview.start, min: Float64Array.from(a.overview.min), max: Float64Array.from(a.overview.max) }, a.t0, a.t1),
+  known_span: (a) => {
+    const gaps = a.channel.gaps.map(([from, to]: [number, number]) => ({ from, to, level: 0 as const }));
+    const c: DigitalChannel = { kind: "digital", name: "D", start: a.channel.start, end: a.channel.end, gaps };
+    return knownSpan(c, a.tick ?? undefined);
+  },
+  dense_from_edges: (a) => dense(denseFromEdges({ level: a.edges.level, ticks: Float64Array.from(a.edges.ticks) }, a.t0, a.t1, a.known)),
+  dense_from_overview: (a) =>
+    dense(denseFromOverview({ kind: "digital", bucket: a.overview.bucket, start: a.overview.start, density: Uint8Array.from(a.overview.density), duty: Uint8Array.from(a.overview.duty) }, a.t0, a.t1, a.length)),
+  dense_figures: (a) => denseFigures({ edges: a.dense.edges, ticks: a.dense.ticks, ...(a.dense.exact && { exact: a.dense.exact }), ...(a.dense.share && { share: a.dense.share }) }, ratio(a.timebase)),
 });
 
 const NS = { num: 1_000_000_000, den: 1 };

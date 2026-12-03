@@ -1,5 +1,115 @@
 # Changelog
 
+## Unreleased
+
+Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
+macOS on Apple silicon and Windows on x86_64.
+
+A view decodes protocols in the browser, as the native renderer does. The `[[decode]]` tables of a
+recording's sidecar say which decoders run, and each analysis draws as a track under the plot, its
+items in the side panel's Selected, List and Text.
+
+A sidecar of format `tickwave-annotations/1.1` may hold `[[decode]]` tables, and an annotation's
+`ref` may cite a decoded item, as `<analysis>/<kind>/<anchor>`: the annotation takes the item's
+span, channels, label and values. A page may cite a decoded item directly, as it cites an
+annotation.
+
+A recording can hold a decode record, which `tickwave decode --record` writes: what decoding it
+gives, so a view draws each decoded track, and any stretch of it, at once rather than decoding from
+the recording's start. `tickwave decode --check` exits with status 3 where the record is missing or
+stale for the sidecar's tables and this version's decoders, and 4 where it is broken. With `--full`
+it also decodes the recording again and compares the results.
+
+`tickwave decode` runs a recipe's or a sidecar's analyses over a recording and counts each kind's
+items. `--kinds` names the kinds to count, `--from` and `--to` keep the items in a span, and
+`--json` writes each item as a line of JSON.
+
+`tickwave annotations check --decode` resolves a sidecar's references to decoded items, from the
+recording's decode record where it is current, and reports one that names no item. `--cite` checks
+an item a page cites directly, and `--full` compares each cited item with one decoded from the
+recording's start.
+
+`tickwave bundle --check` says whether a recording is the copy bundling its sidecar would write,
+leaving the decode record aside.
+
+Two more decoders: `swd-sessions`, stacked on SWD, groups its transfers into sessions between
+pauses, with their counts, clocks and errors; `clock` finds a clock's sessions and bursts on any
+digital channel, and the periods it runs at.
+
+For decoder authors, the contract is at version 1.1: a kind may declare a measure and be a summary
+kind, a setting may be a time or a decimal, and a decoder may write its state as bytes, with a
+restorer that makes a decoder from them.
+
+The SWD decoder shows each run of WAITs to one request as an item in a row of its own: how many
+WAITs, how long they lasted, and how the retry was answered, or that none came. Each WAIT links to
+its run, and a transfer's acknowledge part says its acknowledge. A recording's decode record from
+an earlier version is stale until `tickwave decode --record` writes it again.
+
+A view shows fewer controls, one for each job. Fit and the zoom steps are in the toolbar's ⋯ menu,
+which names their keys, and each tab of the side panel keeps its other actions in a ⋯ menu of its
+own. The List picks its analysis and what it lists from dropdowns, and its kinds from a list you
+filter by typing. It can list the selection, the span from cursor A to B, or the selected session:
+the decoder decodes that span for it, whatever the plot shows. Decoders are set in a dialog, and the
+side panel keeps to the results: the selected item, the List and the Text. Add decoder…, in the ⋯
+menu beside Panel, finds a decoder or a stack as you type and opens its form, which names each
+setting in words, with the name a recipe gives it on hover. A decoded track's name opens the same
+dialog, and Save makes its changes at once. A track's grip, and its ⋯ menu, move it among the tracks
+beside it, and the sidecar's tables keep that order. The same ⋯ menu removes it. Use the recording's
+settings is in the menu beside Panel. The stepper on the toolbar steps through the selected item's
+kind. Shift-drag on the plot selects a span, and a double click on a decoded item zooms to it. In a
+view at least 1200 px wide, the panel opens beside the plot. A view that names its sidecar has one
+Download control, for the recording and its files.
+
+The Open page shows fewer controls too. Choose files and Add a capture or recording each offer a
+folder in a menu beside them. Save's menu has Save with its sidecar, which saves one file holding
+the recording and its sidecar, as `tickwave bundle` writes it, and Download the sidecar. Shape again
+and Trim every channel to the selection are in a menu beside Save. A channel's exact times are
+behind its Time, and a note's channels are in a list you filter by typing. Lining up recordings to
+merge, a recording let go within 24 px of another's edge lands on it, its alignment shows beside the
+pointer as you drag, and holding it at the view's edge scrolls the view.
+
+The native renderer's side panel is reworked the same way: the List's and the Text's analysis from a
+dropdown, the List's kinds from a list you filter by typing, and a ⋯ menu for each tab's other
+actions. Decoders are set in a dialog, as in a view: a track's name opens its form, which names its
+settings in words and saves them as one change, and its grip and ⋯ menu move it among the tracks
+beside it. Add decoder… and Use the recording's settings go in a menu the host places
+(`Decode::menu`). Its List can list the selection or the selected session, decoded for it, as a
+view's can. Its Selected tab keeps previous and next.
+
+A part's bits show once each of them fits, so bits of different widths never overlap.
+
+`tickwave convert` no longer takes `--no-codes`, and the Open page no longer offers to store analog
+values as floats. A conversion stores an analog channel as the instrument's integer codes wherever
+they give back every sample exactly, and as 32-bit floats otherwise. For the Rust crates, the import
+crate's `convert::Settings` has no `codes` field.
+
+For the Rust crates, a program builds the format crate's options and declarations through
+constructors rather than struct literals, so they can gain fields without a break. `WriteOptions`,
+`Finish`, `Shaping`, `View` and `Auxiliary` start from `Default`, and `Declaration`,
+`DeclaredChannel`, `Offset`, and the decode record's `Place` and `Expect` from `new`. A digital or
+analog `DeclaredKind` comes from `digital` or `analog`, `Bundle::Generated` from
+`Bundle::generated`, and `Derived` from `multiply` or `subtract`. Each `with_` method sets one
+field. `IntCoding` and `SourceHeader` start from `new`, and their fields are set after.
+
+`--block-kib` takes at most 2048, and a larger value is refused as the command line is read. The Open
+page's Block size refuses one too, before it converts.
+
+An inset of a decoded item cited directly has the item's label as its caption from its first frame.
+Without a decode record, the first frame waits up to half a second for the decoders to reach the
+item, and shows the citation where they haven't.
+
+On the Open page, a change to the decoders that can't go into the sidecar says why.
+
+A decoder added where the sidecar has a generator of the same name takes the next name that is free,
+such as `swd-2` beside the SWD example's `swd` annotations, so it can go into the sidecar. Its
+items' citations begin with that name. A page's recipe that takes a generator's name is refused.
+
+The Open page says when a recording was cut off before its end, or is still being written, and that
+`tickwave repair` finishes it.
+
+In a narrow view, a decoded track's name shows, cut short, where its first row's name left it no
+room: that row's name is cut or left off instead.
+
 ## v0.1.2
 
 Protocol decoding, in the native renderer. Decoders for SWD, JTAG and cJTAG, with JTAG-DP, ADIv5

@@ -267,7 +267,8 @@ export function denseFromOverview(o: DigitalOverview, t0: number, t1: number, le
     if (c) [lo, hi] = [lo + c[0], hi + c[1]];
     const b0 = o.start + k * o.bucket;
     const ticks = Math.max(0, Math.min(b0 + o.bucket, length) - b0);
-    const s = dutyShare(o.duty[k]);
+    // A bucket past the duties reads as outside the kept span, as the columns read it.
+    const s = dutyShare(o.duty[k] ?? 15);
     if (!s) continue;
     known += ticks;
     least += ticks * s[1];

@@ -8,8 +8,22 @@
 //   fixtures/roles.bundle.tickwave with roles.annotations.toml's, fixtures/later.bundle.tickwave
 //   with its sidecar as a later minor version would write it, a table this version doesn't know
 //   added, and fixtures/later-lines.bundle.tickwave with its generator's file as one would write
-//   it, a key this version doesn't know in every line, where the converter
+//   it, a key this version doesn't know in every line, and fixtures/decoding.bundle.tickwave with
+//   a 1.1 sidecar of a `[[decode]]` table and an alias of a decoded item, where the converter
 //   (target/release/tickwave) has been built.
+// - fixtures/swd-long.tickwave: 48 ms of synthetic SWD at 4 MHz, 2,000 pairs of MEM-AP reads
+//   through DRW, in blocks of 4 KiB decoded: a recording whose blocks lie past the 32 KiB a
+//   reader reads first, written by the converter from a VCD; fixtures/swd-long.bundle.tickwave,
+//   it with a sidecar of an SWD `[[decode]]` table bundled; and fixtures/swd-long-aliases.bundle.tickwave,
+//   that sidecar with aliases of decoded items added: one a turnaround of 2 loses, and two no
+//   decode holds, at the recording's start and near its end.
+// - fixtures/sessions.bundle.tickwave: the SWD recording with a 1.1 sidecar of SWD and its
+//   sessions' `[[decode]]` tables and an alias of a session's transfer.
+// - fixtures/decoding.record.tickwave, fixtures/swd-long.record.tickwave, fixtures/swd-long-aliases.record.tickwave,
+//   fixtures/sessions.record.tickwave, fixtures/jtag-dap.record.tickwave and
+//   fixtures/cjtag.record.tickwave: decode records written in by `tickwave decode --record`, of
+//   the bundles' own tables, and of the decoders' synthetic JTAG and cJTAG fixtures with the recipes
+//   beside them (fixtures/<name>.recipe.toml), where the converter has been built.
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,7 +38,9 @@ run(process.execPath, ["scripts/swd-annotations.ts", "fixtures/identify-swd.tick
 console.log("fixtures/identify-swd.swd.jsonl");
 
 const cli = resolve(web, "../target/release/tickwave");
-for (const f of ["identify-swd", "roles", "later", "later-lines"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
+for (const f of ["identify-swd", "roles", "later", "later-lines", "decoding", "swd-long", "swd-long-aliases", "sessions"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
+for (const f of ["decoding", "swd-long", "swd-long-aliases", "sessions", "jtag-dap", "cjtag"]) rmSync(resolve(web, `fixtures/${f}.record.tickwave`), { force: true });
+rmSync(resolve(web, "fixtures/swd-long.tickwave"), { force: true });
 if (!existsSync(cli)) console.log(`no ${cli}: the bundle test will skip`);
 else {
   // A converter older than the sidecar's fields refuses it; that skips the bundle test, loudly,
@@ -37,22 +53,144 @@ else {
     console.log("fixtures/roles.bundle.tickwave");
     // The sidecar, and the file it includes, beside each other where nothing is committed.
     const later = mkdtempSync(resolve(tmpdir(), "tickwave-later-"));
-    const toml = readFileSync(resolve(web, "fixtures/identify-swd.annotations.toml"), "utf8").replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"');
-    writeFileSync(resolve(later, "identify-swd.annotations.toml"), `${toml}\n[[decode]]\nid = "swd"\n`);
-    copyFileSync(resolve(web, "fixtures/identify-swd.swd.jsonl"), resolve(later, "identify-swd.swd.jsonl"));
-    run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/later.bundle.tickwave"]);
-    console.log("fixtures/later.bundle.tickwave");
-    const [head, ...lines] = readFileSync(resolve(web, "fixtures/identify-swd.swd.jsonl"), "utf8")
-      .split("\n")
-      .filter((l) => l.trim() !== "")
-      .map((l) => JSON.parse(l) as Record<string, unknown>);
-    const jsonl = [{ ...head, format: "tickwave-annotations/1.1" }, ...lines.map((l) => ({ ...l, confidence: "0.9" }))];
-    copyFileSync(resolve(web, "fixtures/identify-swd.annotations.toml"), resolve(later, "identify-swd.annotations.toml"));
-    writeFileSync(resolve(later, "identify-swd.swd.jsonl"), jsonl.map((l) => `${JSON.stringify(l)}\n`).join(""));
-    run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/later-lines.bundle.tickwave"]);
-    rmSync(later, { recursive: true });
-    console.log("fixtures/later-lines.bundle.tickwave");
+    try {
+      const toml = readFileSync(resolve(web, "fixtures/identify-swd.annotations.toml"), "utf8").replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.2"');
+      writeFileSync(resolve(later, "identify-swd.annotations.toml"), `${toml}\n[[chart]]\nid = "swd"\n`);
+      copyFileSync(resolve(web, "fixtures/identify-swd.swd.jsonl"), resolve(later, "identify-swd.swd.jsonl"));
+      run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/later.bundle.tickwave"]);
+      console.log("fixtures/later.bundle.tickwave");
+      const [head, ...lines] = readFileSync(resolve(web, "fixtures/identify-swd.swd.jsonl"), "utf8")
+        .split("\n")
+        .filter((l) => l.trim() !== "")
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+      const jsonl = [{ ...head, format: "tickwave-annotations/1.2" }, ...lines.map((l) => ({ ...l, confidence: "0.9" }))];
+      copyFileSync(resolve(web, "fixtures/identify-swd.annotations.toml"), resolve(later, "identify-swd.annotations.toml"));
+      writeFileSync(resolve(later, "identify-swd.swd.jsonl"), jsonl.map((l) => `${JSON.stringify(l)}\n`).join(""));
+      run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/later-lines.bundle.tickwave"]);
+      console.log("fixtures/later-lines.bundle.tickwave");
+      const decoding =
+        toml.replace('format = "tickwave-annotations/1.2"', 'format = "tickwave-annotations/1.1"') +
+        '\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n' +
+        '\n[[annotation]]\nid = "first-read"\nref = "wire/transfer/377095057"\nlabel = "The first read"\n';
+      writeFileSync(resolve(later, "identify-swd.annotations.toml"), decoding);
+      copyFileSync(resolve(web, "fixtures/identify-swd.swd.jsonl"), resolve(later, "identify-swd.swd.jsonl"));
+      run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/decoding.bundle.tickwave"]);
+      console.log("fixtures/decoding.bundle.tickwave");
+    } finally {
+      rmSync(later, { recursive: true, force: true });
+    }
   } catch {
     console.log(`${cli} refused the sidecar (see above): the bundle test will skip`);
   }
+  try {
+    // The VCD in a folder of its own, the sidecars of swd-long beside it, and the sessions'
+    // sidecar in a folder of its own: gone however the steps end.
+    const vcd = mkdtempSync(resolve(tmpdir(), "tickwave-swd-"));
+    const sessions = mkdtempSync(resolve(tmpdir(), "tickwave-sessions-"));
+    try {
+      writeFileSync(resolve(vcd, "swd.vcd"), swdVcd(2000));
+      run(cli, ["convert", "vcd", resolve(vcd, "swd.vcd"), "-o", "fixtures/swd-long.tickwave", "--channel", "top.SWCLK=SWCLK", "--channel", "top.SWDIO=SWDIO", "--block-kib", "4", "--level", "3"]);
+      console.log("fixtures/swd-long.tickwave");
+      const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(cli, ["info", "fixtures/swd-long.tickwave"], { cwd: web, encoding: "utf8" }))![0];
+      writeFileSync(
+        resolve(vcd + ".toml"),
+        `format = "tickwave-annotations/1.1"\nrecording = "swd-long.tickwave"\nrecording_id = "${id}"\n\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n`,
+      );
+      run(cli, ["bundle", "fixtures/swd-long.tickwave", vcd + ".toml", "-o", "fixtures/swd-long.bundle.tickwave"]);
+      console.log("fixtures/swd-long.bundle.tickwave");
+      run(cli, ["decode", "fixtures/swd-long.bundle.tickwave", "--record", "-o", "fixtures/swd-long.record.tickwave"]);
+      console.log("fixtures/swd-long.record.tickwave");
+      // Aliases of its decoded items: the last transfer a turnaround of 2 doesn't decode, and items
+      // no decode holds, at its start and a tick past that transfer's anchor.
+      const wire = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
+      const transfers = (args: string[]) =>
+        execFileSync(cli, ["decode", ...args, "--kinds", "transfer", "--json"], { cwd: web, encoding: "utf8", maxBuffer: 1 << 26 })
+          .trim()
+          .split("\n")
+          .map((l) => (JSON.parse(l) as { citation: string }).citation);
+      writeFileSync(resolve(vcd + ".toml"), `${wire}settings = { turnaround = 2 }\n`);
+      const kept = new Set(transfers(["fixtures/swd-long.tickwave", "--recipe", vcd + ".toml"]));
+      const late = transfers(["fixtures/swd-long.bundle.tickwave"]).findLast((c) => !kept.has(c))!;
+      writeFileSync(
+        resolve(vcd + ".toml"),
+        `format = "tickwave-annotations/1.1"\nrecording = "swd-long.tickwave"\nrecording_id = "${id}"\n\n${wire}\n` +
+          `[[annotation]]\nid = "late-read"\nref = "${late}"\nlabel = "A late read"\n\n[[annotation]]\nid = "no-item"\nref = "wire/transfer/1"\nlabel = "No such item"\n` +
+          `\n[[annotation]]\nid = "late-none"\nref = "wire/transfer/${Number(late.split("/")[2]) + 1}"\nlabel = "No item late"\n`,
+      );
+      run(cli, ["bundle", "fixtures/swd-long.tickwave", vcd + ".toml", "-o", "fixtures/swd-long-aliases.bundle.tickwave"]);
+      console.log("fixtures/swd-long-aliases.bundle.tickwave");
+      run(cli, ["decode", "fixtures/swd-long-aliases.bundle.tickwave", "--record", "-o", "fixtures/swd-long-aliases.record.tickwave"]);
+      console.log("fixtures/swd-long-aliases.record.tickwave");
+      run(cli, ["decode", "fixtures/decoding.bundle.tickwave", "--record", "-o", "fixtures/decoding.record.tickwave"]);
+      console.log("fixtures/decoding.record.tickwave");
+      // SWD and its sessions, one chain the record holds whole, and a transfer of the session.
+      const swdId = /blake3:[0-9a-f]{64}/.exec(execFileSync(cli, ["info", "fixtures/identify-swd.tickwave"], { cwd: web, encoding: "utf8" }))![0];
+      writeFileSync(
+        resolve(sessions, "identify-swd.annotations.toml"),
+        `format = "tickwave-annotations/1.1"\nrecording = "identify-swd.tickwave"\nrecording_id = "${swdId}"\n\n` +
+          '[[decode]]\nid = "swd"\ndecoder = "swd"\nversion = 1\nlabel = "SWD"\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n' +
+          '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "swd" } }\n\n' +
+          '[[annotation]]\nid = "member"\nref = "sessions/transfer/377278181"\nlabel = "A transfer of the session"\n',
+      );
+      run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(sessions, "identify-swd.annotations.toml"), "-o", "fixtures/sessions.bundle.tickwave"]);
+      console.log("fixtures/sessions.bundle.tickwave");
+      run(cli, ["decode", "fixtures/sessions.bundle.tickwave", "--record", "-o", "fixtures/sessions.record.tickwave"]);
+      console.log("fixtures/sessions.record.tickwave");
+      for (const name of ["jtag-dap", "cjtag"]) {
+        run(cli, ["decode", `../testdata/decoders/${name}.tickwave`, "--recipe", `fixtures/${name}.recipe.toml`, "--record", "-o", `fixtures/${name}.record.tickwave`]);
+        console.log(`fixtures/${name}.record.tickwave`);
+      }
+    } finally {
+      for (const path of [vcd, `${vcd}.toml`, sessions]) rmSync(path, { recursive: true, force: true });
+    }
+  } catch {
+    console.log(`${cli} wrote no decode record (see above): the decode tests will skip`);
+  }
+}
+
+/** SWD at about 4 MHz on 1 ns ticks as a VCD: SELECT, CSW and TAR written, then `reads` pairs
+ * of DRW and RDBUFF reads, each bit's SWDIO set at its start and SWCLK high through its second
+ * half. */
+function swdVcd(reads: number): string {
+  const bits: boolean[] = Array(8).fill(false);
+  const put = (ap: boolean, read: boolean, addr: number, data: number) => {
+    const [a2, a3] = [(addr & 4) !== 0, (addr & 8) !== 0];
+    bits.push(true, ap, read, a2, a3, (ap !== read) !== (a2 !== a3), false, true, true, true, false, false);
+    if (!read) bits.push(true);
+    let ones = 0;
+    for (let k = 0; k < 32; k++) {
+      const b = ((data >>> k) & 1) === 1;
+      ones += Number(b);
+      bits.push(b);
+    }
+    bits.push(ones % 2 === 1);
+    if (read) bits.push(true);
+    bits.push(false, false);
+  };
+  put(false, false, 0x8, 0);
+  put(true, false, 0x0, 0x2300_0012);
+  put(true, false, 0x4, 0x2000_0000);
+  for (let k = 0; k < reads; k++) {
+    put(true, true, 0xc, 0);
+    put(false, true, 0xc, Math.imul(k, 2_654_435_761) >>> 0);
+  }
+  bits.push(...Array(8).fill(false));
+  const out = ["$timescale 1ns $end", "$scope module top $end", "$var wire 1 ! SWCLK $end", '$var wire 1 " SWDIO $end', "$upscope $end", "$enddefinitions $end", "#0", "0!", '0"'];
+  // Each half period 115 to 135 ns, as a probe's clock wanders: enough that its blocks don't
+  // compress to nothing.
+  let [level, at, seed] = [false, 10, 1];
+  const half = () => {
+    seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+    return 115 + (seed >>> 16) % 21;
+  };
+  for (const b of bits) {
+    out.push(`#${at}`, "0!");
+    if (b !== level) out.push(`${b ? 1 : 0}"`);
+    level = b;
+    at += half();
+    out.push(`#${at}`, "1!");
+    at += half();
+  }
+  out.push(`#${at}`, "0!");
+  return out.join("\n") + "\n";
 }

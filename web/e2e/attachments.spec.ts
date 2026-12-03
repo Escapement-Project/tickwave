@@ -72,7 +72,7 @@ test("a capture in a zip converts", async ({ page }) => {
   await page.locator("#files").setInputFiles(join(ZIPS, "capture.zip"));
   await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("#source")).toHaveText("demo-logic.vcd");
-  await expect(page.locator("#channels tr")).toHaveCount(8);
+  await expect(page.locator("#channels tr[data-source]")).toHaveCount(8);
 });
 
 test("a zip it can't open says why", async ({ page }) => {

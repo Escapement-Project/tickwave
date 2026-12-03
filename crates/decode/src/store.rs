@@ -9,7 +9,7 @@ use crate::output::{
 };
 use foldhash::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Why an operation breaks its item's lifecycle.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -55,6 +55,11 @@ pub enum Refused {
     TooManyOpen { open: usize, at_most: usize },
 }
 
+/// What a checkpoint keeps of an open item's bookkeeping: where the latest of its spans, elements
+/// and closed children ends, and each sequence's elements so far, by index.
+#[cfg(feature = "record")]
+pub(crate) type OpenState = (Tick, [u32; crate::MAX_SEQUENCES]);
+
 /// Bookkeeping for an open item: enough to check its remaining ops, nothing more.
 #[derive(Clone, Debug)]
 struct Open {
@@ -73,12 +78,25 @@ struct Open {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Field {
     pub field: FieldId,
     pub value: Value,
     pub span: Option<Span>,
     pub driver: Option<Role>,
+}
+
+impl Field {
+    /// Field `field` holding `value`, over no span.
+    pub fn new(field: FieldId, value: Value) -> Self {
+        Self {
+            field,
+            value,
+            span: None,
+            driver: None,
+        }
+    }
 }
 
 /// An item as it closed: what a view counts of a forward pass that keeps no items
@@ -92,6 +110,8 @@ pub struct Closed {
     pub status: Status,
     /// Whether a field of it holds a value it could not know.
     pub unknown: bool,
+    /// The item it is a part of, if any.
+    pub parent: Option<Id>,
 }
 
 impl Closed {
@@ -103,6 +123,7 @@ impl Closed {
             end: item.end?,
             status: item.status?,
             unknown: (item.fields.iter()).any(|f| matches!(f.value, Value::Unknown { .. })),
+            parent: item.parent,
         })
     }
 }
@@ -121,6 +142,21 @@ pub struct Item {
 }
 
 impl Item {
+    /// An item of `id` from `start`, still open and holding nothing: what a stacked decoder
+    /// builds of an item it read in pieces, to label it as its own analysis would.
+    pub fn new(id: Id, start: Tick) -> Self {
+        Self {
+            id,
+            parent: None,
+            start,
+            end: None,
+            status: None,
+            fields: vec![],
+            seqs: vec![],
+            links: vec![],
+        }
+    }
+
     pub fn field(&self, f: FieldId) -> Option<&Field> {
         self.fields.iter().find(|x| x.field == f)
     }
@@ -130,6 +166,30 @@ impl Item {
             .iter()
             .find(|x| x.0 == s)
             .map_or(&[], |x| x.1.as_slice())
+    }
+
+    /// Whether the item holds its anchor, the tick its citation names: it starts at or before
+    /// the anchor and ends after it, or, of no length, lies at it, as a store's keep span of one
+    /// tick there meets it. Open, it holds an anchor it starts at or before. The host lets a
+    /// decoder anchor an item past its end, and an alias of such an item resolves to nothing
+    /// (ANNOTATIONS.md, "Decoded items").
+    pub fn holds_anchor(&self) -> bool {
+        let a = self.id.anchor;
+        let at = Span {
+            start: a,
+            end: a.saturating_add(1),
+        };
+        self.start <= a && self.end.is_none_or(|end| meets(self.start, end, &at))
+    }
+
+    /// Why an alias of the item resolves to nothing where it doesn't hold its anchor
+    /// (`holds_anchor`), as `annotations check` and a view say it.
+    pub fn off_anchor(&self) -> String {
+        let end = (self.end).map_or_else(|| "open".to_owned(), |e| e.to_string());
+        format!(
+            "the item there doesn't hold its anchor: it lies over {}..{end} of its timeline",
+            self.start
+        )
     }
 }
 
@@ -369,6 +429,9 @@ struct Log {
     /// Where the batch under way logged its first id, so an item that several of its ops touch
     /// one after another is logged once. No reader looks in during a batch.
     batch: usize,
+    /// Whether a reader has asked how far the changes have gone. Until one has, none can ask
+    /// what changed since, so nothing is logged: a forward pass that keeps nothing has no reader.
+    read: AtomicBool,
 }
 
 impl Default for Log {
@@ -378,6 +441,7 @@ impl Default for Log {
             ids: Vec::new(),
             from: 0,
             batch: 0,
+            read: AtomicBool::new(false),
         }
     }
 }
@@ -390,6 +454,7 @@ impl Clone for Log {
 
 impl Log {
     fn revision(&self) -> Revision {
+        self.read.store(true, Ordering::Relaxed);
         Revision {
             store: self.store,
             at: self.from + self.ids.len() as u64,
@@ -401,6 +466,9 @@ impl Log {
     }
 
     fn touch(&mut self, id: Id) {
+        if !*self.read.get_mut() {
+            return;
+        }
         if self.ids.len() > self.batch && self.ids.last() == Some(&id) {
             return;
         }
@@ -435,6 +503,13 @@ pub struct Store {
     batch: u64,
     /// Each item as it closed, where the host tallies the run, until the host hands them over.
     pub(crate) tally: Option<Vec<Closed>>,
+    /// Each item whole as it closed, where the host hands the run's items over, until it does.
+    pub(crate) handed: Option<Vec<Item>>,
+    /// The kinds it hands over, by kind; every kind where None.
+    pub(crate) handed_kinds: Option<Vec<bool>>,
+    /// How many fields each kind declares, by kind: the room an item takes for its fields when it
+    /// is first given one. Empty, each item's fields grow as they come.
+    pub(crate) fields_of: Vec<u8>,
 }
 
 impl Store {
@@ -484,14 +559,96 @@ impl Store {
         self.open.len()
     }
 
+    /// Open item `id`'s bookkeeping a checkpoint keeps: where the latest of its spans, elements
+    /// and closed children ends, and each sequence's elements so far, by index.
+    #[cfg(feature = "record")]
+    pub(crate) fn open_state(&self, id: &Id) -> Option<OpenState> {
+        self.open.get(id).map(|o| (o.latest, o.next))
+    }
+
+    /// A store holding `items` as a checkpoint gives them: those open with their bookkeeping
+    /// (`open_state`), and those closed, which it drops once a pass goes past their ends, as it
+    /// does those it closes. Each item's parent and children are held as its open ones give them.
+    #[cfg(feature = "record")]
+    pub(crate) fn restored(items: Vec<(Item, Option<OpenState>)>, keep: Vec<Span>) -> Self {
+        let mut s = Self::with_keep(keep);
+        for (item, open) in items {
+            let id = item.id;
+            match open {
+                Some((latest, next)) => {
+                    let fields = (item.fields.iter()).fold(0u32, |b, f| {
+                        b | 1u32.checked_shl(u32::from(f.field.0)).unwrap_or(0)
+                    });
+                    s.open.insert(
+                        id,
+                        Open {
+                            start: item.start,
+                            parent: item.parent,
+                            children: 0,
+                            fields,
+                            latest,
+                            next,
+                            links: item.links.len(),
+                            stamp: 0,
+                        },
+                    );
+                }
+                None => {
+                    if let Some(end) = item.end {
+                        s.ahead.insert((end, id));
+                    }
+                }
+            }
+            s.items.insert(id, item);
+        }
+        let parents: Vec<Id> = s.open.values().filter_map(|o| o.parent).collect();
+        for p in parents {
+            if let Some(o) = s.open.get_mut(&p) {
+                o.children = o.children.saturating_add(1);
+            }
+        }
+        s
+    }
+
+    /// The ids of the items open.
+    #[cfg(feature = "record")]
+    pub(crate) fn open_ids(&self) -> Vec<Id> {
+        self.open.keys().copied().collect()
+    }
+
+    /// Puts closed `item` in place of the open item of its id, logging it, and returns whether one
+    /// was open: a decode record's closed summary item, where a window chain that takes no more
+    /// turns holds it open. For a store that applies no batch after it: an open parent's count of
+    /// its open children stays as it was.
+    #[cfg(feature = "record")]
+    pub(crate) fn close_from(&mut self, item: Item) -> bool {
+        if item.end.is_none() || self.open.remove(&item.id).is_none() {
+            return false;
+        }
+        self.log.start_batch();
+        self.log.touch(item.id);
+        self.items.insert(item.id, item);
+        true
+    }
+
+    /// Puts closed `item` in, logging it: for a store of closed items alone, as a view keeps the
+    /// summary items a forward pass hands over (`Host::hand_over_summaries`). Such a store applies
+    /// no batch.
+    pub fn put_closed(&mut self, item: Item) {
+        debug_assert!(item.end.is_some(), "a closed item");
+        self.log.start_batch();
+        self.log.touch(item.id);
+        self.items.insert(item.id, item);
+    }
+
     /// Where the earliest open item starts: nothing before it can still change.
     pub fn earliest_open(&self) -> Option<Tick> {
         self.open.values().map(|o| o.start).min()
     }
 
     /// About how many bytes the store holds, for a checkpoint budget: its open items, its kept
-    /// items with their fields, elements and links, and what it has tallied. An estimate, not an
-    /// exact figure.
+    /// items with their fields, elements and links, and what it has tallied or holds to hand
+    /// over. An estimate, not an exact figure.
     pub fn bytes(&self) -> usize {
         use std::mem::size_of;
         let open = self.open.capacity() * (size_of::<Id>() + size_of::<Open>());
@@ -510,7 +667,14 @@ impl Store {
             .sum();
         let log = self.log.ids.capacity() * size_of::<Id>();
         let tally = (self.tally.as_ref()).map_or(0, |t| t.capacity() * size_of::<Closed>());
-        size_of::<Self>() + open + items + log + tally + self.keep.capacity() * size_of::<Span>()
+        let handed = (self.handed.as_ref()).map_or(0, |h| h.capacity() * size_of::<Item>());
+        size_of::<Self>()
+            + open
+            + items
+            + log
+            + tally
+            + handed
+            + self.keep.capacity() * size_of::<Span>()
     }
 
     /// Drops the closed items held past the retained spans whose ends are at or before `to`, and
@@ -743,6 +907,11 @@ impl Store {
                     c.spanned_sets += 1;
                 }
                 if let Some(item) = self.items.get_mut(id) {
+                    if item.fields.capacity() == 0
+                        && let Some(&n) = self.fields_of.get(usize::from(id.kind.0))
+                    {
+                        item.fields.reserve_exact(usize::from(n));
+                    }
                     item.fields.push(Field {
                         field: *field,
                         value: value.clone(),
@@ -788,14 +957,30 @@ impl Store {
                     if let Some(tally) = &mut self.tally {
                         tally.extend(Closed::of(item));
                     }
-                    if !self.keep.iter().any(|s| meets(item.start, *end, s)) {
+                    let kinds = &self.handed_kinds;
+                    let handed = (self.handed.as_mut()).filter(|_| {
+                        kinds
+                            .as_ref()
+                            .is_none_or(|k| k.get(usize::from(id.kind.0)).copied().unwrap_or(false))
+                    });
+                    if self.keep.iter().any(|s| meets(item.start, *end, s)) {
+                        if let Some(h) = handed {
+                            h.push(item.clone());
+                        }
+                    } else {
                         match self.passed {
                             Some(p) if *end > p => {
+                                if let Some(h) = handed {
+                                    h.push(item.clone());
+                                }
                                 self.ahead.insert((*end, *id));
                             }
-                            _ => {
-                                self.items.remove(id);
-                            }
+                            _ => match handed {
+                                Some(h) => h.extend(self.items.remove(id)),
+                                None => {
+                                    self.items.remove(id);
+                                }
+                            },
                         }
                     }
                 }
@@ -813,6 +998,36 @@ fn meets(start: Tick, end: Tick, s: &Span) -> bool {
 mod tests {
     use super::*;
     use crate::output::KindId;
+
+    /// An item holds its anchor from its start to before its end, and of no length, at its
+    /// start; not one it ends at or before, nor one before its start. Open, from its start on.
+    #[test]
+    fn an_item_holds_its_anchor_where_a_tick_there_meets_it() {
+        let item = |start: Tick, end: Option<Tick>, anchor: Tick| {
+            let mut i = Item::new(Id::new(KindId(0), anchor), start);
+            i.end = end;
+            i.holds_anchor()
+        };
+        let rows = [
+            (10, Some(20), 10, true),
+            (10, Some(20), 19, true),
+            (10, Some(20), 20, false),
+            (10, Some(20), 30, false),
+            (10, Some(10), 10, true),
+            (10, Some(10), 11, false),
+            (10, None, 10, true),
+            (10, None, 1_000, true),
+            (10, None, 9, false),
+            (10, Some(20), 9, false),
+        ];
+        for (start, end, anchor, holds) in rows {
+            assert_eq!(
+                item(start, end, anchor),
+                holds,
+                "{start}..{end:?} anchored at {anchor}"
+            );
+        }
+    }
 
     #[test]
     fn an_item_is_kept_where_it_meets_a_kept_span_wherever_it_starts() {
@@ -966,6 +1181,24 @@ mod tests {
     fn changed(store: &Store, since: Revision) -> Vec<Tick> {
         let ids = store.changed_since(since).expect("the log reaches back");
         ids.iter().map(|i| i.anchor).collect()
+    }
+
+    /// Until a reader asks how far its changes have gone, a store logs nothing: no reader can
+    /// ask about them.
+    #[test]
+    fn a_store_no_reader_has_asked_logs_nothing() {
+        let id = |anchor| Id::new(KindId(0), anchor);
+        let mut store = Store::default();
+        store
+            .apply_batch(&[open(id(1)), close(id(1), 2)], 8)
+            .unwrap();
+        store.retain(|_| false);
+        assert_eq!(store.log.ids.capacity(), 0, "no reader yet");
+        let r = store.revision();
+        store
+            .apply_batch(&[open(id(3)), close(id(3), 4)], 8)
+            .unwrap();
+        assert_eq!(changed(&store, r), [3]);
     }
 
     #[test]

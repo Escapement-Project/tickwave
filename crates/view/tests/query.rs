@@ -17,8 +17,7 @@ use escapement_tickwave_view::columns::{self, AnalogOverview, Grid, Samples, Sta
 use escapement_tickwave_view::runs::Runs;
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{
-    Answer, Cache, ChannelKind, Drawn, Error, MarkerCursor, MarkerQuery, Query, Recording,
-    Resolution,
+    Cache, ChannelKind, Drawn, Error, MarkerCursor, MarkerQuery, Query, Recording, Resolution,
 };
 
 mod common;
@@ -41,46 +40,27 @@ fn digital(d: &Drawn) -> &[State] {
 /// block right after, and samples of V either side: verge's S:1469-1514, at 2^20 ticks a second.
 fn pulse_at_block_end(at: i64, shift: u8) -> Vec<u8> {
     let timebase = Ratio::integer(1 << 20).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
-            DeclaredChannel {
-                name: "V".into(),
-                source_name: "v".into(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::integer(1 << 18).unwrap(),
-                    coding: escapement_tickwave_format::header::AnalogCoding::F32,
-                    significant: None,
-                    phase: None,
-                },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
-            DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+        vec![
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog(
+                    "V".into(),
+                    Ratio::integer(1 << 18).unwrap(),
+                    escapement_tickwave_format::header::AnalogCoding::F32,
+                ),
+            )
+            .with_source_name("v".into()),
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: shift,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(shift);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     w.run(0, 0, 0).unwrap();
     let sample = |w: &mut Writer, i: u64| w.sample(0, i as f32).unwrap();
@@ -138,28 +118,18 @@ fn a_zoom_answers_every_column_of_its_window() {
     // track.test.ts's clock: an edge every 1,000 ticks over 2^24, buckets of 2^12 and 2^16.
     let length = 1i64 << 24;
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "CLK".into(),
-            source_name: "clk".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new("CLK".into(), DeclaredKind::digital(false))
+                .with_source_name("clk".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 12,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(12);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     for i in 1..length / 1000 {
         w.edge(0, i * 1000).unwrap();
@@ -188,7 +158,7 @@ fn a_zoom_answers_every_column_of_its_window() {
 fn a_loss_pales_its_columns_and_a_pause_only_breaks_the_trace() {
     let rec = open(&fixture("energy.tickwave"));
     let cancel = AtomicBool::new(false);
-    // 50 pairs lost from 960,000 to 1,008,000; a pause from 1,776,000 (the second run's end) to
+    // 50 samples lost from 960,000 to 1,008,000; a pause from 1,776,000 (the second run's end) to
     // 2,000,000. 100 columns of 4,000 ticks over each window.
     let a = rec
         .query(&query(800_000..1_200_000, 100, vec![0]), &cancel)
@@ -221,7 +191,7 @@ fn a_loss_pales_its_columns_and_a_pause_only_breaks_the_trace() {
 fn single_samples_come_with_their_flag_once_the_view_holds_few_enough() {
     let rec = open(&fixture("energy.tickwave"));
     let cancel = AtomicBool::new(false);
-    // under_range is high from 300,000 to 300,960: of the pairs at 299,520, 300,480 and 301,440,
+    // under_range is high from 300,000 to 300,960: of the samples at 299,520, 300,480 and 301,440,
     // the one at 300,480 is flagged.
     let q = {
         let mut query = query(299_500..301_500, 10, vec![1]);
@@ -246,7 +216,7 @@ fn single_samples_come_with_their_flag_once_the_view_holds_few_enough() {
     let lo = shown.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = shown.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     assert_eq!(*fit, Some((lo, hi)));
-    // `around` from -9,600 to 19,200 holds the 20 pairs from 0: single samples with 21 columns
+    // `around` from -9,600 to 19,200 holds the 20 samples from 0: single samples with 21 columns
     // over it, none with 18.
     for (cols, some) in [(7, true), (6, false)] {
         let a = rec.query(&query(0..9_600, cols, vec![1]), &cancel).unwrap();
@@ -643,13 +613,9 @@ fn a_file_reads_as_its_bytes_do_and_a_small_cache_holds_little() {
     let b = from_arc.query(&q, &cancel).unwrap();
     // Each names the recording it is from.
     assert_ne!(a.revision, b.revision);
-    assert_eq!(
-        a,
-        Answer {
-            revision: a.revision,
-            ..b
-        }
-    );
+    let mut b = b;
+    b.revision = a.revision;
+    assert_eq!(a, b);
     std::fs::remove_file(&path).unwrap();
     let cache = Cache::new(1000);
     let small = Recording::open(Arc::new(file.clone()), cache.clone()).unwrap();
@@ -757,34 +723,25 @@ fn columns_come_from_the_coarsest_level_no_wider_than_a_column() {
 #[test]
 fn markers_outside_the_data_widen_the_extent() {
     let timebase = Ratio::integer(1000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "V".into(),
-            source_name: "v".into(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: "V".into(),
-                period: Ratio::integer(10).unwrap(),
-                coding: escapement_tickwave_format::header::AnalogCoding::F32,
-                significant: None,
-                phase: None,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog(
+                    "V".into(),
+                    Ratio::integer(10).unwrap(),
+                    escapement_tickwave_format::header::AnalogCoding::F32,
+                ),
+            )
+            .with_source_name("v".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     let mark = |w: &mut Writer, t: i64| {
         let serde_json::Value::Object(m) = serde_json::json!({"id": format!("m/{t}"), "start": t})
@@ -800,10 +757,9 @@ fn markers_outside_the_data_widen_the_extent() {
     }
     mark(&mut w, 400);
     let mut file = w.take_output();
-    let finish = Finish {
-        bundle: Some(escapement_tickwave_format::writer::Bundle::Generated { stem: "rec".into() }),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(
+        escapement_tickwave_format::writer::Bundle::generated("rec".into()),
+    ));
     file.extend(w.finish(500, &[], finish).unwrap().tail);
     let rec = open(&file);
     // Samples from 100 to 190, the last one's time to 200; marks at 3 and 400.
@@ -831,13 +787,9 @@ fn markers_outside_the_data_widen_the_extent() {
         .unwrap()
         .query(&q, &cancel);
     let want = want.unwrap();
-    assert_eq!(
-        Answer {
-            revision: want.revision,
-            ..got
-        },
-        want
-    );
+    let mut got = got;
+    got.revision = want.revision;
+    assert_eq!(got, want);
 }
 
 /// D: high at 10; not known from 50 to 100, then low, the gap's end at the second block's start;
@@ -845,28 +797,18 @@ fn markers_outside_the_data_widen_the_extent() {
 /// 200.
 fn gaps_at_block_ends() -> Vec<u8> {
     let timebase = Ratio::integer(1000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "D".into(),
-            source_name: "d".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 12,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(12);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     w.edge(0, 10).unwrap();
     w.flush(100).unwrap();
@@ -994,31 +936,18 @@ fn columns_hold_what_the_rule_gives_at_every_zoom_across_runs() {
 fn a_sample_count_the_blocks_do_not_back_is_not_allocated_before_they_decode() {
     use escapement_tickwave_format::header::AnalogCoding;
     let timebase = Ratio::integer(1000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "V".into(),
-            source_name: "v".into(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: "V".into(),
-                period: Ratio::ONE,
-                coding: AnalogCoding::F32,
-                significant: None,
-                phase: None,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 12,
-        requires: Vec::new(),
-    };
+        vec![
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog("V".into(), Ratio::ONE, AnalogCoding::F32),
+            )
+            .with_source_name("v".into()),
+        ],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(12);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     w.run(0, 0, 0).unwrap();
     w.sample(0, 1.5f32).unwrap();
@@ -1075,46 +1004,27 @@ fn a_sample_count_the_blocks_do_not_back_is_not_allocated_before_they_decode() {
 #[test]
 fn a_verge_recorder_s_markers_write_bundle_and_open() {
     let timebase = Ratio::integer(96_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
-            DeclaredChannel {
-                name: "V".into(),
-                source_name: "v".into(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::integer(960).unwrap(),
-                    coding: escapement_tickwave_format::header::AnalogCoding::F32,
-                    significant: None,
-                    phase: None,
-                },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
-            DeclaredChannel {
-                name: "DIO0".into(),
-                source_name: "dio0".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+        vec![
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog(
+                    "V".into(),
+                    Ratio::integer(960).unwrap(),
+                    escapement_tickwave_format::header::AnalogCoding::F32,
+                ),
+            )
+            .with_source_name("v".into()),
+            DeclaredChannel::new("DIO0".into(), DeclaredKind::digital(false))
+                .with_source_name("dio0".into()),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("verge-energy".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 20,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(20);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     w.run(0, 0, 0).unwrap();
     for i in 0..6 {
@@ -1150,12 +1060,96 @@ fn a_verge_recorder_s_markers_write_bundle_and_open() {
         w.annotation("verge", m).unwrap();
     }
     let mut file = w.take_output();
-    let finish = Finish {
-        bundle: Some(escapement_tickwave_format::writer::Bundle::Generated { stem: "rec".into() }),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(
+        escapement_tickwave_format::writer::Bundle::generated("rec".into()),
+    ));
     let length = ticks.iter().max().unwrap() + 1;
     file.extend(w.finish(length, &[length], finish).unwrap().tail);
     let rec = open(&file);
     assert_eq!(rec.marker_count(), ticks.len());
+}
+
+/// What a probe reads beside a lane's columns: none for a strip, a fallback, a cut or a sketch.
+fn probes(d: &Drawn) -> bool {
+    match d {
+        Drawn::Digital { edges, crowded, .. } => edges.is_some() || !crowded.is_empty(),
+        _ => false,
+    }
+}
+
+#[test]
+fn only_a_querys_own_lanes_gather_what_a_probe_reads() {
+    let rec = open(&fixture("energy.tickwave"));
+    let cancel = AtomicBool::new(false);
+    let d = (rec.channels().iter())
+        .position(|c| matches!(c.kind, ChannelKind::Digital))
+        .unwrap();
+    // A window inside the extent, so the strip and fallback of the lane are cut at `around`'s
+    // ends, in few enough columns that the lane's own are busy.
+    let mut q = query(900_000..1_200_000, 10, vec![d]);
+    q.strip = Some((d, 100));
+    q.fallbacks = vec![(d, 100)];
+    let a = rec.query(&q, &cancel).unwrap();
+    assert!(probes(&a.channels[0]), "the query's own lane");
+    let strip = a.strip.unwrap();
+    let cuts = (strip.cut.iter()).chain(a.fallbacks.iter().flat_map(|f| &f.cut));
+    assert!(!probes(&strip.channel) && !probes(&a.fallbacks[0].channel));
+    assert!(
+        strip.cut.len() + a.fallbacks[0].cut.len() > 0,
+        "cut at `around`"
+    );
+    for cut in cuts {
+        assert!(!probes(&cut.channel), "a cut at {:?}", cut.span);
+    }
+    let sketch = open(&fixture("energy.tickwave"))
+        .sketch(&q, &cancel)
+        .unwrap();
+    assert!(!probes(&sketch.channels[0]), "the sketch's lane");
+}
+
+/// A crowded column's time ends at the recording's length: 1,007 ticks long with a finest level
+/// of 16 ticks, its last bucket, 992..1008, is known to 1,007 only.
+#[test]
+fn a_crowded_column_at_a_recordings_end_reads_its_time_to_the_length() {
+    use escapement_tickwave_format::encode::{Options, encode};
+    use escapement_tickwave_format::model::{
+        Channel, ChannelData, Digital, Recording as Model, Source, SourceFormat as Format,
+    };
+    const LENGTH: i64 = 1_007;
+    let edges: Vec<i64> = (0..LENGTH).step_by(2).collect();
+    let channel = Channel {
+        name: "D".into(),
+        source_name: "d".into(),
+        source: 0,
+        data: ChannelData::Digital(Digital {
+            initial: false,
+            end: LENGTH,
+            count: edges.len() as u64,
+            edges: Box::new(edges.into_iter()),
+            gaps: vec![],
+        }),
+        shaping: Default::default(),
+    };
+    let timebase = Ratio::integer(1000).unwrap();
+    let mut options = Options::default();
+    options.overview_shift = Some(4);
+    let recording = Model {
+        timebase,
+        length: LENGTH,
+        channels: vec![channel],
+        derived: vec![],
+        sources: vec![Source::new(Format::Other("crowded".into()), timebase)],
+    };
+    let rec = open(&encode(recording, &options).unwrap());
+    // Columns of 16 ticks from tick 0, where the buckets lie.
+    let mut q = query(848..1_008, 10, vec![0]);
+    q.aligned = true;
+    let a = rec.query(&q, &AtomicBool::new(false)).unwrap();
+    let Drawn::Digital { crowded, .. } = &a.channels[0] else {
+        panic!("not digital")
+    };
+    let ticks: Vec<(usize, i64)> = crowded.iter().map(|(k, d)| (k, d.ticks)).collect();
+    let (last, whole) = ticks.split_last().expect("crowded columns");
+    assert!(whole.iter().all(|&(_, t)| t == 16), "{ticks:?}");
+    assert_eq!(last.1, 15, "{ticks:?}");
 }

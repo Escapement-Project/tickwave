@@ -27,3 +27,12 @@ export function idFrom(label: string, taken: ReadonlySet<string>): string {
   if (!taken.has(base)) return base;
   for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
 }
+
+/** A time field's value `by` ticks later, written as `timeText` writes a time; as it is where `by`
+ * is 0 or it reads as no time. */
+export function shifted(value: string | number | undefined, by: number, timebase: { num: number; den: number }): string | number | undefined {
+  if (by === 0 || value === undefined) return value;
+  const spec = typeof value === "number" ? null : parseTime(value);
+  const tick = typeof value === "number" ? value : spec ? toTicks(spec, timebase) : null;
+  return tick === null || !Number.isFinite(tick) ? value : timeText(tick + by, timebase);
+}

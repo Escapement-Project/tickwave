@@ -19,9 +19,9 @@ use crate::compress::{SLICE, Slicer, Slot, compress};
 use crate::decode::{check_declaration, level_after, lost_after_end, lost_before_start};
 use crate::hash::{self, ChannelHasher, ListHasher};
 use crate::header::{
-    AnalogCoding, BlockRow, ChannelHeader, ChannelKind, ContentId, Declaration, DeclaredKind,
-    DerivedHeader, Header, INLINE_LIST, JSON_SAFE, LEVEL_BIT, OverviewLevel, OverviewRow, Preamble,
-    code_value,
+    AnalogCoding, BlockRow, ChannelHeader, ChannelKind, ContentId, Declaration, DeclaredChannel,
+    DeclaredKind, DerivedHeader, Header, INLINE_LIST, JSON_SAFE, LEVEL_BIT, OverviewLevel,
+    OverviewRow, Preamble, code_value,
 };
 use crate::index::{Due, Entry, Row, Table, TableIndex, TableWriter};
 use crate::mapping::Mapping;
@@ -245,6 +245,7 @@ pub const MAX_WAITING_GAPS: usize = 4 << 20;
 
 /// Where frames are compressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Compression {
     /// On the caller's thread, a slice of at most 8 KiB of decoded bytes a call, so no call does
     /// much work however large a block is.
@@ -256,6 +257,7 @@ pub enum Compression {
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct WriteOptions {
     /// The zstd level for blocks, annotation parts, strips and the annotation bundle.
     pub level: i32,
@@ -276,6 +278,36 @@ impl Default for WriteOptions {
             promise_with_items: false,
             compression: Compression::Spread,
         }
+    }
+}
+
+impl WriteOptions {
+    /// The zstd level for blocks, annotation parts, strips and the annotation bundle.
+    #[must_use]
+    pub fn with_level(mut self, level: i32) -> Self {
+        self.level = level;
+        self
+    }
+
+    /// The decoded size at which a channel's block closes: 1 byte to `MAX_TARGET`.
+    #[must_use]
+    pub fn with_block_bytes(mut self, block_bytes: usize) -> Self {
+        self.block_bytes = block_bytes;
+        self
+    }
+
+    /// Whether each item promises its own axis tick.
+    #[must_use]
+    pub fn with_promise_with_items(mut self, promise_with_items: bool) -> Self {
+        self.promise_with_items = promise_with_items;
+        self
+    }
+
+    /// Where frames are compressed.
+    #[must_use]
+    pub fn with_compression(mut self, compression: Compression) -> Self {
+        self.compression = compression;
+        self
     }
 }
 
@@ -621,6 +653,7 @@ impl Finished {
 
 /// What a writer's `finish` is told besides the length and the digital channels' ends.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct Finish {
     /// What each source states only at its end, such as a probe's totals, added to its `extra`,
     /// by source index. It may list fewer sources than the recording has.
@@ -640,17 +673,56 @@ pub struct Finish {
 
 /// What a finished file bundles in its annotation bundle record.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Bundle {
     /// The writer's own annotations: each source's generator file `<stem>.<source>.jsonl`, its
     /// first line alone, the rest in its parts, and a hand-written `<stem>.annotations.toml` that
     /// holds no annotation and includes them in the order of their first annotations, where
     /// `<stem>` names the recording `<stem>.tickwave`.
+    #[non_exhaustive]
     Generated { stem: String },
     /// These files, for a writer that took no annotation of its own: each generator file the
     /// hand-written file includes goes in parts that stand alone, in its order, its first line in
     /// the bundle, and every other file in the bundle whole. A generator file it doesn't include
     /// is refused.
     Files(BTreeMap<String, String>),
+}
+
+impl Finish {
+    /// What each source states only at its end, by source index.
+    #[must_use]
+    pub fn with_extra(mut self, extra: Vec<BTreeMap<String, String>>) -> Self {
+        self.extra = extra;
+        self
+    }
+
+    /// How to bundle the annotations the writer took.
+    #[must_use]
+    pub fn with_bundle(mut self, bundle: Option<Bundle>) -> Self {
+        self.bundle = bundle;
+        self
+    }
+
+    /// Samples the instrument lost after an analog channel's last, by channel index.
+    #[must_use]
+    pub fn with_lost_after(mut self, lost_after: BTreeMap<usize, u64>) -> Self {
+        self.lost_after = lost_after;
+        self
+    }
+
+    /// The stored view.
+    #[must_use]
+    pub fn with_view(mut self, view: Option<View>) -> Self {
+        self.view = view;
+        self
+    }
+}
+
+impl Bundle {
+    /// The writer's own annotations, its files named after `stem` (`Bundle::Generated`).
+    pub fn generated(stem: String) -> Self {
+        Self::Generated { stem }
+    }
 }
 
 /// The decoded size past which a writer writes a generator's lines as a part (FORMAT.md,
@@ -854,16 +926,13 @@ impl Bundling {
     }
 }
 
-/// The generator files among `files` that its hand-written file includes, in its order. None
-/// where no hand-written TOML file reads.
+/// The generator files among `files` that its hand-written file, its one TOML file, includes, in
+/// its order. None where they hold no TOML file or more than one, or its TOML doesn't read.
 fn included_generators(files: &BTreeMap<String, String>) -> Vec<String> {
-    let Some(hand) = files
-        .iter()
-        .find(|(name, _)| name.ends_with(".toml"))
-        .map(|(_, text)| text)
-    else {
+    let Ok(hand) = crate::annotations::hand_written(files.keys().map(String::as_str)) else {
         return Vec::new();
     };
+    let hand = &files[hand];
     let mut seen = std::collections::BTreeSet::new();
     crate::annotations::include_order(hand)
         .unwrap_or_default()
@@ -2785,6 +2854,26 @@ impl Writer {
         ends: &[i64],
         mut finish: Finish,
     ) -> Result<Finished, WriteError> {
+        self.check_finish(length, ends, &finish)?;
+        let view = finish.view.take();
+        let mut bundling = self.bundling(finish.bundle.take(), view.as_ref())?;
+        // Every channel's end, before anything is closed, so a refusal leaves no half-written
+        // footer.
+        let settled = self.settle_ends(length, ends)?;
+        self.leave_out_gaps(&settled);
+        self.close_all(length)?;
+        let (strips, ladders) = self.last_overview(length);
+        self.last_parts(&mut bundling)?;
+        self.last_pages(&settled);
+        let header = self.header(length, &settled, &ladders, finish)?;
+        self.bundle_and_footer(header, bundling, view, &strips, &ladders)
+    }
+
+    /// `finish`'s refusals of what it is told: a length its items reach past, ends for other than
+    /// the digital channels, extras that don't fit the sources, a derived channel's operands that
+    /// don't pair, and losses after the last sample that aren't an analog channel's or don't fit
+    /// before the length.
+    fn check_finish(&self, length: i64, ends: &[i64], finish: &Finish) -> Result<(), WriteError> {
         self.check_failed()?;
         let last = self
             .chans
@@ -2857,8 +2946,13 @@ impl Writer {
                 });
             }
         }
-        let view = finish.view.take();
-        let asked = match (finish.bundle.take(), &view) {
+        Ok(())
+    }
+
+    /// How the annotations are bundled: as `asked`, or as generated files where only a view is
+    /// given; refused for a view with given files, whose hand-written file holds its own.
+    fn bundling(&self, asked: Option<Bundle>, view: Option<&View>) -> Result<Bundling, WriteError> {
+        let asked = match (asked, view) {
             (Some(Bundle::Files(_)), Some(_)) => {
                 return Err(WriteError::Bundle(
                     "a view given with files to bundle, whose hand-written file holds its own"
@@ -2870,19 +2964,27 @@ impl Writer {
             }),
             (asked, _) => asked,
         };
-        let mut bundling = Bundling::of(
+        Bundling::of(
             asked,
             &self.generators,
             self.took_records,
             self.declaration.timebase,
-        )?;
-        // Every channel's end, before anything is closed, so a refusal leaves no half-written
-        // footer.
-        let mut settled_ends = Vec::with_capacity(self.chans.len());
+        )
+    }
+
+    /// Each digital channel's end, settled from `ends`, and the gaps it keeps; None for an analog
+    /// channel. Refused where an end lies outside the channel or the length, or leaves out what
+    /// the file holds already.
+    fn settle_ends(
+        &self,
+        length: i64,
+        ends: &[i64],
+    ) -> Result<Vec<Option<(i64, usize)>>, WriteError> {
+        let mut settled = Vec::with_capacity(self.chans.len());
         let mut ends = ends.iter();
         for (c, ch) in self.chans.iter().enumerate() {
             let Data::Digital(d) = &ch.data else {
-                settled_ends.push(None);
+                settled.push(None);
                 continue;
             };
             let name = self.declaration.channels[c].name.clone();
@@ -2938,15 +3040,19 @@ impl Writer {
                 });
             }
             check_safe("edge count", d.edges)?;
-            settled_ends.push(Some((end, kept)));
+            settled.push(Some((end, kept)));
         }
         for ch in &self.chans {
             if let Data::Analog(a) = &ch.data {
                 check_safe("analog sample count", a.count)?;
             }
         }
-        // The gaps the ends leave out: out of what the last blocks list, and out of the overview.
-        for (c, end) in settled_ends.iter().enumerate() {
+        Ok(settled)
+    }
+
+    /// The gaps the ends leave out: out of what the last blocks list, and out of the overview.
+    fn leave_out_gaps(&mut self, settled: &[Option<(i64, usize)>]) {
+        for (c, end) in settled.iter().enumerate() {
             if let (Some((_, kept)), Data::Digital(d)) = (end, &mut self.chans[c].data) {
                 let out = d.gap_count as usize - kept;
                 let first_out = d.pending.len() - out;
@@ -2960,6 +3066,10 @@ impl Writer {
                 }
             }
         }
+    }
+
+    /// Closes each channel's last block at the length.
+    fn close_all(&mut self, length: i64) -> Result<(), WriteError> {
         for c in 0..self.chans.len() {
             if self.chans[c].start < length {
                 self.close(c, length)?;
@@ -2977,7 +3087,12 @@ impl Writer {
             );
             self.put(bytes, Placed::Nothing);
         }
-        // The overview to the length, each ladder's last blocks and its strip.
+        Ok(())
+    }
+
+    /// The overview to the length: each ladder's last blocks, and its strip and its levels in
+    /// overview blocks.
+    fn last_overview(&mut self, length: i64) -> (Vec<overview::Level>, Vec<Vec<u8>>) {
         let mut strips = Vec::with_capacity(self.ochans.len());
         let mut ladders = Vec::with_capacity(self.ochans.len());
         for o in 0..self.ochans.len() {
@@ -2992,19 +3107,26 @@ impl Writer {
             strips.push(end.strip);
             ladders.push(end.levels);
         }
-        // Each generator's last part, in the order of its first annotation, then the parts a
-        // bundle of given files holds.
+        (strips, ladders)
+    }
+
+    /// Each generator's last part, in the order of its first annotation, then the parts a bundle
+    /// of given files holds.
+    fn last_parts(&mut self, bundling: &mut Bundling) -> Result<(), WriteError> {
         for g in 0..self.generators.len() {
             self.write_part(g);
         }
-        if let Bundling::Files { parts, .. } = &mut bundling {
+        if let Bundling::Files { parts, .. } = bundling {
             for (raw, span) in parts.drain(..) {
                 self.queue_frame(FrameOf::Part { span }, Arc::new(raw), self.options.level);
             }
         }
         self.drain_all()?;
+        Ok(())
+    }
 
-        // Each table's last pages.
+    /// Each table's last pages.
+    fn last_pages(&mut self, settled: &[Option<(i64, usize)>]) {
         let taken = self.taken;
         for c in 0..self.chans.len() {
             let ch = &mut self.chans[c];
@@ -3015,7 +3137,7 @@ impl Writer {
                 }
                 place_dues(&mut ch.blocks, due, &mut self.out, taken);
             }
-            match (&mut ch.data, settled_ends[c]) {
+            match (&mut ch.data, settled[c]) {
                 (Data::Digital(d), Some((_, kept))) => {
                     debug_assert_eq!(d.list.count(), kept as u64, "the gaps the header lists");
                     loop {
@@ -3054,7 +3176,17 @@ impl Writer {
             }
             place_dues(&mut self.parts, due, &mut self.out, taken);
         }
+    }
 
+    /// The footer's header: each channel's end, list and counts, the derived channels, the
+    /// sources with `finish`'s extras, and the content id; held to the reader's rules.
+    fn header(
+        &self,
+        length: i64,
+        settled: &[Option<(i64, usize)>],
+        ladders: &[Vec<u8>],
+        finish: Finish,
+    ) -> Result<Header, WriteError> {
         let mut digests = Vec::with_capacity(self.chans.len());
         let mut channels = Vec::with_capacity(self.chans.len());
         for (c, (ch, declared)) in self
@@ -3063,70 +3195,38 @@ impl Writer {
             .zip(&self.declaration.channels)
             .enumerate()
         {
-            let data = match &ch.data {
+            let ended = match &ch.data {
                 Data::Digital(d) => {
-                    let (end, kept) = settled_ends[c].expect("a digital channel's end");
+                    let (end, kept) = settled[c].expect("a digital channel's end");
                     debug_assert_eq!(d.listed.count(), kept as u64, "the gaps hashed");
-                    let paged = kept > INLINE_LIST;
-                    digests.push(ch.hasher.clone().finish_digital(end, d.listed.finish()));
-                    ChannelKind::Digital {
+                    Ended::Digital {
                         initial: d.initial,
                         end,
                         edges: d.edges,
-                        gap_count: paged.then_some(kept as u64),
-                        gaps: if paged { Vec::new() } else { d.list.inline() },
+                        listed: d.listed.finish(),
+                        inline: d.list.inline(),
                     }
                 }
                 Data::Analog(a) => {
-                    let first = a.first_run.map_or(0, |r| r.tick);
-                    let lost_before = a.first_run.map_or(0, |r| r.lost);
-                    let lost_after = finish.lost_after.get(&c).copied().unwrap_or(0);
-                    let breaks = a.listed.count();
-                    debug_assert_eq!(breaks, a.run_count.saturating_sub(1));
-                    digests.push(ch.hasher.clone().finish_analog(
-                        first,
-                        a.count,
-                        a.listed.finish(),
-                        (lost_before, lost_after),
-                    ));
-                    let DeclaredKind::Analog {
-                        unit,
-                        significant,
-                        period,
-                        phase,
-                        ..
-                    } = &declared.data
-                    else {
-                        unreachable!("states follow the declaration")
-                    };
-                    let paged = breaks > INLINE_LIST as u64;
-                    ChannelKind::Analog {
-                        unit: unit.clone(),
-                        first,
-                        period: *period,
-                        phase: *phase,
+                    debug_assert_eq!(a.listed.count(), a.run_count.saturating_sub(1));
+                    Ended::Analog {
+                        first: a.first_run.map_or(0, |r| r.tick),
                         count: a.count,
-                        break_count: paged.then_some(breaks),
-                        breaks: if paged { Vec::new() } else { a.list.inline() },
+                        lost: (
+                            a.first_run.map_or(0, |r| r.lost),
+                            finish.lost_after.get(&c).copied().unwrap_or(0),
+                        ),
                         coding: a.coding,
-                        significant: *significant,
-                        lost_before,
-                        lost_after,
+                        listed: a.listed.finish(),
+                        inline: a.list.inline(),
                     }
                 }
             };
-            channels.push(ChannelHeader {
-                name: declared.name.clone(),
-                source_name: declared.source_name.clone(),
-                source: declared.source,
-                data,
-                shaping: declared.shaping.clone(),
-                overview_shift: declared.overview_shift,
-                blocks: ch.blocks_closed,
-                overview_blocks: levels_of(&self.ochans[c], &ladders[c], length),
-                requires: Vec::new(),
-                codec: None,
-            });
+            let levels = levels_of(&self.ochans[c], &ladders[c], length);
+            let (entry, digest) =
+                channel_entry(declared, ch.hasher.clone(), ended, ch.blocks_closed, levels);
+            channels.push(entry);
+            digests.push(digest);
         }
         let stored = self.chans.len();
         digests.extend(self.declaration.derived.iter().map(hash::derived_digest));
@@ -3166,6 +3266,18 @@ impl Writer {
         };
         // The reader's own rules, so the writer never writes a header the reader refuses.
         crate::decode::check_header(&header).map_err(|e| WriteError::Header(e.to_string()))?;
+        Ok(header)
+    }
+
+    /// The annotation bundle where there is one, then the footer and the trailer.
+    fn bundle_and_footer(
+        mut self,
+        header: Header,
+        bundling: Bundling,
+        view: Option<View>,
+        strips: &[overview::Level],
+        ladders: &[Vec<u8>],
+    ) -> Result<Finished, WriteError> {
         let files = match bundling {
             Bundling::None => None,
             Bundling::Generated { .. } if self.generators.is_empty() && view.is_none() => None,
@@ -3226,7 +3338,7 @@ impl Writer {
             bundle,
             self.parts.top(),
             &tops,
-            &strips,
+            strips,
             &self.ochans_columns(),
             self.options.level,
         )?;
@@ -3241,6 +3353,106 @@ impl Writer {
     fn ochans_columns(&self) -> Vec<Column> {
         self.ochans.iter().map(|o| o.column).collect()
     }
+}
+
+/// How a stored channel ends, for its footer entry: a digital channel's level at its start, its
+/// end and its edges, or an analog channel's first tick, its samples, losses and coding; with its
+/// gaps or breaks counted and hashed, and as the header lists them inline.
+pub(crate) enum Ended {
+    Digital {
+        initial: bool,
+        end: i64,
+        edges: u64,
+        listed: hash::Listed,
+        inline: Vec<Gap>,
+    },
+    Analog {
+        first: i64,
+        count: u64,
+        lost: (u64, u64),
+        coding: AnalogCoding,
+        listed: hash::Listed,
+        inline: Vec<Break>,
+    },
+}
+
+/// A stored channel's footer entry and its digest, from how it ends: its gaps or breaks in the
+/// header where there are at most `INLINE_LIST` of them, else in list pages and counted
+/// (FORMAT.md, "Gaps").
+pub(crate) fn channel_entry(
+    declared: &DeclaredChannel,
+    hasher: ChannelHasher,
+    ended: Ended,
+    blocks: u64,
+    overview_blocks: Vec<OverviewLevel>,
+) -> (ChannelHeader, blake3::Hash) {
+    let paged = |listed: &hash::Listed| listed.count > INLINE_LIST as u64;
+    let (data, digest) = match ended {
+        Ended::Digital {
+            initial,
+            end,
+            edges,
+            listed,
+            inline,
+        } => {
+            let paged = paged(&listed);
+            let data = ChannelKind::Digital {
+                initial,
+                end,
+                edges,
+                gap_count: paged.then_some(listed.count),
+                gaps: if paged { Vec::new() } else { inline },
+            };
+            (data, hasher.finish_digital(end, listed))
+        }
+        Ended::Analog {
+            first,
+            count,
+            lost,
+            coding,
+            listed,
+            inline,
+        } => {
+            let DeclaredKind::Analog {
+                unit,
+                significant,
+                period,
+                phase,
+                ..
+            } = &declared.data
+            else {
+                unreachable!("states follow the declaration")
+            };
+            let paged = paged(&listed);
+            let data = ChannelKind::Analog {
+                unit: unit.clone(),
+                first,
+                period: *period,
+                phase: *phase,
+                count,
+                break_count: paged.then_some(listed.count),
+                breaks: if paged { Vec::new() } else { inline },
+                coding,
+                significant: *significant,
+                lost_before: lost.0,
+                lost_after: lost.1,
+            };
+            (data, hasher.finish_analog(first, count, listed, lost))
+        }
+    };
+    let entry = ChannelHeader {
+        name: declared.name.clone(),
+        source_name: declared.source_name.clone(),
+        source: declared.source,
+        data,
+        shaping: declared.shaping.clone(),
+        overview_shift: declared.overview_shift,
+        blocks,
+        overview_blocks,
+        requires: Vec::new(),
+        codec: None,
+    };
+    (entry, digest)
 }
 
 /// A channel's levels in overview blocks, as its header states them.
@@ -3413,6 +3625,20 @@ mod tests {
         match w.finish(10, &[10], finish(given)) {
             Err(WriteError::Bundle(e)) => assert_eq!(e, "rec.h.jsonl: provided but not included"),
             other => panic!("{other:?}"),
+        }
+        // The hand-written file is the files' one TOML file, never the first by name: beside a
+        // recipe, no file is the hand-written one, so none includes the generator file.
+        let mut beside = files("g");
+        beside.insert(
+            "z.recipe.toml".into(),
+            "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n".into(),
+        );
+        let mut w = writer();
+        w.standalone_line("g", line).unwrap();
+        match w.finish(10, &[10], finish(beside)) {
+            Err(WriteError::Bundle(e)) => assert_eq!(e, "rec.g.jsonl: provided but not included"),
+            Err(e) => panic!("{e}"),
+            Ok(_) => panic!("bundled, the hand-written file taken from beside a recipe"),
         }
     }
 

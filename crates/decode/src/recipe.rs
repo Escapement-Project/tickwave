@@ -19,21 +19,47 @@
 //! name its definition; `label`, if given, names its track. `inputs` gives each port it binds by
 //! the definition's name for it: a channel by its name for a wire port, which an optional port may
 //! leave out, or `{ analysis = "<id>" }` for another analysis's output. `settings`, if given, holds
-//! the definition's settings by name, a choice by its name; one left out takes its default. The
-//! host checks the settings against the definition when it binds them.
+//! the definition's settings by name, a choice by its name and a time with its unit; one left out
+//! takes its default. The host checks the settings against the definition when it binds them.
+//!
+//! A recipe file's tables and a sidecar's are read alike, by the format crate
+//! (`annotations::recipe` and `annotations::analyses`), which holds each to the rules of
+//! ANNOTATIONS.md's "Decoding"; `Recipe::from_tables` takes the tables it keeps.
 
 use crate::wire::{BindWire, WireSource};
 use crate::{
-    AnalysisId, BindError, Definition, Factory, Host, HostOptions, InputDecl, InputSpec, Name,
-    Setting, Span, Tick,
+    AnalysisId, BindError, Decimal, Definition, Factory, Find, Host, HostOptions, InputDecl,
+    InputSpec, Item, Measure, Name, Restorer, Schema, Setting, Span, Tick, Value,
 };
-use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::cursor::timeline_map;
+use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::mapping::Mapping;
-use std::sync::Arc;
+use escapement_tickwave_view::readouts::{self, Reading};
+use escapement_tickwave_view::{Error, Recording};
+use std::collections::BTreeMap;
+use std::sync::{Arc, atomic::AtomicBool};
+
+/// The item's fields as values, by field name, each as `tickwave decode --json` writes it: a flag
+/// as `true` or `false`, and none for a field with no value or one not known.
+pub fn values(schema: &Schema, item: &Item) -> BTreeMap<String, String> {
+    let kind = schema.kind(item.id.kind);
+    let mut out = BTreeMap::new();
+    for f in &item.fields {
+        let Some(name) = kind.and_then(|k| k.fields.get(usize::from(f.field.0))) else {
+            continue;
+        };
+        let text = match &f.value {
+            Value::Phase | Value::Unknown { .. } => continue,
+            Value::Bool(b) => b.to_string(),
+            v => schema.value_text(item.id.kind, f.field, v),
+        };
+        out.insert(name.name.to_string(), text);
+    }
+    out
+}
 
 /// The most analyses a recipe holds.
-pub const ANALYSES_AT_MOST: usize = 64;
+pub const ANALYSES_AT_MOST: usize = annotations::analyses::ANALYSES_AT_MOST;
 
 /// The decoders a host binds recipes through, and the recipes it offers whole.
 #[derive(Clone, Debug, Default)]
@@ -51,12 +77,14 @@ impl Registry {
 }
 
 /// A decoder a registry holds: its definition, the name its track takes where a recipe gives none,
-/// and the factory of its runs.
+/// the factory of its runs, and where its definition gives a state version, what makes one from
+/// its state's bytes.
 #[derive(Clone)]
 pub struct Entry {
     pub definition: Arc<Definition>,
     pub label: String,
     factory: Arc<dyn Fn(Tick) -> Factory + Send + Sync>,
+    restorer: Option<Arc<dyn Fn(Tick) -> Restorer + Send + Sync>>,
 }
 
 impl Entry {
@@ -71,12 +99,29 @@ impl Entry {
             definition,
             label: label.into(),
             factory: Arc::new(factory),
+            restorer: None,
         }
+    }
+
+    /// `restorer` makes what makes a run from a state's bytes; a wire decoder's reads windows of
+    /// the ticks it is given, as its factory's do.
+    pub fn with_restorer(
+        mut self,
+        restorer: impl Fn(Tick) -> Restorer + Send + Sync + 'static,
+    ) -> Self {
+        self.restorer = Some(Arc::new(restorer));
+        self
     }
 
     /// The factory of its runs; a wire decoder's reads windows of `window` ticks of input.
     pub fn factory(&self, window: Tick) -> Factory {
         (self.factory)(window)
+    }
+
+    /// What makes a run from its state's bytes, reading windows of `window` ticks; None where it
+    /// writes no state.
+    pub fn restorer(&self, window: Tick) -> Option<Restorer> {
+        self.restorer.as_ref().map(|r| r(window))
     }
 }
 
@@ -161,15 +206,15 @@ pub enum Input {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RecipeError {
-    #[error("the recipe is not TOML: {0}")]
-    Toml(String),
     #[error("{0}")]
     Table(String),
-    #[error("{analysis}: no decoder {decoder} of major version {version}")]
+    #[error("{analysis}: no decoder {decoder} of major version {version}; {}", majors(.has))]
     UnknownDecoder {
         analysis: String,
         decoder: String,
         version: u32,
+        /// The majors of a decoder of that name the registry has.
+        has: Vec<u32>,
     },
     #[error("{analysis}: no analysis {upstream} to read")]
     UnknownAnalysis { analysis: String, upstream: String },
@@ -201,37 +246,122 @@ pub enum RecipeError {
     },
 }
 
+/// What a registry has of a decoder's name, as `UnknownDecoder` says it.
+fn majors(has: &[u32]) -> String {
+    match has {
+        [] => "this tickwave has no decoder of that name".into(),
+        [one] => format!("this tickwave has major {one}"),
+        [rest @ .., last] => {
+            let rest: Vec<String> = rest.iter().map(u32::to_string).collect();
+            format!("this tickwave has majors {} and {last}", rest.join(", "))
+        }
+    }
+}
+
 fn table(why: impl Into<String>) -> RecipeError {
     RecipeError::Table(why.into())
 }
 
+impl RecipeError {
+    /// The analysis it is about, where it is about one.
+    pub fn analysis(&self) -> Option<&str> {
+        match self {
+            Self::UnknownDecoder { analysis, .. }
+            | Self::UnknownAnalysis { analysis, .. }
+            | Self::UnknownPort { analysis, .. }
+            | Self::MissingPort { analysis, .. }
+            | Self::NoChannel { analysis, .. }
+            | Self::OneUpstream { analysis }
+            | Self::Wire { analysis, .. }
+            | Self::Bind { analysis, .. } => Some(analysis),
+            Self::Table(_) | Self::Cycle => None,
+        }
+    }
+}
+
 impl Recipe {
-    /// Reads a recipe: a file of `[[decode]]` tables and nothing else.
-    pub fn parse(text: &str) -> Result<Self, RecipeError> {
-        let doc: toml::Table = text
-            .parse()
-            .map_err(|e| RecipeError::Toml(format!("{e}")))?;
-        if let Some(k) = doc.keys().find(|k| *k != "decode") {
-            return Err(table(format!(
-                "a recipe holds only [[decode]] tables, not {k}"
-            )));
-        }
-        let tables = match doc.get("decode") {
-            None => &vec![],
-            Some(toml::Value::Array(a)) => a,
-            Some(_) => return Err(table("decode is an array of tables, [[decode]]")),
-        };
-        if tables.len() > ANALYSES_AT_MOST {
-            return Err(table(format!("more than {ANALYSES_AT_MOST} analyses")));
-        }
-        let mut analyses: Vec<Analysis> = Vec::with_capacity(tables.len());
-        for t in tables {
-            let a = Analysis::parse(t)?;
-            if analyses.iter().any(|b| b.id == a.id) {
-                return Err(table(format!("analysis {} is named twice", a.id)));
+    /// The channel the wire analysis at analysis `id`'s chain's root binds port `port` to: what a
+    /// stacked analysis's measure reads.
+    pub fn chain_channel(&self, id: &str, port: &str) -> Option<&str> {
+        let mut a = self.analyses.iter().find(|a| a.id == id)?;
+        // At most as many steps as analyses: a cycle the recipe refuses can't loop here.
+        for _ in 0..self.analyses.len() {
+            match a.upstream() {
+                Some(up) => a = self.analyses.iter().find(|x| x.id == up)?,
+                None => return a.channel(port),
             }
-            analyses.push(a);
         }
+        None
+    }
+
+    /// The channels analysis `id`'s chain reads, in its wire decoder's port order, as `registry`
+    /// declares its ports.
+    pub fn chain_channels(&self, registry: &Registry, id: &str) -> Vec<String> {
+        let mut at = self.analyses.iter().find(|a| a.id == id);
+        for _ in 0..self.analyses.len() {
+            match at.and_then(|a| a.upstream()) {
+                Some(up) => at = self.analyses.iter().find(|a| a.id == up),
+                None => break,
+            }
+        }
+        let Some(root) = at else { return vec![] };
+        let Some(entry) = registry.find(&root.decoder, root.version) else {
+            return vec![];
+        };
+        (entry.definition.ports.iter())
+            .filter_map(|p| root.channel(&p.name).map(str::to_owned))
+            .collect()
+    }
+
+    /// Decoded `item` of analysis `id`, whose schema is `schema` and timeline `map`, as an alias of
+    /// it takes it (ANNOTATIONS.md, "Decoded items"): its span on the axis, the channels its chain
+    /// reads, the label its kind heads it with, a linked item's field read through `closed`, the
+    /// measure its kind declares on the channel its port is bound to, and its fields as values.
+    pub fn alias_item(
+        &self,
+        registry: &Registry,
+        id: &str,
+        schema: &Schema,
+        map: &Mapping,
+        item: &Item,
+        closed: &Find<'_>,
+    ) -> annotations::Item {
+        let kind = schema.kind(item.id.kind);
+        let measure = kind.and_then(|k| k.measure.as_ref()).and_then(|m| {
+            let channel = self.chain_channel(id, &m.port)?;
+            let what = match m.what {
+                Measure::Rate => annotations::MeasureKind::Rate,
+                Measure::Period => annotations::MeasureKind::Period,
+                Measure::Duration => annotations::MeasureKind::Duration,
+            };
+            Some(annotations::Measure {
+                channel: channel.to_owned(),
+                what,
+            })
+        });
+        let values = values(schema, item);
+        annotations::Item {
+            start: map.axis_saturating(item.start),
+            end: Some(map.axis_saturating(item.end.unwrap_or(item.start))),
+            channels: self.chain_channels(registry, id),
+            label: Some(schema.heading_with(item, closed)),
+            measure,
+            values: (!values.is_empty()).then_some(values),
+        }
+    }
+
+    /// Reads a recipe: a file of `[[decode]]` tables and nothing else, each read as a sidecar's are
+    /// (`annotations::recipe`), with its settings as the file gives them.
+    pub fn parse(text: &str) -> Result<Self, RecipeError> {
+        let tables = annotations::recipe(text).map_err(|p| RecipeError::Table(p.join("; ")))?;
+        Self::from_tables(&tables)
+    }
+
+    /// The recipe of `tables`, as a sidecar's `[[decode]]` tables or a recipe file give them.
+    pub fn from_tables(tables: &[annotations::Analysis]) -> Result<Self, RecipeError> {
+        let analyses = (tables.iter())
+            .map(Analysis::from_table)
+            .collect::<Result<_, _>>()?;
         Ok(Self { analyses })
     }
 
@@ -378,74 +508,67 @@ impl Recipe {
 }
 
 impl Analysis {
-    fn parse(v: &toml::Value) -> Result<Self, RecipeError> {
-        let toml::Value::Table(t) = v else {
-            return Err(table("each [[decode]] is a table"));
-        };
-        const KEYS: [&str; 6] = ["id", "decoder", "version", "label", "inputs", "settings"];
-        if let Some(k) = t.keys().find(|k| !KEYS.contains(&k.as_str())) {
-            return Err(table(format!("a [[decode]] table takes no {k}")));
-        }
-        let text = |k: &str| match t.get(k) {
-            Some(toml::Value::String(s)) => Ok(Some(s.clone())),
-            None => Ok(None),
-            Some(_) => Err(table(format!("{k} is a string"))),
-        };
-        let id = text("id")?.ok_or_else(|| table("a [[decode]] table needs an id"))?;
-        let named =
-            !id.is_empty() && !id.contains(|c: char| c.is_whitespace() || c == '/' || c == '\\');
-        if !named {
-            return Err(table(format!(
-                "id {id:?} is empty or holds whitespace, / or \\"
-            )));
-        }
-        let decoder = text("decoder")?.ok_or_else(|| table(format!("{id}: no decoder")))?;
-        let version = match t.get("version") {
-            Some(toml::Value::Integer(v)) => {
-                u32::try_from(*v).map_err(|_| table(format!("{id}: version {v}")))?
-            }
-            _ => return Err(table(format!("{id}: version is a whole number"))),
-        };
-        let label = text("label")?;
-        let mut inputs = vec![];
-        match t.get("inputs") {
-            Some(toml::Value::Table(ins)) => {
-                for (port, v) in ins {
-                    let input = match v {
-                        toml::Value::String(c) => Some(Input::Channel(c.clone())),
-                        toml::Value::Table(u) if u.len() == 1 => (u.get("analysis"))
-                            .and_then(toml::Value::as_str)
-                            .map(|up| Input::Analysis(up.to_owned())),
-                        _ => None,
-                    }
-                    .ok_or_else(|| {
-                        table(format!(
-                            "{id}: input {port} is a channel's name or {{ analysis = \"<id>\" }}"
-                        ))
-                    })?;
-                    inputs.push((port.clone(), input));
-                }
-            }
-            None => {}
-            Some(_) => return Err(table(format!("{id}: inputs is a table"))),
-        }
+    /// A `[[decode]]` table as the format crate reads it: each setting a flag, a whole number, a
+    /// decimal (a TOML float, held as its shortest decimal form: 0.5 is 5 tenths), a name (a
+    /// choice, or a time with its unit) or a list of whole numbers.
+    pub fn from_table(t: &annotations::Analysis) -> Result<Self, RecipeError> {
+        let inputs = (t.inputs.iter())
+            .map(|(port, i)| {
+                let i = match i {
+                    annotations::Input::Channel(c) => Input::Channel(c.clone()),
+                    annotations::Input::Analysis { analysis } => Input::Analysis(analysis.clone()),
+                };
+                (port.clone(), i)
+            })
+            .collect();
         let mut settings = vec![];
-        match t.get("settings") {
-            Some(toml::Value::Table(ss)) => {
-                for (name, v) in ss {
-                    settings.push((name.clone(), setting(&id, name, v)?));
-                }
-            }
-            None => {}
-            Some(_) => return Err(table(format!("{id}: settings is a table"))),
+        for (name, v) in &t.settings {
+            let setting = if let Some(b) = v.as_bool() {
+                Setting::Flag(b)
+            } else if let Some(i) = v.as_i64() {
+                Setting::Int(i)
+            } else if let Some(d) = v.as_f64().and_then(|f| Decimal::parse(&f.to_string())) {
+                Setting::Decimal(d)
+            } else if let Some(s) = v.as_str() {
+                Setting::Name(Name::Owned(s.to_owned()))
+            } else if let Some(list) = v
+                .as_array()
+                .and_then(|a| a.iter().map(|x| x.as_i64()).collect())
+            {
+                Setting::List(list)
+            } else {
+                return Err(table(format!(
+                    "{}: setting {name} is a flag, a whole number, a decimal, a name or a list \
+                     of whole numbers",
+                    t.id
+                )));
+            };
+            settings.push((name.clone(), setting));
         }
         Ok(Self {
-            id,
-            decoder,
-            version,
-            label,
+            id: t.id.clone(),
+            decoder: t.decoder.clone(),
+            version: t.version,
+            label: t.label.clone(),
             inputs,
             settings,
+        })
+    }
+
+    /// The channel it binds wire port `port` to, by the channel's name: None for a port it leaves
+    /// out, and for every port of an analysis that reads another's output.
+    pub fn channel(&self, port: &str) -> Option<&str> {
+        (self.inputs.iter()).find_map(|(p, i)| match i {
+            Input::Channel(c) if p == port => Some(c.as_str()),
+            _ => None,
+        })
+    }
+
+    /// The analysis it reads the output of, by its id; None for a wire analysis.
+    pub fn upstream(&self) -> Option<&str> {
+        (self.inputs.iter()).find_map(|(_, i)| match i {
+            Input::Analysis(a) => Some(a.as_str()),
+            Input::Channel(_) => None,
         })
     }
 
@@ -463,10 +586,17 @@ impl Analysis {
     ) -> Result<Bound, RecipeError> {
         let analysis = || self.id.clone();
         let entry = (registry.find(&self.decoder, self.version)).ok_or_else(|| {
+            let mut has: Vec<u32> = (registry.decoders.iter())
+                .filter(|e| e.definition.name == self.decoder)
+                .map(|e| e.definition.version)
+                .collect();
+            has.sort_unstable();
+            has.dedup();
             RecipeError::UnknownDecoder {
                 analysis: analysis(),
                 decoder: self.decoder.clone(),
                 version: self.version,
+                has,
             }
         })?;
         let def = entry.definition.clone();
@@ -550,12 +680,13 @@ impl Analysis {
             .map(|(n, s)| (n.as_str(), s.clone()))
             .collect();
         let label = (self.label.clone()).unwrap_or_else(|| entry.label.clone());
+        let window = on_timeline(window, &map);
         let id = h
             .add(
                 Name::Owned(self.id.clone()),
                 def,
                 input,
-                entry.factory(on_timeline(window, &map)),
+                entry.factory(window),
                 &settings,
                 keep.to_vec(),
             )
@@ -563,6 +694,9 @@ impl Analysis {
                 analysis: analysis(),
                 source,
             })?;
+        if let Some(r) = entry.restorer(window) {
+            h.set_restorer(id, r);
+        }
         Ok(Bound {
             id,
             label,
@@ -572,25 +706,37 @@ impl Analysis {
     }
 }
 
-/// A setting's value as TOML gives it: a flag, a whole number, a choice by its name, or a list of
-/// whole numbers.
-fn setting(id: &str, name: &str, v: &toml::Value) -> Result<Setting, RecipeError> {
-    Ok(match v {
-        toml::Value::Boolean(b) => Setting::Flag(*b),
-        toml::Value::Integer(i) => Setting::Int(*i),
-        toml::Value::String(s) => Setting::Name(Name::Owned(s.clone())),
-        toml::Value::Array(a) => Setting::List(
-            (a.iter())
-                .map(|x| x.as_integer())
-                .collect::<Option<_>>()
-                .ok_or_else(|| table(format!("{id}: setting {name} lists whole numbers only")))?,
-        ),
-        _ => {
-            return Err(table(format!(
-                "{id}: setting {name} is a flag, a whole number, a name or a list of whole numbers"
-            )));
-        }
-    })
+/// What a kind's measure reads over an item's span on `channel`, as an inset reads an
+/// annotation's `measure` (ANNOTATIONS.md, "Measures"): the channel's edges in the span and its
+/// level before them, the figure to the digit of the channel's source's tick. `map` places the
+/// item's timeline on the recording's axis, as its analysis's `Bound::map`. None where the span
+/// has too few edges to say anything.
+pub fn reading(
+    recording: &Recording,
+    channel: usize,
+    map: &Mapping,
+    span: Span,
+    what: Measure,
+    cancel: &AtomicBool,
+) -> Result<Option<Reading>, Error> {
+    let (from, to) = (
+        map.axis_saturating(span.start),
+        map.axis_saturating(span.end),
+    );
+    let (level, ticks) = recording.edges(channel, from, to, cancel)?;
+    let step = recording.mapping(channel)?.m();
+    let what = match what {
+        Measure::Rate => readouts::Measure::Rate,
+        Measure::Period => readouts::Measure::Period,
+        Measure::Duration => readouts::Measure::Duration,
+    };
+    Ok(readouts::measure_reading(
+        what,
+        level,
+        &ticks,
+        recording.timebase(),
+        step,
+    ))
 }
 
 #[cfg(test)]
@@ -626,6 +772,54 @@ inputs = { TCK = "TCK" }
 
     fn ids(r: &Recipe) -> Vec<&str> {
         r.analyses.iter().map(|a| a.id.as_str()).collect()
+    }
+
+    /// A table of `settings`, or why it is refused.
+    fn settings(settings: &str) -> Result<Vec<(String, Setting)>, String> {
+        let text = format!(
+            "[[decode]]\nid = \"a\"\ndecoder = \"d\"\nversion = 1\ninputs = {{ x = \"x\" }}\n\
+             settings = {{ {settings} }}\n"
+        );
+        let r = Recipe::parse(&text).map_err(|e| e.to_string())?;
+        Ok(r.analyses[0].settings.clone())
+    }
+
+    #[test]
+    fn settings_are_read_as_the_file_gives_them() {
+        let name = |n: &str| Setting::Name(Name::Owned(n.into()));
+        assert_eq!(
+            settings(r#"on = true, count = -3, period = "20 ms", mode = "fast", lanes = [1, 2]"#),
+            Ok(vec![
+                ("count".into(), Setting::Int(-3)),
+                ("lanes".into(), Setting::List(vec![1, 2])),
+                ("mode".into(), name("fast")),
+                ("on".into(), Setting::Flag(true)),
+                ("period".into(), name("20 ms")),
+            ]),
+            "a time with its unit is a name until it binds"
+        );
+        // A float is a decimal, in its shortest decimal form, until it binds.
+        let decimal = |t: &str| Setting::Decimal(crate::Decimal::parse(t).unwrap());
+        assert_eq!(
+            settings("a = 0.5, b = 0.25, c = 2.0, d = -1.75"),
+            Ok(vec![
+                ("a".into(), decimal("0.5")),
+                ("b".into(), decimal("0.25")),
+                ("c".into(), decimal("2")),
+                ("d".into(), decimal("-1.75")),
+            ])
+        );
+        let refused =
+            "a: setting x is a flag, a whole number, a decimal, a name or a list of whole numbers";
+        for wrong in [
+            "x = [1, \"a\"]",
+            "x = { y = 1 }",
+            "x = 1e300",
+            "x = nan",
+            "x = inf",
+        ] {
+            assert_eq!(settings(wrong), Err(refused.into()), "{wrong}");
+        }
     }
 
     #[test]

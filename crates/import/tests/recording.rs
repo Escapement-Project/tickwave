@@ -61,22 +61,15 @@ fn every_fixture_reads_back_as_its_file_holds_it() {
             .sources
             .iter()
             .zip(&header.sources)
-            .map(|(s, h)| SourceHeader {
-                format: s.format.clone(),
-                files: s.files.clone(),
-                timebase: s.timebase,
-                origin: s.origin,
-                align: s.align,
-                stretch: s.stretch,
-                instrument: s.instrument.clone(),
-                software: s.software.clone(),
-                begin_s: s.begin_s,
-                trigger_s: s.trigger_s,
-                rate: s.rate,
-                extra: s.extra.clone(),
-                converter: h.converter.clone(),
-                title: s.title.clone(),
-                meta: s.meta.clone(),
+            .map(|(s, h)| {
+                let mut o = SourceHeader::new(s.format.clone(), s.timebase);
+                o.files = s.files.clone();
+                (o.origin, o.align, o.stretch) = (s.origin, s.align, s.stretch);
+                (o.instrument, o.software) = (s.instrument.clone(), s.software.clone());
+                (o.begin_s, o.trigger_s, o.rate) = (s.begin_s, s.trigger_s, s.rate);
+                (o.extra, o.converter) = (s.extra.clone(), h.converter.clone());
+                (o.title, o.meta) = (s.title.clone(), s.meta.clone());
+                o
             })
             .collect();
         assert_eq!(sources, header.sources, "{name}");

@@ -4,8 +4,8 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Counts, FieldId, Host, HostOptions, InputSpec, Item, KindId, Ref, Span,
-    Status, Tick, Value, name,
+    AnalysisId, BindError, Counts, FieldId, Host, HostOptions, InputSpec, Item, KindId,
+    Observation, Ref, Span, Status, Tick, Value, name,
 };
 use escapement_tickwave_decoders::{adiv5, swd};
 
@@ -400,14 +400,16 @@ fn an_idr_gives_the_class_table_c1_3_does() {
 
 #[test]
 fn window_size_does_not_change_the_output() {
-    let (b, _) = bits(&session());
-    let want = decoded(wires(&b, P), 1 << 20);
-    for window in [1, 7, 64, 333, 5000] {
-        assert_eq!(decoded(wires(&b, P), window), want, "windows of {window}");
-    }
-    for ticks in [1, 2, 5, 64] {
-        let got = decoded_with(reads_of(ticks), wires(&b, P), 1 << 20);
-        assert_eq!(got, want, "reads of {ticks} ticks");
+    for ts in [session(), runs()] {
+        let (b, _) = bits(&ts);
+        let want = decoded(wires(&b, P), 1 << 20);
+        for window in [1, 7, 64, 333, 5000] {
+            assert_eq!(decoded(wires(&b, P), window), want, "windows of {window}");
+        }
+        for ticks in [1, 2, 5, 64] {
+            let got = decoded_with(reads_of(ticks), wires(&b, P), 1 << 20);
+            assert_eq!(got, want, "reads of {ticks} ticks");
+        }
     }
 }
 
@@ -1131,20 +1133,26 @@ fn the_turnaround_is_a_setting_of_one_to_four_cycles() {
             .map(|t| (t.ack == 1).then_some(u64::from(t.data)))
             .collect();
         assert_eq!(data, want, "turnaround {trn}");
-        let trn2 = got[1].field(swd::TRN2).and_then(|f| f.span).unwrap();
-        let cells = (trn2.end - trn2.start) / P;
         assert_eq!(
-            cells,
-            Tick::from(trn),
-            "a write's second turnaround spans its cycles"
+            turnarounds(&got[..2]),
+            [Tick::from(trn); 2],
+            "the first turnaround spans its cycles"
         );
+        let trn2 = got[1].field(swd::TRN2).and_then(|f| f.span).unwrap();
         let data = got[1].field(swd::DATA).and_then(|f| f.span).unwrap();
         assert_eq!(
             data.start, trn2.end,
             "a write's data follows its second turnaround"
         );
         let bits = got[1].seq(swd::DATA_BITS);
-        assert_eq!(bits.first().map(|e| e.cell.start), Some(data.start));
+        // After 8 idle bits and a read of 46 bits and two turnarounds.
+        let tr = usize::from(trn);
+        let first = rise(8 + 46 + 2 * tr + 11 + 2 * tr, P);
+        assert_eq!(
+            bits.first().map(|e| (e.cell.end, e.at)),
+            Some((first, Observation::Wire(first))),
+            "the data's first bit is on the line up to the rise that samples it"
+        );
         let read = got[0].field(swd::TRN2).and_then(|f| f.span).unwrap();
         let parity = got[0].field(swd::PARITY).and_then(|f| f.span).unwrap();
         assert_eq!(
@@ -1186,9 +1194,10 @@ fn a_transfer_whose_rises_are_not_held_closes_incomplete_rather_than_going_missi
     };
     let mut track = swd::Track::default();
     let mut out = escapement_tickwave_decode::Out::default();
-    let rises: Vec<Tick> = (0..10).map(|k| 1_000 + k * P).collect();
-    let levels = vec![false; rises.len()];
-    track.emit(&t, None, 0, &rises, &levels, &mut out);
+    let rises: Vec<swd::Rise> = (0..10)
+        .map(|k| swd::Rise::new(1_000 + k * P, false))
+        .collect();
+    track.emit(&t, None, 0, &rises, &[], &mut out);
     let id = escapement_tickwave_decode::Id::new(swd::TRANSFER, 1_000);
     assert_eq!(
         out.ops,
@@ -1360,4 +1369,551 @@ fn with_orundetect_a_wait_or_fault_carries_a_data_phase() {
     assert_eq!(ts.len(), 3);
     assert_eq!(value(&ts[0], swd::DATA), undriven);
     assert_eq!(word(&ts[2], swd::DATA), Some(0xF000_0001));
+}
+
+/// SWD, ADIv5 and MEM-AP, each decoder swapped every `every`th turn for one restored from its
+/// state, in windows of `window` ticks; and the states each wrote.
+fn swapped(w: Wires, window: Tick, every: usize) -> (Host, [AnalysisId; 3], [Written; 3]) {
+    let written: [Written; 3] = Default::default();
+    let mut h = Host::default();
+    let s = h
+        .add(
+            name("swd"),
+            swd::definition(),
+            InputSpec::Wire {
+                source: Box::new(w),
+                local: None,
+            },
+            swapping(
+                swd::Swd::factory(window),
+                swd::Swd::restorer(window),
+                every,
+                &written[0],
+            ),
+            &[],
+            all(),
+        )
+        .unwrap();
+    let a = h
+        .add(
+            name("adi"),
+            adiv5::adi_definition(),
+            InputSpec::Upstream(s),
+            adiv5::Adi::factory(),
+            &[],
+            all(),
+        )
+        .unwrap();
+    let m = h
+        .add(
+            name("mem"),
+            adiv5::mem_definition(),
+            InputSpec::Upstream(a),
+            adiv5::Mem::factory(),
+            &[],
+            all(),
+        )
+        .unwrap();
+    (h, [s, a, m], written)
+}
+
+/// Windows of a few ticks put a turn's end inside every transfer, at every phase of it: the
+/// request, the turnaround, the acknowledge and the data.
+#[test]
+fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+    let (b, _) = bits(&session());
+    for (window, every) in [(3, 1), (7, 1), (50, 1), (50, 3), (1000, 1)] {
+        let want = decoded(wires(&b, P), window);
+        let (mut h, a, written) = swapped(wires(&b, P), window, every);
+        run(&mut h);
+        assert_eq!(
+            a.map(|x| h.store(x).counts),
+            want,
+            "windows of {window}, every {every}"
+        );
+        let n = written[0].lock().unwrap().len();
+        let transfers = of(&h, a[0], swd::TRANSFER).len();
+        if window < P {
+            assert!(n > 40 * transfers, "{n} states over {transfers} transfers");
+        }
+    }
+}
+
+#[test]
+fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
+    let (b, _) = bits(&session());
+    let (mut h, [s, ..], written) = swapped(wires(&b, P), 7, 1);
+    run(&mut h);
+    let written = written[0].lock().unwrap();
+    refuses_broken_states(&swd::Swd::restorer(7), h.settings(s), &written);
+}
+
+// WAIT runs: each run of WAITs to one request is an item, from its first WAIT'd transfer's anchor
+// to the retry's, found here by the names a citation and a label use.
+
+fn wait_to(t: T) -> T {
+    T { ack: 2, ..t }
+}
+
+fn kind(name: &str) -> KindId {
+    (swd::schema().kind_id(name)).unwrap_or_else(|| panic!("SWD has no kind {name}"))
+}
+
+/// Field `field` of kind `kind`, by their names.
+fn field_of(kind: &str, field: &str) -> FieldId {
+    let schema = swd::schema();
+    let k = schema.kind(self::kind(kind)).unwrap();
+    let f = (k.fields.iter()).position(|f| f.name == field);
+    FieldId(f.unwrap_or_else(|| panic!("{kind} has no field {field}")) as u16)
+}
+
+/// Link `link` of kind `kind`, by their names.
+fn link_of(kind: &str, link: &str) -> escapement_tickwave_decode::LinkId {
+    let schema = swd::schema();
+    let k = schema.kind(self::kind(kind)).unwrap();
+    let l = (k.links.iter()).position(|l| l.role == link);
+    escapement_tickwave_decode::LinkId(
+        l.unwrap_or_else(|| panic!("{kind} has no link {link}")) as u16
+    )
+}
+
+/// The cause or reason whose sentence holds `words`.
+fn named_in(list: &[escapement_tickwave_decode::Name], words: &str) -> u16 {
+    let at = list.iter().position(|c| c.contains(words));
+    at.unwrap_or_else(|| panic!("none says {words:?}")) as u16
+}
+
+/// SWD's items of every kind from `w`, read from `local`, in windows of 100 ticks.
+fn swd_items(w: Wires, local: Option<Tick>) -> Vec<Item> {
+    let (mut h, [s, ..]) = host(w, 100, local);
+    run(&mut h);
+    fits_its_rows(&h, s);
+    let mut items: Vec<Item> = h.store(s).items().values().cloned().collect();
+    items.sort_by_key(|i| (i.start, i.id));
+    items
+}
+
+fn kind_of<'a>(items: &'a [Item], name: &str) -> Vec<&'a Item> {
+    let k = kind(name);
+    items.iter().filter(|i| i.id.kind == k).collect()
+}
+
+fn link_to(i: &Item, link: escapement_tickwave_decode::LinkId) -> Option<Ref> {
+    i.links.iter().find(|(l, _)| *l == link).map(|(_, r)| *r)
+}
+
+/// A run's fields: how many WAITs, how long, and what came of it, as its label writes each.
+fn run_fields(r: &Item) -> [Option<String>; 3] {
+    let schema = swd::schema();
+    ["waits", "lasted", "then"].map(|f| {
+        let f = field_of("wait-run", f);
+        r.field(f)
+            .map(|x| schema.value_text(r.id.kind, f, &x.value))
+    })
+}
+
+fn text(s: &str) -> Option<String> {
+    Some(s.to_owned())
+}
+
+#[test]
+fn a_run_of_waits_is_one_item_from_its_first_request_to_its_retry() {
+    let w = wait_to(ap_read(0xC, 0));
+    let ts = [
+        dp_read(0x0, DPIDR),
+        w,
+        w,
+        ap_read(0xC, IDR),
+        dp_read(0xC, 0),
+    ];
+    let (b, starts) = bits(&ts);
+    let items = swd_items(wires(&b, P), None);
+    let transfers = kind_of(&items, "transfer");
+    let runs = kind_of(&items, "wait-run");
+    assert_eq!(runs.len(), 1, "one run");
+    let r = runs[0];
+    let (first, retry) = (rise(starts[1], P), rise(starts[3], P));
+    assert_eq!((r.id.anchor, r.start, r.end), (first, first, Some(retry)));
+    assert_eq!(r.status, Some(Status::Complete));
+    let lasted = format!("{} ns", retry - first);
+    assert_eq!(lasted, "300 ns", "two WAITs of 15 bits, 10 ns each");
+    assert_eq!(run_fields(r), [text("2"), Some(lasted.clone()), text("OK")]);
+    assert_eq!(
+        swd::schema().heading(r),
+        format!("Read AP 0x0C: 2 WAIT in {lasted}, then OK")
+    );
+    assert_eq!(
+        r.links,
+        [
+            (link_of("wait-run", "first"), Ref::Own(transfers[1].id)),
+            (link_of("wait-run", "retry"), Ref::Own(transfers[3].id)),
+        ]
+    );
+    // Each WAIT, and each WAIT'd transfer, links to its run; the retries as before.
+    let (in_run, of_transfer) = (link_of("wait", "run"), link_of("transfer", "run"));
+    let waits = kind_of(&items, "wait");
+    assert_eq!(waits.len(), 2);
+    for x in &waits {
+        assert_eq!(x.links, [(in_run, Ref::Own(r.id))], "{:?}", x.id);
+    }
+    assert_eq!(transfers[1].links, [(of_transfer, Ref::Own(r.id))]);
+    assert_eq!(
+        transfers[2].links,
+        [
+            (swd::RETRY_OF, Ref::Own(transfers[1].id)),
+            (of_transfer, Ref::Own(r.id))
+        ]
+    );
+    assert_eq!(
+        transfers[3].links,
+        [(swd::RETRY_OF, Ref::Own(transfers[2].id))]
+    );
+    assert!(transfers[0].links.is_empty() && transfers[4].links.is_empty());
+}
+
+/// A run ends at its retry's first rise, taking that retry's acknowledge, or where the next
+/// transfer is another request, at its last WAIT'd transfer's end, not retried.
+#[test]
+fn a_run_ends_as_its_retry_does_or_not_retried() {
+    let read = ap_read(0xC, 0);
+    let write = ap_write(0x4, 0);
+    // Each case: the transfers after a DPIDR read, and each run's label (its time left out) and
+    // whether a retry ended it.
+    type Runs = Vec<(&'static str, bool)>;
+    let cases: [(Vec<T>, Runs); 4] = [
+        (
+            vec![wait_to(write), T { ack: 4, ..write }],
+            vec![("Write AP 0x04: 1 WAIT in {}, then FAULT", true)],
+        ),
+        (
+            vec![wait_to(read), T { ack: 7, ..read }],
+            vec![("Read AP 0x0C: 1 WAIT in {}, then no response", true)],
+        ),
+        (
+            vec![wait_to(read), dp_read(0x0, DPIDR)],
+            vec![("Read AP 0x0C: 1 WAIT in {}, then not retried", false)],
+        ),
+        (
+            vec![wait_to(read), wait_to(dp_read(0xC, 0)), dp_read(0xC, 0)],
+            vec![
+                ("Read AP 0x0C: 1 WAIT in {}, then not retried", false),
+                ("Read DP 0x0C: 1 WAIT in {}, then OK", true),
+            ],
+        ),
+    ];
+    for (then, want) in cases {
+        let mut ts = vec![dp_read(0x0, DPIDR)];
+        ts.extend(then);
+        let (b, starts) = bits(&ts);
+        let items = swd_items(wires(&b, P), None);
+        let transfers = kind_of(&items, "transfer");
+        let runs = kind_of(&items, "wait-run");
+        assert_eq!(runs.len(), want.len(), "{want:?}");
+        for (k, (r, &(label, retried))) in runs.iter().zip(&want).enumerate() {
+            let t = k + 1;
+            assert_eq!(r.start, rise(starts[t], P), "{label}");
+            let end = if retried {
+                rise(starts[t + 1], P)
+            } else {
+                transfers[t].end.unwrap()
+            };
+            assert_eq!(r.end, Some(end), "{label}");
+            let label = label.replace("{}", &format!("{} ns", end - r.start));
+            assert_eq!(swd::schema().heading(r), label);
+            let retry = link_to(r, link_of("wait-run", "retry"));
+            let next = Ref::Own(transfers[t + 1].id);
+            assert_eq!(retry, retried.then_some(next), "{label}");
+            let linked = link_to(transfers[t + 1], swd::RETRY_OF);
+            assert_eq!(linked.is_some(), retried, "{label}");
+        }
+    }
+}
+
+#[test]
+fn a_run_the_recording_ends_in_is_cut_short() {
+    let w = wait_to(ap_read(0xC, 0));
+    let (b, starts) = bits(&[dp_read(0x0, DPIDR), w, w]);
+    let items = swd_items(wires(&b, P), None);
+    let transfers = kind_of(&items, "transfer");
+    let runs = kind_of(&items, "wait-run");
+    assert_eq!(runs.len(), 1);
+    let r = runs[0];
+    let cause = named_in(&swd::schema().causes, "recording ends");
+    assert_eq!(
+        r.status,
+        Some(Status::Incomplete(escapement_tickwave_decode::Cause(cause)))
+    );
+    assert_eq!((r.start, r.end), (rise(starts[1], P), transfers[2].end));
+    assert_eq!(
+        run_fields(r),
+        [text("2"), None, None],
+        "how long, or how it ended, unknown"
+    );
+    assert_eq!(swd::schema().heading(r), "Read AP 0x0C: 2 WAIT");
+}
+
+/// A gap ends a run, cut short: the transfer after it isn't linked as its retry, since the gap may
+/// hold others.
+#[test]
+fn a_gap_ends_a_run_and_no_retry_is_linked_across_it() {
+    let w = wait_to(ap_read(0xC, 0));
+    let (mut b, starts) = bits(&[dp_read(0x0, DPIDR), w]);
+    let resume = b.len();
+    b.extend(bits(&[ap_read(0xC, IDR)]).0);
+    let gap = Span {
+        start: rise(resume - 4, P),
+        end: rise(resume + 4, P),
+    };
+    let mut wire = wires(&b, P);
+    wire.lines[1].gaps.push(gap);
+    let items = swd_items(wire, None);
+    let transfers: Vec<&Item> = items
+        .iter()
+        .filter(|i| i.id.kind == swd::TRANSFER)
+        .collect();
+    assert_eq!(transfers.len(), 3);
+    assert_eq!(
+        link_to(transfers[2], swd::RETRY_OF),
+        None,
+        "a transfer after a gap is linked as the retry of a WAIT before it"
+    );
+    let runs = kind_of(&items, "wait-run");
+    assert_eq!(runs.len(), 1);
+    let cause = named_in(&swd::schema().causes, "gap");
+    assert_eq!(
+        runs[0].status,
+        Some(Status::Incomplete(escapement_tickwave_decode::Cause(cause)))
+    );
+    assert_eq!(
+        (runs[0].start, runs[0].end),
+        (rise(starts[1], P), transfers[1].end)
+    );
+    assert_eq!(run_fields(runs[0]), [text("1"), None, None]);
+}
+
+/// A run whose first WAIT is the first transfer since the decoder's start, or since a gap, may have
+/// begun before it: how many WAITs it holds and how long it lasted are unknown, and why.
+#[test]
+fn a_run_whose_first_wait_is_the_first_transfer_seen_may_have_begun_unseen() {
+    let w = wait_to(ap_read(0xC, 0));
+    let unseen = |r: &Item| {
+        let schema = swd::schema();
+        let why = named_in(&schema.reasons, "may have begun");
+        let unknown = Some(Value::Unknown {
+            reason: escapement_tickwave_decode::Reason(why),
+            needs: None,
+        });
+        let then = schema.value_text(
+            r.id.kind,
+            field_of("wait-run", "then"),
+            &value(r, field_of("wait-run", "then")).unwrap(),
+        );
+        (value(r, field_of("wait-run", "waits")) == unknown)
+            && (value(r, field_of("wait-run", "lasted")) == unknown)
+            && then == "OK"
+    };
+    // From the recording's start.
+    let (b, _) = bits(&[w, w, ap_read(0xC, IDR)]);
+    let runs: Vec<Item> = (kind_of(&swd_items(wires(&b, P), None), "wait-run").into_iter())
+        .cloned()
+        .collect();
+    assert!(runs.len() == 1 && unseen(&runs[0]), "{runs:?}");
+    // From a start inside the recording, as a window ahead of the pass reads it.
+    let ts = [dp_read(0x0, DPIDR), w, w, ap_read(0xC, IDR)];
+    let (b, starts) = bits(&ts);
+    let local = rise(starts[2], P) - P;
+    let runs: Vec<Item> = (kind_of(&swd_items(wires(&b, P), Some(local)), "wait-run").into_iter())
+        .cloned()
+        .collect();
+    assert!(runs.len() == 1 && unseen(&runs[0]), "{runs:?}");
+    assert_eq!(runs[0].start, rise(starts[2], P), "the first WAIT it saw");
+    // After a gap.
+    let (mut b, _) = bits(&[dp_read(0x0, DPIDR)]);
+    let resume = b.len();
+    b.extend(bits(&[w, ap_read(0xC, IDR)]).0);
+    let mut wire = wires(&b, P);
+    wire.lines[1].gaps.push(Span {
+        start: rise(resume - 4, P),
+        end: rise(resume + 4, P),
+    });
+    let runs: Vec<Item> = (kind_of(&swd_items(wire, None), "wait-run").into_iter())
+        .cloned()
+        .collect();
+    assert!(runs.len() == 1 && unseen(&runs[0]), "{runs:?}");
+}
+
+/// Runs retried, failed, not retried and cut short by the recording's end.
+fn runs() -> Vec<T> {
+    let (read, write) = (ap_read(0xC, 0), ap_write(0x4, 0x2000_0000));
+    vec![
+        dp_read(0x0, DPIDR),
+        wait_to(read),
+        wait_to(read),
+        wait_to(read),
+        ap_read(0xC, IDR),
+        wait_to(write),
+        T { ack: 4, ..write },
+        wait_to(read),
+        dp_read(0x0, DPIDR),
+        wait_to(read),
+        wait_to(read),
+    ]
+}
+
+#[test]
+fn a_state_restored_inside_a_run_decodes_the_rest_as_an_unbroken_run_does() {
+    let (b, _) = bits(&runs());
+    for (window, every) in [(3, 1), (7, 1), (50, 1), (50, 3), (1000, 1)] {
+        let want = decoded(wires(&b, P), window);
+        let (mut h, a, written) = swapped(wires(&b, P), window, every);
+        run(&mut h);
+        assert_eq!(
+            a.map(|x| h.store(x).counts),
+            want,
+            "windows of {window}, every {every}"
+        );
+        assert_eq!(of(&h, a[0], kind("wait-run")).len(), 4);
+        assert!(!written[0].lock().unwrap().is_empty());
+    }
+    let (mut h, [s, ..], written) = swapped(wires(&b, P), 7, 1);
+    run(&mut h);
+    let written = written[0].lock().unwrap();
+    refuses_broken_states(&swd::Swd::restorer(7), h.settings(s), &written);
+}
+
+/// A run's length reads in the unit its size takes, its digits exact.
+#[test]
+fn a_runs_length_reads_in_the_unit_its_size_takes() {
+    let w = wait_to(ap_read(0xC, 0));
+    // Each WAIT is 15 bits: a period, how many WAITs, and the label's middle.
+    for (period, waits, want) in [
+        (10, 1, "1 WAIT in 150 ns"),
+        (100, 1, "1 WAIT in 1.5 µs"),
+        (1000, 70, "70 WAIT in 1.05 ms"),
+    ] {
+        let mut ts = vec![dp_read(0x0, DPIDR)];
+        ts.extend(vec![w; waits]);
+        ts.push(ap_read(0xC, IDR));
+        let (b, _) = bits(&ts);
+        let items = swd_items(wires(&b, period), None);
+        let runs = kind_of(&items, "wait-run");
+        assert_eq!(runs.len(), 1);
+        let want = format!("Read AP 0x0C: {want}, then OK");
+        assert_eq!(swd::schema().heading(runs[0]), want);
+    }
+}
+
+/// An unseen run's heading keeps its request, and how it ended where it did, though its count
+/// and length are unknown.
+#[test]
+fn an_unseen_runs_heading_keeps_its_request_and_how_it_ended() {
+    let w = wait_to(ap_read(0xC, 0));
+    for (ts, want) in [
+        (
+            vec![w, w, ap_read(0xC, IDR)],
+            "Read AP 0x0C: WAIT run, then OK",
+        ),
+        (vec![w, w], "Read AP 0x0C: WAIT run"),
+    ] {
+        let (b, _) = bits(&ts);
+        let items = swd_items(wires(&b, P), None);
+        let runs = kind_of(&items, "wait-run");
+        assert_eq!(runs.len(), 1);
+        assert_eq!(swd::schema().heading(runs[0]), want);
+    }
+}
+
+/// A known run's box draws, at each width, the label its count's labels give: the labels that
+/// keep an unseen run's request and outcome come after those, so a known run whose count label
+/// doesn't fit doesn't reach them either. Widths in characters stand in for a view's.
+#[test]
+fn a_known_runs_label_at_each_width_is_one_its_count_gives() {
+    use escapement_tickwave_decode::{Label, LabelPiece};
+    let w = wait_to(ap_read(0xC, 0));
+    let (b, _) = bits(&[dp_read(0x0, DPIDR), w, w, ap_read(0xC, IDR)]);
+    let items = swd_items(wires(&b, P), None);
+    let mut run = kind_of(&items, "wait-run")[0].clone();
+    let schema = swd::schema();
+    let waits = field_of("wait-run", "waits");
+    // A known run's labels: those naming its count, and the bare fallback.
+    let counted = |l: &Label| {
+        l.0.contains(&LabelPiece::Field(waits))
+            || (l.0.iter()).all(|p| matches!(p, LabelPiece::Text(_)))
+    };
+    for count in [2, 999, 999_999, 999_999_999] {
+        let f = run.fields.iter_mut().find(|f| f.field == waits).unwrap();
+        f.value = Value::Word {
+            value: count,
+            bits: 64,
+        };
+        let texts = |keep: &dyn Fn(&Label) -> bool| -> Vec<String> {
+            (schema.labels(run.id.kind).iter())
+                .filter(|l| l.applies(&run) && keep(l))
+                .map(|l| schema.label_text(l, &run))
+                .collect()
+        };
+        let (all, known) = (texts(&|_| true), texts(&counted));
+        assert!(all.len() > known.len(), "{all:?}");
+        for width in 0..=80 {
+            let fit = |t: &[String]| t.iter().find(|x| x.chars().count() <= width).cloned();
+            assert_eq!(fit(&all), fit(&known), "{count} WAIT at {width} characters");
+        }
+    }
+}
+
+/// A run after a transfer the decoder dropped may have begun with that transfer: how many WAITs
+/// it holds is unknown, as after a gap.
+#[test]
+fn a_run_after_a_dropped_transfer_may_have_begun_unseen() {
+    use escapement_tickwave_decode::{Cause, Id, Op, Out, Reason};
+    let wait = |anchor| swd::Transfer {
+        anchor,
+        ap: true,
+        read: true,
+        address: 0xC,
+        ack: 2,
+        word: None,
+        parity: None,
+        turnaround: 1,
+        data_phase: false,
+    };
+    let rises = |from: Tick| -> Vec<swd::Rise> {
+        (0..13)
+            .map(|k| swd::Rise::new(from + k * P, false))
+            .collect()
+    };
+    let mut track = swd::Track::default();
+    let mut out = Out::default();
+    track.emit(&wait(1_000), None, 0, &rises(1_000), &[], &mut out);
+    track.dropped(1_200, &mut out);
+    track.emit(&wait(1_400), None, 0, &rises(1_400), &[], &mut out);
+    track.finish(&mut out);
+    let schema = swd::schema();
+    let run = |anchor| Id::new(kind("wait-run"), anchor);
+    let closed = |id: Id| {
+        (out.ops.iter()).find_map(|op| match op {
+            Op::Close { id: i, status, .. } if *i == id => Some(*status),
+            _ => None,
+        })
+    };
+    let dropped = Cause(named_in(&schema.causes, "transfer after it"));
+    assert_eq!(closed(run(1_000)), Some(Status::Incomplete(dropped)));
+    let ends = Cause(named_in(&schema.causes, "recording ends"));
+    assert_eq!(closed(run(1_400)), Some(Status::Incomplete(ends)));
+    let waits = field_of("wait-run", "waits");
+    let set = (out.ops.iter()).find_map(|op| match op {
+        Op::Set {
+            id, field, value, ..
+        } if *id == run(1_400) && *field == waits => Some(value.clone()),
+        _ => None,
+    });
+    let why = Reason(named_in(&schema.reasons, "may have begun"));
+    assert_eq!(
+        set,
+        Some(Value::Unknown {
+            reason: why,
+            needs: None
+        }),
+        "a run after a dropped transfer may have begun with it"
+    );
 }

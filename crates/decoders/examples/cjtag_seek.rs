@@ -4,34 +4,49 @@
 //! window's.
 //!
 //! `cargo run --release -p escapement-tickwave-decoders --example cjtag_seek -- REC [AT_S]
-//! [WINDOW_US] [EVERY_MS] [BUDGET_MIB] [WITHOUT] [EVENTS]`; WITHOUT 0 skips the run from the
-//! start, and EVENTS spaces checkpoints by that many observations too.
+//! [WINDOW_US] [EVERY_MS] [BUDGET_MIB] [WITHOUT] [EVENTS]`
 
 #[path = "check/mod.rs"]
 mod check;
 
+use clap::Parser;
 use escapement_tickwave_decode::{
     Host, InputSpec, Keeping, Seek, Source, Span, Tick, name, wire::WireSource,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_view::{Cache, Recording};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-fn arg(n: usize, default: f64) -> f64 {
-    std::env::args()
-        .nth(n)
-        .and_then(|a| a.parse().ok())
-        .unwrap_or(default)
+#[derive(Parser)]
+struct Args {
+    rec: PathBuf,
+    /// The window's start, in seconds.
+    #[arg(default_value_t = 25.0)]
+    at_s: f64,
+    /// The window's length, in microseconds.
+    #[arg(default_value_t = 1000.0)]
+    window_us: f64,
+    /// The checkpoints' spacing in input, in milliseconds.
+    #[arg(default_value_t = 20.0)]
+    every_ms: f64,
+    /// What the checkpoints may hold, in MiB.
+    #[arg(default_value_t = 64.0)]
+    budget_mib: f64,
+    /// 0 skips the run from the start.
+    #[arg(default_value_t = 1)]
+    without: u8,
+    /// Spaces the checkpoints by this many observations too, where not 0.
+    #[arg(default_value_t = 0)]
+    events: u64,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::args()
-        .nth(1)
-        .ok_or("usage: cjtag_seek REC [AT_S] [WINDOW_US] [EVERY_MS] [BUDGET_MIB]")?;
+    let args = Args::parse();
     let (at_s, window_us, every_ms, budget_mib) =
-        (arg(2, 25.0), arg(3, 1000.0), arg(4, 20.0), arg(5, 64.0));
-    let file = std::fs::File::open(&path)?;
+        (args.at_s, args.window_us, args.every_ms, args.budget_mib);
+    let file = std::fs::File::open(&args.rec)?;
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20))?);
     let tb = rec.timebase();
     let per_s = tb.num() as f64 / tb.den() as f64;
@@ -43,8 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let every = ticks(every_ms * 1e-3);
     let budget = (budget_mib * 1048576.0) as usize;
-    let without = arg(6, 1.0) != 0.0;
-    let events = arg(7, 0.0) as u64;
+    let (without, events) = (args.without != 0, args.events);
 
     let lines = vec![
         rec.channel("TCKC").ok_or("no TCKC")?,

@@ -301,3 +301,124 @@ fn the_demo_reads_each_face_from_the_site_tokens() {
     assert_eq!(day.palette.wash, wash([0x11, 0x17, 0x1d]));
     assert_eq!(night.palette.wash, wash([0xe6, 0xeb, 0xee]));
 }
+
+/// Pictures of decoded tracks zoomed out, in the day and the night face: swd-long's whole capture
+/// from its record, and the SWD fixture's traffic, each row of a track where its items start and
+/// the parts row where they start together.
+///
+///     TICKWAVE_SHOTS=DIR cargo test -p escapement-tickwave-egui --features decode --test shots \
+///         -- --ignored decoded
+///
+/// It reads web/fixtures' records, which `web/scripts/generate.ts` writes.
+#[cfg(feature = "decode")]
+#[test]
+#[ignore = "renders decoded tracks with wgpu into TICKWAVE_SHOTS"]
+fn decoded() {
+    use escapement_tickwave_decode::recipe::Recipe;
+    use escapement_tickwave_egui::{Decode, DecodeOptions, DecodeState, Place, Progress};
+    use std::sync::Arc;
+    struct Decoded {
+        host: Host,
+        decode: Decode,
+        decoded: DecodeState,
+    }
+    let dir = PathBuf::from(std::env::var("TICKWAVE_SHOTS").expect("TICKWAVE_SHOTS"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let web = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures");
+    let swd = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../decoders/recipes/swd.toml"),
+    )
+    .unwrap();
+    for (name, file, window) in [
+        ("decoded-swd-long-whole", "swd-long.record.tickwave", None),
+        (
+            "decoded-swd-traffic",
+            "decoding.record.tickwave",
+            Some(376_000_000..390_000_000),
+        ),
+    ] {
+        let path = web.join(file);
+        let host = Host {
+            viewer: None,
+            state: {
+                let mut state = ViewState::default();
+                if let Some(w) = &window {
+                    state.window = Window::At(w.clone());
+                }
+                state
+            },
+            face: series_face(false),
+            trace: 0,
+            flag: None,
+            lanes: Vec::new(),
+        };
+        let ctx = egui::Context::default();
+        let open = {
+            let path = path.clone();
+            move || {
+                let file = std::fs::File::open(&path)?;
+                Ok(Arc::new(escapement_tickwave_egui::view::Recording::open(
+                    Arc::new(file),
+                    escapement_tickwave_egui::view::Cache::new(64 << 20),
+                )?))
+            }
+        };
+        let decode = Decode::start(
+            &ctx,
+            DecodeOptions::default(),
+            escapement_tickwave_decoders::recipe::registry(),
+            Recipe::parse(&swd).unwrap(),
+            open,
+        );
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(SIZE.x, 560.0))
+            .wgpu()
+            .build_ui_state(
+                |ui, d: &mut Decoded| {
+                    let Some(viewer) = &d.host.viewer else { return };
+                    ui.painter()
+                        .rect_filled(ui.ctx().content_rect(), 0.0, d.host.face.page);
+                    let graph = Graph::lanes_only(viewer, &mut d.host.state, &d.host.face.palette)
+                        .motion(false)
+                        .lanes(&d.host.lanes)
+                        .decoded(&d.decode, &mut d.decoded)
+                        .panel(Place::Beside(360.0));
+                    ui.add(graph);
+                },
+                Decoded {
+                    host,
+                    decode,
+                    decoded: DecodeState::default(),
+                },
+            );
+        let viewer = Viewer::open(&h.ctx, &path).unwrap();
+        let lanes = viewer.recording(|r| ["SWCLK", "SWDIO"].map(|c| r.channel(c).unwrap()));
+        h.state_mut().host.lanes = lanes.to_vec();
+        h.state_mut().host.viewer = Some(viewer);
+        for _ in 0..4000 {
+            h.step();
+            let d = h.state();
+            let answered = d.host.viewer.as_ref().unwrap().answer().is_some();
+            let done = matches!(d.decode.progress(), Progress::Running(r)
+                if r.iter().all(|x| x.finished.is_some()));
+            if answered && done {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        for _ in 0..30 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for night in [false, true] {
+            h.state_mut().host.face = series_face(night);
+            h.ctx.set_visuals(tokens::visuals(&h.state().host.face));
+            h.run_steps(4);
+            let face = if night { "night" } else { "day" };
+            h.render()
+                .unwrap()
+                .save(dir.join(format!("{name}-{face}.png")))
+                .unwrap();
+        }
+    }
+}

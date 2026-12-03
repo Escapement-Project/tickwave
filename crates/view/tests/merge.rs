@@ -21,7 +21,7 @@ static NEVER: AtomicBool = AtomicBool::new(false);
 fn budget(items: usize) -> Budget {
     Budget {
         items,
-        block_bytes: u32::MAX,
+        ..Budget::LARGE
     }
 }
 
@@ -48,10 +48,7 @@ fn digital(source: u32, edges: Vec<i64>, end: i64, gaps: Vec<Gap>) -> Channel {
             edges: Box::new(edges.into_iter()),
             gaps,
         }),
-        shaping: Shaping {
-            kept: Some(model::Kept { from: 0, to: end }),
-            ..Shaping::default()
-        },
+        shaping: Shaping::default().with_kept(Some(model::Kept { from: 0, to: end })),
     }
 }
 
@@ -411,8 +408,8 @@ fn a_cancelled_or_refused_merge_stays_where_it_was() {
         Err(Error::Cancelled)
     ));
     let small = Budget {
-        items: usize::MAX,
         block_bytes: 0,
+        ..Budget::LARGE
     };
     assert!(matches!(
         m.next(&r, 50, &small, &NEVER, &mut out),

@@ -1,42 +1,48 @@
 # escapement-tickwave-view
 
-The viewer's logic apart from the drawing, for a native renderer and later the web. It opens a
-recording, finished or still being written, and answers what a view asks of it: each channel's
-pixel columns, single samples once there are few enough, the overview strip, statistics over an
-interval, and the markers. It also has the web viewer's readouts with exact digits, times, value
-scale, time axis and point probes.
+This crate is the viewer's logic apart from the drawing, for a native renderer and later the web. It
+opens a recording, finished or still being written, and answers what a view asks of it: each
+channel's pixel columns, single samples once there are few enough, the overview strip, statistics
+over an interval, and the markers. It also has the web viewer's readouts with exact digits, times,
+value scale, time axis and point probes.
 
 ## A recording and a query
 
 `Recording::open` reads a finished file's trailer and footer, from any `Bytes`: a file, or bytes in
 memory. Nothing else is read until a query asks for it. A channel's strip is decoded when it is
-first drawn. A query reads only the index pages that place the blocks and overview blocks its
-span covers, directory pages included. Where a channel has more than 64 gaps or breaks, its list
-is in pages too: a query, statistics, `edges` and `index_at` read only the list pages their span
-needs, and each block a query decodes is checked against the entries its own ticks need.
-`runs` and `known` read the whole list. A finished file's markers are read a range at a time:
-`markers` reads the annotation parts its range meets and the bundle's hand-written file, and
-`try_markers` reads the same and says why they don't read, where they don't. `markers_span`, and
-the extent with it, take their span from the parts table, no part read. `roles` gives the paint
-roles the sidecar declares, in order, and `stored_view` its stored view (ANNOTATIONS.md, "Roles"
-and "The stored view"): both read the bundle alone, or a host's sidecar. `paints` gives every
-annotation that paints over a span with a declared role, from the parts the span meets, and a
-query's `MarkerQuery::paints` asks for those over its columns. A query's `strip` and `fallbacks` ask
-for channels' columns over the whole extent, which a host draws past `around` while a newer answer
-is on the way; each comes with the parts outside `around` of the columns `around` cuts, read again
-on their own (`StripAnswer::cut`). A finished recording keeps the last eight it read, so a query
-asking the same channel in as many columns takes them again without reading; only their cut parts,
-which follow `around`, are read each query. A hand-written `ref` shows once every part is read, as
-`load_markers`, `marker_count`, `markers_left_out` and a query's marker list read them;
-`load_markers` says why they don't read, where they don't. A channel this version can't read keeps
-its place and name as `ChannelKind::Unavailable`, and a marker that names it is left out.
-`Recording::live` reads a file a writer in the same process is still writing, through the
-writer's `Snapshot`, and `Recording::update` takes each newer snapshot, reading only what the
-writer added since and decoding only the blocks it hasn't yet, and of the open block only what it
-gained since. Its cost follows those, not the recording's length. Its length is the later of where
-the writer's data ends and the writer's promise, so a heartbeat's promise moves it on with no new
-data, and the digital channels are known to it, as in the file cut there and repaired. A file cut
-off by a crash is `Error::Unfinished`; the format crate's Recutter repairs it.
+first drawn. A query reads only the index pages that place the blocks and overview blocks its span
+covers, directory pages included. Where a channel has more than 64 gaps or breaks, its list is in
+pages too: a query, statistics, `edges` and `index_at` read only the list pages their span needs,
+and each block a query decodes is checked against the entries its own ticks need. `runs` and `known`
+read the whole list.
+
+A finished file's markers are read a range at a time. `markers` reads the annotation parts its range
+meets and the bundle's hand-written file, and `try_markers` reads the same and says why they don't
+read, where they don't. `markers_span`, and the extent with it, take their span from the parts
+table, with no part read. `roles` gives the paint roles the sidecar declares, in order, and
+`stored_view` its stored view (ANNOTATIONS.md, "Roles" and "The stored view"): both read the bundle
+alone, or a host's sidecar. `paints` gives every annotation that paints over a span with a declared
+role, from the parts the span meets, and a query's `MarkerQuery::paints` asks for those over its
+columns. A hand-written `ref` shows once every part is read, as `load_markers`, `marker_count`,
+`markers_left_out` and a query's marker list read them, and `load_markers` says why they don't read,
+where they don't.
+
+A query's `strip` and `fallbacks` ask for channels' columns over the whole extent, which a host
+draws past `around` while a newer answer is on the way. Each comes with the parts outside `around`
+of the columns `around` cuts, read again on their own (`StripAnswer::cut`). A finished recording
+keeps the last eight it read, so a query asking the same channel in as many columns takes them again
+without reading, and only their cut parts, which follow `around`, are read each query.
+
+A channel this version can't read keeps its place and name as `ChannelKind::Unavailable`, and a
+marker that names it is left out.
+
+`Recording::live` reads a file a writer in the same process is still writing, through the writer's
+`Snapshot`. `Recording::update` takes each newer snapshot, reading only what the writer added since
+and decoding only the blocks it hasn't yet, and of the open block only what it gained since. Its
+cost follows those, not the recording's length. Its length is the later of where the writer's data
+ends and the writer's promise, so a heartbeat's promise moves it on with no new data, and the
+digital channels are known to it, as in the file cut there and repaired. A file cut off by a crash
+is `Error::Unfinished`; the format crate's Recutter repairs it.
 
 Index pages, decoded blocks and overview blocks go in a `Cache`, which a recording's snapshots
 share. A query holds what it takes until it ends, so it decodes each block once, however many of
@@ -61,35 +67,47 @@ states an analog channel's samples in them, its methods place them on the axis, 
 the source's `m`, origin and the channel's offset, for a readout exact to the source's tick.
 
 `Recording::query` answers a `Query`: a window in ticks, its columns, the channels drawn, the
-statistics and the markers. A caller builds it with `Query::new(window, columns)` and sets the
-rest, the markers from `MarkerQuery::default()`; neither is built as a literal outside the crate,
-so a later version can add a field. The columns cover the window and one width either side, so a
-pan has columns to draw while its own answer is on the way. A column takes the coarsest overview
-level no wider than it among its channel's levels, or the samples and edges themselves below the
-finest. A digital channel's columns read at most 2,097,152 edges, as the browser's rows do: where a
-finished recording's index counts more, as a burst far busier than the rest of a long capture can
-hold, they take the finest level until the window narrows enough. An analog trace draws no line
-across a break. A column that touches a span the instrument lost is pale: the samples lost at a
-break, and those lost before a channel's first sample and after its last. The extent reaches over
-those, so statistics count them as time no sample measured.
+statistics and the markers. Build it with `Query::new(window, columns)` and set the rest, the
+markers from `MarkerQuery::default()`. Neither can be built as a literal outside the crate, so a
+later version can add a field. The columns cover the window and one width either side, so a pan has
+columns to draw while its own answer is on the way. A column takes the coarsest overview level no
+wider than it among its channel's levels, or the samples and edges themselves below the finest. A
+digital channel's columns read at most 2,097,152 edges, as the browser's rows do: where a finished
+recording's index counts more, as a burst far busier than the rest of a long capture can hold, they
+take the finest level until the window narrows enough. An analog trace draws no line across a break.
+A column that touches a span the instrument lost is pale: the samples lost at a break, and those
+lost before a channel's first sample and after its last. The extent reaches over those, so
+statistics count them as time no sample measured.
 
-A window that follows a recording as it is written asks for `Query::aligned` columns: each a
-whole number of ticks, ⌈width / columns⌉, from tick 0, so every window as wide shares them. The
-window's end moves on to the end of its column, and `around` starts on a multiple of a window's
-columns, two windows back, so it moves a window at a time. `Recording::extend` answers such a
-query from the answer to the one before it: it keeps the columns before the first tick the
-snapshots since then changed, works out the rest, and gives exactly what `query` would, but for
-the fallbacks. It keeps a digital channel's held fallback, over the extent it had, where what a
-host draws of it is as it was: the extent starts where it did and still ends inside `around`, and
-nothing before `around` changed. So a followed recording's lanes are not read over the whole
-extent at each snapshot. The strip is worked out again, as it shows the extent growing. A writer
+For a probe, a digital channel the query draws also comes with two things. One is its edges, one
+`SpanEdges` for each known span `around` meets, where its columns were read from the edges
+themselves and there are no more of them than columns: a pulse is measured from them. The other is
+its busy columns read from an overview alone (`Crowded`), and the bounds a column's buckets give,
+worked out when a probe reads that column: a crowded pixel's edges and its share of time high. A
+strip, a fallback, a cut and a sketch come with neither. The answer and the types in it are
+`non_exhaustive`: a host reads them and builds none, so a later version can add a field.
+
+A window that follows a recording as it is written asks for `Query::aligned` columns: each a whole
+number of ticks, ⌈width / columns⌉, from tick 0, so every window as wide shares them. The window's
+end moves on to the end of its column, and `around` starts on a multiple of a window's columns, two
+windows back, so it moves a window at a time. `Recording::extend` answers such a query from the
+answer to the one before it: it keeps the columns before the first tick the snapshots since then
+changed, works out the rest, and gives exactly what `query` would, but for the fallbacks. It keeps a
+digital channel's held fallback, over the extent it had, where what a host draws of it is as it was:
+the extent starts where it did and still ends inside `around`, and nothing before `around` changed.
+So a followed recording's lanes are not read over the whole extent at each snapshot. The strip is
+worked out again, as it shows the extent growing.
+
+`Recording::extend` also answers a query that isn't aligned where its window hasn't moved, as a
+window the reader set doesn't move between snapshots: its columns sit at the same ticks. A writer
 takes each channel's items in that channel's order, so one channel can lag the others: past a
-channel's promise its columns are provisional. A channel changes from the earlier of its promise
-in the snapshot before and the length then, or from the start of a gap reported since, which can
-lie further back. It declines where it can't, and the caller queries whole: the query asks
-anything else, the window moved back or by more than its width, `around`'s start moved on, or the
-answer is another recording's or older than the 64 snapshots whose changes a recording keeps.
-Every answer names the recording and snapshot it was made from.
+channel's promise its columns are provisional. A channel changes from the earlier of its promise in
+the snapshot before and the length then, or from the start of a gap reported since, which can lie
+further back. It declines where it can't, and the caller then queries whole. It can't where the
+query asks anything else; where the window moved back, or by more than its width, or at all where it
+isn't aligned; where `around`'s start moved on; or where the answer is another recording's, or older
+than the 64 snapshots whose changes a recording keeps. Every answer names the recording and snapshot
+it was made from.
 
 `Recording::statistics` counts each sample whose time covers part of the interval, one that starts
 before it included, and weights its value by the time it covers there, exactly: the measured time
@@ -107,28 +125,31 @@ runs start, and the samples lost. Each comes in source order, with its source ti
 among the channel's items, a batch at a time up to a bound. A cursor resumes from that place, so
 two edges at one tick of the axis are neither lost nor repeated.
 
-`Merge` puts several channels' observations in one exact order, whatever their sources' mappings:
-it orders them by exact time on the axis, not by rounded ticks. Observations from different
-channels at the same exact time come out as one group, in no order; a decoder that needs an order
-states its own rule. Timer queries sample the channels at an exact time.
+`Merge` puts several channels' observations in one exact order, whatever their sources' mappings: it
+orders them by exact time on the axis, not by rounded ticks. Observations from different channels at
+the same exact time come out as one group, in no order, so a decoder that needs an order states its
+own rule. Timer queries sample the channels at an exact time.
 
 Cursors read through the recording's own reads and cache, so a block a decoder reads is one the
-graph can draw from, and a channel's gaps or breaks in list pages are read a page at a time. A
-cursor reads only the recording it was made from; given another, a call returns
-`Error::OtherRecording`. On a live recording, a cursor carries on across `Recording::update` and
-reports only what is settled: nothing the writer can still add comes before what it has reported.
+graph can draw from, and a channel's gaps or breaks in list pages are read a page at a time. A read
+whose `Budget` doesn't `keep` leaves the blocks it decodes out of the cache, so a reader that passes
+each block once, as a decode's forward pass does, crowds no other reader's out. A read that needs a
+block such a cursor still holds takes it from the cursor, and keeps it. A cursor reads only the
+recording it was made from; given another, a call returns `Error::OtherRecording`. On a live
+recording, a cursor carries on across `Recording::update` and reports only what is settled: nothing
+the writer can still add comes before what it has reported.
 
 ## Modules
 
 | Module | Ports | Holds |
 | --- | --- | --- |
-| `readouts` | `web/src/readouts.ts` | intervals, rates, periods, values and counts, with the digits their source carries, in exact arithmetic; `format_code` for an `int` channel's code, exactly |
+| `readouts` | `web/src/readouts.ts` | intervals, rates, periods, values and counts, with the digits their source carries, in exact arithmetic held to i128, a figure past it reading – as the web's does; `format_code` for an `int` channel's code, exactly |
 | `time` | `web/src/time.ts` | a time written as ticks or as a decimal with a unit, to ticks |
 | `scale` | `web/src/render/scale.ts` | an analog row's value range: its limits, zoom, move, fit and labels |
 | `axis` | `web/src/render/axis.ts` | the time axis's labelled ticks |
 | `columns` | `web/src/render/columns.ts` | what each pixel column of a row shows, from edges, samples or overview buckets, and a digital column's edges and time high |
 | `shade` | `web/src/render/shade.ts` | how a digital column with edges reads: the edges a density stands for, the band's opacity from the edge rate on one fixed scale, a lone edge's stroke, each level's rail from its share of the time, and each column's look: a stroke, or a run's band and rails |
-| `probe` | `web/src/probe.ts` | the pulse around a tick, its figures, an analog channel at a pixel, and the searches for a pulse's edges |
+| `probe` | `web/src/probe.ts` | the pulse around a tick, its figures, a crowded pixel's edges and share high with their figures, a channel's known span around a tick, an analog channel at a pixel, and the searches for a pulse's edges |
 | `runs` | `web/src/source.ts` | which sample sits at or around a tick, where a sample's time ends, and a break's lost samples |
 | `spans` | `web/src/source.ts` | where a channel's data lies, between its gaps or across its runs |
 | `roles` | `web/src/roles.ts` | a paint role's look, field by field from the host's setting, held to a declaration's bounds, then its declaration, and for its colour its place; which role draws each stretch of a row; and where a dash's phase starts |
@@ -144,6 +165,7 @@ Opening a recording, each query and sketch, each channel drawn, the strip, stati
 decoded, and every page, list, strip, bundle and annotation part read are `tracing` spans at
 debug level, so a host's subscriber shows where a view's time goes.
 
-`examples/synth.rs` writes a recording laid out as verge's energy captures are, and
-`examples/timing.rs` times opening one and a view's queries of it. With `--trace FILE` it writes
-every span as a Chrome trace, and `--view` and `--how` run one case alone for a profiler.
+`examples/synth.rs` writes a recording with V and I samples, a range flag, `under_range` and DIO
+lanes, as verge's energy captures have when they record DIO pins, and `examples/timing.rs` times
+opening one and a view's queries of it. With `--trace FILE` it writes every span as a Chrome trace,
+and `--view` and `--how` run one case alone for a profiler.

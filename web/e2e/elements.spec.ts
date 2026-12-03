@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { fromMenu } from "./menus.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const SIDECAR = "../../fixtures/identify-swd.annotations.toml";
@@ -44,6 +45,30 @@ test("another sidecar for the same recording draws its own lane", async ({ page 
   await expect.poll(() => drawn(view)).toBeLessThan(withLane - 40);
   await view.evaluate((v, s) => v.setAttribute("annotations", s), SIDECAR);
   await expect.poll(() => drawn(view)).toBe(withLane);
+});
+
+// identify-swd's 16 WAITs run from 379.065 to 389.292 ms, the first at 379.065159 ms.
+test("from no place among the annotations, next goes to the first that starts in the view or after it, and previous to the last that starts in it or before it", async ({ page }) => {
+  const count = (view: Locator) => view.locator(".steps .count");
+  const fresh = async (window: string | null) => {
+    await page.goto(`${VIEW}?open&annotations=fixtures/identify-swd.annotations.toml${window ? `&window=${encodeURIComponent(window)}` : ""}`);
+    const view = page.locator("#v");
+    await drawn(view);
+    await expect(view.locator(".kind")).toHaveValue("wait");
+    await expect(count(view)).toHaveText("– of 16");
+    return view;
+  };
+  // The whole recording: the first, and the last.
+  await (await fresh(null)).locator(".steps .next").click();
+  await expect(count(page.locator("#v"))).toHaveText("1 of 16");
+  await (await fresh(null)).locator(".steps .prev").click();
+  await expect(count(page.locator("#v"))).toHaveText("16 of 16");
+  // From 379 ms: the first, though the view's middle is past every one but the last.
+  await (await fresh("379ms 400ms")).locator(".steps .next").click();
+  await expect(count(page.locator("#v"))).toHaveText("1 of 16");
+  // Up to 380 ms: the first, the last that starts before the view's end.
+  await (await fresh("370ms 380ms")).locator(".steps .prev").click();
+  await expect(count(page.locator("#v"))).toHaveText("1 of 16");
 });
 
 test("a new recording starts without the last one's cursors or readout", async ({ page }) => {
@@ -92,19 +117,19 @@ test("a view showing some of a recording's channels goes only as far as they end
   await view.evaluate((v) => v.setAttribute("channels", "SWCLK SWDIO"));
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });
   // Zooming out stops there, and Home comes back to it.
-  await view.locator(".zoom-in").click();
-  await view.locator(".zoom-out").click();
-  await view.locator(".zoom-out").click();
+  await fromMenu(view, "toolbar", /^Zoom in/);
+  await fromMenu(view, "toolbar", /^Zoom out/);
+  await fromMenu(view, "toolbar", /^Zoom out/);
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });
-  await view.locator(".zoom-in").click();
+  await fromMenu(view, "toolbar", /^Zoom in/);
   await view.locator(".plot").focus();
   await page.keyboard.press("Home");
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });
 });
 
 test("a sidecar of a later minor version draws as this one, and its notice says what was left out without an error", async ({ page }) => {
-  const later = readFileSync("fixtures/identify-swd.annotations.toml", "utf8").replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"');
-  await page.route("**/fixtures/later.annotations.toml", (route) => route.fulfill({ contentType: "text/plain", body: `${later}\n[[decode]]\nid = "swd"\n` }));
+  const later = readFileSync("fixtures/identify-swd.annotations.toml", "utf8").replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.2"');
+  await page.route("**/fixtures/later.annotations.toml", (route) => route.fulfill({ contentType: "text/plain", body: `${later}\n[[chart]]\nid = "swd"\n` }));
   const said: string[] = [];
   page.on("console", (m) => {
     if (m.text().startsWith('<tickwave-view id="v">')) said.push(`${m.type()} ${m.text()}`);
@@ -115,7 +140,7 @@ test("a sidecar of a later minor version draws as this one, and its notice says 
   const withLane = await drawn(view);
   await expect(notice(view)).toBeHidden();
   await view.evaluate((v) => v.setAttribute("annotations", "../../fixtures/later.annotations.toml"));
-  const note = 'the TOML file: "tickwave-annotations/1.1" is newer than this reader, which leaves out decode';
+  const note = 'the TOML file: "tickwave-annotations/1.2" is newer than this reader, which leaves out chart';
   await expect(notice(view)).toHaveText(note, { timeout: 20_000 });
   expect(await drawn(view)).toBe(withLane);
   // Its hand-written and generated annotations are there: showing one that isn't would be a problem.
@@ -133,7 +158,7 @@ test("a bundled sidecar of a later minor version draws as this one, and a view's
   page.on("console", (m) => {
     if (m.type() === "warning") errors.push(m.text());
   });
-  const note = 'the TOML file: "tickwave-annotations/1.1" is newer than this reader, which leaves out decode';
+  const note = 'the TOML file: "tickwave-annotations/1.2" is newer than this reader, which leaves out chart';
   await page.goto(`${VIEW}?open&src=fixtures/later.bundle.tickwave`);
   const view = page.locator("#v");
   await expect(notice(view)).toHaveText(note, { timeout: 20_000 });
@@ -289,6 +314,96 @@ test("with the page giving the view its height, a readout appearing keeps the pl
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   // The readout takes its lines from the plot; the plot does not fall back to its own height.
   expect(await drawn(view)).toBeGreaterThan(tall - 120);
+});
+
+test("reveal() opens the view at an annotation and puts the focus on its plot once it has drawn", async ({ page }) => {
+  await page.goto(`${VIEW}?annotations=fixtures/identify-swd.annotations.toml`);
+  const view = page.locator("#v");
+  await view.evaluate((v) => (v as HTMLElement & { reveal(id: string): Promise<void> }).reveal("dpidr-read"));
+  await expect(view).toHaveAttribute("open", "");
+  expect(await view.evaluate((v) => [document.activeElement === v, v.shadowRoot!.activeElement?.getAttribute("part")])).toEqual([true, "plot"]);
+});
+
+/** A reference before a closed view at the page's foot opened by its Open, a click on its text or
+ * a tap on its inset's Open: where the plot and the panel are on screen once the view has drawn
+ * with the cited transfer selected, and the screen's height. */
+async function revealedAtTheFoot(page: Page, tap: boolean): Promise<{ plot: number[]; panel: number; screen: number }> {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`${VIEW}?src=fixtures/decoding.record.tickwave&below&near&last&cite=wire/transfer/377095057`);
+  const ref = page.locator("tickwave-ref");
+  const view = page.locator("#v");
+  if (tap) {
+    await ref.tap();
+    await ref.locator("tickwave-inset .open").tap({ timeout: 20_000 });
+  } else await ref.click();
+  await expect(view).toHaveAttribute("open", "");
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation ?? null), { timeout: 20_000 }).toBe("wire/transfer/377095057");
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  return view.evaluate((v) => {
+    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const p = v.shadowRoot!.querySelector(".panel")!.getBoundingClientRect();
+    return { plot: [Math.round(c.top), Math.round(c.bottom)], panel: Math.round(p.top), screen: window.innerHeight };
+  });
+}
+
+test("a reference's Open, with the view at the page's foot, scrolls once the view has its height: the plot in sight, and the panel's top", async ({ page }) => {
+  const at = await revealedAtTheFoot(page, false);
+  expect(at.plot[0] >= 0 && at.plot[1] <= at.screen && at.panel < at.screen, JSON.stringify(at)).toBe(true);
+});
+
+test.describe("at 390 on a touch screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("a reference's inset's Open, with the view at the page's foot, scrolls once the view has its height: the plot in sight, and the panel's top", async ({ page }) => {
+    const at = await revealedAtTheFoot(page, true);
+    expect(at.plot[0] >= 0 && at.plot[1] <= at.screen && at.panel < at.screen, JSON.stringify(at)).toBe(true);
+  });
+});
+
+test("a reference's Open with a slow load brings the opening view into sight at once, and where the reader scrolls before it has drawn, the page stays where they left it", async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  // Every read of the recording after the first waits 600 ms.
+  const tag = `stall-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
+  await page.goto(`${VIEW}?src=fixtures/decoding.record.tickwave&below&near&last&cite=wire/transfer/377095057&tag=${tag}&after=0&stall=600`);
+  const view = page.locator("#v");
+  const scrolled = () => page.evaluate(() => Math.round(window.scrollY));
+  const before = await scrolled();
+  await page.locator("tickwave-ref").click();
+  await expect.poll(scrolled).toBeGreaterThan(before);
+  expect(await view.evaluate((v) => (v as unknown as { selectedItem: unknown }).selectedItem)).toBeNull();
+  const first = await scrolled();
+  await page.mouse.wheel(0, -150);
+  await expect.poll(scrolled).toBeLessThan(first);
+  const left = await scrolled();
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation ?? null), { timeout: 30_000 }).toBe("wire/transfer/377095057");
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  expect(await scrolled()).toBe(left);
+});
+
+test("reveal() leaves the focus where the reader moved it before the view had drawn", async ({ page }, info) => {
+  // Every read of the recording waits 600 ms, so the view draws well after the click below.
+  await page.goto(`${VIEW}?annotations=fixtures/identify-swd.annotations.toml&tag=reveal-${info.project.name}-${info.repeatEachIndex}-${Date.now()}&after=0&stall=600`);
+  await page.evaluate(() => {
+    const button = Object.assign(document.createElement("button"), { id: "elsewhere", textContent: "Elsewhere" });
+    document.body.prepend(button);
+    const w = window as unknown as { revealed: Promise<void>; done: boolean };
+    w.done = false;
+    w.revealed = (document.getElementById("v") as HTMLElement & { reveal(id: string): Promise<void> }).reveal("dpidr-read").then(() => {
+      w.done = true;
+    });
+  });
+  await page.locator("#elsewhere").click();
+  expect(await page.evaluate(() => (window as unknown as { done: boolean }).done)).toBe(false);
+  await page.evaluate(() => (window as unknown as { revealed: Promise<void> }).revealed);
+  // It has drawn there, and the focus is where the reader put it.
+  const view = page.locator("#v");
+  await expect(view).toHaveAttribute("open", "");
+  // dpidr-read runs from 377,094,557 to 377,140,560 ticks; the view shows it with room either side.
+  const w = await view.evaluate((v) => (v as HTMLElement & { window: { start: number; end: number } }).window);
+  expect(w.start < 377094557 && w.end > 377140560 && w.end - w.start < 100_000).toBe(true);
+  await expect(page.locator("#elsewhere")).toBeFocused();
 });
 
 test("a reference answers Space as a button does, and its annotation describes it", async ({ page }) => {

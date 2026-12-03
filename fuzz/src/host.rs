@@ -420,9 +420,14 @@ fn definition() -> Arc<Definition> {
 
 /// The bounds the host promises, after anything: no run holds more items open than the schema
 /// allows, no inbox grows past its bound by more than one batch's deliveries, and a forward run,
-/// keeping nothing, holds no more losses than its unsettled bound and one batch's.
-fn check(h: &Host, o: &HostOptions, analyses: &[AnalysisId], windows: &[WindowId]) {
+/// keeping nothing, holds no more losses than its unsettled bound and one batch's. And an item is
+/// handed over only once it has closed.
+fn check(h: &mut Host, o: &HostOptions, analyses: &[AnalysisId], windows: &[WindowId]) {
     for &a in analyses {
+        for i in h.handed(a) {
+            let closed = i.end.is_some_and(|e| e >= i.start) && i.status.is_some();
+            assert!(closed, "{i:?} handed over open");
+        }
         let lost = h.lost(a).len();
         let most = o.recent_at_most + o.batch_ops;
         assert!(lost <= most, "{lost} losses held, past {most}");
@@ -481,6 +486,7 @@ pub fn reach(case: &HostCase) -> (escapement_tickwave_decode::Stats, usize) {
     ) else {
         return (h.stats(), 0);
     };
+    h.hand_over(wire);
     let mut derived = 0;
     let mut analyses = vec![wire];
     if let Some((pieces, script)) = &case.stacked {
@@ -503,6 +509,7 @@ pub fn reach(case: &HostCase) -> (escapement_tickwave_decode::Stats, usize) {
             &[],
             vec![],
         ) {
+            h.hand_over(s);
             analyses.push(s);
         }
     }
@@ -513,7 +520,7 @@ pub fn reach(case: &HostCase) -> (escapement_tickwave_decode::Stats, usize) {
             Control::Step(n) => {
                 for _ in 0..*n {
                     let ran = h.step();
-                    check(&h, &o, &analyses, &windows);
+                    check(&mut h, &o, &analyses, &windows);
                     if ran == Ok(false) {
                         break;
                     }
@@ -558,7 +565,7 @@ pub fn reach(case: &HostCase) -> (escapement_tickwave_decode::Stats, usize) {
                 }
             }
         }
-        check(&h, &o, &analyses, &windows);
+        check(&mut h, &o, &analyses, &windows);
     }
     if let Some(t) = held.take() {
         let _ = h.end_turn(t);
@@ -568,7 +575,7 @@ pub fn reach(case: &HostCase) -> (escapement_tickwave_decode::Stats, usize) {
             break;
         }
     }
-    check(&h, &o, &analyses, &windows);
+    check(&mut h, &o, &analyses, &windows);
     (h.stats(), derived)
 }
 

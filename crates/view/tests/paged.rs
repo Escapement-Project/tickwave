@@ -50,7 +50,7 @@ const V: usize = 0;
 const I: usize = 1;
 const D: usize = 2;
 const P: usize = 3;
-/// V and I a pair every 10 ticks, a block each: 80,000 blocks each, in 20 pages under a
+/// A sample of V and I every 10 ticks, a block each: 80,000 blocks each, in 20 pages under a
 /// directory.
 const PAIRS: u64 = 80_000;
 /// D an edge every 10 ticks, a block each: 70,001 blocks in 18 pages under a directory.
@@ -61,68 +61,43 @@ const LENGTH: i64 = 800_000;
 /// and D a digital channel at the recording's 2^6.
 fn recording() -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let analog = |name: &str, shift| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(10).unwrap(),
-            coding: AnalogCoding::Int(IntCoding::new(32, false)),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: Some(shift),
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str, shift| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                Ratio::integer(10).unwrap(),
+                AnalogCoding::Int(IntCoding::new(32, false)),
+            ),
+        )
+        .with_source_name(name.to_lowercase())
+        .with_overview_shift(Some(shift))
     };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("V", 4),
             analog("I", 8),
-            DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_overview_shift(6);
     let mut w = Writer::new(
         d,
-        WriteOptions {
-            block_bytes: 1,
-            promise_with_items: true,
-            level: 1,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_block_bytes(1)
+            .with_promise_with_items(true)
+            .with_level(1),
     )
     .unwrap();
     let mut file = w.take_output();
     w.run(V, 0, 0).unwrap();
     w.run(I, 0, 0).unwrap();
     for i in 0..PAIRS {
-        // D's edge first where it shares the pair's tick: the encoder's order.
+        // D's edge first where it shares the sample's tick: the encoder's order.
         if (i as i64) < EDGES {
             w.edge(D, 10 * i as i64).unwrap();
         }
@@ -448,34 +423,21 @@ fn marked(bundle: escapement_tickwave_format::writer::Bundle) -> Vec<u8> {
     use escapement_tickwave_format::writer::Bundle;
     let takes = matches!(bundle, Bundle::Generated { .. });
     let timebase = Ratio::integer(1000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "V".into(),
-            source_name: "v".into(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: "V".into(),
-                period: Ratio::integer(10).unwrap(),
-                coding: AnalogCoding::F32,
-                significant: None,
-                phase: None,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), AnalogCoding::F32),
+            )
+            .with_source_name("v".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     let mark = |w: &mut Writer, t: i64| {
         let serde_json::Value::Object(m) = serde_json::json!({"id": format!("m/{t}"), "start": t})
@@ -493,10 +455,7 @@ fn marked(bundle: escapement_tickwave_format::writer::Bundle) -> Vec<u8> {
     }
     mark(&mut w, 400);
     let mut file = w.take_output();
-    let finish = Finish {
-        bundle: Some(bundle),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(bundle));
     file.extend(w.finish(500, &[], finish).unwrap().tail);
     file
 }
@@ -551,12 +510,42 @@ fn a_bundled_line_that_breaks_a_rule_is_left_out_and_named_and_the_rest_are_mark
     assert!(left[2].contains("no channel \"X\""), "{left:?}");
 }
 
+/// A 1.1 sidecar's aliases of decoded items are no markers until a decode resolves them:
+/// `decoded_aliases` gives each with its place in sidecar order, bundled or given apart.
+#[test]
+fn a_sidecars_aliases_of_decoded_items_wait_for_a_decode_in_sidecar_order() {
+    use escapement_tickwave_format::writer::Bundle;
+    let plain = marked(Bundle::Files(BTreeMap::new()));
+    let footer = Footer::parse_file(&plain).unwrap();
+    let id = footer.header.content_id;
+    let mark = |id: &str, start: i64| format!("\n[[annotation]]\nid = \"{id}\"\nstart = {start}\n");
+    let hand = format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n\n[[decode]]\nid = \
+         \"edges\"\ndecoder = \"clock\"\nversion = 1\ninputs = {{ clock = \"V\" }}\n{}\n\
+         [[annotation]]\nid = \"cited\"\nref = \"edges/period/120\"\nlabel = \"a period\"\n{}",
+        mark("first", 10),
+        mark("last", 20)
+    );
+    let files = BTreeMap::from([("rec.annotations.toml".to_owned(), hand.clone())]);
+    let file = escapement_tickwave_format::bundle::bundle(&plain, &footer, files, 3).unwrap();
+    let rec = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();
+    let aliases = rec.decoded_aliases().unwrap();
+    let cited: Vec<(usize, &str, Option<&str>)> = (aliases.iter())
+        .map(|(at, a)| (*at, a.citation.as_str(), a.label.as_deref()))
+        .collect();
+    assert_eq!(cited, [(1, "edges/period/120", Some("a period"))]);
+    assert_eq!(rec.marker_count(), 2, "the two hand-written marks");
+    let apart = Recording::open(Arc::new(plain), Cache::new(1 << 20)).unwrap();
+    let apart = apart.with_sidecar(&hand, &[]).unwrap();
+    assert_eq!(apart.decoded_aliases().unwrap(), aliases);
+}
+
 /// The bundle is read once markers are asked for, not by `open` or a sketch; whether there are
 /// any is known from the footer.
 #[test]
 fn a_finished_files_markers_are_read_when_first_asked_for() {
     use escapement_tickwave_format::writer::Bundle;
-    let file = marked(Bundle::Generated { stem: "rec".into() });
+    let file = marked(Bundle::generated("rec".into()));
     let (at, _) = Footer::parse_file(&file).unwrap().bundle.unwrap();
     let bytes = Arc::new(Counted {
         bytes: file.clone(),
@@ -590,7 +579,10 @@ fn a_bundle_that_does_not_resolve_fails_only_the_queries_that_ask_for_markers() 
         .query(&markers_query(), &cancel)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("no hand-written file"), "{err}");
+    assert_eq!(
+        err,
+        "the annotations: the bundled sidecar holds 0 TOML files, not one"
+    );
     let q = {
         let mut query = markers_query();
         query.markers = MarkerQuery::default();
@@ -634,20 +626,37 @@ fn load_markers_says_why_on_every_call_and_threads_read_the_bundle_once() {
     use escapement_tickwave_format::writer::Bundle;
     let files = BTreeMap::from([("rec.verge.jsonl".to_owned(), "{}\n".to_owned())]);
     let rec = Recording::open(Arc::new(marked(Bundle::Files(files))), Cache::new(1 << 20)).unwrap();
+    // Each call says the prefix once, whether it reads the bundle or the cache.
+    let says = "the annotations: the bundled sidecar holds 0 TOML files, not one";
     for call in 0..2 {
         let err = rec
             .try_markers(0..i64::MAX, None, 10)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("no hand-written file"), "call {call}: {err}");
+        assert_eq!(err, says, "call {call}");
         let err = rec.load_markers().unwrap_err().to_string();
-        assert!(err.contains("no hand-written file"), "call {call}: {err}");
+        assert_eq!(err, says, "call {call}");
     }
     assert!(rec.markers(0..i64::MAX, None, 10).entries.is_empty());
     assert_eq!(rec.markers_span(), None);
     assert!(rec.has_markers());
     assert_eq!(rec.marker_count(), 0);
-    let file = marked(Bundle::Generated { stem: "rec".into() });
+    // A cause of another kind, the bundle record's check broken, says the prefix once too.
+    let mut file = marked(Bundle::generated("rec".into()));
+    let (at, len) = Footer::parse_file(&file).unwrap().bundle.unwrap();
+    file[(at + u64::from(len)) as usize - 1] ^= 1;
+    let rec = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();
+    let says = "the annotations: the annotation bundle record is not whole";
+    for call in 0..2 {
+        let err = rec
+            .try_markers(0..i64::MAX, None, 10)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, says, "call {call}");
+        let err = rec.load_markers().unwrap_err().to_string();
+        assert_eq!(err, says, "call {call}");
+    }
+    let file = marked(Bundle::generated("rec".into()));
     let (at, _) = Footer::parse_file(&file).unwrap().bundle.unwrap();
     let bytes = Arc::new(Slow {
         bytes: file,

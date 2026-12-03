@@ -549,6 +549,167 @@ test("a zoom step's first read goes out as the key goes down, before the next fr
   expect(reads).toBeGreaterThan(0);
 });
 
+/** swd-long's record, 200 µs in its middle, where SWD's transfers start a few microseconds apart
+ * across the whole window: its track draws them edge to edge. */
+const DECODED = "swd-long.record.tickwave&window=24000000%2024200000";
+
+/** A frame of a decoded track: where its plot reads two ticks, and which CSS pixel columns of its
+ * first lane, across the canvas, draw anything. */
+type TrackFrame = { at: number; ticks: [number, number]; xs: [number, number]; inked: string };
+
+/** The role colours the paint is drawn in, set on the view, so its pixels are told apart. */
+const ROLES = encodeURIComponent("--tickwave-role-probe: rgb(0, 0, 230); --tickwave-role-target: rgb(230, 0, 0)");
+
+/**
+ * Starts recording, each frame for `ms`, what the first decoded track's first lane draws; or, with
+ * `paint`, which columns of SWDIO's row the decode's paint draws, in the role colours `ROLES`
+ * sets. Resolves to a reader of the frames, the first drawn before the recording's first key.
+ */
+async function recordTrack(view: Locator, ms: number, paint = false): Promise<() => Promise<TrackFrame[]>> {
+  await view.evaluate((v, [ms, paint]) => {
+    const c = v.shadowRoot!.querySelector("canvas")!;
+    const ctx = c.getContext("2d")!;
+    const e = v as unknown as { tickAt(x: number): number; e2eTrack: Promise<TrackFrame[]> };
+    // The first track's first lane: under the channel rows, whose last handle sits at their foot;
+    // or SWDIO's row, between the two handles.
+    const handles = [...v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')];
+    const top = paint ? handles[0].offsetTop + 4 : handles.at(-1)!.offsetTop + 6;
+    const height = paint ? handles[1].offsetTop - handles[0].offsetTop - 8 : 12;
+    const near = (d: Uint8ClampedArray, i: number, rgb: number[]) => d[i + 3] > 200 && rgb.every((x, k) => Math.abs(d[i + k] - x) < 40);
+    const drawn = (d: Uint8ClampedArray, i: number) => (paint ? near(d, i, [0, 0, 230]) || near(d, i, [230, 0, 0]) : d[i + 3] > 40);
+    const out: TrackFrame[] = [];
+    e.e2eTrack = new Promise((resolve) => {
+      const t0 = performance.now();
+      const frame = () => {
+        const r = c.getBoundingClientRect();
+        const s = c.width / r.width;
+        const xs: [number, number] = [r.left + r.width * 0.4, r.left + r.width * 0.9];
+        const d = ctx.getImageData(0, Math.round(top * s), c.width, Math.round(height * s)).data;
+        const cols = Math.floor(r.width);
+        let inked = "";
+        for (let x = 0; x < cols; x++) {
+          let any = false;
+          for (let px = Math.round(x * s); px < Math.round((x + 1) * s) && !any; px++)
+            for (let y = 0; y < Math.round(height * s) && !any; y++) any = drawn(d, (y * c.width + px) * 4);
+          inked += any ? "1" : "0";
+        }
+        out.push({ at: performance.now(), ticks: [e.tickAt(xs[0]), e.tickAt(xs[1])], xs: [xs[0] - r.left, xs[1] - r.left], inked });
+        if (performance.now() - t0 < ms) requestAnimationFrame(frame);
+        else resolve(out);
+      };
+      requestAnimationFrame(frame);
+    });
+  }, [ms, paint] as const);
+  return () => view.evaluate((v) => (v as unknown as { e2eTrack: Promise<TrackFrame[]> }).e2eTrack);
+}
+
+/** A frame's canvas x of tick `t`, from the two ticks it read. */
+const xIn = (f: TrackFrame, t: number) => f.xs[0] + ((t - f.ticks[0]) * (f.xs[1] - f.xs[0])) / (f.ticks[1] - f.ticks[0]);
+
+/**
+ * The stretches, 6 pixels wide in the frame before the step, that drew anything there and lie in
+ * `outside` (tick ranges outside where the view is going), each with whether frame `f` draws
+ * anything in it, in its own mapping, which an ease widens or moves. A stretch out of the frame's
+ * plot, or within 2 pixels of its ends or of its range's, is left out.
+ */
+function keptOutside(before: TrackFrame, f: TrackFrame, plot: [number, number], outside: [number, number][]): boolean[] {
+  const out: boolean[] = [];
+  const tickIn = (x: number) => before.ticks[0] + ((x - before.xs[0]) * (before.ticks[1] - before.ticks[0])) / (before.xs[1] - before.xs[0]);
+  for (let x = Math.ceil(plot[0]) + 2; x + 6 <= plot[1] - 2; x += 6) {
+    if (!before.inked.slice(x, x + 6).includes("1")) continue;
+    const [a, b] = [tickIn(x), tickIn(x + 6)];
+    const range = outside.find(([lo, hi]) => a >= lo && b <= hi);
+    if (!range) continue;
+    const [fa, fb] = [xIn(f, a), xIn(f, b)];
+    if (fa < plot[0] + 2 || fb > plot[1] - 2 || fa < xIn(f, range[0]) + 2 || fb > xIn(f, range[1]) - 2) continue;
+    out.push(f.inked.slice(Math.floor(fa) - 1, Math.ceil(fb) + 1).includes("1"));
+  }
+  return out;
+}
+
+/** The plot's ends, as canvas x, in frame `f`: where it reads the window `w` it draws settled. */
+const plotOf = (f: TrackFrame, w: Span): [number, number] => [xIn(f, w.start), xIn(f, w.end)];
+
+/** Each frame from the key's on where the window drawn still shows some of `outside`: its share of
+ * the stretches drawn there before the step that it draws too. */
+function shares(frames: TrackFrame[], plot: [number, number], outside: [number, number][]): { at: number; expected: number; share: number }[] {
+  const before = frames[0];
+  return frames.slice(1).flatMap((f) => {
+    const kept = keptOutside(before, f, plot, outside);
+    if (kept.length === 0) return [];
+    return [{ at: Math.round(f.at - frames[0].at), expected: kept.length, share: kept.filter(Boolean).length / kept.length }];
+  });
+}
+
+test("through a zoom step's ease, a decoded track goes on drawing what it drew outside where the view is going, until the view draws only that", async ({ page }) => {
+  const view = await ready(page, DECODED);
+  const before = await win(view);
+  const recorded = await recordTrack(view, 400);
+  await page.keyboard.press("+");
+  const to = await win(view);
+  const frames = await recorded();
+  const plot = plotOf(frames[0], before);
+  // Outside where the view goes, either side.
+  const seen = shares(frames, plot, [
+    [before.start, to.start],
+    [to.end, before.end],
+  ]);
+  // Not vacuous: the ease shows some frames with the old window's edges in sight.
+  expect(seen.length, JSON.stringify(seen)).toBeGreaterThanOrEqual(3);
+  for (const s of seen) expect(s.share, `at ${s.at} ms: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(0.75);
+});
+
+test("through an arrow key's glide, a decoded track goes on drawing what it drew where the view leaves, until the view has left it", async ({ page }) => {
+  const view = await ready(page, DECODED);
+  for (const key of ["ArrowRight", "ArrowLeft", "Shift+ArrowRight"]) {
+    await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+    const before = await win(view);
+    const recorded = await recordTrack(view, 400);
+    await page.keyboard.press(key);
+    const to = await win(view);
+    const frames = await recorded();
+    const plot = plotOf(frames[0], before);
+    const right = to.start > before.start;
+    // The side the view leaves: where it was and is no longer going.
+    const seen = shares(frames, plot, right ? [[before.start, to.start]] : [[to.end, before.end]]);
+    expect(seen.length, `${key}: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(3);
+    for (const s of seen) expect(s.share, `${key} at ${s.at} ms: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(0.75);
+  }
+});
+
+test("through ten arrow presses quicker than the glide, as a held key's are, a decoded track goes on drawing what it drew wherever the view still shows it", async ({ page }) => {
+  const view = await ready(page, DECODED);
+  const before = await win(view);
+  const recorded = await recordTrack(view, 750);
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press("ArrowRight");
+    await page.waitForTimeout(33);
+  }
+  const frames = await recorded();
+  const plot = plotOf(frames[0], before);
+  // The glide lags a press or two behind: what it still shows of the window before the first
+  // press, only answers older than the last drew.
+  const seen = shares(frames, plot, [[before.start, before.end]]);
+  expect(seen.length, JSON.stringify(seen)).toBeGreaterThanOrEqual(10);
+  for (const s of seen) expect(s.share, `at ${s.at} ms: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(0.95);
+});
+
+test("through a zoom step's ease, the decode's paint on SWDIO goes on where it was drawn outside where the view is going", async ({ page }) => {
+  const view = await ready(page, `${DECODED}&style=${ROLES}`);
+  const before = await win(view);
+  const recorded = await recordTrack(view, 400, true);
+  await page.keyboard.press("+");
+  const to = await win(view);
+  const frames = await recorded();
+  const plot = plotOf(frames[0], before);
+  const seen = shares(frames, plot, [
+    [before.start, to.start],
+    [to.end, before.end],
+  ]);
+  expect(seen.length, JSON.stringify(seen)).toBeGreaterThanOrEqual(3);
+  for (const s of seen) expect(s.share, `at ${s.at} ms: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(0.75);
+});
+
 const INSET = "/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=attach&channels=SWCLK%20SWDIO";
 
 type Inset = { window: Span | null; zoomed: Span | null; settled(): Promise<void> };

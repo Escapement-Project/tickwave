@@ -2,7 +2,6 @@
 //! at its ends decoded; and a window's samples, with the block before it read only where a
 //! sample there reaches into it.
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -57,28 +56,15 @@ impl Counted {
 
 fn declaration(data: DeclaredKind) -> Declaration {
     let timebase = Ratio::integer(1000).unwrap();
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "C".into(),
-            source_name: "c".into(),
-            source: 0,
-            data,
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![DeclaredChannel::new("C".into(), data).with_source_name("c".into())],
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+    )
+    .with_overview_shift(4)
 }
 
 /// Every block's frame offset in `file`'s channel 0.
@@ -99,17 +85,11 @@ fn block_offsets(file: &[u8]) -> Vec<u64> {
 /// count is the edges written there.
 #[test]
 fn a_selections_edges_are_counted_from_the_index() {
-    let options = WriteOptions {
-        level: 1,
-        block_bytes: 1,
-        promise_with_items: true,
-        ..WriteOptions::default()
-    };
-    let mut w = Writer::new(
-        declaration(DeclaredKind::Digital { initial: false }),
-        options,
-    )
-    .unwrap();
+    let options = WriteOptions::default()
+        .with_level(1)
+        .with_block_bytes(1)
+        .with_promise_with_items(true);
+    let mut w = Writer::new(declaration(DeclaredKind::digital(false)), options).unwrap();
     let edges: Vec<i64> = (0..10_000).map(|k| 4 * k + k % 3).collect();
     for &t in &edges {
         w.edge(0, t).unwrap();
@@ -123,6 +103,9 @@ fn a_selections_edges_are_counted_from_the_index() {
     let rec = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     let cancel = AtomicBool::new(false);
     let truth = |a: i64, b: i64| edges.iter().filter(|&&t| a <= t && t < b).count() as u64;
+    // In all, from the header, with no block read.
+    assert_eq!(rec.edge_total(0), Some(edges.len() as u64));
+    assert_eq!(bytes.frames_read(&blocks), 0);
     for (a, b, decoded) in [
         (5, 39_000, 2),
         (-100, 50_000, 0),
@@ -152,19 +135,15 @@ fn a_selections_edges_are_counted_from_the_index() {
 /// and so is the last sample where its time reaches in.
 #[test]
 fn a_window_reads_a_neighbour_only_where_it_reaches_in() {
-    let options = WriteOptions {
-        level: 1,
-        block_bytes: 1,
-        promise_with_items: true,
-        ..WriteOptions::default()
-    };
-    let d = declaration(DeclaredKind::Analog {
-        unit: "V".into(),
-        period: Ratio::integer(10).unwrap(),
-        coding: AnalogCoding::F32,
-        significant: None,
-        phase: None,
-    });
+    let options = WriteOptions::default()
+        .with_level(1)
+        .with_block_bytes(1)
+        .with_promise_with_items(true);
+    let d = declaration(DeclaredKind::analog(
+        "V".into(),
+        Ratio::integer(10).unwrap(),
+        AnalogCoding::F32,
+    ));
     let mut w = Writer::new(d, options).unwrap();
     // Samples at 0, 10, ..., 90, then a break to 1,000, ..., 1,090.
     w.run(0, 0, 0).unwrap();
@@ -214,17 +193,11 @@ fn a_window_reads_a_neighbour_only_where_it_reaches_in() {
 /// A live recording's edges are counted from the blocks a writer holds and has written.
 #[test]
 fn a_live_recordings_edges_are_counted_as_read() {
-    let options = WriteOptions {
-        level: 1,
-        block_bytes: 1,
-        promise_with_items: true,
-        ..WriteOptions::default()
-    };
-    let mut w = Writer::new(
-        declaration(DeclaredKind::Digital { initial: false }),
-        options,
-    )
-    .unwrap();
+    let options = WriteOptions::default()
+        .with_level(1)
+        .with_block_bytes(1)
+        .with_promise_with_items(true);
+    let mut w = Writer::new(declaration(DeclaredKind::digital(false)), options).unwrap();
     let edges: Vec<i64> = (0..300).map(|k| 4 * k + k % 3).collect();
     for &t in &edges {
         w.edge(0, t).unwrap();
@@ -233,6 +206,7 @@ fn a_live_recordings_edges_are_counted_as_read() {
     let file = w.take_output();
     let rec = Recording::live(snapshot, Arc::new(file), Cache::new(1 << 20)).unwrap();
     let cancel = AtomicBool::new(false);
+    assert_eq!(rec.edge_total(0), None, "live, the header counts none");
     for (a, b) in [(0, 2000), (5, 600), (601, 602), (900, 1200)] {
         let truth = edges.iter().filter(|&&t| a <= t && t < b).count() as u64;
         let read = rec.edges(0, a, b, &cancel).unwrap().1.len() as u64;

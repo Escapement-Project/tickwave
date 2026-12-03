@@ -22,8 +22,9 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "docs"), { recursive: true });
 mkdirSync(join(out, "fixtures"), { recursive: true });
 
-// The elements, and the converter page's worker and module, as build.ts made them.
-for (const f of ["tickwave.js", "tickwave.css", "tickwave-worker.js", "tickwave.wasm", "tickwave-convert-worker.js", "tickwave-convert.wasm"]) copyFileSync(join(web, "dist", f), join(out, f));
+// The elements, the converter page's worker and module, and the decode worker and module the Open
+// page's views decode with, as build.ts made them.
+for (const f of ["tickwave.js", "tickwave.css", "tickwave-worker.js", "tickwave.wasm", "tickwave-convert-worker.js", "tickwave-convert.wasm", "tickwave-decode-worker.js", "tickwave-decode.wasm"]) copyFileSync(join(web, "dist", f), join(out, f));
 
 // The page script, which imports the elements from the tickwave.js beside it.
 await esbuild.build({
@@ -47,9 +48,11 @@ await esbuild.build({
 // The design system's files, as copied into site/, and the site's own styles.
 for (const f of ["tokens.css", "base.css", "doc.css", "face.js", "header.js", "copy.js", "doc.js", "search.js", "mark.js", "favicon-tickwave.ico", "card-tickwave.png", "site.css"]) copyFileSync(join(site, f), join(out, f));
 cpSync(join(site, "fonts"), join(out, "fonts"), { recursive: true });
+// The docs' figures (scripts/doc-figures.ts).
+if (existsSync(join(site, "docs/img"))) cpSync(join(site, "docs/img"), join(out, "docs/img"), { recursive: true });
 
 // The overview's and the viewer's examples: committed fixtures, and the SWD annotations made from one.
-for (const f of ["identify-swd.tickwave", "identify-swd.annotations.toml", "swd50-cut.tickwave"]) {
+for (const f of ["identify-swd.tickwave", "identify-swd.annotations.toml", "session50-cut.tickwave"]) {
   copyFileSync(join(web, "fixtures", f), join(out, "fixtures", f));
 }
 execFileSync(process.execPath, ["scripts/swd-annotations.ts", "fixtures/identify-swd.tickwave", "--out", join(out, "fixtures/identify-swd.swd.jsonl")], { cwd: web });
@@ -70,13 +73,80 @@ const selfLink = anchor.permalink.linkInsideHeader({
   class: "anchor",
   renderAttrs: () => ({ "aria-label": "Link to this section" }),
 });
-const md = new MarkdownIt({ html: false, linkify: false, typographer: false, highlight: await codeHighlighter() }).use(anchor, {
+const highlight = await codeHighlighter();
+const md = new MarkdownIt({ html: false, linkify: false, typographer: false, highlight }).use(anchor, {
   slugify,
   permalink: (slug, opts, state, i) => {
     if (["h2", "h3", "h4"].includes(state.tokens[i].tag)) selfLink(slug, opts, state, i);
   },
 });
 type Token = ReturnType<typeof md.parse>[number];
+
+// A diagram in Mermaid, which GitHub draws and the site doesn't: the site links to it there.
+const fence = md.renderer.rules.fence!;
+md.renderer.rules.fence = (tokens, i, options, env, self) => {
+  if (tokens[i].info.trim() !== "mermaid") return fence(tokens, i, options, env, self);
+  const source = (env as { source?: string } | undefined)?.source;
+  if (!source) throw new Error("a Mermaid diagram outside a document of the repository's");
+  return `<p class="diagram"><a href="${REPOSITORY}/blob/HEAD/${source}">The diagram here is drawn on GitHub, in ${md.utils.escapeHtml(source)}.</a></p>\n`;
+};
+
+// A paragraph that is only an image is a figure, its title the caption: the docs' screenshots and
+// clips, which scripts/doc-figures.ts takes from the viewer. A `-day` image with a `-night` one
+// beside it shows in the page's face; an image linked to an .mp4 is that clip's poster, and the clip
+// plays where the reader starts it. Its WebPs are taken at FIGURE_SCALE pixels a CSS pixel
+// (doc-figures.ts's SCALE). Any doc carries figures, from site/docs/img/ alone: its source names an
+// image relative to its own file, as GitHub resolves it, and the page in docs/ gets it as img/….
+const FIGURE_SCALE = 3;
+/** A WebP's size in pixels, from its header. */
+function webpSize(file: string): { width: number; height: number } {
+  const b = readFileSync(file);
+  if (b.toString("ascii", 0, 4) !== "RIFF" || b.toString("ascii", 8, 12) !== "WEBP") throw new Error(`${file}: not a WebP`);
+  const chunk = b.toString("ascii", 12, 16);
+  if (chunk === "VP8X") return { width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) };
+  if (chunk === "VP8L") {
+    const bits = b.readUInt32LE(21);
+    return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >>> 14) & 0x3fff) };
+  }
+  if (chunk === "VP8 ") return { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
+  throw new Error(`${file}: a WebP chunk ${chunk} this build doesn't size`);
+}
+md.core.ruler.push("figures", (state) => {
+  const source = (state.env as { source?: string } | undefined)?.source;
+  const t = state.tokens;
+  for (let i = 0; i + 2 < t.length; i++) {
+    if (t[i].type !== "paragraph_open" || t[i + 1].type !== "inline" || t[i + 2].type !== "paragraph_close") continue;
+    const parts = (t[i + 1].children ?? []).filter((c) => !(c.type === "text" && c.content.trim() === ""));
+    const clip = parts.length === 3 && parts[0].type === "link_open" && /\.mp4$/.test(String(parts[0].attrGet("href") ?? "")) && parts[1].type === "image" && parts[2].type === "link_close";
+    if (!(clip || (parts.length === 1 && parts[0].type === "image"))) continue;
+    const image = clip ? parts[1] : parts[0];
+    const given = String(image.attrGet("src") ?? "");
+    if (!source) throw new Error(`a figure, ${given}, outside a document of the repository's`);
+    const file = posix.normalize(posix.join(posix.dirname(source), given));
+    if (!file.startsWith("site/docs/img/")) throw new Error(`${source}: the figure ${given} isn't in site/docs/img/`);
+    // The page is in docs/, and site/docs/img/ is copied to docs/img/.
+    const src = posix.relative("site/docs", file);
+    const night = src.replace(/-day\.webp$/, "-night.webp");
+    const faced = file.endsWith("-day.webp") && existsSync(join(repo, file.replace(/-day\.webp$/, "-night.webp")));
+    const { width, height } = webpSize(join(repo, file));
+    const size = `width="${Math.round(width / FIGURE_SCALE)}" height="${Math.round(height / FIGURE_SCALE)}"`;
+    const esc = md.utils.escapeHtml;
+    const alt = esc(image.content);
+    const one = (still: string, face: string) => {
+      const cls = face ? ` class="face-${face}"` : "";
+      if (!clip) return `<img${cls} src="${esc(still)}" alt="${alt}" ${size} loading="lazy">`;
+      const movie = still.replace(/\.webp$/, ".mp4");
+      return `<video${cls} controls muted loop playsinline preload="none" poster="${esc(still)}" ${size} aria-label="${alt}"><source src="${esc(movie)}" type="video/mp4"></video>`;
+    };
+    if (clip && String(parts[0].attrGet("href")) !== given.replace(/\.webp$/, ".mp4")) throw new Error(`${source}: the clip ${parts[0].attrGet("href")} has another name than its poster ${given}`);
+    const media = faced ? `${one(src, "day")}\n${one(night, "night")}` : one(src, "");
+    const title = image.attrGet("title")?.toString();
+    const html = `<figure class="shot">\n${media}${title ? `\n<figcaption>${esc(title)}</figcaption>` : ""}\n</figure>\n`;
+    const block = new state.Token("html_block", "", 0);
+    block.content = html;
+    t.splice(i, 3, block);
+  }
+});
 
 /** The longest word of inline code kept on one line (the site's design/README.md, "A doc page"). */
 const WHOLE = 22;
@@ -95,12 +165,14 @@ const GROUP: { href: string; name: string; page: string; label?: string }[] = [
   { href: "docs/index.html", name: "Docs", page: "tickwave/docs", label: "tickwave docs" },
 ];
 
-// The elements: web/README.md's own section, its headings one level up. One source, no copy.
-const readme = readFileSync(join(web, "README.md"), "utf8");
-const from = readme.indexOf("\n## The elements\n");
-if (from < 0) throw new Error("web/README.md has no \"The elements\" section");
-const next = readme.indexOf("\n## ", from + 1);
-const elements = readme.slice(from + 1, next < 0 ? undefined : next).replace(/^##(#*) /gm, "#$1 ");
+/** The section of a README under `heading`, its headings one level up: one source, no copy. */
+function section(file: string, heading: string): string {
+  const text = readFileSync(join(repo, file), "utf8");
+  const from = text.indexOf(`\n## ${heading}\n`);
+  if (from < 0) throw new Error(`${file} has no "${heading}" section`);
+  const next = text.indexOf("\n## ", from + 1);
+  return text.slice(from + 1, next < 0 ? undefined : next).replace(/^##(#*) /gm, "#$1 ");
+}
 
 /** Where tickwave's sources are published; a doc's source line links its file there. */
 const REPOSITORY = "https://github.com/Escapement-Project/tickwave";
@@ -110,16 +182,26 @@ const GROUPS: { id: string; title: string; about: string }[] = [
   { id: "using-it", title: "Using it", about: "Reading a recording in the viewer, and converting a capture into one, in the browser or on the command line." },
   { id: "in-your-page", title: "In your page", about: "The elements that put a capture in a page's text, and the charts that draw measurements." },
   { id: "the-files", title: "The files", about: "The recording format, and the sidecar of annotations that sits beside a recording." },
+  { id: "for-authors", title: "For program and decoder authors", about: "How protocol decoding works and the rules a decoder keeps, and the Rust crate that draws recordings and their decoded tracks in an egui program." },
+  { id: "building-it", title: "Building it yourself", about: "Building tickwave from source, and running its checks." },
 ];
 
 /** tickwave's docs, group by group, each with what it covers and its source. */
 const DOCS: { href: string; group: string; name: string; markdown: string; description: string; source: string }[] = [
   {
+    href: "docs/getting-started.html",
+    group: "using-it",
+    name: "Getting started",
+    markdown: readFileSync(join(site, "docs/getting-started.md"), "utf8"),
+    description: "A recording opened, decoded, read and cited in the browser, then a capture of your own converted and opened.",
+    source: "site/docs/getting-started.md",
+  },
+  {
     href: "docs/viewer.html",
     group: "using-it",
     name: "Viewer",
     markdown: readFileSync(join(site, "docs/viewer.md"), "utf8"),
-    description: "Opening and sharing a recording, moving and zooming, reading its channels, cursors and annotations.",
+    description: "Opening and sharing a recording, moving and zooming, reading its channels, cursors and spans, annotations and decoded items, the keys, and what to do when a recording won't open.",
     source: "site/docs/viewer.md",
   },
   {
@@ -127,14 +209,22 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Converter",
     markdown: readFileSync(join(site, "docs/converter.md"), "utf8"),
-    description: "Building tickwave's converter, and converting, describing, verifying and bundling recordings.",
+    description: "Every command of tickwave: converting and merging captures, describing, opening and verifying recordings, checking and bundling sidecars, decoding, repairing and re-cutting.",
     source: "site/docs/converter.md",
+  },
+  {
+    href: "docs/worked-example.html",
+    group: "using-it",
+    name: "Worked example",
+    markdown: readFileSync(join(site, "docs/worked-example.md"), "utf8"),
+    description: "A published capture's citations, checked from the command line, its decode record written, and the item opened in the viewer.",
+    source: "site/docs/worked-example.md",
   },
   {
     href: "docs/elements.html",
     group: "in-your-page",
     name: "Elements",
-    markdown: elements,
+    markdown: section("web/README.md", "The elements"),
     description: "tickwave's elements: attributes, methods, events, parts and custom properties.",
     source: "web/README.md#the-elements",
   },
@@ -155,14 +245,41 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     description: "Annotations beside a recording: the hand-written file, a generator's, their fields and measures.",
     source: "ANNOTATIONS.md",
   },
+  {
+    href: "docs/decoding.html",
+    group: "for-authors",
+    name: "Decoding",
+    markdown: readFileSync(join(repo, "DECODING.md"), "utf8"),
+    description: "How protocol decoding works: the host, a decoder's turns, what the host checks, checkpoints and windows, and writing a decoder.",
+    source: "DECODING.md",
+  },
+  {
+    href: "docs/egui.html",
+    group: "for-authors",
+    name: "egui crate",
+    markdown: readFileSync(join(repo, "crates/egui/README.md"), "utf8"),
+    description: "Drawing a recording, finished or being written, and its decoded tracks in an egui program.",
+    source: "crates/egui/README.md",
+  },
+  {
+    href: "docs/building.html",
+    group: "building-it",
+    name: "Building",
+    markdown: section("README.md", "Building and testing"),
+    description: "Building tickwave from source: the Rust crates, the browser's WebAssembly, the web build and the fuzz targets, and their checks.",
+    source: "README.md#building-and-testing",
+  },
 ];
 
 /** The page each document published whole is at, by its file in the repository. */
 const PAGE_OF = new Map(DOCS.filter((d) => !d.source.includes("#")).map((d) => [d.source, d.href]));
+/** The page each section published alone is at, by its file and heading: `README.md#building-and-testing`. */
+const SECTION_OF = new Map(DOCS.filter((d) => d.source.includes("#")).map((d) => [d.source, d.href]));
 
 // A link between the repository's documents is written for GitHub, relative to its document's file.
-// On the site it goes to the page the other document is published as, or to the file on GitHub
-// where it is not published; a link to one of the site's own pages stays as it is.
+// On the site it goes to the page the other document is published as, or the page a section of it
+// is published as when it names that section, or else to the file on GitHub; a link to one of the
+// site's own pages stays as it is.
 const linkOpen = md.renderer.rules.link_open ?? ((tokens, i, options, _env, self) => self.renderToken(tokens, i, options));
 md.renderer.rules.link_open = (tokens, i, options, env, self) => {
   const href = tokens[i].attrGet("href");
@@ -172,7 +289,9 @@ md.renderer.rules.link_open = (tokens, i, options, env, self) => {
     const file = posix.normalize(posix.join(posix.dirname(source), path));
     const fragment = hash === undefined ? "" : `#${hash}`;
     const page = PAGE_OF.get(file);
+    const sectionPage = SECTION_OF.get(`${file}${fragment}`);
     if (page) tokens[i].attrSet("href", posix.relative("docs", page) + fragment);
+    else if (sectionPage) tokens[i].attrSet("href", posix.relative("docs", sectionPage));
     else if (!file.startsWith("..") && existsSync(join(repo, file))) tokens[i].attrSet("href", `${REPOSITORY}/blob/HEAD/${file}${fragment}`);
   }
   return linkOpen(tokens, i, options, env, self);
@@ -225,17 +344,23 @@ const footer = shaped("footer.html", [["</div></footer>", 1]]).replace(
 );
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** Each page's published address, in the order written, for the sitemap. */
+const addresses: string[] = [];
+
 function page(path: string, opts: { title: string; description: string; kind: string; content: string }): void {
   const root = path.includes("/") ? "../" : "";
+  // Where the page is published: a directory's index by the directory, as search shows it.
+  const url = `${PUBLISHED}/tickwave/${path.replace(/(^|\/)index\.html$/, "$1")}`;
+  addresses.push(url);
   const html = layout.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
     switch (key) {
       case "title":
         return esc(opts.title);
       case "description":
         return esc(opts.description);
-      // Where the page is published, which a link preview names.
+      // Where the page is published, which a link preview names and the canonical link gives.
       case "url":
-        return esc(`${PUBLISHED}/tickwave/${path === "index.html" ? "" : path}`);
+        return esc(url);
       // The link preview's card, which the site's design/build.py draws.
       case "card":
         return esc(`${PUBLISHED}/tickwave/card-tickwave.png`);
@@ -260,8 +385,25 @@ function page(path: string, opts: { title: string; description: string; kind: st
   writeFileSync(join(out, path), html);
 }
 
-// HTML pages say their description and kind in comments at the top. A page's title is its name in
-// the header's group, and tickwave's main page is tickwave's.
+/** The entities a hand-written page's code block may hold, and the characters they stand for. */
+const ENTITIES: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
+
+/** `html` with each `<pre><code class="language-…">` block highlighted as the docs' are. */
+function highlightBlocks(html: string, name: string): string {
+  return html.replace(/<pre><code class="language-(\w+)">([\s\S]*?)<\/code><\/pre>/g, (whole, lang: string, escaped: string) => {
+    const code = escaped.replace(/&[#\w]+;/g, (e) => {
+      const c = ENTITIES[e];
+      if (c === undefined) throw new Error(`site/pages/${name}: a code block holds ${e}; add it to site.ts's entities`);
+      return c;
+    });
+    const inner = highlight(code, lang);
+    return inner ? `<pre><code class="language-${lang}">${inner}</code></pre>` : whole;
+  });
+}
+
+// HTML pages say their description and kind in comments at the top, and may say their title. A
+// page's title is otherwise its name in the header's group, and tickwave's main page is tickwave's.
+// A code block marked with its language is highlighted.
 for (const name of ["index.html", "open.html"]) {
   const text = readFileSync(join(site, "pages", name), "utf8");
   const meta = (key: string) => {
@@ -269,8 +411,8 @@ for (const name of ["index.html", "open.html"]) {
     if (!m) throw new Error(`site/pages/${name}: no ${key}`);
     return m[1];
   };
-  const title = titled(name === GROUP[0].href ? null : GROUP.find((g) => g.href === name)!.name);
-  const content = text
+  const title = /<!-- title: (.*?) -->/.exec(text)?.[1] ?? titled(name === GROUP[0].href ? null : GROUP.find((g) => g.href === name)!.name);
+  const content = highlightBlocks(text, name)
     .replace(/^<!-- \w+: .*? -->\n/gm, "")
     .replace("<!-- mark -->", () => plateMark)
     .replace("<!-- motion -->", () => motion)
@@ -329,7 +471,7 @@ function searchSections(tokens: Token[]): { id: string; heading: string | null; 
         else if (c.type === "text" || c.type === "code_inline") put(c.content);
         else if (c.type === "softbreak" || c.type === "hardbreak" || c.type === "image") put(" ");
       }
-    } else if (t.type === "fence" || t.type === "code_block") put(` ${t.content} `);
+    } else if ((t.type === "fence" && t.info.trim() !== "mermaid") || t.type === "code_block") put(` ${t.content} `);
     // Every other token opens or closes a block: a space keeps the words either side of it apart.
     else put(" ");
   }
@@ -388,7 +530,7 @@ writeFileSync(join(out, "docs/search.json"), JSON.stringify({ docs: docsIndex, s
 // one list.
 page("docs/index.html", {
   title: titled("Docs"),
-  description: "tickwave's docs: its viewer and converter, its elements and charts, the recording format and the sidecar.",
+  description: "tickwave's docs: getting started, its viewer and converter, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, and building it.",
   kind: "docs-index-page",
   content: `<div class="docs-index">
 <div class="docs-head">
@@ -408,5 +550,15 @@ ${DOCS.filter((d) => d.group === g.id)
 </div>
 </div>`,
 });
+
+// The sitemap: every page, by the address its canonical link gives.
+writeFileSync(
+  join(out, "sitemap.xml"),
+  `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${addresses.map((a) => `<url><loc>${esc(a)}</loc></url>`).join("\n")}
+</urlset>
+`,
+);
 
 console.log(`site: ${out}`);

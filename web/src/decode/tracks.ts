@@ -1,0 +1,534 @@
+// A view's decode, on the page's side: the recording's analyses bound in the decode worker, the
+// tracks they lay out, and the window answers the tracks draw. A window asked while another is out
+// goes at once, and the worker drops the one it supersedes, so a pan that outruns the worker keeps
+// drawing what came last, shifted, until the worker catches up.
+
+import type { Analysis, Waiting } from "../annotations.ts";
+import { isAbort } from "../source.ts";
+import type { Answered, DecodedPaint, KeptAnswers, TrackAnswer, TrackSpec } from "../render/decoded.ts";
+import { sourceFor } from "../registry.ts";
+import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm/client.ts";
+import { Decoding, type BindOptions } from "./client.ts";
+import {
+  withChanged,
+  type Aliases,
+  type AliasState,
+  type Analyses,
+  type AnalysisInfo,
+  type Bound,
+  type Change,
+  type Cited,
+  type Columns,
+  type DecodePush,
+  type ItemKey,
+  type LaneAnswer,
+  type ListPage,
+  type Progress,
+  type RecordLine,
+  type Selected,
+  type SpanListed,
+  type Stretch,
+  type TextPage,
+} from "./protocol.ts";
+
+/** The most windows a citation's item is looked for in, each the decode's answer to the last. */
+export const CITE_ROUNDS = 3;
+
+/** The most answers kept under the last through an ease. */
+export const KEPT_AT_MOST = 4;
+
+/** A window an element shows, in ticks, over a plot `width` points wide. */
+export interface Shown {
+  readonly start: number;
+  readonly end: number;
+  readonly width: number;
+}
+
+interface Asked {
+  readonly window: { readonly start: number; readonly end: number };
+  readonly width: number;
+  readonly columns: Columns;
+  readonly bit: number;
+  /** Whether the element draws the answer (`DecodeWindow.drawn`). */
+  readonly drawn: boolean;
+}
+
+/** The recording a view reads, as the decode worker takes it: a local file, or a URL, with the
+ * viewer's copy of its end where the page has one. */
+export type DecodeTarget = { readonly url: string; readonly tail?: FileTail } | { readonly file: File };
+
+export interface DecodeHooks {
+  /** What the tracks draw changed. */
+  changed(): void;
+  /** The analyses as bound changed, or every pass has finished. */
+  decoders?(): void;
+  /** The passes' progress, or the line on the decode record, changed. */
+  progressed?(): void;
+  /** An alias's state changed. */
+  aliased?(): void;
+  /** A problem to show: the decode goes on with what it has. */
+  failed(e: unknown): void;
+  /** What the worker sent unasked, for those listening. */
+  pushed?(p: DecodePush): void;
+}
+
+export class ViewDecode {
+  readonly #hooks: DecodeHooks;
+  #decoding: Decoding | null = null;
+  #closed = false;
+  #bound: Bound | null = null;
+  #analyses: Analyses | null = null;
+  #aliases: Aliases | null = null;
+  #progress: readonly Progress[] = [];
+  #line: RecordLine | null = null;
+  #listing: SpanListed | null = null;
+  #answers: (TrackAnswer | null)[] = [];
+  /** The answers drawn before the last window answered, newest first, while the view may still
+   * show what they drew outside it; none once the analyses change. */
+  #kept: { readonly window: Answered; readonly answers: readonly (TrackAnswer | null)[] }[] = [];
+  /** Each change of the analyses, their bindings or their settings counts one: answers asked for
+   * before the last change, and those the decode held then, stand for a decode that is gone. */
+  #epoch = 0;
+  /** The count `#answers` were asked at. */
+  #answersEpoch = 0;
+  /** The window last answered, and the one asked for and not yet answered. */
+  #answered: Asked | null = null;
+  #asking: Asked | null = null;
+  /** The change count and the window count the window out was asked for at. */
+  #askingEpoch = 0;
+  #askingSent = 0;
+  /** Each window sent counts one; the count of the one answered last. An answer older than it,
+   * which the worker would have refused as superseded, is not taken. */
+  #sent = 0;
+  #answeredAt = 0;
+  /** Pushed before the bind's answer came, as the worker's first steps push: taken in once it
+   * has, as they are newer than it. */
+  #early: DecodePush[] = [];
+  /** The window last asked for again, once, after a pass went past it. */
+  #askedAgain: Asked | null = null;
+  /** Who waits for a window answered as `decodedAt` says. */
+  readonly #decoded = new Set<{ readonly at: (asked: Asked, lanes: readonly LaneAnswer[]) => boolean; readonly resolve: () => void }>();
+  readonly ready: Promise<Bound | null>;
+
+  constructor(target: DecodeTarget, tables: readonly Analysis[], aliases: readonly Waiting[], hooks: DecodeHooks, options: BindOptions = {}) {
+    this.#hooks = hooks;
+    this.ready = withTail(target).then((t) => Decoding.bind(t, tables, aliases, (p) => this.#push(p), options)).then(
+      (d) => {
+        if (this.#closed) {
+          void d.close();
+          return null;
+        }
+        this.#decoding = d;
+        this.#bound = d.bound;
+        this.#analyses = d.bound.analyses;
+        this.#aliases = d.bound.aliases;
+        this.#progress = d.bound.progress;
+        this.#line = d.bound.line;
+        this.#answers = d.bound.analyses.analyses.map(() => null);
+        for (const p of this.#early.splice(0)) this.#push(p);
+        return d.bound;
+      },
+      (e) => {
+        if (!this.#closed) hooks.failed(e);
+        return null;
+      },
+    );
+  }
+
+  get bound(): Bound | null {
+    return this.#bound;
+  }
+
+  /** The analyses as last told: as bound, then as the record's use of them changes. */
+  get analyses(): Analyses | null {
+    return this.#analyses;
+  }
+
+  /** The sidecar's aliases of decoded items as last told: as bound, then as each resolves. */
+  get aliases(): Aliases | null {
+    return this.#aliases;
+  }
+
+  /** The view's line on the decode record, with the passes' progress; null where the record gives
+   * every analysis whole. */
+  get line(): RecordLine | null {
+    return this.#line;
+  }
+
+  /** How far each analysis's pass has gone, and its items, as last told. */
+  get progress(): readonly Progress[] {
+    return this.#progress;
+  }
+
+  /** Where the List's span stands, as last told; null where the List lists the window. */
+  get listing(): SpanListed | null {
+    return this.#listing;
+  }
+
+  /** Whether every analysis's pass has finished, or the record gives it whole. */
+  get finished(): boolean {
+    return this.#progress.length > 0 && this.#progress.every((p) => p.finished !== null);
+  }
+
+  /** Each analysis's track as it lays out, by the analysis's place. */
+  get specs(): TrackSpec[] {
+    return (this.#analyses?.analyses ?? []).map(specOf);
+  }
+
+  /** The analyses' places in the order their tracks show: each under the one it reads. */
+  get order(): readonly number[] {
+    return this.#analyses?.order ?? [];
+  }
+
+  get answers(): readonly (TrackAnswer | null)[] {
+    return this.#answers;
+  }
+
+  /** The answers drawn before the last, newest first, to draw under it outside the windows of
+   * those newer than each, until the window drawn lies inside a newer one's (`prune`). */
+  get kept(): KeptAnswers | null {
+    const a = this.#answered;
+    return this.#kept.length > 0 && a ? { layers: this.#kept, under: a.window } : null;
+  }
+
+  /** Lets go of each answer kept whose window a newer answer's holds `drawn`, the window the view
+   * draws: it shows nothing of it. Whether any went. */
+  prune(drawn: { start: number; end: number }): boolean {
+    const a = this.#answered;
+    if (!a || this.#kept.length === 0) return false;
+    const inside = (w: Answered) => drawn.start >= w.start && drawn.end <= w.end;
+    const newer: Answered[] = [a.window];
+    const kept = this.#kept.filter((layer) => {
+      const shows = !newer.some(inside);
+      newer.push(layer.window);
+      return shows;
+    });
+    if (kept.length === this.#kept.length) return false;
+    this.#kept = kept;
+    return true;
+  }
+
+  /** Asks for what the tracks draw over `window`, `width` CSS pixels counted in `columns`, a
+   * sequence's values where every cell is `bit` pixels wide. Asked while another window is out, it
+   * goes at once: the worker drops the one it supersedes, so a run of pans decodes where the view
+   * went, not each window it passed. Not `drawn` where it is asked only to find an item: its answer
+   * then neither keeps the lanes the last drawn one took nor changes them. */
+  ask(window: { start: number; end: number }, width: number, columns: Columns, bit: number, drawn = true): void {
+    const asked: Asked = { window: { start: window.start, end: window.end }, width, columns, bit, drawn };
+    const same = (a: Asked | null) =>
+      a !== null &&
+      a.window.start === asked.window.start &&
+      a.window.end === asked.window.end &&
+      a.width === asked.width &&
+      a.bit === asked.bit &&
+      a.drawn === asked.drawn;
+    if (same(this.#asking) || (this.#asking === null && same(this.#answered))) return;
+    this.#send(asked);
+  }
+
+  #send(asked: Asked): void {
+    const d = this.#decoding;
+    if (!d || this.#closed) return;
+    this.#asking = asked;
+    const [epoch, sent] = [this.#epoch, ++this.#sent];
+    [this.#askingEpoch, this.#askingSent] = [epoch, sent];
+    d.window({ start: Math.floor(asked.window.start), end: Math.ceil(asked.window.end), width: asked.width, columns: asked.columns, bit: asked.bit, drawn: asked.drawn }).then(
+      (lanes) => this.#answer(asked, lanes, epoch, sent),
+      (e) => {
+        if (this.#asking === asked) this.#asking = null;
+        if (!isAbort(e) && !this.#closed) this.#hooks.failed(e);
+      },
+    );
+  }
+
+  /** Takes in `lanes`, the answer for `asked`, asked for at change count `epoch` as window `sent`;
+   * `partial` while some lanes still derive it, holding only those that have taken it, which leaves
+   * it asked for. One that comes while a newer window is out is drawn until that one's answer
+   * comes. */
+  #answer(asked: Asked, lanes: readonly LaneAnswer[], epoch: number, sent = this.#answeredAt, partial = false): void {
+    if (this.#closed || sent < this.#answeredAt) return;
+    this.#answeredAt = sent;
+    if (this.#asking === asked && !partial) this.#asking = null;
+    const was = this.#answered?.window;
+    // What was drawn for another window is kept under this one, unless the analyses changed since
+    // it was asked for.
+    if (was && (was.start !== asked.window.start || was.end !== asked.window.end) && this.#answersEpoch === this.#epoch && this.#answers.some((a) => a !== null)) {
+      this.#kept = [{ window: was, answers: this.#answers }, ...this.#kept].slice(0, KEPT_AT_MOST);
+    }
+    this.#answersEpoch = epoch;
+    this.#answered = asked;
+    // A partial answer holds the lanes that have taken the window: the others keep what they drew.
+    const before = this.#answers;
+    this.#answers = (this.#analyses?.analyses ?? []).map((_, k) => {
+      const lane = lanes.find((l) => l.analysis === k);
+      return lane ? { lane, columns: asked.columns } : partial ? (before[k] ?? null) : null;
+    });
+    if (partial) {
+      this.#hooks.changed();
+      return;
+    }
+    for (const w of [...this.#decoded]) {
+      if (!w.at(asked, lanes)) continue;
+      this.#decoded.delete(w);
+      w.resolve();
+    }
+    this.#hooks.changed();
+  }
+
+  /** Resolves at the next window answered over tick `at` with no chain still deriving it and
+   * analysis `analysis`'s items derived there, not counted: where the decode holds its item at
+   * `at` as it now is, or holds none. */
+  decodedAt(analysis: number, at: number): Promise<void> {
+    return new Promise((resolve) =>
+      this.#decoded.add({
+        at: (asked, lanes) => {
+          const lane = lanes.find((l) => l.analysis === analysis);
+          return asked.window.start <= at && at < asked.window.end && !!lane && !lane.skipped && lanes.every((l) => !l.deriving);
+        },
+        resolve,
+      }),
+    );
+  }
+
+  /** Asks once more for the window answered where the decode skipped it and a pass has since
+   * gone past it: it skips one a pass behind it hasn't counted, and may derive it now. egui's
+   * view asks for its window every frame. */
+  #askAgain(): void {
+    const a = this.#answered;
+    if (!a || a === this.#askedAgain || this.#asking) return;
+    const again = this.#answers.some((x, k) => {
+      const p = this.#progress[k];
+      return x?.lane.skipped && p !== undefined && (p.finished !== null || p.settled === null || p.settled >= a.window.end);
+    });
+    if (!again) return;
+    this.#askedAgain = a;
+    this.#send(a);
+  }
+
+  #push(p: DecodePush): void {
+    if (this.#closed) return;
+    if (!this.#decoding && p.push !== "failed") {
+      this.#early.push(p);
+      return;
+    }
+    // Pushed while the window asked for derives, a lane at a time: drawn so far, still asked for.
+    if (p.push === "window" && this.#asking) this.#answer(this.#asking, p.lanes, this.#askingEpoch, this.#askingSent, true);
+    // Pushed after the answer to any change it follows: decoded as the analyses now are.
+    else if (p.push === "window" && this.#answered) this.#answer(this.#answered, p.lanes, this.#epoch);
+    else if (p.push === "failed") this.#hooks.failed(Object.assign(new Error(p.message), { name: p.name }));
+    else if (p.push === "progress") {
+      const was = this.finished;
+      this.#progress = p.progress;
+      this.#line = p.line;
+      this.#listing = p.listing;
+      this.#hooks.progressed?.();
+      if (!was && this.finished) this.#hooks.decoders?.();
+      this.#askAgain();
+    } else if (p.push === "decoders") {
+      this.#setAnalyses(p.analyses);
+      this.#hooks.decoders?.();
+    } else if (p.push === "aliases") {
+      if (this.#aliases) this.#aliases = withChanged(this.#aliases, p.changed);
+      this.#hooks.aliased?.();
+    }
+    this.#hooks.pushed?.(p);
+  }
+
+  /** Whether the tracks hold their answer for `window`: none is out, and none is still deriving. */
+  settled(window: { start: number; end: number }): boolean {
+    if (!this.#decoding) return true;
+    const a = this.#answered;
+    if (this.#asking || !a) return false;
+    if (Math.floor(window.start) !== Math.floor(a.window.start) || Math.ceil(window.end) !== Math.ceil(a.window.end)) return false;
+    return this.#answers.every((x) => x === null || !x.lane.deriving);
+  }
+
+  /** The paint over the window last answered of each channel the decode paints, by channel: from
+   * its own analysis's answer, with that analysis's roles, provisional where its window is. A
+   * channel whose analysis answered no items, as in a crowded window, has none. */
+  get paint(): ReadonlyMap<string, DecodedPaint> {
+    const paint = new Map<string, DecodedPaint>();
+    const analyses = this.#analyses;
+    const under = this.#answered?.window;
+    for (const [channel, k] of analyses?.painted ?? []) {
+      const lane = this.#answers[k]?.lane;
+      const info = analyses?.analyses[k];
+      if (!info) continue;
+      // What each answer kept painted outside the windows of those newer than it, oldest first,
+      // so a newer one's paint is drawn over an older one's where they meet.
+      const kept: (readonly [number, number, number])[][] = [];
+      const newer: Answered[] = under ? [under] : [];
+      for (const layer of this.#kept) {
+        kept.push(outside(layer.answers[k]?.lane.paint ?? [], newer));
+        newer.push(layer.window);
+      }
+      const spans = [...kept.reverse().flat(), ...(lane?.paint ?? [])];
+      if (spans.length > 0) paint.set(channel, { roles: info.roles, spans, provisional: lane?.provisional ?? false });
+    }
+    return paint;
+  }
+
+  select(analysis: number, key: ItemKey): Promise<Selected | null> {
+    return this.#decoding ? this.#decoding.select(analysis, key) : Promise.resolve(null);
+  }
+
+  aliasState(alias: string): Promise<AliasState | null> {
+    return this.#decoding ? this.#decoding.aliasState(alias) : Promise.resolve(null);
+  }
+
+  /** Resolves the item `citation` names as an alias, drawn nowhere, for a page that cites it
+   * directly: `aliasState` and `useRecording` then take the citation. */
+  async watch(citation: string): Promise<void> {
+    await this.#decoding?.watch(citation);
+  }
+
+  /** Takes what `text`'s tables give: settings, analyses added, and analyses left out or bound
+   * otherwise; rejects with why not, the decode as it was. */
+  async setRecipe(text: string): Promise<void> {
+    if (!this.#decoding) return;
+    this.#askedAgain = null;
+    this.#setAnalyses(await this.#decoding.setRecipe(text));
+    this.#hooks.decoders?.();
+  }
+
+  /** Alias `alias`'s chain on the recording's settings, or back on the reader's. */
+  async useRecording(alias: string, on: boolean): Promise<void> {
+    if (!this.#decoding) return;
+    this.#askedAgain = null;
+    this.#setAnalyses(await this.#decoding.useRecording(alias, on));
+    this.#hooks.decoders?.();
+  }
+
+  /** Every analysis on the recording's settings, as the tables bound it, or back on the
+   * reader's. */
+  async useRecordingAll(on: boolean): Promise<void> {
+    if (!this.#decoding) return;
+    this.#askedAgain = null;
+    this.#setAnalyses(await this.#decoding.useRecordingAll(on));
+    this.#hooks.decoders?.();
+  }
+
+  /** A reader's change: made, or refused with why in the analyses' `refused`. */
+  async change(change: Change): Promise<void> {
+    if (!this.#decoding) return;
+    this.#askedAgain = null;
+    this.#setAnalyses(await this.#decoding.change(change));
+    this.#hooks.decoders?.();
+  }
+
+  /** The analyses as now bound: where they are others than before, added, left out or bound
+   * afresh, no answer drawn stands for them until the window is answered for them. */
+  #setAnalyses(a: Analyses): void {
+    const ids = (x: Analyses | null) => x?.analyses.map((y) => `${y.id}\n${y.decoder}`).join("\n");
+    if (ids(a) !== ids(this.#analyses)) this.#answers = a.analyses.map(() => null);
+    // A change of the analyses, their bindings or their settings: what was drawn before it stands
+    // for a decode that is gone.
+    this.#epoch++;
+    this.#kept = [];
+    this.#analyses = a;
+  }
+
+  /** The item `citation` names (`Decoding.cite`), its window narrowed from `shown`, the window
+   * and width the element shows, where given. */
+  cite(citation: string, shown?: Shown): Promise<Cited | null> {
+    if (!this.#decoding) return Promise.resolve(null);
+    return this.#decoding.cite(citation, shown && { start: Math.floor(shown.start), end: Math.ceil(shown.end), width: shown.width });
+  }
+
+  /** The item `citation` names, looked for as an element finds it: asked with the window and width
+   * `shown` gives, and where the decode holds no such item there, in the window it answers for
+   * it, which `show` shows and has decoded, then asked again; so on while it answers another
+   * window, `CITE_ROUNDS` at most. The last answer, or null where `show` says the element has
+   * moved on. */
+  async follow(citation: string, shown: () => Shown | undefined, show: (start: number, end: number) => Promise<boolean>): Promise<Cited | null> {
+    let c = await this.cite(citation, shown());
+    let last: readonly [number, number] | null = null;
+    for (let round = 0; round < CITE_ROUNDS && c?.analysis !== undefined && !c.selected && c.window; round++) {
+      const [start, end] = c.window;
+      if (last && last[0] === start && last[1] === end) break;
+      last = c.window;
+      if (!(await show(start, end))) return null;
+      c = await this.cite(citation, shown());
+    }
+    return c;
+  }
+
+  /** The window in which analysis `analysis` draws its items about tick `at` apart, as boxes,
+   * narrowed from `shown`, the window and width the element shows; null before the bind. */
+  apart(analysis: number, at: number, shown: Shown): Promise<readonly [number, number] | null> {
+    if (!this.#decoding) return Promise.resolve(null);
+    return this.#decoding.apart(analysis, Math.round(at), { start: Math.floor(shown.start), end: Math.ceil(shown.end), width: shown.width });
+  }
+
+  /** The nearest stretch past `at`, or before it where not `next`, where analysis `analysis`'s
+   * row of kind `kind` counts items; null before the bind. */
+  stretch(analysis: number, kind: number, at: number, next: boolean): Promise<Stretch | null> {
+    return this.#decoding ? this.#decoding.stretch(analysis, kind, Math.round(at), next) : Promise.resolve(null);
+  }
+
+  /** Rows of analysis `analysis`'s List, over the span `listSpan` decoded where `span`, else over
+   * the window. */
+  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null, span = false): Promise<ListPage | null> {
+    return this.#decoding ? this.#decoding.list(analysis, hidden, conditions, rows, item, span) : Promise.resolve(null);
+  }
+
+  /** Has analysis `analysis`'s chain decode axis ticks `span` for the List alone, or with null
+   * lets that go: where it stands once decoded, too large, or let go; null before the bind. */
+  async listSpan(analysis: number, span: readonly [number, number] | null): Promise<SpanListed | null> {
+    if (!this.#decoding) return null;
+    const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
+    const got = await this.#decoding.listSpan(analysis, at);
+    this.#listing = span ? got : null;
+    return got;
+  }
+
+  text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null> {
+    return this.#decoding ? this.#decoding.text(analysis, lines, columns) : Promise.resolve(null);
+  }
+
+  close(): void {
+    this.#closed = true;
+    const d = this.#decoding;
+    this.#decoding = null;
+    if (d) void d.close().catch(() => {});
+  }
+}
+
+/** The parts of paint `spans` ([role, start, end]) outside every window of `windows`. */
+function outside(spans: readonly (readonly [number, number, number])[], windows: readonly Answered[]): (readonly [number, number, number])[] {
+  const cuts = [...windows].sort((a, b) => a.start - b.start);
+  const out: (readonly [number, number, number])[] = [];
+  for (const [role, start, end] of spans) {
+    let from = start;
+    for (const w of cuts) {
+      if (w.end <= from) continue;
+      if (w.start >= end) break;
+      if (w.start > from) out.push([role, from, w.start]);
+      from = Math.max(from, w.end);
+    }
+    if (from < end) out.push([role, from, end]);
+  }
+  return out;
+}
+
+/** `target` with the viewer worker's copy of the file's end, where the page's source for it has
+ * read one: the decode worker takes it in place of reading the tail again. */
+async function withTail(target: DecodeTarget): Promise<DecodeTarget> {
+  if (!("url" in target)) return target;
+  const source = await sourceFor(new URL(target.url)).catch(() => null);
+  const tail = source instanceof WasmSource ? await source.tail().catch(() => null) : null;
+  return tail ? { ...target, tail } : target;
+}
+
+/** The recording at `src` as the decode worker reads it: a local file the page registered, or a
+ * `.tickwave` URL; null for any other source, which decodes nothing. */
+export function decodeTarget(src: URL): DecodeTarget | null {
+  const file = isRegistered(src) ? registeredFile(src) : null;
+  if (file) return { file };
+  return src.pathname.toLowerCase().endsWith(".tickwave") ? { url: src.href } : null;
+}
+
+/** An analysis's track as the plot lays it out. */
+export function specOf(a: AnalysisInfo): TrackSpec {
+  return { label: a.label, lanes: a.lanes, parts: a.parts, rows: a.rows, spans: a.spans, roles: a.roles };
+}

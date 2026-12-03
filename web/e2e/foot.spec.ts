@@ -76,3 +76,54 @@ test("in a 288 px panel, as on a 320 px phone, Open shares the foot's first line
   await point(page);
   expect(await boxes(page)).toEqual(plain);
 });
+
+test("a measure the line can't hold whole leaves its note off and keeps its figure, and takes the note back as the line widens or a reading ends", async ({ page }) => {
+  await page.goto(INSET("dpidr-read") + `&href=${encodeURIComponent("/dist/site/open.html")}`);
+  // Two frames on, the line's resize has been seen: a poll can't pass on the state before it.
+  const frames = () => page.evaluate(async () => {
+    for (let f = 0; f < 2; f++) await new Promise(requestAnimationFrame);
+  });
+  const width = async (w: number) => {
+    await page.locator("#i").evaluate((i, w) => i.setAttribute("style", `max-width: ${w}px`), w);
+    await frames();
+  };
+  const shown = () =>
+    page.locator("#i").evaluate((i) => {
+      const root = i.shadowRoot!;
+      const line = root.querySelector(".line") as HTMLElement;
+      const parts = [...root.querySelector(".measure")!.children] as HTMLElement[];
+      return { parts: parts.filter((p) => !p.hidden).map((p) => p.textContent!.trim()), clipped: line.scrollWidth > line.clientWidth };
+    });
+  const figure = expect.stringMatching(/^SWCLK\s[\d.]+\skHz$/);
+  const both = { parts: [figure, "mean of 45 periods"], clipped: false };
+  const cut = { parts: [figure], clipped: false };
+  await width(288);
+  await expect(page.locator("#i .measure")).toContainText("SWCLK");
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(shown).toEqual(cut);
+  await width(900);
+  await expect.poll(shown).toEqual(both);
+  await width(288);
+  await expect.poll(shown).toEqual(cut);
+  // The line narrowed while the pointer reads, the measure set aside: it fits as the reading ends.
+  // The page narrows the foot, not the inset, so the plot stays under the pointer.
+  await width(900);
+  await expect.poll(shown).toEqual(both);
+  await point(page);
+  const room = await page.addStyleTag({ content: "tickwave-inset::part(foot) { padding-right: 640px; }" });
+  await frames();
+  await expect(page.locator("#i .line.reads")).toHaveCount(1);
+  await page.mouse.move(0, 0);
+  await expect(page.locator("#i .line.reads")).toHaveCount(0);
+  await expect.poll(shown).toEqual(cut);
+  await room.evaluate((s) => (s as HTMLStyleElement).remove());
+  // A font that arrives wider fits it again, the line's box unchanged.
+  await width(400);
+  await expect.poll(shown).toEqual(both);
+  await page.addStyleTag({ content: "tickwave-inset::part(measure) { letter-spacing: 6px; }" });
+  await page.evaluate(() => document.fonts.dispatchEvent(new Event("loadingdone")));
+  await expect.poll(shown).toEqual(cut);
+  // Too narrow for the figure too: the figure stays, as the reading's first item does.
+  await width(120);
+  await expect.poll(shown).toEqual({ parts: [figure], clipped: true });
+});

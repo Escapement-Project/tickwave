@@ -1,0 +1,3934 @@
+//! The decode worker's session, natively, over tickwave's own SWD capture and the decoders'
+//! synthetic JTAG and cJTAG recordings, each with a decode record written in as `tickwave decode
+//! --record` writes it: binding, the open's two rounds, a window's plan and answer, the panel's
+//! queries, a reader's changes, aliases, and a read that fails.
+
+use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_decode::record::{self, Options};
+use escapement_tickwave_decode_wasm::bytes::{Fetch, Held};
+use escapement_tickwave_decode_wasm::session::{
+    BindWith, Columns, Key, Session, Window, open_ranges,
+};
+use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_format::header::{
+    Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+};
+use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+use escapement_tickwave_present::decoding::Record;
+use escapement_tickwave_view::format::annotations::{self, Analysis, Pending};
+use escapement_tickwave_view::format::auxiliary;
+use escapement_tickwave_view::format::decode::{DecodeError, Footer};
+use escapement_tickwave_view::{Cache, Recording};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+fn file(path: &str) -> Vec<u8> {
+    std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(path),
+    )
+    .unwrap()
+}
+
+const SWD: &str = r#"
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "wire" } }
+"#;
+
+const JTAG: &str = r#"
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { TCK = "TCK", TMS = "TMS", TDI = "TDI", TDO = "TDO" }
+settings = { chain = [4, 6] }
+
+[[decode]]
+id = "dp"
+decoder = "jtag-dp"
+version = 1
+inputs = { scans = { analysis = "jtag" } }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "dp" } }
+
+[[decode]]
+id = "mem"
+decoder = "mem-ap"
+version = 1
+inputs = { accesses = { analysis = "adi" } }
+"#;
+
+const CJTAG: &str = r#"
+[[decode]]
+id = "cjtag"
+decoder = "cjtag"
+version = 1
+inputs = { TCKC = "TCKC", TMSC = "TMSC" }
+
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { clocks = { analysis = "cjtag" } }
+settings = { chain = [4] }
+"#;
+
+/// A bit every 250 ns: SWD at 4 MHz, at 1 GHz.
+const PERIOD: i64 = 250;
+
+/// SWD bits: SELECT, CSW and TAR written, then `reads` DRW reads, each with its data from RDBUFF,
+/// and where each transfer starts, by bit.
+fn swd_bits(reads: u32) -> (Vec<bool>, Vec<usize>) {
+    let (mut out, mut starts) = (vec![false; 8], vec![]);
+    let mut put = |ap: bool, read: bool, addr: u8, data: u32| {
+        starts.push(out.len());
+        let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);
+        out.extend([
+            true,
+            ap,
+            read,
+            a2,
+            a3,
+            ap ^ read ^ a2 ^ a3,
+            false,
+            true,
+            true,
+        ]);
+        out.extend([true, false, false]);
+        if !read {
+            out.push(true);
+        }
+        out.extend((0..32).map(|k| data >> k & 1 != 0));
+        out.push(data.count_ones() % 2 == 1);
+        if read {
+            out.push(true);
+        }
+        out.extend([false, false]);
+    };
+    put(false, false, 0x8, 0);
+    put(true, false, 0x0, 0x2300_0012);
+    put(true, false, 0x4, 0x2000_0000);
+    for k in 0..reads {
+        put(true, true, 0xC, 0);
+        put(false, true, 0xC, k.wrapping_mul(2_654_435_761));
+    }
+    out.extend([false; 8]);
+    (out, starts)
+}
+
+/// SWCLK and SWDIO carrying `swd_bits(reads)` from tick 10. Without `spread`, each channel is
+/// one block. With it, blocks close at 4 KiB decoded, and each half period of the clock wanders
+/// from 115 to 135 ns, as `web/scripts/generate.ts`'s swd-long does, so the channels take many
+/// blocks.
+fn synthetic(reads: u32, spread: bool) -> Vec<u8> {
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let digital = |n: &str| {
+        DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
+            .with_source_name(n.to_lowercase())
+    };
+    let d = Declaration::new(
+        timebase,
+        vec![digital("SWCLK"), digital("SWDIO")],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
+    let o = WriteOptions::default()
+        .with_level(3)
+        .with_block_bytes(4 << 10)
+        .with_promise_with_items(spread);
+    let mut wr = Writer::new(d, o).unwrap();
+    let mut file = wr.take_output();
+    let (mut level, mut at, mut seed) = (false, 10, 1u32);
+    let mut half = || {
+        if !spread {
+            return PERIOD / 2;
+        }
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        115 + i64::from(seed >> 16) % 21
+    };
+    let (bits, _) = swd_bits(reads);
+    for &b in &bits {
+        if b != level {
+            wr.edge(1, at).unwrap();
+            level = b;
+        }
+        at += half();
+        wr.edge(0, at).unwrap();
+        at += half();
+        wr.edge(0, at).unwrap();
+        file.extend(wr.take_output());
+    }
+    let end = at + PERIOD;
+    file.extend(wr.take_output());
+    file.extend(&wr.finish(end, &[end; 2], Finish::default()).unwrap().tail);
+    file
+}
+
+/// `synthetic(2000, false)`, about 48 ms, with its decode record written in at checkpoints every 2^10
+/// units of work: a record long enough that its head lies before the tail an open reads first.
+fn synthetic_recorded() -> Vec<u8> {
+    static FILE: OnceLock<Vec<u8>> = OnceLock::new();
+    (FILE.get_or_init(|| recorded_every(&synthetic(2000, false), SYNTHETIC, 1 << 10))).clone()
+}
+
+/// A window of 100 µs in the synthetic recording's middle.
+const MIDDLE: std::ops::Range<i64> = 24_000_000..24_100_000;
+
+const SYNTHETIC: &str = r#"
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+"#;
+
+/// `file` with the decode record of `recipe` written in, checkpoints every 2^12 units of work.
+fn recorded(file: &[u8], recipe: &str) -> Vec<u8> {
+    recorded_every(file, recipe, 1 << 12)
+}
+
+fn recorded_every(file: &[u8], recipe: &str, spacing: u64) -> Vec<u8> {
+    let rec = Arc::new(Recording::open(Arc::new(file.to_vec()), Cache::new(64 << 20)).unwrap());
+    let recipe = Recipe::parse(recipe).unwrap();
+    let mut o = Options::default();
+    o.spacing = spacing;
+    let written = record::write_with(&rec, &recipe, &registry(), o).unwrap();
+    let footer = Footer::parse(file, file.len() as u64).unwrap();
+    let (at, len) = (footer.trailer.footer_offset, footer.trailer.footer_len);
+    let footer_record = &file[at as usize..(at + u64::from(len)) as usize];
+    let fetch = |at: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
+        Ok(file[at as usize..at as usize + len as usize].to_vec())
+    };
+    let placed =
+        auxiliary::place_decode_record(footer_record, &footer, Some(&written.record), fetch)
+            .unwrap();
+    let mut out = file[..placed.keep as usize].to_vec();
+    out.extend_from_slice(&placed.tail);
+    out
+}
+
+/// A file in memory, read as a worker's synchronous requests would read it: each read logged,
+/// and every read failing once `fail` is set.
+struct Served {
+    bytes: Vec<u8>,
+    reads: Mutex<Vec<(u64, usize)>>,
+    fail: Arc<AtomicBool>,
+    count: AtomicU64,
+}
+
+struct Reader(Arc<Served>);
+
+impl Fetch for Reader {
+    fn fetch(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        let s = &self.0;
+        if s.fail.load(Ordering::Relaxed) {
+            return Err(io::Error::other("HTTP 503 for the range"));
+        }
+        s.count.fetch_add(1, Ordering::Relaxed);
+        s.reads.lock().unwrap().push((offset, len));
+        let end = (offset as usize)
+            .checked_add(len)
+            .filter(|&e| e <= s.bytes.len());
+        let end = end.ok_or(io::ErrorKind::UnexpectedEof)?;
+        Ok(s.bytes[offset as usize..end].to_vec())
+    }
+}
+
+fn served(bytes: Vec<u8>) -> (Arc<Served>, Arc<Held>) {
+    let s = Arc::new(Served {
+        bytes,
+        reads: Mutex::default(),
+        fail: Arc::default(),
+        count: AtomicU64::new(0),
+    });
+    let size = s.bytes.len() as u64;
+    let held = Arc::new(Held::new(size, Box::new(Reader(Arc::clone(&s))), 64 << 20));
+    (s, held)
+}
+
+fn tables(recipe: &str) -> Vec<Analysis> {
+    annotations::recipe(recipe).unwrap()
+}
+
+fn alias(place: usize, cite: &str) -> (usize, Pending) {
+    let alias: Pending = serde_json::from_value(json!({
+        "id": format!("cited-{place}"), "ref": cite, "label": "cited", "kind": null,
+        "text": null, "paint": null, "values": null
+    }))
+    .unwrap();
+    (place, alias)
+}
+
+/// Steps `s` until nothing is left to run or `done` holds; the steps.
+fn settle(s: &mut Session, done: impl Fn(&Session) -> bool) -> usize {
+    for n in 0..100_000 {
+        let stepped = s.step(&mut || true).unwrap();
+        if done(s) || stepped["ran"] == false {
+            return n;
+        }
+    }
+    panic!("never settled");
+}
+
+fn window(start: i64, end: i64, width: f32) -> Window {
+    Window {
+        start,
+        end,
+        width,
+        columns: None,
+        bit: None,
+        drawn: true,
+    }
+}
+
+/// Each analysis's answer, settled: no chain still deriving the window.
+fn settled_answer(s: &mut Session) -> Vec<Value> {
+    settle(s, |s| !s.deriving());
+    let a = s.answer();
+    assert!(
+        (a.as_array().unwrap().iter()).all(|l| l["deriving"] == false),
+        "{a}"
+    );
+    a.as_array().unwrap().clone()
+}
+
+/// The SWD fixture's first read, at 377 ms, in a window of 300 µs.
+const READ: std::ops::Range<i64> = 377_000_000..377_300_000;
+
+/// The forward pass reads each block once and keeps none in the cache of decoded blocks, so it
+/// crowds no window's out; a window derived after it keeps its own there.
+#[test]
+fn a_pass_keeps_no_block_in_the_cache_and_a_window_keeps_its_own() {
+    let cache = Cache::new(64 << 20);
+    let (_, held) = served(synthetic(2000, false));
+    let with = BindWith {
+        cache: cache.clone(),
+        ..BindWith::default()
+    };
+    let mut s = Session::bind_with(held, &tables(SWD), vec![], with).unwrap();
+    settle(&mut s, |_| false);
+    let passed = cache.bytes();
+    s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    let windowed = cache.bytes();
+    assert!(
+        windowed > passed,
+        "the window's blocks kept: {passed} bytes after the pass, {windowed} after the window"
+    );
+}
+
+#[test]
+fn a_session_binds_a_sidecars_tables_and_says_what_each_analysis_is() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let a = s.analyses();
+    let analyses = a["analyses"].as_array().unwrap();
+    assert_eq!(analyses.len(), 2);
+    assert_eq!(analyses[0]["id"], "wire");
+    assert_eq!(analyses[0]["decoder"], "swd");
+    assert_eq!(analyses[0]["parts"], true);
+    assert_eq!(analyses[1]["reads"], 0);
+    assert_eq!(analyses[1]["parts"], false);
+    // SWD's rows are a lane each; ADIv5's one row takes two, where two AP reads overlap.
+    assert_eq!(analyses[0]["spans"], json!([]));
+    assert_eq!(analyses[1]["spans"], json!([[0, 2]]));
+    // Bound as it should be: nothing to say of why it may decode nothing.
+    assert_eq!(analyses[0]["whyNone"], Value::Null);
+    assert_eq!(a["record"], "read");
+    assert_eq!(analyses[0]["record"], "decode record: in use");
+    assert_eq!(analyses[0]["held"], true);
+    let settings = analyses[0]["settings"].as_array().unwrap();
+    assert!(
+        settings
+            .iter()
+            .any(|s| s["name"] == "turnaround" && s["type"] == "int")
+    );
+    assert_eq!(a["tables"][0]["id"], "wire");
+    assert!(a["presets"].as_array().unwrap().len() >= 3);
+    assert_eq!(a["painted"], serde_json::json!([["SWDIO", 0]]));
+}
+
+/// A recording of digital channels `names`, the kth with `edges[k]` edges, a period apart.
+fn channels(names: &[&str], edges: &[i64]) -> Vec<u8> {
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let digital = |n: &&str| {
+        DeclaredChannel::new((*n).into(), DeclaredKind::digital(false))
+            .with_source_name(n.to_lowercase())
+    };
+    let d = Declaration::new(
+        timebase,
+        names.iter().map(digital).collect(),
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
+    let mut wr = Writer::new(d, WriteOptions::default()).unwrap();
+    let most = edges.iter().copied().max().unwrap_or(0);
+    for k in 0..most {
+        for (c, &n) in edges.iter().enumerate() {
+            if k < n {
+                wr.edge(c, 10 + k * PERIOD).unwrap();
+            }
+        }
+    }
+    let end = (most + 1) * PERIOD;
+    let mut file = wr.take_output();
+    file.extend(
+        &wr.finish(end, &vec![end; names.len()], Finish::default())
+            .unwrap()
+            .tail,
+    );
+    file
+}
+
+/// SWD bound with SWDIO on SWCLK's channel says why it may decode nothing; ADIv5, reading it, has
+/// nothing of its own to say. On a recording whose SWDIO never changes, SWD says so.
+#[test]
+fn an_analysis_says_why_it_may_decode_nothing() {
+    const TWICE: &str = r#"
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWCLK" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "wire" } }
+"#;
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let s = Session::bind(held, &tables(TWICE), vec![]).unwrap();
+    let a = s.analyses();
+    let analyses = a["analyses"].as_array().unwrap();
+    assert_eq!(
+        analyses[0]["whyNone"],
+        "SWCLK and SWDIO are on the same channel, SWCLK."
+    );
+    assert_eq!(analyses[1]["whyNone"], Value::Null);
+    // A clock on SWCLK and nothing on SWDIO.
+    let flat = channels(&["SWCLK", "SWDIO"], &[100, 0]);
+    let (_, held) = served(flat);
+    let s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    assert_eq!(
+        s.analyses()["analyses"][0]["whyNone"],
+        "SWDIO's channel, SWDIO, has no edges."
+    );
+}
+
+/// On channels named for no port, the Add list starts a wire decoder's clock on the channel with
+/// clearly the most edges, and leaves its other ports for the reader; each channel's edges come
+/// with the channels. Where two channels are close, it starts none.
+#[test]
+fn a_form_starts_the_clock_on_the_channel_with_clearly_the_most_edges() {
+    let wire = |file: Vec<u8>, decoder: &str| {
+        let (_, held) = served(file);
+        let s = Session::bind(held, &[], vec![]).unwrap();
+        let a = s.analyses();
+        let table = (a["add"]["wire"].as_array().unwrap().iter())
+            .find(|w| w["tables"][0]["decoder"] == decoder)
+            .map(|w| w["tables"][0]["inputs"].clone())
+            .unwrap();
+        (a["edges"].clone(), table)
+    };
+    let names = ["digital_3_0", "digital_3_1", "digital_3_2"];
+    let (edges, swd) = wire(channels(&names, &[400, 60, 0]), "swd");
+    assert_eq!(edges, json!([400, 60, 0]));
+    assert_eq!(swd, json!({"SWCLK": "digital_3_0"}));
+    let (_, jtag) = wire(channels(&names, &[60, 0, 400]), "jtag");
+    assert_eq!(jtag, json!({"TCK": "digital_3_2"}));
+    // 400 against 300: not clearly the clock.
+    let (_, close) = wire(channels(&names, &[400, 300, 0]), "swd");
+    assert_eq!(close, json!({}));
+}
+
+/// A crowded window over ADIv5's accesses, from a record, answers each of its rows by the lanes
+/// `Schema::layout` gives the row: its first lane and how many it takes, two for ADIv5's one row,
+/// as its AP reads declare.
+#[test]
+fn a_crowded_window_answers_each_row_by_its_lanes_in_the_layout() {
+    let file = synthetic(2000, false);
+    let length = Recording::open(Arc::new(file.clone()), Cache::new(64 << 20))
+        .unwrap()
+        .length();
+    let (_, held) = served(recorded(&file, SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&Window {
+        start: 0,
+        end: length,
+        width: 400.0,
+        columns: Some(Columns {
+            x0: 0.0,
+            per: length as f64 / 400.0,
+            count: 400,
+        }),
+        bit: None,
+        drawn: true,
+    })
+    .unwrap();
+    let a = settled_answer(&mut s);
+    assert_eq!(a[1]["analysis"], 1, "ADIv5's");
+    let schema = &escapement_tickwave_decoders::adiv5::adi_definition().schema;
+    let (_, by_kind) = schema.layout();
+    let laid: std::collections::BTreeSet<(u64, u64)> = (by_kind.iter())
+        .map(|r| (r.start as u64, r.len() as u64))
+        .collect();
+    let rows = a[1]["density"]["rows"].as_array().unwrap();
+    let answered: Vec<(u64, u64)> = (rows.iter())
+        .map(|r| (r["lane"].as_u64().unwrap(), r["lanes"].as_u64().unwrap()))
+        .collect();
+    assert!(
+        answered.iter().all(|r| laid.contains(r)),
+        "{answered:?} of {laid:?}"
+    );
+    assert!(
+        answered.iter().any(|&(_, n)| n >= 2),
+        "a row of several lanes: {answered:?} of {laid:?}"
+    );
+}
+
+#[test]
+fn a_crowded_window_answers_density_in_its_columns_and_a_narrow_one_its_items() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let whole = Window {
+        start: 0,
+        end: 523_583_100,
+        width: 400.0,
+        columns: Some(Columns {
+            x0: 0.0,
+            per: 523_583_100.0 / 400.0,
+            count: 400,
+        }),
+        bit: None,
+        drawn: true,
+    };
+    s.window(&whole).unwrap();
+    let a = settled_answer(&mut s);
+    // SWD's rows: the transfers, their parts, what follows the acknowledge, and the errors, each
+    // by its lane; the first row's columns count the transfers.
+    let rows = a[0]["density"]["rows"].as_array().unwrap();
+    let lanes: Vec<u64> = rows.iter().map(|r| r["lane"].as_u64().unwrap()).collect();
+    assert!(lanes.len() >= 3 && lanes.is_sorted(), "{lanes:?}");
+    let counts = rows[0]["counts"].as_array().unwrap();
+    assert_eq!((rows[0]["lane"].as_u64(), counts.len()), (Some(0), 400));
+    let total: u64 = counts.iter().map(|c| c.as_u64().unwrap()).sum();
+    assert!(total > 100, "the transfers counted: {total}");
+    let parts: u64 = (rows[1]["counts"].as_array().unwrap().iter())
+        .map(|c| c.as_u64().unwrap())
+        .sum();
+    assert!(parts > total, "each transfer's parts: {parts}");
+    assert!(a[0].get("items").is_none());
+
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    let items = a[0]["items"].as_array().unwrap();
+    assert!(!items.is_empty());
+    for i in items {
+        let (start, end) = (i["start"].as_f64().unwrap(), i["end"].as_f64().unwrap());
+        assert!(
+            start < READ.end as f64 && end >= READ.start as f64,
+            "meets the window"
+        );
+        assert!(i["lane"].is_u64(), "a lane");
+        assert!(
+            i["hover"].as_str().unwrap().contains('\n'),
+            "label, then its time"
+        );
+    }
+    let transfer = (items.iter())
+        .find(|i| !i["parts"].as_array().unwrap().is_empty())
+        .expect("a transfer with parts");
+    assert!(!transfer["labels"].as_array().unwrap().is_empty());
+    let texts = &transfer["parts"][0]["texts"];
+    assert_eq!(texts.as_array().unwrap().len(), 3);
+    assert!(
+        !a[0]["paint"].as_array().unwrap().is_empty(),
+        "who drives SWDIO"
+    );
+    assert_eq!(a[0]["provisional"], false, "from the record");
+}
+
+#[test]
+fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    settle(&mut s, |s| {
+        s.list(0, &[], false, 0..1, None, false)["reading"] == false
+    });
+    let transfer = (a[0]["items"].as_array().unwrap().iter())
+        .find(|i| !i["parts"].as_array().unwrap().is_empty())
+        .unwrap();
+    let key: Key = serde_json::from_value(transfer["key"].clone()).unwrap();
+    let sel = s.select(0, key);
+    assert!(
+        sel["citation"]
+            .as_str()
+            .unwrap()
+            .starts_with("wire/transfer/")
+    );
+    assert!(
+        ["complete", "open"].contains(&sel["status"].as_str().unwrap())
+            || sel["status"].as_str().unwrap().starts_with("incomplete")
+    );
+    assert!(!sel["parts"].as_array().unwrap().is_empty());
+    assert!(sel["parts"][0]["title"].is_string());
+    assert!(sel["readers"].as_array().unwrap().len() <= 32);
+    let list = s.list(0, &[], false, 0..10, None, false);
+    assert_eq!(list["reading"], false);
+    // The line Copy writes first: SWD's rows each name their kind, and with one kind left, none.
+    assert_eq!(list["header"], "time (ms)\tkind\tlabel\tmarked");
+    let n = s.analyses()["analyses"][0]["kinds"]
+        .as_array()
+        .unwrap()
+        .len() as u16;
+    let one = s.list(0, &(1..n).collect::<Vec<_>>(), false, 0..1, None, false);
+    assert_eq!(one["header"], "time (ms)\tlabel\tmarked");
+    assert!(list["total"].as_u64().unwrap() >= 1);
+    let row = &list["rows"][0];
+    assert!(
+        row["line"]
+            .as_str()
+            .unwrap()
+            .contains(row["label"].as_str().unwrap())
+    );
+    // The row of the item selected, as the List scrolls to it.
+    let fifth: Key = serde_json::from_value(list["rows"][4]["key"].clone()).unwrap();
+    assert_eq!(s.list(0, &[], false, 0..1, Some(fifth), false)["row"], 4);
+    let conditions = s.list(0, &[], true, 0..1000, None, false);
+    assert!(conditions["total"].as_u64().unwrap() <= list["total"].as_u64().unwrap());
+    // SWD declares no text: the tab answers none.
+    assert_eq!(s.text(0, 0..10, 0)["total"], 0);
+    assert!(
+        s.select(
+            0,
+            Key {
+                anchor: 1,
+                kind: 0,
+                disc: 0
+            }
+        )
+        .is_null()
+    );
+}
+
+/// The List's and the Text's lines in place of rows, and the dialog's pass line, are the
+/// session's: still reading, waiting for the pass to count a span, how far the pass and a span's
+/// decode have come, too many items in a span, and no items: zoomed out where the window counts
+/// them, in a window, in the List's span, or none of its text.
+#[test]
+fn the_lists_text_and_pass_lines_are_the_sessions() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let with = BindWith {
+        list_at_most: 10,
+        ..BindWith::default()
+    };
+    let mut s = Session::bind_with(held, &tables(SYNTHETIC), vec![], with).unwrap();
+    let list = |s: &Session, hidden: &[u16], span| {
+        s.list(0, hidden, false, 0..10, None, span)["says"].clone()
+    };
+    let reading = json!("Still reading the decode.");
+    assert_eq!(
+        (list(&s, &[], false), s.text(0, 0..10, 0)["says"].clone()),
+        (reading.clone(), reading)
+    );
+    assert_eq!(s.progress()[0]["pass"], "decoding, 0 %: 0 items so far");
+    s.list_span(0, Some(READ.start..READ.end)).unwrap();
+    assert_eq!(
+        s.listing()["says"],
+        "Waiting for the decode to reach the end of the 300.000\u{a0}µs span: until then \
+         nothing counts its items."
+    );
+    s.list_span(0, None).unwrap();
+    passed(&mut s);
+    assert_eq!(s.progress()[0]["pass"], "decoded: 191 items");
+    s.window(&window(0, 1_600_000_000, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    assert_eq!(
+        list(&s, &[], false),
+        "Zoom in to list items.",
+        "the window counts them"
+    );
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    assert_eq!(list(&s, &[], false), Value::Null, "it lists them");
+    let every: Vec<u16> = (0..32).collect();
+    assert_eq!(
+        list(&s, &every, false),
+        "No items here.",
+        "every kind hidden"
+    );
+    assert_eq!(s.text(0, 0..10, 0)["says"], "No text decoded here yet.");
+    s.list_span(0, Some(0..1_600_000_000)).unwrap();
+    assert_eq!(
+        s.listing()["says"],
+        "This span holds about 191 items, and the List decodes 10 at most: choose a shorter span."
+    );
+    s.list_span(0, Some(0..100_000)).unwrap();
+    assert_eq!(
+        s.listing()["says"],
+        "Decoding 100.000\u{a0}µs for the List: 0 %"
+    );
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    assert_eq!(s.listing()["says"], Value::Null);
+    assert_eq!(list(&s, &[], true), "No items in this span.");
+}
+
+/// MEM-AP's reads give its text, each read's bytes in memory order, as the synthetic capture's
+/// reads of DRW hold them: 0, then 2654435761, then twice that, wrapping.
+#[test]
+fn mem_aps_text_is_its_reads_words() {
+    let recipe = format!(
+        "{SYNTHETIC}\n[[decode]]\nid = \"adi\"\ndecoder = \"adiv5\"\nversion = 1\ninputs = {{ transfers = {{ analysis = \"wire\" }} }}\n\n[[decode]]\nid = \"mem\"\ndecoder = \"mem-ap\"\nversion = 1\ninputs = {{ accesses = {{ analysis = \"adi\" }} }}\n"
+    );
+    let (_, held) = served(synthetic(2000, false));
+    let mut s = Session::bind(held, &tables(&recipe), vec![]).unwrap();
+    // The first reads, from the start.
+    s.window(&window(0, 400_000, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    settle(&mut s, |s| s.text(2, 0..1, 0)["reading"] == false);
+    let text = s.text(2, 0..1, 0);
+    let line = text["lines"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let shown = |b: u8| match b {
+        0x20..=0x7e => char::from(b).to_string(),
+        b'\n' => "\\n".to_owned(),
+        b'\r' => "\\r".to_owned(),
+        _ => format!("\\x{b:02x}"),
+    };
+    let words: String = (0u32..3)
+        .flat_map(|k| k.wrapping_mul(2_654_435_761).to_le_bytes())
+        .map(shown)
+        .collect();
+    assert!(line.starts_with(&words), "{line:?} starts {words:?}");
+    assert_eq!(s.text(1, 0..1, 0)["total"], 0, "ADIv5 declares none");
+    // Rows of 8 characters at most, as a narrow panel asks: the first line's rows put back
+    // together are the line, the rows after its first carry no time, and each character keeps
+    // its item.
+    let whole = s.text(2, 0..1, 0)["lines"][0].clone();
+    let narrow = s.text(2, 0..usize::MAX, 8);
+    assert!(
+        narrow["total"].as_u64() > text["total"].as_u64(),
+        "{narrow}"
+    );
+    let n = line.chars().count().div_ceil(8);
+    let rows: Vec<&Value> = narrow["lines"].as_array().unwrap().iter().take(n).collect();
+    let joined: String = rows.iter().map(|r| r["text"].as_str().unwrap()).collect();
+    assert_eq!(joined, line);
+    assert!(
+        rows.iter()
+            .all(|r| r["text"].as_str().unwrap().chars().count() <= 8)
+    );
+    assert_eq!(rows[0]["time"], whole["time"]);
+    assert!(rows[1..].iter().all(|r| r["time"] == ""), "{rows:?}");
+    let from: Vec<Value> = rows
+        .iter()
+        .flat_map(|r| r["from"].as_array().unwrap().clone())
+        .collect();
+    assert_eq!(&from, whole["from"].as_array().unwrap());
+    // Each of the line's rows names the line's items, each by its key and span, as many as its
+    // characters' places among them reach.
+    let items = whole["items"].as_array().unwrap();
+    let most = from.iter().filter_map(Value::as_u64).max().unwrap();
+    assert_eq!(items.len() as u64, most + 1, "{items:?}");
+    assert!(
+        (items.iter()).all(|i| i["key"].is_object() && i["start"].is_number()),
+        "{items:?}"
+    );
+    assert!(rows.iter().all(|r| r["items"] == whole["items"]));
+    // Lines and rows asked backwards, or past the end, are none.
+    let total = narrow["total"].clone();
+    let backwards = |start, end| std::ops::Range { start, end };
+    for lines in [
+        backwards(3, 1),
+        1_000_000..1_000_010,
+        backwards(usize::MAX, 0),
+    ] {
+        let t = s.text(2, lines.clone(), 8);
+        assert_eq!(
+            (&t["lines"], &t["total"]),
+            (&json!([]), &total),
+            "{lines:?}"
+        );
+        let l = s.list(2, &[], false, lines.clone(), None, false);
+        assert_eq!(l["rows"], json!([]), "{lines:?}");
+    }
+}
+
+#[test]
+fn a_setting_changed_an_analysis_added_and_one_removed() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 2}}}))
+        .unwrap();
+    let a = s.analyses();
+    assert_eq!(a["tables"][0]["settings"]["turnaround"], 2);
+    assert_eq!(
+        a["analyses"][0]["held"], false,
+        "decoded again, not the record's"
+    );
+    assert!(
+        a["analyses"][0]["record"]
+            .as_str()
+            .unwrap()
+            .contains("not used")
+    );
+    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 1}}}))
+        .unwrap();
+    assert_eq!(
+        s.analyses()["analyses"][0]["held"],
+        true,
+        "back to the record"
+    );
+    s.change(&json!({"add": [{"id": "mem", "decoder": "mem-ap", "version": 1, "label": null, "inputs": {"accesses": {"analysis": "adi"}}, "settings": {}}]})).unwrap();
+    assert_eq!(s.analyses()["analyses"].as_array().unwrap().len(), 3);
+    s.change(&json!({"remove": 1})).unwrap();
+    let ids: Vec<String> = (s.analyses()["analyses"].as_array().unwrap().iter())
+        .map(|a| a["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["wire"], "ADIv5 removed with what reads it");
+    s.change(&json!({"add": [{"id": "bad", "decoder": "swd", "version": 1, "label": null, "inputs": {"SWCLK": "NOPE", "SWDIO": "SWDIO"}, "settings": {}}]})).unwrap();
+    assert!(s.analyses()["refused"].is_string(), "refused, and says why");
+    assert!(s.change(&json!({"remove": 9})).is_err());
+}
+
+/// A change of an analysis the session doesn't hold is refused whatever it changes: a port alone, a
+/// port with values, values alone, nothing, a setting, an input, a removal or a move. The session
+/// stays as it was and takes a change of one it holds.
+#[test]
+fn a_change_of_an_analysis_not_held_is_refused_on_every_path() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    let before = s.analyses();
+    for change in [
+        json!({"edit": {"analysis": 5, "inputs": {"SWCLK": "SWDIO"}, "values": {}}}),
+        json!({"edit": {"analysis": 5, "inputs": {"SWCLK": "SWDIO"}, "values": {"turnaround": 2}}}),
+        json!({"edit": {"analysis": 5, "inputs": {}, "values": {"turnaround": 2}}}),
+        json!({"edit": {"analysis": 5}}),
+        json!({"settings": {"analysis": 5, "values": {"turnaround": 2}}}),
+        json!({"input": {"analysis": 5, "port": "SWCLK", "channel": "SWDIO"}}),
+        json!({"remove": 5}),
+        json!({"move": {"analysis": 5, "to": 0}}),
+    ] {
+        assert_eq!(
+            s.change(&change),
+            Err("no such analysis".into()),
+            "{change}"
+        );
+        assert_eq!(s.analyses(), before, "{change}");
+    }
+    s.change(&json!({"edit": {"analysis": 0, "values": {"turnaround": 2}}}))
+        .unwrap();
+    assert_eq!(s.tables()[0]["settings"]["turnaround"], 2);
+}
+
+/// A change to the settings as bound is no change: nothing decodes again, and what "use the
+/// recording's settings" kept stays, so the reader's analyses can be put back. A change of their
+/// own lets it go.
+#[test]
+fn a_change_to_the_settings_as_bound_keeps_what_use_the_recordings_settings_kept() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    let turnaround = |s: &mut Session, n: u32| {
+        let change = json!({"settings": {"analysis": 0, "values": {"turnaround": n}}});
+        s.change(&change).unwrap();
+    };
+    turnaround(&mut s, 2);
+    s.use_recording_all(true).unwrap();
+    passed(&mut s);
+    let progress = s.progress();
+    assert_eq!(s.analyses()["mine"], true);
+    turnaround(&mut s, 1);
+    assert_eq!(s.progress(), progress, "1 is as bound: decoded once");
+    assert_eq!(s.analyses()["mine"], true, "kept");
+    turnaround(&mut s, 3);
+    assert_eq!(s.analyses()["mine"], false, "a change of the reader's own");
+}
+
+/// Each setting says the recording's value where it differs from it: none as bound, a time the
+/// tables give in another unit included; the turnaround stepped, its recording's 1; a flag turned
+/// on, its recording's "off", as its toggles say it; and none for an analysis the reader added.
+#[test]
+fn a_setting_that_differs_from_the_recordings_gives_the_recordings_value() {
+    let recipe = format!("{SESSIONS}settings = {{ pause = \"20000 us\" }}\n");
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(&recipe), vec![]).unwrap();
+    let recorded = |s: &Session, k: usize| -> Vec<(String, Value)> {
+        (s.analyses()["analyses"][k]["settings"]
+            .as_array()
+            .unwrap()
+            .iter())
+        .filter(|x| !x["recorded"].is_null())
+        .map(|x| {
+            (
+                x["name"].as_str().unwrap().to_owned(),
+                x["recorded"].clone(),
+            )
+        })
+        .collect()
+    };
+    assert_eq!((recorded(&s, 0), recorded(&s, 1)), (vec![], vec![]));
+    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 2}}}))
+        .unwrap();
+    assert_eq!(recorded(&s, 0), [("turnaround".to_owned(), json!("1"))]);
+    // A flag in the words its toggles use.
+    s.change(&json!({"settings": {"analysis": 0, "values": {"orundetect": true}}}))
+        .unwrap();
+    assert_eq!(
+        recorded(&s, 0),
+        [
+            ("turnaround".to_owned(), json!("1")),
+            ("orundetect".to_owned(), json!("off"))
+        ]
+    );
+    s.change(&json!({"settings": {"analysis": 1, "values": {"pause": "30 ms"}}}))
+        .unwrap();
+    assert_eq!(recorded(&s, 1), [("pause".to_owned(), json!("20 ms"))]);
+    s.change(&json!({"add": [{"id": "adi", "decoder": "adiv5", "version": 1, "label": null, "inputs": {"transfers": {"analysis": "swd"}}, "settings": {}}]})).unwrap();
+    let a = s.analyses();
+    let added = (a["analyses"].as_array().unwrap().iter())
+        .position(|x| x["id"] == "adi")
+        .unwrap();
+    assert_eq!(recorded(&s, added), vec![]);
+}
+
+/// A wire port put on another channel binds the analyses afresh with it, and back; one put on a
+/// channel the recording hasn't, or a port that needs one left on none, is refused, saying why,
+/// the analyses as they were.
+#[test]
+fn a_wire_port_moves_to_another_channel_in_place() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    let on = |s: &Session| s.analyses()["tables"][0]["inputs"].clone();
+    let input = |port: &str, channel: Option<&str>| json!({"input": {"analysis": 0, "port": port, "channel": channel}});
+    s.change(&input("SWCLK", Some("SWDIO"))).unwrap();
+    let a = s.analyses();
+    assert_eq!(a["refused"], Value::Null);
+    assert_eq!(on(&s), json!({"SWCLK": "SWDIO", "SWDIO": "SWDIO"}));
+    assert_eq!(
+        a["analyses"].as_array().unwrap().len(),
+        2,
+        "ADIv5 still on it"
+    );
+    s.change(&input("SWCLK", Some("SWCLK"))).unwrap();
+    assert_eq!(on(&s), json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"}));
+    for (port, channel, why) in [
+        ("SWCLK", Some("NOPE"), "the recording has no channel NOPE"),
+        ("SWDIO", None, "SWDIO needs a channel"),
+        ("CLK", Some("SWDIO"), "swd has no port CLK"),
+    ] {
+        s.change(&input(port, channel)).unwrap();
+        assert_eq!(s.analyses()["refused"], why);
+        assert_eq!(on(&s), json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"}), "{why}");
+    }
+    assert!(
+        s.change(&json!({"input": {"analysis": 9, "port": "SWCLK", "channel": "SWDIO"}}))
+            .is_err()
+    );
+}
+
+/// The Add list offers a decoder on an analysis, and a stack, only while it can be added; one
+/// added that is here already is refused, saying so; the analyses' order is the stack's, an
+/// analysis right under the one it reads, however late it was added.
+#[test]
+fn the_add_list_offers_what_can_be_added_and_the_order_follows_the_stack() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let fits = |s: &Session| -> Vec<(u64, String)> {
+        let a = s.analyses();
+        (a["add"]["fits"].as_array().unwrap().iter())
+            .map(|f| {
+                (
+                    f["analysis"].as_u64().unwrap(),
+                    f["table"]["decoder"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let presets = |s: &Session| -> Vec<String> {
+        (s.analyses()["add"]["presets"].as_array().unwrap().iter())
+            .map(|p| p["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let order = |s: &Session| s.analyses()["order"].clone();
+    let add = |s: &mut Session, id: &str, decoder: &str, port: &str, reads: &str| {
+        s.change(&json!({"add": [{"id": id, "decoder": decoder, "version": 1, "label": null, "inputs": {port: {"analysis": reads}}, "settings": {}}]}))
+            .unwrap();
+    };
+    assert!(!fits(&s).contains(&(0, "adiv5".into())), "{:?}", fits(&s));
+    assert!(fits(&s).contains(&(1, "mem-ap".into())));
+    assert!(presets(&s).contains(&"SWD, ADIv5, MEM-AP".to_owned()));
+    add(&mut s, "mem", "mem-ap", "accesses", "adi");
+    assert!(!fits(&s).contains(&(1, "mem-ap".into())));
+    assert!(
+        !presets(&s).contains(&"SWD, ADIv5, MEM-AP".to_owned()),
+        "each decoder of it here"
+    );
+    add(&mut s, "adiv5", "adiv5", "transfers", "wire");
+    assert_eq!(s.analyses()["refused"], "ADIv5 on SWD is here already");
+    assert_eq!(s.analyses()["analyses"].as_array().unwrap().len(), 3);
+    add(&mut s, "sessions", "swd-sessions", "transfers", "wire");
+    assert_eq!(order(&s), json!([0, 1, 2, 3]));
+    s.change(&json!({"remove": 2})).unwrap();
+    add(&mut s, "mem", "mem-ap", "accesses", "adi");
+    let ids: Vec<String> = (s.analyses()["analyses"].as_array().unwrap().iter())
+        .map(|a| a["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["wire", "adi", "sessions", "mem"]);
+    assert_eq!(order(&s), json!([0, 1, 3, 2]), "MEM-AP right under ADIv5");
+}
+
+/// SWD with ADIv5 and its sessions on it, and the clock on SWCLK: two chains.
+const MOVING: &str = r#"
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "wire" } }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "wire" } }
+
+[[decode]]
+id = "clock"
+decoder = "clock"
+version = 1
+inputs = { clock = "SWCLK" }
+"#;
+
+/// A move takes an analysis among its siblings with everything stacked on it, its table and theirs
+/// together, so the tables read in the tracks' order. It decodes nothing again: each pass that had
+/// finished has still. The analyses differ from the recording's tables by their order alone, and
+/// "use the recording's settings" puts it back as moves, decoding nothing either.
+#[test]
+fn a_move_reorders_the_tracks_and_tables_and_decodes_nothing_again() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(MOVING), vec![]).unwrap();
+    passed(&mut s);
+    let order = |s: &Session| s.analyses()["order"].clone();
+    let ids = |s: &Session| -> Vec<String> {
+        (s.tables().iter())
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let finished = |s: &Session| -> Vec<Value> {
+        (s.progress().as_array().unwrap().iter())
+            .map(|p| p["finished"].clone())
+            .collect()
+    };
+    let done = finished(&s);
+    assert!(done.iter().all(|f| !f.is_null()));
+    assert_eq!(order(&s), json!([0, 1, 2, 3]));
+    assert_eq!(s.analyses()["differs"], false);
+    let moved = |s: &mut Session, k: u64, to: u64| {
+        s.change(&json!({"move": {"analysis": k, "to": to}}))
+            .unwrap();
+        assert_eq!(s.analyses()["refused"], Value::Null);
+    };
+    // The sessions above ADIv5, both on SWD.
+    moved(&mut s, 2, 0);
+    assert_eq!(order(&s), json!([0, 2, 1, 3]));
+    assert_eq!(ids(&s), ["wire", "sessions", "adi", "clock"]);
+    assert_eq!(finished(&s), done, "nothing decoded again");
+    assert_eq!(s.analyses()["differs"], true, "the order alone differs");
+    // The clock above SWD, its chain whole: SWD's block of three after it.
+    moved(&mut s, 3, 0);
+    assert_eq!(order(&s), json!([3, 0, 2, 1]));
+    assert_eq!(ids(&s), ["clock", "wire", "sessions", "adi"]);
+    assert!(s.recipe_text().find("id = \"clock\"") < s.recipe_text().find("id = \"wire\""));
+    // Past the end, it goes last; at its own place, nothing moves.
+    moved(&mut s, 3, 9);
+    assert_eq!(order(&s), json!([0, 2, 1, 3]));
+    moved(&mut s, 3, 1);
+    assert_eq!(order(&s), json!([0, 2, 1, 3]));
+    assert_eq!(finished(&s), done);
+    // The recording's order back, as moves.
+    s.use_recording_all(true).unwrap();
+    assert_eq!(order(&s), json!([0, 1, 2, 3]));
+    assert_eq!(ids(&s), ["wire", "adi", "sessions", "clock"]);
+    assert_eq!(finished(&s), done, "nothing decoded again");
+    assert_eq!(s.analyses()["mine"], true);
+    s.use_recording_all(false).unwrap();
+    assert_eq!(ids(&s), ["wire", "sessions", "adi", "clock"]);
+    assert_eq!(finished(&s), done);
+    // A move of no analysis is refused.
+    let moved = s.change(&json!({"move": {"analysis": 9, "to": 0}}));
+    assert_eq!(moved, Err("no such analysis".into()));
+}
+
+/// Without a record, over the whole recording, where the tracks draw their rows' density: an
+/// analysis added on SWD once its pass has finished decodes the chain again, and each lane's rows
+/// count their items as the pass goes, the one it reads as well as the one added.
+#[test]
+fn an_analysis_added_draws_each_lanes_rows_zoomed_out() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(0, 523_583_100, 400.0)).unwrap();
+    settle(&mut s, |s| s.progress()[0]["finished"] != Value::Null);
+    let counted = |a: &Value| -> u64 {
+        (a["density"]["rows"].as_array().unwrap().iter())
+            .flat_map(|r| r["counts"].as_array().unwrap().iter())
+            .map(|c| c.as_u64().unwrap())
+            .sum()
+    };
+    assert!(counted(&settled_answer(&mut s)[0]) > 0);
+    s.change(&json!({"add": [{"id": "adi", "decoder": "adiv5", "version": 1, "label": null, "inputs": {"transfers": {"analysis": "wire"}}, "settings": {}}]}))
+        .unwrap();
+    settle(&mut s, |s| {
+        (s.progress().as_array().unwrap().iter()).all(|p| p["finished"] != Value::Null)
+    });
+    let a = settled_answer(&mut s);
+    let each: Vec<u64> = a.iter().map(counted).collect();
+    assert!(each.len() == 2 && each.iter().all(|&n| n > 0), "{each:?}");
+}
+
+/// SWCLK clocking for `cycles` periods, each half wandering from 115 to 135 ns as `synthetic`'s
+/// spread does, with SWDIO held low: SWD finds no start bit, so no item, in its many blocks.
+fn clocked_idle(cycles: u32) -> Vec<u8> {
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let digital = |n: &str| {
+        DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
+            .with_source_name(n.to_lowercase())
+    };
+    let d = Declaration::new(
+        timebase,
+        vec![digital("SWCLK"), digital("SWDIO")],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
+    let o = WriteOptions::default()
+        .with_level(3)
+        .with_block_bytes(4 << 10)
+        .with_promise_with_items(true);
+    let mut wr = Writer::new(d, o).unwrap();
+    let mut file = wr.take_output();
+    let (mut at, mut seed) = (10i64, 1u32);
+    for _ in 0..cycles {
+        for _ in 0..2 {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            at += 115 + i64::from(seed >> 16) % 21;
+            wr.edge(0, at).unwrap();
+        }
+        file.extend(wr.take_output());
+    }
+    let end = at + PERIOD;
+    file.extend(&wr.finish(end, &[end; 2], Finish::default()).unwrap().tail);
+    file
+}
+
+/// A chain the record counts no item of, anywhere: a window over the whole capture holds nothing
+/// and nothing reaches into it, so it derives nothing and plans no read, where a derive would read
+/// every block from the capture's start.
+#[test]
+fn a_chain_the_record_counts_nothing_of_derives_no_window() {
+    let bytes = recorded(&clocked_idle(100_000), SYNTHETIC);
+    let (_, held) = served(bytes.clone());
+    opened(&held, &bytes);
+    let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    let whole = Recording::open(Arc::new(bytes.clone()), Cache::new(64 << 20)).unwrap();
+    let blocks = whole.block_ranges(0, 0, whole.length()).unwrap().len();
+    assert!(blocks > 10, "{blocks} blocks");
+    let w = window(0, whole.length(), 1200.0);
+    assert_eq!(s.plan(&w).unwrap(), json!({"ready": true, "ranges": []}));
+    s.window(&w).unwrap();
+    assert!(!s.deriving(), "a derive started");
+    let a = settled_answer(&mut s);
+    assert!(
+        a[0]["items"].as_array().is_none_or(Vec::is_empty),
+        "{}",
+        a[0]
+    );
+}
+
+/// The SWD capture with a record of SWD's chain alone, as web/fixtures/decoding.record.tickwave
+/// has it. ADIv5 added on SWD at a narrow plot makes the record's checkpoints not the chain's; a
+/// window narrow enough to draw items apart, as at the read before the change, still derives, each
+/// lane answering its items rather than counts.
+#[test]
+fn a_window_after_an_analysis_is_added_derives_at_a_narrow_width() {
+    let spacing = Options::default().spacing;
+    let bytes = recorded_every(
+        &file("web/fixtures/identify-swd.tickwave"),
+        SYNTHETIC,
+        spacing,
+    );
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(READ.start, 377_150_000, 257.0)).unwrap();
+    let before = settled_answer(&mut s);
+    assert!(
+        before[0]["skipped"] == false && !before[0]["items"].as_array().unwrap().is_empty(),
+        "{}",
+        before[0]
+    );
+    s.change(&json!({"add": [{"id": "adi", "decoder": "adiv5", "version": 1, "label": null, "inputs": {"transfers": {"analysis": "wire"}}, "settings": {}}]}))
+        .unwrap();
+    settled_answer(&mut s);
+    for (start, end) in [(377_090_000, 377_110_000), (READ.start, 377_150_000)] {
+        s.window(&window(start, end, 257.0)).unwrap();
+        let a = settled_answer(&mut s);
+        for (k, lane) in a.iter().enumerate() {
+            assert!(
+                lane["skipped"] == false && lane["items"].is_array(),
+                "{start}..{end}, lane {k}: {}",
+                serde_json::json!({"skipped": lane["skipped"], "items": lane["items"].as_array().map(|i| i.len())})
+            );
+        }
+        assert!(
+            !a[0]["items"].as_array().unwrap().is_empty(),
+            "{start}..{end}: SWD's transfers"
+        );
+    }
+}
+
+/// SWD and its sessions, one chain.
+const SESSIONS: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+"#;
+
+/// Steps `s` until every analysis's pass has finished.
+fn passed(s: &mut Session) {
+    settle(s, |s| {
+        (s.progress().as_array().unwrap().iter()).all(|p| p["finished"] != Value::Null)
+    });
+}
+
+/// `answer` with each span clamped to `w`, as it draws there: how far past the window's end a chain
+/// has reached, or holds an item open, changes nothing drawn.
+fn drawn(mut answer: Vec<Value>, w: &std::ops::Range<i64>) -> Vec<Value> {
+    let (a, b) = (w.start as f64, w.end as f64);
+    let clamp = |v: &mut Value| {
+        if let Some(x) = v.as_f64() {
+            *v = json!(x.clamp(a, b));
+        }
+    };
+    for lane in &mut answer {
+        if lane["settled"].is_null() {
+            lane["settled"] = json!(b);
+        }
+        clamp(&mut lane["settled"]);
+        for item in (lane["items"].as_array_mut().into_iter()).flatten() {
+            clamp(&mut item["start"]);
+            clamp(&mut item["end"]);
+        }
+        for p in (lane["paint"].as_array_mut().into_iter()).flatten() {
+            clamp(&mut p[1]);
+            clamp(&mut p[2]);
+        }
+    }
+    answer
+}
+
+/// Each lane of `answer`: whether its window was left to the counts, and its items and density rows.
+fn shape(answer: &[Value]) -> Value {
+    let len = |v: &Value| v.as_array().map(Vec::len);
+    (answer.iter())
+        .map(|l| json!([l["skipped"], len(&l["items"]), len(&l["density"]["rows"])]))
+        .collect()
+}
+
+/// The synthetic SWD capture with its sessions, from a record and from the pass, at 400 points:
+/// each window from 400 µs to 51.2 ms around the middle answers alike opened fresh, once the pass
+/// has run, and reached by zooming out from the narrowest, where a chain derived for a narrower
+/// window covers it.
+#[test]
+fn a_window_answers_alike_opened_fresh_and_reached_by_zooming_out() {
+    let raw = synthetic(2000, false);
+    let length = Recording::open(Arc::new(raw.clone()), Cache::new(64 << 20))
+        .unwrap()
+        .length();
+    let record = recorded_every(&raw, SESSIONS, Options::default().spacing);
+    let c = length / 2;
+    for (from, bytes) in [("record", record), ("pass", raw)] {
+        let (_, held) = served(bytes.clone());
+        let mut zooming = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+        passed(&mut zooming);
+        let mut skipped = 0;
+        for k in 0..8 {
+            let span = 400_000i64 << k;
+            let w = c - span / 2..c + span / 2;
+            zooming.window(&window(w.start, w.end, 400.0)).unwrap();
+            let zoomed = drawn(settled_answer(&mut zooming), &w);
+            let (_, held) = served(bytes.clone());
+            let mut fresh = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+            passed(&mut fresh);
+            fresh.window(&window(w.start, w.end, 400.0)).unwrap();
+            let opened = drawn(settled_answer(&mut fresh), &w);
+            assert!(
+                zoomed == opened,
+                "{from}, {span} ticks: zoomed out {}, opened {}",
+                shape(&zoomed),
+                shape(&opened)
+            );
+            skipped += usize::from(opened[0]["skipped"] == true);
+        }
+        assert!(
+            skipped > 0 && skipped < 8,
+            "{from}: {skipped} windows left to the counts"
+        );
+    }
+}
+
+/// The synthetic SWD capture with its sessions at 400 points: whole, from a record and from the
+/// pass, and 3 ms of its middle from the pass, asked for before the pass ran, so a chain is derived
+/// that holds the session open. SWD's track draws its rows' counts, and the sessions' track its
+/// session and groups as items beside the counts of its transfers and their data. The session
+/// selects, closed, with its span.
+#[test]
+fn a_crowded_window_draws_its_summary_rows_items_beside_the_other_rows_counts() {
+    let raw = synthetic(2000, false);
+    let length = Recording::open(Arc::new(raw.clone()), Cache::new(64 << 20))
+        .unwrap()
+        .length();
+    let record = recorded_every(&raw, SESSIONS, Options::default().spacing);
+    let (_, by_kind) = escapement_tickwave_decoders::sessions::schema().layout();
+    // The session's row and the groups' take the lanes before the transfers'.
+    let summary_lanes = by_kind[0].start..by_kind[1].end;
+    let middle = length / 2 - 1_500_000..length / 2 + 1_500_000;
+    for (from, bytes, w) in [
+        ("record", record.clone(), 0..length),
+        ("pass", raw.clone(), 0..length),
+        ("record, 3 ms", record, middle.clone()),
+        ("pass, 3 ms", raw, middle),
+    ] {
+        let (_, held) = served(bytes);
+        let mut s = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+        let ahead = w.start > 0;
+        if ahead {
+            s.window(&window(w.start, w.end, 400.0)).unwrap();
+        }
+        passed(&mut s);
+        if !ahead {
+            s.window(&window(w.start, w.end, 400.0)).unwrap();
+        }
+        let a = settled_answer(&mut s);
+        assert!(
+            a[0]["skipped"] == !ahead && a[0].get("items").is_none(),
+            "{from}: SWD's counts alone, {}",
+            shape(&a)
+        );
+        let items = a[1]["items"].as_array();
+        let items = items.unwrap_or_else(|| panic!("{from}: no items, {}", shape(&a)));
+        let rows: std::collections::BTreeSet<u64> =
+            items.iter().map(|i| i["row"].as_u64().unwrap()).collect();
+        assert_eq!(
+            rows,
+            [by_kind[0].start as u64, by_kind[1].start as u64].into(),
+            "{from}: the session's row and the groups'"
+        );
+        let counted: Vec<u64> = (a[1]["density"]["rows"].as_array().unwrap().iter())
+            .map(|r| r["lane"].as_u64().unwrap())
+            .collect();
+        assert!(
+            !counted.is_empty()
+                && (counted.iter()).all(|&l| !summary_lanes.contains(&(l as usize))),
+            "{from}: the other rows counted, {counted:?}"
+        );
+        let session = (items.iter())
+            .find(|i| i["row"] == by_kind[0].start as u64)
+            .unwrap();
+        let label = session["labels"][0].as_str().unwrap();
+        assert!(label.starts_with("4,003 transfers"), "{from}: {label}");
+        let key: Key = serde_json::from_value(session["key"].clone()).unwrap();
+        let selected = s.select(1, key);
+        assert!(
+            selected["when"]
+                .as_str()
+                .is_some_and(|w| w.contains(" for ")),
+            "{from}: {selected}"
+        );
+    }
+}
+
+/// Zoomed in inside the session, the pass's window holds the session and its groups open across
+/// its end until the pass hands them over closed; then it draws them as the record's window does
+/// from the start: closed and labelled.
+#[test]
+fn a_window_draws_from_the_pass_the_session_it_draws_from_the_record() {
+    let raw = synthetic(2000, false);
+    let length = Recording::open(Arc::new(raw.clone()), Cache::new(64 << 20))
+        .unwrap()
+        .length();
+    let record = recorded_every(&raw, SESSIONS, Options::default().spacing);
+    let (_, by_kind) = escapement_tickwave_decoders::sessions::schema().layout();
+    let rows = [by_kind[0].start as u64, by_kind[1].start as u64];
+    // The sessions lane's session and groups: each one's key, whether open, and its labels.
+    let summaries = |a: &[Value]| -> Vec<Value> {
+        (a[1]["items"].as_array().unwrap().iter())
+            .filter(|i| rows.contains(&i["row"].as_u64().unwrap()))
+            .map(|i| json!([i["key"], i["open"], i["labels"]]))
+            .collect()
+    };
+    // 200 µs in the middle of the session, over 1400 points: its transfers drawn apart.
+    let w = length / 2..length / 2 + 200_000;
+    let mut drawn = vec![];
+    for (from, bytes) in [("record", record), ("pass", raw)] {
+        let (_, held) = served(bytes);
+        let mut s = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+        s.window(&window(w.start, w.end, 1400.0)).unwrap();
+        // A few steps at a time, until the window is drawn.
+        for _ in 0..1_000_000 {
+            let mut left = 4;
+            s.step(&mut || {
+                left -= 1;
+                left > 0
+            })
+            .unwrap();
+            if !s.deriving() {
+                break;
+            }
+        }
+        let first = summaries(s.answer().as_array().unwrap());
+        if from == "pass" {
+            let progress = s.progress();
+            let running = (progress.as_array().unwrap().iter()).any(|p| p["finished"].is_null());
+            assert!(running, "drawn before the pass hands the session over");
+            assert!(
+                !first.is_empty() && first.iter().all(|i| i[1] == true),
+                "open until then: {first:?}"
+            );
+        }
+        passed(&mut s);
+        drawn.push(summaries(&settled_answer(&mut s)));
+    }
+    assert_eq!(
+        drawn[0].len(),
+        2,
+        "the session and its reads: {:?}",
+        drawn[0]
+    );
+    assert!(drawn[0].iter().all(|i| i[1] == false), "{:?}", drawn[0]);
+    assert_eq!(drawn[1], drawn[0], "from the pass as from the record");
+}
+
+/// A column SWD's crowded track counts, zoomed out on the whole recording, gives the window in
+/// which the track draws its items apart: shown, it draws boxes, among them the read the column
+/// counts; from a record and from the pass, and from a record of SWD alone, as
+/// web/fixtures/decoding.record.tickwave holds, whose overview says too few items start there to
+/// crowd, where their lengths do.
+#[test]
+fn a_column_a_crowded_track_counts_gives_the_window_its_items_draw_apart_in() {
+    let raw = file("web/fixtures/identify-swd.tickwave");
+    let length = Recording::open(Arc::new(raw.clone()), Cache::new(64 << 20))
+        .unwrap()
+        .length();
+    let alone = recorded_every(&raw, SYNTHETIC, Options::default().spacing);
+    for (from, bytes, recipe) in [
+        ("record", recorded(&raw, SWD), SWD),
+        ("pass", raw.clone(), SWD),
+        ("record of SWD alone", alone, SYNTHETIC),
+    ] {
+        let (_, held) = served(bytes);
+        let mut s = Session::bind(held, &tables(recipe), vec![]).unwrap();
+        passed(&mut s);
+        let whole = window(0, length, 1200.0);
+        s.window(&whole).unwrap();
+        let a = settled_answer(&mut s);
+        assert!(
+            a[0]["density"].is_object(),
+            "{from}: crowded, {}",
+            shape(&a)
+        );
+        // The column the first read starts in.
+        let per = length / 1200;
+        let column = READ.start / per * per..(READ.start / per + 1) * per;
+        let at = (column.start + column.end) / 2;
+        let to = s.apart(0, at, &whole);
+        let to = to.as_array().unwrap();
+        let w = to[0].as_f64().unwrap() as i64..to[1].as_f64().unwrap() as i64;
+        assert!(
+            w.start <= at && at < w.end && w.end - w.start < length,
+            "{from}: {w:?}"
+        );
+        s.window(&window(w.start, w.end, 1200.0)).unwrap();
+        let a = settled_answer(&mut s);
+        let items = a[0]["items"].as_array();
+        let items = items.unwrap_or_else(|| panic!("{from}: no boxes in {w:?}, {}", shape(&a)));
+        let starts = |i: &Value| i["start"].as_f64().unwrap() as i64;
+        assert!(
+            items.iter().any(|i| column.contains(&starts(i))),
+            "{from}: the column's read among them, {w:?}"
+        );
+        assert_eq!(
+            s.apart(9, at, &whole),
+            Value::Null,
+            "{from}: no such analysis"
+        );
+    }
+}
+
+/// SWD's analyses with the ids the decoders' expected output gives them.
+const SWD_AS_EXPECTED: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+"#;
+
+/// How many items analysis `id` decodes in case `case`, as the decoders' committed expected
+/// output counts them from a pass over the whole recording.
+fn expected_items(case: &str, id: &str) -> usize {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../decoders/tests/expected");
+    let head = format!("case {case} analysis {id}");
+    for e in std::fs::read_dir(dir).unwrap() {
+        let text = std::fs::read_to_string(e.unwrap().path()).unwrap();
+        let mut lines = text.lines().skip_while(|l| *l != head);
+        if lines.next().is_some() {
+            let items = lines.find_map(|l| l.strip_prefix("items ")).unwrap();
+            return items.split(' ').next().unwrap().parse().unwrap();
+        }
+    }
+    panic!("no expected output for {head}");
+}
+
+#[test]
+fn windows_across_a_recording_derive_from_its_record_what_a_pass_decodes() {
+    for (path, case, recipe) in [
+        (
+            "web/fixtures/identify-swd.tickwave",
+            "identify-swd",
+            SWD_AS_EXPECTED,
+        ),
+        ("testdata/decoders/jtag-dap.tickwave", "jtag-dap", JTAG),
+        ("testdata/decoders/cjtag.tickwave", "cjtag", CJTAG),
+    ] {
+        let bytes = recorded(&file(path), recipe);
+        let length = Recording::open(Arc::new(bytes.clone()), Cache::new(1 << 20))
+            .unwrap()
+            .length();
+        let (_, held) = served(bytes);
+        let mut s = Session::bind(held, &tables(recipe), vec![]).unwrap();
+        let a = s.analyses();
+        let analyses = a["analyses"].as_array().unwrap();
+        let mut counted = vec![0; analyses.len()];
+        // In pieces short enough that none is too far from a checkpoint to derive, each over
+        // enough points to list its items.
+        let pieces = 64;
+        for p in 0..pieces {
+            let (from, to) = (length * p / pieces, length * (p + 1) / pieces);
+            s.window(&window(from, to, 2000.0)).unwrap();
+            for lane in settled_answer(&mut s) {
+                let k = lane["analysis"].as_u64().unwrap() as usize;
+                assert_eq!(lane["skipped"], false, "{case} {k} at {from}");
+                assert_eq!(lane["provisional"], false, "{case} {k} at {from}");
+                // The record's overview answers a piece only where nothing starts in it.
+                let Some(items) = lane["items"].as_array() else {
+                    let rows = lane["density"]["rows"].as_array().unwrap();
+                    assert!(rows.is_empty(), "{case} {k} at {from}");
+                    continue;
+                };
+                let starts = (items.iter())
+                    .map(|i| i["start"].as_f64().unwrap())
+                    .filter(|&t| from as f64 <= t && t < to as f64);
+                counted[k] += starts.count();
+            }
+        }
+        for (k, analysis) in analyses.iter().enumerate() {
+            let id = analysis["id"].as_str().unwrap();
+            assert_eq!(analysis["held"], true, "{case} {id}: from the record");
+            assert_eq!(counted[k], expected_items(case, id), "{case} {id}");
+        }
+    }
+}
+
+/// An answer the view won't draw keeps no lane: after a window asked so, one inside it lays as a
+/// fresh session lays it. After the same window asked as drawn, the inner one keeps its lanes: its
+/// first frame, on the outer window's second lane, stays there.
+#[test]
+fn a_window_the_view_wont_draw_leaves_the_kept_lanes_as_they_were() {
+    let bytes = recorded(&file("testdata/decoders/cjtag.tickwave"), CJTAG);
+    let bind = || {
+        let (_, held) = served(bytes.clone());
+        Session::bind(held, &tables(CJTAG), vec![]).unwrap()
+    };
+    let lanes = |answer: &[Value]| -> Vec<(String, u64)> {
+        (answer[0]["items"].as_array().unwrap().iter())
+            .filter_map(|i| Some((i["key"].to_string(), i["lane"].as_u64()?)))
+            .collect()
+    };
+    let inner = window(12_700, 14_000, 1200.0);
+    let after = |drawn: bool| {
+        let mut s = bind();
+        s.window(&Window {
+            drawn,
+            ..window(12_000, 14_000, 1200.0)
+        })
+        .unwrap();
+        settled_answer(&mut s);
+        s.window(&inner).unwrap();
+        lanes(&settled_answer(&mut s))
+    };
+    let mut fresh = bind();
+    fresh.window(&inner).unwrap();
+    let fresh = lanes(&settled_answer(&mut fresh));
+    assert_eq!(after(false), fresh, "after a window the view won't draw");
+    assert_ne!(after(true), fresh, "after a drawn one, its lanes kept");
+}
+
+/// cJTAG's frames each meet the next, so they alternate between their row's two lanes: panned by
+/// half a window at a time, each frame keeps the lane it took while it stays in the window. Laid
+/// afresh, the frames take the first lane by the first one in the window.
+#[test]
+fn an_item_keeps_its_lane_while_it_stays_in_the_window() {
+    let bytes = recorded(&file("testdata/decoders/cjtag.tickwave"), CJTAG);
+    // Each item's lanes, by its key, answer after answer: kept from one answer to the next, and
+    // each laid afresh in a session bound for it.
+    let (mut kept, mut afresh) = (
+        BTreeMap::<String, Vec<u64>>::new(),
+        BTreeMap::<String, Vec<u64>>::new(),
+    );
+    let (_, held) = served(bytes.clone());
+    let mut s = Session::bind(held, &tables(CJTAG), vec![]).unwrap();
+    let laid = |answer: &[Value], into: &mut BTreeMap<String, Vec<u64>>| {
+        for item in answer[0]["items"].as_array().unwrap() {
+            let Some(lane) = item["lane"].as_u64() else {
+                continue;
+            };
+            let lanes = into.entry(item["key"].to_string()).or_default();
+            if lanes.last() != Some(&lane) {
+                lanes.push(lane);
+            }
+        }
+    };
+    for pan in 0..7 {
+        let w = window(12_000 + pan * 1000, 14_000 + pan * 1000, 1200.0);
+        s.window(&w).unwrap();
+        laid(&settled_answer(&mut s), &mut kept);
+        let (_, held) = served(bytes.clone());
+        let mut fresh = Session::bind(held, &tables(CJTAG), vec![]).unwrap();
+        fresh.window(&w).unwrap();
+        laid(&settled_answer(&mut fresh), &mut afresh);
+    }
+    let moved = |m: &BTreeMap<String, Vec<u64>>| m.iter().filter(|(_, l)| l.len() > 1).count();
+    assert!(
+        moved(&afresh) > 0,
+        "laid afresh, a frame changes lane: {afresh:?}"
+    );
+    let lanes: std::collections::BTreeSet<u64> = kept.values().flatten().copied().collect();
+    assert!(lanes.len() > 1 && kept.len() > 10, "{kept:?}");
+    assert_eq!(moved(&kept), 0, "{kept:?}");
+}
+
+/// Holds what round one of an open fetches, the magic and the last 32 KiB, then each round
+/// `open_ranges` asks for until it asks for none; the rounds after the first. None of the
+/// channels' index pages.
+fn opened(held: &Arc<Held>, bytes: &[u8]) -> Vec<Vec<(u64, u32)>> {
+    opened_reading(held, bytes, &[])
+}
+
+/// `opened`, its rounds taking the block index pages of `channels` too.
+fn opened_reading(held: &Arc<Held>, bytes: &[u8], channels: &[String]) -> Vec<Vec<(u64, u32)>> {
+    let tail = bytes.len().saturating_sub(32 << 10);
+    held.add(0, bytes[..12].to_vec());
+    held.add(tail as u64, bytes[tail..].to_vec());
+    let mut rounds = vec![];
+    loop {
+        let round = open_ranges(held, channels).unwrap();
+        if round.is_empty() {
+            return rounds;
+        }
+        for &(o, l) in &round {
+            held.add(o, bytes[o as usize..o as usize + l as usize].to_vec());
+        }
+        rounds.push(round);
+        assert!(rounds.len() < 4, "{rounds:?}");
+    }
+}
+
+#[test]
+fn the_open_fetches_the_tail_then_the_records_head_and_binding_reads_no_more() {
+    let bytes = synthetic_recorded();
+    let place = (Recording::open(Arc::new(bytes.clone()), Cache::new(1 << 20)).unwrap())
+        .decode_place()
+        .unwrap()
+        .unwrap();
+    assert!(
+        place.offset + place.head < (bytes.len() - (32 << 10)) as u64,
+        "the record's head lies before the tail"
+    );
+    let (served, held) = served(bytes);
+    let rounds = opened(&held, &served.bytes);
+    assert_eq!(rounds, [[(place.offset, place.head as u32)]]);
+    Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    assert_eq!(
+        served.count.load(Ordering::Relaxed),
+        0,
+        "binding read nothing past the two rounds, though its pass is held: {:?}",
+        served.reads.lock().unwrap()
+    );
+}
+
+#[test]
+fn the_open_fetches_the_channels_index_pages_with_the_records_head_so_a_plan_takes_one_round() {
+    let bytes = synthetic_recorded();
+    let rec = Recording::open(Arc::new(bytes.clone()), Cache::new(1 << 20)).unwrap();
+    let place = rec.decode_place().unwrap().unwrap();
+    let channels = ["SWCLK".to_owned(), "SWDIO".to_owned()];
+    let pages: Vec<(u64, u32)> = (channels.iter())
+        .flat_map(|n| rec.block_pages(rec.channel(n).unwrap()).unwrap())
+        .collect();
+    let tail = (bytes.len() - (32 << 10)) as u64;
+    assert!(
+        !pages.is_empty() && pages.iter().all(|&(o, _)| o < tail),
+        "the pages lie before the tail: {pages:?}"
+    );
+    let (served, held) = served(bytes.clone());
+    let rounds = opened_reading(&held, &bytes, &channels);
+    let mut round = vec![(place.offset, place.head as u32)];
+    round.extend(&pages);
+    assert_eq!(rounds, [round], "the pages with the record's head");
+    let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    let (_, rounds) = fetch_plan(&s, &held, &bytes, &w);
+    assert_eq!(rounds, 1, "the frame and the blocks, in one round");
+    s.window(&w).unwrap();
+    settled_answer(&mut s);
+    assert_eq!(
+        *served.reads.lock().unwrap(),
+        [],
+        "the derive read what wasn't fetched"
+    );
+}
+
+/// Fetches window `w`'s plan into `held` round by round until it is ready; the bytes fetched,
+/// and the rounds that took.
+fn fetch_plan(s: &Session, held: &Held, bytes: &[u8], w: &Window) -> (u64, usize) {
+    fetch_rounds(held, bytes, || s.plan(w).unwrap())
+}
+
+/// Fetches what `plan` asks for into `held` round by round until it is ready, as the worker does;
+/// the bytes fetched, and the rounds that took.
+fn fetch_rounds(held: &Held, bytes: &[u8], plan: impl Fn() -> Value) -> (u64, usize) {
+    let mut fetched = 0;
+    for round in 1..10 {
+        let plan = plan();
+        let ranges = plan["ranges"].as_array().unwrap();
+        for pair in ranges.windows(2) {
+            let (a, n, b) = (
+                pair[0][0].as_u64(),
+                pair[0][1].as_u64(),
+                pair[1][0].as_u64(),
+            );
+            assert!(
+                a.unwrap() + n.unwrap() < b.unwrap(),
+                "joined where they touch: {plan}"
+            );
+        }
+        for r in ranges {
+            let (o, l) = (r[0].as_u64().unwrap(), r[1].as_u64().unwrap());
+            held.add(o, bytes[o as usize..(o + l) as usize].to_vec());
+            fetched += l;
+        }
+        if plan["ready"] == true {
+            return (fetched, round);
+        }
+    }
+    panic!("the plan never got ready");
+}
+
+#[test]
+fn a_windows_plan_is_every_byte_its_derive_reads_and_few_of_the_files() {
+    let bytes = synthetic_recorded();
+    let derive = |w: &Window, plan: bool| {
+        let (served, held) = served(bytes.clone());
+        opened(&held, &bytes);
+        let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+        let (planned, rounds) = if plan {
+            fetch_plan(&s, &held, &bytes, w)
+        } else {
+            (0, 2)
+        };
+        // Both channels' index pages in one round, then the frame and the blocks.
+        assert_eq!(rounds, 2);
+        s.window(w).unwrap();
+        let a = settled_answer(&mut s);
+        assert!(!a[0]["items"].as_array().unwrap().is_empty());
+        let reads = served.reads.lock().unwrap().clone();
+        (planned, reads)
+    };
+    let middle = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    let (_, unplanned) = derive(&middle, false);
+    assert!(
+        !unplanned.is_empty(),
+        "a derive reads what isn't fetched ahead"
+    );
+    let (planned, reads) = derive(&middle, true);
+    assert_eq!(reads, [], "the derive read only what its plan fetched");
+    assert!(
+        planned > 0 && planned < bytes.len() as u64 / 8,
+        "{planned} of {}",
+        bytes.len()
+    );
+    // Windows ending anywhere among the blocks, some close before one's end.
+    for k in 1..24 {
+        let at = 1_900_017 * k;
+        let (_, reads) = derive(&window(at, at + 100_000, 1200.0), true);
+        assert_eq!(
+            reads,
+            [],
+            "the derive at {at} read only what its plan fetched"
+        );
+    }
+}
+
+#[test]
+fn an_aliass_derive_from_a_checkpoint_reads_only_what_its_plan_fetched() {
+    let bytes = synthetic_recorded();
+    // An item in the middle, past the record's first checkpoint.
+    let cited = {
+        let (_, held) = served(bytes.clone());
+        let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+        s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+        let a = settled_answer(&mut s);
+        let key: Key = serde_json::from_value(a[0]["items"][0]["key"].clone()).unwrap();
+        s.select(0, key)["citation"].as_str().unwrap().to_owned()
+    };
+    let (served, held) = served(bytes.clone());
+    opened(&held, &bytes);
+    let mut s = Session::bind(
+        Arc::clone(&held),
+        &tables(SYNTHETIC),
+        vec![alias(0, &cited)],
+    )
+    .unwrap();
+    let read = || served.reads.lock().unwrap().clone();
+    assert_eq!(read(), [], "the bind read for the alias's derive itself");
+    let (planned, rounds) = fetch_rounds(&held, &bytes, || s.plan_cites().unwrap());
+    // Both channels' index pages in one round, then the frame and the blocks.
+    assert_eq!(
+        (rounds, planned > 0),
+        (2, true),
+        "{planned} bytes in {rounds} rounds"
+    );
+    settle(&mut s, |s| s.aliases()["markers"][0]["look"] != "pending");
+    let a = s.aliases();
+    assert_eq!(a["markers"][0]["look"], "current", "{a}");
+    assert_eq!(
+        read(),
+        [],
+        "the alias's derive read what its plan didn't fetch"
+    );
+}
+
+#[test]
+fn a_second_session_of_a_file_decodes_none_of_the_blocks_the_first_did() {
+    let bytes = synthetic_recorded();
+    let place = (Recording::open(Arc::new(bytes.clone()), Cache::new(1 << 20)).unwrap())
+        .decode_place()
+        .unwrap()
+        .unwrap();
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    let with = BindWith::default();
+    let (_, held) = served(bytes.clone());
+    opened(&held, &bytes);
+    let mut first =
+        Session::bind_with(Arc::clone(&held), &tables(SYNTHETIC), vec![], with.clone()).unwrap();
+    fetch_plan(&first, &held, &bytes, &w);
+    first.window(&w).unwrap();
+    let answer = settled_answer(&mut first);
+    assert!(
+        with.cache.bytes() > 0,
+        "the first decoded nothing into the cache"
+    );
+    // The second's bytes hold what an open reads and the record, none of the channels: a block
+    // it doesn't find in the cache it reads.
+    let (served, held) = served(bytes.clone());
+    opened(&held, &bytes);
+    let record = place.offset as usize..(place.offset + place.length) as usize;
+    held.add(place.offset, bytes[record].to_vec());
+    let mut second = Session::bind_with(held, &tables(SYNTHETIC), vec![], with.clone()).unwrap();
+    second.window(&w).unwrap();
+    assert_eq!(settled_answer(&mut second), answer);
+    assert_eq!(
+        *served.reads.lock().unwrap(),
+        [],
+        "the second read blocks the first decoded"
+    );
+}
+
+#[test]
+fn a_session_without_ladders_builds_the_finest_level_alone_and_answers_as_one_with_them() {
+    let bytes = synthetic_recorded();
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    // An item in the middle, which a session that has asked for no window doesn't hold.
+    let cited = {
+        let (_, held) = served(bytes.clone());
+        let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+        s.window(&w).unwrap();
+        let a = settled_answer(&mut s);
+        let key: Key = serde_json::from_value(a[0]["items"][0]["key"].clone()).unwrap();
+        s.select(0, key)["citation"].as_str().unwrap().to_owned()
+    };
+    let bound = |ladders: bool| {
+        let (_, held) = served(bytes.clone());
+        let with = BindWith {
+            ladders,
+            ..BindWith::default()
+        };
+        let mut s = Session::bind_with(held, &tables(SYNTHETIC), vec![], with).unwrap();
+        let r = s.running();
+        let levels: Vec<usize> = (r.lanes.iter())
+            .map(|l| l.overview.as_ref().map_or(0, |o| o.heap().1.len()))
+            .collect();
+        let given: Vec<bool> = (0..r.lanes.len()).map(|k| r.held(k)).collect();
+        if let Record::Read { reading, .. } = &r.record {
+            let kept = reading.opened.density_bytes();
+            assert_eq!(
+                kept, 0,
+                "the record's density bytes kept past its overviews"
+            );
+        }
+        // The window to decode the item in, which the counts narrow from the whole recording.
+        let found = s.cite(&cited, None)["window"].clone();
+        s.window(&w).unwrap();
+        (levels, given, found, settled_answer(&mut s))
+    };
+    let (levels, given, found, answer) = bound(true);
+    assert!(levels.iter().all(|&n| n > 1), "{levels:?}");
+    assert!(given.iter().all(|&g| g), "the record gives every chain");
+    let length = Recording::open(Arc::new(bytes.clone()), Cache::new(1 << 20))
+        .unwrap()
+        .length() as f64;
+    let span = found[1].as_f64().unwrap() - found[0].as_f64().unwrap();
+    assert!(
+        span < length / 2.0,
+        "the citation's window, not narrowed: {found}"
+    );
+    let (one, given_without, found_without, answered) = bound(false);
+    assert_eq!(one, vec![1; levels.len()], "levels built above the finest");
+    assert_eq!(given_without, given, "the record gives the same chains");
+    assert_eq!(found_without, found, "the citation's window");
+    assert_eq!(answered, answer);
+}
+
+#[test]
+fn an_alias_waits_then_resolves_current_and_one_to_nothing_missing() {
+    let bytes = recorded(&file("web/fixtures/identify-swd.tickwave"), SWD);
+    let cited = {
+        let (_, held) = served(bytes.clone());
+        let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+        s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+        let a = settled_answer(&mut s);
+        let item = &a[0]["items"][0];
+        let key: Key = serde_json::from_value(item["key"].clone()).unwrap();
+        s.select(0, key)["citation"].as_str().unwrap().to_owned()
+    };
+    let (_, held) = served(bytes);
+    let aliases = vec![alias(0, &cited), alias(1, "wire/transfer/1")];
+    let mut s = Session::bind(held, &tables(SWD), aliases).unwrap();
+    assert_eq!(s.aliases()["markers"][0]["look"], "pending");
+    settle(&mut s, |s| {
+        let a = s.aliases();
+        (a["markers"].as_array().unwrap().iter()).all(|m| m["look"] != "pending")
+    });
+    let a = s.aliases();
+    assert_eq!(a["markers"][0]["look"], "current", "{a}");
+    assert_eq!(a["markers"][1]["look"], "missing", "{a}");
+    assert_eq!(a["lines"].as_array().unwrap().len(), 2);
+}
+
+/// Steps `s` one host step at a time until `done` holds; the steps.
+fn step_until(s: &mut Session, done: impl Fn(&Session) -> bool) -> usize {
+    for n in 0..100_000 {
+        if done(s) {
+            return n;
+        }
+        s.step(&mut || false).unwrap();
+    }
+    panic!("never done");
+}
+
+/// identify-swd's sessions transfer of the probe's read of DP 0x0C, whose label reads its group,
+/// and 60 µs about it.
+const MEMBER: &str = "sessions/transfer/377278181";
+const AROUND_MEMBER: std::ops::Range<i64> = 377_270_000..377_330_000;
+
+/// An alias whose item the chain drawn for the window holds, derived from the record's
+/// checkpoint, is current from the record in the step that draws that chain, while its own derive,
+/// older, has yet to settle: an inset that found the item there has its label with it. It is the
+/// annotation its own derive resolves, its label read through the transfer's group.
+#[test]
+fn an_alias_is_current_from_the_record_once_the_window_holding_its_item_is_drawn() {
+    let bytes = recorded(&file("web/fixtures/identify-swd.tickwave"), SESSIONS);
+    let own = {
+        let (_, held) = served(bytes.clone());
+        let mut s = Session::bind(held, &tables(SESSIONS), vec![alias(0, MEMBER)]).unwrap();
+        settle(&mut s, |s| s.aliases()["markers"][0]["look"] != "pending");
+        s.aliases()["annotations"][0].clone()
+    };
+    assert_eq!(own["state"], "current, from the decode record", "{own}");
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(SESSIONS), vec![alias(0, MEMBER)]).unwrap();
+    // The alias's own derive starts at the first step.
+    s.step(&mut || false).unwrap();
+    assert_eq!(s.aliases()["annotations"][0]["deriving"], true);
+    s.window(&window(AROUND_MEMBER.start, AROUND_MEMBER.end, 1200.0))
+        .unwrap();
+    let steps = step_until(&mut s, |s| !s.deriving());
+    let a = s.aliases()["annotations"][0].clone();
+    assert_eq!(a["look"], "current", "after {steps} steps: {a}");
+    assert_eq!(a, own, "the window's against its own derive's");
+    assert!(
+        (a["annotation"]["label"].as_str().unwrap()).contains("(one of "),
+        "{a}"
+    );
+}
+
+/// The SWD example's sidecar includes a generator named `swd`: SWD a reader adds takes `swd-2`,
+/// which the tables are written with and its items cited by. With no generator it takes `swd`.
+#[test]
+fn an_analysis_added_takes_no_name_a_generator_of_the_sidecar_has() {
+    let swd = json!({"add": [{"id": "swd", "decoder": "swd", "version": 1, "label": null, "inputs": {"SWCLK": "SWCLK", "SWDIO": "SWDIO"}, "settings": {}}]});
+    let added = |generators: &[&str]| {
+        let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+        let with = BindWith {
+            generators: generators.iter().map(|g| (*g).to_owned()).collect(),
+            ..BindWith::default()
+        };
+        let mut s = Session::bind_with(held, &[], vec![], with).unwrap();
+        s.change(&swd).unwrap();
+        s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+        let a = settled_answer(&mut s);
+        let key: Key = serde_json::from_value(a[0]["items"][0]["key"].clone()).unwrap();
+        let citation = s.select(0, key)["citation"].as_str().unwrap().to_owned();
+        (s.recipe_text(), citation)
+    };
+    let (text, citation) = added(&["swd"]);
+    assert!(text.contains("id = \"swd-2\"\n"), "{text}");
+    let (bare, plain) = added(&[]);
+    assert!(bare.contains("id = \"swd\"\n"), "{bare}");
+    assert_eq!(plain.split_once('/').unwrap().0, "swd");
+    assert_eq!(citation, plain.replacen("swd/", "swd-2/", 1));
+}
+
+/// A page's recipe is what its tables say. One that takes the name of a generator of the sidecar
+/// is refused as the sidecar's check refuses it, whether its tables would be added a change at a
+/// time, on an empty decode, or bound afresh, leaving out the analysis bound; the decode and its
+/// recipe as they were.
+#[test]
+fn a_recipe_taking_a_generators_name_is_refused_added_or_bound_afresh() {
+    let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\ninputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+    for bound in [vec![], tables(SYNTHETIC)] {
+        let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+        let with = BindWith {
+            generators: vec!["swd".to_owned()],
+            ..BindWith::default()
+        };
+        let mut s = Session::bind_with(held, &bound, vec![], with).unwrap();
+        let before = s.recipe_text();
+        let got = s.set_recipe(swd);
+        assert_eq!(
+            (got, s.recipe_text()),
+            (
+                Err("decode \"swd\": a generator in the sidecar has this name".to_owned()),
+                before
+            ),
+            "{} bound",
+            bound.len()
+        );
+    }
+}
+
+/// Every transfer `recipe`'s analysis `wire` decodes over `bytes`, each by its citation, from a
+/// whole decode that keeps every item.
+fn every_transfer(bytes: &[u8], recipe: &str) -> Vec<String> {
+    use escapement_tickwave_decode::{HostOptions, Span, Tick};
+    let rec = Arc::new(Recording::open(Arc::new(bytes.to_vec()), Cache::new(64 << 20)).unwrap());
+    let all = [Span {
+        start: Tick::MIN,
+        end: Tick::MAX,
+    }];
+    let window = escapement_tickwave_decode::recipe::window(&rec);
+    let mut host = (Recipe::parse(recipe).unwrap())
+        .bind(&registry(), &rec, window, &all, HostOptions::default())
+        .unwrap()
+        .host;
+    host.run_until(|_| false).unwrap();
+    let a = host.index("wire").unwrap();
+    let kind = host.definition(a).schema.kind_id("transfer").unwrap();
+    (host.store(a).items().values())
+        .filter(|i| i.id.kind == kind)
+        .map(|i| format!("wire/transfer/{}", i.id.anchor))
+        .collect()
+}
+
+/// `mirror`, a copy of a session's `aliases`, with `changed`, what `aliases_changed` gave,
+/// taken in, as the page takes them in.
+fn take_changed(mirror: &mut Value, changed: &Value) -> usize {
+    let changed = changed.as_array().unwrap();
+    for c in changed {
+        let at = c["at"].as_u64().unwrap() as usize;
+        mirror["markers"][at] = c["marker"].clone();
+        mirror["lines"][at] = c["line"].clone();
+        mirror["annotations"][at] = c["annotation"].clone();
+    }
+    changed.len()
+}
+
+/// The aliases a session gives as they change (`aliases_changed`), taken into a copy of the
+/// bind's, are its aliases as they are (`aliases`): through a pass, or the derives from a decode
+/// record, a setting changed and set back, the analysis bound afresh on other inputs and on its
+/// own again, a citation watched, and every analysis left out. Over the pass it gives each alias
+/// a few times at most, however many steps change some alias.
+#[test]
+fn the_aliases_changed_keep_a_copy_of_the_aliases_exact_and_grow_with_the_aliases() {
+    for (bytes, derives) in [
+        (synthetic(2000, false), false),
+        (synthetic_recorded(), true),
+    ] {
+        aliases_changed_over(bytes, derives);
+    }
+}
+
+/// The aliases changed over `bytes`, whose aliases resolve through derives from its record where
+/// `derives`.
+fn aliases_changed_over(bytes: Vec<u8>, derives: bool) {
+    let every = every_transfer(&bytes, SYNTHETIC);
+    let step = every.len() / 100;
+    let mut cited: Vec<String> = every.iter().step_by(step).take(100).cloned().collect();
+    cited.push("wire/transfer/1".into());
+    let aliases = (cited.iter().enumerate())
+        .map(|(place, c)| alias(place, c))
+        .collect();
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(SYNTHETIC), aliases).unwrap();
+    let mut mirror = s.aliases();
+    assert_eq!(
+        s.aliases_changed(),
+        json!([]),
+        "the bind's answer has them all"
+    );
+    let (mut given, mut changed_steps, mut steps, mut deriving) = (0, 0, 0, false);
+    loop {
+        let stepped = s.step(&mut || false).unwrap();
+        steps += 1;
+        if stepped["changed"] == true {
+            changed_steps += 1;
+        }
+        given += take_changed(&mut mirror, &s.aliases_changed());
+        // Done once a step neither ran nor changed anything: a first step that starts the
+        // aliases' derives runs nothing.
+        let done = stepped["ran"] == false && stepped["changed"] == false;
+        if steps % 16 == 0 || done {
+            assert_eq!(mirror, s.aliases(), "after step {steps}");
+        }
+        // The derives from the record mark an alias as deriving, pending, while they run.
+        if (mirror["annotations"].as_array().unwrap().iter()).any(|a| a["deriving"] == true) {
+            deriving = true;
+        }
+        if done {
+            break;
+        }
+    }
+    let looks = |a: &Value| {
+        (a["markers"].as_array().unwrap().iter())
+            .map(|m| m["look"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut want = vec!["current".to_owned(); 100];
+    want.push("missing".into());
+    assert_eq!(looks(&mirror), want);
+    assert_eq!(deriving, derives);
+    assert!(
+        given <= 3 * cited.len() && changed_steps > 20,
+        "{given} given over {changed_steps} steps that changed some alias, of {steps}"
+    );
+    // A setting changed, then set back: the chain decodes again, its aliases pending again. Its
+    // inputs swapped, then set back: bound afresh each time.
+    let swapped = SYNTHETIC.replace(
+        "inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }",
+        "inputs = { SWCLK = \"SWDIO\", SWDIO = \"SWCLK\" }",
+    );
+    assert_ne!(swapped, SYNTHETIC);
+    for text in [
+        with_turnaround(SYNTHETIC, 2),
+        SYNTHETIC.to_owned(),
+        swapped,
+        SYNTHETIC.to_owned(),
+    ] {
+        s.set_recipe(&text).unwrap();
+        take_changed(&mut mirror, &s.aliases_changed());
+        assert_eq!(mirror, s.aliases(), "{text}");
+        for _ in 0..64 {
+            s.step(&mut || false).unwrap();
+            take_changed(&mut mirror, &s.aliases_changed());
+        }
+        assert_eq!(mirror, s.aliases(), "stepped after {text}");
+    }
+    // A citation watched joins none of them.
+    assert!(s.watch(&every[1]));
+    take_changed(&mut mirror, &s.aliases_changed());
+    assert_eq!(mirror, s.aliases(), "watched");
+    // Every table left out: bound afresh, with nothing to cite.
+    s.set_recipe("").unwrap();
+    take_changed(&mut mirror, &s.aliases_changed());
+    assert_eq!(mirror, s.aliases(), "bound afresh");
+    assert_eq!(looks(&mirror), vec!["missing".to_owned(); 101]);
+}
+
+#[test]
+fn a_read_that_fails_comes_back_as_an_error() {
+    let (served, held) = served(synthetic_recorded());
+    served.fail.store(true, Ordering::Relaxed);
+    let e = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).err();
+    assert!(e.unwrap().contains("503"));
+    served.fail.store(false, Ordering::Relaxed);
+    let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    served.fail.store(true, Ordering::Relaxed);
+    s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+    let mut stepped = Ok(json!(null));
+    for _ in 0..10_000 {
+        stepped = s.step(&mut || true);
+        if stepped.is_err() {
+            break;
+        }
+    }
+    let e = stepped.unwrap_err();
+    assert!(e.contains("503"), "{e}");
+}
+
+#[test]
+fn a_whole_file_serves_a_session_with_no_reads() {
+    let bytes = synthetic_recorded();
+    let (served, held) = served(bytes.clone());
+    held.whole(bytes);
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+    assert!(
+        !settled_answer(&mut s)[0]["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(served.count.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn the_records_head_and_frames_stay_held_past_the_bound_as_the_rest_goes() {
+    let bytes = synthetic_recorded();
+    let place = (Recording::open(Arc::new(bytes.clone()), Cache::new(1 << 20)).unwrap())
+        .decode_place()
+        .unwrap()
+        .unwrap();
+    let record = place.offset..place.offset + place.length;
+    let s = Arc::new(Served {
+        bytes: bytes.clone(),
+        reads: Mutex::default(),
+        fail: Arc::default(),
+        count: AtomicU64::new(0),
+    });
+    // Room for two or three blocks besides the record; binding reads through it.
+    let held = Arc::new(Held::new(
+        bytes.len() as u64,
+        Box::new(Reader(Arc::clone(&s))),
+        8 << 10,
+    ));
+    let mut session = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    let (mut frames, mut blocks) = (vec![], vec![]);
+    loop {
+        let plan = session.plan(&w).unwrap();
+        for r in plan["ranges"].as_array().unwrap() {
+            let (o, l) = (r[0].as_u64().unwrap(), r[1].as_u64().unwrap());
+            held.add(o, bytes[o as usize..(o + l) as usize].to_vec());
+            if record.contains(&o) {
+                frames.push((o, l))
+            } else {
+                blocks.push((o, l))
+            }
+        }
+        if plan["ready"] == true {
+            break;
+        }
+    }
+    assert!(
+        !frames.is_empty() && !blocks.is_empty(),
+        "the window's frame and blocks"
+    );
+    session.window(&w).unwrap();
+    settled_answer(&mut session);
+    // Windows across the recording, narrow enough to derive, whose blocks hold several times
+    // the bound.
+    for k in 0..117 {
+        session
+            .window(&window(k * 400_000, (k + 1) * 400_000, 1200.0))
+            .unwrap();
+        settled_answer(&mut session);
+    }
+    assert!(held.fetched().1 > 3 * (8 << 10), "{:?}", held.fetched());
+    assert!(
+        blocks.iter().any(|&(o, l)| !held.holds(o, l)),
+        "the window's blocks let go"
+    );
+    assert!(held.holds(place.offset, place.head), "the head");
+    for (o, l) in frames {
+        assert!(held.holds(o, l), "the frame at {o}");
+    }
+}
+
+#[test]
+fn a_window_says_it_is_deriving_until_its_chain_has_derived_it() {
+    let bytes = synthetic_recorded();
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    let keys = |a: &[Value]| -> Vec<Value> {
+        (a[0]["items"].as_array().unwrap().iter())
+            .map(|i| i["key"].clone())
+            .collect()
+    };
+    let (_, held) = served(bytes.clone());
+    let mut whole = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    whole.window(&w).unwrap();
+    while whole.step(&mut || true).unwrap()["ran"] == true {}
+    let expected = keys(whole.answer().as_array().unwrap());
+    // A host step a slice, as a worker's slices are when a derive outlasts one.
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&w).unwrap();
+    let mut slices = 0;
+    while s.deriving() {
+        s.step(&mut || false).unwrap();
+        slices += 1;
+        assert!(slices < 1_000_000);
+    }
+    assert!(slices > 1, "{slices} slices");
+    assert!(!expected.is_empty());
+    assert_eq!(keys(s.answer().as_array().unwrap()), expected);
+}
+
+#[test]
+fn a_window_before_the_records_first_checkpoint_plans_from_the_chains_start() {
+    use escapement_tickwave_present::decoding::Record;
+    // Checkpoints every 2^18 units of work: the first comes well into the recording.
+    let bytes = recorded_every(&synthetic(2000, true), SYNTHETIC, 1 << 18);
+    let w = window(10_000_000, 10_100_000, 1200.0);
+    let derive = |plan: bool| {
+        let (served, held) = served(bytes.clone());
+        opened(&held, &bytes);
+        let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+        let r = s.running();
+        let Record::Read { reading, .. } = &r.record else {
+            panic!("the record reads");
+        };
+        let first = reading.checkpoints(r.lanes[0].id).unwrap()[0]
+            .entry
+            .consumed;
+        let blocks = r.recording.block_ranges(0, 0, w.start).unwrap().len();
+        // The window and its width either side lie after the recording's start, before the
+        // first checkpoint, and past the first of several blocks.
+        let wide = w.start - (w.end - w.start);
+        assert!(
+            0 < wide && w.end + (w.end - w.start) < first,
+            "first at {first}"
+        );
+        assert!(blocks > 1, "{blocks} blocks before the window");
+        if plan {
+            fetch_plan(&s, &held, &bytes, &w);
+        }
+        s.window(&w).unwrap();
+        let a = settled_answer(&mut s);
+        assert!(!a[0]["items"].as_array().unwrap().is_empty());
+        assert_eq!(a[0]["provisional"], false, "from the record");
+        served.reads.lock().unwrap().clone()
+    };
+    assert!(
+        !derive(false).is_empty(),
+        "a derive reads what isn't fetched ahead"
+    );
+    assert_eq!(
+        derive(true),
+        [],
+        "the derive read only what its plan fetched"
+    );
+}
+
+#[test]
+fn each_analysis_says_where_its_result_comes_from_and_the_view_where_the_record_falls_short() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let a = s.analyses();
+    assert_eq!(a["analyses"][0]["from"], "record");
+    assert_eq!(a["analyses"][0]["why"], Value::Null);
+    assert_eq!(s.record_line(), Value::Null);
+
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let a = s.analyses();
+    assert_eq!(a["analyses"][1]["from"], "pass");
+    assert_eq!(a["analyses"][1]["why"], "decode record: none");
+    let line = s.record_line();
+    assert!(
+        line.as_str()
+            .unwrap()
+            .starts_with("decode record: none; decoding, "),
+        "{line}"
+    );
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settle(&mut s, |s| s.progress()[0]["finished"] != Value::Null);
+    settle(&mut s, |s| s.progress()[1]["finished"] != Value::Null);
+    assert_eq!(s.record_line(), "decode record: none; decoded");
+}
+
+/// The record lines in plain words beside the worker's: without a record, the pass as it goes
+/// and done; with one, the analysis it gives, then one a setting change takes from it.
+#[test]
+fn the_record_lines_are_said_plainly_beside_the_workers_words() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let line = s.record_line_said();
+    assert!(
+        (line["said"].as_str().unwrap()).starts_with("Decoding from the start, ")
+            && line["said"]
+                .as_str()
+                .unwrap()
+                .ends_with(" %, as the recording has no decode record"),
+        "{line}"
+    );
+    assert_eq!(line["worker"], s.record_line());
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    passed(&mut s);
+    assert_eq!(
+        s.record_line_said(),
+        json!({"said": "Decoded from the start, as the recording has no decode record", "worker": "decode record: none; decoded"})
+    );
+    assert_eq!(
+        s.analyses()["analyses"][0]["recordSaid"],
+        "From the pass, as the recording has no decode record."
+    );
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    assert_eq!(
+        s.analyses()["analyses"][0]["recordSaid"],
+        "From the recording's decode record."
+    );
+    assert_eq!(s.record_line_said(), Value::Null);
+    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 2}}}))
+        .unwrap();
+    let a = s.analyses();
+    assert!(
+        a["analyses"][0]["record"]
+            .as_str()
+            .unwrap()
+            .starts_with("decode record: not used, stale, "),
+        "{}",
+        a["analyses"][0]["record"]
+    );
+    assert_eq!(
+        a["analyses"][0]["recordSaid"],
+        "From the pass, as the decode record was made for other settings."
+    );
+    let said = s.record_line_said()["said"].as_str().unwrap().to_owned();
+    assert!(
+        said.starts_with("SWD: decoding from the start, ")
+            && said.ends_with(", as the decode record was made for other settings"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_citation_finds_its_item_with_its_span_or_says_why_not() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    settle(&mut s, |s| {
+        s.list(0, &[], false, 0..1, None, false)["reading"] == false
+    });
+    let items = a[0]["items"].as_array().unwrap();
+    // A transfer with one before and after it in the window.
+    let middle = &items[items.len() / 2];
+    let key: Key = serde_json::from_value(middle["key"].clone()).unwrap();
+    let sel = s.select(0, key);
+    let citation = sel["citation"].as_str().unwrap().to_owned();
+    assert_eq!(
+        (sel["start"].as_f64(), sel["end"].as_f64()),
+        (middle["start"].as_f64(), middle["end"].as_f64())
+    );
+    for near in ["previous", "next"] {
+        let at = &sel[near];
+        assert_eq!(at["analysis"], 0, "{sel}");
+        assert!(
+            at["start"].as_f64().unwrap() < at["end"].as_f64().unwrap(),
+            "{sel}"
+        );
+        let other = s.select(0, serde_json::from_value(at["key"].clone()).unwrap());
+        assert_eq!(other["start"], at["start"], "{near}");
+    }
+    assert!(sel["previous"]["end"].as_f64() <= sel["start"].as_f64());
+    assert!(sel["next"]["start"].as_f64() >= sel["end"].as_f64());
+
+    let found = s.cite(&citation, None);
+    assert_eq!(found["analysis"], 0);
+    assert_eq!(found["key"], sel["key"]);
+    assert_eq!(found["anchor"].as_f64(), Some(key.anchor as f64));
+    assert_eq!(found["selected"]["citation"], citation.as_str());
+    assert_eq!(found["why"], Value::Null);
+
+    let unbound = s.cite("nowire/transfer/1", None);
+    assert_eq!(unbound["analysis"], Value::Null);
+    let why = unbound["why"].as_str().unwrap();
+    assert!(
+        why.starts_with("nowire/transfer/1: ") && why.contains("isn't decoded"),
+        "{why}"
+    );
+    assert!(
+        s.cite("wire/nokind/1", None)["why"]
+            .as_str()
+            .unwrap()
+            .contains("has no kind")
+    );
+    let missing = s.cite("wire/transfer/1", None);
+    assert_eq!(missing["analysis"], 0);
+    assert_eq!(missing["selected"], Value::Null);
+    assert!(
+        missing["why"].as_str().unwrap().contains("missing"),
+        "{missing}"
+    );
+}
+
+/// The citations of a transfer and of a part of it, from the SWD fixture's first read.
+fn read_citations() -> (String, String) {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    let items = a[0]["items"].as_array().unwrap();
+    let cite = |i: &Value| {
+        let key: Key = serde_json::from_value(i["key"].clone()).unwrap();
+        s.select(0, key)["citation"].as_str().unwrap().to_owned()
+    };
+    let transfer = items
+        .iter()
+        .find(|i| !i["parts"].as_array().unwrap().is_empty())
+        .unwrap();
+    let part = items
+        .iter()
+        .find(|i| i["parts"].as_array().unwrap().is_empty())
+        .unwrap();
+    (cite(transfer), cite(part))
+}
+
+/// Without a record, from the whole recording, where the pass keeps no items: a citation answers
+/// the window to show, narrower and round its anchor; shown and decoded, the item is there. One
+/// whose anchor holds no item says missing there too.
+#[test]
+fn a_citation_the_window_doesnt_decode_answers_the_window_that_does() {
+    let length = 523_583_100;
+    let (transfer, part) = read_citations();
+    for citation in [transfer.as_str(), part.as_str(), "wire/transfer/2"] {
+        // Afresh: a chain derived for the last one would hold this one's item.
+        let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+        let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+        s.window(&window(0, length, 1000.0)).unwrap();
+        settle(&mut s, |s| s.progress()[1]["finished"] != Value::Null);
+        let c = s.cite(citation, None);
+        assert_eq!(
+            c["selected"],
+            Value::Null,
+            "{citation}: the pass keeps none"
+        );
+        let w = c["window"].as_array().unwrap();
+        let (a, b) = (w[0].as_f64().unwrap() as i64, w[1].as_f64().unwrap() as i64);
+        let anchor = c["anchor"].as_f64().unwrap() as i64;
+        // Narrower than the whole where its items crowd; near the start, where they are few, a
+        // quarter of it derives.
+        assert!(
+            b - a <= length / 4 && a <= anchor && anchor < b,
+            "{citation}: {a}..{b}"
+        );
+        s.window(&window(a, b, 1000.0)).unwrap();
+        settled_answer(&mut s);
+        let again = s.cite(citation, None);
+        if citation == "wire/transfer/2" {
+            assert_eq!(again["selected"], Value::Null);
+            assert!(
+                again["why"].as_str().unwrap().contains("missing"),
+                "{again}"
+            );
+        } else {
+            assert_eq!(again["selected"]["citation"], citation, "{again}");
+            assert_eq!(again["window"], Value::Null);
+        }
+    }
+}
+
+/// With a record, from the whole recording at a narrow view's width: the window a citation
+/// answers for 1000 points is one the record's overview draws at 240, so a view that narrow
+/// derives nothing there and misses the item; asked with the view's own window and width, it
+/// answers one the view derives, and the item is there.
+#[test]
+fn a_citation_asked_with_the_views_width_answers_a_window_that_view_derives() {
+    let length = 523_583_100;
+    let (transfer, part) = read_citations();
+    let bytes = recorded(&file("web/fixtures/identify-swd.tickwave"), SWD);
+    let whole = window(0, length, 240.0);
+    let span = |c: &Value| {
+        let w = c["window"].as_array().unwrap();
+        (w[0].as_f64().unwrap() as i64, w[1].as_f64().unwrap() as i64)
+    };
+    for citation in [transfer.as_str(), part.as_str()] {
+        let fresh = || {
+            let (_, held) = served(bytes.clone());
+            Session::bind(held, &tables(SWD), vec![]).unwrap()
+        };
+        // Asked before any window, at no width of the view's own.
+        let mut s = fresh();
+        let (a, b) = span(&s.cite(citation, None));
+        s.window(&window(a, b, 240.0)).unwrap();
+        settled_answer(&mut s);
+        assert!(
+            s.running().skipped[0].is_some(),
+            "{citation}: {a}..{b} derived at 240"
+        );
+        assert_eq!(
+            s.cite(citation, None)["selected"],
+            Value::Null,
+            "{citation}"
+        );
+        // Asked with the view's.
+        let mut s = fresh();
+        let c = s.cite(citation, Some(&whole));
+        assert_eq!(
+            c["selected"],
+            Value::Null,
+            "{citation}: decoded before any window"
+        );
+        let (a, b) = span(&c);
+        s.window(&window(a, b, 240.0)).unwrap();
+        settled_answer(&mut s);
+        let again = s.cite(citation, Some(&window(a, b, 240.0)));
+        assert_eq!(
+            again["selected"]["citation"], citation,
+            "{citation}: {a}..{b}: {again}"
+        );
+        // The view's window and width over the window asked last, elsewhere and wider, as where
+        // the view's hasn't reached the worker yet.
+        let mut s = fresh();
+        s.window(&window(0, 1_000_000, 1000.0)).unwrap();
+        settled_answer(&mut s);
+        let c = s.cite(citation, Some(&whole));
+        assert_eq!(
+            span(&c),
+            (a, b),
+            "{citation}: the window asked last over the view's"
+        );
+    }
+}
+
+/// The line's progress is the least of the passes': a clock on SWCLK runs its own pass beside
+/// SWD's, and the two are apart at some step.
+#[test]
+fn the_record_lines_progress_is_the_least_of_the_passes() {
+    const BOTH: &str = r#"
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "clock"
+decoder = "clock"
+version = 1
+inputs = { clock = "SWCLK" }
+"#;
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(BOTH), vec![]).unwrap();
+    let length = s.running().recording.length() as f64;
+    let (mut apart, mut seen) = (false, 0);
+    for _ in 0..100_000 {
+        let p = s.progress();
+        let shares: Vec<f64> = (p.as_array().unwrap().iter())
+            .filter(|x| x["finished"].is_null())
+            .map(|x| {
+                x["settled"]
+                    .as_f64()
+                    // Null before the pass has settled anything.
+                    .map_or(0.0, |t| t.clamp(0.0, length) / length)
+            })
+            .map(|share| (share * 100.0).floor())
+            .collect();
+        let line = s.record_line();
+        let line = line.as_str().unwrap();
+        if shares.is_empty() {
+            assert_eq!(line, "decode record: none; decoded");
+            break;
+        }
+        let least = shares.iter().copied().fold(f64::INFINITY, f64::min);
+        assert_eq!(
+            line,
+            format!("decode record: none; decoding, {least:.0} %"),
+            "{p}"
+        );
+        apart |= shares.iter().any(|&x| x != least);
+        seen += 1;
+        if s.step(&mut || false).unwrap()["ran"] == false {
+            break;
+        }
+    }
+    assert!(apart, "the passes were never apart, over {seen} steps");
+}
+
+/// A record read that doesn't give an analysis names it in the line: a clock the record never
+/// held, beside the SWD it holds.
+#[test]
+fn a_record_that_doesnt_hold_an_analysis_names_it_in_the_line() {
+    let with_clock = format!(
+        "{SWD}\n[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = {{ clock = \"SWCLK\" }}\n"
+    );
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let s = Session::bind(held, &tables(&with_clock), vec![]).unwrap();
+    assert_eq!(s.analyses()["record"], "read");
+    let line = s.record_line();
+    assert!(
+        line.as_str().unwrap().starts_with("Clock: decode record: "),
+        "{line}"
+    );
+}
+
+/// `SWD`'s tables with SWD's turnaround set to `t`.
+fn turnaround(t: u32) -> String {
+    with_turnaround(SWD, t)
+}
+
+/// `recipe`'s tables with SWD's turnaround set to `t`.
+fn with_turnaround(recipe: &str, t: u32) -> String {
+    recipe.replace(
+        "inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n",
+        &format!("inputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\nsettings = {{ turnaround = {t} }}\n"),
+    )
+}
+
+/// The first read's transfer's citation, on the SWD fixture.
+fn first_read() -> String {
+    read_citations().0
+}
+
+/// Each alias as a lane draws it: pending as bound, then the cited transfer current with its
+/// item's span and joined label, and one citing nothing missing at its anchor.
+#[test]
+fn each_alias_answers_its_annotation_in_each_state() {
+    let cited = first_read();
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let aliases = vec![alias(0, &cited), alias(1, "wire/transfer/1")];
+    let mut s = Session::bind(held, &tables(SWD), aliases).unwrap();
+    let a = s.aliases();
+    let looks = |a: &Value| {
+        (a["annotations"].as_array().unwrap().iter())
+            .map(|x| x["look"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(looks(&a), ["pending", "pending"]);
+    settle(&mut s, |s| {
+        looks(&s.aliases()) != ["pending", "pending"]
+            && !looks(&s.aliases()).contains(&json!("pending"))
+    });
+    let a = s.aliases();
+    assert_eq!(looks(&a), ["current", "missing"], "{a}");
+    let [current, missing] = [&a["annotations"][0], &a["annotations"][1]];
+    assert_eq!(current["annotation"]["id"], "cited-0");
+    assert_eq!(current["annotation"]["ref"], cited.as_str());
+    assert!(current["annotation"]["end"].as_i64() > current["annotation"]["start"].as_i64());
+    assert!(
+        current["annotation"]["label"]
+            .as_str()
+            .unwrap()
+            .starts_with("cited: ")
+    );
+    let anchor: i64 = cited.rsplit('/').next().unwrap().parse().unwrap();
+    assert_eq!(current["anchor"].as_f64(), Some(anchor as f64));
+    assert_eq!(
+        (
+            missing["annotation"]["start"].as_i64(),
+            &missing["annotation"]["end"]
+        ),
+        (Some(1), &Value::Null)
+    );
+    assert_eq!(missing["annotation"]["label"], "cited");
+    assert_eq!(missing["annotation"]["kind"], "transfer");
+    assert!(missing["state"].as_str().unwrap().starts_with("missing, "));
+    assert_eq!(
+        (current["place"].as_u64(), missing["place"].as_u64()),
+        (Some(0), Some(1))
+    );
+}
+
+/// The recipe as TOML, its settings changed, an analysis added and one left out, then set back:
+/// the alias's chain differs from the recording's, then doesn't; the record gives both analyses
+/// whole again.
+#[test]
+fn a_recipe_sets_settings_adds_and_leaves_out_analyses() {
+    let cited = first_read();
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![alias(0, &cited)]).unwrap();
+    let text = s.recipe_text();
+    assert!(
+        text.starts_with("[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n")
+            && text.contains("id = \"adi\""),
+        "in the sidecar's order: {text}"
+    );
+    assert_eq!(s.alias_state("cited-0")["differs"], false);
+    s.set_recipe(&turnaround(2)).unwrap();
+    assert!(
+        s.recipe_text().contains("turnaround = 2"),
+        "{}",
+        s.recipe_text()
+    );
+    assert_eq!(s.alias_state("cited-0")["differs"], true);
+    let ids = |s: &Session| -> Vec<String> {
+        (s.analyses()["analyses"].as_array().unwrap().iter())
+            .map(|a| a["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let added = format!(
+        "{SWD}\n[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = {{ clock = \"SWCLK\" }}\n"
+    );
+    s.set_recipe(&added).unwrap();
+    assert_eq!(ids(&s), ["wire", "adi", "clock"]);
+    assert!(
+        !s.recipe_text().contains("turnaround"),
+        "SWD's setting taken back"
+    );
+    let left_out = SWD
+        .split("\n[[decode]]\nid = \"adi\"")
+        .next()
+        .unwrap()
+        .to_owned();
+    s.set_recipe(&left_out).unwrap();
+    assert_eq!(ids(&s), ["wire"]);
+    s.set_recipe(&text).unwrap();
+    assert_eq!(ids(&s), ["wire", "adi"]);
+    assert_eq!(s.alias_state("cited-0")["differs"], false);
+    assert!(!s.recipe_text().contains("turnaround"));
+    let from: Vec<Value> = (s.analyses()["analyses"].as_array().unwrap().iter())
+        .map(|a| a["from"].clone())
+        .collect();
+    assert_eq!(from, ["record", "record"]);
+}
+
+/// The reference's control: the cited chain on the recording's settings, the reader's kept, then
+/// back on the reader's.
+#[test]
+fn a_chain_takes_the_recordings_settings_and_the_readers_back() {
+    let cited = first_read();
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![alias(0, &cited)]).unwrap();
+    s.set_recipe(&turnaround(2)).unwrap();
+    s.use_recording("cited-0", true).unwrap();
+    let state = s.alias_state("cited-0");
+    assert_eq!(
+        (state["differs"].clone(), state["mine"].clone()),
+        (json!(false), json!(true))
+    );
+    assert!(!s.recipe_text().contains("turnaround"));
+    settle(&mut s, |s| s.alias_state("cited-0")["look"] == "current");
+    assert!(
+        s.alias_state("cited-0")["line"]
+            .as_str()
+            .unwrap()
+            .starts_with("current: cited: ")
+    );
+    s.use_recording("cited-0", false).unwrap();
+    let state = s.alias_state("cited-0");
+    assert_eq!(
+        (state["differs"].clone(), state["mine"].clone()),
+        (json!(true), json!(false))
+    );
+    assert!(s.recipe_text().contains("turnaround = 2"));
+    assert_eq!(s.alias_state("nothing"), Value::Null);
+}
+
+/// A setting that changes how SWD reads the wire leaves a transfer's data missing at its anchor:
+/// the synthetic SWD has no line reset to set its turnaround back. Set back, the record gives it
+/// again, current with no pass.
+#[test]
+fn a_setting_changed_and_set_back_takes_an_alias_missing_and_current_again() {
+    let (_, held) = served(synthetic_recorded());
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(20_000_000, 20_060_000, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    // A transfer's data: with two cycles of turnaround, data starts a cycle later.
+    let cited = (a[0]["items"].as_array().unwrap().iter())
+        .map(|i| {
+            let key: Key = serde_json::from_value(i["key"].clone()).unwrap();
+            s.select(0, key)["citation"].as_str().unwrap().to_owned()
+        })
+        .find(|c| c.starts_with("wire/data/"))
+        .unwrap();
+    let (_, held) = served(synthetic_recorded());
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![alias(0, &cited)]).unwrap();
+    let look = |s: &Session| s.alias_state("cited-0")["look"].clone();
+    settle(&mut s, |s| look(s) == "current");
+    let text = s.recipe_text();
+    s.set_recipe(&with_turnaround(SYNTHETIC, 2)).unwrap();
+    assert_eq!(
+        s.alias_state("cited-0")["differs"],
+        true,
+        "{}",
+        s.recipe_text()
+    );
+    assert_eq!(look(&s), "pending");
+    settle(&mut s, |s| look(s) != "pending");
+    assert_eq!(look(&s), "missing", "{}", s.alias_state("cited-0"));
+    s.set_recipe(&text).unwrap();
+    settle(&mut s, |s| look(s) != "pending");
+    assert_eq!(look(&s), "current");
+    assert_eq!(s.analyses()["analyses"][0]["from"], "record");
+}
+
+/// A change answers the window asked last, which the view shows, with no window asked again:
+/// decoded on the changed settings, then from the record once set back.
+#[test]
+fn a_change_answers_the_window_asked_last() {
+    let (_, held) = served(synthetic_recorded());
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(20_000_000, 20_060_000, 1200.0)).unwrap();
+    let labels = |a: &[Value]| -> Vec<String> {
+        (a[0]["items"].as_array().unwrap().iter())
+            .map(|i| i["labels"].to_string())
+            .collect()
+    };
+    let recorded = labels(&settled_answer(&mut s));
+    assert!(!recorded.is_empty());
+    let text = s.recipe_text();
+    s.set_recipe(&with_turnaround(SYNTHETIC, 2)).unwrap();
+    let changed = labels(&settled_answer(&mut s));
+    assert!(!changed.is_empty(), "decoded again");
+    assert_ne!(changed, recorded, "on the changed settings");
+    s.set_recipe(&text).unwrap();
+    assert_eq!(labels(&settled_answer(&mut s)), recorded);
+    assert_eq!(s.analyses()["analyses"][0]["from"], "record");
+}
+
+/// ADIv5's table, as `SWD` gives its inputs.
+const ADI_INPUTS: &str = "inputs = { transfers = { analysis = \"wire\" } }\n";
+
+/// `recipe`'s tables with ADIv5's IDRs set to `idr`.
+fn with_idr(recipe: &str, idr: &str) -> String {
+    recipe.replace(
+        ADI_INPUTS,
+        &format!("{ADI_INPUTS}settings = {{ idr = [{idr}] }}\n"),
+    )
+}
+
+/// The first read's ADIv5 access's citation, on the SWD fixture: it reads that read's transfer.
+fn first_access() -> String {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    let item = &a[1]["items"].as_array().unwrap()[0];
+    let key: Key = serde_json::from_value(item["key"].clone()).unwrap();
+    let cited = s.select(1, key)["citation"].as_str().unwrap().to_owned();
+    assert!(cited.starts_with("adi/"), "{cited}");
+    cited
+}
+
+/// What an alias's line and control look at is the analysis it cites and those it reads, down to
+/// the wire. ADIv5's setting changed leaves an alias of an SWD transfer as it was, and its control
+/// leaves ADIv5's setting be; SWD's changed reaches an alias of an ADIv5 access, which reads SWD's
+/// transfers. Each alias says which analysis it cites, none where it names none bound.
+#[test]
+fn an_alias_looks_at_the_analysis_it_cites_and_those_it_reads() {
+    let (transfer, access) = (first_read(), first_access());
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let aliases = vec![
+        alias(0, &transfer),
+        alias(1, &access),
+        alias(2, "nope/transfer/1"),
+    ];
+    let mut s = Session::bind(held, &tables(SWD), aliases).unwrap();
+    let cited: Vec<Value> = (s.aliases()["annotations"].as_array().unwrap().iter())
+        .map(|a| a["analysis"].clone())
+        .collect();
+    assert_eq!(cited, [json!(0), json!(1), Value::Null]);
+    let differs = |s: &Session| {
+        ["cited-0", "cited-1"].map(|id| s.alias_state(id)["differs"].as_bool().unwrap())
+    };
+    s.set_recipe(&with_idr(SWD, "0x24770011")).unwrap();
+    assert_eq!(
+        differs(&s),
+        [false, true],
+        "ADIv5's setting: the access's, not the transfer's"
+    );
+    s.use_recording("cited-0", true).unwrap();
+    assert!(
+        s.recipe_text().contains("idr"),
+        "the transfer's control leaves ADIv5's setting: {}",
+        s.recipe_text()
+    );
+    s.use_recording("cited-0", false).unwrap();
+    s.use_recording("cited-1", true).unwrap();
+    assert!(
+        !s.recipe_text().contains("idr"),
+        "the access's takes the recording's"
+    );
+    s.use_recording("cited-1", false).unwrap();
+    assert!(s.recipe_text().contains("idr"), "and back");
+    s.set_recipe(&turnaround(2)).unwrap();
+    assert_eq!(differs(&s), [true, true], "SWD's setting: both");
+    s.use_recording("cited-1", true).unwrap();
+    assert_eq!(
+        differs(&s),
+        [false, false],
+        "the access's control takes SWD's back too"
+    );
+}
+
+/// Tables refused, wherever in them: a decoder or version the registry hasn't, a channel the
+/// recording hasn't, a port with none, a decoder stacked on one it can't read, and settings a
+/// decoder refuses, though the tables before them are fine. Every table is checked before any is
+/// made, so the decode is left as it was; so is an add through the decoder dialog's change whose
+/// second analysis is refused.
+#[test]
+fn a_recipe_refused_changes_nothing() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let text = s.recipe_text();
+    let table = |id: &str, decoder: &str, inputs: &str| {
+        format!(
+            "\n[[decode]]\nid = \"{id}\"\ndecoder = \"{decoder}\"\nversion = 1\ninputs = {{ {inputs} }}\n"
+        )
+    };
+    let refused = [
+        (
+            SWD.replacen("version = 1", "version = 2", 1),
+            "wire: no decoder swd of major version 2",
+        ),
+        (
+            format!("{SWD}{}", table("x", "nope", "clock = \"SWCLK\"")),
+            "x: no decoder nope",
+        ),
+        (
+            format!("{SWD}{}", table("x", "clock", "clock = \"NOPE\"")),
+            "x: the recording has no channel NOPE",
+        ),
+        (
+            format!("{SWD}{}", table("x", "swd", "SWCLK = \"SWCLK\"")),
+            "x: port SWDIO needs a channel",
+        ),
+        (
+            format!(
+                "{SWD}{}",
+                table("x", "mem-ap", "accesses = { analysis = \"wire\" }")
+            ),
+            "x: no input takes wire, an analysis of swd",
+        ),
+        (
+            with_idr(&turnaround(2), "4294967296"),
+            "adi: setting idr does not take that value",
+        ),
+    ];
+    for (tables, words) in &refused {
+        let why = s.set_recipe(tables).unwrap_err();
+        assert_eq!(s.recipe_text(), text, "nothing made: {why}");
+        assert!(why.starts_with(words), "{why}");
+    }
+    assert_eq!(s.analyses()["analyses"][0]["from"], "record");
+    // The tab's add of a stack, its second analysis on a channel there isn't.
+    let stack = json!([
+        {"id": "c1", "decoder": "clock", "version": 1, "label": null, "inputs": {"clock": "SWCLK"}, "settings": {}},
+        {"id": "c2", "decoder": "clock", "version": 1, "label": null, "inputs": {"clock": "NOPE"}, "settings": {}},
+    ]);
+    s.change(&json!({"add": stack})).unwrap();
+    let a = s.analyses();
+    assert_eq!(a["refused"], "c2: the recording has no channel NOPE");
+    assert_eq!(a["analyses"].as_array().unwrap().len(), 2, "c1 not added");
+}
+
+/// A table whose id stays with other inputs replaces the analysis, bound afresh: an alias of
+/// its item resolves against the new one, missing here, its wire read the other way round, and
+/// so does one of an analysis reading it. One of an analysis left out goes missing. Set back,
+/// both are current again.
+#[test]
+fn a_table_replaced_under_its_id_takes_its_aliases_with_it() {
+    let (transfer, access) = (first_read(), first_access());
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let aliases = vec![alias(0, &transfer), alias(1, &access)];
+    let mut s = Session::bind(held, &tables(SWD), aliases).unwrap();
+    let looks = |s: &Session| ["cited-0", "cited-1"].map(|id| s.alias_state(id)["look"].clone());
+    let resolved = |s: &mut Session| {
+        settle(s, |s| !looks(s).contains(&json!("pending")));
+        looks(s)
+    };
+    assert_eq!(resolved(&mut s), [json!("current"), json!("current")]);
+    let swapped = SWD.replace(
+        "inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }",
+        "inputs = { SWCLK = \"SWDIO\", SWDIO = \"SWCLK\" }",
+    );
+    s.set_recipe(&swapped).unwrap();
+    assert!(s.recipe_text().contains("SWCLK = \"SWDIO\""));
+    assert_eq!(resolved(&mut s), [json!("missing"), json!("missing")]);
+    let left_out = SWD
+        .split("\n[[decode]]\nid = \"adi\"")
+        .next()
+        .unwrap()
+        .to_owned();
+    s.set_recipe(&left_out).unwrap();
+    let state = s.alias_state("cited-1");
+    assert_eq!(state["look"], "missing", "{state}");
+    s.set_recipe(SWD).unwrap();
+    assert_eq!(resolved(&mut s), [json!("current"), json!("current")]);
+}
+
+/// The reader's settings a "use the recording's settings" control keeps go with any other
+/// change, so "use my settings" undoes only that control's change. The toolbar's control
+/// takes the tables back whole, an analysis the reader added gone, and keeps the reader's as the
+/// reference's does: either control puts them back.
+#[test]
+fn another_change_lets_go_of_the_readers_settings_a_control_kept() {
+    let cited = first_read();
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![alias(0, &cited)]).unwrap();
+    let mine = |s: &Session| s.alias_state("cited-0")["mine"].as_bool().unwrap();
+    s.set_recipe(&turnaround(2)).unwrap();
+    s.use_recording("cited-0", true).unwrap();
+    assert!(mine(&s));
+    // ADIv5's setting, from the tab.
+    let idr = json!({"settings": {"analysis": 1, "values": {"idr": ["0x24770011"]}}});
+    s.change(&idr).unwrap();
+    assert!(!mine(&s), "the tab's change lets it go");
+    let now = s.recipe_text();
+    s.use_recording("cited-0", false).unwrap();
+    assert_eq!(s.recipe_text(), now, "nothing to put back");
+    // The same through recipe.
+    s.set_recipe(&turnaround(3)).unwrap();
+    s.use_recording("cited-0", true).unwrap();
+    s.set_recipe(&turnaround(2)).unwrap();
+    assert!(!mine(&s), "the page's recipe lets it go");
+    // The tab's control: the tables back whole, a clock the reader added gone, then back.
+    let added = format!(
+        "{}\n[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = {{ clock = \"SWCLK\" }}\n",
+        turnaround(2)
+    );
+    s.set_recipe(&added).unwrap();
+    let readers = s.recipe_text();
+    s.use_recording_all(true).unwrap();
+    assert!(mine(&s), "kept, as the reference's line says");
+    assert!(!s.recipe_text().contains("clock") && !s.recipe_text().contains("turnaround"));
+    assert_eq!(s.analyses()["analyses"][0]["from"], "record");
+    // The reference's control puts the reader's back as well as the tab's would.
+    s.use_recording("cited-0", false).unwrap();
+    assert_eq!(s.recipe_text(), readers);
+    assert!(!mine(&s));
+    s.use_recording_all(true).unwrap();
+    s.use_recording_all(false).unwrap();
+    assert_eq!(s.recipe_text(), readers);
+}
+
+/// The toolbar's control is told whether the reader's analyses differ from those the tables
+/// bound: a setting that decodes otherwise, one added or one left out does; a setting put back,
+/// even written out where the tables left it to its default, doesn't. While the control holds the
+/// reader's, it says so.
+#[test]
+fn the_tab_is_told_whether_the_readers_analyses_differ_from_the_recordings() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let state = |s: &Session| {
+        let a = s.analyses();
+        (
+            a["differs"].as_bool().unwrap(),
+            a["mine"].as_bool().unwrap(),
+        )
+    };
+    assert_eq!(state(&s), (false, false));
+    // A whole number's bounds in its notation, for the tab to set its value as wide as the widest.
+    let setting = |a: &Value, k: usize, name: &str| {
+        (a["analyses"][k]["settings"].as_array().unwrap().iter())
+            .find(|x| x["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let a = s.analyses();
+    assert_eq!(setting(&a, 0, "turnaround")["bounds"], json!(["1", "4"]));
+    assert_eq!(setting(&a, 1, "idr")["bounds"], json!(["-1", "0xFFFFFFFF"]));
+    let turnaround = |n: i64| json!({"settings": {"analysis": 0, "values": {"turnaround": n}}});
+    s.change(&turnaround(2)).unwrap();
+    assert_eq!(state(&s), (true, false));
+    s.change(&turnaround(1)).unwrap();
+    assert_eq!(state(&s), (false, false), "the default again");
+    let clock = json!({"add": [{"id": "clock", "decoder": "clock", "version": 1, "label": null,
+        "inputs": {"clock": "SWCLK"}, "settings": {}}]});
+    s.change(&clock).unwrap();
+    assert_eq!(state(&s), (true, false), "one added");
+    s.use_recording_all(true).unwrap();
+    assert_eq!(
+        state(&s),
+        (false, true),
+        "the tables back, the reader's kept"
+    );
+    s.use_recording_all(false).unwrap();
+    assert_eq!(state(&s), (true, false));
+    s.change(&json!({"remove": 2})).unwrap();
+    assert_eq!(state(&s), (false, false), "the one added left out again");
+    s.change(&json!({"remove": 1})).unwrap();
+    assert_eq!(state(&s), (true, false), "one of the tables' left out");
+    s.set_recipe(SWD).unwrap();
+    assert_eq!(state(&s), (false, false), "the tables again");
+    s.set_recipe(&SWD.replace(
+        "SWCLK = \"SWCLK\", SWDIO = \"SWDIO\"",
+        "SWCLK = \"SWDIO\", SWDIO = \"SWCLK\"",
+    ))
+    .unwrap();
+    assert_eq!(state(&s), (true, false), "an id bound otherwise");
+}
+
+/// The clock's share, a decimal: the tables' `share = 2` reads as 2, a typed 0.5 is taken and its
+/// table writes it as the float TOML writes back, and more places than it takes is refused, by its
+/// label, with what it takes.
+#[test]
+fn a_decimal_setting_is_shown_typed_and_written_in_as_few_places() {
+    let clock = "[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = { clock = \"SWCLK\" }\nsettings = { share = 2 }\n";
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(clock), vec![]).unwrap();
+    let share = |s: &Session| {
+        let a = s.analyses();
+        let x = (a["analyses"][0]["settings"].as_array().unwrap().iter())
+            .find(|x| x["name"] == "share")
+            .unwrap()
+            .clone();
+        (a, x)
+    };
+    let (_, x) = share(&s);
+    assert_eq!(
+        (
+            &x["type"],
+            &x["text"],
+            &x["defaultText"],
+            &x["bounds"],
+            &x["places"]
+        ),
+        (
+            &json!("decimal"),
+            &json!("2"),
+            &json!("2"),
+            &json!(["0", "100"]),
+            &json!(2)
+        ),
+        "{x}"
+    );
+    assert_eq!(
+        x["recorded"],
+        Value::Null,
+        "the tables' 2 is the 2 it holds"
+    );
+    // 2 typed is the tables' 2: nothing differs from them.
+    s.change(&json!({"settings": {"analysis": 0, "values": {"share": "2"}}}))
+        .unwrap();
+    let (a, _) = share(&s);
+    assert_eq!(
+        (&a["refused"], &a["differs"]),
+        (&Value::Null, &json!(false))
+    );
+    s.change(&json!({"settings": {"analysis": 0, "values": {"share": "0.5"}}}))
+        .unwrap();
+    let (a, x) = share(&s);
+    assert_eq!((&a["refused"], &x["text"]), (&Value::Null, &json!("0.5")));
+    assert_eq!(a["tables"][0]["settings"]["share"], json!(0.5));
+    assert!(
+        s.recipe_text().contains("share = 0.5"),
+        "{}",
+        s.recipe_text()
+    );
+    // The tables' value, as the page sends a table back: 0.5 a JSON number.
+    let table = a["tables"][0].clone();
+    let text = s.recipe_text();
+    s.change(&json!({"settings": {"analysis": 0, "values": {"share": "0.125"}}}))
+        .unwrap();
+    let (a, _) = share(&s);
+    assert_eq!(
+        a["refused"],
+        "Group share, %: A number from 0 to 100, with at most 2 decimal places."
+    );
+    assert_eq!(s.recipe_text(), text, "nothing made");
+    let mut s = Session::bind(
+        served(file("web/fixtures/identify-swd.tickwave")).1,
+        &tables(clock),
+        vec![],
+    )
+    .unwrap();
+    s.change(&json!({"remove": 0})).unwrap();
+    s.change(&json!({"add": [table]})).unwrap();
+    let (a, x) = share(&s);
+    assert_eq!(
+        (&a["refused"], &x["text"]),
+        (&Value::Null, &json!("0.5")),
+        "{a}"
+    );
+}
+
+/// A reader's values through the tab's change: typed in the setting's notation, or junk, which
+/// is refused with what the setting takes and changes nothing, whatever it is.
+#[test]
+fn a_readers_values_are_taken_typed_or_refused() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let set = |s: &mut Session, k: u64, name: &str, v: Value| {
+        s.change(&json!({"settings": {"analysis": k, "values": {name: v}}}))
+            .unwrap();
+        s.analyses()
+    };
+    let a = set(&mut s, 0, "turnaround", json!(" 0x3 "));
+    assert_eq!(
+        (
+            a["refused"].clone(),
+            a["tables"][0]["settings"]["turnaround"].clone()
+        ),
+        (Value::Null, json!(3))
+    );
+    let a = set(&mut s, 1, "idr", json!(["0x2477_0011", 5]));
+    assert_eq!(a["tables"][1]["settings"]["idr"], json!([0x2477_0011, 5]));
+    let setting = |a: &Value, k: usize, name: &str| {
+        (a["analyses"][k]["settings"].as_array().unwrap().iter())
+            .find(|x| x["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let idr = setting(&a, 1, "idr");
+    assert_eq!(idr["text"], json!(["0x24770011", "0x00000005"]), "{idr}");
+    let text = s.recipe_text();
+    let big = "9".repeat(10_000);
+    for junk in [
+        json!("abc"),
+        json!("0x"),
+        json!(""),
+        json!(big),
+        json!(1.5),
+        json!(9),
+        json!(true),
+        json!({"x": 1}),
+        json!(null),
+        json!([1]),
+    ] {
+        let a = set(&mut s, 0, "turnaround", junk.clone());
+        assert_eq!(
+            a["refused"], "Turnaround cycles: A whole number from 1 to 4.",
+            "{junk}"
+        );
+        assert_eq!(s.recipe_text(), text, "nothing made: {junk}");
+    }
+    let rows = vec![json!(0); 300];
+    for junk in [json!(["zz"]), json!([1.5]), json!("0x1"), json!(rows)] {
+        let a = set(&mut s, 1, "idr", junk.clone());
+        assert!(
+            a["refused"]
+                .as_str()
+                .unwrap()
+                .starts_with("APs' IDRs: At most 256 whole numbers"),
+            "{junk}: {}",
+            a["refused"]
+        );
+    }
+    assert_eq!(s.recipe_text(), text);
+}
+
+/// A check binds what it checks over the bytes the decode holds: analyses added on a channel and
+/// on another analysis, and one stacked on those, plan no read the decode hasn't made. The record
+/// gives the chain whole, so the decode holds the window's blocks and few others.
+#[test]
+fn a_check_reads_nothing_the_decode_has_not() {
+    let (_, held) = served(recorded(&synthetic(2000, true), SYNTHETIC));
+    let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    let rec = &s.running().recording;
+    let blocks: Vec<(u64, u32)> = (["SWCLK", "SWDIO"].iter())
+        .flat_map(|&c| (rec.block_ranges(rec.channel(c).unwrap(), 0, rec.length())).unwrap())
+        .collect();
+    let unheld = (blocks.iter()).filter(|&&(o, l)| !held.holds(o, l.into()));
+    assert!(
+        unheld.count() * 2 > blocks.len(),
+        "the decode holds most of the recording's blocks"
+    );
+    let with = Recipe::parse(&format!(
+        "{SWD}\n[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = {{ clock = \"SWCLK\" }}\n\n[[decode]]\nid = \"mem\"\ndecoder = \"mem-ap\"\nversion = 1\ninputs = {{ accesses = {{ analysis = \"adi\" }} }}\n"
+    ))
+    .unwrap();
+    held.planning();
+    s.running().check(&with).unwrap();
+    // A plan refuses an unheld read rather than fetching it, so none is made either.
+    assert_eq!(held.planned(), vec![], "no read planned");
+}
+
+/// `synthetic(2000, true)` with its decode record written in with no checkpoint, as the CLI
+/// writes one for a recording this short: its overview's buckets far wider than a window zoomed
+/// in, and no window derived from it.
+fn spread_unspaced() -> Vec<u8> {
+    static FILE: OnceLock<Vec<u8>> = OnceLock::new();
+    (FILE.get_or_init(|| recorded_every(&synthetic(2000, true), SYNTHETIC, 1 << 40))).clone()
+}
+
+/// A setting changed decodes the window on screen at once, provisional until the pass behind it
+/// reaches it (A5): the overview the record gave, which the lane keeps as its estimate, counts a
+/// window inside one of its buckets as the whole bucket, and mustn't skip it. Once the pass has
+/// finished, short of the end of a window at the recording's end, the window is exact.
+#[test]
+fn a_changed_setting_decodes_the_window_at_once_provisional() {
+    let (_, held) = served(spread_unspaced());
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    let end = s.running().recording.length();
+    let w = end - 60_000..end;
+    s.window(&window(w.start, w.end, 970.0)).unwrap();
+    assert!(
+        !settled_answer(&mut s)[0]["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(s.analyses()["analyses"][0]["from"], "record");
+    // The record's count of the items no part of another: the transfers and what stands alone.
+    let p = s.progress();
+    assert_eq!(
+        (p[0]["done"].clone(), p[0]["items"].as_u64()),
+        (Value::Null, Some(4003))
+    );
+    s.set_recipe(&with_turnaround(SYNTHETIC, 2)).unwrap();
+    // A step at a time, until the window has derived; the pass far behind it.
+    let mut a = s.answer();
+    for _ in 0..50 {
+        if a[0]["deriving"] == false && a[0]["items"].as_array().is_some_and(|i| !i.is_empty()) {
+            break;
+        }
+        s.step(&mut || false).unwrap();
+        a = s.answer();
+    }
+    let settled = s.progress()[0]["settled"].as_f64().unwrap_or(0.0);
+    assert!(
+        settled < w.start as f64,
+        "the pass behind the window: {settled}"
+    );
+    let done = s.progress()[0]["done"].as_f64().unwrap();
+    assert!((0.0..0.5).contains(&done), "{done}");
+    assert_eq!(
+        (a[0]["skipped"].clone(), a[0]["provisional"].clone()),
+        (json!(false), json!(true)),
+        "{}",
+        a[0]
+    );
+    assert!(!a[0]["items"].as_array().unwrap().is_empty());
+    settle(&mut s, |_| false);
+    let p = s.progress();
+    assert!(p[0]["finished"].is_number());
+    assert_eq!(p[0]["done"], Value::Null);
+    assert!(p[0]["items"].as_u64().unwrap() > 0);
+    let a = s.answer();
+    assert_eq!(
+        (a[0]["provisional"].clone(), a[0]["deriving"].clone()),
+        (json!(false), json!(false)),
+        "exact once the pass has finished"
+    );
+    assert!(!a[0]["items"].as_array().unwrap().is_empty());
+}
+
+/// What the decoder dialog can add, from the registry and the analyses there: each wire decoder and
+/// preset as tables on the recording's channels, and each decoder reading an analysis here that
+/// doesn't already; and a recipe that adds two, the reader before the one it reads, binds each
+/// after the one it reads.
+#[test]
+fn the_tab_is_told_what_it_can_add_and_a_recipe_adds_in_the_order_they_read() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let a = s.analyses();
+    let decoder = |k: &Value| a["decoders"][k.as_u64().unwrap() as usize]["name"].clone();
+    let wire = &a["add"]["wire"];
+    let swd = (wire.as_array().unwrap().iter())
+        .find(|w| decoder(&w["decoder"]) == "swd")
+        .unwrap();
+    assert_eq!(
+        swd["tables"][0]["inputs"],
+        json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"}),
+        "{swd}"
+    );
+    let fits: Vec<(Value, Value)> = (a["add"]["fits"].as_array().unwrap().iter())
+        .map(|f| (f["analysis"].clone(), decoder(&f["decoder"])))
+        .collect();
+    // ADIv5 reads SWD already.
+    assert!(!fits.contains(&(json!(0), json!("adiv5"))), "{fits:?}");
+    assert!(fits.contains(&(json!(1), json!("mem-ap"))), "{fits:?}");
+    assert!(!fits.contains(&(json!(0), json!("mem-ap"))), "{fits:?}");
+    let preset = (a["add"]["presets"].as_array().unwrap().iter())
+        .find(|p| p["name"] == "SWD, ADIv5, MEM-AP")
+        .unwrap();
+    assert_eq!(
+        preset["tables"][0]["inputs"],
+        json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"})
+    );
+    let added = format!(
+        "{SWD}\n[[decode]]\nid = \"mem\"\ndecoder = \"mem-ap\"\nversion = 1\ninputs = {{ accesses = {{ analysis = \"adi2\" }} }}\n\n[[decode]]\nid = \"adi2\"\ndecoder = \"adiv5\"\nversion = 1\ninputs = {{ transfers = {{ analysis = \"wire\" }} }}\n"
+    );
+    s.set_recipe(&added).unwrap();
+    let ids: Vec<Value> = (s.analyses()["analyses"].as_array().unwrap().iter())
+        .map(|a| a["id"].clone())
+        .collect();
+    assert_eq!(ids, ["wire", "adi", "adi2", "mem"]);
+}
+
+/// A citation a page cites directly, watched: resolved as an alias with no fields of its own, so a
+/// reference to it has its line, its label and its control, and drawn in no lane, marker or line.
+#[test]
+fn a_watched_citation_resolves_as_an_alias_drawn_nowhere() {
+    let cited = first_read();
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    assert_eq!(s.alias_state(&cited), Value::Null);
+    assert!(s.watch(&cited));
+    assert!(!s.watch(&cited), "once");
+    settle(&mut s, |s| s.alias_state(&cited)["look"] == "current");
+    let state = s.alias_state(&cited);
+    // Its own label is none: the item's alone.
+    let label = state["label"].as_str().unwrap().to_owned();
+    assert!(!label.is_empty() && !label.starts_with("cited"), "{state}");
+    assert_eq!(state["line"], format!("current: {label}"));
+    assert_eq!(state["differs"], false);
+    let aliases = s.aliases();
+    for list in ["markers", "lines", "annotations"] {
+        assert_eq!(aliases[list], json!([]), "{list}");
+    }
+    // The reader's settings lose nothing here, but differ; the control puts them back.
+    s.set_recipe(&turnaround(2)).unwrap();
+    assert_eq!(s.alias_state(&cited)["differs"], true);
+    s.use_recording(&cited, true).unwrap();
+    let state = s.alias_state(&cited);
+    assert_eq!(
+        (state["differs"].clone(), state["mine"].clone()),
+        (json!(false), json!(true))
+    );
+    assert!(!s.recipe_text().contains("turnaround"));
+    // A recipe that leaves ADIv5 out binds the rest afresh: the citation is still watched, and
+    // still drawn nowhere.
+    let left_out = SWD
+        .split("\n[[decode]]\nid = \"adi\"")
+        .next()
+        .unwrap()
+        .to_owned();
+    s.set_recipe(&left_out).unwrap();
+    assert_ne!(
+        s.alias_state(&cited),
+        Value::Null,
+        "watched through the rebind"
+    );
+    settle(&mut s, |s| s.alias_state(&cited)["look"] == "current");
+    assert_eq!(s.alias_state(&cited)["label"], label.as_str());
+    let aliases = s.aliases();
+    for list in ["markers", "lines", "annotations"] {
+        assert_eq!(aliases[list], json!([]), "{list}");
+    }
+}
+
+/// The nearest stretch a row counts items in, either way from a tick, from the record's overview:
+/// past the first WAIT, the second's; back from between the first two transfers, the first's; back
+/// from the first transfer's start, the bucket holding the tick before it, which holds that start
+/// too, as nothing in its row comes earlier; past the last WAIT, none, and the counts say so for the
+/// whole recording.
+#[test]
+fn a_rows_nearest_stretch_comes_from_the_records_overview() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let kinds = s.analyses()["analyses"][0]["kinds"].clone();
+    let kind = |name: &str| {
+        (kinds.as_array().unwrap().iter())
+            .position(|k| k == name)
+            .unwrap() as u16
+    };
+    let span = |v: &Value| {
+        let end = |i: usize| v["stretch"][i].as_f64().unwrap_or_else(|| panic!("{v}"));
+        (end(0), end(1))
+    };
+    let wait = s.stretch(0, kind("wait"), 379_068_160, true);
+    let (a, b) = span(&wait);
+    assert!(a <= 380_384_379.0 && 380_384_379.0 < b, "{wait}");
+    assert_eq!(wait["whole"], true);
+    // The first transfer, Read DP 0x00, starts at 377 094 557; the second at 377 230 478.
+    let first = 377_094_557;
+    let between = s.stretch(0, kind("transfer"), 377_200_000, false);
+    let (a, b) = span(&between);
+    assert!(a <= first as f64 && (first as f64) < b, "{between}");
+    let before = s.stretch(0, kind("transfer"), first, false);
+    let (a, b) = span(&before);
+    assert!(a <= first as f64 && (first as f64) < b, "{before}");
+    let past = s.stretch(0, kind("wait"), 389_400_000, true);
+    assert_eq!(past, json!({"stretch": null, "whole": true}));
+}
+
+/// Every row of analysis `a`'s List, over the span decoded for it where `span`, else the window:
+/// each row's key and its start and end on the axis.
+fn rows_of(s: &Session, a: usize, span: bool) -> Vec<(Value, f64, f64)> {
+    let total = s.list(a, &[], false, 0..1, None, span)["total"]
+        .as_u64()
+        .unwrap() as usize;
+    let list = s.list(a, &[], false, 0..total, None, span);
+    (list["rows"].as_array().unwrap().iter())
+        .map(|r| {
+            (
+                r["key"].clone(),
+                r["start"].as_f64().unwrap(),
+                r["end"].as_f64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// The List over a span decoded for it alone lists the items that meet that span, as a window
+/// over it lists them, whatever window the view shows; and lists the window again once the span
+/// is let go.
+#[test]
+fn the_list_lists_a_span_decoded_for_it_whatever_the_window() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let span = 380_000_000..381_000_000;
+    // What a window over the span lists of it: decoded with a width either side.
+    s.window(&window(span.start, span.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    settle(&mut s, |s| {
+        s.list(0, &[], false, 0..1, None, false)["reading"] == false
+    });
+    let meets =
+        |r: &(Value, f64, f64)| r.1 < span.end as f64 && r.2.max(r.1 + 1.0) > span.start as f64;
+    let expected: Vec<Value> = rows_of(&s, 0, false)
+        .into_iter()
+        .filter(meets)
+        .map(|r| r.0)
+        .collect();
+    assert!(expected.len() > 10, "{} items in the span", expected.len());
+    // The view elsewhere, at the first read; the span asked for the List.
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    settle(&mut s, |s| {
+        s.list(0, &[], false, 0..1, None, false)["reading"] == false
+    });
+    let shown = rows_of(&s, 0, false);
+    s.list_span(0, Some(span.clone())).unwrap();
+    assert_ne!(
+        s.listing()["state"],
+        "listed",
+        "decoded on request, not at once"
+    );
+    assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    assert_eq!(s.listing()["state"], "listed");
+    let listed = rows_of(&s, 0, true);
+    assert!(listed.iter().all(meets), "every row meets the span");
+    assert_eq!(
+        listed.into_iter().map(|r| r.0).collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(rows_of(&s, 0, false), shown, "the window's List as it was");
+    s.list_span(0, None).unwrap();
+    assert_eq!(s.listing(), Value::Null);
+    assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
+    // An analysis there is none of: nothing listed, either way.
+    for span in [false, true] {
+        assert_eq!(s.list(9, &[], false, 0..1, None, span)["reading"], true);
+    }
+}
+
+/// A span the counts say holds more items than the List decodes is decoded not at all, and says
+/// about how many it holds.
+#[test]
+fn a_span_holding_more_items_than_the_list_decodes_says_how_many_and_decodes_none() {
+    let (served, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let with = BindWith {
+        list_at_most: 100,
+        ..BindWith::default()
+    };
+    let mut s = Session::bind_with(held, &tables(SWD), vec![], with).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    let reads = served.count.load(Ordering::Relaxed);
+    s.list_span(0, Some(370_000_000..400_000_000)).unwrap();
+    let said = s.listing();
+    assert_eq!(said["state"], "too many", "{said}");
+    assert!(said["items"].as_u64().unwrap() > 100, "{said}");
+    assert_eq!(said["atMost"], 100, "the bound, as the List says it");
+    settle(&mut s, |_| false);
+    assert_eq!(s.listing()["state"], "too many");
+    assert_eq!(
+        served.count.load(Ordering::Relaxed),
+        reads,
+        "nothing read for it"
+    );
+    assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
+    // A short span within the bound lists.
+    s.list_span(0, Some(377_000_000..377_300_000)).unwrap();
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    assert!(!rows_of(&s, 0, true).is_empty());
+}
+
+/// Without a record, a span the pass hasn't reached waits for it, nothing counting its items
+/// before then, and lists once it has.
+#[test]
+fn a_span_ahead_of_the_pass_waits_for_it_then_lists() {
+    let (_, held) = served(synthetic(2000, false));
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+    s.list_span(0, Some(MIDDLE)).unwrap();
+    assert_eq!(s.listing()["state"], "waiting");
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    assert_eq!(s.listing()["state"], "listed");
+    let listed = rows_of(&s, 0, true);
+    assert!(!listed.is_empty());
+    assert!(
+        listed
+            .iter()
+            .all(|r| r.1 < MIDDLE.end as f64 && r.2.max(r.1 + 1.0) > MIDDLE.start as f64)
+    );
+}
+
+/// An analysis's form saves its ports and settings as one change: both made, or the whole
+/// refused, saying why, the analysis as it was. A form that moves no port changes the settings
+/// alone.
+#[test]
+fn an_edit_moves_ports_and_sets_settings_as_one_change() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    let edit = |inputs: Value, values: Value| json!({"edit": {"analysis": 0, "inputs": inputs, "values": values}});
+    s.change(&edit(
+        json!({"SWCLK": "SWDIO", "SWDIO": "SWCLK"}),
+        json!({"turnaround": "2"}),
+    ))
+    .unwrap();
+    let a = s.analyses();
+    assert_eq!(a["refused"], Value::Null);
+    assert_eq!(
+        a["tables"][0]["inputs"],
+        json!({"SWCLK": "SWDIO", "SWDIO": "SWCLK"})
+    );
+    assert_eq!(a["tables"][0]["settings"]["turnaround"], 2);
+    assert_eq!(
+        a["analyses"].as_array().unwrap().len(),
+        2,
+        "ADIv5 still on it"
+    );
+    // A value its setting doesn't take: refused whole, the port not moved either, and the
+    // setting named.
+    s.change(&edit(
+        json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"}),
+        json!({"turnaround": "nine"}),
+    ))
+    .unwrap();
+    let a = s.analyses();
+    assert!(
+        a["refused"]
+            .as_str()
+            .unwrap()
+            .starts_with("Turnaround cycles: "),
+        "{}",
+        a["refused"]
+    );
+    assert_eq!(
+        a["refusedSetting"],
+        json!({"table": 0, "name": "turnaround"})
+    );
+    assert_eq!(
+        a["tables"][0]["inputs"],
+        json!({"SWCLK": "SWDIO", "SWDIO": "SWCLK"})
+    );
+    s.change(&edit(json!({"SWCLK": "NOPE"}), json!({})))
+        .unwrap();
+    assert_eq!(s.analyses()["refused"], "the recording has no channel NOPE");
+    assert_eq!(s.analyses()["refusedSetting"], Value::Null, "no setting's");
+    // The settings alone: the ports stay, the turnaround back at its default.
+    s.change(&edit(json!({}), json!({"turnaround": 1})))
+        .unwrap();
+    let a = s.analyses();
+    assert_eq!(a["refused"], Value::Null);
+    assert_eq!(
+        a["tables"][0]["inputs"],
+        json!({"SWCLK": "SWDIO", "SWDIO": "SWCLK"})
+    );
+    assert_eq!(a["tables"][0]["settings"].get("turnaround"), None);
+}
+
+/// The Add list gives each table its form's settings, every one its decoder takes on its input,
+/// at its default; added, a table's settings are taken as typed, as an edit takes them, or
+/// refused, saying why, nothing added.
+#[test]
+fn an_added_tables_settings_start_at_their_defaults_and_are_taken_as_typed() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &[], vec![]).unwrap();
+    let a = s.analyses();
+    let swd = (a["add"]["wire"].as_array().unwrap().iter())
+        .find(|w| w["label"] == "SWD")
+        .unwrap()
+        .clone();
+    let form = swd["settings"][0].as_array().unwrap();
+    let names: Vec<&str> = form.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    let labels: Vec<&str> = form.iter().map(|x| x["label"].as_str().unwrap()).collect();
+    assert_eq!(labels, ["Turnaround cycles", "Overrun detection"]);
+    assert!(
+        names.contains(&"turnaround") && names.contains(&"orundetect"),
+        "{names:?}"
+    );
+    for x in form {
+        assert_eq!(x["value"], x["default"], "{x}");
+        assert!(!x["defaultText"].is_null(), "{x}");
+    }
+    let mut table = swd["tables"][0].clone();
+    table["settings"] = json!({"turnaround": "nine"});
+    // Second of two: the setting refused is named with its table's place among them.
+    let clock = json!({"id": "clock", "decoder": "clock", "version": 1, "label": null, "inputs": {"clock": "SWCLK"}, "settings": {}});
+    s.change(&json!({"add": [clock, table.clone()]})).unwrap();
+    let a = s.analyses();
+    assert!(
+        a["refused"]
+            .as_str()
+            .unwrap()
+            .starts_with("Turnaround cycles: "),
+        "{}",
+        a["refused"]
+    );
+    assert_eq!(
+        a["refusedSetting"],
+        json!({"table": 1, "name": "turnaround"})
+    );
+    assert_eq!(a["analyses"].as_array().unwrap().len(), 0);
+    table["settings"] = json!({"turnaround": "2", "orundetect": true});
+    s.change(&json!({"add": [table]})).unwrap();
+    let a = s.analyses();
+    assert_eq!(a["refused"], Value::Null);
+    assert_eq!(
+        a["tables"][0]["settings"],
+        json!({"turnaround": 2, "orundetect": true})
+    );
+    // A decoder on an analysis here: its form's settings, for that input.
+    let fits = a["add"]["fits"].as_array().unwrap();
+    assert!(!fits.is_empty());
+    assert!(fits.iter().all(|f| f["settings"].is_array()));
+}
+
+/// The Selected tab says whether an item is of a summary kind, as a session is: what the List
+/// can list the span of.
+#[test]
+fn a_session_selected_is_a_summary_and_a_transfer_isnt() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    settle(&mut s, |s| {
+        s.list(1, &[], false, 0..1, None, false)["reading"] == false
+    });
+    let key =
+        |k: usize| -> Key { serde_json::from_value(a[k]["items"][0]["key"].clone()).unwrap() };
+    assert_eq!(s.select(0, key(0))["summary"], false);
+    let session = s.select(1, key(1));
+    assert_eq!(session["summary"], true, "{}", session["kind"]);
+}
+
+/// Each analysis answers a new window from its chain once its own run is ready: SWD's lane before
+/// ADIv5's, which answers what it answered over the window before until its run is. `taken` names
+/// the analyses that have, and `answer_of` answers them alone. Settled, the answer of a session
+/// asked for the window alone.
+#[test]
+fn each_analysis_answers_a_new_window_once_its_own_run_is_ready() {
+    let bind = || {
+        let (_, held) = served(synthetic(2000, false));
+        let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+        settle(&mut s, |_| false);
+        s
+    };
+    // 100 µs in the middle; then one a window and a half on, past the chain derived for the first
+    // (a width either side) but meeting it.
+    let first = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    let next = window(MIDDLE.start + 150_000, MIDDLE.end + 150_000, 1200.0);
+    let keys = |lane: &Value| -> Vec<Value> {
+        (lane["items"].as_array().into_iter().flatten())
+            .map(|i| i["key"].clone())
+            .collect()
+    };
+    let mut s = bind();
+    s.window(&first).unwrap();
+    settled_answer(&mut s);
+    s.window(&next).unwrap();
+    let before = s.answer().as_array().unwrap().clone();
+    assert!(
+        !keys(&before[1]).is_empty(),
+        "ADIv5 answers some of the next window from the first's chain"
+    );
+    assert!(
+        before.iter().all(|l| l["deriving"] == true),
+        "a chain derives the next window"
+    );
+    let mut swd_first = false;
+    for _ in 0..100_000 {
+        let stepped = s.step(&mut || false).unwrap();
+        let a = s.answer().as_array().unwrap().clone();
+        if a[0]["deriving"] == false && a[1]["deriving"] == true {
+            swd_first = true;
+            assert!(!keys(&a[0]).is_empty(), "SWD answers its items");
+            assert_eq!(s.taken(), json!([0]), "SWD alone has taken the window");
+            assert_eq!(s.answer_of(&[0]), json!([a[0]]), "SWD's lane alone");
+        }
+        if a[1]["deriving"] == true {
+            assert_eq!(
+                keys(&a[1]),
+                keys(&before[1]),
+                "ADIv5 answers what it answered"
+            );
+        }
+        if stepped["ran"] == false && !s.deriving() {
+            break;
+        }
+    }
+    assert!(!s.deriving(), "never settled");
+    assert!(
+        swd_first,
+        "SWD answered the next window while ADIv5's run wasn't ready"
+    );
+    let mut alone = bind();
+    alone.window(&next).unwrap();
+    assert_eq!(settled_answer(&mut s), settled_answer(&mut alone));
+}

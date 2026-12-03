@@ -88,7 +88,9 @@ fn a_zoom_step_sets_the_hosts_window_at_once_and_eases_the_window_drawn_there() 
         widths[0] - widths[1] > widths[frames - 1] - widths[frames],
         "{widths:?}"
     );
-    // Landed: no more frames asked for.
+    // Landed, with the step's answer in, which under load can come after the ease's last frame:
+    // no more frames asked for.
+    answered(&mut h, to);
     h.step();
     assert!(!asks_again(&h));
 }
@@ -186,6 +188,192 @@ fn while_an_ease_runs_with_its_answer_pending_no_column_drawn_goes_blank() {
             std::thread::sleep(Duration::from_millis(1));
             frames += 1;
             assert!(frames < 60);
+        }
+    }
+}
+
+/// A decoded graph eased: its tracks draw from the decode's chains for the window drawn each
+/// frame, as the web view's must from its answers.
+#[cfg(feature = "decode")]
+mod decoded {
+    use std::ops::Range;
+    use std::time::{Duration, Instant};
+
+    use egui::{Rect, Shape};
+    use egui_kittest::Harness;
+
+    use crate::decode::{Decode, DecodeState, Phase, Place};
+    use crate::graph::Shown;
+    use crate::tests::decode::{SWD, decoding, finished, fixture};
+    use crate::tests::palette;
+    use crate::{Graph, ViewState, Viewer, Window};
+
+    struct View {
+        viewer: Viewer,
+        state: ViewState,
+        decode: Decode,
+        decoded: DecodeState,
+        lanes: Vec<usize>,
+        /// What the graph drew last frame.
+        shown: Option<Shown>,
+        /// Where the graph's response lies, which a zoom's pointer must be over.
+        rect: Rect,
+    }
+
+    /// identify-swd decoded as SWD and ADIv5 over `window`, eased, the window's chain drawn.
+    fn showing(window: Range<i64>) -> Harness<'static, View> {
+        let ctx = egui::Context::default();
+        let viewer = Viewer::open(&ctx, &fixture()).unwrap();
+        let lanes =
+            viewer.recording(|r| vec![r.channel("SWCLK").unwrap(), r.channel("SWDIO").unwrap()]);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1000.0, 700.0))
+            .with_step_dt(1.0 / 60.0)
+            .build_ui_state(
+                |ui, v: &mut View| {
+                    let palette = palette();
+                    let r = ui.add(
+                        Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                            .lanes(&v.lanes)
+                            .motion(true)
+                            .decoded(&v.decode, &mut v.decoded)
+                            .panel(Place::Nowhere),
+                    );
+                    v.shown = Graph::shown(&r);
+                    v.rect = r.rect;
+                },
+                View {
+                    viewer,
+                    state: ViewState {
+                        window: Window::At(window),
+                        ..ViewState::default()
+                    },
+                    decode: decoding(&ctx, SWD),
+                    decoded: DecodeState::default(),
+                    lanes,
+                    shown: None,
+                    rect: Rect::NOTHING,
+                },
+            );
+        let t = Instant::now();
+        loop {
+            h.step();
+            let drawn = {
+                let g = h.state().decode.lock();
+                matches!(&g.phase, Phase::Running(r) if r.chains[0].drawn.is_some())
+            };
+            if drawn && finished(&h.state().decode) {
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "drawn");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        h.run_steps(3);
+        h
+    }
+
+    /// The item boxes the last frame drew: rects stroked, the height of a lane's box, in the plot.
+    fn boxes(h: &Harness<'_, View>) -> Vec<Rect> {
+        let plot = h.state().shown.as_ref().expect("drawn").plot.clone();
+        (h.output().shapes.iter())
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r)
+                    if r.stroke.width > 0.0 && r.rect.height() > 8.0 && r.rect.height() < 24.0 =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .filter(|r| r.right() > plot.start && r.left() < plot.end)
+            .collect()
+    }
+
+    /// The x of tick `t` in a frame that drew `shown`.
+    fn x_of(shown: &Shown, t: i64) -> f32 {
+        let (w, p) = (&shown.window, &shown.plot);
+        p.start + ((t - w.start) as f64 / (w.end - w.start) as f64) as f32 * (p.end - p.start)
+    }
+
+    /// Each frame from a step to where it lands: how many boxes the frame before the step drew
+    /// that it shows 3 points or more of in `outside` (tick ranges outside where the view goes),
+    /// and how many of those it draws a box over.
+    fn kept(
+        h: &mut Harness<'_, View>,
+        step: impl FnOnce(&mut Harness<'_, View>),
+        outside: impl Fn(&Range<i64>) -> Vec<Range<i64>>,
+    ) -> Vec<(usize, usize, usize)> {
+        let before = h.state().shown.clone().expect("drawn");
+        let tick = |s: &Shown, x: f32| {
+            let (w, p) = (&s.window, &s.plot);
+            w.start + (((x - p.start) / (p.end - p.start)) as f64 * (w.end - w.start) as f64) as i64
+        };
+        // The ticks each box before the step spans.
+        let had: Vec<(i64, i64)> = boxes(h)
+            .iter()
+            .map(|r| (tick(&before, r.left()), tick(&before, r.right())))
+            .collect();
+        step(h);
+        let Window::At(to) = h.state().state.window.clone() else {
+            panic!("a window of its own");
+        };
+        let ranges = outside(&to);
+        let mut out = vec![];
+        for frame in 0..40 {
+            let s = h.state().shown.clone().expect("drawn");
+            let now: Vec<Rect> = boxes(h);
+            let mut want = 0;
+            let mut drawn = 0;
+            for &(a, b) in &had {
+                // The part of the box in a range outside where the view goes, and in the plot.
+                let Some((xa, xb)) = ranges.iter().find_map(|r| {
+                    let xa = x_of(&s, a.max(r.start)).max(s.plot.start);
+                    let xb = x_of(&s, b.min(r.end)).min(s.plot.end);
+                    (xb - xa >= 3.0).then_some((xa, xb))
+                }) else {
+                    continue;
+                };
+                want += 1;
+                if now
+                    .iter()
+                    .any(|n| n.right() > xa + 1.0 && n.left() < xb - 1.0)
+                {
+                    drawn += 1;
+                }
+            }
+            if want > 0 {
+                out.push((frame, want, drawn));
+            }
+            if s.window == to {
+                break;
+            }
+            h.step();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        out
+    }
+
+    /// The first WAIT's neighbourhood: boxes edge to edge, each lane's box a few points wide.
+    const AROUND: Range<i64> = 379_000_000..379_200_000;
+
+    #[test]
+    fn through_a_zoom_steps_ease_the_tracks_go_on_drawing_what_they_drew_outside_where_the_view_goes()
+     {
+        let mut h = showing(AROUND);
+        let seen = kept(
+            &mut h,
+            |h| {
+                let p = h.state().shown.clone().unwrap();
+                let at = egui::pos2((p.plot.start + p.plot.end) / 2.0, h.state().rect.center().y);
+                h.event(egui::Event::PointerMoved(at));
+                h.step();
+                h.event(egui::Event::Zoom(2.0));
+                h.step();
+            },
+            |to| vec![AROUND.start..to.start, to.end..AROUND.end],
+        );
+        assert!(seen.len() >= 3, "{seen:?}");
+        for &(frame, want, drawn) in &seen {
+            assert_eq!(drawn, want, "frame {frame}: {seen:?}");
         }
     }
 }

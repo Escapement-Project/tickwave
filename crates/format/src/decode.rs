@@ -298,13 +298,25 @@ fn same_rate(a: Ratio, b: Ratio) -> bool {
     u128::from(a.num()) * u128::from(b.den()) == u128::from(b.num()) * u128::from(a.den())
 }
 
+/// The page reads the header with JSON.parse: past 2^53 it would read another number.
+fn safe(v: u64) -> bool {
+    v < JSON_SAFE
+}
+
+/// `safe`, for a signed value.
+fn within(v: i64) -> bool {
+    v.unsigned_abs() < JSON_SAFE
+}
+
+/// `safe`, for both of a ratio's terms.
+fn terms(r: Ratio) -> bool {
+    safe(r.num()) && safe(r.den())
+}
+
 /// What a declaration states, which the footer's header repeats: FORMAT.md's rules on its sources,
-/// codings, derived channels and kept spans, checked before anything relies on them.
+/// codings, derived channels and kept spans, checked before anything relies on them. Its own
+/// fields first, then each source, channel and derived channel in turn, then the kept spans.
 pub(crate) fn check_declaration(d: &Declaration) -> Result<(), DecodeError> {
-    // The page reads the header with JSON.parse: past 2^53 it would read another number.
-    let safe = |v: u64| v < JSON_SAFE;
-    let within = |v: i64| v.unsigned_abs() < JSON_SAFE;
-    let terms = |r: Ratio| safe(r.num()) && safe(r.den());
     // This version defines no feature a recording can require.
     if !d.requires.is_empty() {
         return Err(corrupt(format!(
@@ -328,61 +340,8 @@ pub(crate) fn check_declaration(d: &Declaration) -> Result<(), DecodeError> {
     if d.overview_shift > overview::MAX_SHIFT {
         return Err(corrupt("the finest overview level's shift is past 62"));
     }
-    for (s, source) in d.sources.iter().enumerate() {
-        if !terms(source.timebase) {
-            return Err(corrupt(format!(
-                "source {s}'s timebase has a term past 2^53"
-            )));
-        }
-        if source.stretch.is_some_and(|r| !terms(r)) {
-            return Err(corrupt(format!(
-                "source {s}'s stretch has a term past 2^53"
-            )));
-        }
-        if !source.timebase.is_lowest() || source.stretch.is_some_and(|r| !r.is_lowest()) {
-            return Err(corrupt(format!(
-                "source {s}'s timebase or stretch is not in lowest terms"
-            )));
-        }
-        let (half, two) = (Ratio::new(1, 2).unwrap(), Ratio::integer(2).unwrap());
-        if source
-            .stretch
-            .is_some_and(|r| r.less_than(half) || two.less_than(r))
-        {
-            return Err(corrupt(format!(
-                "source {s}'s stretch lies outside 1/2 to 2"
-            )));
-        }
-        let Some(m) = d.m(s) else {
-            return Err(corrupt(format!(
-                "source {s}'s m, the axis ticks in one of its ticks, has a term past 2^53 in \
-                 lowest terms"
-            )));
-        };
-        if m.less_than(half) {
-            return Err(corrupt(format!(
-                "source {s}'s m, the axis ticks in one of its ticks, is below 1/2: more than two \
-                 of its ticks would share an axis tick"
-            )));
-        }
-        if !within(source.origin) || source.align.is_some_and(|a| !within(a)) {
-            return Err(corrupt(format!(
-                "source {s}'s origin or align is past 2^53"
-            )));
-        }
-        // JSON holds no NaN or infinity: a writer would write it as null.
-        if [source.begin_s, source.trigger_s]
-            .iter()
-            .flatten()
-            .any(|t| !t.is_finite())
-        {
-            return Err(corrupt(format!(
-                "source {s}'s begin_s or trigger_s is not a finite number"
-            )));
-        }
-        if !d.channels.iter().any(|c| c.source as usize == s) {
-            return Err(corrupt(format!("source {s} is no channel's source")));
-        }
+    for s in 0..d.sources.len() {
+        check_source(d, s)?;
     }
     if let [only] = d.sources.as_slice()
         && !same_rate(d.timebase, only.timebase)
@@ -396,179 +355,260 @@ pub(crate) fn check_declaration(d: &Declaration) -> Result<(), DecodeError> {
             d.timebase.den()
         )));
     }
-    for (i, c) in d.channels.iter().enumerate() {
-        let name = &c.name;
-        if d.channels[..i].iter().any(|e| e.name == *name) {
-            return Err(corrupt(format!(
-                "channel {name}: another channel has its name"
-            )));
-        }
-        if c.source as usize >= d.sources.len() {
-            return Err(corrupt(format!(
-                "channel {name}'s source is {}, but the recording lists {} sources",
-                c.source,
-                d.sources.len()
-            )));
-        }
-        if let Some(offset) = &c.shaping.offset
-            && !within(offset.ticks)
-        {
-            return Err(corrupt(format!("channel {name}'s offset is past 2^53")));
-        }
-        if c.overview_shift.is_some_and(|s| s > overview::MAX_SHIFT) {
-            return Err(corrupt(format!(
-                "channel {name}'s finest overview level's shift is past 62"
-            )));
-        }
-        let DeclaredKind::Analog {
-            period,
-            coding,
-            significant,
-            ..
-        } = &c.data
-        else {
-            continue;
-        };
-        if *significant == Some(0) {
-            return Err(corrupt(format!(
-                "channel {name} states 0 significant figures; it states at least 1"
-            )));
-        }
-        if let Some(n) = significant.filter(|&n| n > MAX_SIGNIFICANT) {
-            return Err(corrupt(format!(
-                "channel {name} states {n} significant figures; it states at most \
-                 {MAX_SIGNIFICANT}"
-            )));
-        }
-        if !terms(*period) {
-            return Err(corrupt(format!("channel {name}'s period is past 2^53")));
-        }
-        if !period.is_lowest() || period.num() < period.den() {
-            return Err(corrupt(format!(
-                "channel {name}'s period is not in lowest terms, or is below one tick"
-            )));
-        }
-        if let DeclaredKind::Analog { phase: Some(f), .. } = &c.data
-            && (!f.is_lowest() || f.num() >= f.den())
-        {
-            return Err(corrupt(format!(
-                "channel {name}'s phase is not in lowest terms, or not below one tick"
-            )));
-        }
-        if c.grid().is_none() {
-            return Err(corrupt(format!(
-                "channel {name}'s grid, the least common multiple of its phase's and period's \
-                 denominators, is 2^16 or more"
-            )));
-        }
-        match coding {
-            AnalogCoding::F32 | AnalogCoding::F64 => {}
-            AnalogCoding::Codes {
-                bits,
-                scale,
-                offset,
-            } => {
-                if !(1..=16).contains(bits) {
-                    return Err(corrupt(format!(
-                        "channel {name}'s codes are {bits} bits; a codes coding holds 1 to 16"
-                    )));
-                }
-                if !scale.is_finite() || !offset.is_finite() {
-                    return Err(corrupt(format!(
-                        "channel {name}'s codes scale or offset is not a finite number"
-                    )));
-                }
-            }
-            AnalogCoding::Int(int) => {
-                if !(1..=64).contains(&int.bits) {
-                    return Err(corrupt(format!(
-                        "channel {name}'s codes are {} bits; an int coding holds 1 to 64",
-                        int.bits
-                    )));
-                }
-                if int.scale.is_some_and(|s| s.num() == 0) {
-                    return Err(corrupt(format!("channel {name}'s scale is zero")));
-                }
-                for (what, ratio) in [("scale", int.scale), ("offset", int.offset)] {
-                    if ratio.is_some_and(|r| !within(r.num()) || !within(r.den())) {
-                        return Err(corrupt(format!(
-                            "channel {name}'s {what} has a term past 2^53"
-                        )));
-                    }
-                    if ratio.is_some_and(|r| !r.is_lowest()) {
-                        return Err(corrupt(format!(
-                            "channel {name}'s {what} is not in lowest terms"
-                        )));
-                    }
-                }
-            }
-        }
+    for i in 0..d.channels.len() {
+        check_channel(d, i)?;
     }
-    for (i, derived) in d.derived.iter().enumerate() {
-        let name = &derived.name;
-        if d.channels.iter().any(|c| c.name == *name)
-            || d.derived[..i].iter().any(|e| e.name == *name)
-        {
-            return Err(corrupt(format!(
-                "derived channel {name}: another channel has its name"
-            )));
-        }
-        if derived.significant == Some(0) {
-            return Err(corrupt(format!(
-                "derived channel {name} states 0 significant figures; it states at least 1"
-            )));
-        }
-        if let Some(n) = derived.significant.filter(|&n| n > MAX_SIGNIFICANT) {
-            return Err(corrupt(format!(
-                "derived channel {name} states {n} significant figures; it states at most \
-                 {MAX_SIGNIFICANT}"
-            )));
-        }
-        // Checked of every derived channel, whether or not this version computes it.
-        if derived.operands.is_empty() {
-            return Err(corrupt(format!("derived channel {name} names no operand")));
-        }
-        let mut operands = Vec::with_capacity(derived.operands.len());
-        for operand in &derived.operands {
-            let Some(c) = d.channels.iter().find(|c| c.name == *operand) else {
+    for i in 0..d.derived.len() {
+        check_derived(d, i)?;
+    }
+    check_kept(d)
+}
+
+/// Source `s` of `d`: its timebase and stretch, the axis ticks in one of its ticks, its origin and
+/// times, and that a channel reads it.
+fn check_source(d: &Declaration, s: usize) -> Result<(), DecodeError> {
+    let source = &d.sources[s];
+    if !terms(source.timebase) {
+        return Err(corrupt(format!(
+            "source {s}'s timebase has a term past 2^53"
+        )));
+    }
+    if source.stretch.is_some_and(|r| !terms(r)) {
+        return Err(corrupt(format!(
+            "source {s}'s stretch has a term past 2^53"
+        )));
+    }
+    if !source.timebase.is_lowest() || source.stretch.is_some_and(|r| !r.is_lowest()) {
+        return Err(corrupt(format!(
+            "source {s}'s timebase or stretch is not in lowest terms"
+        )));
+    }
+    let (half, two) = (Ratio::new(1, 2).unwrap(), Ratio::integer(2).unwrap());
+    if source
+        .stretch
+        .is_some_and(|r| r.less_than(half) || two.less_than(r))
+    {
+        return Err(corrupt(format!(
+            "source {s}'s stretch lies outside 1/2 to 2"
+        )));
+    }
+    let Some(m) = d.m(s) else {
+        return Err(corrupt(format!(
+            "source {s}'s m, the axis ticks in one of its ticks, has a term past 2^53 in \
+             lowest terms"
+        )));
+    };
+    if m.less_than(half) {
+        return Err(corrupt(format!(
+            "source {s}'s m, the axis ticks in one of its ticks, is below 1/2: more than two \
+             of its ticks would share an axis tick"
+        )));
+    }
+    if !within(source.origin) || source.align.is_some_and(|a| !within(a)) {
+        return Err(corrupt(format!(
+            "source {s}'s origin or align is past 2^53"
+        )));
+    }
+    // JSON holds no NaN or infinity: a writer would write it as null.
+    if [source.begin_s, source.trigger_s]
+        .iter()
+        .flatten()
+        .any(|t| !t.is_finite())
+    {
+        return Err(corrupt(format!(
+            "source {s}'s begin_s or trigger_s is not a finite number"
+        )));
+    }
+    if !d.channels.iter().any(|c| c.source as usize == s) {
+        return Err(corrupt(format!("source {s} is no channel's source")));
+    }
+    Ok(())
+}
+
+/// Channel `i` of `d`: a name of its own, a source the recording lists, its offset and overview
+/// shift; and an analog channel's figures, period, phase, grid and coding.
+fn check_channel(d: &Declaration, i: usize) -> Result<(), DecodeError> {
+    let c = &d.channels[i];
+    let name = &c.name;
+    if d.channels[..i].iter().any(|e| e.name == *name) {
+        return Err(corrupt(format!(
+            "channel {name}: another channel has its name"
+        )));
+    }
+    if c.source as usize >= d.sources.len() {
+        return Err(corrupt(format!(
+            "channel {name}'s source is {}, but the recording lists {} sources",
+            c.source,
+            d.sources.len()
+        )));
+    }
+    if let Some(offset) = &c.shaping.offset
+        && !within(offset.ticks)
+    {
+        return Err(corrupt(format!("channel {name}'s offset is past 2^53")));
+    }
+    if c.overview_shift.is_some_and(|s| s > overview::MAX_SHIFT) {
+        return Err(corrupt(format!(
+            "channel {name}'s finest overview level's shift is past 62"
+        )));
+    }
+    let DeclaredKind::Analog {
+        period,
+        coding,
+        significant,
+        ..
+    } = &c.data
+    else {
+        return Ok(());
+    };
+    if *significant == Some(0) {
+        return Err(corrupt(format!(
+            "channel {name} states 0 significant figures; it states at least 1"
+        )));
+    }
+    if let Some(n) = significant.filter(|&n| n > MAX_SIGNIFICANT) {
+        return Err(corrupt(format!(
+            "channel {name} states {n} significant figures; it states at most \
+             {MAX_SIGNIFICANT}"
+        )));
+    }
+    if !terms(*period) {
+        return Err(corrupt(format!("channel {name}'s period is past 2^53")));
+    }
+    if !period.is_lowest() || period.num() < period.den() {
+        return Err(corrupt(format!(
+            "channel {name}'s period is not in lowest terms, or is below one tick"
+        )));
+    }
+    if let DeclaredKind::Analog { phase: Some(f), .. } = &c.data
+        && (!f.is_lowest() || f.num() >= f.den())
+    {
+        return Err(corrupt(format!(
+            "channel {name}'s phase is not in lowest terms, or not below one tick"
+        )));
+    }
+    if c.grid().is_none() {
+        return Err(corrupt(format!(
+            "channel {name}'s grid, the least common multiple of its phase's and period's \
+             denominators, is 2^16 or more"
+        )));
+    }
+    match coding {
+        AnalogCoding::F32 | AnalogCoding::F64 => {}
+        AnalogCoding::Codes {
+            bits,
+            scale,
+            offset,
+        } => {
+            if !(1..=16).contains(bits) {
                 return Err(corrupt(format!(
-                    "derived channel {name}: no channel {operand}"
+                    "channel {name}'s codes are {bits} bits; a codes coding holds 1 to 16"
                 )));
-            };
-            operands.push(c);
+            }
+            if !scale.is_finite() || !offset.is_finite() {
+                return Err(corrupt(format!(
+                    "channel {name}'s codes scale or offset is not a finite number"
+                )));
+            }
         }
-        // An operation this version doesn't know, or one given `params` or `requires`, makes
-        // the channel unavailable, and so does an operand that is.
-        if !derived.known() || operands.iter().any(|c| !c.available()) {
-            continue;
-        }
-        let [a, b] = operands[..] else {
-            return Err(corrupt(format!(
-                "derived channel {name}: {} takes two operands, not {}",
-                derived.op,
-                operands.len()
-            )));
-        };
-        if a.coding().is_none() || b.coding().is_none() {
-            return Err(corrupt(format!(
-                "derived channel {name}: its operands are analog channels"
-            )));
-        }
-        let grid = |c: &DeclaredChannel| match &c.data {
-            DeclaredKind::Analog { period, phase, .. } => Some((*period, *phase)),
-            DeclaredKind::Digital { .. } | DeclaredKind::Other { .. } => None,
-        };
-        let moved = |c: &DeclaredChannel| c.shaping.offset.as_ref().map_or(0, |o| o.ticks);
-        if a.source != b.source || grid(a) != grid(b) || moved(a) != moved(b) {
-            return Err(corrupt(format!(
-                "derived channel {name}: {} and {} come from different sources, or have \
-                 different periods, phases or moves",
-                a.name, b.name
-            )));
+        AnalogCoding::Int(int) => {
+            if !(1..=64).contains(&int.bits) {
+                return Err(corrupt(format!(
+                    "channel {name}'s codes are {} bits; an int coding holds 1 to 64",
+                    int.bits
+                )));
+            }
+            if int.scale.is_some_and(|s| s.num() == 0) {
+                return Err(corrupt(format!("channel {name}'s scale is zero")));
+            }
+            for (what, ratio) in [("scale", int.scale), ("offset", int.offset)] {
+                if ratio.is_some_and(|r| !within(r.num()) || !within(r.den())) {
+                    return Err(corrupt(format!(
+                        "channel {name}'s {what} has a term past 2^53"
+                    )));
+                }
+                if ratio.is_some_and(|r| !r.is_lowest()) {
+                    return Err(corrupt(format!(
+                        "channel {name}'s {what} is not in lowest terms"
+                    )));
+                }
+            }
         }
     }
-    // Once anything is moved or cut, or there are several sources, or a source is stretched,
-    // every channel states its kept span, and the recording starts where the earliest one does.
+    Ok(())
+}
+
+/// Derived channel `i` of `d`: a name of its own, its figures and operands; and one this version
+/// computes, two analog operands of one source, grid and move.
+fn check_derived(d: &Declaration, i: usize) -> Result<(), DecodeError> {
+    let derived = &d.derived[i];
+    let name = &derived.name;
+    if d.channels.iter().any(|c| c.name == *name) || d.derived[..i].iter().any(|e| e.name == *name)
+    {
+        return Err(corrupt(format!(
+            "derived channel {name}: another channel has its name"
+        )));
+    }
+    if derived.significant == Some(0) {
+        return Err(corrupt(format!(
+            "derived channel {name} states 0 significant figures; it states at least 1"
+        )));
+    }
+    if let Some(n) = derived.significant.filter(|&n| n > MAX_SIGNIFICANT) {
+        return Err(corrupt(format!(
+            "derived channel {name} states {n} significant figures; it states at most \
+             {MAX_SIGNIFICANT}"
+        )));
+    }
+    // Checked of every derived channel, whether or not this version computes it.
+    if derived.operands.is_empty() {
+        return Err(corrupt(format!("derived channel {name} names no operand")));
+    }
+    let mut operands = Vec::with_capacity(derived.operands.len());
+    for operand in &derived.operands {
+        let Some(c) = d.channels.iter().find(|c| c.name == *operand) else {
+            return Err(corrupt(format!(
+                "derived channel {name}: no channel {operand}"
+            )));
+        };
+        operands.push(c);
+    }
+    // An operation this version doesn't know, or one given `params` or `requires`, makes
+    // the channel unavailable, and so does an operand that is.
+    if !derived.known() || operands.iter().any(|c| !c.available()) {
+        return Ok(());
+    }
+    let [a, b] = operands[..] else {
+        return Err(corrupt(format!(
+            "derived channel {name}: {} takes two operands, not {}",
+            derived.op,
+            operands.len()
+        )));
+    };
+    if a.coding().is_none() || b.coding().is_none() {
+        return Err(corrupt(format!(
+            "derived channel {name}: its operands are analog channels"
+        )));
+    }
+    let grid = |c: &DeclaredChannel| match &c.data {
+        DeclaredKind::Analog { period, phase, .. } => Some((*period, *phase)),
+        DeclaredKind::Digital { .. } | DeclaredKind::Other { .. } => None,
+    };
+    let moved = |c: &DeclaredChannel| c.shaping.offset.as_ref().map_or(0, |o| o.ticks);
+    if a.source != b.source || grid(a) != grid(b) || moved(a) != moved(b) {
+        return Err(corrupt(format!(
+            "derived channel {name}: {} and {} come from different sources, or have \
+             different periods, phases or moves",
+            a.name, b.name
+        )));
+    }
+    Ok(())
+}
+
+/// The kept spans: every channel states one once anything is moved or cut, there are several
+/// sources or a source is stretched, and the recording then starts where the earliest one does;
+/// else nothing is moved and the one source starts at the axis's tick 0 or before.
+fn check_kept(d: &Declaration) -> Result<(), DecodeError> {
     let stretched = d
         .sources
         .iter()
@@ -766,7 +806,6 @@ pub(crate) fn check_header(h: &Header) -> Result<(), DecodeError> {
     let declaration = h.declaration();
     check_declaration(&declaration)?;
     let length = h.length;
-    let safe = |v: u64| v < JSON_SAFE;
     for (c, ch) in h.channels.iter().enumerate() {
         let name = &ch.name;
         let unmapped = || corrupt(format!("channel {name} has no mapping to the axis"));
@@ -2443,8 +2482,17 @@ impl Footer {
     /// recording again must know of them and a reader at random never meets them.
     pub fn records_from_128<E: From<DecodeError>>(
         &self,
-        mut fetch: impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
+        fetch: impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
     ) -> Result<Vec<(u64, u8)>, E> {
+        let placed = self.placed_from_128(fetch)?;
+        Ok(placed.into_iter().map(|(at, kind, _)| (at, kind)).collect())
+    }
+
+    /// `records_from_128`, each with its length, framing included.
+    pub fn placed_from_128<E: From<DecodeError>>(
+        &self,
+        mut fetch: impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
+    ) -> Result<Vec<(u64, u8, u64)>, E> {
         let end = self.trailer.footer_offset;
         let mut at = PREAMBLE_LEN as u64;
         let mut out = Vec::new();
@@ -2453,12 +2501,12 @@ impl Footer {
             let Ok(&[kind, a, b, c, d]) = <&[u8; 5]>::try_from(head.as_slice()) else {
                 return Err(corrupt("a record's framing is cut short").into());
             };
-            let n = u32::from_le_bytes([a, b, c, d]);
+            let len = u64::from(u32::from_le_bytes([a, b, c, d])) + record::FRAMING as u64;
             if record::skippable(kind) {
-                out.push((at, kind));
+                out.push((at, kind, len));
             }
             at = at
-                .checked_add(u64::from(n) + record::FRAMING as u64)
+                .checked_add(len)
                 .filter(|&next| next <= end)
                 .ok_or_else(|| corrupt(format!("the record at byte {at} runs past the footer")))?;
         }
@@ -2737,10 +2785,7 @@ fn digital_edges_in(
         // Most sections: no multiply on the per-edge path.
         for _ in 1..count {
             let interval = get_uleb(section, &mut at).ok_or_else(cut)?;
-            k = k
-                .checked_add(interval)
-                .filter(|&k| k < limit)
-                .ok_or_else(past)?;
+            k = k.checked_add(interval).ok_or_else(past)?;
             out.push(k as i64);
         }
     } else {
@@ -2749,10 +2794,13 @@ fn digital_edges_in(
             k = interval
                 .checked_mul(step)
                 .and_then(|d| k.checked_add(d))
-                .filter(|&k| k < limit)
                 .ok_or_else(past)?;
             out.push(k as i64);
         }
+    }
+    // The edges ascend, so the last is the one past the limit if any is.
+    if k >= limit {
+        return Err(past());
     }
     if at != section.len() {
         return Err(Err("bytes follow the last edge"));
@@ -2937,6 +2985,18 @@ mod tests {
         assert_eq!((axis, source), (vec![16, 16, 40], None));
         // No edge: no byte.
         assert_eq!(read(&[], 0, 0..10).unwrap(), (Vec::new(), None));
+        // An edge at source tick 2^63 reads as a negative i64, inside the channel and the block
+        // where the identity maps it: only the bound refuses it.
+        let err = digital_edges(
+            &uleb(&[1, 0, 1 << 63]),
+            2,
+            &Mapping::IDENTITY,
+            0..100,
+            0..100,
+        )
+        .expect_err("refused")
+        .to_string();
+        assert!(err.contains("past source tick 2^53"), "{err}");
         for (values, count, block, why) in [
             (&[0u64, 16][..], 1, 0..10_000, "the section's step is 0"),
             (&[1, 16, 1], 1, 0..10_000, "bytes follow the last edge"),
@@ -2958,6 +3018,8 @@ mod tests {
             ),
             (&[1, 1 << 53], 1, 0..10_000, "past source tick 2^53"),
             (&[u64::MAX, 1, 1, 1], 3, 0..10_000, "past source tick 2^53"),
+            // Past 2^53, then bytes follow: the bound is held before they are.
+            (&[1, 0, 1 << 53, 1], 2, 0..10_000, "past source tick 2^53"),
             (
                 &[1, 20_000],
                 1,

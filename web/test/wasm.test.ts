@@ -6,13 +6,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HttpBytes, MemoryBytes, type Bytes, type Fetch } from "../src/wasm/bytes.ts";
 import { Opened, setCacheBytes } from "../src/wasm/opened.ts";
 import { handJson } from "../src/wasm/hand.ts";
+import type { Analysis, Waiting } from "../src/annotations.ts";
 import { FIRST_READ } from "../src/wasm/protocol.ts";
 import { readFixture } from "../src/fixture-file.ts";
 import { formatLevels, MemorySource } from "../src/memory-source.ts";
@@ -72,6 +73,31 @@ test("the footer is parsed once: footerStart reads only the trailer, and the Rec
   // A tail too short for the trailer asks for the trailer; one that is no trailer is refused.
   assert.equal(footerStart(bad.subarray(bad.length - 10), bad.length), bad.length - 24);
   assert.throws(() => footerStart(bad.subarray(0, bad.length - 1), bad.length - 1), /no trailer at the end/);
+});
+
+test("a recording cut off before its footer is told from a file that isn't one: its magic first, and no trailer last", async () => {
+  const { cutOff } = wasm();
+  const long = readFileSync(at("fixtures/swd50-cut.tickwave"));
+  const cut = long.subarray(0, 60_000);
+  const text = new TextEncoder().encode("not a recording\n".repeat(4000));
+  assert.ok(cut.length > FIRST_READ && text.length > FIRST_READ);
+  const ends = (f: Uint8Array) => [f.subarray(0, 8), f.subarray(f.length - 512)] as const;
+  assert.deepEqual([cut, long, text].map((f) => cutOff(...ends(f))), [true, false, false]);
+  // Opened, the end read first, then the start where the end isn't the whole file.
+  const short = ONE.subarray(0, ONE.length - 30);
+  const opens = [
+    [cut, "TickwaveUnfinished: cut.tickwave: the recording has no footer: it was cut off, or is still being written", [[cut.length - FIRST_READ, cut.length], [0, 8]]],
+    [short, "TickwaveUnfinished: cut.tickwave: the recording has no footer: it was cut off, or is still being written", [[0, short.length]]],
+    [text, `TickwaveNotRecording: cut.tickwave: no trailer at the end: a tickwave recording cut off or still being written, or not one at all`, [[text.length - FIRST_READ, text.length], [0, 8]]],
+  ] as const;
+  for (const [file, said, reads] of opens) {
+    const bytes = new MemoryBytes(file, "cut.tickwave");
+    await assert.rejects(Opened.open(wasm(), bytes), (e: Error) => {
+      assert.equal(`${e.name}: ${e.message}`, said);
+      return true;
+    });
+    assert.deepEqual(bytes.reads, reads);
+  }
 });
 
 test("a first draw reads only the trailer, the footer and the strips of the channels it shows", async () => {
@@ -492,6 +518,18 @@ test("HTTP: a server that ignores Range sends the whole file once, and it serves
   assert.deepEqual(s.log, ["bytes=-1024"]);
 });
 
+test("HTTP: the end it hands on is what it read of the end, and of a file sent whole its last MiB at most", async () => {
+  const s = server(NINE, { ranges: true });
+  await s.bytes.tail(512);
+  assert.deepEqual([s.bytes.end!.from, s.bytes.end!.bytes.length], [NINE.length - 512, 512]);
+  const small = server(NINE, { ranges: false });
+  await small.bytes.tail(512);
+  assert.deepEqual([small.bytes.end!.from, small.bytes.end!.bytes.length], [0, NINE.length]);
+  const big = server(new Uint8Array(3 << 20), { ranges: false });
+  await big.bytes.tail(512);
+  assert.deepEqual([big.bytes.end!.from, big.bytes.end!.bytes.length], [2 << 20, 1 << 20]);
+});
+
 test("HTTP: a compressed range, or the wrong range, is refused", async () => {
   await assert.rejects(Opened.open(wasm(), server(NINE, { ranges: true, encoding: "gzip" }).bytes, 512), /compresses it \(gzip\)/);
   const shifted = server(NINE, { ranges: true, shift: 7 });
@@ -612,7 +650,7 @@ test("a query's reads wait on no timer: the reads asked for in a task start when
   assert.equal(got, 15286);
 });
 
-test("an abort stops the request at once, and the read no other request waits on", async () => {
+test("an abort stops the request at once and leaves its read going, which a later request joins", async () => {
   const slow = new SlowBytes(new MemoryBytes(NINE, "identify-swd.4k.tickwave"));
   // The footer comes at once, with the whole file in the first read; every page and block read
   // waits. Two requests for SWCLK share its page's read.
@@ -627,13 +665,12 @@ test("an abort stops the request at once, and the read no other request waits on
   await until(() => slow.reads === 1);
   c.abort();
   await assert.rejects(first, (e) => isAbort(e));
-  // The second request still waits on the read, so it was not aborted.
-  assert.equal(slow.aborts, 0);
   slow.release();
   const got = await second;
   assert.ok(!(got instanceof Error) && !isAbort(got), `the second request failed: ${got}`);
   assert.equal((got as { ticks: Float64Array }).ticks.length, 15286);
-  // Alone on a read, an abort stops it.
+  // Alone on a read, an abort leaves it going: a request made while it is in flight joins it, with
+  // nothing kept in the cache to serve it otherwise.
   slow.free = false;
   setCacheBytes(1);
   const d = new AbortController();
@@ -642,16 +679,57 @@ test("an abort stops the request at once, and the read no other request waits on
   await until(() => slow.reads > reads);
   d.abort();
   await assert.rejects(third, (e) => isAbort(e));
-  assert.equal(slow.aborts, 1);
-  // A request that arrives before the aborted read has rejected starts a read of its own,
-  // instead of joining the dead one.
   const fourth = s.edges(0, 0, s.info.length).catch((e: unknown) => e);
-  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(slow.reads, reads + 1, "the next request read again instead of joining the read in flight");
   slow.release();
   const last = await fourth;
-  assert.ok(!isAbort(last), "the next request joined the aborted read");
+  assert.ok(!(last instanceof Error) && !isAbort(last), `the next request failed: ${last}`);
   assert.equal((last as { ticks: Float64Array }).ticks.length, 15286);
+  assert.equal(slow.aborts, 0);
   setCacheBytes(192 << 20);
+});
+
+test("an abort while the turn's reads are still queued rejects at once, without waiting for them", async () => {
+  const slow = new SlowBytes(new MemoryBytes(NINE, "identify-swd.4k.tickwave"));
+  const s = await Opened.open(wasm(), slow);
+  const c = new AbortController();
+  const asked = s.edges(0, 0, s.info.length, c.signal).then(
+    () => "answered",
+    (e: unknown) => (isAbort(e) ? "aborted" : String(e)),
+  );
+  // Microtasks only: the request queues its page's read for the turn, a task of its own, which
+  // hasn't run when the abort lands.
+  for (let i = 0; i < 100; i++) await Promise.resolve();
+  assert.equal(slow.reads, 0, "the turn ran before the abort");
+  c.abort();
+  // The reads wait until released: a request that waits for them is still waiting a moment later.
+  const got = await Promise.race([asked, new Promise((r) => setTimeout(() => r("still waiting"), 200))]);
+  assert.equal(got, "aborted");
+  slow.release();
+});
+
+test("a read whose only request was aborted lands in the cache: the next request reads none of it again", async () => {
+  // What the query reads, on a recording opened afresh: SWCLK's page, then its blocks.
+  const plain = new MemoryBytes(NINE, "identify-swd.4k.tickwave");
+  const p = await Opened.open(wasm(), plain);
+  const opened = plain.reads.length;
+  await p.edges(0, 0, p.info.length);
+  const whole = plain.reads.length - opened;
+  const slow = new SlowBytes(new MemoryBytes(NINE, "identify-swd.4k.tickwave"));
+  const s = await Opened.open(wasm(), slow);
+  const c = new AbortController();
+  const first = s.edges(0, 0, s.info.length, c.signal);
+  while (slow.reads === 0) await new Promise((r) => setTimeout(r, 0));
+  c.abort();
+  await assert.rejects(first, (e) => isAbort(e));
+  // The page's read was all that had started; it lands though no request waits on it.
+  slow.release();
+  await new Promise((r) => setTimeout(r, 20));
+  const reads = slow.reads;
+  const got = await s.edges(0, 0, s.info.length);
+  assert.equal(got.ticks.length, 15286);
+  assert.equal(slow.reads - reads, whole - 1, "the aborted request's page was read again");
 });
 
 test("a bundle asked for twice at once: the first caller's abort leaves the other's read going", async () => {
@@ -698,10 +776,38 @@ test("a sidecar of a later minor version resolves as this one, with a note of wh
   const resolve = (toml: string) =>
     JSON.parse(r.resolveAnnotations(handJson(toml, "hand.toml").json, ["identify-swd.swd.jsonl"], [jsonl], "identify-swd.tickwave")) as { annotations: unknown[]; notes: string[] };
   const known = resolve(toml);
-  const later = resolve(toml.replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"') + '\n[[decode]]\nid = "swd"\n');
+  const later = resolve(toml.replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.2"') + '\n[[chart]]\nid = "swd"\n');
   assert.deepEqual(later.annotations, known.annotations);
   assert.deepEqual(known.notes, []);
-  assert.deepEqual(later.notes, ['the TOML file: "tickwave-annotations/1.1" is newer than this reader, which leaves out decode']);
+  assert.deepEqual(later.notes, ['the TOML file: "tickwave-annotations/1.2" is newer than this reader, which leaves out chart']);
+});
+
+test("a 1.1 sidecar's analyses come through, and its aliases of decoded items wait for a decode at their places", async () => {
+  const r = await openTickwave("fixtures/identify-swd.tickwave");
+  const jsonl = execFileSync(process.execPath, ["scripts/swd-annotations.ts", "fixtures/identify-swd.tickwave"], { encoding: "utf8" });
+  const toml =
+    readFileSync(at("fixtures/identify-swd.annotations.toml"), "utf8").replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.1"') +
+    '\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\nsettings = { pause = "20 ms" }\n' +
+    '\n[[annotation]]\nid = "first-read"\nref = "wire/transfer/377094557"\nlabel = "The first read"\nvalues = { asked = "1 MHz" }\n';
+  const hand = handJson(toml, "hand.toml").json;
+  type Read = { annotations: { id: string }[]; pending: Waiting[]; analyses: Analysis[] };
+  const whole = JSON.parse(r.resolveAnnotations(hand, ["identify-swd.swd.jsonl"], [jsonl], "identify-swd.tickwave")) as Read;
+  assert.deepEqual(whole.analyses, [{ id: "wire", decoder: "swd", version: 1, label: null, inputs: { SWCLK: "SWCLK", SWDIO: "SWDIO" }, settings: { pause: "20 ms" } }]);
+  const alias = { id: "first-read", ref: "wire/transfer/377094557", label: "The first read", kind: null, text: null, paint: null, values: { asked: "1 MHz" } };
+  // After the file's 8 others, each resolved: the ninth place in the list.
+  assert.deepEqual(whole.pending, [{ place: 8, alias }]);
+  assert.ok(!whole.annotations.some((a) => a.id === "first-read"));
+  // Read as a bundle's, with no generated annotation to follow a ref to: only attach and
+  // reset-clock resolve, and the alias's place is still its place in the file.
+  const head = jsonl.split("\n", 1)[0];
+  const raw = new (wasm().Recording)(ONE, ONE.length);
+  const apart = JSON.parse(raw.resolveBundled(hand, ["identify-swd.swd.jsonl"], [head], "[]")) as Omit<Read, "annotations"> & { annotations: { place: number }[] };
+  assert.deepEqual(
+    apart.annotations.map((a) => a.place),
+    [1, 7],
+  );
+  assert.deepEqual(apart.pending, [{ place: 8, alias }]);
+  assert.deepEqual(apart.analyses, whole.analyses);
 });
 
 test("the sidecar resolves through the Rust core, and its problems come back", async () => {
@@ -719,6 +825,22 @@ test("the sidecar resolves through the Rust core, and its problems come back", a
   assert.throws(() => r.resolveAnnotations(hand, ["identify-swd.swd.jsonl"], [stale], "identify-swd.tickwave"), /generated for blake3:00/);
 });
 
+/** `tickwave annotations check` on the hand-written file `toml`, beside identify-swd.tickwave and
+ * its generated annotations in a directory of its own: its exit status and what it printed. */
+function cliCheck(toml: string, jsonl: string): { status: number | null; out: string } {
+  const dir = mkdtempSync(join(tmpdir(), "tickwave-check-"));
+  try {
+    copyFileSync(at("fixtures/identify-swd.tickwave"), join(dir, "identify-swd.tickwave"));
+    writeFileSync(join(dir, "identify-swd.swd.jsonl"), jsonl);
+    writeFileSync(join(dir, "hand.toml"), toml);
+    const args = ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "annotations", "check", join(dir, "identify-swd.tickwave"), join(dir, "hand.toml")];
+    const run = spawnSync("cargo", args, { cwd: new URL("../..", import.meta.url).pathname, encoding: "utf8" });
+    return { status: run.status, out: `${run.stdout}${run.stderr}` };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 test("a TOML float where a time belongs is refused, as the CLI refuses it", async () => {
   const r = await openTickwave("fixtures/identify-swd.tickwave");
   const toml = readFileSync(at("fixtures/identify-swd.annotations.toml"), "utf8");
@@ -728,8 +850,34 @@ test("a TOML float where a time belongs is refused, as the CLI refuses it", asyn
   const resolve = (start: string) => () =>
     r.resolveAnnotations(handJson(toml.replace(site, `start = ${start}`), "hand.toml").json, ["identify-swd.swd.jsonl"], [jsonl], "identify-swd.tickwave");
   resolve("376719436")();
-  assert.throws(resolve("376719436.0"), /a whole tick count or a decimal with a unit/);
+  const why = 'invalid type: floating point `376719436.0`, expected a whole tick count or a decimal with a unit, as "1.5 us"';
+  assert.throws(resolve("376719436.0"), (e: Error) => e.message.includes(why));
+  const cli = cliCheck(toml.replace(site, "start = 376719436.0"), jsonl);
+  assert.notEqual(cli.status, 0);
+  assert.ok(cli.out.includes(why), cli.out);
   assert.throws(resolve("9007199254740993"), /cannot hold it exactly/);
+});
+
+test("a TOML float where a number belongs is taken, as the CLI takes it, and an infinite one refused as the CLI refuses it", async () => {
+  // A role's dash and weight: fractions of a line width.
+  const r = await openTickwave("fixtures/identify-swd.tickwave");
+  const toml = readFileSync(at("fixtures/roles.annotations.toml"), "utf8");
+  const jsonl = execFileSync(process.execPath, ["scripts/swd-annotations.ts", "fixtures/identify-swd.tickwave"], { encoding: "utf8" });
+  const site = "dash = [2, 1]";
+  assert.equal(toml.split(site).length, 2);
+  const with_ = (dash: string) => toml.replace(site, `dash = ${dash}\nweight = 1.5`);
+  const resolve = (dash: string) => () =>
+    JSON.parse(r.resolveAnnotations(handJson(with_(dash), "hand.toml").json, ["identify-swd.swd.jsonl"], [jsonl], "identify-swd.tickwave")) as {
+      roles: { name: string; weight: number; dash: number[] | null }[];
+    };
+  const neither = resolve("[1.33, 0.67]")().roles.find((x) => x.name === "neither")!;
+  assert.deepEqual([neither.weight, neither.dash], [1.5, [1.33, 0.67]]);
+  assert.deepEqual(cliCheck(with_("[1.33, 0.67]"), jsonl).status, 0);
+  const why = 'role "neither": dash is (dash, gap) pairs, at most 8 numbers, each from 0 to 64 line widths, together at least 1';
+  assert.throws(resolve("[inf, 1]"), (e: Error) => e.message.includes(why));
+  const cli = cliCheck(with_("[inf, 1]"), jsonl);
+  assert.notEqual(cli.status, 0);
+  assert.ok(cli.out.includes(why), cli.out);
 });
 
 test("values pass through the browser's TOML route as strings, and a number in their place is refused", async () => {

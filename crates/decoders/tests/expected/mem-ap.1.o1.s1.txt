@@ -1,0 +1,44 @@
+# The expected output of decoder mem-ap on the committed fixtures, written by
+# TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
+decoder mem-ap major 1 output 1 state 1
+
+case identify-swd analysis mem
+fixture web/fixtures/identify-swd.tickwave blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697
+items 82 sha256 0dfdc422d887176d90f645e263f0778adee2b43aa893aefdb767a70f730635c6
+kind mem-read 78
+kind mem-write 4
+hashes
+0c1477ba c9138cc6 b8f2e2b6 d2a40379 15e3e6b6 5ee66f79 e47358ab da0f714a
+46335d7c 7493cb09 887517aa 74602c25 955b0036 2c2ff199 fd4ef97b ab111d75
+26d5d43a ac23028c e512d2e7 614b9e34 621c594e 52f1b061 49b28616 7d0a386c
+458098f7 4dbb8337 131d0e19 78e7f574 d9bbcba8 2250103a 8f70b9cf bd678388
+768694b9 49f1e779 e304bf9e eba0cf98 3a29e995 61394358 44063a5d e6960b75
+92fc0ba9 f3f3f87c 26e8863c 8ddc64fa e4086b26 498f5740 cb6131d6 44c2f45e
+16606350 c9ff1ba5 8cf7461f 1ab518f2 ae09b9f2 376c48b4 83f07265 af348bef
+74e30bf7 0cbcb630 f440c3a7 6534bc99 7ad7ab16 94d83c70 ced2fb74 1567032e
+09ebcc65 cd9fb7f7 faa232d8 853fd64f f62fafc5 ba756941 e30f1ac7 a8dcae55
+c4f237b9 05623eb2 9e6ea149 2caecb29 e5ff6d87 cb2ef95e 24aab5af 27843e6c
+38a75452 8ec89a8b
+checkpoints 8
+204700000 7 b816e050
+377500000 11 152201c3
+380000000 23 0f09a024
+381900000 52 69c8a37f
+385500000 48 c329f467
+386800000 49 6d80d7b7
+388400000 52 43bb2baf
+449500000 52 72c4d8fb
+
+case jtag-dap analysis mem
+fixture testdata/decoders/jtag-dap.tickwave blake3:d04329d8f8ebdc8db1b57c72402dfa4c91596c612c0ab2269b09b309fd9605b4
+items 1 sha256 2edb6a0732f428797d836acee8c122e3e9d8a34568fefad995dc297c6b37b1f3
+kind mem-read 1
+hashes
+664f725f
+checkpoints 6
+100000 9 da5f7de4
+200000 9 80ae7ace
+300000 9 a31a1c2b
+400000 9 53ab2526
+500000 9 11d2ce92
+600000 34 03ddb501

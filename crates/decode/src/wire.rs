@@ -3,7 +3,7 @@
 //! the recording's cache, so the waveform and a decoder share what either decoded.
 
 use crate::{
-    Binding,
+    Binding, TickLength,
     host::{Observed, Source, SourceError, Window},
     output::Tick,
 };
@@ -44,6 +44,10 @@ pub struct WireSource {
     groups: Groups,
     seeks: u64,
     reads: u64,
+    /// Whether the blocks it reads are kept in the recording's cache: a fork's are, as a window
+    /// is read again; the source's own, which a forward pass reads once each, are not, so the
+    /// pass leaves the windows' blocks where they are.
+    keep: bool,
 }
 
 impl WireSource {
@@ -66,19 +70,20 @@ impl WireSource {
         if channels.is_empty() {
             return Err(BindWire::NoChannel);
         }
-        let never = AtomicBool::new(false);
+        // From the header alone: a pass the decode record holds, or one that never runs, reads
+        // nothing of the channels.
         let mut end: Option<Tick> = None;
         let mut first: Option<(usize, u32)> = None;
         for &c in &channels {
-            let cur = DigitalCursor::seek(&recording, c, 0, &Budget::LARGE, &never)?;
+            let (source, ends) = DigitalCursor::bounds(&recording, c)?;
             match first {
-                Some((f, source)) if source != cur.source() => {
+                Some((f, s)) if s != source => {
                     return Err(BindWire::Sources(f, c));
                 }
-                None => first = Some((c, cur.source())),
+                None => first = Some((c, source)),
                 _ => {}
             }
-            if let Some(e) = cur.end() {
+            if let Some(e) = ends {
                 end = Some(end.map_or(e, |x| x.min(e)));
             }
         }
@@ -93,6 +98,7 @@ impl WireSource {
             groups: Groups::new(),
             seeks: 0,
             reads: 0,
+            keep: false,
         })
     }
 
@@ -133,6 +139,7 @@ impl Source for WireSource {
             groups: self.groups.clone(),
             seeks: 0,
             reads: 0,
+            keep: true,
         }))
     }
 
@@ -154,6 +161,25 @@ impl Source for WireSource {
         self.ports.iter().map(Option::is_some).collect()
     }
 
+    /// Its source's tick: `m` axis ticks, each the reciprocal of the recording's timebase.
+    fn tick(&self) -> Option<TickLength> {
+        let tb = self.recording.timebase();
+        let m = self.recording.mapping(*self.channels.first()?).ok()?.m();
+        let (n, d) = (
+            u128::from(m.num()) * u128::from(tb.den()),
+            u128::from(m.den()) * u128::from(tb.num()),
+        );
+        let (mut a, mut b) = (n, d);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        let g = a.max(1);
+        Some(TickLength {
+            num: u64::try_from(n / g).ok()?,
+            den: u64::try_from(d / g).ok()?,
+        })
+    }
+
     fn window(
         &mut self,
         from: Tick,
@@ -162,10 +188,15 @@ impl Source for WireSource {
         cancel: &AtomicBool,
     ) -> Result<Option<Window>, SourceError> {
         let rec = &*self.recording;
+        let keep = self.keep;
         if self.merge.is_none() || self.at != from {
             let mut cursors = Vec::with_capacity(self.channels.len());
             for &c in &self.channels {
-                let cur = DigitalCursor::seek_timeline(rec, c, from, &Budget::LARGE, cancel);
+                let budget = Budget {
+                    keep,
+                    ..Budget::LARGE
+                };
+                let cur = DigitalCursor::seek_timeline(rec, c, from, &budget, cancel);
                 let Some(cur) = read(cur)? else {
                     return Ok(None);
                 };
@@ -190,6 +221,7 @@ impl Source for WireSource {
         let budget = Budget {
             items: most.max(1),
             block_bytes: u32::MAX,
+            keep,
         };
         let b = merge.next_in(rec, Until::Source(limit), &budget, cancel, &mut self.groups);
         let Some(b) = read(b)? else {

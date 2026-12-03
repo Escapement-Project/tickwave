@@ -1,22 +1,22 @@
-//! Writes web/fixtures/energy.tickwave: a synthetic recording laid out as verge's energy captures
-//! are, through the writer a live recorder uses. Nothing in it comes from a capture. Run from the
+//! Writes web/fixtures/energy.tickwave: a synthetic recording with V and I samples, a range flag,
+//! `under_range` and a DIO lane, as verge's energy captures have when they record a DIO pin,
+//! through the writer a live recorder uses. Nothing in it comes from a capture. Run from the
 //! repository:
 //!
 //!     cargo run -p escapement-tickwave-format --example energy -- web/fixtures
 //!
 //! - One source, `verge-energy`, at 96 MHz, reading no file.
-//! - V and I, `int` 32-bit unsigned codes in mV and nA (scales 1/1000 and 1/10^9), a pair every
-//!   960 ticks (100 kHz), 2,600 pairs: 1,000 from tick 0, then 50 lost, 800 from tick 1,008,000,
+//! - V and I, `int` 32-bit unsigned codes in mV and nA (scales 1/1000 and 1/10^9), a sample every
+//!   960 ticks (100 kHz), 2,600 samples: 1,000 from tick 0, then 50 lost, 800 from tick 1,008,000,
 //!   then a pause, 800 from tick 2,000,000.
 //! - P, derived: I × V in W, the integer product of the codes.
 //! - `range` and `under_range`, digital, a few edges each; DIO0, a pulse at tick 0 (two edges
-//!   there), a gap while the pairs were lost, and edges either side.
+//!   there), a gap while the samples were lost, and edges either side.
 //! - Five markers from `verge`, kind `marker` with a unitless `number`, the one after the loss
 //!   `marker-after-loss`, bundled into the file at finish.
 //! - A flush every 5 ms, so six short blocks of V and of I; `end_reason` added to the source at
 //!   its end.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use escapement_tickwave_format::header::{
@@ -36,7 +36,7 @@ const RUNS: [(u64, i64, u64, u64); 3] = [
 ];
 const FLUSH: i64 = 480_000;
 
-/// V's code, in mV, and I's, in nA, for pair `i`: about 3.3 V, and 1 mA stepping up to 1.75 mA.
+/// V's code, in mV, and I's, in nA, for sample `i`: about 3.3 V, and 1 mA stepping up to 1.75 mA.
 fn pair(i: u64) -> (u64, u64) {
     let step = (i / 50) % 4;
     (
@@ -61,65 +61,36 @@ fn main() {
             .expect("the directory to write into"),
     );
     let timebase = Ratio::integer(96_000_000).unwrap();
-    let int = |den| {
-        AnalogCoding::Int(IntCoding {
-            scale: Exact::new(1, den),
-            ..IntCoding::new(32, false)
-        })
+    let int = |den| AnalogCoding::Int(IntCoding::new(32, false).with_scale(Exact::new(1, den)));
+    let analog = |name: &str, source_name: &str, unit: &str, coding| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(unit.into(), Ratio::integer(PERIOD as u64).unwrap(), coding)
+                .with_significant(Some(4)),
+        )
+        .with_source_name(source_name.into())
     };
-    let analog = |name: &str, source_name: &str, unit: &str, coding| DeclaredChannel {
-        name: name.into(),
-        source_name: source_name.into(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: unit.into(),
-            period: Ratio::integer(PERIOD as u64).unwrap(),
-            coding,
-            significant: Some(4),
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |name: &str| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
     };
-    let digital = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    };
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("V", "voltage", "V", int(1000)),
             analog("I", "current", "A", int(1_000_000_000)),
             digital("range"),
             digital("under_range"),
             digital("DIO0"),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("verge-energy".into()),
             timebase,
         )],
-        title: Some("A synthetic energy capture".into()),
-        meta: BTreeMap::new(),
-        overview_shift: 12,
-        requires: Vec::new(),
-    };
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_title(Some("A synthetic energy capture".into()))
+    .with_overview_shift(12);
 
     // Every item at its tick; at one tick, in the order listed. A flush goes before the items at
     // its tick, a gap before those after its start.
@@ -141,7 +112,7 @@ fn main() {
     ] {
         ops.push((t, 3, Op::Edge(4, t)));
     }
-    // DIO0 is not known while the pairs were lost, from one period after the last pair before
+    // DIO0 is not known while the samples were lost, from one period after the last sample before
     // the loss to the first after it; high after.
     let gap = Gap {
         from: 999 * PERIOD + PERIOD,
@@ -163,14 +134,7 @@ fn main() {
     }
     ops.sort_by_key(|&(t, order, _)| (t, order));
 
-    let mut w = Writer::new(
-        declaration,
-        WriteOptions {
-            level: 19,
-            ..WriteOptions::default()
-        },
-    )
-    .unwrap();
+    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     for (_, _, op) in ops {
         match op {
             Op::Run(tick, lost) => {
@@ -205,14 +169,11 @@ fn main() {
         .finish(
             LENGTH,
             &[LENGTH; 3],
-            Finish {
-                extra: vec![[("end_reason".to_owned(), "stopped".to_owned())].into()],
-                bundle: Some(Bundle::Generated {
-                    stem: "energy".into(),
-                }),
-                lost_after: Default::default(),
-                view: None,
-            },
+            Finish::default()
+                .with_extra(vec![
+                    [("end_reason".to_owned(), "stopped".to_owned())].into(),
+                ])
+                .with_bundle(Some(Bundle::generated("energy".into()))),
         )
         .unwrap();
     out.extend(finished.tail);

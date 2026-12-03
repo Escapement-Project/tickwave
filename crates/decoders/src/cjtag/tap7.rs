@@ -24,12 +24,13 @@
 //! (11.9.7), as the `start_up` setting or a CNFG0 read's DAS bit says, comes up Offline after a
 //! reset escape and takes a selection escape only after its alternating preamble.
 //!
-//! The controller's counts of Scan Group Candidates and Potential Scan Group Members (13.8.5) and
-//! its Idle Group Membership (13.8.4.2.1) follow the commands and SSDs that change them, as the
-//! controller keeps them, and give each TDO element's driver (14.8): the target, alone or jointly;
-//! no one, in a Control Path DR scan other than an SCNB or SCNS CR scan or control levels four and
-//! five; or not known where this controller is not the one member its count allows, or where the
-//! counts are not known.
+//! The controller's counts of Scan Group Candidates, Potential Scan Group Members (13.8.5) and
+//! Conditional Group Members (13.9), and its Idle Group Membership (13.8.4.2.1), follow the
+//! commands and SSDs that change them, as the controller keeps them, and give each TDO element's
+//! driver (14.8): the target, alone or jointly; no one, in a Control Path DR scan other than an
+//! SCNB or SCNS CR scan or control levels four and five, and in those where no controller is the
+//! only Conditional Group Member; or not known where this controller is not the one member its
+//! count allows, or where the counts are not known.
 //!
 //! Scan Selection Directives (20.10) are followed where they are on TMSC, in OScan1 and OScan5:
 //! their SSD state, one TCK late, qualifies escapes (11.6.2), and in Run-Test/Idle they store SGC.
@@ -104,7 +105,7 @@ pub enum Response {
 
 /// A count of group members as the controller keeps it (tables 13-3, 13-4, 13-18): none, at
 /// most one, or possibly more.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Count {
     None,
     One,
@@ -127,7 +128,8 @@ fn add(count: Option<Count>) -> Option<Count> {
 pub enum Drive {
     /// The target: this controller alone, or every controller jointly with a 1.
     Target,
-    /// No controller: a Control Path DR scan whose TDO is inhibited (table 14-4).
+    /// No controller: a Control Path DR scan whose TDO is inhibited, or that only the only
+    /// Conditional Group Member drives where there is none (tables 13-15, 14-4).
     NoOne,
     /// This controller is not the one member its count allows: another may drive it, or none.
     Inhibited,
@@ -147,7 +149,7 @@ pub enum SsdKind {
 }
 
 /// The SSD state (table 20-13): who may be a Pause-xR Group Member after the last SSD.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Ssd {
     SelectAll,
     DeselectedIr,
@@ -169,7 +171,7 @@ pub enum Offline {
 }
 
 /// What a three-part command's CR scan reaches (tables 9-9 and 9-10).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Path {
     /// The register its command and operand name.
     Register,
@@ -205,7 +207,7 @@ pub struct Selection {
 /// A three-part command's CR scan (9.9): its command, length, and the TDI and TDO bits the Scan
 /// Packets carried, the first `CR_KEPT` of them; none in the Standard Protocol, where they are not
 /// on TMSC.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Cr {
     pub opcode: u8,
     pub operand: u8,
@@ -217,7 +219,7 @@ pub struct Cr {
 }
 
 /// Who drives a Scan Packet element.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Driver {
     Host,
     Target,
@@ -304,7 +306,7 @@ pub enum Ev {
     Unsupported(Cause),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Protocol {
     /// Not framed: from the start, a gap or something unsupported, until a reset or selection
     /// escape.
@@ -331,7 +333,7 @@ enum Protocol {
 }
 
 /// The controller's ID (9.4.1.7, table 9-4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Cid {
     /// After a reset: zero, valid, and selection commands naming another ID do nothing, until a
     /// CIDD.
@@ -343,7 +345,7 @@ enum Cid {
 
 /// A Scan Selection Directive under way: the TAPC state it is sent in, and its TDI bits so far,
 /// the first in bit 0.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 struct SsdRun {
     state: u8,
     bits: u64,
@@ -373,13 +375,13 @@ impl SsdRun {
 
 /// The Selection Alert detector: consecutive 1s before a start bit, then how many of the alert's
 /// bits have matched.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Alert {
     ones: u8,
     matched: u8,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Tap7 {
     protocol: Protocol,
     tap: u16,
@@ -401,6 +403,8 @@ pub struct Tap7 {
     sredge: Option<bool>,
     /// CGM, where known: conditional stores and the CR scans of SCNS and private SCNB depend on it.
     cgm: Option<bool>,
+    /// How many controllers may be Conditional Group Members, where known (table 13-14).
+    cgmc: Option<Count>,
     /// SGC, where known.
     sgc: Option<bool>,
     cid: Cid,
@@ -433,6 +437,7 @@ pub struct Tap7 {
     sgcc: Option<Count>,
     psgmcl: Option<Count>,
     idle: Option<bool>,
+    #[serde(with = "crate::state::small")]
     slot: usize,
     values: [bool; 3],
     eot: bool,
@@ -456,6 +461,7 @@ impl Default for Tap7 {
             inhibited: false,
             sredge: None,
             cgm: None,
+            cgmc: None,
             sgc: None,
             cid: Cid::Unknown,
             suspend: false,
@@ -483,6 +489,31 @@ impl Default for Tap7 {
 }
 
 impl Tap7 {
+    /// Whether a restored controller keeps the bounds its own steps keep: a Selection Sequence's
+    /// bits fit a u32, an alert has matched fewer bits than it has (it ends at all of them), a CR
+    /// scan keeps no more bits than `CR_KEPT`, a Scan Packet's slot is one of its three, and the
+    /// zero-bit scans counted are at most 7.
+    pub(crate) fn holds(&self) -> bool {
+        let selection = match self.protocol {
+            Protocol::Selection { count, .. } => count < 32,
+            _ => true,
+        };
+        let cr =
+            (self.cr.as_ref()).is_none_or(|c| c.tdi.len() <= CR_KEPT && c.tdo.len() <= CR_KEPT);
+        selection && self.alert.matched < ALERT_BITS && cr && self.slot < 3 && self.zbs <= 7
+    }
+
+    /// A controller after a reset, with `zbs` zero-bit scans counted and `matched` bits of a
+    /// Selection Alert matched.
+    #[cfg(test)]
+    pub(crate) fn with_counts(zbs: u8, matched: u8) -> Self {
+        Self {
+            zbs,
+            alert: Alert { ones: 0, matched },
+            ..Self::default()
+        }
+    }
+
     /// A controller that comes up Offline after a reset when `offline_start`.
     pub fn new(offline_start: bool) -> Self {
         Self {
@@ -569,6 +600,7 @@ impl Tap7 {
     fn registers_reset(&mut self) {
         self.sredge = Some(false);
         self.cgm = Some(false);
+        self.cgmc = Some(Count::None);
         self.sgc = self.offline_start.then_some(false);
         self.cid = Cid::Reset;
         self.suspend = false;
@@ -602,6 +634,7 @@ impl Tap7 {
         self.tap = ALL;
         self.sredge = None;
         self.cgm = None;
+        self.cgmc = None;
         self.sgc = None;
         self.cid = Cid::Unknown;
         self.sgcc = None;
@@ -888,13 +921,17 @@ impl Tap7 {
                 return Drive::Target;
             }
             // An SCNB or SCNS CR scan, or levels four and five: the only Conditional Group Member
-            // drives, or every one jointly; another DR scan, none (MScan's CIDA voting is not
+            // drives (tables 13-15, 14-3, 14-4); another DR scan, none (MScan's CIDA voting is not
             // framed here).
             let cr = self.part == 2 && self.cr.as_ref().is_some_and(|c| c.opcode != 10);
-            return if cr || matches!(self.level, Some(4 | 5)) {
-                Drive::Target
-            } else {
-                Drive::NoOne
+            if !cr && !matches!(self.level, Some(4 | 5)) {
+                return Drive::NoOne;
+            }
+            return match (self.cgmc, self.cgm) {
+                (Some(Count::One), Some(true)) => Drive::Target,
+                (Some(Count::One), Some(false)) => Drive::Inhibited,
+                (Some(Count::None | Count::Many), _) => Drive::NoOne,
+                _ => Drive::Unknown,
             };
         }
         if state != SHIFT_DR && state != SHIFT_IR {
@@ -1113,7 +1150,13 @@ impl Tap7 {
             ssd: self.ssd,
             ssd_late: self.ssd_late,
             idle: self.idle,
-            // Drive conflict protection makes the counts many (table 11-3; tables 13-5, 13-6).
+            // Drive conflict protection makes the counts many (table 11-3; tables 13-5, 13-6,
+            // 13-14).
+            cgmc: if ec & 4 != 0 {
+                Some(Count::Many)
+            } else {
+                self.cgmc
+            },
             sgcc: if ec & 4 != 0 {
                 Some(Count::Many)
             } else {
@@ -1383,7 +1426,10 @@ impl Tap7 {
                 self.sgc = last;
                 self.sgcc = count;
             }
-            (8, 1) => self.cgm = last,
+            (8, 1) => {
+                self.cgm = last;
+                self.cgmc = count;
+            }
             (9, 2) if cr.on_wire && cr.tdo.len() >= 32 => {
                 self.offline_start = cr.tdo[19];
                 self.dsel_alerts = Some(cr.tdo[31]);
@@ -1451,6 +1497,7 @@ impl Tap7 {
                 }
                 (1, 1, v) => {
                     self.cgm = Some(v == 1);
+                    self.cgmc = Some(if v == 1 { Count::Many } else { Count::None });
                     format!("Conditional Group Member CGM = {v}")
                 }
                 (4, 0, v) => {
@@ -1498,7 +1545,9 @@ impl Tap7 {
             }
             5 => format!("test mode {operand:#07b}"),
             6 => {
-                self.cgm = self.member(operand & 16 != 0, operand & 15, self.cgm);
+                let m = operand & 16 != 0;
+                self.cgm = self.member(m, operand & 15, self.cgm);
+                self.cgmc = self.counted(m, self.cgmc);
                 format!("Conditional Group Member for controller {}", operand & 15)
             }
             7 => {
@@ -1547,5 +1596,28 @@ pub fn format_name(f: u8) -> String {
         0..=3 => format!("JScan{f}"),
         8..=15 => format!("OScan{}", f - 8),
         _ => format!("format {f}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The zero-bit scans counted step on by one up to 7, and an alert's matched bits by one up to
+    /// all of them, where it ends: a controller past either doesn't hold, and one at the last
+    /// count before does.
+    #[test]
+    fn a_controller_holds_the_counts_its_steps_add_to() {
+        assert!(Tap7::with_counts(7, ALERT_BITS - 1).holds());
+        assert!(!Tap7::with_counts(8, 0).holds(), "zbs 8");
+        assert!(!Tap7::with_counts(u8::MAX, 0).holds(), "zbs 255");
+        assert!(
+            !Tap7::with_counts(0, ALERT_BITS).holds(),
+            "an alert matched whole"
+        );
+        assert!(
+            !Tap7::with_counts(0, u8::MAX).holds(),
+            "an alert matched past its bits"
+        );
     }
 }

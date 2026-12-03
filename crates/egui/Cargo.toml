@@ -9,8 +9,8 @@ publish.workspace = true
 [dependencies]
 egui = { version = "0.37.0", default-features = false }
 escapement-tickwave-decode = { version = "0.1.2", path = "../decode", default-features = false, optional = true }
+escapement-tickwave-present = { version = "0.1.2", path = "../present", optional = true }
 escapement-tickwave-view = { version = "0.1.2", path = "../view", default-features = false }
-indexset = { version = "0.18.0", optional = true }
 tracing = "0.1.44"
 
 [dev-dependencies]
@@ -25,13 +25,14 @@ serde_json = "1.0.154"
 tempfile = "3.27.0"
 tracing-chrome = "0.7.2"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+escapement-tickwave-bench = { path = "../bench" }
 
 [features]
 default = ["live"]
 # A view of a recording a writer in this process is still writing, through its `Snapshot`.
 live = ["escapement-tickwave-view/live"]
 # Decode tracks: an analysis's items drawn under a graph.
-decode = ["dep:escapement-tickwave-decode", "escapement-tickwave-decode/recipe", "dep:indexset"]
+decode = ["dep:escapement-tickwave-decode", "escapement-tickwave-decode/record", "dep:escapement-tickwave-present"]
 
 [[example]]
 name = "demo"

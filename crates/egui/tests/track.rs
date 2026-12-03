@@ -24,9 +24,9 @@ use escapement_tickwave_decode::{
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
 use escapement_tickwave_egui::panel::{Analysis, Panel, PanelState};
 use escapement_tickwave_egui::track::{
-    self, Density, Labels, Track, condition, decoder_roles, driver_paints, value_text,
+    self, Density, Labels, Track, condition, decoder_roles, driver_paints,
 };
-use escapement_tickwave_egui::{Graph, ViewState, Viewer, Window};
+use escapement_tickwave_egui::{DecodedPaint, Graph, ViewState, Viewer, Window};
 use escapement_tickwave_view::cursor::timeline_map;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -92,10 +92,11 @@ fn decoded(
     parts: bool,
 ) -> Decoded {
     let store = h.store(a).clone();
-    let density = Density::of(store.items(), map, condition);
+    let schema = h.definition(a).schema.clone();
+    let density = Density::of(&schema, store.items(), map, condition);
     Decoded {
         name,
-        schema: h.definition(a).schema.clone(),
+        schema,
         store,
         density,
         labels,
@@ -286,15 +287,17 @@ struct Host2 {
     timebase: Ratio,
 }
 
-/// The analyses as a panel reads them, each stacked on the one before it.
-fn analyses(decoded: &[Decoded]) -> Vec<Analysis<'_>> {
+/// The analyses as a panel reads them, each stacked on the one before it, all on `map`.
+fn analyses(decoded: &[Decoded], map: Mapping) -> Vec<Analysis<'_>> {
     (decoded.iter().enumerate())
         .map(|(k, d)| Analysis {
+            id: d.name,
             name: d.name,
             schema: &d.schema,
             labels: &d.labels,
             store: &d.store,
             reads: k.checked_sub(1),
+            map,
         })
         .collect()
 }
@@ -358,14 +361,13 @@ fn harness(window: Window, case: Case) -> Harness<'static, Host2> {
                     ui.set_width(ui.available_width() - reserved - ui.spacing().item_spacing.x);
                     draw(ui, host);
                 });
-                let analyses = analyses(&host.decoded);
+                let analyses = analyses(&host.decoded, host.map);
                 ui.add(Panel::new(
                     &host.face.palette,
                     &mut host.panel,
                     &analyses,
                     PANEL,
                     host.timebase,
-                    host.map,
                 ));
             });
         },
@@ -395,6 +397,12 @@ fn draw(ui: &mut egui::Ui, host: &mut Host2) {
         )
     });
     let roles = decoder_roles(&first.schema);
+    let paint = [DecodedPaint {
+        paints: &paints,
+        channels: &host.painted,
+        roles: &roles,
+        provisional: host.provisional,
+    }];
     let lit = (host.panel.lit)
         .map(|l| host.map.axis_saturating(l.start)..host.map.axis_saturating(l.end));
     let gutter = (host.decoded.iter())
@@ -406,8 +414,7 @@ fn draw(ui: &mut egui::Ui, host: &mut Host2) {
             .lit(lit)
             .motion(false)
             .lanes(&host.lanes)
-            .decoded_paint(&paints, &host.painted, &roles)
-            .decoded_provisional(host.provisional),
+            .decoded_paint(&paint),
     );
     host.heights.clear();
     let Some(shown) = Graph::shown(&response) else {
@@ -476,59 +483,25 @@ fn a_tracks_rows_are_reserved_before_anything_is_decoded() {
     assert_eq!(h.state().heights, full);
     assert_eq!(full.len(), 2);
     assert_eq!(
-        full[0], full[1],
-        "SWD's parts row and ADIv5's second lane are reserved"
+        (full[0], full[1]),
+        (6.0 * full[1] / 2.0, full[1]),
+        "SWD's five rows and its parts row, and ADIv5's second lane, are reserved"
     );
 }
 
+/// The decoders' own fields as a label writes them (`Schema::value_text`, whose notations
+/// decode's tests cover).
 #[test]
-fn a_bool_reads_as_a_bit_and_a_check_by_its_name() {
-    let tms = value_text(
-        &cjtag::schema(),
-        cjtag::PACKET,
-        cjtag::PACKET_TMS,
-        &Value::Bool(true),
-    );
-    let tdo = value_text(
-        &cjtag::schema(),
-        cjtag::PACKET,
-        cjtag::PACKET_TDO,
-        &Value::Bool(false),
-    );
+fn a_bool_reads_as_a_bit_a_check_by_its_name_and_a_length_in_decimal() {
+    let cjtag = cjtag::schema();
+    let tms = cjtag.value_text(cjtag::PACKET, cjtag::PACKET_TMS, &Value::Bool(true));
+    let tdo = cjtag.value_text(cjtag::PACKET, cjtag::PACKET_TDO, &Value::Bool(false));
     assert_eq!((tms.as_str(), tdo.as_str()), ("1", "0"));
-    let parity = |n| value_text(&swd::schema(), swd::TRANSFER, swd::PARITY, &Value::Name(n));
+    let parity = |n| swd::schema().value_text(swd::TRANSFER, swd::PARITY, &Value::Name(n));
     assert_eq!(parity(swd::PARITY_OK), "ok");
     assert_eq!(parity(swd::PARITY_BAD), "bad");
-}
-
-#[test]
-fn a_value_reads_in_its_fields_notation() {
-    use escapement_tickwave_decode::{
-        FieldDecl, FieldId, FieldType, KindDecl, KindId, Notation, Schema,
-    };
-    let schema = Schema::new(vec![KindDecl::new("k").with_fields(vec![
-        FieldDecl::new("address", FieldType::Word { bits: 12 }),
-        FieldDecl::new("length", FieldType::Word { bits: 32 }).in_notation(Notation::Decimal),
-        FieldDecl::new("mask", FieldType::Word { bits: 4 }).in_notation(Notation::Binary),
-        FieldDecl::new("bits", FieldType::Bits { max: 16 }).in_notation(Notation::Binary),
-        FieldDecl::new("bytes", FieldType::Bits { max: 16 }),
-    ])]);
-    let text = |f, v: &Value| value_text(&schema, KindId(0), FieldId(f), v);
-    let word = |value, bits| Value::Word { value, bits };
-    let bits = Value::Bits {
-        bytes: vec![0b0000_0110, 0b1].into(),
-        bits: 9,
-    };
-    assert_eq!(text(0, &word(0x2A, 12)), "0x02A");
-    assert_eq!(text(1, &word(256, 32)), "256");
-    assert_eq!(text(2, &word(0b0101, 4)), "0b0101");
-    assert_eq!(
-        text(3, &bits),
-        "100000110",
-        "the last bit first, as hex puts it"
-    );
-    assert_eq!(text(4, &bits), "0106");
-    let length = value_text(&jtag::schema(), jtag::IR_SCAN, jtag::LENGTH, &word(4, 32));
+    let word = Value::Word { value: 4, bits: 32 };
+    let length = jtag::schema().value_text(jtag::IR_SCAN, jtag::LENGTH, &word);
     assert_eq!(length, "4", "a scan's length in decimal");
 }
 
@@ -816,11 +789,17 @@ fn graph_frame_times() {
                         s.plot.end - s.plot.start,
                     )
                 });
+                let paint = [DecodedPaint {
+                    paints: &paints,
+                    channels: &painted,
+                    roles: &roles,
+                    provisional: false,
+                }];
                 let response = ui.add(
                     Graph::lanes_only(&viewer, state, &face.palette)
                         .motion(false)
                         .lanes(&lanes)
-                        .decoded_paint(&paints, &painted, &roles),
+                        .decoded_paint(&paint),
                 );
                 let Some(s) = Graph::shown(&response) else {
                     return;
@@ -1031,14 +1010,16 @@ fn placed<'a>(
             move |ui, state: &mut PanelState| {
                 let analyses: Vec<Analysis> = (decoded.iter().enumerate())
                     .map(|(j, d)| Analysis {
+                        id: d.name,
                         name: d.name,
                         schema: &d.schema,
                         labels: &d.labels,
                         store: replaced.as_ref().filter(|_| j == k).unwrap_or(&d.store),
                         reads: j.checked_sub(1),
+                        map,
                     })
                     .collect();
-                let panel = Panel::new(&palette, state, &analyses, 360.0, timebase, map);
+                let panel = Panel::new(&palette, state, &analyses, 360.0, timebase);
                 match under {
                     Some(h) => {
                         let plot = egui::vec2(ui.available_width(), PLOT);
@@ -1070,11 +1051,10 @@ fn the_panel_shows_a_selected_transfer_in_full_and_an_access_with_its_links() {
     // Its fullest label: direction, port, address, acknowledgement and data.
     let text = |f| {
         let v = &transfer.field(f).unwrap().value;
-        value_text(&decoded[0].schema, transfer.id.kind, f, v)
+        decoded[0].schema.value_text(transfer.id.kind, f, v)
     };
-    let fullest = [swd::DIR, swd::PORT, swd::A, swd::ACK, swd::DATA]
-        .map(text)
-        .join(" ");
+    let [dir, port, a, ack, data] = [swd::DIR, swd::PORT, swd::A, swd::ACK, swd::DATA].map(text);
+    let fullest = format!("{dir} {port} {a}: {ack}, {data}");
     h.get_by_label(&fullest);
     h.get_by_label(&format!("SWD/transfer/{}", transfer.id.anchor));
     h.get_by_label_contains(" for ");
@@ -1109,7 +1089,8 @@ fn the_panel_shows_a_selected_transfer_in_full_and_an_access_with_its_links() {
             .unwrap()
             .1
     ));
-    h.get_by_label_contains("SWD/transfer/");
+    // Its link to its transfer, in SWD below, by name.
+    h.get_by_label_contains("the SWD transfer ");
     // JTAG on its own capture: the values a scan could not know, one sentence for each reason.
     let jtag = jtag_case(&jtag_fixture());
     let scan = (jtag.decoded[0].store.items().values())
@@ -1152,7 +1133,8 @@ fn an_access_says_whether_it_reads_or_writes() {
     );
 }
 
-/// The Selected tab copies the item's citation, and what it shows as text, to the clipboard.
+/// The Selected tab's ⋯ menu copies the item's citation, and what it shows as text, to the
+/// clipboard.
 #[test]
 fn the_selected_items_citation_and_text_copy() {
     use egui_kittest::kittest::Queryable;
@@ -1169,11 +1151,15 @@ fn the_selected_items_citation_and_text_copy() {
     };
     let cite =
         escapement_tickwave_decode::citation(decoded[1].name, &decoded[1].schema, &access.id);
-    h.get_by_label("copy").click();
-    h.step();
+    let take = |h: &mut Harness<'_, PanelState>, item: &str| {
+        h.get_by_label("⋯").click();
+        h.run();
+        h.get_by_label(item).click();
+        h.step();
+    };
+    take(&mut h, "Copy the citation");
     assert_eq!(copied(&h).as_ref(), Some(&cite));
-    h.get_by_label("copy item").click();
-    h.step();
+    take(&mut h, "Copy as text");
     let text = copied(&h).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     // Its heading, time, status and citation, then its fields and links as the tab shows them.
@@ -1289,12 +1275,11 @@ fn pointing_at_a_section_or_the_heading_lights_its_span() {
     h.get_by_label_contains("data  0x").hover();
     h.run();
     assert_eq!(h.state().lit, transfer.field(swd::DATA).unwrap().span);
-    let fullest = [swd::DIR, swd::PORT, swd::A, swd::ACK, swd::DATA]
-        .map(|f| {
-            let v = &transfer.field(f).unwrap().value;
-            value_text(&decoded[0].schema, transfer.id.kind, f, v)
-        })
-        .join(" ");
+    let [dir, port, a, ack, data] = [swd::DIR, swd::PORT, swd::A, swd::ACK, swd::DATA].map(|f| {
+        let v = &transfer.field(f).unwrap().value;
+        decoded[0].schema.value_text(transfer.id.kind, f, v)
+    });
+    let fullest = format!("{dir} {port} {a}: {ack}, {data}");
     h.get_by_label(&fullest).hover();
     h.run();
     let whole = Span {
@@ -1323,15 +1308,14 @@ fn read_as_lists_what_reads_it_and_a_link_selects_what_it_names() {
         .unwrap();
     let reader = reads(transfer)[0];
     let mut h = panel(&decoded, 0, transfer, map, &fixture());
+    // Among the links, by its title, which names how it reads it: a click selects it.
     assert_eq!(h.query_all_by_label_contains("read as ").count(), 1);
     h.get_by_label_contains("read as ").click();
     h.run();
-    h.get_by_label("select it").click();
-    h.run();
     assert_eq!(h.state().selected, Some((1, reader)));
-    // The DP read's link to its transfer, in SWD below, selects the transfer again.
-    h.get_by_label(&format!("SWD/transfer/{}", transfer.id.anchor))
-        .click();
+    // The DP read's link to its transfer, in SWD below, named by its label, selects the transfer
+    // again.
+    h.get_by_label_contains("the SWD transfer Read DP ").click();
     h.run();
     assert_eq!(h.state().selected, Some((0, transfer.id)));
 }
@@ -1354,10 +1338,10 @@ fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
     h.run();
     assert_eq!(h.state().tab, Tab::List);
     h.get_by_label_contains(&time(t[1]));
-    // SWD's one kind goes unsaid.
+    // SWD has kinds besides its transfers, so each row says its kind.
     assert!(
         h.query_by_label_contains(&format!("{}transfer  ", time(t[1])))
-            .is_none()
+            .is_some()
     );
     h.get_by_label_contains(&time(t[3])).click();
     h.run();
@@ -1388,24 +1372,21 @@ fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
     assert!(h.query_by_label_contains(&time(last)).is_none());
 
     // ADIv5's rows, then without its DP writes, then only those holding a condition.
-    h.get_by_label(decoded[1].name).click();
-    h.run();
+    choose(&mut h, "Analysis", decoded[1].name);
     assert_eq!(h.state().listed, Some(1));
     let items: Vec<_> = decoded[1].store.items().values().collect();
     let write = *(items.iter())
         .find(|i| i.id.kind == adiv5::DP_WRITE)
         .unwrap();
     h.get_by_label_contains(&time(write));
-    h.get_by_label("dp-write").click();
-    h.run();
+    kinds(&mut h, &["dp-write"]);
     assert!(h.query_by_label_contains(&time(write)).is_none());
     let marked = (items.iter()).find(|i| escapement_tickwave_egui::track::condition(i));
     let plain = (items.iter())
         .find(|i| i.id.kind != adiv5::DP_WRITE && !escapement_tickwave_egui::track::condition(i))
         .unwrap();
     h.get_by_label_contains(&time(plain));
-    h.get_by_label("conditions only").click();
-    h.run();
+    kinds(&mut h, &["marked only"]);
     assert!(h.query_by_label_contains(&time(plain)).is_none());
     let marked = marked.expect("an ADIv5 item holding a condition");
     h.get_by_label_contains(&time(marked));
@@ -1417,18 +1398,98 @@ fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
     let mut h = panel(&decoded, 1, write, map, &fixture());
     h.state_mut().tab = Tab::List;
     h.run();
-    h.get_by_label("dp-write");
+    h.get_by_label_contains("Kinds: all ");
     // Each row says its kind while more than one is shown.
     h.get_by_label_contains(&format!("{}dp-write  ", time(write)));
-    for other in ["context", "dp-read", "ap-write", "ap-read"] {
-        h.get_by_label(other).click();
-        h.run();
-    }
+    kinds(&mut h, &["context", "dp-read", "ap-write", "ap-read"]);
     h.get_by_label_contains(&time(write));
     assert!(
         h.query_by_label_contains(&format!("{}dp-write  ", time(write)))
             .is_none()
     );
+}
+
+/// The List's "copy rows" copies the rows it shows, a line each, its columns tab-separated: the
+/// kind only while the List names each row's, the mark's column on every row.
+#[test]
+fn the_lists_copy_writes_the_rows_shown_tab_separated() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let (decoded, map, _) = decode(&fixture());
+    let timebase = open(&fixture()).timebase();
+    let time = |i: &escapement_tickwave_decode::Item| {
+        format_interval(map.axis_saturating(i.start), timebase, map.m())
+    };
+    // The start as the copy writes it: milliseconds, a plain number, to the ns tick.
+    let ms = |i: &escapement_tickwave_decode::Item| {
+        let t = map.axis_saturating(i.start);
+        format!("{}.{:06}", t / 1_000_000, t % 1_000_000)
+    };
+    let copied = |h: &Harness<'_, PanelState>| {
+        (h.output().platform_output.commands.iter()).find_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+    };
+    let t = transfers(&decoded);
+    let mut h = panel(&decoded, 0, t[0], map, &fixture());
+    h.get_by_label("List").click();
+    h.run();
+    h.get_by_label("⋯").click();
+    h.run();
+    h.get_by_label("Copy the rows").click();
+    h.step();
+    let text = copied(&h).expect("copy rows copies");
+    // Each time a plain ASCII number of milliseconds; a label keeps its own characters, as a WAIT
+    // run's "µs" does.
+    let plain = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    assert!(
+        (text.lines().skip(1)).all(|l| l.split('\t').next().is_some_and(plain)),
+        "{text}"
+    );
+    let lines: Vec<&str> = text.lines().collect();
+    // A header, then every item of SWD's, each with its kind.
+    assert_eq!(lines[0], "time (ms)\tkind\tlabel\tmarked");
+    assert_eq!(lines.len() - 1, decoded[0].store.items().len(), "{text}");
+    assert!(text.ends_with('\n'));
+    let row = (lines.iter())
+        .find(|l| l.starts_with(&format!("{}\t", ms(t[1]))))
+        .unwrap();
+    let cells: Vec<&str> = row.split('\t').collect();
+    assert_eq!(cells.len(), 4, "{row}");
+    assert_eq!(cells[1], "transfer");
+    // The label the row shows.
+    let named = format!("{}  transfer  ", time(t[1]));
+    let shown = h.get_by_label_contains(&named);
+    assert_eq!(
+        shown.accesskit_node().label().unwrap(),
+        format!("{}  transfer  {}", time(t[1]), cells[2])
+    );
+
+    // ADIv5's rows without its DP writes, only those holding a condition: each marked.
+    choose(&mut h, "Analysis", decoded[1].name);
+    kinds(&mut h, &["dp-write", "marked only"]);
+    h.get_by_label("⋯").click();
+    h.run();
+    h.get_by_label("Copy the rows").click();
+    h.step();
+    let text = copied(&h).unwrap();
+    let marked = (decoded[1].store.items().values())
+        .filter(|i| i.id.kind != adiv5::DP_WRITE && escapement_tickwave_egui::track::condition(i))
+        .count();
+    assert!(marked > 0);
+    assert_eq!(text.lines().count() - 1, marked, "{text}");
+    assert!(text.lines().skip(1).all(|l| l.ends_with("\t!")), "{text}");
+
+    // One kind shown: no kind column.
+    kinds(&mut h, &["context", "dp-read", "ap-write"]);
+    h.get_by_label("⋯").click();
+    h.run();
+    h.get_by_label("Copy the rows").click();
+    h.step();
+    let text = copied(&h).unwrap();
+    assert_eq!(text.lines().next(), Some("time (ms)\tlabel\tmarked"));
+    assert!(text.lines().count() > 1);
+    assert!(text.lines().all(|l| l.split('\t').count() == 3), "{text}");
 }
 
 /// An analysis of one byte an item, its kind's text the byte, `None` a byte it could not know:
@@ -1493,7 +1554,7 @@ fn text_decoded(
         store.apply_batch(&ops, 8).unwrap();
     }
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
-    let density = Density::of(store.items(), &map, condition);
+    let density = Density::of(&schema, store.items(), &map, condition);
     Decoded {
         name,
         schema,
@@ -1573,8 +1634,7 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     h.state_mut().tab = Tab::Text;
     h.run();
     h.get_by_label_contains("  hi\\n");
-    h.get_by_label("frames").click();
-    h.run();
+    choose(&mut h, "Analysis", "frames");
     assert_eq!(h.state().texted, Some(1));
     h.get_by_label_contains("  x\\ry\\n");
     let wrapped = "a".repeat(escapement_tickwave_egui::panel::LINE_AT_MOST);
@@ -1704,10 +1764,10 @@ fn panel_frame_times() {
             median(kept)
         );
         if tab == Tab::List {
-            // A kind left out and put back, and conditions only and all again.
+            // A kind left out and put back, and the marked only and all again.
             let mut filtered = vec![];
             for _ in 0..10 {
-                for label in ["byte", "conditions only"] {
+                for label in ["byte", "marked only"] {
                     h.get_by_label(label).click();
                     filtered.push(timed(&mut || h.step()));
                     h.step();
@@ -1731,8 +1791,8 @@ fn panel_frame_times() {
         .with_max_steps(1)
         .build_ui_state(
             |ui, state: &mut PanelState| {
-                let analyses = analyses(&decoded);
-                ui.add(Panel::new(&palette, state, &analyses, 360.0, timebase, map));
+                let analyses = analyses(&decoded, map);
+                ui.add(Panel::new(&palette, state, &analyses, 360.0, timebase));
             },
             state,
         );
@@ -1794,10 +1854,10 @@ fn growing(
         .build_ui_state(
             move |ui, g: &mut Grown| {
                 let Grown { decoded, panel } = g;
-                let analyses = analyses(decoded);
+                let analyses = analyses(decoded, map);
                 let right = egui::Layout::right_to_left(egui::Align::Min);
                 ui.with_layout(right, |ui| {
-                    ui.add(Panel::new(&palette, panel, &analyses, 360.0, timebase, map));
+                    ui.add(Panel::new(&palette, panel, &analyses, 360.0, timebase));
                 });
             },
             Grown { decoded, panel },
@@ -1902,8 +1962,8 @@ fn the_panel_takes_in_what_a_growing_store_gains() {
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let reader = Decoded {
         name: "readers",
+        density: Density::of(&readers, store.items(), &map, condition),
         schema: readers,
-        density: Density::of(store.items(), &map, condition),
         store,
         labels: Labels::default(),
         parts: false,
@@ -1940,8 +2000,8 @@ fn a_reader_linked_in_a_later_batch_reads_the_selected_item() {
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let reader = Decoded {
         name: "readers",
+        density: Density::of(&readers, store.items(), &map, condition),
         schema: readers,
-        density: Density::of(store.items(), &map, condition),
         store,
         labels: Labels::default(),
         parts: false,
@@ -2034,6 +2094,45 @@ fn the_panel_lets_go_of_what_its_store_drops() {
     assert!(h.query_by_label_contains("abz").is_none());
 }
 
+/// The List and the Text say present's lines in place of rows, as the web's say the worker's: while
+/// the panel still reads a store, and over a store with no items.
+#[test]
+fn the_lists_and_texts_lines_in_place_of_rows_are_presents() {
+    use egui_kittest::kittest::Queryable;
+    use escapement_tickwave_egui::panel::{READ_AT_MOST, Tab};
+    use escapement_tickwave_present::decoding::{list_empty, text_empty};
+    let timebase = open(&fixture()).timebase();
+    let palette = escapement_tickwave_egui::Palette::from_visuals(&egui::Visuals::default());
+    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+    // Ten slices to read: still reading after the harness's first frames. None: read at once.
+    for (values, read) in [(vec![Some(b'a'); 10 * READ_AT_MOST], false), (vec![], true)] {
+        let decoded = vec![bytes_decoded(&values)];
+        let lines = [
+            (Tab::List, list_empty(read, 0, false, false)),
+            (Tab::Text, text_empty(read, 0)),
+        ];
+        for (tab, line) in lines {
+            let mut state = PanelState::default();
+            state.tab = tab;
+            let h = Harness::builder()
+                .with_size(egui::vec2(400.0, 900.0))
+                .with_max_steps(1)
+                .build_ui_state(
+                    |ui, state: &mut PanelState| {
+                        let analyses = analyses(&decoded, map);
+                        ui.add(Panel::new(&palette, state, &analyses, 360.0, timebase));
+                    },
+                    state,
+                );
+            let line = line.expect("a line in place of rows");
+            assert!(
+                h.query_by_label(line).is_some(),
+                "{tab:?}, read {read}: {line}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_panel_reads_a_large_store_a_slice_a_frame() {
     use egui_kittest::kittest::Queryable;
@@ -2054,8 +2153,8 @@ fn a_panel_reads_a_large_store_a_slice_a_frame() {
         .with_max_steps(1)
         .build_ui_state(
             |ui, state: &mut PanelState| {
-                let analyses = analyses(&decoded);
-                ui.add(Panel::new(&palette, state, &analyses, 360.0, timebase, map));
+                let analyses = analyses(&decoded, map);
+                ui.add(Panel::new(&palette, state, &analyses, 360.0, timebase));
             },
             state,
         );
@@ -2081,4 +2180,32 @@ fn a_panel_reads_a_large_store_a_slice_a_frame() {
     h.get_by_label("\u{25c2} previous byte").click();
     h.run_steps(3);
     assert_eq!(h.state().selected, Some((0, ids[n - 2])));
+}
+
+/// `option` chosen from the panel's dropdown named `name`.
+fn choose(h: &mut Harness<'_, PanelState>, name: &str, option: &str) {
+    use egui_kittest::kittest::Queryable;
+    h.get_by_label(name).click();
+    h.run();
+    h.get_by_label(option).click();
+    h.run();
+}
+
+/// Each of `kinds` ticked or unticked in the List's Kinds list, which is put away after.
+fn kinds(h: &mut Harness<'_, PanelState>, kinds: &[&str]) {
+    use egui_kittest::kittest::Queryable;
+    // "Kinds: …", or "Marked: …" while the marked items alone show.
+    match h.query_by_label_contains("Kinds: ") {
+        Some(b) => b.click(),
+        None => h.get_by_label_contains("Marked: ").click(),
+    }
+    h.run();
+    for kind in kinds {
+        let role = egui::accesskit::Role::CheckBox;
+        h.get(egui_kittest::kittest::by().role(role).label_contains(kind))
+            .click();
+        h.run();
+    }
+    h.key_press(egui::Key::Escape);
+    h.run();
 }

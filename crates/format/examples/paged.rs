@@ -52,68 +52,44 @@ fn main() {
             .expect("the directory to write into"),
     );
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let analog = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(10).unwrap(),
-            coding: AnalogCoding::Int(IntCoding::new(16, false)),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: Some(6),
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                Ratio::integer(10).unwrap(),
+                AnalogCoding::Int(IntCoding::new(16, false)),
+            ),
+        )
+        .with_source_name(name.to_lowercase())
+        .with_overview_shift(Some(6))
     };
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("A"),
             analog("B"),
-            DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: Some(6),
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into())
+                .with_overview_shift(Some(6)),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["A".into(), "B".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("crafted".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "A", "B")])
+    .with_overview_shift(6);
     let mut w = Writer::new(
         declaration,
-        WriteOptions {
-            block_bytes: 4096,
-            promise_with_items: true,
-            level: 1,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_block_bytes(4096)
+            .with_promise_with_items(true)
+            .with_level(1),
     )
     .unwrap();
     let mut file = w.take_output();
-    // Every item in axis order: (tick, what, n), what 0 a sample pair, 1 an edge, 2 a gap from it.
+    // Every item in axis order: (tick, what, n), what 0 a sample, 1 an edge, 2 a gap from it.
     let mut items: Vec<(i64, u8, u64)> = Vec::new();
     for k in 0..=BREAKS {
         for i in 0..RUN {
@@ -186,10 +162,7 @@ fn main() {
         }
     }
     let length = run_tick(BREAKS) + 10 * RUN as i64 + 100;
-    let finish = Finish {
-        lost_after: BTreeMap::from([(0, 2), (1, 2)]),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_lost_after(BTreeMap::from([(0, 2), (1, 2)]));
     file.extend(&w.finish(length, &[length], finish).unwrap().tail);
     std::fs::write(dir.join("lists.tickwave"), file).unwrap();
     let json = format!(
@@ -204,42 +177,28 @@ fn main() {
 fn phased_lists(dir: &std::path::Path) {
     const RUNS: u64 = 200;
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "C".into(),
-            source_name: "c".into(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: "V".into(),
-                period: Ratio::new(5, 2).unwrap(),
-                coding: AnalogCoding::Int(IntCoding::new(16, false)),
-                significant: None,
-                phase: Some(Ratio::new(3, 4).unwrap()),
-            },
-            shaping: Default::default(),
-            overview_shift: Some(6),
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new(
+                "C".into(),
+                DeclaredKind::analog(
+                    "V".into(),
+                    Ratio::new(5, 2).unwrap(),
+                    AnalogCoding::Int(IntCoding::new(16, false)),
+                )
+                .with_phase(Some(Ratio::new(3, 4).unwrap())),
+            )
+            .with_source_name("c".into())
+            .with_overview_shift(Some(6)),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("crafted".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
-    let mut w = Writer::new(
-        declaration,
-        WriteOptions {
-            level: 1,
-            ..WriteOptions::default()
-        },
     )
-    .unwrap();
+    .with_overview_shift(6);
+    let mut w = Writer::new(declaration, WriteOptions::default().with_level(1)).unwrap();
     let mut file = w.take_output();
     for k in 0..RUNS {
         let tick = 100 + 100 * k as i64;
@@ -268,29 +227,19 @@ fn phased_lists(dir: &std::path::Path) {
 fn blocks(dir: &std::path::Path) {
     const EDGES: i64 = 70_000;
     let timebase = Ratio::integer(1000).unwrap();
-    let digital = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |name: &str| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
     };
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![digital("F"), digital("G")],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![digital("F"), digital("G")],
+        vec![SourceHeader::new(
             SourceFormat::Other("crafted".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 12,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(12);
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     let mut file = w.take_output();
     w.edge(1, 100).unwrap();
@@ -308,13 +257,10 @@ fn blocks(dir: &std::path::Path) {
         "format = \"tickwave-annotations/1\"\nrecording_id = \"blake3:{}\"\n",
         "00".repeat(32)
     );
-    let finish = Finish {
-        bundle: Some(Bundle::Files(BTreeMap::from([(
-            "blocks.annotations.toml".to_owned(),
-            elsewhere,
-        )]))),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::Files(BTreeMap::from([(
+        "blocks.annotations.toml".to_owned(),
+        elsewhere,
+    )]))));
     file.extend(&w.finish(length, &[length, length], finish).unwrap().tail);
     std::fs::write(dir.join("blocks.tickwave"), file).unwrap();
     println!("blocks.tickwave");

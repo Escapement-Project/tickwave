@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fromPageMenu, openTimes } from "./menus.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
 const FIXTURES = join(REPO, "web/fixtures");
@@ -66,6 +67,7 @@ test("a recording added merges with the one shown, each under its head, lined up
   // A channel's move goes to the merge in its own instrument's ticks: 1 µs is 12,000 merged ticks,
   // and 96 of the energy fixture's 96 MHz ones.
   const move = page.getByLabel("Move DIO0 by");
+  await openTimes(page, "DIO0");
   await move.fill("-1 µs");
   await move.press("Tab");
   expect((await view.evaluate((v) => (v as unknown as { shape: Record<string, { offset: number }> }).shape)).DIO0.offset).toBe(-12_000);
@@ -89,11 +91,23 @@ test("a recording added merges with the one shown, each under its head, lined up
   // The merged recording opens as saved, and Shape again goes back to the merge as it was.
   await expect(view).not.toHaveAttribute("shaping");
   await expect(page.locator("#took")).toContainText("merged in");
-  await page.getByRole("button", { name: "Shape again" }).click();
+  await fromPageMenu(page, "stage", "Shape again");
   await expect(page.locator("#channels tr.input")).toHaveCount(2);
   await expect(page.getByLabel("Take under_range")).not.toBeChecked();
   await drawn(page.locator("tickwave-view"));
   expect((await page.locator("tickwave-view").evaluate((v) => (v as unknown as Grouped).aligns))["energy.tickwave"]).toBe(12_000_000);
+});
+
+test("an alignment that doesn't read marks its field aria-invalid=\"true\"; put right, \"false\"", async ({ page }) => {
+  await merging(page);
+  const align = page.getByLabel("Align energy.tickwave by");
+  await align.fill("soon");
+  await align.press("Tab");
+  await expect(page.locator("#problem")).toHaveText("energy.tickwave: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.");
+  await expect(align).toHaveAttribute("aria-invalid", "true");
+  await align.fill("1 ms");
+  await align.press("Tab");
+  await expect(align).toHaveAttribute("aria-invalid", "false");
 });
 
 test("Remove takes a recording out, and with one left the page shows it alone", async ({ page }) => {
@@ -123,4 +137,160 @@ test("a capture added converts whole first, and a capture being shaped takes a r
   await page.locator("#add-files").setInputFiles(join(DATA, "import/marker.vcd"));
   await expect(page.locator("#channels tr.input")).toHaveCount(3, { timeout: 30_000 });
   await expect(page.locator("#channels tr.input th").nth(2)).toContainText("marker.vcd");
+});
+
+/** The pointer's reading over `grip`'s row at merged tick `t`, its lines joined by newlines. */
+async function readingAt(page: Page, view: Locator, grip: Locator, t: number): Promise<string> {
+  // In the window's middle: at its edge the row can lie under the header and the stuck toolbar.
+  await grip.evaluate((g) => g.scrollIntoView({ block: "center" }));
+  const plot = (await view.locator(".plot").boundingBox())!;
+  const [xa, xb] = [plot.x + plot.width * 0.3, plot.x + plot.width * 0.7];
+  const [ta, tb] = await view.evaluate((v, xs) => xs.map((x) => (v as HTMLElement & { tickAt(x: number): number }).tickAt(x)), [xa, xb]);
+  const reading = view.locator('[part="reading"]');
+  // From off the row, so a pointer already where it is going moves; again where a frame drawn
+  // meanwhile hid the reading.
+  await expect(async () => {
+    const g = (await grip.boundingBox())!;
+    await page.mouse.move(xa, g.y - g.height);
+    await page.mouse.move(xa + ((t + 0.5 - ta) * (xb - xa)) / (tb - ta), g.y + g.height / 2);
+    await expect(reading).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  return (await reading.innerText()).replace(/\u00a0/g, " ").replace(/, /g, "\n");
+}
+
+// The energy fixture's DIO0 loses its edges from 10.0 to 10.5 ms. The analyser's copy of it, made
+// as the walk's input was, has them 1.5 ms later: at 12 GHz, 138,000,000 to 144,000,000 ticks.
+test("a merged recording's lost span moves with it, by its alignment field and by its grip", async ({ page }) => {
+  const dir = scratch("tickwave-lost-");
+  const analyser = join(dir, "analyser.tickwave");
+  tickwave(["merge", join(FIXTURES, "energy.tickwave"), join(FIXTURES, "identify-swd.tickwave"), "--channel", "1:DIO0", "--channel", "2:SWCLK", "--channel", "2:SWDIO", "--align", "1=1.5ms", "--title", "analyser", "-o", analyser]);
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles(join(FIXTURES, "energy.tickwave"));
+  await expect(page.locator("#adding")).toBeVisible();
+  await page.locator("#add-files").setInputFiles(analyser);
+  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  const view = page.locator("tickwave-view");
+  await drawn(view);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(108_000_000, 168_000_000));
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  const row = view.locator('.grip[aria-label^="Move analyser/DIO0,"]');
+  // In the gap, the reading is that alone; a pulse the gap bounds says so on a line of its own.
+  const lost = async (t: number) => (await readingAt(page, view, row, t)) === "edges lost";
+  expect([await lost(141_000_000), await lost(123_000_000)]).toEqual([true, false]);
+  // Lined up by its field, 1.5 ms earlier: the loss is where the energy capture's own is.
+  const align = page.getByLabel("Align analyser.tickwave by");
+  await align.fill("-1.5 ms");
+  await align.press("Enter");
+  await expect.poll(() => view.evaluate((v) => (v as unknown as Grouped).aligns["analyser.tickwave"])).toBe(-18_000_000);
+  expect([await lost(123_000_000), await lost(141_000_000)]).toEqual([true, false]);
+  // Its head's grip dragged, freely with Alt: the loss moves by what the drag moved it.
+  const head = view.locator('.grip.head[aria-label^="Move analyser.tickwave,"]');
+  await head.scrollIntoViewIfNeeded();
+  const b = (await head.boundingBox())!;
+  await page.keyboard.down("Alt");
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 60, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  const by = await view.evaluate((v) => (v as unknown as Grouped).aligns["analyser.tickwave"]);
+  expect(by).toBeGreaterThan(-18_000_000 + 3_000_000);
+  expect([await lost(141_000_000 + by), await lost(123_000_000)]).toEqual([true, false]);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("the merge's table stacks each channel's fields and wraps each head, so the page doesn't scroll sideways", async ({ page }) => {
+    const dir = scratch("tickwave-narrow-");
+    const analyser = join(dir, "analyser.tickwave");
+    tickwave(["merge", join(FIXTURES, "energy.tickwave"), join(FIXTURES, "identify-swd.tickwave"), "--channel", "1:DIO0", "--channel", "2:SWCLK", "--channel", "2:SWDIO", "--align", "1=1.5ms", "--title", "analyser", "-o", analyser]);
+    await page.goto("/dist/site/open.html");
+    await page.locator("#files").setInputFiles(join(FIXTURES, "energy.tickwave"));
+    await expect(page.locator("#adding")).toBeVisible();
+    await page.locator("#add-files").setInputFiles(analyser);
+    await expect(page.locator("#channels tr.input")).toHaveCount(2);
+    await drawn(page.locator("tickwave-view"));
+    const widths = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, page: innerWidth }));
+    expect(widths.scroll).toBeLessThanOrEqual(widths.page);
+    // Every field and button in the table is on the page, each field under its column's name.
+    const rights = await page.locator("#channels input, #channels button").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
+    expect(rights.length).toBeGreaterThan(0);
+    expect(Math.max(...rights)).toBeLessThanOrEqual(widths.page);
+    await openTimes(page, "analyser/DIO0");
+    await expect(page.getByLabel("Move analyser/DIO0 by")).toBeVisible();
+    const after = await page.locator("#channels input, #channels button").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
+    expect(Math.max(...after)).toBeLessThanOrEqual(widths.page);
+    const said = await page.getByLabel("Move analyser/DIO0 by").evaluate((f) => f.parentElement!.firstChild!.textContent);
+    expect(said).toBe("Moved by");
+  });
+});
+
+// The energy fixture merged with a copy of itself, DIO0 alone from each: their edges lie on each
+// other, and the window shows them a few tens of pixels apart at the least.
+test("a recording's grip snaps it onto the other's edges when let go within 24 px, says its alignment beside the pointer as it moves, and held at the plot's edge, scrolls the window that way", async ({ page }) => {
+  const dir = scratch("tickwave-aids-");
+  writeFileSync(join(dir, "copy.tickwave"), readFileSync(join(FIXTURES, "energy.tickwave")));
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles(join(FIXTURES, "energy.tickwave"));
+  await expect(page.locator("#adding")).toBeVisible();
+  await page.locator("#add-files").setInputFiles(join(dir, "copy.tickwave"));
+  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  for (const tr of await page.locator("#channels tr[data-source]").all()) if (!(await tr.getAttribute("data-source"))!.endsWith("DIO0")) await tr.locator("input.take").uncheck();
+  const view = page.locator("tickwave-view");
+  await drawn(view);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(0, 1_200_000));
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  const aligned = () => view.evaluate((v) => (v as unknown as Grouped).aligns["copy.tickwave"] ?? 0);
+  const said = view.locator(".align-says");
+  const head = view.locator('.grip.head[aria-label^="Move copy.tickwave,"]');
+  await head.scrollIntoViewIfNeeded();
+  const b = (await head.boundingBox())!;
+  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+  /** Drags the grip `dx` px sideways, with Alt held where `alt`, and lets go where `release`. */
+  const drag = async (dx: number, alt = false, release = true) => {
+    if (alt) await page.keyboard.down("Alt");
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y, { steps: 6 });
+    if (!release) return;
+    await page.mouse.up();
+    if (alt) await page.keyboard.up("Alt");
+  };
+  // 15 px on, short of the 6 px snap while it moves: said beside the pointer, not on an edge.
+  await drag(15, false, false);
+  await expect(said).toBeVisible();
+  await expect(said).toHaveText(/^Aligned by \d[\d.]*\u00a0.s$/);
+  const moving = await aligned();
+  expect(moving).toBeGreaterThan(0);
+  // Let go there, within 24 px of the edges it left: back on them, and the label goes.
+  await page.mouse.up();
+  await expect.poll(aligned).toBe(0);
+  await expect(said).toHaveCount(0);
+  // With Alt, it stays where it is let go.
+  await drag(15, true);
+  expect(await aligned()).toBe(moving);
+  // Within 6 px while it moves, it says so.
+  await view.evaluate((v) => void ((v as unknown as Grouped).aligns = { "copy.tickwave": 0 }));
+  await drag(3, false, false);
+  await expect(said).toHaveText(/, on an edge$/);
+  await page.mouse.up();
+  // Let go 40 px on, more than 24 px from any edge: it stays where it was let go.
+  await drag(40);
+  const perPx = moving / 15;
+  expect(Math.abs((await aligned()) - 40 * perPx)).toBeLessThan(2 * perPx);
+  // Held at the plot's right edge, the window scrolls that way, and the recording with it.
+  const plot = (await view.locator(".plot").boundingBox())!;
+  const before = await view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start);
+  await page.keyboard.down("Alt");
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(plot.x + plot.width - 2, y, { steps: 6 });
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start)).toBeGreaterThan(before + 100_000);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  const after = await view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start);
+  // The window stops when the grip is let go.
+  await page.waitForTimeout(200);
+  expect(await view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start)).toBe(after);
 });

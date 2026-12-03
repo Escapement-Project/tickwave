@@ -1,7 +1,7 @@
 # The test suites, on every push to main and every pull request: the Rust workspace, the browser
-# build with its unit and browser tests, and each fuzz target over its seeds. A release runs it
-# first (release.yml). The tests that need web/fixtures-local or web/dev/vendor skip here, and the
-# fuzz targets only replay their seeds.
+# build with its unit and browser tests and the converter with its viewer, and each fuzz target over
+# its seeds. A release runs it first (release.yml). The tests that need web/fixtures-local or
+# web/dev/vendor skip here, and the fuzz targets only replay their seeds.
 name: ci
 
 on:
@@ -43,6 +43,14 @@ jobs:
       - run: |
           cargo clippy -p escapement-tickwave-view --no-default-features -- -D warnings
           cargo clippy -p escapement-tickwave-decode --no-default-features -- -D warnings
+          cargo clippy -p escapement-tickwave-decode-wasm --all-targets -- -D warnings
+          cargo clippy -p escapement-tickwave-present --all-targets -- -D warnings
+          cargo clippy -p escapement-tickwave-egui --all-targets -- -D warnings
+
+      # The fuzz crate is a workspace of its own; its seeds binary builds without libFuzzer.
+      - run: |
+          cargo clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings
+          cargo clippy --manifest-path fuzz/Cargo.toml --bins --no-default-features -- -D warnings
 
       - run: cargo test --workspace --no-fail-fast
 
@@ -54,6 +62,7 @@ jobs:
         run: |
           cargo build -p escapement-tickwave-view --target wasm32-unknown-unknown --no-default-features
           cargo build -p escapement-tickwave-decode --target wasm32-unknown-unknown --no-default-features
+          cargo build -p escapement-tickwave-present --target wasm32-unknown-unknown
 
   web:
     runs-on: ubuntu-24.04
@@ -75,16 +84,21 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: The browser's decoder and converter
+      - name: The browser's decoder, converter and protocol decoders
         run: |
           crates/wasm/build.sh
           crates/convert-wasm/build.sh
-
-      # The bundled fixtures are written with the converter; without it their tests skip.
-      - run: cargo build --release -p escapement-tickwave-cli
+          crates/decode-wasm/build.sh
 
       - working-directory: web
         run: npm ci
+
+      # The converter carries the viewer for `tickwave open`, the site it builds in: the web first.
+      - working-directory: web
+        run: npm run build
+
+      # The bundled fixtures are written with the converter; without it their tests skip.
+      - run: cargo build --release -p escapement-tickwave-cli --features viewer
 
       # The fuzz job's seeds read the SWD annotations this writes, which take the browser's decoder.
       - working-directory: web
@@ -142,8 +156,10 @@ jobs:
       - name: Each target over the seeds written from the fixtures and testdata
         run: |
           cargo run --no-default-features --bin seeds -- .. seeds
-          for t in $(cargo fuzz list); do
-            [ -d "seeds/$t" ] || continue
+          # Every target, which `cargo fuzz list` lists beside the seeds and show tools.
+          for f in fuzz_targets/*.rs; do
+            t=$(basename "$f" .rs)
+            [ -d "seeds/$t" ] || { echo "::error::no seeds for $t"; exit 1; }
             echo "== $t"
             cargo fuzz run "$t" "seeds/$t" -- -runs=0 -rss_limit_mb=2048 -malloc_limit_mb=1024 -timeout=60
           done

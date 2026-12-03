@@ -1,5 +1,6 @@
 <!-- description: Open a logic or mixed-signal recording in your browser, or convert a Saleae Logic 2, sigrok or VCD capture and open it. -->
 <!-- kind: viewer -->
+<!-- title: Open sigrok, VCD and Saleae captures in your browser – tickwave -->
 <h1>Open a recording</h1>
 <p class="lede">The viewer shows a <code>.tickwave</code> recording from its address, or from files on this computer. A capture from Saleae Logic 2, sigrok or a VCD file converts here first.</p>
 <p>The converter runs in your browser, on the same code as <a href="docs/converter.html">the command-line converter</a>: the same capture and settings give the same file. <a href="docs/viewer.html">The viewer's doc</a> says how to move, zoom and measure in a recording.</p>
@@ -21,11 +22,11 @@ if (new URLSearchParams(location.search).has("local")) document.documentElement.
   </form>
   <div id="drop" class="drop">
     <p>Or open files from this computer: a <code>.tickwave</code> recording, with its sidecar's <code>.toml</code> and <code>.jsonl</code> files if it has them. Or convert a capture: a Saleae export's folder, or a sigrok <code>.sr</code> or <code>.vcd</code> file. A <code>.zip</code> of any of these opens too.</p>
-    <p class="choose"><label class="button">Choose files<input id="files" type="file" multiple></label> <label class="button">Choose a folder<input id="folder" type="file" webkitdirectory></label></p>
+    <p class="choose"><span class="split"><label class="button">Choose files<input id="files" type="file" multiple></label><span id="choose-more"></span></span><input id="folder" type="file" webkitdirectory hidden></p>
     <p class="quiet">You can drop them here too. They stay in your browser. Nothing is uploaded.</p>
   </div>
 </div>
-<p class="quiet">To try it, open <a href="?src=fixtures/identify-swd.tickwave&amp;annotations=fixtures/identify-swd.annotations.toml">a debug probe starting an SWD session</a>, or <a href="?src=fixtures/swd50-cut.tickwave">an SWD bus on a mixed-signal analyser's analog inputs</a>.</p>
+<p class="quiet">To try it, open <a href="?src=fixtures/identify-swd.tickwave&amp;annotations=fixtures/identify-swd.annotations.toml">a debug probe starting an SWD session</a>, or <a href="?src=fixtures/session50-cut.tickwave">an SWD bus on a mixed-signal analyser's analog inputs</a>.</p>
 </details>
 
 <section id="attached" class="attached" aria-labelledby="attached-title" hidden>
@@ -54,21 +55,22 @@ if (new URLSearchParams(location.search).has("local")) document.documentElement.
 </section>
 
 <section id="stage" class="stage" aria-label="The recording" hidden>
-  <p id="saving" hidden><button id="save" type="button" class="button primary"></button> <button id="reshape" type="button" class="button" hidden>Shape again</button> <span id="took" class="quiet"></span></p>
+  <p id="saving" class="saving" hidden><span class="controls"><span class="split"><button id="save" type="button" class="button primary"></button><span id="save-more"></span></span><span id="stage-more"></span></span> <span id="took" class="quiet"></span></p>
+  <p id="save-says" class="quiet" hidden></p>
   <p id="found" class="quiet" hidden></p>
   <p class="editing"><button id="edit" type="button" class="button" aria-controls="editor" aria-expanded="false"><span class="swap"><span>Edit annotations</span><span class="off">Stop editing</span></span></button> <span id="edit-state" class="quiet" aria-live="polite"></span></p>
   <div id="view"></div>
-  <p id="adding" class="adding" hidden><label class="button">Add a capture or recording<input id="add-files" type="file" multiple></label> <label class="button">Add an export's folder<input id="add-folder" type="file" webkitdirectory></label> <span class="quiet">to merge with this one, on one time axis. You can drop them on the recording too.</span></p>
+  <p id="adding" class="adding" hidden><span class="split"><label class="button">Add a capture or recording<input id="add-files" type="file" multiple></label><span id="add-more"></span></span><input id="add-folder" type="file" webkitdirectory hidden> <span class="quiet">to merge with this one, on one time axis. You can drop them on the recording too.</span></p>
   <form id="settings" class="settings" hidden>
     <h2 id="source"></h2>
     <p id="source-facts" class="quiet"></p>
+    <p><button id="take-all" type="button" class="button"><span class="swap"><span>Take none</span><span class="off">Take all</span></span></button></p>
     <div class="table"><table class="channels">
-      <thead><tr><th scope="col">Take</th><th id="from-col" scope="col">In the capture</th><th scope="col">Name</th><th scope="col">Unit</th><th scope="col">Moved by</th><th scope="col">Keep from</th><th scope="col">Keep to</th></tr></thead>
+      <thead><tr><th scope="col">Take</th><th id="from-col" scope="col">In the capture</th><th scope="col">Name</th><th scope="col">Unit</th><th scope="col">Time</th></tr></thead>
       <tbody id="channels"></tbody>
     </table></div>
     <p id="merge-note" class="quiet" hidden>Each recording heads its own rows. Drag its grip, by its name, sideways to move the whole recording in time and line it up with the others: an edge of it lands on another's edge when they come within a few pixels, and anywhere with Alt held. Its Aligned by field takes the time too. A channel's own grip moves only that channel, and keeps it among its recording's rows. Times here are each recording's own, such as <code>-40 ns</code>. A recording's generated annotations come with it; annotations written by hand don't, as their times are the recording's own.</p>
-    <p id="shape-note" class="quiet">Drag a row's grip in the view sideways to move the channel in time, or up and down to change its place; drag the bars at its data's ends to trim it. Times here are the capture's, such as <code>-40 ns</code> or <code>1.2 ms</code>.</p>
-    <p><button id="trim-all" type="button" class="button">Trim every channel to the selection</button></p>
+    <p id="shape-note" class="quiet">Drag a row's grip in the view sideways to move the channel in time, or up and down to change its place; drag the bars at its data's ends to trim it. A row's Time gives the times exactly: the capture's, such as <code>-40 ns</code> or <code>1.2 ms</code>.</p>
     <div id="skipped" class="quiet" hidden></div>
     <div id="rate-row" hidden>
       <p><label for="rate">Sample rate</label><br><input id="rate" name="rate" type="text" spellcheck="false" size="12" placeholder="from the edges" aria-describedby="rate-note"></p>
@@ -78,14 +80,13 @@ if (new URLSearchParams(location.search).has("local")) document.documentElement.
     <details>
       <summary>Encoding</summary>
       <p><label for="level">zstd level</label><br><input id="level" name="level" type="number" min="1" max="22" value="19" required></p>
-      <p><label for="block">Block size, in KiB</label><br><input id="block" name="block" type="number" min="1" max="65536" value="1024" required></p>
-      <p id="codes-row"><label><input id="codes" name="codes" type="checkbox" checked> Store analog values as exact integer codes where some reproduce them</label></p>
-      <p><label for="meta">Metadata, one <code>key = value</code> a line</label><br><textarea id="meta" name="meta" rows="3" spellcheck="false" placeholder="probe = verge"></textarea></p>
+      <p><label for="block">Block size, in KiB</label><br><input id="block" name="block" type="number" min="1" max="2048" value="1024" required></p>
+      <p><label for="meta">Metadata, one <code>key = value</code> a line</label><br><textarea id="meta" name="meta" rows="3" spellcheck="false" placeholder="firmware = verge"></textarea></p>
     </details>
   </form>
   <section id="editor" class="editor" aria-labelledby="editor-title" hidden>
     <h2 id="editor-title">Annotations</h2>
-    <p class="editor-save"><button id="sidecar-save" type="button" class="button"></button> <span id="sidecar-name" class="quiet"></span></p>
+    <p class="editor-save"><span class="split"><button id="sidecar-save" type="button" class="button" hidden></button><span id="sidecar-more"></span></span> <span id="sidecar-name" class="quiet"></span></p>
     <p><button id="note-new" type="button" class="button">New annotation</button> <span class="quiet">over the selection, or at cursor A</span></p>
     <div id="editor-problem" class="problem" role="alert" hidden></div>
     <form id="note" class="note">
@@ -94,14 +95,13 @@ if (new URLSearchParams(location.search).has("local")) document.documentElement.
         <p><label for="note-label">Label</label><input id="note-label" type="text" spellcheck="true"></p>
         <p><label for="note-id">Id</label><input id="note-id" type="text" spellcheck="false" autocomplete="off" aria-describedby="note-id-note"><span id="note-id-note" class="quiet">What a page cites it by: no spaces or <code>/</code>.</span></p>
         <p><label for="note-kind">Kind</label><input id="note-kind" type="text" spellcheck="false" list="note-kinds" autocomplete="off"><datalist id="note-kinds"></datalist></p>
-        <p class="span-fields"><span><label for="note-start">Start</label><input id="note-start" type="text" spellcheck="false" autocomplete="off"></span> <span><label for="note-end">End</label><input id="note-end" type="text" spellcheck="false" autocomplete="off" placeholder="none: a point"></span> <button id="note-take" type="button" class="button">Take the selection</button></p>
-        <fieldset id="note-channels-box"><legend>Channels</legend><span id="note-channels" class="channel-ticks"></span><span class="quiet">None ticked: every channel.</span></fieldset>
+        <p class="span-fields"><span><label for="note-start">Start</label><input id="note-start" type="text" spellcheck="false" autocomplete="off"></span> <span><label for="note-end">End</label><input id="note-end" type="text" spellcheck="false" autocomplete="off" placeholder="none: a point"></span></p>
+        <p id="note-channels-box"><span class="label" id="note-channels-label">Channels</span><span id="note-channels"></span> <span class="quiet">None chosen: every channel.</span></p>
         <p><label for="note-text">Text</label><textarea id="note-text" rows="3" spellcheck="true"></textarea></p>
         <p class="pair"><span><label for="note-paint">Paint</label><input id="note-paint" type="text" spellcheck="false" list="note-paints" autocomplete="off" placeholder="none"><datalist id="note-paints"></datalist></span>
-          <span><label for="note-what">Measure</label><select id="note-what"><option value="">none</option><option value="rate">rate</option><option value="period">period</option><option value="duration">duration</option></select></span>
-          <span><label for="note-measure">of</label><select id="note-measure"></select></span></p>
+          <span><label for="note-measure">Measure</label><select id="note-measure"></select></span></p>
       </div>
-      <p class="note-actions"><button id="note-apply" type="submit" class="button primary"><span class="swap"><span>Add</span><span class="off">Apply</span></span></button> <button id="note-delete" type="button" class="button">Delete</button> <button id="note-name" type="button" class="button">Name it</button></p>
+      <p class="note-actions"><button id="note-apply" type="submit" class="button primary"><span class="swap"><span>Add</span><span class="off">Apply</span></span></button><span id="note-more"></span></p>
       <p id="note-about" class="quiet about"><span data-about="none">Choose one below, or make a new one over the selection or at cursor A.</span><span data-about="generated" class="off">A decoder wrote this one, and rewrites its file on each run, so it isn't changed here. Name it to give it a name of your own for a page to cite, with a label and text of your own.</span><span data-about="alias" class="off">It takes the span and channels of the annotation it names, and any field left empty.</span><span data-about="own" class="off"></span></p>
       <div id="note-problem" class="problem" role="alert" hidden></div>
     </form>

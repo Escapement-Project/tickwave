@@ -7,14 +7,20 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-escapement-tickwave-decode = { version = "0.1.2", path = "../decode" }
+# The contract alone: a decoder reads no recording itself.
+escapement-tickwave-decode = { version = "0.1.2", path = "../decode", default-features = false, features = ["serde"] }
 foldhash = "0.2.0"
+postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
+serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 
 [dev-dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+escapement-tickwave-decode = { version = "0.1.2", path = "../decode", features = ["record"] }
 escapement-tickwave-format = { version = "0.1.2", path = "../format" }
 escapement-tickwave-view = { version = "0.1.2", path = "../view" }
 fastrand = "2.5.0"
+sha2 = "0.11.1"
 
 [features]
 # These decoders as a registry that binds recipes, with their presets. A host's concern, not a

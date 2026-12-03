@@ -17,7 +17,7 @@ use escapement_tickwave_format::{
 };
 use escapement_tickwave_view::{Cache, Recording};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     sync::{Arc, atomic::AtomicBool},
 };
 
@@ -61,34 +61,20 @@ fn written(w: &Wires, ends: [Tick; 2], sources: [u32; 2]) -> Vec<u8> {
 /// bytes it wrote first.
 fn writer(sources: [u32; 2], kept: Option<Kept>) -> (Writer, Vec<u8>) {
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let digital = |n: &str, source: u32| DeclaredChannel {
-        name: n.into(),
-        source_name: n.to_lowercase(),
-        source,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Shaping {
-            kept,
-            ..Default::default()
-        },
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |n: &str, source: u32| {
+        DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
+            .with_source_name(n.to_lowercase())
+            .with_source(source)
+            .with_shaping(Shaping::default().with_kept(kept))
     };
     let header = || SourceHeader::new(SourceFormat::Other("t".into()), timebase);
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![digital("SWCLK", sources[0]), digital("SWDIO", sources[1])],
-        derived: vec![],
-        sources: (0..=sources[0].max(sources[1])).map(|_| header()).collect(),
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
-    let options = WriteOptions {
-        block_bytes: 64,
-        ..WriteOptions::default()
-    };
+        vec![digital("SWCLK", sources[0]), digital("SWDIO", sources[1])],
+        (0..=sources[0].max(sources[1])).map(|_| header()).collect(),
+    )
+    .with_overview_shift(6);
+    let options = WriteOptions::default().with_block_bytes(64);
     let mut wr = Writer::new(d, options).unwrap();
     let file = wr.take_output();
     (wr, file)

@@ -10,6 +10,7 @@
 mod check;
 
 use check::Seen;
+use clap::Parser;
 use escapement_tickwave_decode::{
     Decoder, Definition, Delivery, Exchange, Host, InputSpec, KindId, Mode, Pause, Schema, Status,
     Tick, UpstreamDecl, Value, name, wire::WireSource,
@@ -17,7 +18,18 @@ use escapement_tickwave_decode::{
 use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_view::{Cache, Recording};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+#[derive(Parser)]
+struct Args {
+    rec: PathBuf,
+    /// Keep each item's span, to check it against both analyses' rows and lanes.
+    #[arg(long)]
+    rows: bool,
+    #[command(flatten)]
+    taps: check::Taps,
+}
 
 /// Items by kind, and those closed incomplete by cause, each by its schema index; with
 /// `--rows`, each item's kind and span; every JScan stretch's span; the CR scans by register,
@@ -115,11 +127,9 @@ impl Decoder for Kinds {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::args()
-        .nth(1)
-        .ok_or("usage: cjtag_check REC [--rows]")?;
-    let rows = std::env::args().any(|a| a == "--rows");
-    let file = std::fs::File::open(&path)?;
+    let args = Args::parse();
+    let rows = args.rows;
+    let file = std::fs::File::open(&args.rec)?;
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20))?);
     let lines = vec![
         rec.channel("TCKC").ok_or("no TCKC")?,
@@ -138,7 +148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &[cjtag::assume_qualified(false)],
         vec![],
     )?;
-    let (chain, dp_tap) = check::chain_args();
+    let (chain, dp_tap) = (args.taps.chain, args.taps.dp);
     let jtag_chain = (
         "chain",
         escapement_tickwave_decode::Setting::List(chain.iter().map(|&l| i64::from(l)).collect()),

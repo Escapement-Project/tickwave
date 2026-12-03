@@ -31,6 +31,60 @@ export interface Sidecar extends Declared {
   /** What a sidecar of a later minor version holds that this reader leaves out (ANNOTATIONS.md,
    * "Versions"): not problems, since the rest reads as the file means it. */
   readonly notes?: readonly string[];
+  /** The analyses its `[[decode]]` tables give, where a reader gives them. */
+  readonly analyses?: readonly Analysis[];
+  /** Its aliases of decoded items, which wait for a decode, where a reader gives them. */
+  readonly pending?: readonly Waiting[];
+  /** Its generators' names, which no analysis takes, where a reader gives them. */
+  readonly generators?: readonly string[];
+}
+
+/** An analysis a sidecar runs over its recording, as its `[[decode]]` table gives it
+ * (ANNOTATIONS.md, "Decoding"). */
+export interface Analysis {
+  readonly id: string;
+  readonly decoder: string;
+  /** The decoder's major version. */
+  readonly version: number;
+  /** The name its track shows; null for the decoder's. */
+  readonly label: string | null;
+  /** What each input reads, by the decoder's name for it: a channel's name, or another analysis. */
+  readonly inputs: Readonly<Record<string, string | { readonly analysis: string }>>;
+  /** The decoder's settings by name, as the file gives them: the decoder checks them. */
+  readonly settings: Readonly<Record<string, unknown>>;
+}
+
+/** A hand-written alias of a decoded item, which needs a decode to resolve (ANNOTATIONS.md,
+ * "Decoded items"): its own fields, and the item's citation as `ref`. */
+export interface PendingAlias {
+  readonly id: string;
+  readonly ref: string;
+  readonly label: string | null;
+  readonly kind: string | null;
+  readonly text: string | null;
+  readonly paint: string | null;
+  readonly values: Readonly<Record<string, string>> | null;
+}
+
+/** Whether `id` cites a decoded item directly, `<analysis>/<kind>/<anchor>`: three segments, the
+ * first one of `analyses`, as a `ref`'s first names the analysis (ANNOTATIONS.md, "Decoded
+ * items"). The decode checks the rest of its shape. */
+export function citesItem(id: string, analyses: readonly Analysis[]): boolean {
+  const parts = id.split("/");
+  return parts.length === 3 && analyses.some((a) => a.id === parts[0]);
+}
+
+/** A decoded item cited directly, as an alias with no fields of its own: it resolves as an alias
+ * does, to its item's span, label, measure and values. */
+export function citationAlias(citation: string): PendingAlias {
+  return { id: citation, ref: citation, label: null, kind: null, text: null, paint: null, values: null };
+}
+
+/** A pending alias and its place: the index it takes among the annotations it came with once it
+ * is resolved, those before it put in first. */
+export interface Waiting {
+  readonly place: number;
+  readonly alias: PendingAlias;
 }
 
 /** What a measure reads from a channel's edges in a span (ANNOTATIONS.md, "Measures"). */
@@ -100,7 +154,20 @@ export interface Resolved {
   /** The roles the sidecar declares, in order, and the stored view: a bundle's whole before any
    * of its parts is read. */
   readonly declared: Declared;
+  /** Its `[[decode]]` tables and its aliases of decoded items: a bundle's whole before any of its
+   * parts is read. */
+  readonly decode: Decode;
 }
+
+/** A sidecar's `[[decode]]` tables, its aliases of decoded items that wait for a decode, and its
+ * generators' names, which an analysis a reader adds doesn't take. */
+export interface Decode {
+  readonly analyses: readonly Analysis[];
+  readonly pending: readonly Waiting[];
+  readonly generators: readonly string[];
+}
+
+export const NO_DECODE: Decode = { analyses: [], pending: [], generators: [] };
 
 /** `list` without the annotations that name one of `channels` this version can't read, in
  * `channels` or a measure, each named in `errors` (FORMAT.md, "Unavailable channels"). */
@@ -115,14 +182,39 @@ export function readable(list: Annotation[], channels: readonly Channel[], error
   });
 }
 
+/** `pending` placed among `kept`, the annotations of `list` that `readable` keeps: each alias moves
+ * up one for each annotation left out before it, so the aliases keep their sidecar order. */
+export function placedAmong(pending: readonly Waiting[], list: readonly Annotation[], kept: readonly Annotation[]): readonly Waiting[] {
+  if (kept.length === list.length) return pending;
+  const stays = new Set(kept);
+  // How many of `list`'s first i annotations are left out.
+  const gone = [0];
+  for (const a of list) gone.push(gone[gone.length - 1] + (stays.has(a) ? 0 : 1));
+  // A place counts the annotations before the alias and the aliases placed before it.
+  const order = [...pending.keys()].sort((x, y) => pending[x].place - pending[y].place);
+  const out = [...pending];
+  order.forEach((j, before) => {
+    const w = pending[j];
+    out[j] = { ...w, place: w.place - gone[Math.min(w.place - before, list.length)] };
+  });
+  return out;
+}
+
 /** Indexes a resolved list. An alias's `ref` names the generated annotation it stands in for. */
-export function indexAnnotations(list: readonly Annotation[], errors: readonly string[] = [], partial = false, declared: Declared = NONE_DECLARED, notes: readonly string[] = []): Resolved {
+export function indexAnnotations(
+  list: readonly Annotation[],
+  errors: readonly string[] = [],
+  partial = false,
+  declared: Declared = NONE_DECLARED,
+  notes: readonly string[] = [],
+  decode: Decode = NO_DECODE,
+): Resolved {
   const byId = new Map<string, Annotation>();
   for (const a of list) if (!byId.has(a.id)) byId.set(a.id, a);
   const named = new Set<string>();
   for (const a of list) if (a.ref !== null) named.add(a.ref);
   const byTime = [...list].sort((a, b) => a.start - b.start || (b.end ?? b.start) - (a.end ?? a.start));
-  return { list, byTime, byId, named, errors, notes, partial, declared };
+  return { list, byTime, byId, named, errors, notes, partial, declared, decode };
 }
 
 /** What the Rust resolver says a sidecar declares, as the page holds it. */

@@ -1,13 +1,18 @@
 // The Open page's annotation editor. It edits the hand-written file of a recording's sidecar in
 // place through the Rust core (convert-wasm's editAnnotations), which keeps the file's comments,
-// order and layout. A change is kept only once the sidecar checks, as `tickwave annotations check`
-// checks it, so the text in hand always does. Saving writes the file back where `tickwave open`
-// serves it, or downloads it.
+// order and layout: the file beside the recording, or the one the recording bundles. A change is
+// kept only once the sidecar checks, as `tickwave annotations check` checks it, so the text in hand
+// always does. A reader's change of the view's decoders goes into
+// the file's `[[decode]]` tables the same way. The page's Save control saves the file: back where
+// `tickwave open` serves it, or as a download.
 
-import { readSidecar, type Annotation, type RecordingInfo, type Role, type TickwaveView } from "tickwave";
+import { bundledSidecar, readSidecar, type Annotation, type RecordingInfo, type Role, type TickwaveView } from "tickwave";
+import type { Analysis } from "../web/src/annotations.ts";
 import type { Edit, Fields, FromWorker, HandAnnotation, ToWorker } from "../web/src/convert/protocol.ts";
 import { formatInterval } from "../web/src/readouts.ts";
-import { idFrom, timeText } from "./editor-fields.ts";
+import { Menu, Picker, type Choice } from "../web/src/elements/menu.ts";
+import type { Note } from "./carry.ts";
+import { idFrom, shifted, timeText } from "./editor-fields.ts";
 
 /** Where a recording's sidecar comes from, and where it goes. */
 export interface Sidecar {
@@ -21,31 +26,75 @@ export interface Sidecar {
   file: File | null;
   /** Where `tickwave open` takes the file back, or null: the page downloads it. */
   save: string | null;
+  /** While the view shapes: the ticks a note on `channels` is drawn moved by, its channel's move
+   * where it is on one. The form shows a note where it is drawn; the file holds it unmoved. */
+  moved?: (channels: readonly string[]) => number;
+  /** The notes go into the sidecar of the recording Save writes, not into a file of their own. */
+  held?: boolean;
+  /** `file` was written here and is saved nowhere yet: the editor reads it at once. */
+  written?: boolean;
+  /** The page's Save control saves the file, alone or in the recording it writes (Save with its
+   * sidecar). Otherwise the editor's own button saves it. */
+  pageSaves?: boolean;
+  /** Where the page holds the recording as it came: Save with its sidecar, which the editor's own
+   * button offers in its menu. */
+  bundle?: () => void;
+  /** The file's text or its saved state changed: the page's Save control follows it. */
+  changed?: () => void;
 }
 
 export interface Editor {
-  /** Whether there are changes not yet saved or downloaded. */
+  /** Whether there are changes not yet saved or downloaded; with `held`, whether there are notes. */
   readonly unsaved: boolean;
+  /** The hand-written file as edited; null until the editor has read it. */
+  readonly text: string | null;
+  /** The hand-written file's notes, each with its ticks as the file holds them. */
+  notes(): Note[];
+  /** The file's `[[decode]]` tables, which take the view's decoders as the reader changes them. */
+  tables(): readonly Analysis[];
+  /** The view's shape changed: the list and the form show the notes where they are now drawn. */
+  shaped(): void;
+  /** What the page's Save control names the file's save, "Save the sidecar" where `tickwave open`
+   * takes it back, else "Download the sidecar"; null while the notes go into the recording Save
+   * writes. */
+  readonly saveSays: string | null;
+  /** The file's name. */
+  readonly name: string;
+  /** Saves the file, as `saveSays` names it, reading it first where the editor hasn't. */
+  save(): Promise<void>;
+  /** The hand-written file's text, reading it first where the editor hasn't; null where it can't. */
+  read(): Promise<string | null>;
   /** Puts the editor away for another recording. */
   close(): void;
 }
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-/** The worker that edits: the converter's, kept for edits only. One request at a time. */
+/** The worker that edits: the converter's, kept for edits and a filtered list's rankings only.
+ * One request at a time. */
 class EditWorker {
   #worker: Worker | null = null;
   #queue: Promise<unknown> = Promise.resolve();
 
   run(text: string, edit: Edit | null): Promise<{ text: string; hand: HandAnnotation[] }> {
+    return this.#ask({ op: "edit", text, edit }, (m) => (m.op === "edited" ? { text: m.text, hand: m.hand } : undefined));
+  }
+
+  /** `choices` ranked against `typed`, as the viewer's filtered lists rank theirs. */
+  rank(typed: string, choices: string[]): Promise<{ order: number[]; matched: number[][] }> {
+    return this.#ask({ op: "rank", typed, choices }, (m) => (m.op === "ranked" ? { order: m.order, matched: m.matched } : undefined));
+  }
+
+  #ask<T>(message: ToWorker, answer: (m: FromWorker) => T | undefined): Promise<T> {
     const next = this.#queue.then(
       () =>
-        new Promise<{ text: string; hand: HandAnnotation[] }>((resolve, reject) => {
+        new Promise<T>((resolve, reject) => {
           this.#worker ??= new Worker(new URL("./tickwave-convert-worker.js", import.meta.url), { type: "module", name: "tickwave editor" });
           const w = this.#worker;
           w.onmessage = (e: MessageEvent<FromWorker>) => {
             const m = e.data;
-            if (m.op === "edited") resolve({ text: m.text, hand: m.hand });
+            const got = answer(m);
+            if (got !== undefined) resolve(got);
             else if (m.op === "failed") reject(new Error(m.message));
           };
           w.onerror = (e) => {
@@ -54,7 +103,7 @@ class EditWorker {
             this.#worker = null;
             reject(new Error(e.message || "the editor's worker failed to start"));
           };
-          w.postMessage({ op: "edit", text, edit } satisfies ToWorker);
+          w.postMessage(message);
         }),
     );
     this.#queue = next.catch(() => undefined);
@@ -64,6 +113,20 @@ class EditWorker {
   end(): void {
     this.#worker?.terminate();
     this.#worker = null;
+  }
+}
+
+/** A new hand-written file for the recording named `recording` whose content id is `id`, holding
+ * `notes` and `tables` in order. */
+export async function newSidecar(recording: string, id: string, notes: readonly Fields[], tables: readonly Analysis[]): Promise<string> {
+  const worker = new EditWorker();
+  try {
+    let { text } = await worker.run("", { op: "start", recording, recording_id: id });
+    for (const [index, fields] of notes.entries()) ({ text } = await worker.run(text, { op: "insert", index, fields }));
+    if (tables.length > 0) ({ text } = await worker.run(text, { op: "decode", tables }));
+    return text;
+  } finally {
+    worker.end();
   }
 }
 
@@ -90,13 +153,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     end: byId<HTMLInputElement>("note-end"),
     text: byId<HTMLTextAreaElement>("note-text"),
     paint: byId<HTMLInputElement>("note-paint"),
-    what: byId<HTMLSelectElement>("note-what"),
     measure: byId<HTMLSelectElement>("note-measure"),
   };
-  const channelBox = byId("note-channels");
   const apply = byId<HTMLButtonElement>("note-apply");
-  const del = byId<HTMLButtonElement>("note-delete");
-  const name = byId<HTMLButtonElement>("note-name");
   const tb = info.timebase;
   const worker = new EditWorker();
   const abort = new AbortController();
@@ -109,15 +168,22 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   let etag: string | null = null;
   let hand: HandAnnotation[] = [];
   let resolved: Annotation[] = [];
+  /** The file's `[[decode]]` tables, as it was last read. */
+  let decodeTables: readonly Analysis[] = [];
   /** The roles the sidecar declares, for the paint field's list. */
   let roles: readonly Role[] = [];
   let current: Current = null;
+  /** Whether the form's note takes a span: one of the hand-written file's of its own, not an alias. */
+  let takes = false;
   /** The id field follows the label until it is typed in. */
   let idTyped = false;
   let starting: Promise<boolean> | null = null;
   /** While the sidecar is read, the annotation last named in the view: the editor opens on it. */
   let reading = false;
   let named: string | null = null;
+  /** The view's decoders as a reader changed them while the sidecar was read: written in before
+   * the view is handed the file, so the view never sees the tables it no longer has. */
+  let recipe: string | null = null;
 
   const fileName = sidecar.file?.name ?? (sidecar.save ?? sidecar.annotations)?.split("/").pop()?.split("?")[0] ?? null;
   const ownName = fileName ? decodeURIComponent(fileName) : `${sidecar.recording.replace(/\.tickwave$/i, "")}.annotations.toml`;
@@ -138,16 +204,39 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     }
   };
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline
+   * array, and why, in the edit's or the check's words: the change stays in the view. */
+  const unwritten = (why: readonly string[]) => `The decoders' change can't go into the sidecar: ${why.join("; ")}`;
+  /** What the last save said it did, until the next change. */
+  let done: string | null = null;
+  // A new file reads as one not saved yet until its first save, not as one with changes.
   const showState = () => {
-    state.textContent = text === null ? "" : text === saved ? "" : "Changes not saved";
+    const fresh = sidecar.pageSaves || sidecar.bundle ? "New sidecar, not saved yet: Save with its sidecar puts it in the recording" : "New sidecar, not saved yet";
+    state.textContent = text === null || sidecar.held ? "" : saved === null ? fresh : text === saved ? (done ?? "") : "Changes not saved";
+    sidecar.changed?.();
   };
+  const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 : text !== saved);
   const warnOnLeave = (e: BeforeUnloadEvent) => {
-    if (text !== null && text !== saved) e.preventDefault();
+    if (unsaved()) e.preventDefault();
   };
+  /** The ticks a note on `channels` is drawn moved by. */
+  const moved = (channels: readonly string[] | null | undefined) => sidecar.moved?.(channels ?? []) ?? 0;
+  /** The move of the channels the form ticks, as its times were last written: they say where the
+   * note is drawn, so a move of those channels moves them too. */
+  let formMoved = 0;
   on(window, "beforeunload" as keyof HTMLElementEventMap, warnOnLeave as (e: Event) => void);
 
   saveButton.textContent = sidecar.save ? "Save the sidecar" : "Download the sidecar";
-  nameLine.textContent = sidecar.save ? `to ${ownName}, beside the recording` : `as ${ownName}`;
+  saveButton.hidden = sidecar.held === true || sidecar.pageSaves === true;
+  // The recording as it came, with its sidecar in it: the button's other choice.
+  const bundling = sidecar.bundle;
+  const others = bundling && !saveButton.hidden ? new Menu("sidecar", "More ways to save the sidecar", () => [{ label: "Save with its sidecar", run: bundling }], () => null) : null;
+  if (others) {
+    others.button.textContent = "▾";
+    others.button.classList.add("button");
+  }
+  byId("sidecar-more").replaceChildren(...(others ? [others.button, others.list] : []));
+  nameLine.textContent = sidecar.held ? "The notes go into the sidecar of the recording Save writes." : sidecar.save ? `to ${ownName}, beside the recording` : `as ${ownName}`;
 
   /** Reads the file to edit, or starts one. */
   async function start(): Promise<boolean> {
@@ -165,16 +254,19 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         if (!r.ok) throw new Error(`${ownName} didn't arrive: the server answered ${r.status}`);
         from = await r.text();
       } else if (sidecar.file) from = await sidecar.file.text();
+      // A recording that carries its sidecar: its hand-written file, whose includes it carries too.
+      const bundled = from === null && info.bundled === true ? await bundledSidecar(sidecar.src) : null;
+      if (bundled) from = bundled.text;
       if (from === null) {
         if (!info.contentId) throw new Error("the recording states no content id for a sidecar to pin");
         from = (await worker.run("", { op: "start", recording: sidecar.recording, recording_id: info.contentId })).text;
       }
       const read = await worker.run(from, null);
       const whole = await readSidecar(sidecar.src, read.text, sidecar.annotations);
-      [resolved, roles] = [whole.annotations, whole.roles];
+      [resolved, roles, decodeTables] = [whole.annotations, whole.roles, whole.analyses ?? []];
       text = read.text;
-      // A new file is a change until it is saved; one read from its place is not.
-      saved = sidecar.annotations || sidecar.file ? read.text : null;
+      // A new file is a change until it is saved; one read from its place or the bundle is not.
+      saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? read.text : null;
       hand = read.hand;
     } catch (e) {
       // Said beside the button: the panel stays closed.
@@ -184,11 +276,15 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       return false;
     }
     reading = false;
+    const tables = recipe;
+    recipe = null;
+    const unwrittenWhy = await takeRecipe(tables);
     view.annotationsText = text;
     edit(null);
     if (named !== null) choose(named);
     named = null;
     showState();
+    if (unwrittenWhy) state.textContent = unwritten(unwrittenWhy);
     return true;
   }
 
@@ -199,34 +295,61 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     edit(a.source === null ? { kind: "hand", index: hand.findIndex((h) => h.id === a.id) } : { kind: "generated", id: a.id });
   }
 
-  /** Applies `edit`, keeping it only if the sidecar then checks. */
+  /** The view's decoders as a reader changed them, into the file's `[[decode]]` tables: null where
+   * they went in, else why not, which the line beside Edit annotations says. Where the file isn't
+   * read yet, reading it writes them in and says so itself. */
+  async function takeRecipe(tables: string | null): Promise<readonly string[] | null> {
+    if (tables === null) return null;
+    if (text === null) {
+      recipe = tables;
+      starting ??= start();
+      if (!(await starting)) starting = null;
+      return null;
+    }
+    const refused = await attempt(text, { op: "decode", recipe: tables });
+    if (refused) state.textContent = unwritten(refused.why);
+    return refused?.why ?? null;
+  }
+
+  /** Applies `edit`, saying why not under the note's form where it can't. */
   async function change(edit: Edit): Promise<boolean> {
     if (text === null) return false;
     say(noteProblem, null);
+    const refused = await attempt(text, edit);
+    if (refused?.checked) say(noteProblem, "The sidecar wouldn't check with that change:", [...refused.why]);
+    else if (refused) say(noteProblem, `That change can't be made: ${refused.why.join("; ")}`);
+    return refused === null;
+  }
+
+  /** Applies `edit` to `from`, the file as it stands, keeping it only if the sidecar then checks:
+   * null, else why not, as the edit refused it, or as the check refused the file it made
+   * (`checked`). */
+  async function attempt(from: string, edit: Edit): Promise<{ checked: boolean; why: readonly string[] } | null> {
     let next: { text: string; hand: HandAnnotation[] };
     let list: Annotation[];
     let declared: readonly Role[];
+    let read: readonly Analysis[];
     try {
-      next = await worker.run(text, edit);
+      next = await worker.run(from, edit);
     } catch (e) {
-      say(noteProblem, `That change can't be made: ${message(e)}`);
-      return false;
+      return { checked: false, why: [message(e)] };
     }
     try {
       const whole = await readSidecar(sidecar.src, next.text, sidecar.annotations);
-      [list, declared] = [whole.annotations, whole.roles];
+      [list, declared, read] = [whole.annotations, whole.roles, whole.analyses ?? []];
     } catch (e) {
-      say(noteProblem, "The sidecar wouldn't check with that change:", message(e).split("\n").filter(Boolean));
-      return false;
+      return { checked: true, why: message(e).split("\n").filter(Boolean) };
     }
     text = next.text;
     hand = next.hand;
+    done = null;
     resolved = list;
     roles = declared;
+    decodeTables = read;
     view.annotationsText = text;
     renderList();
     showState();
-    return true;
+    return null;
   }
 
   /** Each annotation, in sidecar order: the hand-written file's, then each generator's. */
@@ -238,7 +361,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       const pick = Object.assign(document.createElement("button"), { type: "button", className: "pick" });
       const isCurrent = (current?.kind === "hand" && current.index === index && index >= 0) || (current?.kind === "generated" && current.id === a.id);
       pick.setAttribute("aria-current", String(isCurrent));
-      const when = a.end === null ? formatInterval(a.start, tb) : `${formatInterval(a.start, tb)} to ${formatInterval(a.end, tb)}`;
+      const d = moved(a.channels);
+      const when = a.end === null ? formatInterval(a.start + d, tb) : `${formatInterval(a.start + d, tb)} to ${formatInterval(a.end + d, tb)}`;
       pick.append(
         Object.assign(document.createElement("span"), { className: "what", textContent: [a.id, a.kind, a.label].filter(Boolean).join(" · ") }),
         Object.assign(document.createElement("span"), { className: "when", textContent: when }),
@@ -280,16 +404,46 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     byId("note-paints").replaceChildren(...roles.map((r) => Object.assign(document.createElement("option"), { value: r.name, label: r.label })));
   }
 
-  /** The recording's channels as ticks, and its digital ones as what a measure can read. */
-  channelBox.replaceChildren(
-    ...info.channels.map((c) => {
-      const label = document.createElement("label");
-      label.append(Object.assign(document.createElement("input"), { type: "checkbox", value: c.name }), c.name);
-      return label;
-    }),
+  /** The channels the form's note is on, in the recording's order; none for every channel. */
+  let chosen = new Set<string>();
+  const names = info.channels.map((c) => c.name);
+  const ticked = () => names.filter((n) => chosen.has(n));
+  const EVERY = "Every channel";
+  /** The Channels button's words: every channel, the one chosen, or how many. */
+  const sayChosen = () => {
+    const n = chosen.size;
+    const many = (k: number) => `${k} channels`;
+    channels.say(n === 0 ? EVERY : n === 1 ? ticked()[0] : many(n), [EVERY, ...names, many(names.length)]);
+  };
+  const channels = new Picker(
+    "note-channels",
+    "Channels",
+    async (typed) => {
+      const ranked = await worker.rank(typed, names).catch(() => ({ order: names.map((_, k) => k), matched: names.map(() => []) }));
+      return ranked.order.map((k, i): Choice => ({ id: names[k], label: names[k], matched: ranked.matched[i], checked: chosen.has(names[k]) }));
+    },
+    (c) => {
+      if (chosen.has(c.id)) chosen.delete(c.id);
+      else chosen.add(c.id);
+      // Chosen otherwise, the times still say where the note is to be drawn.
+      formMoved = moved(ticked());
+      sayChosen();
+    },
+    () => null,
+    true,
   );
-  f.measure.replaceChildren(...info.channels.filter((c) => c.kind === "digital").map((c) => Object.assign(document.createElement("option"), { value: c.name, textContent: c.name })));
-  const ticks = () => [...channelBox.querySelectorAll<HTMLInputElement>("input")];
+  channels.button.classList.add("button");
+  channels.button.setAttribute("aria-labelledby", "note-channels-label");
+  byId("note-channels").replaceChildren(channels.button, channels.list);
+  /** What a note can measure: a rate, a period or a duration of one of the recording's digital
+   * channels, each one choice. */
+  const MEASURES = ["rate", "period", "duration"] as const;
+  f.measure.replaceChildren(
+    Object.assign(document.createElement("option"), { value: "", textContent: "none" }),
+    ...info.channels
+      .filter((c) => c.kind === "digital")
+      .flatMap((c) => MEASURES.map((what) => Object.assign(document.createElement("option"), { value: JSON.stringify([what, c.name]), textContent: `${what} of ${c.name}` }))),
+  );
 
   /** The time field's value for the file: ticks when it is a whole number, else the text. */
   const time = (v: string): string | number | undefined => {
@@ -300,8 +454,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   const asText = (v: unknown) => (v === undefined || v === null ? "" : String(v));
 
   /** The form on `what`: a new annotation, one of the hand-written file's, a generator's (to read
-   * and to name), or none. It keeps its height in every case, so nothing under it moves. */
-  function edit(what: Current): void {
+   * and to name), or none. It keeps its height in every case, so nothing under it moves. Its label
+   * takes the focus where `focus`. */
+  function edit(what: Current, focus = true): void {
     current = what;
     say(noteProblem, null);
     idTyped = what?.kind !== "new";
@@ -311,12 +466,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     /** What an alias takes from the annotation it names, or what a generator wrote. */
     const shown = generated ?? (ref ? resolved.find((a) => a.id === ref) : undefined);
     const editable = what !== null && what.kind !== "generated";
-    for (const el of [f.label, f.id, f.kind, f.text, f.paint, f.what, f.measure]) el.disabled = !editable;
-    for (const el of [f.start, f.end, byId<HTMLButtonElement>("note-take"), ...ticks()]) el.disabled = !editable || ref !== null;
+    for (const el of [f.label, f.id, f.kind, f.text, f.paint, f.measure]) el.disabled = !editable;
+    for (const el of [f.start, f.end, channels.button]) el.disabled = !editable || ref !== null;
+    takes = editable && ref === null;
     apply.disabled = !editable;
     swap(apply, what?.kind === "hand");
-    del.disabled = what?.kind !== "hand";
-    name.disabled = what?.kind !== "generated";
     renderList();
 
     const field = (k: "label" | "id" | "kind" | "text" | "paint") => asText(generated ? generated[k] : raw?.[k]);
@@ -326,12 +480,13 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     f.text.value = field("text");
     f.paint.value = field("paint");
     const measure = generated?.measure ?? raw?.measure;
-    f.what.value = asText(measure?.what);
-    if (measure) f.measure.value = measure.channel;
-    f.start.value = shown ? String(timeText(shown.start, tb)) : asText(raw?.start);
-    f.end.value = shown ? (shown.end === null ? "" : String(timeText(shown.end, tb))) : asText(raw?.end);
-    const chosen = new Set(shown ? (shown.channels ?? []) : (raw?.channels ?? []));
-    for (const t of ticks()) t.checked = chosen.has(t.value);
+    f.measure.value = measure ? JSON.stringify([measure.what, measure.channel]) : "";
+    const d = moved(shown ? shown.channels : raw?.channels);
+    f.start.value = shown ? String(timeText(shown.start + d, tb)) : asText(shifted(raw?.start, d, tb));
+    f.end.value = shown ? (shown.end === null ? "" : String(timeText(shown.end + d, tb))) : asText(shifted(raw?.end, d, tb));
+    chosen = new Set(shown ? (shown.channels ?? []) : (raw?.channels ?? []));
+    sayChosen();
+    formMoved = moved(ticked());
     // An alias takes any field it leaves empty from the annotation it names: shown, not written.
     const inherited = ref ? shown : undefined;
     for (const k of ["label", "kind"] as const) f[k].placeholder = inherited?.[k] ?? "";
@@ -357,7 +512,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       f.id.value = idFrom(f.label.value || f.label.placeholder || f.kind.value, new Set(resolved.map((a) => a.id)));
     }
     say(problem, null);
-    f.label.focus();
+    if (focus) f.label.focus();
   }
 
   /** The selection's span, or a point at cursor A, into the time fields. False when there is neither. */
@@ -371,6 +526,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       f.start.value = String(timeText(a, tb));
       f.end.value = "";
     } else return false;
+    formMoved = moved(ticked());
     return true;
   }
 
@@ -379,18 +535,23 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     const out: Fields = { id: f.id.value.trim() };
     const ref = current?.kind === "new" ? current.ref : current?.kind === "hand" ? (hand[current.index]?.ref ?? null) : null;
     if (!ref) {
-      const start = time(f.start.value);
-      const end = time(f.end.value);
+      const channels = ticked();
+      // Where it is drawn, less the move the file doesn't hold.
+      const d = -moved(channels);
+      const start = shifted(time(f.start.value), d, tb);
+      const end = shifted(time(f.end.value), d, tb);
       if (start !== undefined) out.start = start;
       if (end !== undefined) out.end = end;
-      const channels = ticks().filter((t) => t.checked).map((t) => t.value);
       if (channels.length > 0) out.channels = channels;
     }
     for (const k of ["label", "kind", "text", "paint"] as const) {
       const v = (k === "text" ? f.text.value : f[k].value).trim();
       if (v) out[k] = v;
     }
-    if (f.what.value && f.measure.value) out.measure = { channel: f.measure.value, what: f.what.value };
+    if (f.measure.value) {
+      const [what, channel] = JSON.parse(f.measure.value) as [string, string];
+      out.measure = { channel, what };
+    }
     if (ref) out.ref = ref;
     return out;
   }
@@ -399,32 +560,62 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (current?.kind === "new" && !idTyped) f.id.value = idFrom(f.label.value || f.label.placeholder || f.kind.value, new Set(resolved.map((a) => a.id)));
   });
   on(f.id, "input", () => (idTyped = true));
-  on(byId("note-take"), "click", () => {
-    if (!takeSpan()) say(noteProblem, "There's no selection or cursor A to take: drag along the time axis, or click to place cursor A.");
-  });
+  const more = new Menu(
+    "note",
+    "More for the annotation",
+    () => [
+      {
+        label: "Take the selection",
+        disabled: !takes,
+        run: () => {
+          if (!takeSpan()) say(noteProblem, "There's no selection or cursor A to take: drag along the time axis, or click to place cursor A.");
+        },
+      },
+      { label: "Name it", disabled: current?.kind !== "generated", run: () => current?.kind === "generated" && edit({ kind: "new", ref: current.id }) },
+      {
+        label: "Delete",
+        disabled: current?.kind !== "hand",
+        run: async () => {
+          if (current?.kind !== "hand") return;
+          if (await change({ op: "remove", index: current.index })) edit(null);
+        },
+      },
+    ],
+    () => null,
+  );
+  more.button.classList.add("button");
+  byId("note-more").replaceChildren(more.button, more.list);
   on(form, "submit", async (e) => {
     e.preventDefault();
     const c = current;
     if (c === null || c.kind === "generated") return;
+    // The change lands after the worker answers: the label takes the focus only where the reader is
+    // still in the form, or nowhere, not wherever they have gone since.
+    const stayed = () => {
+      const here = document.activeElement;
+      return here === null || here === document.body || form.contains(here);
+    };
     if (c.kind === "new") {
       const index = hand.length;
-      if (await change({ op: "insert", index, fields: fields() })) edit({ kind: "hand", index });
-    } else if (await change({ op: "replace", index: c.index, fields: fields() })) edit({ kind: "hand", index: c.index });
-  });
-  on(del, "click", async () => {
-    if (current?.kind !== "hand") return;
-    if (await change({ op: "remove", index: current.index })) edit(null);
-  });
-  on(name, "click", () => {
-    if (current?.kind === "generated") edit({ kind: "new", ref: current.id });
+      if (await change({ op: "insert", index, fields: fields() })) edit({ kind: "hand", index }, stayed());
+    } else if (await change({ op: "replace", index: c.index, fields: fields() })) edit({ kind: "hand", index: c.index }, stayed());
   });
   on(byId("note-new"), "click", () => edit({ kind: "new", ref: null }));
+  on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => void takeRecipe(e.detail.recipe)) as (e: Event) => void);
   on(view, "tickwave-annotation" as keyof HTMLElementEventMap, ((e: CustomEvent<{ id: string }>) => {
     if (reading) named = e.detail.id;
     else if (!panel.hidden) choose(e.detail.id);
   }) as (e: Event) => void);
 
-  on(saveButton, "click", async () => {
+  /** Saves the file: back where `tickwave open` serves it, else as a download. */
+  async function save(): Promise<void> {
+    if (text === null) {
+      starting ??= start();
+      if (!(await starting)) {
+        starting = null;
+        return;
+      }
+    }
     if (text === null) return;
     say(problem, null);
     const body = text;
@@ -433,6 +624,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 0);
       saved = body;
+      done = `Downloaded ${ownName}`;
       showState();
       return;
     }
@@ -450,6 +642,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (r.ok) {
       etag = r.headers.get("ETag");
       saved = body;
+      done = `Saved ${ownName}`;
       showState();
       if (!sidecar.annotations) {
         // The file is there now: the address names it, so the page opens with it again.
@@ -464,7 +657,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (r.status === 412) say(problem, `${ownName} changed on disk since this page read it, so it wasn't saved over. Download your version to compare, or reload the page to edit the one on disk.`);
     else if (r.status === 400) say(problem, `${ownName} wasn't saved: it doesn't check.`, why.split("\n").filter(Boolean));
     else say(problem, `${ownName} wasn't saved: the server answered ${r.status}${why ? `: ${why}` : ""}.`);
-  });
+  }
+
+  on(saveButton, "click", () => void save());
 
   on(toggle, "click", async () => {
     const opening = panel.hidden === true;
@@ -487,13 +682,55 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   list.replaceChildren();
   say(problem, null);
   state.textContent = "";
+  if (sidecar.written) starting = start();
 
   return {
     get unsaved() {
-      return text !== null && text !== saved;
+      return unsaved();
+    },
+    get text() {
+      return text;
+    },
+    get saveSays() {
+      return sidecar.held ? null : sidecar.save ? "Save the sidecar" : "Download the sidecar";
+    },
+    get name() {
+      return ownName;
+    },
+    save,
+    async read() {
+      if (text === null) {
+        starting ??= start();
+        if (!(await starting)) starting = null;
+      }
+      return text;
+    },
+    shaped() {
+      if (text === null) return;
+      renderList();
+      if (current?.kind === "generated") return edit(current);
+      const d = moved(ticked()) - formMoved;
+      if (current === null || d === 0) return;
+      f.start.value = asText(shifted(time(f.start.value), d, tb));
+      f.end.value = asText(shifted(time(f.end.value), d, tb));
+      formMoved += d;
+    },
+    tables() {
+      return decodeTables;
+    },
+    notes() {
+      const own = new Map(resolved.filter((a) => a.source === null).map((a) => [a.id, a]));
+      return hand.flatMap((h) => {
+        const a = own.get(h.id);
+        if (h.ref !== undefined) return [{ fields: h, start: 0, end: null, channels: null }];
+        return a ? [{ fields: h, start: a.start, end: a.end, channels: a.channels }] : [];
+      });
     },
     close() {
       abort.abort();
+      channels.close(false);
+      more.close(false);
+      others?.close(false);
       worker.end();
       panel.hidden = true;
       state.textContent = "";

@@ -454,10 +454,7 @@ fn offsets_and_keeps_compose_with_an_input_moved_and_cut() {
     let d = &h.channels[0];
     assert_eq!(
         d.shaping.offset,
-        Some(Offset {
-            ticks: -8,
-            kind: Offset::DELAY.into()
-        })
+        Some(Offset::new(-8, Offset::DELAY.into()))
     );
     // D: kept whole; its edges at 240 + 24 (t - 8).
     assert_eq!(kepts(&h)[..2], [(0, 1_000), (290, 690)]);
@@ -538,10 +535,7 @@ fn a_merged_input_joins_its_sources_and_its_offsets_and_aligns_scale_and_add() {
 /// A verge-like input: V and I as integer codes, and P their product.
 fn verge(stem_v: &str) -> Recording {
     let timebase = Ratio::integer(96_000_000).unwrap();
-    let int = |den| IntCoding {
-        scale: Exact::new(1, den),
-        ..IntCoding::new(32, false)
-    };
+    let int = |den| IntCoding::new(32, false).with_scale(Exact::new(1, den));
     let analog = |name: &str, coding: IntCoding, values: Vec<u64>| Channel {
         name: name.into(),
         source_name: name.to_lowercase(),
@@ -567,15 +561,7 @@ fn verge(stem_v: &str) -> Recording {
             analog(stem_v, int(1000), vec![3300, 3301, 3302]),
             analog("I", int(1_000_000_000), vec![10, 20, 30]),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), stem_v.into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
+        derived: vec![Derived::multiply("P", "W", "I", stem_v)],
         sources: vec![source("verge-energy", timebase)],
     }
 }
@@ -955,35 +941,24 @@ fn declared(kind: &str, ticks: i64, align: Option<i64>) -> Vec<u8> {
     };
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
     let tb = Ratio::integer(1_000).unwrap();
-    let declaration = Declaration {
-        timebase: tb,
-        channels: vec![DeclaredChannel {
-            name: "S".into(),
-            source_name: "s".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Shaping {
-                offset: Some(Offset {
-                    ticks,
-                    kind: kind.into(),
-                }),
-                kept: Some(Kept { from: 0, to: 10 }),
-            },
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+    let declaration = Declaration::new(
+        tb,
+        vec![
+            DeclaredChannel::new("S".into(), DeclaredKind::digital(false))
+                .with_source_name("s".into())
+                .with_shaping(
+                    Shaping::default()
+                        .with_offset(Some(Offset::new(ticks, kind.into())))
+                        .with_kept(Some(Kept { from: 0, to: 10 })),
+                ),
+        ],
+        vec![{
+            let mut s = SourceHeader::new(SourceFormat::Other("s".into()), tb);
+            (s.origin, s.align) = (-ticks, align);
+            s
         }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader {
-            origin: -ticks,
-            align,
-            ..SourceHeader::new(SourceFormat::Other("s".into()), tb)
-        }],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     let mut out = w.take_output();
     out.extend(w.finish(10, &[10], Finish::default()).unwrap().tail);
@@ -1016,10 +991,7 @@ fn an_offset_of_another_kind_than_delay_takes_no_merge_offset() {
     let h = Footer::parse_file(&out).unwrap().header;
     assert_eq!(
         h.channels[0].shaping.offset,
-        Some(Offset {
-            ticks: 2,
-            kind: "skew".into()
-        })
+        Some(Offset::new(2, "skew".into()))
     );
 }
 
@@ -1262,7 +1234,8 @@ fn generated_annotations_come_over_mapped_and_hand_written_ones_are_counted() {
         &h,
         Some("merged.tickwave"),
     )
-    .unwrap();
+    .unwrap()
+    .annotations;
     let got: Vec<Resolved> = resolved
         .iter()
         .map(|a| {
@@ -1344,6 +1317,7 @@ fn resolved_in(file: &[u8], h: &Header) -> Vec<Measured> {
         .collect();
     escapement_tickwave_format::annotations::resolve(&files[toml], &included, h, None)
         .unwrap()
+        .annotations
         .into_iter()
         .map(|a| {
             (
@@ -2049,10 +2023,7 @@ fn expected_refuses_a_header_its_inputs_do_not_give() {
     )
     .unwrap();
     let mut h = Footer::parse_file(&out).unwrap().header;
-    h.channels[0].shaping.offset = Some(Offset {
-        ticks: 125,
-        kind: Offset::DELAY.into(),
-    });
+    h.channels[0].shaping.offset = Some(Offset::new(125, Offset::DELAY.into()));
     let k = h.channels[0].shaping.kept.unwrap();
     h.channels[0].shaping.kept = Some(Kept {
         from: k.from + 125,
@@ -2504,7 +2475,7 @@ fn a_later_minor_versions_generator_file_comes_over_whole() {
     let id = footer.header.content_id;
     let head = |id: &dyn std::fmt::Display| {
         format!(
-            r#"{{"format":"tickwave-annotations/1.1","source":"dec","version":"9f3c2e1","recording_id":"{id}","role":[{{"name":"probe","shade":1}}],"palette":"warm"}}"#
+            r#"{{"format":"tickwave-annotations/1.2","source":"dec","version":"9f3c2e1","recording_id":"{id}","role":[{{"name":"probe","shade":1}}],"palette":"warm"}}"#
         )
     };
     let lines = [

@@ -6,6 +6,7 @@
 // SWCLK falls at 376,719,436, rises at 376,720,063 and falls at 376,720,710.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { fromMenu, fromPageMenu, openTimes } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,9 +38,12 @@ async function ready(page: Page, query = ""): Promise<Locator> {
   return view;
 }
 
+/** Once `view` has its recording and has drawn it: a shape read before then is the empty one. */
+const settled = (view: Locator) => view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+
 async function show(view: Locator, start: number, end: number): Promise<void> {
   await view.evaluate((v, [s, e]) => (v as HTMLElement & { setWindow(s: number, e: number): void }).setWindow(s, e), [start, end]);
-  await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+  await settled(view);
 }
 
 /** The viewport x of a tick, from the view's own tickAt. */
@@ -67,6 +71,64 @@ async function drag(page: Page, el: Locator, dx: number, dy = 0): Promise<void> 
   await page.mouse.move(x + dx, y + dy, { steps: 8 });
   await page.mouse.up();
 }
+
+test("names shows a channel under the page's name in the names column, the readout and its controls' names, without a new shape; every key, the shape's and the events', stays on the recorded name, and a shape set keeps the names", async ({ page }) => {
+  // The names each frame draws in the names column, at its left past the grip.
+  await page.addInitScript(() => {
+    const w = window as unknown as { drawn: Set<string>; shapes: number; selects: { edges: Record<string, number>; periods: { channel: string } }[] };
+    [w.drawn, w.shapes, w.selects] = [new Set(), 0, []];
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
+      if (this.textAlign === "left") w.drawn.add(text);
+      return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
+    };
+    document.addEventListener("DOMContentLoaded", () => {
+      const v = document.querySelector("#v")!;
+      v.addEventListener("tickwave-shape", () => w.shapes++);
+      v.addEventListener("tickwave-select", (e) => w.selects.push((e as CustomEvent).detail));
+    });
+  });
+  const view = await ready(page);
+  await settled(view);
+  const drawn = () => page.evaluate(() => [...(window as unknown as { drawn: Set<string> }).drawn]);
+  const names = (n: Record<string, string>) => view.evaluate((v, n) => void ((v as unknown as { names: Record<string, string> }).names = n), n);
+  const read = () => view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names);
+  await page.evaluate(() => ((window as unknown as { drawn: Set<string> }).drawn = new Set()));
+  // An empty name, or the recorded one, renames nothing.
+  await names({ SWCLK: "the clock", SWDIO: "", nothing: "here" });
+  await expect.poll(drawn).toContain("the clock");
+  expect(await read()).toEqual({ SWCLK: "the clock", nothing: "here" });
+  expect(await drawn()).not.toContain("SWCLK");
+  expect((await view.evaluate((v) => (v as unknown as { summary: { facts: string } }).summary)).facts).toContain("2 channels: the clock, SWDIO");
+  // The readout's counts and its menu, and the grip's and the handle's names.
+  const box = (await view.locator(".plot").boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.45, box.y + box.height - 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height - 10, { steps: 6 });
+  await page.mouse.up();
+  await expect(view.locator(".readout")).toContainText("the clock");
+  await expect(view.locator(".readout select option").first()).toHaveText("the clock");
+  await expect(view.locator(".grip").first()).toHaveAttribute("aria-label", /^Move the clock,/);
+  await expect(view.locator('[part="row-handle"]').first()).toHaveAttribute("aria-label", "Height of the clock");
+  // The selection's event and the shape keep the recorded names; no shape fired.
+  const selects = () => page.evaluate(() => (window as unknown as { selects: { edges: Record<string, number>; periods: { channel: string } }[] }).selects);
+  await expect.poll(async () => (await selects()).length).toBeGreaterThan(0);
+  const selected = (await selects()).at(-1)!;
+  expect([Object.keys(selected.edges), selected.periods.channel]).toEqual([["SWCLK", "SWDIO"], "SWCLK"]);
+  expect(Object.keys(await shape(view))).toEqual(["SWCLK", "SWDIO"]);
+  expect(await page.evaluate(() => (window as unknown as { shapes: number }).shapes)).toBe(0);
+  // A shape set leaves the names.
+  await setShape(view, {});
+  await settled(view);
+  expect(await read()).toEqual({ SWCLK: "the clock", nothing: "here" });
+  await page.evaluate(() => ((window as unknown as { drawn: Set<string> }).drawn = new Set()));
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(0, 1_000_000));
+  await settled(view);
+  expect(await drawn()).toContain("the clock");
+  // Taken back: the recorded name.
+  await names({});
+  await expect.poll(drawn).toContain("SWCLK");
+});
 
 test("a grip moves its channel in time by the drag, in whole ticks, and its keys by a pixel's worth", async ({ page }) => {
   const view = await ready(page);
@@ -125,7 +187,7 @@ test("a moved channel reads where it is drawn, and a channel moved before the ca
   expect(await readingAt(page, view, 1, 376_858_682)).toMatch(/^high 4\.494 µs/);
   // Moved 400 ms earlier, SWCLK's data starts before tick 0, and Fit shows it.
   await setShape(view, { SWCLK: { offset: -400_000_000, keep: null } });
-  await view.locator(".fit").click();
+  await fromMenu(view, "toolbar", /^Fit the whole capture/);
   expect((await view.evaluate((v) => (v as unknown as { window: { start: number } }).window)).start).toBe(-400_000_000);
 });
 
@@ -148,6 +210,33 @@ test("the trim handles keep part of a channel, snapping to its edges, and Home a
   await end.focus();
   await page.keyboard.press("End");
   expect((await shape(view)).SWCLK.keep).toBeNull();
+});
+
+test("a shape's kept span is held inside its channel and a tick long at least, and one that keeps all of it is none", async ({ page }) => {
+  const view = await ready(page);
+  await settled(view);
+  const keep = async (from: number, to: number) => {
+    await setShape(view, { SWDIO: { offset: 0, keep: { from, to } } });
+    return (await shape(view)).SWDIO.keep;
+  };
+  expect(await keep(-1e12, 1e15)).toBeNull();
+  // From inside SWDIO's data to past its end: kept to its end.
+  const end = (await keep(376_800_000, 1e15))!.to;
+  expect(end).toBeLessThan(1e15);
+  expect(await keep(376_800_000, 376_800_000)).toEqual({ from: 376_800_000, to: 376_800_001 });
+  // Starting past its end: its last tick.
+  expect(await keep(1e15, 1e15 + 5)).toEqual({ from: end - 1, to: end });
+});
+
+test("a group aligned moves a channel derived inside it once, with its operand", async ({ page }) => {
+  // energy's P is derived from I and V, and sits on I's samples.
+  const view = await ready(page, "&src=fixtures/energy.tickwave");
+  await settled(view);
+  await view.evaluate((v) => ((v as unknown as { groups: { name: string; channels: string[] }[] }).groups = [{ name: "probe", channels: ["V", "I", "P"] }]));
+  await view.evaluate((v) => ((v as unknown as { aligns: Record<string, number> }).aligns = { probe: 1000 }));
+  const s = await shape(view);
+  expect([s.V.offset, s.I.offset, s.P.offset]).toEqual([0, 0, 0]);
+  expect(await view.evaluate((v) => (v as unknown as { aligns: Record<string, number> }).aligns)).toEqual({ probe: 1000 });
 });
 
 test("a grip dragged over the row above trades places with it, and the view keeps its place", async ({ page }) => {
@@ -207,13 +296,14 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   // A time typed in the table moves the channel in the view.
   const moved = page.getByLabel("Move digital_3_1 by");
+  await openTimes(page, "digital_3_1");
   await moved.fill("-40 ns");
   await moved.press("Tab");
   expect((await shape(view)).digital_3_1.offset).toBe(-40);
   // A grip's keys move it, and the table shows where to.
   await view.locator(".grip").nth(1).focus();
   await page.keyboard.press("ArrowUp");
-  await expect(page.locator("#channels tr").first()).toHaveAttribute("data-source", "digital_3_1");
+  await expect(page.locator("#channels tr[data-source]").first()).toHaveAttribute("data-source", "digital_3_1");
   // Every channel to the selection, each in its own time.
   await show(view, 376_700_000, 376_760_000);
   const box = (await view.locator(".plot").boundingBox())!;
@@ -222,7 +312,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await page.mouse.move(box.x + box.width * 0.6, box.y + box.height - 10, { steps: 6 });
   await page.mouse.up();
   const sel = (await view.evaluate((v) => (v as unknown as { selection: { start: number; end: number } }).selection))!;
-  await page.getByRole("button", { name: "Trim every channel to the selection" }).click();
+  await fromPageMenu(page, "stage", "Trim every channel to the selection");
   const s = await shape(view);
   expect(s.digital_3_0.keep).toEqual({ from: sel.start, to: sel.end });
   expect(s.digital_3_1.keep).toEqual({ from: sel.start + 40, to: sel.end + 40 });
@@ -239,5 +329,6 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await expect(view).not.toHaveAttribute("shaping");
   // Its ticks start at the cut: every channel was cut to the same span, after SWDIO's move.
   await expect(page.locator("#facts")).toContainText(/digital_3_1 \(moved 40\sns earlier for a known delay, source data from 0\sns to [\d.]+\sµs\), digital_3_0 \(source data from 0\sns to /);
-  await expect(page.getByRole("button", { name: "Shape again" })).toBeVisible();
+  await page.locator('[part~="stage-menu-button"]').click();
+  await expect(page.getByRole("menuitem", { name: "Shape again" })).not.toHaveAttribute("aria-disabled");
 });

@@ -6,14 +6,15 @@
 //! so those lines go with it when it moves or is removed. Tables under it, such as
 //! `[annotation.values]`, go with it too. Comments after the last table stay at the file's end.
 //!
-//! An edit checks no meaning: channels, times and ids are the resolver's to check.
+//! An edit checks no meaning: channels, times and ids are the resolver's to check. The one that
+//! puts a recipe's `[[decode]]` tables in holds them to ANNOTATIONS.md's rules for tables first.
 
 use std::ops::Range;
 
 use serde::Deserialize;
 use toml_edit::{Array, ArrayOfTables, Document, DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::annotations::{FORMAT, Time};
+use crate::annotations::{Analysis, FORMAT, Input, Time, minor};
 
 /// The fields the editor manages, in the order a new table writes them: ANNOTATIONS.md's, where
 /// `ref` follows `id`.
@@ -49,7 +50,22 @@ pub enum Op {
         from: usize,
         to: usize,
     },
+    /// The file's `[[decode]]` tables become `recipe`'s, the `[[decode]]` tables of a recipe's
+    /// TOML (a view's `recipe`), in its order; or `tables`, each an `Analysis` as JSON, held to
+    /// the same rules. One of the two. A table whose fields don't change keeps its text; one whose
+    /// id the file has keeps the comments above it and how each field that doesn't change is
+    /// written. They stand where the file's first one stood, else before its first annotation. A
+    /// file of format 1.0 given a table names 1.1; one left with none keeps its format.
+    Decode {
+        #[serde(default)]
+        recipe: Option<String>,
+        #[serde(default)]
+        tables: Option<Vec<serde_json::Value>>,
+    },
 }
+
+/// A `[[decode]]` table's fields, in the order a new table writes them: ANNOTATIONS.md's.
+const DECODE_KEYS: [&str; 6] = ["id", "decoder", "version", "label", "inputs", "settings"];
 
 /// An annotation's managed fields. A null is the same as an absent field.
 #[derive(Clone, Debug, Deserialize)]
@@ -248,6 +264,282 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
                 Anchor::After(*to)
             };
             Ok(splice.apply(Some(*from), Some((at, moved))))
+        }
+        Op::Decode { recipe, tables } => {
+            let tables = match (recipe, tables) {
+                (Some(r), None) => crate::annotations::recipe_edited(r),
+                (None, Some(t)) => crate::annotations::recipe_json(t.clone()),
+                _ => return Err(Error("decode takes a recipe or tables, one of them".into())),
+            };
+            decode(
+                text,
+                &parsed,
+                &layout,
+                eol,
+                &tables.map_err(|p| Error(p.join("; ")))?,
+            )
+        }
+    }
+}
+
+/// `Op::Decode`: the file's `[[decode]]` tables replaced by `tables`.
+fn decode(
+    text: &str,
+    parsed: &Document<&str>,
+    layout: &Layout,
+    eol: &str,
+    tables: &[Analysis],
+) -> Result<String, Error> {
+    let old: Vec<&Table> = match parsed.as_table().get("decode") {
+        None => Vec::new(),
+        Some(Item::ArrayOfTables(a)) => a.iter().collect(),
+        Some(Item::Value(Value::Array(_))) => {
+            return Err(Error(
+                "`decode` is an inline array, `decode = [...]`; the editor edits `[[decode]]` \
+                 tables only"
+                    .into(),
+            ));
+        }
+        Some(_) => {
+            return Err(Error(
+                "`decode` is not an array of `[[decode]]` tables, which is what the editor edits"
+                    .into(),
+            ));
+        }
+    };
+    // Each table's text: from where its header's starts, and each of its sub-tables', to where the
+    // next table's starts.
+    let next = |start: usize| {
+        (layout.tables.iter())
+            .map(|&(s, _)| s)
+            .find(|&s| s > start)
+            .unwrap_or(layout.end)
+    };
+    let ranges: Vec<Vec<Range<usize>>> = (old.iter())
+        .map(|t| {
+            let mut starts: Vec<usize> = header_start(t, text).into_iter().collect();
+            let mut under = Vec::new();
+            for (_, item) in t.iter() {
+                tables_under(item, None, text, &mut under);
+            }
+            starts.extend(under.into_iter().map(|(s, _)| s));
+            starts.into_iter().map(|s| s..next(s)).collect()
+        })
+        .collect();
+    let mut doc = parsed.clone().into_mut();
+    let key = (doc.as_table().key("decode").cloned()).unwrap_or_else(|| "decode".into());
+    let mut block = String::new();
+    for a in tables {
+        let was = (old.iter()).position(|t| t.get("id").and_then(Item::as_str) == Some(&a.id));
+        // A table the file has is rendered again as `set_decode` leaves it, which keeps the text of
+        // each field that doesn't change, so one that doesn't change at all reads as it did.
+        let piece = match was {
+            Some(i) => {
+                let mut table = (doc["decode"].as_array_of_tables_mut())
+                    .and_then(|t| t.get_mut(i))
+                    .expect("the layout found the table")
+                    .clone();
+                set_decode(&mut table, a);
+                // The header's line is kept as written; what follows it is rendered again.
+                table.decor_mut().clear();
+                let mut one = DocumentMut::new();
+                let mut array = ArrayOfTables::new();
+                array.push(table);
+                one.as_table_mut()
+                    .insert_formatted(&key, Item::ArrayOfTables(array));
+                let rendered = one.to_string();
+                let body = rendered.split_once('\n').map_or("", |(_, body)| body);
+                let header = old[i].span().expect("a parsed table has a span");
+                let line_end = text[header.end..]
+                    .find('\n')
+                    .map_or(text.len(), |n| header.end + n + 1);
+                let mut region = text[ranges[i][0].start..line_end].to_owned();
+                if !body.is_empty() && !region.ends_with('\n') {
+                    region.push_str(eol);
+                }
+                region + &newlines(body.to_owned(), eol)
+            }
+            None => {
+                let mut table = Table::new();
+                set_decode(&mut table, a);
+                table.decor_mut().set_prefix("\n");
+                table.decor_mut().set_suffix("");
+                let mut array = ArrayOfTables::new();
+                array.push(table);
+                let mut one = DocumentMut::new();
+                one.insert("decode", Item::ArrayOfTables(array));
+                newlines(one.to_string(), eol)
+            }
+        };
+        block += &piece;
+    }
+    let first = layout.tables.first().map_or(layout.end, |&(s, _)| s);
+    let mut head = text[..first].to_owned();
+    if !tables.is_empty() {
+        let format = parsed.as_table().get("format").and_then(Item::as_value);
+        match format {
+            Some(Value::String(f)) => match minor(f.value()) {
+                Some(0) => {
+                    let span = f.span().expect("a parsed value has a span");
+                    head.replace_range(span, &format!("\"{FORMAT}.1\""));
+                }
+                Some(_) => {}
+                None => {
+                    return Err(Error(format!(
+                        "the file's format is {:?}, not {FORMAT}",
+                        f.value()
+                    )));
+                }
+            },
+            _ => {
+                return Err(Error(format!(
+                    "the file names no format, and [[decode]] tables need \"{FORMAT}.1\""
+                )));
+            }
+        }
+    }
+    let gone: Vec<usize> = ranges.iter().flatten().map(|r| r.start).collect();
+    let at = match ranges.first().and_then(|r| r.first()) {
+        Some(r) => Some(r.start),
+        None => layout.groups.first().map(|g| g.ranges[0].start),
+    };
+    let place = |out: &mut String| {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push_str(eol);
+        }
+        out.push_str(&block);
+    };
+    let mut out = head;
+    for (k, &(start, _)) in layout.tables.iter().enumerate() {
+        let stop = layout.tables.get(k + 1).map_or(layout.end, |&(n, _)| n);
+        if at == Some(start) {
+            place(&mut out);
+        }
+        if !gone.contains(&start) {
+            out.push_str(&text[start..stop]);
+        }
+    }
+    if at.is_none() {
+        place(&mut out);
+    }
+    out.push_str(&text[layout.end..]);
+    Ok(out)
+}
+
+/// A setting's value as TOML: None for a null, which TOML can't hold.
+fn toml_value(v: &serde_json::Value) -> Option<Value> {
+    use serde_json::Value as J;
+    Some(match v {
+        J::Null => return None,
+        J::Bool(b) => Value::from(*b),
+        J::Number(n) => match n.as_i64() {
+            Some(i) => Value::from(i),
+            None => Value::from(n.as_f64()?),
+        },
+        J::String(s) => Value::from(s.as_str()),
+        J::Array(a) => Value::Array(a.iter().map(toml_value).collect::<Option<Array>>()?),
+        J::Object(o) => {
+            let mut t = InlineTable::new();
+            for (k, v) in o {
+                t.insert(k, toml_value(v)?);
+            }
+            Value::InlineTable(t)
+        }
+    })
+}
+
+/// Sets `table`'s fields to analysis `a`'s, keeping how each that doesn't change is written, each
+/// entry of `inputs` and `settings` too, and removing a `label` or `settings` it doesn't give. A
+/// new field goes after the fields before it in `DECODE_KEYS`.
+fn set_decode(table: &mut Table, a: &Analysis) {
+    let inputs: Vec<(String, Value)> = (a.inputs.iter())
+        .map(|(port, i)| {
+            let v = match i {
+                Input::Channel(c) => Value::from(c.as_str()),
+                Input::Analysis { analysis } => {
+                    let mut t = InlineTable::new();
+                    t.insert("analysis", analysis.as_str().into());
+                    Value::InlineTable(t)
+                }
+            };
+            (port.clone(), v)
+        })
+        .collect();
+    let settings: Vec<(String, Value)> = (a.settings.iter())
+        .filter_map(|(k, v)| Some((k.clone(), toml_value(v)?)))
+        .collect();
+    let rank = |k: &str| DECODE_KEYS.iter().position(|m| *m == k);
+    for (mine, key) in DECODE_KEYS.into_iter().enumerate() {
+        let entries = match key {
+            "inputs" => Some(&inputs),
+            "settings" => Some(&settings),
+            _ => None,
+        };
+        let value: Option<Value> = match key {
+            "id" => Some(a.id.as_str().into()),
+            "decoder" => Some(a.decoder.as_str().into()),
+            "version" => Some(i64::from(a.version).into()),
+            "label" => a.label.as_deref().map(Value::from),
+            _ => (entries.filter(|e| !e.is_empty() || key == "inputs")).map(|e| {
+                let mut t = InlineTable::new();
+                for (k, v) in e {
+                    t.insert(k, v.clone());
+                }
+                Value::InlineTable(t)
+            }),
+        };
+        let Some(value) = value else {
+            table.remove(key);
+            continue;
+        };
+        if let Some(item) = table.get_mut(key) {
+            // A table of entries keeps the entries that don't change as written.
+            if let (Some(entries), Some(like)) = (entries, item.as_table_like_mut()) {
+                let given: Vec<&str> = entries.iter().map(|(k, _)| k.as_str()).collect();
+                let others: Vec<String> = (like.iter())
+                    .map(|(k, _)| k.to_owned())
+                    .filter(|k| !given.contains(&k.as_str()))
+                    .collect();
+                for k in others {
+                    like.remove(&k);
+                }
+                for (k, v) in entries {
+                    match like.get_mut(k) {
+                        Some(old) if same(old, v) => {}
+                        Some(old) => {
+                            let mut v = v.clone();
+                            if let Some(was) = old.as_value() {
+                                *v.decor_mut() = was.decor().clone();
+                            }
+                            *old = Item::Value(v);
+                        }
+                        None => {
+                            like.insert(k, Item::Value(v.clone()));
+                        }
+                    }
+                }
+                continue;
+            }
+            if same(item, &value) {
+                continue;
+            }
+            let mut value = value;
+            if let Some(old) = item.as_value() {
+                *value.decor_mut() = old.decor().clone();
+            }
+            *item = Item::Value(value);
+            continue;
+        }
+        let at = (table.iter().enumerate())
+            .filter(|(_, (k, _))| rank(k).is_some_and(|r| r < mine))
+            .map(|(i, _)| i + 1)
+            .last()
+            .unwrap_or(0);
+        let later: Vec<String> = table.iter().skip(at).map(|(k, _)| k.to_owned()).collect();
+        let moved: Vec<_> = later.iter().filter_map(|k| table.remove_entry(k)).collect();
+        table.insert(key, Item::Value(value));
+        for (k, item) in moved {
+            table.insert_formatted(&k, item);
         }
     }
 }
@@ -518,6 +810,7 @@ fn same_value(old: &Value, new: &Value) -> bool {
     match (old, new) {
         (Value::String(a), Value::String(b)) => a.value() == b.value(),
         (Value::Integer(a), Value::Integer(b)) => a.value() == b.value(),
+        (Value::Boolean(a), Value::Boolean(b)) => a.value() == b.value(),
         (Value::Array(a), Value::Array(b)) => {
             a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| same_value(a, b))
         }

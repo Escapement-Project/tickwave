@@ -102,11 +102,15 @@ export function shaped(info: RecordingInfo, offsets: readonly number[]): Recordi
     const d = offsets[i] ?? 0;
     // A channel this version can't read has nothing to move.
     if (d === 0 || c.kind === "unavailable") return c;
-    // Its source's ticks stay its own: the source's tick 0 moves. A digital channel's other ticks
-    // are on the axis already; its map only places a stated kept span, where it has one.
+    // Its source's ticks stay its own: the source's tick 0 moves. A digital channel's other ticks,
+    // its gaps' among them, are on the axis already; its map only places a stated kept span, where
+    // it has one.
     const map = mapOf(c);
     const moved = { ...map, origin: map.origin + d };
-    if (c.kind === "digital") return { ...c, start: (c.start ?? 0) + d, end: c.end + d, ...(c.map && { map: moved }) };
+    if (c.kind === "digital") {
+      const gaps = c.gaps?.map((g) => ({ ...g, from: g.from + d, to: g.to + d }));
+      return { ...c, start: (c.start ?? 0) + d, end: c.end + d, ...(c.map && { map: moved }), ...(gaps && { gaps }) };
+    }
     return { ...c, map: moved, end: c.end + d };
   });
   return { ...info, channels, length: Math.max(info.length, ...channels.map((c) => c.end)) };

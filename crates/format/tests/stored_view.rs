@@ -70,15 +70,16 @@ fn a_view_reads_its_channels_span_and_colour_in_ticks() {
     );
     assert_eq!(
         got,
-        Ok(Some(View {
-            channels: Some(vec!["TMSC".into(), "TCKC".into()]),
-            start: Some(250_000),
-            end: Some(750_000),
-            colour: Some(Colour {
-                day: "#d9480f".into(),
-                night: "#ff8a50".into()
-            }),
-        }))
+        Ok(Some(
+            View::default()
+                .with_channels(Some(vec!["TMSC".into(), "TCKC".into()]))
+                .with_start(Some(250_000))
+                .with_end(Some(750_000))
+                .with_colour(Some(Colour {
+                    day: "#d9480f".into(),
+                    night: "#ff8a50".into()
+                }))
+        ))
     );
     // Each field may be left out; so may the table.
     assert_eq!(
@@ -155,41 +156,24 @@ fn a_view_that_doesnt_hold_is_refused_saying_why() {
 /// A writer's recording of D and V, 10 ticks long, with a marker from `verge` where `marked`,
 /// finished with `finish`: its header and its bundle's files, or the writer's refusal.
 fn written(marked: bool, finish: Finish) -> Result<(Header, BTreeMap<String, String>), WriteError> {
-    let channel = |name: &str, data| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data,
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let channel = |name: &str, data| {
+        DeclaredChannel::new(name.into(), data).with_source_name(name.to_lowercase())
     };
-    let d = Declaration {
-        timebase: Ratio::ONE,
-        channels: vec![
-            channel("D", DeclaredKind::Digital { initial: false }),
+    let d = Declaration::new(
+        Ratio::ONE,
+        vec![
+            channel("D", DeclaredKind::digital(false)),
             channel(
                 "V",
-                DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::ONE,
-                    coding: AnalogCoding::F32,
-                    significant: None,
-                    phase: None,
-                },
+                DeclaredKind::analog("V".into(), Ratio::ONE, AnalogCoding::F32),
             ),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("t".into()),
             Ratio::ONE,
         )],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 10,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(10);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     let mut file = w.take_output();
     w.run(1, 0, 0).unwrap();
@@ -228,28 +212,25 @@ fn checked(header: &Header, files: &BTreeMap<String, String>) -> Option<View> {
 
 #[test]
 fn a_writers_view_reads_back_from_the_bundle_it_generates() {
-    let stored = View {
-        channels: Some(vec!["V".into(), "D".into()]),
-        start: Some(2),
-        end: Some(8),
-        colour: Some(Colour {
+    let stored = View::default()
+        .with_channels(Some(vec!["V".into(), "D".into()]))
+        .with_start(Some(2))
+        .with_end(Some(8))
+        .with_colour(Some(Colour {
             day: "#d9480f".into(),
             night: "#ff8a50".into(),
-        }),
-    };
+        }));
     for (marked, bundle, stem) in [
-        (true, Some(Bundle::Generated { stem: "rec".into() }), "rec"),
+        (true, Some(Bundle::generated("rec".into())), "rec"),
         // With no annotation the bundle is the hand-written file alone, named after the default
         // stem where none is given.
-        (false, Some(Bundle::Generated { stem: "rec".into() }), "rec"),
+        (false, Some(Bundle::generated("rec".into())), "rec"),
         (false, None, "recording"),
     ] {
         for v in [stored.clone(), View::default()] {
-            let finish = Finish {
-                bundle: bundle.clone(),
-                view: Some(v.clone()),
-                ..Finish::default()
-            };
+            let finish = Finish::default()
+                .with_bundle(bundle.clone())
+                .with_view(Some(v.clone()));
             let (header, files) = written(marked, finish).unwrap();
             let at = format!("marked {marked}, {bundle:?}, {v:?}");
             let names: Vec<&str> = files.keys().map(String::as_str).collect();
@@ -267,18 +248,12 @@ fn a_writers_view_reads_back_from_the_bundle_it_generates() {
 
 #[test]
 fn a_bundle_given_no_view_holds_no_view_table() {
-    let finish = Finish {
-        bundle: Some(Bundle::Generated { stem: "rec".into() }),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::generated("rec".into())));
     let (header, files) = written(true, finish).unwrap();
     assert!(!files["rec.annotations.toml"].contains("[view]"));
     assert_eq!(checked(&header, &files), None);
     // Nor, with no annotation, a bundle.
-    let finish = Finish {
-        bundle: Some(Bundle::Generated { stem: "rec".into() }),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::generated("rec".into())));
     assert!(written(false, finish).unwrap().1.is_empty());
 }
 
@@ -286,40 +261,27 @@ fn a_bundle_given_no_view_holds_no_view_table() {
 fn a_view_the_check_would_refuse_is_refused_with_its_problems() {
     let (header, files) = written(
         true,
-        Finish {
-            bundle: Some(Bundle::Generated { stem: "rec".into() }),
-            ..Finish::default()
-        },
+        Finish::default().with_bundle(Some(Bundle::generated("rec".into()))),
     )
     .unwrap();
     for (table, says, v) in [
         (
             "channels = [\"D\", \"X\"]",
             "view: no channel \"X\"",
-            View {
-                channels: Some(vec!["D".into(), "X".into()]),
-                ..View::default()
-            },
+            View::default().with_channels(Some(vec!["D".into(), "X".into()])),
         ),
         (
             "start = 8\nend = 2",
             "view: ends before it starts",
-            View {
-                start: Some(8),
-                end: Some(2),
-                ..View::default()
-            },
+            View::default().with_start(Some(8)).with_end(Some(2)),
         ),
         (
             "colour = [\"#d9480f\", \"orange\"]",
             "view: colour: each of a pair",
-            View {
-                colour: Some(Colour {
-                    day: "#d9480f".into(),
-                    night: "orange".into(),
-                }),
-                ..View::default()
-            },
+            View::default().with_colour(Some(Colour {
+                day: "#d9480f".into(),
+                night: "orange".into(),
+            })),
         ),
     ] {
         // The same recording's sidecar with the table, as `annotations check` reads it.
@@ -331,11 +293,9 @@ fn a_view_the_check_would_refuse_is_refused_with_its_problems() {
         let problems = resolve(&hand, &included, &header, None).unwrap_err();
         assert_eq!(problems.len(), 1, "{table}: {problems:?}");
         assert!(problems[0].starts_with(says), "{table}: {problems:?}");
-        let finish = Finish {
-            bundle: Some(Bundle::Generated { stem: "rec".into() }),
-            view: Some(v),
-            ..Finish::default()
-        };
+        let finish = Finish::default()
+            .with_bundle(Some(Bundle::generated("rec".into())))
+            .with_view(Some(v));
         let refused = written(true, finish).unwrap_err();
         assert_eq!(
             refused.to_string(),
@@ -351,11 +311,9 @@ fn a_view_given_with_files_to_bundle_is_refused() {
         "a.annotations.toml".to_string(),
         "format = \"tickwave-annotations/1\"\n".to_string(),
     )]);
-    let finish = Finish {
-        bundle: Some(Bundle::Files(files)),
-        view: Some(View::default()),
-        ..Finish::default()
-    };
+    let finish = Finish::default()
+        .with_bundle(Some(Bundle::Files(files)))
+        .with_view(Some(View::default()));
     let refused = written(false, finish).unwrap_err();
     assert!(
         matches!(&refused, WriteError::Bundle(why) if why.starts_with("a view given with files")),

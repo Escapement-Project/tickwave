@@ -452,7 +452,28 @@ impl Changed {
     }
 }
 
-/// A channel's open block as `advance` takes it: decoded whole, or the one the snapshot before
+/// A snapshot, and what an update reads of it past what the tables hold: everything it does that
+/// can fail, so that bringing the tables up to the snapshot cannot.
+#[cfg(feature = "live")]
+struct Fresh {
+    snapshot: Snapshot,
+    /// Each channel's refs: how many of those the tables hold it keeps, and the refs after them.
+    refs: Vec<(usize, Vec<BlockRef>)>,
+    /// Each channel's closed blocks not yet written, and its open block.
+    unwritten: Vec<Vec<Arc<Block>>>,
+    opens: Vec<Open>,
+    /// Each channel's gaps and runs since.
+    gaps: Vec<Vec<Gap>>,
+    runs: Vec<Vec<Break>>,
+    /// Each ladder's level rows, and its overview blocks not yet written, as `Live` holds them.
+    rows: Vec<Vec<Vec<LevelRef>>>,
+    overview: Vec<Vec<Vec<Arc<OverviewBlock>>>>,
+    /// The annotation parts written since, and those not yet written.
+    written_parts: Vec<escapement_tickwave_format::parts::Part>,
+    unwritten_parts: Vec<escapement_tickwave_format::parts::Part>,
+}
+
+/// A channel's open block as an update takes it: decoded whole, or the one the snapshot before
 /// held and the samples it gained since, joined once nothing can fail.
 #[cfg(feature = "live")]
 enum Open {
@@ -562,6 +583,9 @@ pub(crate) struct Markers {
     pub span: Option<Range<i64>>,
     /// What reading them left out, and why.
     pub left_out: Vec<String>,
+    /// The sidecar's aliases of decoded items, each with its place in sidecar order: no marker
+    /// until a decode resolves it.
+    pub decoded: Vec<(usize, annotations::Pending)>,
 }
 
 impl Markers {
@@ -570,6 +594,7 @@ impl Markers {
             span: span_of(&list),
             list,
             left_out: Vec::new(),
+            decoded: Vec::new(),
         }
     }
 }
@@ -1013,15 +1038,27 @@ fn markers_of(annotations: Vec<Annotation>) -> Vec<Marker> {
     markers
 }
 
-/// The hand-written file of a bundle and the files it includes.
-pub(crate) fn bundled(files: &BTreeMap<String, String>) -> Option<(&str, Vec<Included<'_>>)> {
-    let hand = files.iter().find(|(name, _)| name.ends_with(".toml"))?;
+/// What a cache of an annotations read keeps of `e`, which every read of the cache wraps in
+/// `Error::Annotations` again: an annotations error's own text, so that the prefix shows once.
+pub(crate) fn annotations_cause(e: Error) -> String {
+    match e {
+        Error::Annotations(cause) => cause,
+        e => e.to_string(),
+    }
+}
+
+/// The hand-written file of a bundle, its one TOML file, and the files it includes; or how many
+/// TOML files the bundle holds, where that isn't one.
+pub(crate) fn bundled(
+    files: &BTreeMap<String, String>,
+) -> Result<(&str, Vec<Included<'_>>), usize> {
+    let hand = annotations::hand_written(files.keys().map(String::as_str))?;
     let included = files
         .iter()
-        .filter(|(name, _)| *name != hand.0)
+        .filter(|(name, _)| name.as_str() != hand)
         .map(|(name, text)| Included { name, text })
         .collect();
-    Some((hand.1, included))
+    Ok((&files[hand], included))
 }
 
 impl Recording {
@@ -1124,6 +1161,7 @@ impl Recording {
                 let declared = crate::markers::Declared {
                     roles: annotations::roles(hand, included).0,
                     view: annotations::view(hand, header).map_err(|p| p.join("; ")),
+                    generators: annotations::generator_names(included),
                 };
                 (annotations::resolve(hand, included, header, None), declared)
             }
@@ -1134,13 +1172,16 @@ impl Recording {
                 ));
             }
         };
-        let mut list =
-            markers_of(resolved.map_err(|problems| Error::Annotations(problems.join("; ")))?);
+        // An alias of a decoded item waits for a decode (ANNOTATIONS.md, "Decoded items"), and is
+        // no marker until one resolves it.
+        let resolved = resolved.map_err(|problems| Error::Annotations(problems.join("; ")))?;
+        let mut list = markers_of(resolved.annotations);
         self.declared = OnceLock::from(declared);
         let mut left_out = Vec::new();
         self.keep_available(&mut list, &mut left_out);
         let mut markers = Markers::of(list);
         markers.left_out = left_out;
+        markers.decoded = resolved.pending;
         self.markers = OnceLock::from(Ok(markers));
         self.bundled = None;
         Ok(self)
@@ -1163,7 +1204,7 @@ impl Recording {
             // A writer takes only a declaration that maps every channel.
             let map = d.mapping(i).unwrap_or(Mapping::IDENTITY);
             match &ch.data {
-                DeclaredKind::Digital { initial } => {
+                DeclaredKind::Digital { initial, .. } => {
                     built.channels.push(ChannelInfo {
                         name: ch.name.clone(),
                         kind: ChannelKind::Digital,
@@ -1183,6 +1224,7 @@ impl Recording {
                     phase,
                     coding,
                     significant,
+                    ..
                 } => {
                     built
                         .channels
@@ -1226,7 +1268,8 @@ impl Recording {
             sketch_extent: OnceLock::new(),
             wholes: Default::default(),
             store: Store::Live(Box::new(Live {
-                snapshot,
+                // Until the first snapshot is applied: the tables are brought up to none yet.
+                snapshot: snapshot.clone(),
                 refs: vec![Vec::new(); n],
                 unwritten: vec![Vec::new(); n],
                 rows: vec![Vec::new(); overviews],
@@ -1242,7 +1285,8 @@ impl Recording {
             })),
             revision: Revision::new(),
         };
-        rec.advance(None)?;
+        let fresh = rec.read_since(snapshot)?;
+        rec.apply(fresh);
         Ok(rec)
     }
 
@@ -1253,58 +1297,36 @@ impl Recording {
     #[cfg(feature = "live")]
     #[tracing::instrument(level = "debug", name = "update", skip_all)]
     pub fn update(&mut self, snapshot: Snapshot) -> Result<(), Error> {
-        let Store::Live(live) = &mut self.store else {
+        if !matches!(self.store, Store::Live(_)) {
             return Err(Error::NotLive);
-        };
-        let previous = std::mem::replace(&mut live.snapshot, snapshot);
-        let advanced = self.advance(Some(&previous));
-        if advanced.is_err()
-            && let Store::Live(live) = &mut self.store
-        {
-            live.snapshot = previous;
         }
-        advanced
+        let fresh = self.read_since(snapshot)?;
+        self.apply(fresh);
+        Ok(())
     }
 
-    /// Brings the tables up to the live snapshot, reading only past what `seen` counts.
-    /// `previous` is the snapshot the tables were brought up to before: a block not yet written
-    /// that it held too is decoded already.
+    /// Reads what `snapshot` holds past what `seen` counts: each channel's pages past those it
+    /// has, the blocks and overview blocks not yet written that the snapshot the tables were
+    /// last brought up to didn't hold, and the annotation parts since.
     #[cfg(feature = "live")]
-    fn advance(&mut self, previous: Option<&Snapshot>) -> Result<(), Error> {
-        let Self {
-            bytes,
-            store,
-            places,
-            blocks,
-            levels,
-            markers,
-            products,
-            length,
-            revision,
-            ..
-        } = self;
-        let Store::Live(live) = store else {
-            unreachable!("advance is for a live recording");
+    fn read_since(&self, snapshot: Snapshot) -> Result<Fresh, Error> {
+        let Store::Live(live) = &self.store else {
+            unreachable!("an update is for a live recording");
         };
         let Live {
-            snapshot,
             refs,
             unwritten,
             rows,
             unwritten_overview,
             seen,
-            changes,
-            promises,
-        } = &mut **live;
-        let d = snapshot.declaration();
-        let stored = d.channels.len();
+            ..
+        } = &**live;
+        // The tables hold the snapshots they took; a recording just made live has taken none.
+        let previous = (self.revision.snapshots > 0).then_some(&live.snapshot);
+        let stored = snapshot.declaration().channels.len();
         let mut fetch = |offset: u64, len: u32| -> Result<Vec<u8>, Error> {
-            Ok(read(&**bytes, offset, len as usize)?)
+            Ok(read(&*self.bytes, offset, len as usize)?)
         };
-
-        // What can fail goes first, so an error leaves the tables as they were: each channel's
-        // pages past those it has, and the blocks and overview blocks not yet written that the
-        // previous snapshot didn't hold.
         let mut fresh_refs = Vec::with_capacity(stored);
         let mut fresh = Vec::with_capacity(stored);
         let mut opens = Vec::with_capacity(stored);
@@ -1351,8 +1373,8 @@ impl Recording {
                 _ => Open::Whole(snapshot.unwritten_block(c, closed)?),
             });
         }
-        let mut fresh_rows = Vec::with_capacity(places.len());
-        let mut fresh_overview = Vec::with_capacity(places.len());
+        let mut fresh_rows = Vec::with_capacity(self.places.len());
+        let mut fresh_overview = Vec::with_capacity(self.places.len());
         for (o, known_rows) in rows.iter().enumerate() {
             let ladder = snapshot.overview(o).expect("an overview for every channel");
             let (mut level_rows, mut level_blocks) = (Vec::new(), Vec::new());
@@ -1397,7 +1419,62 @@ impl Recording {
             written_parts.push(snapshot.decode_part(&row, &frame)?);
         }
         let unwritten_parts = snapshot.unwritten_parts()?;
+        Ok(Fresh {
+            snapshot,
+            refs: fresh_refs,
+            unwritten: fresh,
+            opens,
+            gaps: new_gaps,
+            runs: new_runs,
+            rows: fresh_rows,
+            overview: fresh_overview,
+            written_parts,
+            unwritten_parts,
+        })
+    }
 
+    /// Brings the tables up to the snapshot `read_since` read, and holds it.
+    #[cfg(feature = "live")]
+    fn apply(&mut self, read: Fresh) {
+        let Fresh {
+            snapshot: taken,
+            refs: fresh_refs,
+            unwritten: mut fresh,
+            opens,
+            gaps: new_gaps,
+            runs: new_runs,
+            rows: fresh_rows,
+            overview: fresh_overview,
+            written_parts,
+            unwritten_parts,
+        } = read;
+        let Self {
+            store,
+            places,
+            blocks,
+            levels,
+            markers,
+            products,
+            length,
+            revision,
+            ..
+        } = self;
+        let Store::Live(live) = store else {
+            unreachable!("an update is for a live recording");
+        };
+        let Live {
+            snapshot,
+            refs,
+            unwritten,
+            rows,
+            unwritten_overview,
+            seen,
+            changes,
+            promises,
+        } = &mut **live;
+        *snapshot = taken;
+        let d = snapshot.declaration();
+        let stored = d.channels.len();
         // The gaps and runs since the last snapshot, each channel's count, and the length. A
         // channel's items since then are at or after its promise then, and it was known only to
         // the length, so it changes from the earlier of the two, and from each new gap's start:
@@ -1756,7 +1833,6 @@ impl Recording {
         seen.parts = snapshot.part_count();
         self.extent = OnceLock::new();
         self.sketch_extent = OnceLock::new();
-        Ok(())
     }
 
     /// Ticks a second.
@@ -1860,6 +1936,13 @@ impl Recording {
         self.read_markers().map(|_| ())
     }
 
+    /// The sidecar's aliases of decoded items (ANNOTATIONS.md, "Decoded items"), each with its
+    /// place in sidecar order: a decode resolves each into a marker, and none is one until then.
+    /// Reads the markers as `load_markers` does.
+    pub fn decoded_aliases(&self) -> Result<Vec<(usize, annotations::Pending)>, Error> {
+        Ok(self.read_markers()?.decoded.clone())
+    }
+
     /// Whether the recording has markers, reading nothing: a finished file whose footer places an
     /// annotation bundle, whatever it holds and whether or not it resolves, or one given a
     /// sidecar with any; a live one whose writer has taken any. So a file whose bundle doesn't
@@ -1874,7 +1957,7 @@ impl Recording {
     /// Every marker, a finished file's read from its bundle and parts the first time.
     pub(crate) fn read_markers(&self) -> Result<&Markers, Error> {
         self.markers
-            .get_or_init(|| self.bundled_markers().map_err(|e| e.to_string()))
+            .get_or_init(|| self.bundled_markers().map_err(annotations_cause))
             .as_ref()
             .map_err(|e| Error::Annotations(e.clone()))
     }
@@ -1883,6 +1966,33 @@ impl Recording {
     /// while it is being written.
     pub fn content_id(&self) -> Option<escapement_tickwave_format::header::ContentId> {
         self.finished().map(|f| f.footer().header.content_id)
+    }
+
+    /// Where a finished file's header places its decode record (FORMAT.md, "Decode record"), for
+    /// a reader to fetch with `stored`, its head first: None where it places none, or while the
+    /// file is being written, and why a reader ignores it where the place lies outside the records
+    /// between the preamble and the footer (`auxiliary::decode_place`).
+    pub fn decode_place(
+        &self,
+    ) -> Option<Result<escapement_tickwave_format::decode_record::Place, String>> {
+        let f = self.finished()?;
+        escapement_tickwave_format::auxiliary::decode_place(&f.footer())
+    }
+
+    /// Where the top index places the pages of channel `c`'s block table, as offset and length:
+    /// what a read of its blocks fetches first. None while the file is being written, or for a
+    /// channel without blocks of its own.
+    pub fn block_pages(&self, c: usize) -> Option<Vec<(u64, u32)>> {
+        let footer = self.finished()?.footer();
+        let blocks = footer.channels.get(c)?.blocks.as_ref()?;
+        let top = blocks.levels.last()?;
+        Some(top.iter().map(|e| (e.offset, e.length)).collect())
+    }
+
+    /// `len` of the file's bytes from `offset`, as stored: for a record the view doesn't read
+    /// itself, such as the decode record.
+    pub fn stored(&self, offset: u64, len: usize) -> Result<Vec<u8>, Error> {
+        Ok(read(&*self.bytes, offset, len)?)
     }
 
     /// Its number in this process, which no other recording shares, the same file opened again
@@ -2297,28 +2407,18 @@ mod tests {
     #[test]
     fn an_update_takes_only_what_came_since() {
         let timebase = Ratio::integer(1000).unwrap();
-        let d = Declaration {
+        let d = Declaration::new(
             timebase,
-            channels: vec![DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            }],
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(
+            vec![
+                DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                    .with_source_name("d".into()),
+            ],
+            vec![SourceHeader::new(
                 SourceFormat::Other("crafted".into()),
                 timebase,
             )],
-            title: None,
-            meta: Default::default(),
-            overview_shift: 4,
-            requires: Vec::new(),
-        };
+        )
+        .with_overview_shift(4);
         let mut w = Writer::new(d, WriteOptions::default()).unwrap();
         let mut file = w.take_output();
         let mut rec: Option<Recording> = None;
@@ -2382,46 +2482,81 @@ mod tests {
         }
     }
 
+    /// Where a finished file's header places its decode record between the preamble and the
+    /// footer, its bytes as stored; where it places none, none; and where the place runs past
+    /// the footer or into the preamble, why a reader ignores it.
+    #[test]
+    fn a_decode_record_is_placed_and_its_bytes_read_as_stored() {
+        use escapement_tickwave_format::auxiliary;
+        use escapement_tickwave_format::decode::{DecodeError, Footer};
+        use escapement_tickwave_format::decode_record::{self, Place};
+        use escapement_tickwave_format::header::Auxiliary;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../web/fixtures/identify-swd.tickwave");
+        let plain = std::fs::read(path).unwrap();
+        let mut payload = decode_record::VERSION.to_le_bytes().to_vec();
+        payload.extend([0; 20]);
+        payload.extend([7; 40]);
+        let record = decode_record::record(&payload);
+        let f = Footer::parse(&plain, plain.len() as u64).unwrap();
+        let at = f.trailer.footer_offset as usize;
+        let footer = &plain[at..at + f.trailer.footer_len as usize];
+        let fetch = |at: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
+            Ok(plain[at as usize..at as usize + len as usize].to_vec())
+        };
+        let p = auxiliary::place_decode_record(footer, &f, Some(&record), fetch).unwrap();
+        let file = [&plain[..p.keep as usize], &p.tail].concat();
+        let open = |b: &[u8]| Recording::open(Arc::new(b.to_vec()), Cache::new(1 << 20)).unwrap();
+        assert!(open(&plain).decode_place().is_none());
+        let rec = open(&file);
+        let place = rec.decode_place().unwrap().unwrap();
+        assert_eq!(place.offset, p.keep);
+        let stored = rec.stored(place.offset, place.length as usize).unwrap();
+        assert_eq!(stored, record);
+        let start = rec.finished().unwrap().footer().trailer.footer_offset;
+        for bad in [
+            Place::new(start - place.length + 1, place.length, place.head),
+            Place::new(3, place.length, place.head),
+            Place::new(u64::MAX - 1, place.length, place.head),
+        ] {
+            let f = rec.finished().unwrap();
+            f.footer.write().unwrap().header.auxiliary =
+                Some(Auxiliary::default().with_decode(Some(bad)));
+            let why = rec.decode_place().unwrap().unwrap_err();
+            assert!(why.contains("outside the records"), "{bad:?}: {why}");
+        }
+        assert!(rec.stored(file.len() as u64 - 2, 4).is_err());
+    }
+
     /// A block or overview block not yet written is decoded once, however many snapshots hold
     /// it, and the open block, which changes, in each.
     #[test]
     fn an_update_decodes_a_block_not_yet_written_once() {
         let timebase = Ratio::integer(1000).unwrap();
-        let d = Declaration {
+        let d = Declaration::new(
             timebase,
-            channels: vec![DeclaredChannel {
-                name: "V".into(),
-                source_name: "v".into(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::integer(10).unwrap(),
-                    coding: AnalogCoding::Int(IntCoding::new(32, false)),
-                    significant: None,
-                    phase: None,
-                },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            }],
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(
+            vec![
+                DeclaredChannel::new(
+                    "V".into(),
+                    DeclaredKind::analog(
+                        "V".into(),
+                        Ratio::integer(10).unwrap(),
+                        AnalogCoding::Int(IntCoding::new(32, false)),
+                    ),
+                )
+                .with_source_name("v".into()),
+            ],
+            vec![SourceHeader::new(
                 SourceFormat::Other("crafted".into()),
                 timebase,
             )],
-            title: None,
-            meta: Default::default(),
-            overview_shift: 4,
-            requires: Vec::new(),
-        };
+        )
+        .with_overview_shift(4);
         // A 64 KiB block of 16,384 samples takes eight calls to compress, at 8 KiB a call.
-        let options = WriteOptions {
-            level: 1,
-            block_bytes: 1 << 16,
-            promise_with_items: true,
-            ..WriteOptions::default()
-        };
+        let options = WriteOptions::default()
+            .with_level(1)
+            .with_block_bytes(1 << 16)
+            .with_promise_with_items(true);
         let mut w = Writer::new(d, options).unwrap();
         let file = Arc::new(Mutex::new(w.take_output()));
         w.run(0, 0, 0).unwrap();

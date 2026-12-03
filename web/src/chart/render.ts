@@ -22,6 +22,8 @@ export interface Colours {
   /** A line pattern's dash array; empty for solid. */
   dash(pattern: Pattern | "misread"): string;
   readonly fault: Paint;
+  /** A point's own ring. */
+  readonly ink: Paint;
   readonly captureWidth: number;
   readonly captureOpacity: number;
   readonly fontText: string;
@@ -32,8 +34,6 @@ export interface State {
   readonly x: number | null;
   readonly series: string | null;
   readonly limit: boolean;
-  /** Points to ring: [series id, setting index]. */
-  readonly rings: readonly (readonly [string, number])[];
   /** The sweep's x, while it plays; null once the lines are whole. */
   readonly sweep: number | null;
   /** A share of each end label's characters, while they show; null once whole. */
@@ -87,13 +87,32 @@ export function render(l: Layout, state: State, c: Colours): string {
     out.push(`<text x="${f1(f.x - 9)}" y="${f1(f.y + 4)}" text-anchor="end" ${paint("fill", c.fault)} font-weight="600">${esc(f.text)}</text></g>`);
   }
 
-  for (const [id, i] of state.rings) {
-    const p = l.series.find((s) => s.series.id === id)?.placed.find((q) => q.index === i);
-    if (p) out.push(`<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="9" fill="none" stroke="currentColor" stroke-width="2"/>`);
+  // A point's own ring says how it was measured, so it stays whatever is picked, and fades with its
+  // series. Its own group, apart from the picked and cited rings below.
+  const marked: string[] = [];
+  for (const s of l.series) {
+    const dim = state.series !== null && state.series !== s.series.id ? ' opacity=".2"' : "";
+    for (const p of s.placed) {
+      if (!p.point.ring || (state.sweep !== null && state.sweep < p.x)) continue;
+      marked.push(`<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="8" fill="none" ${paint("stroke", c.ink)} stroke-width="1"${dim}/>`);
+    }
   }
+  if (marked.length) out.push(`<g class="tw-marked">${marked.join("")}</g>`);
+
   if (state.x !== null) {
     const x = l.xs[state.x];
     out.push(`<line x1="${f1(x)}" x2="${f1(x)}" y1="${l.top}" y2="${f1(l.bottom)}" stroke="currentColor" stroke-opacity=".35"/>`);
+  }
+  return out.join("");
+}
+
+/** The rings that pick points out, a highlight's or a reference's, each [series id, setting index],
+ * as markup over the plot `l` lays out. */
+export function rings(l: Layout, points: readonly (readonly [string, number])[]): string {
+  const out: string[] = [];
+  for (const [id, i] of points) {
+    const p = l.series.find((s) => s.series.id === id)?.placed.find((q) => q.index === i);
+    if (p) out.push(`<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="9" fill="none" stroke="currentColor" stroke-width="2"/>`);
   }
   return out.join("");
 }

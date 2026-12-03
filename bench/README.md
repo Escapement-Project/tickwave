@@ -2,9 +2,9 @@
 
 This harness times tickwave's Rust decoder, compiled to WebAssembly (WASM), against JavaScript
 decoders on real recordings, in Chromium and Firefox. `RESULTS.md` has the numbers and what they
-mean. This file says how to get them again.
+mean.
 
-`pages-range/` is not part of this harness. It is a separate check that GitHub Pages serves byte
+`pages-range/` isn't part of this harness. It's a separate check that GitHub Pages serves byte
 ranges unchanged, with its own `RESULTS.md`.
 
 ## What is here
@@ -40,10 +40,10 @@ The decoders:
 | `probe-libzstd` | `dec/probe-libzstd` | `bench/libzstd --features probe`: inflate and parse timed apart |
 | `probe-ruzstd` | `dec/probe-ruzstd` | the same with escapement-tickwave-format's ruzstd `inflate` (`--no-default-features --features probe`) |
 
-The `ruzstd` labels date from when escapement-tickwave-wasm decoded with ruzstd. Since 3d17dd1 it
-decodes with libzstd, so `ruzstd-full`, `ruzstd` and `ruzstd#2` decode with libzstd too.
-`probe-ruzstd` is the only WASM build here that still decodes with ruzstd. The report and
-`RESULTS.md` call the crate tickwave-wasm, its name when they were measured.
+Three labels don't say what they run: `ruzstd-full`, `ruzstd` and `ruzstd#2` decode with libzstd, as
+escapement-tickwave-wasm does (3d17dd1 moved it from ruzstd). `probe-ruzstd` is the only WASM build
+here that decodes with ruzstd. The report and `RESULTS.md` call the crate tickwave-wasm, its name
+when they were measured.
 
 ## Needs
 
@@ -52,11 +52,11 @@ decodes with libzstd, so `ruzstd-full`, `ruzstd` and `ruzstd#2` decode with libz
 - clang with a wasm32 target, for zstd-sys to compile libzstd. On the machine the results come from,
   cc-rs found clang and an archiver (`llvm-ar`) with no configuration.
 - Node 24 or later, which runs the TypeScript scripts directly, and npm.
-- The converted recordings, which are not in this repository: the six `RESULTS.md` lists, as
+- The converted recordings, which aren't in this repository: the six `RESULTS.md` lists, as
   `<name>.1024.tickwave`, and `identify-swd.tickwave`, a small recording the correctness checks also
-  cover. `reference.sh` and `scripts/serve.ts` read them from the folder the `CONVERTED`
-  environment variable names, and refuse to start without it. So do `run.ts`, `smoke.ts` and
-  `cold-check.ts`, which start the server.
+  cover. `reference.sh` and `scripts/serve.ts` read them from the folder the `CONVERTED` environment
+  variable names, and refuse to start without it. So do `run.ts`, `smoke.ts` and `cold-check.ts`,
+  which start the server.
 
 ## Rerun everything
 

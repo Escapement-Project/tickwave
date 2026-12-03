@@ -1,13 +1,19 @@
 // The annotation lane: spans as brackets, points as ticks, each with its label where it fits.
 // Brackets take lanes first, in order of start, so a long label never pushes a later bracket out.
 // Then each label goes in the room its lane leaves around its bracket: whole if it fits, cut with
-// an ellipsis if not, and left off when fewer than six characters would show. A bracket with no free lane is not drawn.
+// an ellipsis if not, and left off when fewer than six characters would show. A bracket with no
+// free lane is not drawn.
+
+import { elide } from "./fit.ts";
 
 export interface NoteIn {
   readonly id: string;
   readonly start: number;
   readonly end: number | null;
   readonly label: string | null;
+  /** Where the note takes its lane and its label, as a point there, whatever its span: an alias of
+   * a decoded item, at its anchor in every state. Its bracket is still drawn over its span. */
+  readonly at?: number;
 }
 
 export interface NoteOut {
@@ -26,21 +32,6 @@ export interface NoteOut {
   readonly right: number;
 }
 
-const ELLIPSIS = "…";
-
-/** The longest prefix of `text` that, with an ellipsis, fits `room`; null below `least` characters. */
-export function elide(text: string, room: number, measure: (s: string) => number, least = 6): string | null {
-  if (measure(text) <= room) return text;
-  let lo = 0;
-  let hi = text.length;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (measure(text.slice(0, mid).trimEnd() + ELLIPSIS) <= room) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo >= least ? text.slice(0, lo).trimEnd() + ELLIPSIS : null;
-}
-
 export function layoutNotes(
   notes: readonly NoteIn[],
   toX: (tick: number) => number,
@@ -52,15 +43,16 @@ export function layoutNotes(
 ): NoteOut[] {
   // Pass 1: brackets into lanes.
   const lastRight = new Array<number>(lanes).fill(-Infinity);
-  const placed: { n: NoteIn; lane: number; x0: number; x1: number; point: boolean }[] = [];
+  const placed: { n: NoteIn; lane: number; x0: number; x1: number; point: boolean; ax: number | null }[] = [];
   for (const n of notes) {
     const a = toX(n.start);
     const b = n.end === null ? a : toX(n.end);
-    if (b < left || a > right) continue;
+    const ax = n.at === undefined ? null : toX(n.at);
+    if ((ax ?? b) < left || (ax ?? a) > right) continue;
     const point = n.end === null;
     const x0 = Math.max(a, left);
     const x1 = Math.min(b, right);
-    const lo = point ? x0 - 2 : x0;
+    const lo = ax !== null ? ax - 2 : point ? x0 - 2 : x0;
     // Brackets may touch: one span often ends at the tick the next starts. Of the free lanes,
     // take the one free longest, so the labels to come get the most room.
     let best = -1;
@@ -68,8 +60,8 @@ export function layoutNotes(
       if (lastRight[lane] <= lo + 0.5 && (best < 0 || lastRight[lane] < lastRight[best])) best = lane;
     }
     if (best >= 0) {
-      lastRight[best] = point ? x0 + 2 : x1;
-      placed.push({ n, lane: best, x0, x1, point });
+      lastRight[best] = ax !== null ? ax + 2 : point ? x0 + 2 : x1;
+      placed.push({ n, lane: best, x0, x1, point, ax });
     }
   }
   // Pass 2: labels into the room between neighbours in the same lane.
@@ -77,23 +69,27 @@ export function layoutNotes(
   for (let lane = 0; lane < lanes; lane++) {
     const row = placed.filter((p) => p.lane === lane);
     let used = left - gap;
+    // A note at an anchor takes its room there, as a point.
+    const startOf = (q: (typeof row)[number]) => (q.ax !== null ? q.ax - 2 : q.point ? q.x0 - 2 : q.x0);
     row.forEach((p, i) => {
-      const nextLeft = i + 1 < row.length ? (row[i + 1].point ? row[i + 1].x0 - 2 : row[i + 1].x0) : right + gap;
+      const nextLeft = i + 1 < row.length ? startOf(row[i + 1]) : right + gap;
       const lo = used + gap;
       const hi = nextLeft - gap;
-      const bracketLeft = p.point ? p.x0 - 2 : p.x0;
-      const bracketRight = p.point ? p.x0 + 2 : p.x1;
+      const anchored = p.ax !== null;
+      const px = p.ax ?? p.x0;
+      const bracketLeft = anchored ? px - 2 : p.point ? p.x0 - 2 : p.x0;
+      const bracketRight = anchored ? px + 2 : p.point ? p.x0 + 2 : p.x1;
       let label: string | null = null;
-      let labelX = p.x0;
+      let labelX = px;
       if (p.n.label) {
-        if (p.point) {
+        if (p.point || anchored) {
           // A point's label sits to its right, or to its left where there is no room.
           const w = measure(p.n.label);
-          if (p.x0 + 4 + w <= Math.min(hi, right)) [label, labelX] = [p.n.label, p.x0 + 4];
-          else if (p.x0 - 4 - w >= Math.max(lo, left)) [label, labelX] = [p.n.label, p.x0 - 4 - w];
+          if (px + 4 + w <= Math.min(hi, right)) [label, labelX] = [p.n.label, px + 4];
+          else if (px - 4 - w >= Math.max(lo, left)) [label, labelX] = [p.n.label, px - 4 - w];
           else {
-            const cut = elide(p.n.label, Math.min(hi, right) - p.x0 - 4, measure);
-            if (cut) [label, labelX] = [cut, p.x0 + 4];
+            const cut = elide(p.n.label, Math.min(hi, right) - px - 4, measure);
+            if (cut) [label, labelX] = [cut, px + 4];
           }
         } else {
           const room = Math.min(hi, right) - Math.max(lo, left);

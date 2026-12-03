@@ -113,6 +113,23 @@ impl Recording {
         Ok(out)
     }
 
+    /// Where channel `c`'s blocks holding any axis tick of [from, to) lie in the file, each its
+    /// offset and length: for a reader that fetches them ahead of reading them. Reads the index
+    /// pages that list them, as reading the blocks would.
+    pub fn block_ranges(&self, c: usize, from: i64, to: i64) -> Result<Vec<(u64, u32)>, Error> {
+        let cancel = AtomicBool::new(false);
+        let r = Reading::new(&cancel);
+        let mut out = vec![];
+        for b in self.blocks_covering(&r, c, from, to)? {
+            // A live recording's unwritten blocks are in memory, not the file.
+            #[cfg_attr(not(feature = "live"), expect(irrefutable_let_patterns))]
+            if let BlockFrom::Frame(f) = b.from {
+                out.push((f.row.offset, f.row.length));
+            }
+        }
+        Ok(out)
+    }
+
     /// The pages at depth 0 of channel `o`'s `table` that hold entries of `keys`, its directory
     /// pages on the way read through the cache.
     pub(crate) fn pages(
@@ -349,6 +366,15 @@ impl Recording {
             return Ok(self.edges_in(&r, channel, &place, from, to)?.1.len() as u64);
         }
         Ok(self.edges_before(&r, channel, to)? - self.edges_before(&r, channel, from)?)
+    }
+
+    /// How many edges digital channel `channel` has in all, from a finished file's header, with
+    /// nothing read; None while live, and for a channel the header counts none for.
+    pub fn edge_total(&self, channel: usize) -> Option<u64> {
+        match &self.finished()?.footer().header.channels.get(channel)?.data {
+            HeaderKind::Digital { edges, .. } => Some(*edges),
+            _ => None,
+        }
     }
 
     /// How many of finished digital channel `c`'s edges lie before tick `t`.

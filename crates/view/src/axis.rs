@@ -3,7 +3,6 @@
 //! web/src/render/axis.ts.
 
 use escapement_tickwave_format::model::Ratio;
-use num_bigint::BigInt;
 
 use crate::readouts::{TIME_UNITS, Unit, format_scaled, unit_for};
 
@@ -70,12 +69,12 @@ pub fn time_axis(
                 continue;
             }
             let s = s as i64;
-            let biggest = BigInt::from(m0.unsigned_abs().max(m1.unsigned_abs())) * s;
-            let unit = unit_for(&biggest, e, TIME_UNITS);
+            let biggest = i128::from(m0.unsigned_abs().max(m1.unsigned_abs())) * i128::from(s);
+            let unit = unit_for(biggest, e, TIME_UNITS);
             let mut ticks = Vec::new();
             let mut widest = 0.0f64;
             for m in m0..=m1 {
-                let label = format_scaled(&(BigInt::from(m) * s), e, TIME_UNITS, Some(unit));
+                let label = format_scaled(i128::from(m) * i128::from(s), e, TIME_UNITS, Some(unit));
                 let w = measure(&label);
                 widest = crate::js::max(widest, f64::from(w));
                 let tick = m as f64 * step_ticks;

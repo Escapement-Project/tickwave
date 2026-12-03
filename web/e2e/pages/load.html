@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The loader</title>
+<!--
+  Elements tickwave-load.js loads as they near the view: a view and a reference past the first
+  spacer, charts past the second. The page's own rules for the charts' room come after the loader's,
+  which it puts first in the head.
+-->
+<link rel="stylesheet" href="/dist/site/tokens.css">
+<style>
+body { margin: 0; padding: 20px; background: var(--page); color: var(--ink); font: 400 15px/1.5 var(--font-text); }
+.spacer { height: 2400px; }
+figure { margin: 0 0 20px; width: 620px; }
+/* A plot height stated through the property, as the Escapement site's Figure 1 has it. */
+#sized { --tickwave-chart-height: 250px; }
+/* A rule of no specificity, as the loader's are: placed after them, it wins. */
+:where(#pinned)::before { height: 120px; }
+/* The element's own height, set by a rule that has specificity. */
+#tall { height: 200px; overflow: clip; }
+</style>
+<script type="module" src="/dist/tickwave-load.js"></script>
+</head>
+<body>
+<p id="top">Nothing here asks for tickwave until the reader scrolls.</p>
+<div class="spacer"></div>
+<tickwave-view id="v" src="/fixtures/identify-swd.tickwave" annotations="/fixtures/identify-swd.annotations.toml"><span slot="title">identify-swd.tickwave</span><span slot="facts">524 ms; 2 channels: SWCLK, SWDIO; 4.6 KiB</span></tickwave-view>
+<p>It reads <tickwave-ref for="v" annotation="dpidr-read">the debug port's ID register</tickwave-ref>.</p>
+<div class="spacer"></div>
+<figure><tickwave-chart id="sized" src="/fixtures/figure1.chart.json" sweep="off"></tickwave-chart></figure>
+<figure><tickwave-chart id="pinned" src="/fixtures/figure1.chart.json" sweep="off"></tickwave-chart></figure>
+<figure><tickwave-chart id="tall" src="/fixtures/figure1.chart.json" sweep="off"></tickwave-chart></figure>
+</body>
+</html>

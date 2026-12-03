@@ -21,6 +21,8 @@ export interface Palette {
   readonly page: string;
   /** Ink at 12 %: what the pointer is on. */
   readonly wash: string;
+  /** The page's attention ink, `--attention-ink`: a decoded item's condition. */
+  readonly attention: string;
   /** The traces: the series colour, else the recording's stored colour, else ink. */
   readonly trace: string;
   /** Whether the page's face is its night one: its page colour darker than its ink. */
@@ -81,6 +83,7 @@ const FALLBACK: Record<string, string> = {
   "--hair": "color-mix(in srgb, CanvasText 22%, Canvas)",
   "--rule": "GrayText",
   "--page": "Canvas",
+  "--attention-ink": "CanvasText",
 };
 
 /** Whether `page` is darker than `ink`, by their relative luminance. */
@@ -137,6 +140,7 @@ export function resolvePalette(probe: HTMLElement, series: string | null, stored
     page,
     night,
     wash: read(`var(--wash, color-mix(in srgb, ${inkExpr} 12%, transparent))`, "rgba(0, 0, 0, 0.12)"),
+    attention: token("--attention-ink"),
     trace: read(seriesExpr, ink),
     fontText: font("var(--font-text, system-ui, sans-serif)"),
     fontFigures: font("var(--font-figures, ui-monospace, monospace)"),

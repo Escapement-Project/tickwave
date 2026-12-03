@@ -1,10 +1,15 @@
 //! Small recordings and writers for the instruction-count benches in `benches/`, each one
 //! pattern that has cost a round of measurement on full-size captures: a query over verge's
 //! layout, statistics that sum each sample, markers by range, a block whose edge step shrinks
-//! late, a long idle span, a snapshot with marker lines pending, and repair of a cut file.
+//! late, a long idle span, a snapshot with marker lines pending, repair of a cut file, and edges
+//! read back from lines that toggle at irregular times.
 //!
 //! A recording is written once into the directory a bench names (its `CARGO_TARGET_TMPDIR`) and
 //! read from there after, so only the first run pays for writing it, under Valgrind.
+//!
+//! The bench crate's layout here (`declaration`, `edges`, `codes`, `marker`) is also what view's
+//! `synth` example and egui's demo write. The `seek_budget` example's SWD and cJTAG wires, and the
+//! decode bench's cJTAG, come from here too.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -18,53 +23,35 @@ use escapement_tickwave_format::header::{
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
 
-/// Verge's source: 96 MHz.
+/// The source's clock, 96 MHz: the bench crate's own. Verge's energy stream runs at 150 MHz.
 pub const CLOCK_HZ: u64 = 96_000_000;
-/// Pairs a second in verge's layout here.
+/// Samples a second in the bench crate's layout.
 pub const RATE: u64 = 100_000;
 /// DIO0's channel.
 pub const DIO0: usize = 4;
 
-/// Verge's layout: V and I, u32 codes in mV and nA, a pair every `period` ticks; their product P;
-/// `range`, `under_range` and DIO0 to DIO3. The finest overview level by the recorder's rule.
+/// The bench crate's layout, with V and I samples, a range flag, `under_range` and DIO lanes, as
+/// verge's energy captures have when they record DIO pins: V and I u32 codes in mV and nA, a sample
+/// every `period` ticks; their product P; `range`, `under_range` and DIO0 to DIO3. The finest
+/// overview level by the recorder's rule.
 pub fn declaration(period: Ratio) -> Declaration {
     let timebase = Ratio::integer(CLOCK_HZ).unwrap();
-    let int = |den| {
-        AnalogCoding::Int(IntCoding {
-            scale: Exact::new(1, den),
-            ..IntCoding::new(32, false)
-        })
+    let int = |den| AnalogCoding::Int(IntCoding::new(32, false).with_scale(Exact::new(1, den)));
+    let analog = |name: &str, unit: &str, coding| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(unit.into(), period, coding).with_significant(Some(4)),
+        )
+        .with_source_name(name.to_lowercase())
     };
-    let analog = |name: &str, unit: &str, coding| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: unit.into(),
-            period,
-            coding,
-            significant: Some(4),
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    };
-    let digital = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |name: &str| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
     };
     let ticks = period.num() as f64 / period.den() as f64;
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("V", "V", int(1000)),
             analog("I", "A", int(1_000_000_000)),
             digital("range"),
@@ -74,19 +61,16 @@ pub fn declaration(period: Ratio) -> Declaration {
             digital("DIO2"),
             digital("DIO3"),
         ],
-        derived: vec![Derived::multiply("P", "W", "I", "V")],
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("verge-energy".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: ((1024.0 * ticks).log2().round() as u8).min(24),
-        requires: Vec::new(),
-    }
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_overview_shift(((1024.0 * ticks).log2().round() as u8).min(24))
 }
 
-/// synth.rs's digital edges in second `s`, in order: (tick, channel).
+/// The digital channels' edges in second `s`, in order: (tick, channel).
 pub fn edges(s: u64) -> Vec<(i64, usize)> {
     let second = (s * CLOCK_HZ) as i64;
     let mut out = Vec::new();
@@ -98,9 +82,11 @@ pub fn edges(s: u64) -> Vec<(i64, usize)> {
             t += period;
         }
     };
+    // DIO0 a 10 Hz square wave, DIO1 1 Hz, DIO2 a 1 ms pulse every 250 ms.
     every(4, CLOCK_HZ / 10, CLOCK_HZ / 20);
     every(5, CLOCK_HZ, CLOCK_HZ / 2);
     every(6, CLOCK_HZ / 4, CLOCK_HZ / 1000);
+    // range: high for 7 s of every 13; under_range a 1 ms pulse every 3 s; DIO3 every 30 s.
     if s.is_multiple_of(13) || s % 13 == 7 {
         out.push((second, 2));
     }
@@ -108,8 +94,28 @@ pub fn edges(s: u64) -> Vec<(i64, usize)> {
         out.push((second + 1000, 3));
         out.push((second + 1000 + CLOCK_HZ as i64 / 1000, 3));
     }
+    if s % 30 == 29 {
+        out.push((second + CLOCK_HZ as i64 / 2, 7));
+    }
     out.sort();
     out
+}
+
+/// The xorshift state `codes` steps, before the first sample.
+pub const NOISE: u64 = 0x2545_f491_4f6c_dd1d;
+
+/// The V and I codes of a sample in second `s`, the xorshift `noise` stepped once: about 3.3 V with
+/// a few mV of noise, and 1 to 50 mA in steps every 5 s with a few µA of noise.
+pub fn codes(s: u64, noise: &mut u64) -> (u64, u64) {
+    let x = noise;
+    *x ^= *x << 13;
+    *x ^= *x >> 7;
+    *x ^= *x << 17;
+    let step = (s / 5) % 10;
+    (
+        3300 - step + (*x & 7),
+        1_000_000 + step * 5_000_000 + ((*x >> 8) & 0xfff),
+    )
 }
 
 /// A marker line as verge writes one, `number` from 1.
@@ -126,7 +132,7 @@ pub fn marker(number: u64, start: i64) -> serde_json::Map<String, serde_json::Va
     m
 }
 
-/// A writer of verge's layout, its runs begun at tick 0, and what it has written so far.
+/// A writer of the bench crate's layout, its runs begun at tick 0, and what it has written so far.
 pub struct Synth {
     pub writer: Writer,
     pub file: Vec<u8>,
@@ -138,22 +144,16 @@ pub struct Synth {
 }
 
 impl Synth {
-    /// `rate` pairs a second, one every `period` ticks, at zstd `level`.
+    /// `rate` samples a second, one every `period` ticks, at zstd `level`.
     pub fn new(period: Ratio, rate: u64, level: i32) -> Self {
         Self::declared(declaration(period), period, rate, level)
     }
 
-    /// `new`'s, with `declaration`, verge's layout at that `period` changed as a caller needs.
+    /// `new`'s, with `declaration`, the bench crate's layout at that `period` changed as a caller
+    /// needs.
     pub fn declared(declaration: Declaration, period: Ratio, rate: u64, level: i32) -> Self {
-        let mut writer = Writer::new(
-            declaration,
-            WriteOptions {
-                level,
-                block_bytes: 1 << 20,
-                ..WriteOptions::default()
-            },
-        )
-        .unwrap();
+        let mut writer =
+            Writer::new(declaration, WriteOptions::default().with_level(level)).unwrap();
         let file = writer.take_output();
         writer.run(0, 0, 0).unwrap();
         writer.run(1, 0, 0).unwrap();
@@ -163,12 +163,12 @@ impl Synth {
             period,
             rate,
             pairs: 0,
-            noise: 0x2545_f491_4f6c_dd1d,
+            noise: NOISE,
             markers: 0,
         }
     }
 
-    /// Second `s`'s pairs, synth's edges where `with_edges`, `markers` markers spread over it,
+    /// Second `s`'s samples, its edges where `with_edges`, `markers` markers spread over it,
     /// and the flush at its end.
     pub fn second(&mut self, s: u64, with_edges: bool, markers: u64) {
         let mut due = if with_edges { edges(s) } else { Vec::new() }
@@ -190,7 +190,7 @@ impl Synth {
         self.file.extend(w.take_output());
     }
 
-    /// The first `n` pairs of second `s`, with synth's edges up to the last of them where
+    /// The first `n` samples of second `s`, with its edges up to the last of them where
     /// `with_edges`, as a recorder's batch: no flush.
     pub fn batch(&mut self, s: u64, n: u64, with_edges: bool) {
         let mut due = if with_edges { edges(s) } else { Vec::new() }
@@ -202,7 +202,7 @@ impl Synth {
         self.file.extend(self.writer.take_output());
     }
 
-    /// The next pair of second `s`, after the edges in `due` up to its tick.
+    /// The next sample of second `s`, after the edges in `due` up to its tick.
     fn pair(&mut self, s: u64, due: &mut std::iter::Peekable<std::vec::IntoIter<(i64, usize)>>) {
         let w = &mut self.writer;
         let tick = (u128::from(self.pairs) * u128::from(self.period.num())
@@ -213,42 +213,29 @@ impl Synth {
             w.edge(c, t).unwrap();
             due.next();
         }
-        let x = &mut self.noise;
-        *x ^= *x << 13;
-        *x ^= *x >> 7;
-        *x ^= *x << 17;
-        let step = (s / 5) % 10;
-        w.sample(0, 3300 - step + (*x & 7)).unwrap();
-        w.sample(1, 1_000_000 + step * 5_000_000 + ((*x >> 8) & 0xfff))
-            .unwrap();
+        let (mv, na) = codes(s, &mut self.noise);
+        w.sample(0, mv).unwrap();
+        w.sample(1, na).unwrap();
         self.pairs += 1;
     }
 
     /// The whole file, finished `seconds` in.
     pub fn finish(self, seconds: u64) -> Vec<u8> {
-        self.finish_bundled(
-            seconds,
-            Some(Bundle::Generated {
-                stem: "bench".into(),
-            }),
-        )
+        self.finish_bundled(seconds, Some(Bundle::generated("bench".into())))
     }
 
     /// The whole file, finished `seconds` in, `bundle` in it.
     pub fn finish_bundled(mut self, seconds: u64, bundle: Option<Bundle>) -> Vec<u8> {
         let length = (seconds * CLOCK_HZ) as i64;
-        let finish = Finish {
-            bundle,
-            ..Finish::default()
-        };
+        let finish = Finish::default().with_bundle(bundle);
         let finished = self.writer.finish(length, &[length; 6], finish).unwrap();
         self.file.extend(finished.tail);
         self.file
     }
 }
 
-/// A sidecar for verge's layout naming the recording `id`: two roles, probe and target, target
-/// dashed 2 and 1, painting I and DIO0 to DIO3 over four spans from 4.2 s to 5.9 s.
+/// A sidecar for the bench crate's layout naming the recording `id`: two roles, probe and target,
+/// target dashed 2 and 1, painting I and DIO0 to DIO3 over four spans from 4.2 s to 5.9 s.
 fn painted(id: &str) -> String {
     let mut toml = format!(
         "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n\
@@ -278,23 +265,346 @@ fn painted(id: &str) -> String {
 /// The recordings the benches read.
 #[derive(Clone, Copy, Debug)]
 pub enum Capture {
-    /// Verge's layout, 10 s at 100k pairs a second, synth's edges, a marker a second.
+    /// The bench crate's layout, 10 s at 100k samples a second, `edges`'s edges, a marker a second.
     Verge,
-    /// The same, 2 s, with V and I a pair every 937.5 ticks, 102,400 a second: a grid of half
+    /// The same, 2 s, with a sample of V and I every 937.5 ticks, 102,400 a second: a grid of half
     /// ticks, so a window's statistics sum each sample one by one rather than taking the
     /// overview's buckets.
     HalfTicks,
-    /// 36 s at 1,000 pairs a second and 1,000 markers a second: 36,000 markers.
+    /// 36 s at 1,000 samples a second and 1,000 markers a second: 36,000 markers.
     Markers,
-    /// 10 s at 1,000 pairs a second and 1,000 markers a second, cut to its first 60 % of bytes.
+    /// 10 s at 1,000 samples a second and 1,000 markers a second, cut to its first 60 % of bytes.
     CutMarkers,
-    /// 1 s at 1,000 pairs a second, DIO0 an edge every 96 ticks: a million edges, a 500 kHz
+    /// 1 s at 1,000 samples a second, DIO0 an edge every 96 ticks: a million edges, a 500 kHz
     /// clock. DIO0's finest level is 2^13, the converter's rule's for it (about 64 edges a
     /// bucket), where a live recorder would give it the recording's.
     Clock,
     /// `Verge` with no markers and a sidecar bundled that paints I and the DIO lanes in two
     /// roles, one dashed, over four spans from 4.2 s to 5.9 s.
     Painted,
+    /// SWD on SWCLK and SWDIO at 1 GHz, built like the web's swd-long fixture: SELECT, CSW and
+    /// TAR written, then `SWD_READS` transfers from tick 10. But every transfer is a read of DRW,
+    /// 48 bits, on a steady bit of `SWD_PERIOD` ticks: no RDBUFF pairs, no wandering clock.
+    SwdLong,
+    /// D0 alone of `stamps`, at `LINES_HZ`: a million edges at intervals of 1 to 127 ticks.
+    Irregular,
+    /// D0 to D7 of `stamps`, at `LINES_HZ`: about 4.5 million edges, D0's at every timestamp and
+    /// most timestamps holding edges of several lines.
+    Shared,
+}
+
+/// Irregular's and Shared's timebase: 1 GHz.
+pub const LINES_HZ: u64 = 1_000_000_000;
+/// How many timestamps `stamps` draws.
+pub const STAMPS: usize = 1_000_000;
+/// Shared's lines.
+pub const SHARED_LINES: usize = 8;
+
+/// splitmix64's next output from `state`.
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// `STAMPS` timestamps from a fixed seed, each 1 to 127 ticks after the one before (the first
+/// after tick 0), uniformly, with the lines that toggle at each: bit `c` for D`c`, D0 at every
+/// one and each of D1 to D7 with probability 1/2.
+pub fn stamps() -> Vec<(i64, u8)> {
+    let mut state = 0x2026_1201;
+    let mut t = 0;
+    (0..STAMPS)
+        .map(|_| {
+            let x = splitmix64(&mut state);
+            t += 1 + ((x >> 8) % 127) as i64;
+            (t, x as u8 | 1)
+        })
+        .collect()
+}
+
+/// D0 to D`lines - 1`'s edges in `stamps`, each line's in order.
+pub fn lines_of(stamps: &[(i64, u8)], lines: usize) -> Vec<Vec<i64>> {
+    (0..lines)
+        .map(|c| {
+            (stamps.iter())
+                .filter(|s| s.1 >> c & 1 == 1)
+                .map(|s| s.0)
+                .collect()
+        })
+        .collect()
+}
+
+/// Clock's DIO0: an edge every 96 ticks through its second.
+pub fn clock_edges() -> impl Iterator<Item = i64> {
+    (0..CLOCK_HZ as i64 / 96).map(|k| k * 96)
+}
+
+/// Digital lines `names` of one source at `hz`, each low at its start, the finest overview level
+/// 2^`shift` ticks.
+pub fn digital_declaration(names: &[&str], hz: u64, source: &str, shift: u8) -> Declaration {
+    let timebase = Ratio::integer(hz).unwrap();
+    Declaration::new(
+        timebase,
+        (names.iter())
+            .map(|&name| {
+                DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+                    .with_source_name(name.to_lowercase())
+            })
+            .collect(),
+        vec![SourceHeader::new(
+            SourceFormat::Other(source.into()),
+            timebase,
+        )],
+    )
+    .with_overview_shift(shift)
+}
+
+/// A finished recording of `lines`' edges, a line a channel of `declaration`, ending at `end`.
+/// The edges go in by tick, a lower channel's first at one tick, each new tick promised first so
+/// a block closes once it reaches its target.
+pub fn digital_file(declaration: Declaration, lines: &[Vec<i64>], end: i64) -> Vec<u8> {
+    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+    let mut file = w.take_output();
+    let mut next = vec![0; lines.len()];
+    let mut promised = i64::MIN;
+    while let Some((t, c)) = (0..lines.len())
+        .filter_map(|c| Some((*lines[c].get(next[c])?, c)))
+        .min()
+    {
+        if t > promised {
+            w.promise(t).unwrap();
+            promised = t;
+        }
+        w.edge(c, t).unwrap();
+        next[c] += 1;
+    }
+    file.extend(w.take_output());
+    file.extend(
+        &w.finish(end, &vec![end; lines.len()], Finish::default())
+            .unwrap()
+            .tail,
+    );
+    file
+}
+
+/// D0 to D`lines - 1` of `stamps` at `LINES_HZ`, ending 10 ticks after the last timestamp. The
+/// finest overview level holds about 64 of D0's edges a bucket, as the converter's rule has it.
+fn stamps_file(lines: usize) -> Vec<u8> {
+    let stamps = stamps();
+    let names: Vec<String> = (0..lines).map(|c| format!("D{c}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let end = stamps.last().map_or(0, |s| s.0) + 10;
+    let d = digital_declaration(&names, LINES_HZ, "bench", 12);
+    digital_file(d, &lines_of(&stamps, lines), end)
+}
+
+/// SwdLong's reads of DRW.
+pub const SWD_READS: u32 = 4000;
+/// SwdLong's ticks a bit: SWD at 4 MHz, at 1 GHz.
+pub const SWD_PERIOD: i64 = 250;
+/// SwdLong's bits before its first read: the three writes and the idle before them.
+pub const SWD_BEFORE: i64 = 8 + 3 * 48;
+
+/// An SWD transfer's bits, one turnaround cycle and an OK acknowledge, then two idle bits: 48 in
+/// all.
+fn swd_transfer(bits: &mut Vec<bool>, ap: bool, read: bool, addr: u32, data: u32) {
+    let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);
+    let parity = ap ^ read ^ a2 ^ a3;
+    bits.extend([true, ap, read, a2, a3, parity, false, true]);
+    bits.extend([true, true, false, false]);
+    if !read {
+        bits.push(true);
+    }
+    bits.extend((0..32).map(|k| data >> k & 1 == 1));
+    bits.push(data.count_ones() % 2 == 1);
+    if read {
+        bits.push(true);
+    }
+    bits.extend([false, false]);
+}
+
+/// The bits of SWD writing SELECT, CSW and TAR, then reading DRW `reads` times, idle before and
+/// after.
+fn swd_bits(reads: u32) -> Vec<bool> {
+    let mut bits = vec![false; 8];
+    swd_transfer(&mut bits, false, false, 0x8, 0);
+    swd_transfer(&mut bits, true, false, 0x0, 0x2300_0012);
+    swd_transfer(&mut bits, true, false, 0x4, 0x2000_0000);
+    for k in 0..reads {
+        swd_transfer(&mut bits, true, true, 0xC, k.wrapping_mul(2_654_435_761));
+    }
+    bits.extend([false; 8]);
+    bits
+}
+
+/// SwdLong's SWCLK and SWDIO edges, and its end: `swd_bits` a bit every `SWD_PERIOD` ticks from
+/// tick 10, SWDIO set at a bit's start and SWCLK rising halfway through it and falling at its end.
+pub fn swd_long_lines() -> ([Vec<i64>; 2], i64) {
+    let mut lines = [Vec::new(), Vec::new()];
+    let mut level = false;
+    let bits = swd_bits(SWD_READS);
+    for (k, &b) in bits.iter().enumerate() {
+        let at = 10 + k as i64 * SWD_PERIOD;
+        if b != level {
+            lines[1].push(at);
+            level = b;
+        }
+        lines[0].extend([at + SWD_PERIOD / 2, at + SWD_PERIOD]);
+    }
+    (lines, 10 + (bits.len() as i64 + 1) * SWD_PERIOD)
+}
+
+fn swd_long() -> Vec<u8> {
+    let (lines, end) = swd_long_lines();
+    let d = digital_declaration(&["SWCLK", "SWDIO"], 1_000_000_000, "swd", 6);
+    digital_file(d, &lines, end)
+}
+
+/// `swd_wires`'s timebase: a bit every 4 ticks is SWD at 10 MHz.
+pub const SWD_WIRES_HZ: u64 = 40_000_000;
+
+/// SWD on SWCLK and SWDIO, a bit every 4 ticks from tick 8: a line reset, DPIDR read, SELECT, CSW
+/// and TAR written, then DRW to `transfers` transfers in all, every third a read. Their edges,
+/// SWDIO set at a bit's start and SWCLK rising halfway through it and falling at its end, and the
+/// end, 8 ticks after the last bit.
+pub fn swd_wires(transfers: u32) -> ([Vec<i64>; 2], i64) {
+    let mut bits = vec![true; 60];
+    bits.extend([false; 8]);
+    swd_transfer(&mut bits, false, true, 0x0, 0x2ba0_1477);
+    swd_transfer(&mut bits, false, false, 0x8, 0);
+    swd_transfer(&mut bits, true, false, 0x0, 0x2300_0012);
+    swd_transfer(&mut bits, true, false, 0x4, 0x2000_0000);
+    for k in 4..transfers {
+        let data = k.wrapping_mul(2_654_435_761);
+        swd_transfer(&mut bits, true, k % 3 == 0, 0xC, data);
+    }
+    let mut lines = [Vec::new(), Vec::new()];
+    let mut level = false;
+    for (k, &b) in bits.iter().enumerate() {
+        let at = 8 + k as i64 * 4;
+        if b != level {
+            lines[1].push(at);
+            level = b;
+        }
+        lines[0].extend([at + 2, at + 4]);
+    }
+    (lines, 16 + bits.len() as i64 * 4)
+}
+
+/// `cjtag_wires`'s timebase: a bit every 50 ticks is 20 MHz.
+pub const CJTAG_WIRES_HZ: u64 = 1_000_000_000;
+
+/// TCKC and TMSC as the cJTAG tests build them: TMSC changes with TCKC low, and an escape toggles
+/// it with TCKC high.
+struct Cjtag {
+    t: i64,
+    line: bool,
+    edges: [Vec<i64>; 2],
+}
+
+impl Cjtag {
+    fn line_to(&mut self, v: bool) {
+        if self.line != v {
+            self.edges[1].push(self.t);
+            self.line = v;
+        }
+    }
+
+    fn bit(&mut self, value: bool, toggles: usize) {
+        self.t += 10;
+        self.line_to(value);
+        self.t += 15;
+        self.edges[0].push(self.t);
+        for _ in 0..toggles {
+            self.t += 2;
+            let v = !self.line;
+            self.line_to(v);
+        }
+        self.t += 25 - 2 * toggles as i64;
+        self.edges[0].push(self.t);
+    }
+
+    fn tms(&mut self, seq: &[u8]) {
+        for &b in seq {
+            self.bit(b == 1, 0);
+        }
+    }
+
+    fn oscan1(&mut self, tms: bool, tdi: bool, tdo: bool) {
+        self.bit(!tdi, 0);
+        self.bit(tms, 0);
+        self.bit(tdo, 0);
+    }
+
+    fn check(&mut self) {
+        for _ in 0..4 {
+            self.bit(false, 0);
+        }
+    }
+}
+
+/// A DR scan from Run-Test/Idle shifting `n` bits, back to Run-Test/Idle; zero-bit for 0.
+fn dr_scan(n: u32) -> Vec<u8> {
+    if n == 0 {
+        return vec![1, 0, 1, 1, 0];
+    }
+    let mut v = vec![1, 0, 0];
+    v.extend(std::iter::repeat_n(0, n as usize - 1));
+    v.extend([1, 1, 0]);
+    v
+}
+
+fn command(opcode: u8, operand: u8) -> Vec<u8> {
+    let mut v = dr_scan(u32::from(opcode));
+    v.extend(dr_scan(u32::from(operand)));
+    v
+}
+
+/// cJTAG on TCKC and TMSC at 20 MHz from tick 1,000: the probe's activation into OScan1, then JTAG
+/// clocks as Scan Packets, `scans` DR scans of a 36-bit width, as the project's captures hold, 43
+/// packets each. Their edges, and the end, 100 ticks after the last.
+pub fn cjtag_wires(scans: u64) -> ([Vec<i64>; 2], i64) {
+    let mut g = Cjtag {
+        t: 1_000,
+        line: false,
+        edges: Default::default(),
+    };
+    g.bit(true, 10);
+    let mut jscan = vec![1, 1, 1, 1, 1, 0];
+    jscan.extend([1, 0, 1, 1, 0, 1, 0, 1, 1, 0]);
+    jscan.extend(dr_scan(1));
+    jscan.extend(command(1, 1));
+    jscan.extend(command(3, 9));
+    g.tms(&jscan);
+    g.check();
+    for (opcode, operand) in [(0, 4), (7, 0), (0, 1)] {
+        for b in command(opcode, operand) {
+            g.oscan1(b == 1, false, true);
+        }
+        g.oscan1(false, false, true);
+        g.check();
+    }
+    // From Run-Test/Idle, where the activation leaves the TAPC: in the Advanced Protocol,
+    // Test-Logic-Reset would bring back the Standard Protocol.
+    for &b in &[0u8, 0] {
+        g.oscan1(b == 1, true, true);
+    }
+    for k in 0..scans {
+        for &b in &[1u8, 0, 0] {
+            g.oscan1(b == 1, true, true);
+        }
+        for i in 0..36 {
+            let v = (k * 2_654_435_761) >> (i % 32) & 1 == 1;
+            g.oscan1(i == 35, v, !v);
+        }
+        for &b in &[1u8, 0, 0, 0] {
+            g.oscan1(b == 1, true, true);
+        }
+    }
+    let end = g.t + 100;
+    (g.edges, end)
 }
 
 impl Capture {
@@ -306,6 +616,9 @@ impl Capture {
             Self::CutMarkers => "cut-markers",
             Self::Clock => "clock",
             Self::Painted => "painted",
+            Self::SwdLong => "swd-long",
+            Self::Irregular => "irregular",
+            Self::Shared => "shared",
         }
     }
 
@@ -331,8 +644,8 @@ impl Capture {
                 let mut d = declaration(period);
                 d.channels[DIO0].overview_shift = Some(13);
                 let mut synth = Synth::declared(d, period, 1000, 1);
-                for k in 0..CLOCK_HZ as i64 / 96 {
-                    synth.writer.edge(DIO0, k * 96).unwrap();
+                for t in clock_edges() {
+                    synth.writer.edge(DIO0, t).unwrap();
                 }
                 synth.second(0, false, 0);
                 synth.finish(1)
@@ -354,6 +667,9 @@ impl Capture {
                 )]);
                 plain().finish_bundled(10, Some(Bundle::Files(files)))
             }
+            Self::SwdLong => swd_long(),
+            Self::Irregular => stamps_file(1),
+            Self::Shared => stamps_file(SHARED_LINES),
         }
     }
 
@@ -368,5 +684,38 @@ impl Capture {
             std::fs::rename(&partial, &path).unwrap();
         }
         path
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamps_are_as_documented() {
+        let stamps = stamps();
+        assert_eq!(stamps.len(), STAMPS);
+        let (mut before, mut shortest, mut longest) = (0, i64::MAX, 0);
+        let mut toggles = [0; 8];
+        for &(t, lines) in &stamps {
+            let interval = t - before;
+            assert!(
+                (1..=127).contains(&interval),
+                "an interval of {interval} ticks at {t}"
+            );
+            (shortest, longest) = (shortest.min(interval), longest.max(interval));
+            before = t;
+            for (c, n) in toggles.iter_mut().enumerate() {
+                *n += usize::from(lines >> c & 1 == 1);
+            }
+        }
+        assert_eq!((shortest, longest), (1, 127), "the intervals' range");
+        assert_eq!(toggles[0], STAMPS, "D0 toggles at every timestamp");
+        for (c, &n) in toggles.iter().enumerate().skip(1) {
+            assert!(
+                n.abs_diff(STAMPS / 2) < STAMPS / 100,
+                "D{c} toggles at {n} timestamps"
+            );
+        }
     }
 }

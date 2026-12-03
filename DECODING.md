@@ -1,17 +1,15 @@
 # Protocol decoding
 
 tickwave decodes the protocols in a recording, such as SWD, JTAG and cJTAG, and draws what they
-carried under the graph. This document describes how that works: the parts, how data moves between
-them, and the rules a decoder keeps. It is for someone writing a decoder, or a program that runs
-them. The API itself is documented in the crates: `crates/decode` holds the contract and the host,
-and `crates/decoders` the reference decoders.
+carried under the graph. This document is for you if you're writing a decoder, or a program that
+runs them. The API itself is documented in the crates: `crates/decode` holds the contract and the
+host, and `crates/decoders` the reference decoders.
 
 ## The parts
 
 A decoder turns input into items: a transfer, a scan, a register access. Each item has a start and
-an end in time, fields with values, and links to other items. A decoder declares what it emits up
-front, in its definition: its name and version, its inputs, its settings, and the schema of its
-items.
+an end in time, fields with values, and links to other items. A decoder declares up front, in its
+definition, its name and versions, its inputs, its settings, and the schema of the items it emits.
 
 An analysis is a decoder bound to its input with its settings, in a host. The host runs every
 analysis, checks everything each one emits, and keeps what the views ask for. An analysis reads one
@@ -23,7 +21,7 @@ of two kinds of input:
   reads ADIv5's accesses.
 
 A wire analysis and everything stacked on it make a chain. Each analysis's output goes into its
-store, which the views read.
+store, and the views read it from there.
 
 ```mermaid
 flowchart LR
@@ -35,21 +33,22 @@ flowchart LR
     host -. "items" .-> views["Tracks and<br/>side panel"]
 ```
 
-The wire source reads the recording through the view core's exact cursors. They keep each edge's own
-tick and its place among the channel's edges, and merge several channels by exact time. So a decoder
-sees edges in the order the instrument recorded them, even where two of them land on the same tick
-of the time axis.
+The wire source reads the recording through the view core's exact cursors. These keep each edge's
+own tick and its place among the channel's edges, and merge several channels by exact time. So a
+decoder sees edges in the order the instrument recorded them, even where two of them land on the
+same tick of the time axis.
 
 ## A turn
 
-The host runs a decoder a turn at a time. A decoder never reads a file and never blocks. It asks for
-input, and the host answers between turns. So the same decoder runs on a worker thread, on the UI
-thread, or later in a browser, and the host can schedule, cancel and checkpoint it without its help.
+The host runs a decoder a turn at a time. A decoder never reads a file and never blocks: it asks for
+input, and the host answers between turns. That's what lets the same decoder run on a worker thread,
+on the UI thread or in a browser, and lets the host schedule, cancel and checkpoint it without its
+help.
 
 In a turn, a decoder:
 
-- takes the input that is ready: the reply to its request for a window of observations, or the
-  deliveries from the analysis it is stacked on;
+- takes the input that's ready: the reply to its request for a window of observations, or the
+  deliveries from the analysis it's stacked on;
 - emits operations on its items: open one, set a field, extend a sequence, link it to another item,
   close it;
 - moves its start frontier, a promise that nothing it emits from then on starts earlier;
@@ -77,17 +76,19 @@ sequenceDiagram
     end
 ```
 
-Each step, the host completes the reads waiting for it, then runs one turn. It prefers analyses
-further down a chain, so their input drains before the analyses feeding them produce more. An
-analysis whose stacked analyses hold too much undelivered input waits until they catch up.
+On each step, the host first completes the reads waiting for it, then runs one turn. It prefers
+analyses further down a chain, so their input drains before the analyses feeding them produce more.
+And an analysis whose stacked analyses hold too much undelivered input waits until they catch up.
 
 ## What the host checks
 
-A decoder may be loaded at run time, so the host treats every decoder as untrusted input, as a
+A decoder may be loaded at run time, so the host treats every decoder as untrusted input, the way a
 reader treats a file. Every rule a decoder can break comes back as a refusal, never a panic.
 
 When an analysis is added, the host checks its definition: the schema's names and bounds, its inputs
-and settings, and the contract version it targets. Each turn, it checks every operation:
+and settings, each kind's measure, and the contract version it targets. A binding to the wire that
+leaves a measured port without a channel is refused. Then, each turn, the host checks every
+operation:
 
 - each field, sequence and link is one the schema declares, and each value fits its type;
 - an item opens once, before anything touches it; each field is set once, a sequence's elements come
@@ -98,22 +99,76 @@ and settings, and the contract version it targets. Each turn, it checks every op
 - the turn makes at most one request, and finishes with nothing still open;
 - nothing passes the host's bounds: items open at once, operations in a batch, closed ids held.
 
-A turn's output is admitted whole or refused whole. A refused turn leaves nothing in the store and
-delivers nothing downstream.
+A turn's output is admitted whole or refused whole. So a refused turn leaves nothing in the store
+and delivers nothing downstream.
 
 ## Items
 
-An item's id is the tick it is anchored at, its kind, and a number telling apart items of one kind
-with the same anchor. It carries no order of execution. So decoding a recording again gives every
-item the same id, and an id names the same item in a citation, in a view, and in a rerun.
+An item's id is the tick it's anchored at, its kind, and a number that tells apart items of one kind
+with the same anchor. It carries nothing of the order the decoder ran in. So decoding a recording
+again gives every item the same id, and an id names the same item in a citation, in a view and in a
+rerun.
 
-A field can be spanned: it covers part of its item's time, as a transfer's acknowledge and data do.
-A sequence holds the elements an item is made of, such as the bits of a scan, each with the
-observation it came from.
+A field can be spanned, covering part of its item's time, as a transfer's acknowledge and data do. A
+spanned field may name the role that drives the line through it. A sequence holds the elements an
+item is made of, such as the bits of a scan, each with the observation it came from. A part that a
+citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent.
 
-A decoder says what it cannot know. A field whose value depends on input the decoder has not seen is
+A kind names the row of its analysis's track that its items draw in, and how many of them may
+overlap there, each in a lane of its own. An item takes the first lane of its row that holds no item
+it overlaps, and keeps that lane while it stays in the window. So as the view moves, only the items
+new to the window take a lane, fitting around those that stay. Where the window's answer turns from
+provisional to exact, or back, its items are laid out afresh, as the track redraws them pale or
+solid. A track stacks its rows in order, and a part's kind goes in a row under its parent's.
+
+A decoder says what it can't know. A field whose value depends on input the decoder hasn't seen is
 unknown, with a reason from the schema, such as SELECT not having been written yet. An item cut
 short closes incomplete, with a cause, such as a gap in the recording.
+
+A link may name an item that's still open. Each SWD WAIT names the run of WAITs it's in, for
+example, and the transfer that ends the run closes it.
+
+A kind lists its labels fullest first, and a view heads an item with the first one that applies to
+it. A label writes text and the item's fields, each in its field's notation: hex, decimal, binary,
+or a count with its thousands marked, as in 33,690. A label may also name a field of the item that
+one of its links points to, in the same analysis. That's how an SWD transfer's label gives its
+group's count: "one of 900 whose data periods are mostly 27 ns". Such a label applies once the item
+it reads has closed, so the transfer is headed without the count until its group closes.
+
+## Settings
+
+A decoder's settings are each a flag, a whole number in a range, a choice of names, a list of whole
+numbers, a time, or a decimal.
+
+A recipe gives a time with its unit, as "20 ms", "5 us" or "50 ns". Binding converts it to the
+nearest whole number of the analysis's ticks, and that's what the decoder reads. The wire source
+says how long a tick is, and a stacked analysis takes its chain's. Where the source doesn't say, a
+time of zero binds and any other is refused.
+
+A decimal (`SettingDecl::decimal`) declares its places, at most 18, and gives its range and default
+in units of its last place. The clock's `share`, for example, has 2 places, a range of 0 to 10,000
+hundredths and a default of 200. A recipe gives a decimal as a whole number, or as a number with no
+more places than it takes: `share = 2` or `share = 0.5`. The decoder reads the whole number of units
+(`Bound::decimal`), 200 or 50. It holds no float, so a decoder compares it exactly, in integers. A
+value with more places than the setting takes is refused, and the refusal says how many it takes.
+
+## Measures
+
+A kind may declare a measure on one of its definition's wire ports: the rate or the period of the
+clock there, or the time from the first edge to the last. The decoder computes no figure. Whatever
+reads the recording takes the measure over each item's span, on the channel bound to that port, the
+same way an inset takes an annotation's `measure` ([ANNOTATIONS.md,
+"Measures"](ANNOTATIONS.md#measures)). The same fences leave out a stretched period, and the figure
+keeps to the digits the recording supports, so an item and an annotation over the same span read the
+same figure.
+
+A kind of a stacked analysis measures a port of the wire analysis at its chain's root, as SWD's
+sessions measure SWCLK. Binding it is refused where that analysis has no such port, or leaves it
+without a channel.
+
+Measures are part of version 1.1 of the contract, and so are time and decimal settings, counts with
+their thousands marked, and labels that name a linked item's field. A decoder that declares any of
+them targets 1.1, and a host of 1.0 refuses it when it's added.
 
 ## Stacking
 
@@ -132,26 +187,39 @@ it receives again, so a gap shows on every track of the chain.
 ## Stores, keeping and tallies
 
 A store holds the items still open, and whole items only where they meet a span a view asked to
-keep. So the forward pass over a long recording holds a few items at any moment, however many it
-decodes. A store can also tally each item as it closes, so a view zoomed out can count items without
-keeping them.
+keep. So the forward pass over a long recording, the decode from its start to its end, holds a few
+items at any moment, however many it decodes. A store can also tally each item as it closes, so that
+a view zoomed out can count items without keeping them. Or it can hand each item over whole as it
+closes, so that a program reads every item of a long recording without the store keeping any.
 
-A store logs which items each change touched. A view that keeps its own reading of a store, such as
-the side panel's list, takes in only what changed.
+A store logs which items each change touched. So a view that keeps its own reading of a store, such
+as the side panel's list, takes in only what changed.
 
 ## Checkpoints and windows
 
 The forward pass decodes each chain from the recording's start to its end. As it goes, the host
-keeps checkpoints of the chain: each decoder's state, each store's open items, and what waits to be
-delivered. Checkpoints are taken between turns, spaced by time or by observations, within a byte
-budget. A decoder that cannot copy its state is replayed from the start instead.
+keeps checkpoints of the chain: each decoder's state, each store's open items, and what's waiting to
+be delivered. It takes them between turns, spaced by time or by observations, within a byte budget.
+A decoder that can't copy its state is replayed from the start instead.
 
 A view that needs the items of a window asks the host to derive it. The host starts a window chain
 beside the forward pass, from the latest checkpoint before the window, and runs it until nothing
-more will start in the window. Its stores keep the window's items, and the view reads them. A window
-the forward pass has not reached yet starts at its own start instead, without context. Its items are
-provisional: they say what they cannot know, and the view marks them. Once the pass is past the
-window, deriving it again gives the exact items.
+more will start in the window. The window chain's stores keep the window's items, and the view reads
+them. It reads each analysis once that analysis's own run will start nothing more in the window,
+before the analyses stacked on it get there, so the wire's items draw first. Until then an analysis
+draws what it drew before, so the tracks fill in and nothing goes blank while a window settles.
+
+A window the forward pass hasn't reached yet starts at its own start instead, without context. Its
+items are provisional: they say what they can't know, and the view marks them. Once the pass is past
+the window, or has finished short of its end, as it does for a window reaching past the recording's
+end, deriving it again gives the exact items.
+
+Both views, egui's and the browser's, draw what a provisional window gives, its items and its paint
+on the wire, at an opacity of 0.35 and dashed 3 on, 2 off, in CSS pixels or egui points. An alias
+(an annotation in the sidecar that names a decoded item, below) takes the same look for its note
+while it's pending. `testdata/present/provisional.json` holds the two figures, and a test on each
+side holds its view to them. The paint is provisional by the analysis that paints it, so one
+analysis's window decoded ahead of its pass draws pale while another's draws as it is.
 
 ```mermaid
 %%{init: {"gantt": {"leftPadding": 190, "fontSize": 13, "sectionFontSize": 13}}}%%
@@ -175,31 +243,417 @@ gantt
 ```
 
 A checkpoint restores only onto the chain it was taken of: the same decoders, at the same versions
-and settings, reading the same input. Changing an analysis's settings (`rebind`) decodes its whole
-chain again from the start, since a stacked analysis takes its upstream's output only as it comes.
+and settings, reading the same input. A stacked analysis takes its upstream's output only as it
+comes, so changing an analysis's settings (`rebind`) decodes its whole chain again from the start.
+
+A recording can carry checkpoints of its own, in its decode record ([FORMAT.md,
+"Decode record"](FORMAT.md#decode-record)). The record also holds the summaries (below), and a
+density overview of each row: how many of its items start where. Zoomed out, a track draws that
+overview in the row as it would draw a forward pass's tally. `tickwave decode --record` takes all of
+these in a forward pass before the recording is published. Where the record's recipe and versions
+are the ones a host runs, the host restores a chain from one of the record's checkpoints as it would
+from one of its own. So a view derives any window exactly at once, with no forward pass. Each of the
+record's checkpoints is taken between steps, where everything stacked on the wire analysis has taken
+what was delivered to it. It holds the items open there without their elements, as a forward pass
+that keeps no items holds them.
+
+## Summaries
+
+A kind may be a summary kind. Its items are what the whole forward pass gives, there are few of
+them, and a view wants them before it decodes any window. SWD sessions' `session` and `group` are
+summary kinds, and so are a clock's `session` and `clock`. A recording's decode record holds every
+item of every summary kind, whole: its fields and links, without elements. So a label that reads a
+summary item through a link, as a transfer's label reads its group's count, reads it at once in any
+window, rather than once the group has closed there.
+
+A decoder keeps its summary kinds' items few: one for each session or group, never one for each
+transfer. A count that a session holds, such as how many WAITs it saw, is one of its fields. That
+way an error item reads its count from its session, and the error items stay out of the summaries. A
+decode record holds at most 2^20 summary items, fields and links in all (FORMAT.md, "The head").
+`tickwave decode --record` refuses a recording whose pass closes more, and a view decodes such a
+recording without a record.
+
+## Versions and state as data
+
+A definition gives three versions of the decoder, besides the contract version it targets:
+
+- **Major**: what its kinds and fields mean. A recipe names it, and a citation keeps its meaning
+  within it.
+- **Output**: within a major, raised each time the items it emits for some input change, or its
+  schema's kinds, fields, sequences, links, roles, reasons, needs or causes do. A label's wording, a
+  row's name, a setting's label or a sentence about it, or a port's saying that drivers share it
+  changes no output.
+- **State**: raised each time the bytes it writes for its state change, for some input, or what it
+  makes of them changes. 0 where it writes no state.
+
+A recording's decode record is keyed to these versions. A reader uses the record's summaries where
+its own decoders have the output versions the record states, and its checkpoints where they have its
+state versions too. So a tickwave release that changes no decoder's output or state, nor the host's
+part of a checkpoint, leaves a decoded recording as it is, byte for byte. A release that changes any
+of them raises a version, and `tickwave decode --check` then reports each recording to decode again.
+tickwave's gate holds each reference decoder's items on its test recordings, and its state at their
+checkpoints, to what the repository stores. So if either changes without its version, the gate
+fails.
+
+A decoder whose state version isn't 0 writes its state as bytes, between turns. Its restorer is
+given beside its factory, and makes a decoder from those bytes and the binding it's restored with. A
+registry's entry holds the restorer, made for a window size as the factory is. So a checkpoint can
+be kept in a file and restored by another program, as a decode record's checkpoints are. The state
+keeps these rules:
+
+- The bytes hold what the decoder's input so far left it, and not what it was bound with. Its
+  settings come from the binding that restores it, and the window size from the restorer's.
+- A state has one spelling. Writing a state, making a decoder from the bytes and writing that
+  decoder's state gives the same bytes. A map goes in key order, never in a hash map's, and nothing
+  depends on an address, a buffer's capacity or the time.
+- A decoder made from the bytes emits from then on what the one that wrote them would have
+  emitted, for the same input.
+- Its first turn comes with no reply and no delivery, whatever it was waiting for: one that had
+  asked for a window asks again. A checkpoint the host keeps in memory restores the same way.
+- The bytes are untrusted, as a file is. Bytes that make no state come back as an error, never a
+  panic, and nothing is allocated past what the bytes can hold.
+
+A decoder that writes no state still copies it for the host's checkpoints in memory (`save`), but
+its chain has no checkpoints in a decode record.
+
+The output and state versions, a state written as bytes, and summary kinds are part of version 1.1
+of the contract, along with measures and the rest of what "Measures" names. A decoder that targets
+1.0 has an output and a state version of 0, writes no state and marks no summary kind.
 
 ## In the native renderer
 
 `crates/egui`'s `Decode` runs a chain's forward pass on a worker thread. The pass keeps no items. It
-tallies them, and a track draws that tally zoomed out, as how many items start in each column.
+tallies them instead, each in its kind's row, and a track draws that tally zoomed out, the way a
+crowded channel draws its edges: each row where its own items start, and the parts row where they
+start together. The items with no parent, every row's together, decide where a track is crowded and
+draws so. Parts don't count there because a part lies within its item, so counting them would turn a
+decoder that emits parts to density sooner.
+
 Zoomed in, the decode derives the window on screen and a width either side, and the tracks and the
-side panel read the window chain's items. The UI locks the host briefly each frame, waiting at most
+side panel read the window chain's items. A window draws counts or items the same however the reader
+got there. Zoom out to it from a narrower window, whose chain covers it, and it draws counts
+wherever it would if opened afresh. A label that names a linked item's field reads it from the same
+store, once that item has closed there. The UI locks the host briefly each frame, waiting at most
 for the decoder step under way.
+
+A chain whose analyses decode summary kinds alone, as a clock does, derives no window and keeps no
+checkpoints. A summary can span the whole recording, so a window would wait for it to close. The
+chain's lane draws the record's summaries, or without a record the items its pass hands over as they
+close, and is hatched as not decoded yet past where the pass has reached.
+
+The pass of any analysis with a summary kind hands those items over, in a chain with other kinds
+too, and its track draws them at every zoom. Where the track draws counts, its rows of summary kinds
+draw the record's summaries, or those the pass handed over, wherever few enough meet the window to
+draw 3 points apart. A row with more draws its counts with the rest. Where a window holds a summary
+item open across its end, the view shows the closed one the pass has handed over, once it has, as it
+shows the record's.
+
+Where the recording holds a decode record current for the recipe, the decode reads the record's head
+when it opens and draws from it at once: each row's density overview zoomed out, and its summaries
+wherever no window is derived. It builds each overview from the record's decoded bytes as it reads
+them, an analysis at a time, holds none of their buckets in lists, and lets the bytes go once every
+overview is built.
+
+A chain the record gives whole runs no forward pass. Its windows are derived from the record's
+checkpoints, fetching the frame that holds the latest checkpoint before each, and they're never
+provisional. The overview says how many items start where but not how long any of them is. So a
+window with few enough items to draw apart is derived, for its items to say whether they are. Where
+a window holds a summary item open across its end, the view shows the record's closed one. A chain
+the record doesn't give whole decodes as it would without a record, and so does a chain whose
+checkpoint breaks as a window fetches it. A reader's change reads the record again for the analyses
+as changed: a chain changed runs its pass from the start, and one changed back takes the record
+again. An analysis's decoder dialog says what it takes from the record, and why not where it
+doesn't.
+
+The sidecar's aliases of decoded items ([ANNOTATIONS.md,
+"Decoded items"](ANNOTATIONS.md#decoded-items)) are markers here, read from the sidecar bundled in
+the recording or from one the host opens it with. Each resolves as `annotations check --decode`
+resolves it. A summary comes from the record. Any other item is derived in a window from the
+record's latest checkpoint before its anchor, and derived again in a window twice as long while the
+item is open at the window's end. Where the chain drawn for the view's window derives from the
+record's checkpoints and holds the item whole, the item comes from there, at once. A chain the
+record doesn't give takes the item from its pass, which keeps each item at a cited anchor whole.
+
+A marker is current where its item comes from the record, or from a pass under the view's settings
+that has passed it. Until then it's pending, drawn pale and dashed as a provisional window is. It's
+missing where that result holds no item at the citation, and then it's dashed in the attention ink.
+The decoder dialog of the analysis cited says which, and why. Changing the settings back to the
+record's makes the chain's markers current from the record again, with no pass. A marker keeps its
+label, and the label its row, in every state.
+
+## In the browser
+
+`crates/decode-wasm` is the same decoding compiled to WASM, `tickwave-decode.wasm`, and a worker of
+its own runs it, `tickwave-decode-worker.js`. Its sessions hold a recording's analyses as the native
+renderer's `Decode` does, through `crates/present`: the decode record, the window chains, the cited
+items and a reader's changes. A session takes the sidecar's `[[decode]]` tables and aliases as the
+viewer reads them. Each answer is ready for a page to draw as it is. For a window, that's how many
+of each row's items start in each column where they'd crowd, and otherwise each item on its lane,
+with its labels fullest first, its parts, and who drives the wire. For the side panel, it's the
+selected item in full, the List's rows and the Text's lines. The page fits text to its widths and
+paints, and decodes nothing itself.
+
+The worker reads a recording by byte range, and opening one takes two rounds of requests. The first
+fetches the magic and the file's last 32 KiB together. The second fetches the decode record's head,
+where those 32 KiB don't hold it, with the block index pages of the channels the tables read, up to
+64 KiB of them, where those aren't held either. A window's plan reads those pages first, so they
+take no round of their own. Where the page's viewer has opened the recording, the page hands the
+worker the viewer's read of the file's end. Then the first round fetches only the magic, or nothing
+where that read is the whole file. Binding reads none of the channels' blocks where the record gives
+a chain whole.
+
+Before a window derives, the session lists the bytes the derive will read: the record's frame
+holding the checkpoint it starts from, and its chain's blocks from there to two host windows past
+the span it derives. Before the record's first checkpoint, the blocks start at the chain's start.
+The worker fetches those it doesn't hold, in parallel, with ranges that touch as one request, and
+the derive reads from them. The aliases' derives from the record's checkpoints are listed the same
+way once the session binds, and fetched before its first step starts them.
+
+A read nothing fetched goes out as a synchronous range request, or a local file's synchronous read.
+That's a forward pass's read, or the read of an alias's derive the session didn't list: after a
+change, or again over a longer span for an item still open past the first. Each request has a
+timeout, 20 s unless the page sets another. A read that fails or times out comes back to the page as
+an error, and is made again at the page's next request. Where a server answers a range with the
+whole file, the file is kept, and every read is served from it.
+
+The worker keeps what it fetched up to a bound, 64 MiB unless the page sets another, letting the
+least recently read go first. It keeps the decode record's bytes, the head and the frames read
+from it, whatever the bound.
+
+`<tickwave-view>` draws a track for each analysis from those answers, as the native renderer's
+tracks draw them. The worker lays each item on its lane, writes its labels fullest first and its
+parts, and says who drives the wire, through the same functions in `crates/present` the native
+renderer calls (`Lanes` and `Kept`, `driver_paint`, `selected`). A session keeps the lanes of each
+analysis's last answer the view drew, for its next. A window asked for only to find a cited item,
+which the view won't draw, is laid out without them and leaves them as they were.
+
+The view asks for the window it's going to, counted in columns a CSS pixel wide, as soon as it goes
+there, even while another is still out. The worker drops the one it supersedes (below), so a run of
+pans decodes where the view went, not each window it passed. Until an answer comes, the tracks draw
+the last one where it lies on the time axis.
+
+The view's side panel asks the worker for the selected item in full, a page of an analysis's List or
+lines of its Text, and the item a citation names, each with its span on the axis. The words come
+from `crates/present`: the item's, the rows', and the line the List or the Text shows in place of
+rows, saying how far the List's span has decoded or why there are none. So do the view's line on the
+decode record, which says why the record doesn't give an analysis whole and how far the passes have
+come (`record_line`), and each analysis's `from` in `decoders` (`origin`).
+
+The host runs in slices of a few milliseconds, and the worker takes its messages between them. A
+newer window stops one still fetching or deriving, and an abort stops a request. While a pass runs,
+the worker sends how far it has reached, each alias that changed, in the slice that changed it, and
+the window last answered again where what it draws has changed. The session says which aliases
+changed since it last said (`aliases_changed`), so the worker builds and sends only those. Whatever
+the worker sends before the page has its answer to the bind, the page takes in once it has that
+answer. A change of settings asks for the window last answered again, so its answer is the window as
+the change leaves it. The page asks once more for a window the session skipped, as it skips one a
+pass behind it hasn't counted yet, when the pass has gone past it. egui's view asks for its window
+every frame, so it needs neither.
+
+The sidecar's aliases of decoded items resolve in the session as they do in the native renderer,
+through the same `Running` (`aliased`, `alias_state`). The view draws each one as an annotation in
+its lane, at its place in the sidecar's order. Whatever its state, it draws the note and the label
+at its anchor, and while it's current, it also draws the item's annotation with a bracket over the
+item. A pending note is pale and dashed, and a missing one is dashed in the attention ink, as egui
+draws its markers. Two things differ from egui. An alias is a note in the annotation lane, not a
+marker across the plot. And a current one is drawn in the lane's secondary ink, as the lane's other
+notes are, where egui draws a current marker in ink.
+
+An inset of an alias binds a session of its own, with the sidecar's tables, so a view's changed
+settings never reach it. It builds each of the record's density overviews as its rows' finest levels
+alone, without the coarser levels above them, because those draw a recording zoomed out and an inset
+shows one item's span. Its first frame waits for the session to bind and for the item. The item
+comes from the record or the pass while the alias is current, or while it's pending from a window
+derived ahead of the pass, which draws pale and dashed as provisional windows do. Then the first
+frame waits for the session's answer for the inset's span.
+
+An inset of a decoded item cited directly takes the item's label for its caption at that first
+frame. A window derived from the record's checkpoints that finds the item gives the label as it
+finds it. Otherwise the first frame also waits for the pass to reach the item, 500 ms at most, and
+takes the citation for its caption where the pass hasn't. The inset's track takes only the rows that
+the answer for its span holds an item in, each as many lanes high as its items take, or a crowded
+row's every lane. It keeps that layout for as long as the inset shows the alias. A span the session
+skipped, too far from a checkpoint to derive, keeps every row.
+
+The sessions of one recording share the bytes the worker fetched for it, and the blocks and index
+pages decoded from them, up to 64 MiB. So a page with a view, a reference and an inset of one
+recording reads its footer and decode record once, and decodes a block once. Where one session is
+fetching a range, another waits for it rather than fetching it again. The first session's timeout
+and bound hold for the others, and the last of them to close lets the bytes and the blocks go.
+
+A view's `recipe` is its tables as TOML, written by the session (`recipe_text`). Setting it takes
+what the tables give (`Running::recipe_changes`), but it checks every table first. It binds the
+whole recipe in a host of its own (`Running::check`), through the same registry, over the same
+recording. So each decoder and its version, each port's channel, the analysis each reads and the
+kinds it reads of it, and every setting are checked as binding checks them, and the decode as it
+runs is left as it is. That binding reads nothing the decode doesn't hold. A table refused leaves
+the decode as it was, with the session's words saying why.
+
+Then the settings that differ and the analyses added are made one at a time, as the decoder dialog
+makes them, each after the one it reads, and the other chains go on as they were. Tables that only
+come in another order are moves (`Change::Move`). Each analysis is moved among its siblings, those
+reading the same analysis or the wire analyses among themselves, with everything stacked on it, its
+table and theirs together. A move decodes nothing again and binds nothing afresh, so the passes go
+on. And the record, which matches analyses by id, is taken whatever order the tables come in.
+
+A recipe that leaves an analysis out, or gives an id another decoder, version or inputs, is bound
+afresh, as a removal binds what's left: every chain's pass starts again, or the record gives it, and
+an alias of an analysis replaced resolves against the new one or goes missing.
+
+The decoder dialog's add is checked the same way, so a preset refused at its second analysis adds
+nothing of its first. An analysis the dialog adds that one already bound stands for, the same
+decoder and version on the same inputs whatever its settings, isn't added again
+(`decoding::tab_added`). The rest of what's added reads the one bound, and an add that leaves
+nothing is refused, saying what's there. What it adds takes ids that no analysis bound has and no
+generator of the sidecar has, which the sidecar's tables may not take (`Recipe::fresh`): `swd-2`
+where `swd` is taken. A session takes the generators' names with the aliases, from the sidecar the
+page read, and `Running::bind`, which a native host calls, reads the recording's. A recipe adds
+every table it gives, under the ids it gives, so one that takes a generator's name is refused, as
+the sidecar's check refuses it, whether it would add its tables or bind afresh.
+
+After a change, the window on screen decodes at once, ahead of the pass. The pass hasn't counted
+anything yet, so the lane's estimate (the overview the record gave, or what the pass before counted)
+says how many items the window holds. A bucket of it that the window cuts counts its share, so a
+window inside one bucket isn't judged crowded for that bucket's whole count. The record's overview
+counts the same way wherever the analysis takes the overview but not the checkpoints, as it does
+once a decoder added joins the chain the record holds: a record of a sparse capture can hold all its
+items in one bucket.
+
+A reader's value for a setting, from the dialog or typed, is held to its type by `crates/present`
+(`settings::value`): a whole number in decimal, or in hex or binary with `0x` or `0b`, in its range;
+a decimal with at most its places, in its range; a list's rows the same way, at most as many as it
+takes; a choice's name; a time with its unit; a flag. Junk is refused, and nothing changes. The
+refusal names the setting as its form does, by its label where it has one, and says what it takes:
+"Turnaround cycles: A whole number from 1 to 4." Each setting's answer carries its value as the
+dialog shows it, in its notation, and that sentence.
+
+A "use the recording's settings" control keeps the reader's recipe while it shows the recording's. A
+reference's line has one for the analyses its alias's item is decoded from (`use_recording`). The
+view's toolbar ⋯ menu has one for every analysis (`use_recording_all`), which binds the sidecar's
+tables again whole, in their order. So if the reader changed only the order, it goes back as moves,
+decoding nothing again. The two controls keep one recipe, and either's "use my settings" puts it
+back. Any other change lets it go, so that button undoes only its own control's change. The session
+tells the view whether the reader's analyses differ from the tables' (`differs`): one added, left
+out or bound otherwise, the tables in another order, or a setting that decodes otherwise. So a
+setting set back to its default, written out or not, doesn't count.
+
+The view's decoder dialog shows what the session's `analyses` answer gives. That's each analysis
+with its settings, their values in their notation and the bounds a whole number's value is set as
+wide as. It's also what can be added (`add`): each wire decoder and each preset's tables on the
+recording's channels, as its form starts, and each decoder that reads an analysis here. A preset,
+and a decoder on an analysis, can be added only while not all of it is there already
+(`Running::fits`). The analyses' `order` is the one their tracks show them in: each right under the
+one it reads, and those on one analysis in their tables' order (`Running::stack_order`), which an
+analysis added joins last and a move changes. The dialog's words for a decoder are the session's,
+and its own words are only its controls'.
+
+A change goes to the session as `change`, and a refusal comes back in `refused`, which the dialog
+shows on a line of its own. A change of settings to those an analysis is bound with is no change:
+nothing decodes again, and the reader's own analyses that Use the recording's settings put aside
+stay kept. A change of an analysis the session doesn't hold is an error rather than a refusal. A
+track's name in the view opens its analysis's dialog, and its grip and its ⋯ move it among its
+siblings (`{"move": ...}`) and remove it.
+
+On the Open page, a change from the dialog or a track's name reaches the sidecar's text. The editor
+puts the view's `recipe` in place of the file's `[[decode]]` tables, in the recipe's order, keeping
+the text of each table that doesn't change and how each field that doesn't change is written
+(`format::edit`, `Op::Decode`). So a move reaches the text too. A view handed that text keeps its
+decode, because its tables are the decode's own as the reader has them.
+
+A reference's line asks the view's session where the cited alias stands, and whether the cited
+analysis, or one it reads down to the wire (`Running::decoded_from`), takes other settings than the
+bound tables give. An analysis stacked on the cited one doesn't count, because it changes nothing of
+the item. The line's control puts those analyses back on the bound tables' settings and keeps the
+reader's, then puts those back (`use_recording`). The session's answer for each alias carries the
+place of the analysis it cites, and an inset draws that analysis's track.
+
+## From the command line
+
+`tickwave decode REC --recipe FILE` runs a recipe's analyses over a recording, from its start, and
+counts the items of each kind. `--sidecar FILE` takes the `[[decode]]` tables of a sidecar's
+hand-written file instead, checked first, and with neither it takes those of the sidecar bundled in
+the recording. `--kinds` names the kinds to count, each as `<kind>` or `<analysis>/<kind>`, and only
+the analyses they need run. `--from` and `--to` keep the items that meet that span of the
+recording's axis, and the pass stops once every item that starts before `--to` has closed. The
+stores keep no items. Each item is handed over as it closes, so a pass over a long recording holds
+little.
+
+With `--json` it writes a line for each item, a JSON object, in the order the items close. Where a
+label it writes names a field of an item it links to, as a transfer's label names its group's count,
+the recording is decoded twice. The first pass writes nothing and keeps only the closed items of the
+kinds such labels read. Then the second writes each line, with its label read through them.
+
+| Key | What |
+| --- | --- |
+| `citation` | `<analysis>/<kind>/<anchor>`, with `.<discriminator>` where there is one, as a citation names the item |
+| `analysis`, `kind` | the analysis's id in the recipe, and the kind's name |
+| `start`, `end` | the item's span, in the recording's axis ticks |
+| `incomplete` | why it closed incomplete, the schema's cause; null when it closed complete |
+| `parent` | its parent's citation, or null |
+| `label` | what a view heads it with: the first of its kind's labels, in the order the schema lists them (fullest first), that names only fields the item and the closed items it links to hold and know, and is not empty; else the kind's name |
+| `fields` | each field it holds, by name: `value` as a label writes it (a bool as itself, null for a part with no value or one not known), `unknown` and `needs` for one not known, `start` and `end` for a spanned one |
+| `links` | each link, its `role` and the citation it points `to` |
+| `paint` | who drives the line: each stretch a field's driver gives, as `role`, `start` and `end`, adjacent stretches of one role joined |
+| `measure` | its kind's measure, or null: the `channel` it reads, `what` (rate, period or duration), the `value` and `note` an inset shows, and `text`, the inset's line, empty where the span says nothing. A value's number and unit are joined by a no-break space, as the inset sets them |
+
+The anchor in a citation is on the analysis's timeline: its source's ticks, moved by the channel's
+offset. That's the axis tick where the recording has one source starting at the axis's tick 0.
+
+`--record` decodes the whole recording and writes its decode record into it, as [FORMAT.md's
+"Decode record"](FORMAT.md#decode-record) says, in place or into a copy with `-o`. Where the record
+it already holds gives the same result, the file is left as it is, byte for byte.
+
+`--check` writes nothing. It exits with status 0 where the record is current for the tables and this
+version's decoders, and every checkpoint in it restores. It exits with 3 where the record is
+missing, ignored or stale, its stamps differing from what the tables bind, and names the analysis.
+It exits with 4 where the stamps match but a part of the record doesn't read: a summary or a density
+count its schema refuses, or a checkpoint that doesn't restore. The record's own check passed, so
+only a fault in tickwave writes a record like that. With `--full` it also decodes the recording
+again, and exits with 4 where the results differ. Any other problem exits with 1. These take no
+`--kinds`, `--from`, `--to` or `--json`. `annotations check --full` compares each cited item from
+the record with a pass's in the same way ([ANNOTATIONS.md, "Checks"](ANNOTATIONS.md#checks)).
 
 ## Writing a decoder
 
-A decoder implements `Decoder` and comes with a `Definition` and a factory that makes it from the
-settings it was bound with. The reference decoders in `crates/decoders` are worked examples; SWD's
-is the shortest. A decoder should:
+A decoder implements `Decoder`, and comes with a `Definition` and a factory that makes it from the
+settings it was bound with. The reference decoders in `crates/decoders` are worked examples, and
+SWD's is the shortest. A decoder should:
 
 - declare everything it emits in its schema, with a sentence for each port, setting and input;
 - ask for windows of the size its factory is given, and take the reply it asked for before it waits
   for input again;
 - keep its start frontier moving, so the items before it settle and views can draw them as final;
 - say what it cannot know, with the schema's reasons, rather than guess;
+- declare a measure on a kind whose figure a reader wants, rather than compute it;
 - give the same items whatever size its windows are, which the reference decoders' tests check;
 - copy its state for checkpoints (`save`), and say about how many bytes it holds (`heap_bytes`), so
-  the host can seek without replaying from the start.
+  the host can seek without replaying from the start;
+- write its state as bytes, and raise its output and state versions when either changes, so a
+  recording's decode record can carry its checkpoints;
+- mark as summary kinds those whose items the whole pass gives, few, that a view wants at once.
 
-The contract is versioned apart from the host. `crates/decode/README.md` describes the versions and
-the recipe files that name which decoders to run over a recording.
+The reference decoders' expected output holds them to their versions.
+`crates/decoders/tests/expected/` holds a file for each decoder, named by its major, output version
+and state version. Each file holds what the decoder gives on the committed fixtures: every item in a
+canonical rendering (by name, with its raw values, spans, drivers, elements and links), kept as
+counts by kind, a SHA-256 of the whole and a short hash of each item, and the state it writes at the
+decode record's checkpoints. The test `tests/expected.rs` fails where the output or the state
+differs at the same versions, naming the first differing item or checkpoint. It also fails where a
+decoder's versions differ from its file's, and where a fixture's content id differs from the one the
+file names.
+
+Once you've raised a version, write the file again:
+
+```sh
+TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
+```
+
+That writes each decoder's file and removes its files of other versions. It refuses to write over a
+file of the same versions whose content differs, so a change of output can't be written in without a
+version raise. `TICKWAVE_EXPECTED=overwrite` writes over it, for a change that isn't one of output
+or state: a fixture written again, or a case added. A new decoder needs a case in the test, which
+fails for a decoder no case runs. The clock's state isn't held, because its kinds are all summary
+kinds and the record takes no checkpoints of a chain whose kinds all are.
+
+The contract is versioned apart from the host. [`crates/decode/README.md`](crates/decode/README.md)
+describes the versions, and the recipe files that name which decoders to run over a recording.

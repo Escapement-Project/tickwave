@@ -72,43 +72,27 @@ static ONE: Mutex<()> = Mutex::new(());
 /// 64 MiB from some 32 KB of zeros, and with no block of I's they never pair.
 fn crafted(blocks: i64) -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let analog = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(1).unwrap(),
-            coding: AnalogCoding::Int(IntCoding::new(32, false)),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                Ratio::integer(1).unwrap(),
+                AnalogCoding::Int(IntCoding::new(32, false)),
+            ),
+        )
+        .with_source_name(name.to_lowercase())
     };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![analog("V"), analog("I")],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(
+        vec![analog("V"), analog("I")],
+        vec![SourceHeader::new(
             SourceFormat::Other("crafted".into()),
             timebase,
         )],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 30,
-        requires: Vec::new(),
-    };
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_overview_shift(30);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     // The declaration, and V's first run record, which its first sample brings.
     w.run(0, 0, 0).unwrap();

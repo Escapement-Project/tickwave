@@ -11,18 +11,18 @@ use libfuzzer_sys::fuzz_target;
 fuzz_target!(|data: &[u8]| {
     let file = escapement_tickwave_fuzz::file(data);
     let knob = data.first().copied().unwrap_or(0);
-    let mut r = Recutter::new(WriteOptions {
-        level: 1,
-        block_bytes: 16 << (knob & 15),
-        compression: if knob >> 6 == 0 {
-            Compression::Spread
-        } else {
-            Compression::Offload
-        },
-        ..WriteOptions::default()
-    });
+    let mut r = Recutter::new(
+        WriteOptions::default()
+            .with_level(1)
+            .with_block_bytes(16 << (knob & 15))
+            .with_compression(if knob >> 6 == 0 {
+                Compression::Spread
+            } else {
+                Compression::Offload
+            }),
+    );
     if knob & 16 != 0 {
-        r.bundle(Bundle::Generated { stem: "r".into() });
+        r.bundle(Bundle::generated("r".into()));
     }
     let mut out = Vec::new();
     let seed = data.len() as u64 ^ u64::from(knob) << 32;

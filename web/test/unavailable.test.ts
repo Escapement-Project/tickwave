@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromCore, readable } from "../src/annotations.ts";
+import { fromCore, placedAmong, readable, type Annotation, type Waiting } from "../src/annotations.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
 
 test("channels this version can't read keep their places and names, say why, and refuse a read", async () => {
@@ -69,4 +69,16 @@ test("an annotation that names a channel this version can't read is left out, an
     ["verge/c", "verge/d", "verge/e", "verge/z"],
   );
   assert.deepEqual(errors, ['verge/a: names channel "V", which this version can\'t read', 'verge/b: names channel "E", which this version can\'t read']);
+});
+
+test("a decoded alias keeps its sidecar order when an annotation before it is left out", () => {
+  // The sidecar's order: a, alias x, b, alias y, c. A place counts the annotations and the aliases
+  // before it, as the view splices each alias in.
+  const [a, b, c] = ["a", "b", "c"].map((id) => ({ id }) as unknown as Annotation);
+  const pending = [{ place: 1, alias: { id: "x" } }, { place: 3, alias: { id: "y" } }] as unknown as Waiting[];
+  const places = (kept: Annotation[]) => placedAmong(pending, [a, b, c], kept).map((w) => w.place);
+  assert.deepEqual(places([b, c]), [0, 2], "a left out: x, b, y, c");
+  assert.deepEqual(places([a, c]), [1, 2], "b left out: a, x, y, c");
+  assert.deepEqual(places([a, b]), [1, 3], "c left out: a, x, b, y");
+  assert.equal(placedAmong(pending, [a, b, c], [a, b, c]), pending, "none left out");
 });

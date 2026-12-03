@@ -5,10 +5,13 @@
 import { previewMerge, recordingInfo, registerFile, type Channel, type ChannelShape, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
 import { parseWindow } from "../web/src/attributes.ts";
 import { formatBytes, formatInterval, formatSourceInterval } from "../web/src/readouts.ts";
-import { axisTick, IDENTITY, readingStep, type Ratio } from "../web/src/source.ts";
+import { axisTick, channelStart, IDENTITY, readingStep, type Ratio } from "../web/src/source.ts";
 import { parseTime, toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { attachEditor, type Editor } from "./editor.ts";
+import type { Analysis } from "../web/src/annotations.ts";
+import { carriedText, carry, type Kept, type Note } from "./carry.ts";
+import { attachEditor, newSidecar, type Editor, type Sidecar } from "./editor.ts";
+import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
 import { timeText } from "./editor-fields.ts";
 import { DEFAULTS, type ChannelInfo, type Described, type FromWorker, type MergeInput, type MergeSettings, type Pass, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
@@ -97,6 +100,8 @@ const RECORDING = /\.tickwave$/i;
 const SIDECAR = /\.(toml|jsonl)$/i;
 const CAPTURE = /\.(sr|vcd|bin)$/i;
 const ZIP = /\.zip$/i;
+/** The most KiB a block aims for, as the command line's `--block-kib` takes. */
+const MAX_BLOCK_KIB = 2048;
 /** The ends of the names the page opens: a zip's files are taken by them. */
 const OPENED = [".tickwave", ".toml", ".jsonl", ".sr", ".vcd", ".bin"];
 
@@ -119,6 +124,7 @@ function openPage(): void {
   const opener = byId<HTMLDetailsElement>("opener");
   const settingsForm = byId<HTMLFormElement>("settings");
   const rows = byId("channels");
+  const takeAll = byId("take-all");
   const skippedBox = byId("skipped");
   const rateRow = byId("rate-row");
   const rateField = byId<HTMLInputElement>("rate");
@@ -127,7 +133,7 @@ function openPage(): void {
   const stage = byId("stage");
   const saving = byId("saving");
   const save = byId<HTMLButtonElement>("save");
-  const reshape = byId<HTMLButtonElement>("reshape");
+  const saveSays = byId("save-says");
   const found = byId("found");
   const facts = byId("facts");
   const share = byId("share");
@@ -146,6 +152,19 @@ function openPage(): void {
   /** Where `tickwave open` takes the sidecar's hand-written file back. */
   const saveTo = local ? new URLSearchParams(location.search).get("save") : null;
   let editor: Editor | null = null;
+  /** The recording the stage shows, as read: whether it bundles its sidecar. */
+  let stageInfo: RecordingInfo | null = null;
+
+  // The menus of the page's split controls, as the view's are.
+  document.head.append(Object.assign(document.createElement("style"), { textContent: MENU_CSS }));
+  /** A split control's ▾, by its place: a menu named `name` of `items`. */
+  const splitMenu = (place: string, name: string, items: () => readonly MenuItem[]) => {
+    const m = new Menu(place, name, items, () => null);
+    m.button.textContent = "▾";
+    m.button.classList.add("button");
+    byId(`${place}-more`).replaceChildren(m.button, m.list);
+    return m;
+  };
 
   /** Counts the recordings asked for: one asked for later makes an earlier one's answer stale. */
   let opened = 0;
@@ -167,6 +186,10 @@ function openPage(): void {
   let result: File | null = null;
   /** The capture's channels, as the converter last described them. */
   let lastDescribed: Described | null = null;
+  /** The capture as converted whole, as the view shaping it reads it. */
+  let captureInfo: RecordingInfo | null = null;
+  /** The capture's hand-written notes at the last Save, which it shows again when shaped again. */
+  let captureNotes: File | null = null;
 
   /** Where a capture a merge takes came from: what shapes it alone again, once it is the only one left. */
   interface FromCapture {
@@ -230,6 +253,7 @@ function openPage(): void {
     at: string | null = null,
     span: string | null = null,
     hand: File | null = null,
+    extra: Pick<Sidecar, "moved" | "held" | "written"> = {},
   ): Promise<void> {
     const attachment = link ? githubAttachment(src) : null;
     if (attachment !== null) {
@@ -248,6 +272,7 @@ function openPage(): void {
       return;
     }
     if (token !== opened) return;
+    stageInfo = info;
     showFacts(facts, info, name);
     const view = document.createElement("tickwave-view");
     view.setAttribute("src", src);
@@ -263,7 +288,10 @@ function openPage(): void {
     });
     here.append(view);
     const recording = link ? decodeURIComponent(new URL(src, location.href).pathname.split("/").pop() || "recording.tickwave") : name;
-    editor = attachEditor(view as TickwaveView, info, { src, recording, annotations, file: hand, save: saveTo });
+    // A recording the page converts or merges has its sidecar saved by Save's control; one from this
+    // computer as it came, by the editor's, which can put it in the recording too.
+    const own = !link && !converted && onStage !== null;
+    editor = attachEditor(view as TickwaveView, info, { src, recording, annotations, file: hand, save: saveTo, pageSaves: !!converted, bundle: own ? () => void saveWithSidecar() : undefined, changed: () => showSave(), ...extra });
     const spec = parseWindow(span);
     const ticks = spec?.kind === "span" ? { start: toTicks(spec.start, info.timebase), end: toTicks(spec.end, info.timebase) } : null;
     if (at) void (view as TickwaveView).show(at, ticks);
@@ -277,7 +305,8 @@ function openPage(): void {
     opener.classList.add("folds");
     opener.open = false;
     if (converted) converted(view as TickwaveView);
-    else
+    showSave();
+    if (!converted)
       // Once the view has drawn it comes into sight with the focus, so its keys work at once.
       view.addEventListener(
         "tickwave-ready",
@@ -311,6 +340,7 @@ function openPage(): void {
     inputs = [];
     merged = null;
     onStage = null;
+    result = null;
     if (src) void open(src, annotations, src, true);
   });
 
@@ -389,6 +419,8 @@ function openPage(): void {
     const handOf = (r: File) =>
       tomls.find((t) => t.name.toLowerCase() === r.name.replace(RECORDING, ".annotations.toml").toLowerCase()) ?? (recordings.length === 1 && tomls.length === 1 ? tomls[0] : null);
     const openOne = (r: File) => {
+      // Another recording: what Save saved last is not this one.
+      result = null;
       const hand = handOf(r);
       const sidecar = hand ? [hand, ...jsonl] : [];
       onStage = { name: r.name, file: r, sidecar, from: null };
@@ -452,6 +484,7 @@ function openPage(): void {
   function choose(list: File[], folder: string | null): void {
     reset();
     capture = null;
+    captureNotes = null;
     const sr = list.filter((f) => /\.sr$/i.test(f.name));
     const vcd = list.filter((f) => /\.vcd$/i.test(f.name));
     const bin = list.filter((f) => /\.bin$/i.test(f.name));
@@ -483,20 +516,26 @@ function openPage(): void {
     });
   }
 
+  /** Names in a sentence: "A", "A and B", "A, B and C". */
+  const listed = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
   /** The capture's channels in the table. False when it has none to take. */
   function show(described: Described): boolean {
     channels = described.channels;
     const what = kind === "saleae" ? "a Saleae Logic 2 binary export" : kind === "sigrok" ? "a sigrok session" : "a value change dump";
     byId("source").textContent = kind === "saleae" ? stem : files[0].name;
-    byId("source-facts").textContent = `${what}, with ${channels.length === 1 ? "one channel" : `${channels.length} channels`} tickwave can take.`;
+    // An analog channel the capture gives no unit: its values have none until one is typed in.
+    const unitless = channels.filter((c) => c.analog && !c.unit).map((c) => c.name);
+    const noUnit = unitless.length === 0 ? "" : ` ${listed(unitless)} ${unitless.length === 1 ? "has" : "have"} no unit in the capture: type one under Unit to give ${unitless.length === 1 ? "its values" : "their values"} one.`;
+    byId("source-facts").textContent = `${what}, with ${channels.length === 1 ? "one channel" : `${channels.length} channels`} tickwave can take.${noUnit}`;
     const skipped = described.skipped.map((s) => `${s.name}: ${s.reason}`);
     if (channels.length === 0) {
       say(`${byId("source").textContent} has no channels tickwave can take.`, skipped);
       return false;
     }
     rows.replaceChildren(
-      ...channels.map((c) =>
-        channelRow(c.name, c.name, c.analog, c.unit, c.analog ? `analog${c.count === null ? "" : `, ${count(c.count)} samples`}` : `digital${c.count === null ? "" : `, ${count(c.count)} edges`}`),
+      ...channels.flatMap((c) =>
+        withTimes(channelRow(c.name, c.name, c.analog, c.unit, c.analog ? `analog${c.count === null ? "" : `, ${count(c.count)} samples`}` : `digital${c.count === null ? "" : `, ${count(c.count)} edges`}`)),
       ),
     );
     skippedBox.textContent = skipped.length ? `Left out: ${skipped.join("; ")}.` : "";
@@ -517,6 +556,18 @@ function openPage(): void {
     td.append(...els);
     return td;
   };
+  /** A field's cell, with its column's name, which a phone shows over the field as the row
+   * stacks. */
+  const labelledCell = (label: string, el: HTMLElement) => {
+    const td = cell(el);
+    td.dataset.label = label;
+    return td;
+  };
+
+  /** Each channel's row of exact times, by its row. */
+  const timesOf = new WeakMap<Element, HTMLTableRowElement>();
+  /** A channel's row, with its row of exact times after it. */
+  const withTimes = (tr: HTMLTableRowElement) => [tr, timesOf.get(tr)!];
 
   /** A channel's row, `key` the view's name for it and `own` its source's: whether to take it, its
    * name and unit, and its move and kept span. */
@@ -529,11 +580,45 @@ function openPage(): void {
     const where = cell(own, " ", Object.assign(document.createElement("span"), { className: "quiet", textContent: about }));
     const shape = [field("offset", `Move ${key} by`, "", 9), field("from", `Keep ${key} from`, "", 11), field("to", `Keep ${key} to`, "", 11)];
     for (const f of shape) f.addEventListener("change", () => shapeRow(tr));
-    tr.append(cell(take), where, cell(field("name", `Name for ${key}`, key)), cell(...(analog ? [field("unit", `Unit for ${key}`, unit ?? "", 4)] : [])), ...shape.map((f) => cell(f)));
+    // The exact times, behind a disclosure, in a row of their own under the channel's across the
+    // table, so the columns keep their widths as it opens: the grips and trims in the view do the
+    // same by drag.
+    const under = Object.assign(document.createElement("tr"), { className: "times", hidden: true });
+    const times = document.createElement("div");
+    under.append(Object.assign(document.createElement("td"), { colSpan: 5 }));
+    under.cells[0].append(times);
+    timesOf.set(tr, under);
+    times.append(
+      ...shape.map((f, i) => {
+        const label = document.createElement("label");
+        label.append(["Moved by", "Keep from", "Keep to"][i], f);
+        return label;
+      }),
+    );
+    const open = Object.assign(document.createElement("button"), { type: "button", className: "button time" });
+    open.append(Object.assign(document.createElement("span"), { className: "swap", innerHTML: "<span>Time ▸</span><span class=\"off\">Time ▾</span>" }));
+    open.setAttribute("aria-label", `Time of ${key}`);
+    open.setAttribute("aria-expanded", "false");
+    open.addEventListener("click", () => {
+      under.hidden = !under.hidden;
+      open.setAttribute("aria-expanded", String(!under.hidden));
+      const [shut, shown] = open.querySelectorAll(".swap > span");
+      shut.classList.toggle("off", !under.hidden);
+      shown.classList.toggle("off", under.hidden);
+    });
+    const name = field("name", `Name for ${key}`, key);
+    name.addEventListener("input", showNames);
+    tr.append(
+      cell(take),
+      where,
+      labelledCell("Name", name),
+      analog ? labelledCell("Unit", field("unit", `Unit for ${key}`, unit ?? "", 4)) : cell(),
+      cell(open),
+    );
     return tr;
   }
 
-  const input = (tr: Element, cls: string) => tr.querySelector<HTMLInputElement>(`input.${cls}`);
+  const input = (tr: Element, cls: string) => tr.querySelector<HTMLInputElement>(`input.${cls}`) ?? timesOf.get(tr)?.querySelector<HTMLInputElement>(`input.${cls}`) ?? null;
   /** The table's channel rows, without a merge's head rows. */
   const rowsOf = () => [...rows.querySelectorAll<HTMLTableRowElement>("tr[data-source]")];
 
@@ -548,8 +633,33 @@ function openPage(): void {
   }
   const timeOf = (ticks: number, tb: { num: number; den: number }) => `${ticks < 0 ? "-" : ""}${timeText(Math.abs(ticks), tb)}`;
 
+  /** Each name as typed in the table, on the view, until a conversion gives the recording it. */
+  function showNames(): void {
+    const v = shapedView;
+    if (!v) return;
+    const names: Record<string, string> = {};
+    for (const tr of rowsOf()) {
+      const recorded = shownNames.get(tr.dataset.source!);
+      const typed = input(tr, "name")?.value.trim() ?? "";
+      if (recorded !== undefined && typed !== "") names[recorded] = typed;
+    }
+    v.names = names;
+  }
+
+  /** Take all, or take none where all are taken: a press switches between them. */
+  const allTaken = () => rowsOf().every((tr) => input(tr, "take")!.checked);
+  takeAll.addEventListener("click", () => {
+    const to = !allTaken();
+    for (const tr of rowsOf()) input(tr, "take")!.checked = to;
+    showTaken();
+  });
+
   /** The view shows the taken channels, in the table's order. */
   function showTaken(): void {
+    const [none, all] = takeAll.querySelectorAll(".swap > span");
+    const every = allTaken();
+    none.classList.toggle("off", !every);
+    all.classList.toggle("off", every);
     const v = shapedView;
     if (!v) return;
     const names = rowsOf()
@@ -573,7 +683,7 @@ function openPage(): void {
     if (!v || !shownNames.has(source) || !tb) return;
     const [offset, from, to] = ["offset", "from", "to"].map((cls) => ticksOf(input(tr, cls)!.value, tb));
     const bad = [offset, from, to].some((t) => Number.isNaN(t));
-    for (const cls of ["offset", "from", "to"]) input(tr, cls)!.toggleAttribute("aria-invalid", bad && Number.isNaN(ticksOf(input(tr, cls)!.value, tb)));
+    for (const cls of ["offset", "from", "to"]) input(tr, cls)!.setAttribute("aria-invalid", String(bad && Number.isNaN(ticksOf(input(tr, cls)!.value, tb))));
     if (bad) {
       say(`${tr.dataset.source}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.`);
       return;
@@ -581,6 +691,7 @@ function openPage(): void {
     clear();
     v.shape = { [source]: { offset: offset ?? 0, keep: from === null && to === null ? null : { from: from ?? -Infinity, to: to ?? Infinity } } };
     fillShape(v.shape);
+    editor?.shaped();
   }
 
   /** The table's fields from the view's shapes, and its rows in the view's order. */
@@ -601,8 +712,8 @@ function openPage(): void {
       const all = [...ordered, ...rowsOf().filter((tr) => !ordered.includes(tr))];
       // A merge's rows stay under their recording's head.
       const heads = [...rows.querySelectorAll<HTMLTableRowElement>("tr.input")];
-      if (heads.length === 0) rows.append(...all);
-      else for (const h of heads) rows.append(h, ...all.filter((tr) => tr.dataset.input === h.dataset.input));
+      if (heads.length === 0) rows.append(...all.flatMap(withTimes));
+      else for (const h of heads) rows.append(h, ...all.filter((tr) => tr.dataset.input === h.dataset.input).flatMap(withTimes));
     }
   }
 
@@ -619,8 +730,19 @@ function openPage(): void {
     return meta;
   }
 
+  /** The block size from its field, or what is wrong with it, the field marked so. */
+  function blockKibOf(): number | string {
+    const field = byId<HTMLInputElement>("block");
+    const kib = field.valueAsNumber;
+    const bad = !(Number.isInteger(kib) && kib >= 1 && kib <= MAX_BLOCK_KIB);
+    field.setAttribute("aria-invalid", String(bad));
+    return bad ? `Block size is a whole number of KiB from 1 to ${MAX_BLOCK_KIB}.` : kib;
+  }
+
   /** The form as the converter's settings, or what is wrong with it. */
   function settings(): Settings | string {
+    // First, so the field's mark is current whichever check below answers.
+    const blockKib = blockKibOf();
     const taken: [string, string][] = [];
     const units: [string, string][] = [];
     // In the table's order, which follows the rows' order in the view.
@@ -641,15 +763,15 @@ function openPage(): void {
     if (twice) return `Two channels are named ${twice}: each needs its own name.`;
     const meta = metaOf();
     if (typeof meta === "string") return meta;
+    if (typeof blockKib === "string") return blockKib;
     return {
       ...DEFAULTS,
       channels: taken,
       title: byId<HTMLInputElement>("title").value.trim() || null,
       meta,
       level: byId<HTMLInputElement>("level").valueAsNumber,
-      blockKib: byId<HTMLInputElement>("block").valueAsNumber,
+      blockKib,
       units,
-      codes: byId<HTMLInputElement>("codes").checked,
       rate: rateRow.hidden ? null : rateField.value.trim() || null,
     };
   }
@@ -661,9 +783,10 @@ function openPage(): void {
       encode: merging ? "Merging" : "Encoding",
     })[pass];
 
-  function run(chosen: Settings): void {
+  /** Converts the capture with `chosen`; a Save's conversion with its sidecar where `bundle`. */
+  function run(chosen: Settings, bundle = false): void {
     work({ op: "convert", kind, files, settings: chosen }, (m) => {
-      if (m.op === "converted") converted(new File([m.file], `${stem}.tickwave`), m.codes, m.seconds, chosen);
+      if (m.op === "converted") converted(new File([m.file], `${stem}.tickwave`), m.codes, m.seconds, chosen, bundle);
     });
   }
 
@@ -707,24 +830,33 @@ function openPage(): void {
     });
   }
 
-  /** A conversion done: the capture's first is shaped next; a later one, made by Save, is saved. */
-  function converted(file: File, codes: [string, number | null][], seconds: number, chosen: Settings): void {
+  /** A conversion done: the capture's first is shaped next; a later one, made by Save, is saved,
+   * with its sidecar where `bundle`. */
+  function converted(file: File, codes: [string, number | null][], seconds: number, chosen: Settings, bundle: boolean): void {
     if (!capture) {
       capture = { file, codes, seconds, settings: chosen };
       for (const tr of rowsOf()) for (const cls of ["offset", "from", "to"]) input(tr, cls)!.value = "";
       shapeCapture();
     } else {
-      download(file);
-      showSaved(file, codes, seconds);
+      if (!bundle) download(file);
+      void showSaved(file, codes, seconds, null, carrying, bundle);
     }
   }
 
-  /** What the conversion found, beside Save. */
+  /** What the conversion found, beside Save: how each analog channel is stored, in words. */
   function conversionFacts(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null): void {
-    const exact = codes.filter(([, bits]) => bits !== null).map(([n, bits]) => `${n} (${bits}-bit)`);
+    const exact = codes.filter(([, bits]) => bits !== null).map(([n, bits]) => `${n} (${bits} ${bits === 1 ? "bit" : "bits"})`);
     const f32 = codes.filter(([, bits]) => bits === null).map(([n]) => n);
+    const are = (n: number) => (n === 1 ? "is" : "are");
     byId("took").textContent = `${formatBytes(file.size)}, ${report ? "merged" : "converted"} in ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
-    found.textContent = report ? report.join(" ") : [exact.length ? `Exact codes: ${exact.join(", ")}.` : "", f32.length ? `Stored as f32: ${f32.join(", ")}.` : ""].filter(Boolean).join(" ");
+    found.textContent = report
+      ? report.join(" ")
+      : [
+          exact.length ? `${listed(exact)} ${are(exact.length)} stored exactly, as the capture's whole-number codes.` : "",
+          f32.length ? `${listed(f32)} ${are(f32.length)} stored as 32-bit floating point, to about 7 significant digits.` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
   }
 
   /** The capture in the view, shaped by the table: moved, trimmed and reordered as it says. */
@@ -733,42 +865,119 @@ function openPage(): void {
     result = null;
     merging(false);
     onStage = { name: kind === "saleae" ? stem : files[0].name, file: c.file, sidecar: [], from: { kind, files, described: lastDescribed!, converted: c } };
-    void open(registerFile(c.file, []), null, c.file.name, false, (view) => {
+    const notes = captureNotes;
+    // Notes on the capture go into the saved recording's sidecar, each on one channel moved with it.
+    const held = { held: true, written: notes !== null, moved: (cs: readonly string[]) => (cs.length === 1 ? moveOf(cs[0]) : 0) };
+    void open(registerFile(c.file, notes ? [notes] : []), null, c.file.name, false, (view) => {
       shownNames = new Map(c.settings.channels);
       shapedView = view;
       view.shaping = true;
       void recordingInfo(view.getAttribute("src")!).then((info) => {
         recordingTimebase = info.timebase;
-        // The table's moves and trims, and its order, from a shaping before.
+        captureInfo = info;
+        // The table's moves and trims, its order and its names, from a shaping before.
         for (const tr of rowsOf()) shapeRow(tr);
         showTaken();
+        showNames();
       });
       view.addEventListener("tickwave-shape", (e) => {
         const d = (e as CustomEvent<{ shape: Record<string, ChannelShape>; channels: string[] }>).detail;
         fillShape(d.shape, d.channels);
+        editor?.shaped();
       });
-      // Annotations belong to the recording saved, not to the capture being shaped.
-      byId("edit").parentElement!.hidden = true;
-      reshape.hidden = true;
       save.textContent = `Save ${c.file.name}`;
       conversionFacts(c.file, c.codes, c.seconds);
       // The next thing to do is save it: the focus goes there, and brings it into sight.
       save.focus();
-    });
+    }, null, null, notes, held);
+  }
+
+  /** Channel `name`'s move in the view shaping it: its offset and its group's alignment. */
+  function moveOf(name: string): number {
+    const v = shapedView;
+    if (!v) return 0;
+    const group = v.groups.find((g) => g.channels.includes(name));
+    return (v.shape[name]?.offset ?? 0) + (group ? (v.aligns[group.name] ?? 0) : 0);
+  }
+
+  /** The capture's notes and decoders at Save, and each channel Save keeps: its new name, its move
+   * and its kept span, in the capture's ticks. Null where there are neither notes nor decoders. */
+  interface Carrying {
+    notes: Note[];
+    tables: readonly Analysis[];
+    channels: Map<string, Kept>;
+    info: RecordingInfo;
+  }
+  let carrying: Carrying | null = null;
+
+  /** What the saved recording's sidecar carries of the capture's notes and decoders, as Save starts. */
+  function carryingAt(chosen: Settings): Carrying | null {
+    const notes = editor?.notes() ?? [];
+    const tables = editor?.tables() ?? [];
+    const text = editor?.text ?? null;
+    // Not read yet, as just after Shape again: the notes kept from the last Save stay.
+    if (text !== null) captureNotes = notes.length > 0 ? new File([text], `${stem}.annotations.toml`) : null;
+    const info = captureInfo;
+    if ((notes.length === 0 && tables.length === 0) || !info || !shapedView) return null;
+    const shape = shapedView.shape;
+    const channels = new Map<string, Kept>();
+    for (const [source, name] of chosen.channels) {
+      const c = info.channels.find((c) => c.name === source);
+      if (!c) continue;
+      const keep = shape[source]?.keep;
+      channels.set(source, { name, moved: moveOf(source), from: keep?.from ?? channelStart(c), to: keep?.to ?? c.end });
+    }
+    return { notes, tables, channels, info };
   }
 
   /** The recording saved, as a recording opened: annotations can be edited on it. A merge's
-   * `report` says what it left out or renamed. */
-  function showSaved(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null): void {
+   * `report` says what it left out or renamed. The capture's notes and decoders `from` go into a
+   * new sidecar, not saved yet, which it opens with, and where `bundle`, in the recording saved. */
+  async function showSaved(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null, from: Carrying | null = null, bundle = false): Promise<void> {
     result = file;
-    onStage = { name: file.name, file, sidecar: [], from: null };
-    void open(registerFile(file, []), null, file.name, false, () => {
+    carrying = null;
+    const src = registerFile(file, []);
+    let text: string | null = null;
+    let said: string | null = null;
+    if (from) {
+      try {
+        ({ text, said } = await carried(src, file, from));
+      } catch (e) {
+        said = `The notes on the capture couldn't be carried: ${e instanceof Error ? e.message : e}`;
+      }
+    }
+    const sidecar = text === null ? null : new File([text], `${file.name.replace(/\.tickwave$/i, "")}.annotations.toml`);
+    onStage = { name: file.name, file, sidecar: sidecar ? [sidecar] : [], from: null };
+    await open(src, null, file.name, false, (view) => {
+      // Before the view first reads its sidecar, so it lays the lane out from its first frame.
+      if (text !== null) view.annotationsText = text;
       settingsForm.hidden = true;
-      reshape.hidden = false;
       save.textContent = `Save ${file.name}`;
       conversionFacts(file, codes, seconds, report);
-      reshape.focus();
+      if (said) found.textContent = [found.textContent, said].filter(Boolean).join(" ");
+      stageMenu.button.focus();
+    }, null, null, sidecar, { written: sidecar !== null });
+    // Asked to save with its sidecar: the recording goes with the one it carries, else alone.
+    if (bundle) {
+      if (sidecar && text !== null) bundleInto(file, { [sidecar.name]: text });
+      else download(file);
+    }
+  }
+
+  /** The capture's notes and decoders as a sidecar of `file`, the recording Save wrote and `src`
+   * registers, and what Save says of them. */
+  async function carried(src: string, file: File, from: Carrying): Promise<{ text: string | null; said: string | null }> {
+    const info = await recordingInfo(src);
+    if (!info.contentId) throw new Error("the recording states no content id for a sidecar to pin");
+    const origin = (i: RecordingInfo) => i.sources?.[0]?.origin ?? 0;
+    const c = carry(from.notes, from.tables, {
+      channels: from.channels,
+      from: { timebase: from.info.timebase, origin: origin(from.info) },
+      to: { timebase: info.timebase, origin: origin(info), length: info.length },
     });
+    const said = carriedText(c);
+    if (c.fields.length === 0 && c.decode.length === 0) return { text: null, said };
+    return { text: await newSidecar(file.name, info.contentId, c.fields, c.decode), said };
   }
 
   /** Offers `file` to save. */
@@ -803,7 +1012,6 @@ function openPage(): void {
   function merging(on: boolean): void {
     byId("merge-note").hidden = !on;
     byId("shape-note").hidden = on;
-    byId("codes-row").hidden = on;
     byId("from-col").textContent = on ? "In its recording" : "In the capture";
     if (on) {
       rateRow.hidden = true;
@@ -966,13 +1174,13 @@ function openPage(): void {
       for (const tr of rowsOf()) shapeRow(tr);
       for (const h of rows.querySelectorAll<HTMLTableRowElement>("tr.input")) alignRow(h);
       showTaken();
+      showNames();
       view.addEventListener("tickwave-shape", (e) => {
         const d = (e as CustomEvent<{ shape: Record<string, ChannelShape>; aligns: Record<string, number>; channels: string[] }>).detail;
         fillShape(d.shape, d.channels);
         fillAligns(d.aligns);
       });
       byId("edit").parentElement!.hidden = true;
-      reshape.hidden = true;
       save.textContent = `Save ${mergedName()}.tickwave`;
       byId("took").textContent = "";
       found.textContent = "";
@@ -993,7 +1201,7 @@ function openPage(): void {
         head.className = "input";
         head.dataset.input = String(k);
         head.dataset.name = recording.name;
-        const th = Object.assign(document.createElement("th"), { colSpan: 7, scope: "colgroup" });
+        const th = Object.assign(document.createElement("th"), { colSpan: 5, scope: "colgroup" });
         const align = field("align", `Align ${recording.name} by`, "", 11);
         align.addEventListener("change", () => alignRow(head));
         const label = document.createElement("label");
@@ -1001,7 +1209,10 @@ function openPage(): void {
         const remove = Object.assign(document.createElement("button"), { type: "button", className: "button", textContent: "Remove" });
         remove.setAttribute("aria-label", `Remove ${recording.name}`);
         remove.addEventListener("click", () => removeInput(k));
-        th.append(recording.name, label, remove);
+        // Its alignment and Remove keep together, so neither wraps onto a line alone.
+        const controls = Object.assign(document.createElement("span"), { className: "controls" });
+        controls.append(label, remove);
+        th.append(recording.name, controls);
         head.append(th);
         const own = info.channels.flatMap((c, i) => {
           const o = m.origin(i);
@@ -1009,11 +1220,11 @@ function openPage(): void {
         });
         return [
           head,
-          ...own.map(({ c, mine }) => {
+          ...own.flatMap(({ c, mine }) => {
             const tr = channelRow(c.name, mine.name, c.kind === "analog", c.kind === "analog" ? c.unit : null, c.kind === "analog" ? `analog${c.unit ? `, ${c.unit}` : ""}` : "digital");
             tr.dataset.input = String(k);
             tr.dataset.own = mine.name;
-            return tr;
+            return withTimes(tr);
           }),
         ];
       }),
@@ -1027,7 +1238,7 @@ function openPage(): void {
     const f = input(head, "align")!;
     if (!v || !tb) return;
     const ticks = ticksOf(f.value, tb);
-    f.toggleAttribute("aria-invalid", Number.isNaN(ticks));
+    f.setAttribute("aria-invalid", String(Number.isNaN(ticks)));
     if (Number.isNaN(ticks)) {
       say(`${head.dataset.name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.`);
       return;
@@ -1073,6 +1284,8 @@ function openPage(): void {
 
   /** The table and the view as the merge's settings, or what is wrong with them. */
   function mergeSettings(): { inputs: MergeInput[]; settings: MergeSettings } | string {
+    // First, so the field's mark is current whichever check below answers.
+    const blockKib = blockKibOf();
     const v = shapedView;
     const tb = recordingTimebase;
     const m = merged;
@@ -1118,22 +1331,114 @@ function openPage(): void {
     if (twice) return `Two channels are named ${twice}: each needs its own name.`;
     const meta = metaOf();
     if (typeof meta === "string") return meta;
+    if (typeof blockKib === "string") return blockKib;
     const title = byId<HTMLInputElement>("title").value.trim() || null;
-    return { inputs: out, settings: { stem: mergedName(), title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib: byId<HTMLInputElement>("block").valueAsNumber, units, offsets, keeps } };
+    return { inputs: out, settings: { stem: mergedName(), title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib, units, offsets, keeps } };
   }
 
-  function runMerge(chosen: { inputs: MergeInput[]; settings: MergeSettings }): void {
+  /** Merges the inputs as `chosen` says, and saves the merge, with its sidecar where `bundle`. */
+  function runMerge(chosen: { inputs: MergeInput[]; settings: MergeSettings }, bundle: boolean): void {
     work({ op: "merge", ...chosen }, (done) => {
       if (done.op !== "merged") return;
       const file = new File([done.file], `${mergedName()}.tickwave`);
-      download(file);
-      showSaved(file, [], done.seconds, done.report);
+      if (!bundle) download(file);
+      void showSaved(file, [], done.seconds, done.report, null, bundle);
     });
   }
 
+  // Save -----------------------------------------------------------------------------------------
+
+  /** The page shapes a capture or a merge, which Save converts or merges first. */
+  const making = () => shapedView !== null && result === null;
+  /** The sidecar Save with its sidecar would put in the recording: the editor's file, the one
+   * beside the recording, or the notes and decoders the page carries into the recording it writes. */
+  const hasSidecar = () => {
+    if (inputs.length >= 2 && making()) return false;
+    if (making()) return editor !== null && (editor.notes().length > 0 || editor.tables().length > 0);
+    return (editor?.text ?? null) !== null || (onStage?.sidecar.length ?? 0) > 0;
+  };
+
+  /** Save's line, where the page converts or merges: the recording it writes, Save with its
+   * sidecar, and the sidecar's own save; and what each gives, where the recording doesn't bundle
+   * it. A recording as it came has none: the editor saves its sidecar. */
+  function showSave(): void {
+    // Where Save writes a recording, its ▾ and what it says stay, its choices disabled where they
+    // don't apply, so nothing after them moves as a sidecar comes or goes.
+    const writes = making() || result !== null;
+    saveMenu.button.hidden = !writes;
+    stageMenu.button.hidden = !writes;
+    const name = editor?.name ?? `${(result ?? onStage?.file)?.name.replace(RECORDING, "") ?? stem}.annotations.toml`;
+    // A merge bundles what its recordings' decoders wrote, and leaves the rest out: its report says so.
+    saveSays.hidden = saving.hidden || !writes || (making() && inputs.length >= 2) || stageInfo?.bundled === true;
+    saveSays.textContent = `Save gives the recording alone: its decoders and annotations stay in its sidecar, ${name}. Save with its sidecar gives one file holding both, which opens with its notes and decoders anywhere.`;
+  }
+
+  const saveMenu = splitMenu("save", "More ways to save", () => {
+    const own = editor?.saveSays ?? null;
+    const items: MenuItem[] = [{ label: "Save with its sidecar", disabled: !hasSidecar(), run: () => void saveWithSidecar() }];
+    if (own) items.push({ label: own, disabled: !hasSidecar() || making(), run: () => void editor?.save() });
+    return items;
+  });
+
+  const stageMenu = new Menu(
+    "stage",
+    "More for the recording",
+    () => [
+      { label: "Shape again", disabled: result === null || (capture === null && inputs.length < 2), run: () => (inputs.length >= 2 ? void showMerge() : shapeCapture()) },
+      { label: "Trim every channel to the selection", disabled: !making(), run: trimAll },
+    ],
+    () => null,
+  );
+  stageMenu.button.classList.add("button");
+  byId("stage-more").replaceChildren(stageMenu.button, stageMenu.list);
+
+  /** The sidecar's files by name, to bundle: the editor's hand-written file, or the one beside the
+   * recording, and the generator files beside it. Null where there is none. */
+  async function sidecarFiles(): Promise<Record<string, string> | null> {
+    const files: Record<string, string> = {};
+    const text = editor ? await editor.read() : null;
+    const beside = onStage?.sidecar ?? [];
+    const hand = beside.find((f) => /\.toml$/i.test(f.name));
+    if (text !== null && editor) files[editor.name] = text;
+    else if (hand) files[hand.name] = await hand.text();
+    else return null;
+    for (const f of beside) if (!/\.toml$/i.test(f.name)) files[f.name] = await f.text();
+    return files;
+  }
+
+  /** Offers `file` with `files`, its sidecar's, bundled in it, under its own name: a bundle is a
+   * recording. */
+  function bundleInto(file: File, files: Record<string, string>): void {
+    job({ op: "bundle", file, files }, (m) => {
+      if (m.op === "bundled") {
+        end();
+        download(new File([file.slice(0, m.keep), m.tail], file.name));
+      } else if (m.op === "failed") {
+        end();
+        say(`${file.name} couldn't be saved with its sidecar: ${m.message}`);
+      }
+    });
+  }
+
+  /** Save with its sidecar: the recording the page holds, or the one Save writes, with its sidecar. */
+  async function saveWithSidecar(): Promise<void> {
+    if (making()) {
+      saveRecording(true);
+      return;
+    }
+    const file = result ?? onStage?.file;
+    const files = file ? await sidecarFiles() : null;
+    if (!file || !files) {
+      say("There's no sidecar to save with the recording.");
+      return;
+    }
+    bundleInto(file, files);
+  }
+
   /** Save: what the page shows when it is the recording to keep, else a conversion or a merge with
-   * the table's settings first. */
-  save.addEventListener("click", () => {
+   * the table's settings first, the sidecar it carries in it where `bundle`. A Save refused, failed
+   * or cancelled leaves the next as it is asked. */
+  function saveRecording(bundle: boolean): void {
     if (result) {
       download(result);
       return;
@@ -1141,7 +1446,7 @@ function openPage(): void {
     if (inputs.length >= 2) {
       const chosen = mergeSettings();
       if (typeof chosen === "string") say(chosen);
-      else runMerge(chosen);
+      else runMerge(chosen, bundle);
       return;
     }
     const c = capture;
@@ -1151,18 +1456,20 @@ function openPage(): void {
       say(chosen);
       return;
     }
+    carrying = carryingAt(chosen);
     if (JSON.stringify(chosen) === JSON.stringify({ ...c.settings, offsets: [], keeps: [] })) {
-      download(c.file);
-      showSaved(c.file, c.codes, c.seconds);
-    } else run(chosen);
-  });
-  reshape.addEventListener("click", () => (inputs.length >= 2 ? void showMerge() : shapeCapture()));
+      if (!bundle) download(c.file);
+      void showSaved(c.file, c.codes, c.seconds, null, carrying, bundle);
+    } else run(chosen, bundle);
+  }
+  save.addEventListener("click", () => saveRecording(false));
 
   settingsForm.addEventListener("submit", (e) => {
     e.preventDefault();
     save.click();
   });
-  byId("trim-all").addEventListener("click", () => {
+  /** Every channel trimmed to the view's selection. */
+  function trimAll(): void {
     const v = shapedView;
     const sel = v?.selection;
     if (!v || !sel) {
@@ -1174,11 +1481,14 @@ function openPage(): void {
     for (const [name, s] of Object.entries(v.shape)) next[name] = { offset: s.offset, keep: { from: sel.start - s.offset, to: sel.end - s.offset } };
     v.shape = next;
     fillShape(v.shape);
-  });
+    editor?.shaped();
+  }
   byId("cancel").addEventListener("click", () => {
     end();
     idle();
   });
+  splitMenu("choose", "More ways to choose", () => [{ label: "Choose a folder", run: () => folderInput.click() }]);
+  splitMenu("add", "More ways to add", () => [{ label: "Add an export's folder", run: () => addFolder.click() }]);
   filesInput.addEventListener("change", () => {
     take([...(filesInput.files ?? [])], null);
     filesInput.value = "";
@@ -1248,6 +1558,8 @@ function explain(e: unknown, src: string, name: string): string {
   switch (error.name) {
     case "TickwaveNotRecording":
       return `${name} isn't a tickwave recording. The viewer reads .tickwave files, and converts a capture into one first.`;
+    case "TickwaveUnfinished":
+      return `${name} is a tickwave recording cut off before its end, or still being written. The command tickwave repair finishes it.`;
     case "TickwaveNoLoader":
       return `${name} doesn't end in .tickwave. The viewer reads .tickwave files: give the file's own address, or download it and open it from here.`;
     case "TickwaveNetworkError":

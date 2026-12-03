@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemorySource } from "../src/memory-source.ts";
 import { periodStats } from "../src/readouts.ts";
-import { ShapedSource } from "../src/shaped-source.ts";
+import { ShapedSource, shaped } from "../src/shaped-source.ts";
 import { channelStart, type RecordingInfo } from "../src/source.ts";
 
 const rec = {
@@ -71,4 +71,19 @@ test("a moved channel's periods are its source's over the span moved back, asked
   shaped.setOffset(0, 50);
   assert.equal((await shaped.periods(0, 100, 1_050))?.median, 200);
   assert.deepEqual(inner.asked, [[0, 50, 1_000]]);
+});
+
+test("a digital channel moved takes its gaps with it: the ticks it lost are its own", () => {
+  const info: RecordingInfo = {
+    title: "",
+    timebase: { num: 1e9, den: 1 },
+    length: 1_000,
+    channels: [
+      { kind: "digital", name: "CLK", end: 1_000, start: 0, gaps: [{ from: 300, to: 400, level: 1 }] },
+      { kind: "digital", name: "DATA", end: 1_000, start: 0, gaps: [{ from: 300, to: 400, level: 0 }] },
+    ],
+  };
+  const out = shaped(info, [-150, 0]);
+  const gaps = out.channels.map((c) => (c.kind === "digital" ? c.gaps : null));
+  assert.deepEqual(gaps, [[{ from: 150, to: 250, level: 1 }], [{ from: 300, to: 400, level: 0 }]]);
 });

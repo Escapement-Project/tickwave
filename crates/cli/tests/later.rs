@@ -212,28 +212,18 @@ fn an_auxiliary_record_and_object_are_read_past_and_dropped_by_every_rewriting_t
 /// record. `tickwave repair` re-cuts it.
 #[test]
 fn repair_refuses_an_auxiliary_record_it_would_keep_and_tickwave_repair_re_cuts() {
-    let d = Declaration {
-        timebase: Ratio::integer(1_000_000).unwrap(),
-        channels: vec![DeclaredChannel {
-            name: "D".into(),
-            source_name: "d".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+    let d = Declaration::new(
+        Ratio::integer(1_000_000).unwrap(),
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("t".into()),
             Ratio::integer(1_000_000).unwrap(),
         )],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     w.edge(0, 5).unwrap();
     w.flush(50).unwrap();

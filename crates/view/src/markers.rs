@@ -14,7 +14,7 @@ use escapement_tickwave_format::parts::{self, Part, PartRow};
 
 use crate::bytes::read;
 use crate::cache::{Entry, Key, list_size};
-use crate::recording::{Error, Markers, Recording, bundled, marked, widen};
+use crate::recording::{Error, Markers, Recording, annotations_cause, bundled, marked, widen};
 
 /// Where a marker sits in the order markers are listed: its start tick, then its arrival. A
 /// finished file's arrival is its place in the sidecar's order: the hand-written file's
@@ -30,6 +30,7 @@ pub struct MarkerCursor {
 
 /// An annotation and its cursor. A host reads the annotation's `kind`, `label` and `values`.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Marker {
     pub cursor: MarkerCursor,
     pub annotation: Annotation,
@@ -38,6 +39,7 @@ pub struct Marker {
 /// An annotation that paints its channels over its span in a role's look (ANNOTATIONS.md,
 /// "Roles"). Where several paint a channel at a tick, the latest in sidecar order draws it.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Paint {
     /// Its place in sidecar order, as a marker's cursor has it.
     pub arrival: u64,
@@ -47,12 +49,14 @@ pub struct Paint {
     pub channels: Vec<String>,
 }
 
-/// The roles and the stored view a sidecar declares, as a host's sidecar or a bundle gives them.
+/// The roles and the stored view a sidecar declares, and its generators' names, as a host's
+/// sidecar or a bundle gives them.
 #[derive(Clone, Debug)]
 pub(crate) struct Declared {
     pub roles: Vec<Role>,
     /// What's wrong with the `[view]` table, where it doesn't hold.
     pub view: Result<Option<View>, String>,
+    pub generators: Vec<String>,
 }
 
 impl Default for Declared {
@@ -60,12 +64,14 @@ impl Default for Declared {
         Self {
             roles: Vec::new(),
             view: Ok(None),
+            generators: Vec::new(),
         }
     }
 }
 
 /// Markers in order from a cursor, at most a page of them.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Page {
     pub entries: Vec<Marker>,
     /// The cursor to ask from for the next page; None when this page has the last.
@@ -362,9 +368,9 @@ impl Recording {
         let parts = self.read_parts(file, &footer, &rows)?;
         let read = kept_lines(file, &parts)?;
         // Read whole, a bundle's hand-written file is there: `read_file_annotations` refuses a
-        // bundle without one. A file with no bundle has no part either, since `kept_lines`
-        // refuses a part whose generator has no file in the bundle.
-        let Some((hand, included)) = bundled(&file.files) else {
+        // bundle without one, or with more. A file with no bundle has no part either, since
+        // `kept_lines` refuses a part whose generator has no file in the bundle.
+        let Ok((hand, included)) = bundled(&file.files) else {
             return Ok(Markers::default());
         };
         let by_id: HashMap<&str, &Annotation> = read
@@ -392,6 +398,7 @@ impl Recording {
         list.sort_unstable_by_key(|m| m.cursor);
         let mut markers = Markers::of(list);
         markers.left_out = left_out;
+        markers.decoded = apart.pending;
         Ok(markers)
     }
 
@@ -403,13 +410,20 @@ impl Recording {
         }
         let file = self.file_annotations()?;
         let declared = match (self.finished(), bundled(&file.files)) {
-            (Some(f), Some((hand, included))) => Declared {
+            (Some(f), Ok((hand, included))) => Declared {
                 roles: annotations::roles(hand, &included).0,
                 view: annotations::view(hand, &f.footer().header).map_err(|p| p.join("; ")),
+                generators: annotations::generator_names(&included),
             },
             _ => Declared::default(),
         };
         Ok(self.declared.get_or_init(|| declared))
+    }
+
+    /// The names of the sidecar's generators, in include order, read as `roles` reads: what no
+    /// analysis of its `[[decode]]` tables, or one a reader adds, takes as its id.
+    pub fn generators(&self) -> Result<Vec<String>, Error> {
+        Ok(self.declared()?.generators.clone())
     }
 
     /// The paint roles the sidecar declares, in order (ANNOTATIONS.md, "Roles"): the hand-written
@@ -508,7 +522,7 @@ impl Recording {
     /// call while it doesn't read.
     fn file_annotations(&self) -> Result<&FileAnnotations, Error> {
         self.bundle
-            .get_or_init(|| self.read_file_annotations().map_err(|e| e.to_string()))
+            .get_or_init(|| self.read_file_annotations().map_err(annotations_cause))
             .as_ref()
             .map_err(|e| Error::Annotations(e.clone()))
     }
@@ -714,9 +728,12 @@ fn kept_lines<'a>(
     Ok(out)
 }
 
-/// The hand-written file of a bundle and its generator files.
+/// The hand-written file of a bundle and its generator files. A bundle that holds another number
+/// of TOML files than one is refused in the words of tickwave's command line.
 fn hand_and_included(files: &BTreeMap<String, String>) -> Result<(&str, Vec<Included<'_>>), Error> {
-    bundled(files).ok_or_else(|| Error::Annotations("the bundle holds no hand-written file".into()))
+    bundled(files).map_err(|n| {
+        Error::Annotations(format!("the bundled sidecar holds {n} TOML files, not one"))
+    })
 }
 
 /// Markers of the hand-written file's annotations, each arriving at its place in the file.

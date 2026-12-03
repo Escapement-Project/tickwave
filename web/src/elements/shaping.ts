@@ -1,0 +1,717 @@
+// A view's shaping editor, while it shapes its recording as the convert flow does: each row's
+// grip moves its channel in time or among the rows, a group's grip on its head band moves the
+// group, and handles at a channel's data's ends trim it. It holds the shape, the alignments and
+// the controls; the view gives it the plot and the recording.
+
+import { parseChannels } from "../attributes.ts";
+import { browserKey } from "../keys.ts";
+import { formatInterval } from "../readouts.ts";
+import type { Plot } from "../render/plot.ts";
+import { lowerBound } from "../search.ts";
+import { ShapedSource } from "../shaped-source.ts";
+import { channelStart, readingStep } from "../source.ts";
+import { indexAnnotations, type Annotation, type Resolved } from "../annotations.ts";
+import type { Loaded } from "./base.ts";
+
+/** A channel's grip's width, in the names column. */
+export const GRIP_PX = 14;
+/** How near another row's edge a grip, a trim or a cursor snaps onto it, in CSS pixels. */
+export const SNAP_PX = 6;
+/** How near another recording's edge a recording let go of lands on it, in CSS pixels. */
+export const RELEASE_SNAP_PX = 24;
+/** How near the plot's edge a recording dragged scrolls the window that way, in CSS pixels. */
+const EDGE_PX = 8;
+
+/** A channel's shape in the convert flow: the ticks it is moved by, and the part of its own data kept. */
+export interface ChannelShape {
+  readonly offset: number;
+  readonly keep: { readonly from: number; readonly to: number } | null;
+}
+
+/** Channels that move together, under a head row with the group's name: one input of a merge. */
+export interface ChannelGroup {
+  readonly name: string;
+  /** By channel name. */
+  readonly channels: readonly string[];
+}
+
+/** What the editor needs of the view it shapes. */
+export interface ShapingHost {
+  readonly plot: Plot;
+  /** The plot's box, which holds the grips and trim handles. */
+  readonly plotBox: HTMLElement;
+  readonly root: ShadowRoot;
+  /** The recording as the view draws it, and giving it another: the editor moves it while it
+   * shapes. */
+  loaded(): Loaded | null;
+  setLoaded(l: Loaded): void;
+  hideProbe(): void;
+  /** A pointer event's place in the plot's box. */
+  local(e: PointerEvent): { x: number; y: number };
+  /** The tick at `x`, or the nearest edge of row `row` within a few pixels of it. */
+  snapped(x: number, row: number): number;
+  /** Lays the view out again. */
+  layout(): void;
+  /** Moves the window by `ticks`, at once, held to the recording. */
+  pan(ticks: number): void;
+  /** The element's `channels` attribute, and setting it. */
+  channels(): string | null;
+  setChannels(names: string): void;
+  emit(name: string, detail: unknown): void;
+  fail(e: unknown): void;
+}
+
+export class ShapingEditor {
+  readonly #host: ShapingHost;
+  /** The recording as loaded, which `wrap` moves by its offsets while the view shapes it. */
+  #asLoaded: Loaded | null = null;
+  #on = false;
+  #shaped: ShapedSource | null = null;
+  /** Each channel's kept span, by channel index, in its own ticks; absent: all of it. */
+  #keep = new Map<number, { from: number; to: number }>();
+  /** A shape asked for before the recording arrived, applied once it has. */
+  #pendingShape: Record<string, ChannelShape> | null = null;
+  #groups: readonly ChannelGroup[] = [];
+  /** Each grouped channel's group, by channel index. */
+  #groupOf = new Map<number, string>();
+  /** Each group's alignment in ticks, positive later; absent: 0. Every channel of the group moves
+   * by it, on top of its own offset. */
+  #aligns = new Map<string, number>();
+  /** Alignments asked for before the recording arrived, applied once it has. */
+  #pendingAligns: Record<string, number> | null = null;
+  /** One a group while the view shapes: a drag sideways moves the whole group. */
+  #heads = new Map<string, HTMLElement>();
+  /** By channel index, so a channel's grip follows its row when the rows change order. */
+  #grips = new Map<number, HTMLElement>();
+  /** Two a channel: where its kept span starts and ends. */
+  #trims = new Map<number, [HTMLElement, HTMLElement]>();
+
+  constructor(host: ShapingHost) {
+    this.#host = host;
+  }
+
+  /** Whether the view shapes its recording. */
+  get on(): boolean {
+    return this.#on;
+  }
+
+  /** The view's `shape`. */
+  get shape(): Record<string, ChannelShape> {
+    const l = this.#asLoaded;
+    if (!l) return {};
+    return Object.fromEntries(l.info.channels.map((c, i) => [c.name, { offset: this.#own(i), keep: this.#keep.get(i) ?? null }]));
+  }
+
+  set shape(v: Record<string, ChannelShape>) {
+    const l = this.#asLoaded;
+    if (!l || !this.#shaped) {
+      this.#pendingShape = { ...this.#pendingShape, ...v };
+      return;
+    }
+    for (const [name, s] of Object.entries(v)) {
+      const i = l.info.channels.findIndex((c) => c.name === name);
+      if (i < 0) throw new RangeError(`no channel ${name}`);
+      this.#moveChannel(i, s.offset);
+      this.#setKeep(i, s.keep);
+    }
+    this.place();
+  }
+
+  /** The view's `groups`. */
+  get groups(): readonly ChannelGroup[] {
+    return this.#groups;
+  }
+
+  set groups(v: readonly ChannelGroup[]) {
+    this.#groups = v.map((g) => ({ name: g.name, channels: [...g.channels] }));
+    this.#regroup();
+    this.#host.layout();
+  }
+
+  /** The view's `aligns`. */
+  get aligns(): Record<string, number> {
+    return Object.fromEntries(this.#groups.map((g) => [g.name, this.#aligns.get(g.name) ?? 0]));
+  }
+
+  set aligns(v: Record<string, number>) {
+    if (!this.#asLoaded || !this.#shaped) {
+      this.#pendingAligns = { ...this.#pendingAligns, ...v };
+      return;
+    }
+    for (const [name, ticks] of Object.entries(v)) {
+      if (!this.#groups.some((g) => g.name === name)) throw new RangeError(`no group ${name}`);
+      this.#moveGroup(name, ticks);
+    }
+    this.place();
+  }
+
+  /** Each channel's group from `groups`, by channel index, for the recording shown. */
+  #regroup(): void {
+    const l = this.#asLoaded;
+    this.#groupOf.clear();
+    if (l) {
+      for (const g of this.#groups) {
+        for (const name of g.channels) {
+          const i = l.info.channels.findIndex((c) => c.name === name);
+          if (i < 0) this.#host.fail(new Error(`group ${g.name}: no channel ${name}`));
+          else this.#groupOf.set(i, g.name);
+        }
+      }
+    }
+    this.#host.plot.groups = new Map(this.#groupOf);
+    for (const name of this.#aligns.keys()) if (!this.#groups.some((g) => g.name === name)) this.#aligns.delete(name);
+  }
+
+  /** The recording as loaded takes `annotations`: they come back as the view draws them. */
+  annotate(annotations: Resolved): Resolved {
+    if (this.#asLoaded) this.#asLoaded = { ...this.#asLoaded, annotations };
+    return this.#moved(annotations);
+  }
+
+  /** `annotations` as the view draws them while it shapes: one on a single channel moved with it,
+   * by its offset and its group's alignment, the rest where they are. */
+  #moved(annotations: Resolved): Resolved {
+    const s = this.#shaped;
+    const channels = this.#asLoaded?.info.channels;
+    if (!this.#on || !s || !channels) return annotations;
+    const index = new Map(channels.map((c, i) => [c.name, i]));
+    const by = (a: Annotation) => (a.channels?.length === 1 ? (s.offsets[index.get(a.channels[0]) ?? -1] ?? 0) : 0);
+    if (annotations.list.every((a) => by(a) === 0)) return annotations;
+    const list = annotations.list.map((a) => {
+      const d = by(a);
+      return d === 0 ? a : { ...a, start: a.start + d, end: a.end === null ? null : a.end + d };
+    });
+    const r = annotations;
+    return indexAnnotations(list, r.errors, r.partial, r.declared, r.notes, r.decode);
+  }
+
+  /** `l`, moved by its offsets while the view shapes it. Another recording starts unmoved. */
+  wrap(l: Loaded): Loaded {
+    const fresh = this.#asLoaded?.source !== l.source;
+    if (fresh) {
+      this.#shaped = null;
+      this.#keep.clear();
+      this.#aligns.clear();
+      this.#host.plot.kept.clear();
+    }
+    this.#asLoaded = l;
+    if (fresh) this.#regroup();
+    if (!this.#on) return l;
+    this.#shaped ??= new ShapedSource(l.source, l.info);
+    return { ...l, source: this.#shaped, info: this.#shaped.shapedInfo, annotations: this.#moved(l.annotations) };
+  }
+
+  /** Starts or stops shaping, as the view's `shaping` attribute says. */
+  setShaping(on: boolean): void {
+    this.#on = on;
+    this.#host.plot.grip = on ? GRIP_PX : 0;
+    const l = this.#asLoaded;
+    if (l) {
+      const shaped = this.wrap(l);
+      this.#host.setLoaded(shaped);
+      this.#host.plot.setRecording(shaped.source, shaped.info, this.#host.plot.tracks.map((t) => t.index));
+      for (const i of l.info.channels.keys()) this.#showKeep(i);
+      if (on) this.applyPending();
+    }
+    this.#host.layout();
+    this.place();
+  }
+
+  /** Channel `i`'s group's alignment. */
+  #alignOf(i: number): number {
+    const g = this.#groupOf.get(i);
+    return g === undefined ? 0 : (this.#aligns.get(g) ?? 0);
+  }
+
+  /** Channel `i`'s own offset, without its group's alignment. */
+  #own(i: number): number {
+    return (this.#shaped?.offsets[i] ?? 0) - this.#alignOf(i);
+  }
+
+  /** Whether channel `i` is derived from others: it has no grip or trim handles, and moves and
+   * trims with its first operand, whose samples it sits on. */
+  #derived(i: number): boolean {
+    const c = this.#asLoaded?.info.channels[i];
+    return c?.kind === "analog" && c.derived !== undefined;
+  }
+
+  /** The derived channels whose first operand is channel `i`. */
+  #followers(i: number): number[] {
+    const channels = this.#asLoaded?.info.channels ?? [];
+    const name = channels[i]?.name;
+    return channels.flatMap((c, j) => (c.kind === "analog" && c.derived?.operands[0] === name ? [j] : []));
+  }
+
+  /** Alignments and shapes asked for before the recording was here to shape. */
+  applyPending(): void {
+    const aligns = this.#pendingAligns;
+    const shape = this.#pendingShape;
+    this.#pendingAligns = null;
+    this.#pendingShape = null;
+    try {
+      if (aligns) this.aligns = aligns;
+      if (shape) this.shape = shape;
+    } catch (e) {
+      this.#host.fail(e);
+    }
+  }
+
+  /** Moves channel `i`, and the channels derived from it, by `by` ticks more, wherever they are. */
+  #shift(i: number, by: number): void {
+    const s = this.#shaped;
+    const l = this.#host.loaded();
+    if (!s || !l || by === 0) return;
+    for (const j of [i, ...this.#followers(i)]) {
+      s.setOffset(j, s.offsets[j] + by);
+      this.#host.setLoaded({ ...this.#host.loaded()!, info: s.shapedInfo });
+      this.#host.plot.moveChannel(s.shapedInfo, j, by);
+      this.#showKeep(j);
+    }
+    const raw = this.#asLoaded?.annotations;
+    if (raw) this.#host.setLoaded({ ...this.#host.loaded()!, annotations: this.#moved(raw) });
+  }
+
+  /** Moves channel `i` to `to` ticks of its own from where the recording has it. */
+  #moveChannel(i: number, to: number): void {
+    if (!this.#shaped || !Number.isFinite(to) || this.#derived(i)) return;
+    this.#shift(i, Math.round(to) - this.#own(i));
+  }
+
+  /** Aligns group `name` at `to` ticks from where the recording has it: every channel in it moves. */
+  #moveGroup(name: string, to: number): void {
+    if (!this.#shaped || !Number.isFinite(to)) return;
+    const by = Math.round(to) - (this.#aligns.get(name) ?? 0);
+    if (by === 0) return;
+    this.#aligns.set(name, Math.round(to));
+    for (const [i, g] of this.#groupOf) if (g === name && !this.#derived(i)) this.#shift(i, by);
+  }
+
+  /** Keeps `keep` of channel `i`'s own data, within it and at least a tick long; null keeps all. */
+  #setKeep(i: number, keep: { from: number; to: number } | null): void {
+    const c = this.#asLoaded?.info.channels[i];
+    if (!c || this.#derived(i)) return;
+    const lo = channelStart(c);
+    let kept = keep;
+    if (kept) {
+      const from = Math.min(Math.max(Math.round(kept.from), lo), c.end - 1);
+      const to = Math.max(Math.min(Math.round(kept.to), c.end), from + 1);
+      kept = from <= lo && to >= c.end ? null : { from, to };
+    }
+    for (const j of [i, ...this.#followers(i)]) {
+      if (kept) this.#keep.set(j, kept);
+      else this.#keep.delete(j);
+      this.#showKeep(j);
+    }
+  }
+
+  /** Channel `i`'s kept span where the plot draws it: moved with the channel. */
+  #showKeep(i: number): void {
+    const k = this.#on ? this.#keep.get(i) : undefined;
+    const d = this.#shaped?.offsets[i] ?? 0;
+    if (k) this.#host.plot.kept.set(i, { from: k.from + d, to: k.to + d });
+    else this.#host.plot.kept.delete(i);
+    this.#host.plot.invalidate();
+  }
+
+  /** Puts channel `channel`'s row at `to` among the rows, by rewriting `channels`; a grouped channel
+   * stays among its group's rows. */
+  #reorder(channel: number, to: number): void {
+    const l = this.#host.loaded();
+    if (!l) return;
+    const order = this.#host.plot.tracks.map((t) => t.index).filter((i) => i !== channel);
+    const g = this.#groupOf.get(channel);
+    let [lo, hi] = [0, order.length];
+    if (g !== undefined) {
+      const at = this.#host.plot.tracks.findIndex((t) => t.index === channel);
+      const mates = order.flatMap((i, k) => (this.#groupOf.get(i) === g ? [k] : []));
+      [lo, hi] = mates.length > 0 ? [mates[0], mates[mates.length - 1] + 1] : [at, at];
+    }
+    order.splice(Math.max(lo, Math.min(hi, to)), 0, channel);
+    this.#host.setChannels(order.map((i) => l.info.channels[i].name).join(" "));
+  }
+
+  /** Says the reader moved, trimmed or reordered channel `i`, or aligned group `group`: the whole
+   * shape, the alignments, and what changed. */
+  #shapeChanged(change: "move" | "trim" | "order", i: number): void;
+  #shapeChanged(change: "align", group: string): void;
+  #shapeChanged(change: "move" | "trim" | "order" | "align", which: number | string): void {
+    const l = this.#asLoaded;
+    if (!l) return;
+    // A move up or down has rewritten `channels`, which the rows take up at the next update.
+    const order = parseChannels(this.#host.channels()) ?? this.#host.plot.tracks.map((t) => l.info.channels[t.index].name);
+    const what = typeof which === "string" ? { group: which } : { channel: l.info.channels[which].name };
+    this.#host.emit("tickwave-shape", { shape: this.shape, aligns: this.aligns, channels: order, change, ...what });
+  }
+
+  /**
+   * Channel `i`'s offset `to`, or the one that puts the edge of it shown nearest another row's shown
+   * edge on that edge, where the two are within a few pixels. Rows read at a scale with no edges in
+   * hand have none to snap to.
+   */
+  #snapMove(i: number, to: number): number {
+    return to + (this.#snap(new Set([i]), to - this.#own(i)) ?? 0);
+  }
+
+  /** Group `name`'s alignment `to`, or the one that puts an edge of it shown nearest another
+   * group's shown edge, or an ungrouped row's, on that edge. */
+  #snapGroup(name: string, to: number, px = SNAP_PX): number {
+    const mine = new Set([...this.#groupOf].flatMap(([i, g]) => (g === name ? [i] : [])));
+    return to + (this.#snap(mine, to - (this.#aligns.get(name) ?? 0), px) ?? 0);
+  }
+
+  /** The least further move that lands an edge shown of the rows `moving`, moved `by` ticks more
+   * than now, on an edge shown of another row within `px` pixels; null where none is that near. */
+  #snap(moving: ReadonlySet<number>, by: number, px = SNAP_PX): number | null {
+    const { start, end } = this.#host.plot.view;
+    const limit = px * this.#host.plot.perPx;
+    let best: number | null = null;
+    for (const m of this.#host.plot.tracks) {
+      if (!moving.has(m.index) || m.tile?.kind !== "edges") continue;
+      for (const t of this.#host.plot.tracks) {
+        if (moving.has(t.index) || t.tile?.kind !== "edges") continue;
+        const theirs = t.tile.data.ticks;
+        for (const e of m.tile.data.ticks) {
+          const at = e + by;
+          if (at < start || at > end) continue;
+          const k = lowerBound(theirs, at);
+          for (const j of [k - 1, k]) {
+            if (j < 0 || j >= theirs.length) continue;
+            const d = theirs[j] - at;
+            if (Math.abs(d) <= limit && (best === null || Math.abs(d) < Math.abs(best))) best = d;
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  /** How far a key moves a grip or a trim: about a pixel, or ten with Shift. */
+  #keyStep(shift: boolean): number {
+    return Math.max(1, Math.round(this.#host.plot.perPx)) * (shift ? 10 : 1);
+  }
+
+  /** Each shown row's grip and trim handles, and each group's head grip, where the rows lie. */
+  place(): void {
+    const l = this.#host.plot.layout;
+    const rows = this.#on && l ? l.rows : [];
+    const shown = new Set(rows.map((r) => r.track.index).filter((i) => !this.#derived(i)));
+    for (const [i, g] of this.#grips) {
+      if (shown.has(i)) continue;
+      g.remove();
+      this.#grips.delete(i);
+    }
+    for (const [i, pair] of this.#trims) {
+      if (shown.has(i)) continue;
+      for (const h of pair) h.remove();
+      this.#trims.delete(i);
+    }
+    for (const r of rows) {
+      const i = r.track.index;
+      if (this.#derived(i)) continue;
+      let g = this.#grips.get(i);
+      if (!g) {
+        g = this.#grip(i);
+        this.#grips.set(i, g);
+        this.#host.plotBox.append(g);
+      }
+      if (!this.#trims.has(i)) {
+        const pair: [HTMLElement, HTMLElement] = [this.#trim(i, "start"), this.#trim(i, "end")];
+        this.#trims.set(i, pair);
+        this.#host.plotBox.append(...pair);
+      }
+      g.style.top = `${r.top}px`;
+      g.style.height = `${r.height}px`;
+      const d = this.#own(i);
+      const tb = this.#host.loaded()!.info.timebase;
+      const where = d === 0 ? "where it was recorded" : `${formatInterval(Math.abs(d), tb, readingStep(this.#host.loaded()!.info, [i]))} ${d > 0 ? "later" : "earlier"} than recorded`;
+      g.setAttribute("aria-label", `Move ${this.#host.plot.shownName(r.track.channel)}, now ${where}. Left and right move it in time, with Shift further; up and down move its row.`);
+    }
+    // A group's grip on its head band, the first where the group heads more than one.
+    const heads = this.#on && l ? l.heads.filter((h, k) => l.heads.findIndex((o) => o.group === h.group) === k) : [];
+    for (const [name, g] of this.#heads) {
+      if (heads.some((h) => h.group === name)) continue;
+      g.remove();
+      this.#heads.delete(name);
+    }
+    for (const h of heads) {
+      let g = this.#heads.get(h.group);
+      if (!g) {
+        g = this.#headGrip(h.group);
+        this.#heads.set(h.group, g);
+        this.#host.plotBox.append(g);
+      }
+      g.style.top = `${h.top}px`;
+      g.style.height = `${h.height}px`;
+      const d = this.#aligns.get(h.group) ?? 0;
+      const info = this.#host.loaded()!.info;
+      const mine = [...this.#groupOf].flatMap(([i, n]) => (n === h.group ? [i] : []));
+      const where = d === 0 ? "where it was recorded" : `${formatInterval(Math.abs(d), info.timebase, readingStep(info, mine))} ${d > 0 ? "later" : "earlier"} than recorded`;
+      g.setAttribute("aria-label", `Move ${h.group}, now ${where}. Left and right move all its channels in time, with Shift further.`);
+    }
+    // The keys go from grip to grip, and handle to handle, in the rows' order, a group's own grip
+    // before its rows'.
+    const order = rows.flatMap((r) => {
+      const head = heads.find((h) => h.index === r.track.index);
+      const own = this.#grips.get(r.track.index);
+      return [...(head ? [this.#heads.get(head.group)!] : []), ...(own ? [own, ...this.#trims.get(r.track.index)!] : [])];
+    });
+    const placed = [...this.#host.plotBox.querySelectorAll(".grip, .trim")];
+    if (order.some((el, k) => placed[k] !== el)) {
+      const focused = this.#host.root.activeElement as HTMLElement | null;
+      this.#host.plotBox.append(...order);
+      focused?.focus({ preventScroll: true });
+    }
+    this.placeTrims();
+  }
+
+  /** The trim handles at each row's kept ends, where the view shows them. */
+  placeTrims(): void {
+    const l = this.#host.plot.layout;
+    const own = this.#asLoaded?.info;
+    if (!this.#on || !l || !own) return;
+    for (const r of l.rows) {
+      const i = r.track.index;
+      const pair = this.#trims.get(i);
+      if (!pair) continue;
+      const d = this.#shaped?.offsets[i] ?? 0;
+      const k = this.#keep.get(i);
+      const c = own.channels[i];
+      const ends = [(k?.from ?? channelStart(c)) + d, (k?.to ?? c.end) + d];
+      pair.forEach((h, j) => {
+        const x = this.#host.plot.xAt(ends[j]);
+        h.hidden = x < l.plotLeft - 1 || x > l.plotRight + 1;
+        h.style.left = `${x}px`;
+        h.style.top = `${r.top}px`;
+        h.style.height = `${r.height}px`;
+        h.setAttribute("aria-valuetext", formatInterval(ends[j], own.timebase, readingStep(own, [i])));
+      });
+    }
+  }
+
+  /** Channel `i`'s grip: a drag sideways moves the channel in time, up or down moves its row. */
+  #grip(i: number): HTMLElement {
+    const g = Object.assign(document.createElement("div"), { className: "grip", tabIndex: 0 });
+    g.setAttribute("part", "grip");
+    g.setAttribute("role", "group");
+    g.setAttribute("aria-roledescription", "move grip");
+    let drag: { id: number; x: number; offset: number } | null = null;
+    g.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      if (e.button !== 0 || !this.#shaped) return;
+      drag = { id: e.pointerId, x: e.clientX, offset: this.#own(i) };
+      g.setPointerCapture(e.pointerId);
+      g.classList.add("dragging");
+      this.#host.hideProbe();
+    });
+    g.addEventListener("pointermove", (e) => {
+      e.stopPropagation();
+      if (drag?.id !== e.pointerId) return;
+      const offset = this.#shaped?.offsets[i];
+      const to = Math.round(drag.offset + (e.clientX - drag.x) * this.#host.plot.perPx);
+      // Alt moves it freely; else an edge of it lands on another row's edge within a few pixels.
+      this.#moveChannel(i, e.altKey ? to : this.#snapMove(i, to));
+      if (this.#shaped?.offsets[i] !== offset) this.#shapeChanged("move", i);
+      // Up or down over another row: this one takes its place.
+      const y = this.#host.local(e).y;
+      const rows = this.#host.plot.layout?.rows ?? [];
+      const over = rows.findIndex((r) => y >= r.top && y < r.top + r.height);
+      if (over >= 0 && rows[over].track.index !== i) {
+        this.#reorder(i, over);
+        this.#shapeChanged("order", i);
+      }
+      this.place();
+    });
+    const end = (e: PointerEvent) => {
+      e.stopPropagation();
+      if (drag?.id !== e.pointerId) return;
+      drag = null;
+      g.classList.remove("dragging");
+    };
+    g.addEventListener("pointerup", end);
+    g.addEventListener("pointercancel", end);
+    g.addEventListener("keydown", (e) => {
+      const s = this.#shaped;
+      if (!s || browserKey(e)) return;
+      const at = this.#host.plot.tracks.findIndex((t) => t.index === i);
+      let change: "move" | "order";
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        this.#moveChannel(i, this.#own(i) + (e.key === "ArrowLeft" ? -1 : 1) * this.#keyStep(e.shiftKey));
+        change = "move";
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        this.#reorder(i, at + (e.key === "ArrowUp" ? -1 : 1));
+        change = "order";
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.place();
+      this.#shapeChanged(change, i);
+    });
+    return g;
+  }
+
+  /** Group `name`'s grip, on its head band: a drag sideways moves every channel in the group in
+   * time, snapping an edge of it onto another group's within a few pixels, and on release within
+   * `RELEASE_SNAP_PX`. Alt places it freely. Beside the pointer it says the alignment, and held at
+   * the plot's edge or past it, it scrolls the window that way at a plot's width a second. */
+  #headGrip(name: string): HTMLElement {
+    const g = Object.assign(document.createElement("div"), { className: "grip head", tabIndex: 0 });
+    g.setAttribute("part", "grip head-grip");
+    g.setAttribute("role", "group");
+    g.setAttribute("aria-roledescription", "move grip");
+    const plot = this.#host.plot;
+    /** Where the drag took hold, in the plot's box and as the tick under the pointer, and the
+     * alignment then; where the pointer is now; and the edge it is held at, -1 left, 1 right. */
+    let drag: { id: number; from: number; tick: number; align: number; x: number; y: number; alt: boolean; edge: number; frame: number; last: number } | null = null;
+    const says = Object.assign(document.createElement("div"), { className: "align-says" });
+    says.setAttribute("aria-hidden", "true");
+    /** The alignment under the pointer, snapped unless Alt is held, on the group, and said. */
+    const follow = () => {
+      if (!drag) return;
+      const was = this.#aligns.get(name) ?? 0;
+      const to = Math.round(drag.align + plot.tickAt(drag.x) - drag.tick);
+      const snapped = drag.alt ? to : this.#snapGroup(name, to);
+      this.#moveGroup(name, snapped);
+      if ((this.#aligns.get(name) ?? 0) !== was) {
+        this.place();
+        this.#shapeChanged("align", name);
+      }
+      this.#say(says, name, drag.x, drag.y, snapped !== to);
+    };
+    /** While the pointer is held at the plot's edge, the window moves that way a frame at a time. */
+    const scroll = (now: number) => {
+      if (!drag || drag.edge === 0) return;
+      const dt = Math.min(now - drag.last, 100) / 1000;
+      drag.last = now;
+      this.#host.pan(drag.edge * (plot.view.end - plot.view.start) * dt);
+      follow();
+      drag.frame = requestAnimationFrame(scroll);
+    };
+    g.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      if (e.button !== 0 || !this.#shaped) return;
+      const { x, y } = this.#host.local(e);
+      drag = { id: e.pointerId, from: x, tick: plot.tickAt(x), align: this.#aligns.get(name) ?? 0, x, y, alt: e.altKey, edge: 0, frame: 0, last: 0 };
+      g.setPointerCapture(e.pointerId);
+      g.classList.add("dragging");
+      this.#host.hideProbe();
+      this.#host.plotBox.append(says);
+    });
+    g.addEventListener("pointermove", (e) => {
+      e.stopPropagation();
+      if (drag?.id !== e.pointerId) return;
+      ({ x: drag.x, y: drag.y } = this.#host.local(e));
+      drag.alt = e.altKey;
+      // Toward an edge it is at or past: the grip itself sits past the left one, where a drag starts.
+      const l = plot.layout;
+      const edge = !l ? 0 : drag.x <= l.plotLeft + EDGE_PX && drag.x < drag.from ? -1 : drag.x >= l.plotRight - EDGE_PX && drag.x > drag.from ? 1 : 0;
+      if (edge !== drag.edge) {
+        cancelAnimationFrame(drag.frame);
+        drag.edge = edge;
+        drag.last = performance.now();
+        if (edge !== 0) drag.frame = requestAnimationFrame(scroll);
+      }
+      follow();
+    });
+    const end = (e: PointerEvent) => {
+      e.stopPropagation();
+      if (drag?.id !== e.pointerId) return;
+      cancelAnimationFrame(drag.frame);
+      // Let go short of an edge: within the wider reach, it lands on it.
+      const at = this.#aligns.get(name) ?? 0;
+      const landed = e.altKey ? at : this.#snapGroup(name, at, RELEASE_SNAP_PX);
+      if (landed !== at) {
+        this.#moveGroup(name, landed);
+        this.place();
+        this.#shapeChanged("align", name);
+      }
+      drag = null;
+      says.remove();
+      g.classList.remove("dragging");
+    };
+    g.addEventListener("pointerup", end);
+    g.addEventListener("pointercancel", end);
+    g.addEventListener("keydown", (e) => {
+      if (!this.#shaped || browserKey(e) || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.#moveGroup(name, (this.#aligns.get(name) ?? 0) + (e.key === "ArrowLeft" ? -1 : 1) * this.#keyStep(e.shiftKey));
+      this.place();
+      this.#shapeChanged("align", name);
+    });
+    return g;
+  }
+
+  /** Group `name`'s alignment beside the point `x`, `y` of the plot's box, in the Merging table's
+   * words, at the recording's resolution: "on an edge" where it is snapped to one. */
+  #say(says: HTMLElement, name: string, x: number, y: number, snapped: boolean): void {
+    const l = this.#asLoaded;
+    if (!l) return;
+    const a = this.#aligns.get(name) ?? 0;
+    const mine = [...this.#groupOf].flatMap(([i, g]) => (g === name ? [i] : []));
+    says.textContent = `Aligned by ${formatInterval(a, l.info.timebase, readingStep(l.info, mine))}${snapped ? ", on an edge" : ""}`;
+    // Beside the pointer, on the side of it with room.
+    const box = this.#host.plotBox.clientWidth;
+    const left = x + 14 + says.offsetWidth > box ? x - 14 - says.offsetWidth : x + 14;
+    says.style.left = `${Math.max(0, left)}px`;
+    says.style.top = `${Math.max(0, y - 28)}px`;
+  }
+
+  /** Where channel `i`'s kept span starts or ends: a drag trims it, snapping to its own edges. */
+  #trim(i: number, side: "start" | "end"): HTMLElement {
+    const h = Object.assign(document.createElement("div"), { className: "trim", tabIndex: 0 });
+    h.setAttribute("part", "trim");
+    h.setAttribute("role", "slider");
+    h.setAttribute("aria-orientation", "horizontal");
+    const name = () => this.#asLoaded?.info.channels[i].name ?? "";
+    h.setAttribute("aria-label", `${side === "start" ? "Start" : "End"} of what is kept of ${name()}`);
+    /** Sets this end at `tick`, in the channel's own ticks. */
+    const set = (tick: number) => {
+      const c = this.#asLoaded?.info.channels[i];
+      if (!c) return;
+      const k = this.#keep.get(i) ?? { from: channelStart(c), to: c.end };
+      this.#setKeep(i, side === "start" ? { from: tick, to: k.to } : { from: k.from, to: tick });
+      this.placeTrims();
+      this.#shapeChanged("trim", i);
+    };
+    const ownEnd = () => {
+      const c = this.#asLoaded!.info.channels[i];
+      const k = this.#keep.get(i);
+      return side === "start" ? (k?.from ?? channelStart(c)) : (k?.to ?? c.end);
+    };
+    let drag: number | null = null;
+    h.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      if (e.button !== 0) return;
+      drag = e.pointerId;
+      h.setPointerCapture(e.pointerId);
+      h.classList.add("dragging");
+      this.#host.hideProbe();
+    });
+    h.addEventListener("pointermove", (e) => {
+      e.stopPropagation();
+      if (drag !== e.pointerId) return;
+      const row = this.#host.plot.tracks.findIndex((t) => t.index === i);
+      set(this.#host.snapped(this.#host.local(e).x, row) - (this.#shaped?.offsets[i] ?? 0));
+    });
+    const end = (e: PointerEvent) => {
+      e.stopPropagation();
+      if (drag !== e.pointerId) return;
+      drag = null;
+      h.classList.remove("dragging");
+    };
+    h.addEventListener("pointerup", end);
+    h.addEventListener("pointercancel", end);
+    h.addEventListener("keydown", (e) => {
+      const c = this.#asLoaded?.info.channels[i];
+      if (!c || browserKey(e)) return;
+      if (e.key === "ArrowLeft") set(ownEnd() - this.#keyStep(e.shiftKey));
+      else if (e.key === "ArrowRight") set(ownEnd() + this.#keyStep(e.shiftKey));
+      else if (e.key === "Home" && side === "start") set(channelStart(c));
+      else if (e.key === "End" && side === "end") set(c.end);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    return h;
+  }
+}

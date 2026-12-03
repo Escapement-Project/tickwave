@@ -1,0 +1,761 @@
+// The decode worker: tickwave-decode.wasm, and each recording a page decodes. The module reads a
+// recording's bytes through `tickwaveDecodeRead`, synchronously: a range request, or a local
+// file's read. Before then the worker fetches what it knows a read will need, in parallel: the
+// tail and the magic, or the magic alone beside the viewer's tail the page hands over, then the
+// decode record's head and the block index pages of the channels its tables read, and before a
+// window derives, the frame and blocks its plan names. The sessions of one recording share what
+// it fetched. The host steps in slices, so an abort or a newer window gets in between.
+
+import init, { DecodeFile, DecodeSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
+import { aborted, named } from "../source.ts";
+import { FileBytes, HttpBytes, type Bytes, type Fetch } from "../wasm/bytes.ts";
+import type { FileTail } from "../wasm/client.ts";
+import { FIRST_READ } from "../wasm/protocol.ts";
+import {
+  READ_TIMEOUT,
+  type AliasChange,
+  type Aliases,
+  type AliasState,
+  type Analyses,
+  type Bound,
+  type Cited,
+  type DecodePush,
+  type DecodeReply,
+  type DecodeRequest,
+  type Fetched,
+  type LaneAnswer,
+  type ListPage,
+  type Progress,
+  type Ranked,
+  type RecordLine,
+  type SpanListed,
+  type Stretch,
+  type TextPage,
+  type ToDecodeWorker,
+} from "./protocol.ts";
+
+// A worker's own global, which the page's DOM types leave out.
+declare const FileReaderSync: { new (): { readAsArrayBuffer(blob: Blob): ArrayBuffer } };
+const scope = self as unknown as { postMessage(m: DecodeReply | DecodePush): void; onmessage: ((e: MessageEvent<ToDecodeWorker>) => void) | null };
+
+/** How long the host steps before the worker turns to its messages, ms. */
+const SLICE = 8;
+/** The most often progress, aliases and the analyses are pushed, ms. */
+const PUSH_EVERY = 100;
+/** The magic's length: an open reads it first. */
+const MAGIC = 8;
+/** Rounds of fetching ahead before a read is left to the synchronous path: a plan learns of an
+ * index's pages a level at a time. */
+const ROUNDS = 8;
+
+let panic: string | null = null;
+let loaded: Promise<unknown> | null = null;
+// By import.meta.url, never self.location: a page on another origin runs this module from a blob
+// of its own, so self.location is that blob.
+const load = () => (loaded ??= init({ module_or_path: new URL("./tickwave-decode.wasm", import.meta.url) }));
+
+interface Counts {
+  ahead: { requests: number; bytes: number };
+  sync: { requests: number; bytes: number };
+}
+
+/** A recording's synchronous read, by its number. */
+const readers = new Map<number, (from: number, to: number) => Uint8Array>();
+let nextFile = 1;
+
+const globals = globalThis as Record<string, unknown>;
+globals.tickwaveDecodeRead = (file: number, from: number, to: number): Uint8Array => {
+  const read = readers.get(file);
+  if (!read) throw new Error("the recording is closed");
+  return read(from, to);
+};
+globals.tickwaveDecodePanicked = (message: string) => {
+  panic = message;
+};
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Bytes [from, to) of `url` by a synchronous range request. A server that sends the whole file
+ * has it kept, and `whole` hears of it. */
+function syncHttp(url: string, name: string, timeout: number, counts: Counts, whole: (b: Uint8Array) => void) {
+  let all: Uint8Array | null = null;
+  return (from: number, to: number): Uint8Array => {
+    if (all) return all.slice(from, to);
+    const x = new XMLHttpRequest();
+    x.open("GET", url, false);
+    x.responseType = "arraybuffer";
+    x.timeout = timeout;
+    x.setRequestHeader("Range", `bytes=${from}-${to - 1}`);
+    try {
+      x.send();
+    } catch (e) {
+      throw named("TickwaveNetworkError", `${name}: no answer for bytes ${from} to ${to} (${message(e)})`);
+    }
+    counts.sync.requests++;
+    if (x.status === 200) {
+      all = new Uint8Array(x.response as ArrayBuffer);
+      counts.sync.bytes += all.length;
+      whole(all);
+      return all.slice(from, to);
+    }
+    if (x.status !== 206) throw named("TickwaveHttpError", `${name}: HTTP ${x.status}`);
+    const encoding = x.getResponseHeader("content-encoding");
+    if (encoding && encoding !== "identity") throw new Error(`${name}: the server compresses it (${encoding}), so its byte ranges are unreliable`);
+    const range = /^bytes (\d+)-/.exec(x.getResponseHeader("content-range") ?? "");
+    if (range && Number(range[1]) !== from) throw new Error(`${name}: asked for bytes from ${from}, got ${range[1]}`);
+    const bytes = new Uint8Array(x.response as ArrayBuffer);
+    counts.sync.bytes += bytes.length;
+    if (bytes.length !== to - from) throw new Error(`${name}: asked for bytes ${from} to ${to}, got ${bytes.length}`);
+    return bytes;
+  };
+}
+
+/** Bytes [from, to) of a local file, read synchronously. */
+function syncFile(file: File, counts: Counts) {
+  const reader = new FileReaderSync();
+  return (from: number, to: number): Uint8Array => {
+    let bytes: ArrayBuffer;
+    try {
+      bytes = reader.readAsArrayBuffer(file.slice(from, to));
+    } catch (e) {
+      throw new Error(`${file.name} could not be read: it may have changed or moved since it was chosen (${message(e)})`);
+    }
+    counts.sync.requests++;
+    counts.sync.bytes += bytes.byteLength;
+    if (bytes.byteLength !== to - from) throw new Error(`${file.name} ended early: it may have changed since it was chosen`);
+    return new Uint8Array(bytes);
+  };
+}
+
+/** A fetch for the reads ahead: past the browser's HTTP cache, which in Chromium makes concurrent
+ * ranges of one URL wait for each other, with a timeout each, counted. */
+function aheadFetch(timeout: number, counts: Counts): Fetch {
+  return async (url, init) => {
+    const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+    counts.ahead.requests++;
+    const res = await fetch(url, { ...init, cache: "no-store", signal });
+    const body = res.arrayBuffer.bind(res);
+    res.arrayBuffer = async () => {
+      const b = await body();
+      counts.ahead.bytes += b.byteLength;
+      return b;
+    };
+    return res;
+  };
+}
+
+interface Waiter {
+  test(): boolean;
+  resolve(): void;
+  reject(e: unknown): void;
+}
+
+/** Where ranges are fetched ahead into: a recording's bytes, and the ranges being fetched, by
+ * offset, which another session waits for rather than fetching them again. */
+interface Fetching {
+  readonly bytes: Bytes;
+  readonly file: DecodeFile;
+  readonly inFlight: Map<number, { readonly len: number; readonly done: Promise<void> }>;
+}
+
+/** A recording's bytes in the worker, read once and shared by every session bound over it: a view's,
+ * a reference's inset's and an inset's of one recording read none of it twice. */
+interface Store extends Fetching {
+  readonly name: string;
+  readonly number: number;
+  readonly counts: Counts;
+}
+
+/** A store as its sessions share it: its place in `stores`, how many use it, and what stops its
+ * open. The last of them to leave stops the open, or frees the store. */
+interface Shared {
+  readonly at: string | File;
+  users: number;
+  readonly store: Promise<Store>;
+  readonly stop: AbortController;
+}
+
+/** Each recording's store, by its URL or its local file. */
+const stores = new Map<string | File, Shared>();
+
+interface Open extends Fetching {
+  readonly name: string;
+  readonly number: number;
+  readonly session: DecodeSession;
+  readonly counts: Counts;
+  readonly key: string;
+  /** Its store, which it leaves when it closes. */
+  readonly shared: Shared;
+  /** The highest window generation asked for, and what stops its request. */
+  gen: number;
+  window: AbortController | null;
+  /** The generation last answered, whose changes are pushed. */
+  answered: number;
+  /** The generation whose window the session has taken, while it derives it unanswered. */
+  asked: number;
+  /** The analyses, by place, whose answer to that window has been pushed. */
+  sent: Set<number>;
+  stepping: boolean;
+  /** The panel's indexes are still reading their stores. */
+  reading: boolean;
+  /** A step failed: nothing steps until the next request. */
+  failed: boolean;
+  closed: boolean;
+  waiters: Set<Waiter>;
+  pushedAt: number;
+  pushed: { progress: string; line: string; listing: string; analyses: string };
+  /** The List's spans asked for so far: a later one lets an earlier one's wait go. */
+  listed: number;
+  last: Fetched["lastWindow"];
+}
+
+const sessions = new Map<string, Promise<Open>>();
+const running = new Map<number, AbortController>();
+
+const post = (m: DecodeReply | DecodePush) => scope.postMessage(m);
+
+/** A task's turn for the worker's messages. */
+const turn = () =>
+  new Promise<void>((resolve) => {
+    const c = new MessageChannel();
+    c.port1.onmessage = () => resolve();
+    c.port2.postMessage(null);
+  });
+
+/** Holds `got` from `offset` in `file`, or the whole file where a server sent it whole. */
+function hold(file: DecodeFile, bytes: Bytes, offset: number, got: Uint8Array): void {
+  const whole = bytes instanceof HttpBytes ? bytes.whole : null;
+  if (whole) file.whole(whole);
+  else file.add(offset, got);
+}
+
+/** Fetches `ranges` ([offset, length] each) in parallel into `at.file`. */
+async function fetchAhead(at: Fetching, ranges: readonly (readonly [number, number])[], signal: AbortSignal): Promise<void> {
+  await Promise.all(ranges.map(([o, l]) => fetchRange(at, o, l, signal)));
+}
+
+/** Fetches `l` bytes from `o` into `at.file`, or waits for another session's fetch of them. Where
+ * that one fails or is aborted, it fetches them itself. */
+async function fetchRange(at: Fetching, o: number, l: number, signal: AbortSignal): Promise<void> {
+  const other = at.inFlight.get(o);
+  if (other && other.len >= l) {
+    try {
+      return await unlessAborted(other.done, signal);
+    } catch (e) {
+      if (signal.aborted) throw e;
+    }
+  }
+  const mine = { len: l, done: at.bytes.read(o, o + l, signal).then((got) => hold(at.file, at.bytes, o, got)) };
+  at.inFlight.set(o, mine);
+  try {
+    await mine.done;
+  } finally {
+    if (at.inFlight.get(o) === mine) at.inFlight.delete(o);
+  }
+}
+
+/** Round one of an open: the magic and the tail an open reads first (the view crate's
+ * `FIRST_READ`), together. A server that sends the whole file for one is spared sending it for
+ * the other. */
+async function firstRound(bytes: Bytes, signal: AbortSignal) {
+  const whole = () => (bytes instanceof HttpBytes ? bytes.whole : null);
+  const stops = [new AbortController(), new AbortController()];
+  const both = <T>(k: number, read: (s: AbortSignal) => Promise<T>) =>
+    read(AbortSignal.any([signal, stops[k].signal])).then(
+      (v) => {
+        if (whole()) stops[1 - k].abort();
+        return v;
+      },
+      (e) => {
+        if (stops[k].signal.aborted && !signal.aborted && whole()) return null;
+        throw e;
+      },
+    );
+  const [tail, magic] = await Promise.all([both(0, (s) => bytes.tail(FIRST_READ, s)), both(1, (s) => bytes.read(0, MAGIC, s))]);
+  return { tail, magic, whole: whole() };
+}
+
+/** Round one of an open whose file's end the page handed over, the viewer's read of it: the magic
+ * alone, where that end isn't the whole file. */
+async function magicRound(bytes: Bytes, given: FileTail, signal: AbortSignal) {
+  const tail = { bytes: given.bytes, size: given.size };
+  if (given.from === 0) return { tail, magic: null, whole: null };
+  const magic = await bytes.read(0, MAGIC, signal);
+  return { tail, magic, whole: bytes instanceof HttpBytes ? bytes.whole : null };
+}
+
+/** Opens the store of the recording `m` binds: its tail and magic (or the magic beside the
+ * viewer's tail the page handed over), then the decode record's head. With the first session's
+ * timeout and `keepBytes`, which later ones share. `signal` is the store's own, not a session's:
+ * another session may be waiting on the same open. */
+async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal): Promise<Store> {
+  await load();
+  const counts: Counts = { ahead: { requests: 0, bytes: 0 }, sync: { requests: 0, bytes: 0 } };
+  const timeout = m.timeout ?? READ_TIMEOUT;
+  const bytes: Bytes = m.file ? new FileBytes(m.file, m.file.name) : new HttpBytes(m.url!, aheadFetch(timeout, counts));
+  const { tail, magic, whole } = !m.file && m.tail ? await magicRound(bytes, m.tail, signal) : await firstRound(bytes, signal);
+  const size = whole?.length ?? tail!.size;
+  const number = nextFile++;
+  const file = new DecodeFile(number, size, m.keepBytes ?? 0);
+  const inFlight: Fetching["inFlight"] = new Map();
+  // The channels its tables read, whose block index pages a window's plan reads first.
+  const channels = [...new Set(m.tables.flatMap((t) => Object.values(t.inputs).filter((i) => typeof i === "string")))];
+  try {
+    readers.set(
+      number,
+      m.file
+        ? syncFile(m.file, counts)
+        : syncHttp(m.url!, bytes.name, timeout, counts, (b) => queueMicrotask(() => readers.has(number) && file.whole(b))),
+    );
+    if (whole) file.whole(whole);
+    else {
+      file.add(size - tail!.bytes.length, tail!.bytes);
+      if (magic) file.add(0, magic);
+    }
+    for (let round = 0; round < ROUNDS; round++) {
+      const at = file.openRanges(channels);
+      if (at.length === 0) break;
+      const ranges: [number, number][] = [];
+      for (let k = 0; k < at.length; k += 2) ranges.push([at[k], at[k + 1]]);
+      await fetchAhead({ file, bytes, inFlight }, ranges, signal);
+    }
+  } catch (e) {
+    readers.delete(number);
+    file.free();
+    throw e;
+  }
+  return { name: bytes.name, number, bytes, file, inFlight, counts };
+}
+
+/** The store `m`'s recording is read through, opened by the first session to bind it, with one
+ * more user, whom `release` takes off. */
+function share(m: Extract<DecodeRequest, { op: "bind" }>): Shared {
+  const at = m.file ?? m.url!;
+  let shared = stores.get(at);
+  if (!shared) {
+    const stop = new AbortController();
+    shared = { at, users: 0, store: openStore(m, stop.signal), stop };
+    stores.set(at, shared);
+  }
+  shared.users++;
+  return shared;
+}
+
+/** A session leaves its store: the last to leave stops its open, or frees it, its file and its
+ * reads. It takes the store out of `stores`, so the next bind opens the recording afresh, after an
+ * open that failed too: every session waiting on that one leaves it. */
+function release(shared: Shared): void {
+  if (--shared.users > 0) return;
+  if (stores.get(shared.at) === shared) stores.delete(shared.at);
+  shared.stop.abort();
+  shared.store.then(
+    (s) => {
+      readers.delete(s.number);
+      s.file.free();
+    },
+    () => {},
+  );
+}
+
+/** `p`, or an AbortError as soon as `signal` aborts. */
+function unlessAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(aborted());
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(aborted());
+    signal.addEventListener("abort", stop, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener("abort", stop);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener("abort", stop);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** Binds `m` over its recording's store. */
+async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal): Promise<Open> {
+  const shared = share(m);
+  let store: Store;
+  try {
+    store = await unlessAborted(shared.store, signal);
+  } catch (e) {
+    release(shared);
+    throw e;
+  }
+  const { file, bytes } = store;
+  let session: DecodeSession | null = null;
+  try {
+    session = DecodeSession.bind(file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []));
+    // The aliases' derives start at the first step: their plan comes first, a round for each
+    // level of index pages, then their frames and blocks together.
+    for (let round = 0; round < ROUNDS; round++) {
+      const plan = JSON.parse(session.citePlan()) as { ready: boolean; ranges: [number, number][] };
+      await fetchAhead(store, plan.ranges, signal);
+      if (plan.ready) break;
+    }
+  } catch (e) {
+    session?.free();
+    release(shared);
+    throw e;
+  }
+  return {
+    name: store.name,
+    number: store.number,
+    bytes,
+    file,
+    inFlight: store.inFlight,
+    session,
+    counts: store.counts,
+    key: m.key,
+    shared,
+    gen: -Infinity,
+    window: null,
+    answered: -Infinity,
+    asked: -Infinity,
+    sent: new Set(),
+    stepping: false,
+    reading: true,
+    failed: false,
+    closed: false,
+    waiters: new Set(),
+    pushedAt: -Infinity,
+    pushed: { progress: "", line: "", listing: "null", analyses: "" },
+    listed: 0,
+    last: null,
+  };
+}
+
+function close(o: Open): void {
+  if (o.closed) return;
+  o.closed = true;
+  o.window?.abort();
+  for (const w of o.waiters) w.reject(named("TickwaveClosed", `${o.name} is closed`));
+  o.waiters.clear();
+  o.session.free();
+  release(o.shared);
+}
+
+/** Pushes what changed since it was last pushed: progress and the analyses at most every
+ * `PUSH_EVERY` ms, or now where `now`; the aliases then too, and in the slice whose step `changed`
+ * them; the answered window where what it draws changed. */
+function push(o: Open, changed: boolean, now: boolean): void {
+  const t = performance.now();
+  let moved = false;
+  // Before the replies this slice lets go, so a page has an alias resolved with the window that
+  // resolved it, and an inset whose first frame waits on one draws once it is.
+  if (changed) pushAliases(o);
+  if (now || t - o.pushedAt >= PUSH_EVERY) {
+    o.pushedAt = t;
+    moved = pushProgress(o);
+    pushAliases(o);
+    const analyses = o.session.analyses();
+    if (analyses !== o.pushed.analyses) {
+      if (o.pushed.analyses) post({ push: "decoders", key: o.key, analyses: JSON.parse(analyses) as Analyses });
+      o.pushed.analyses = analyses;
+    }
+  }
+  if ((changed || moved) && o.answered === o.gen && !o.session.deriving()) {
+    post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answer()) as LaneAnswer[] });
+  } else if (changed && o.asked === o.gen && o.answered !== o.gen) {
+    // The lanes that have taken the window being derived, their own runs ready before those
+    // stacked on them, each once: the others keep what they drew.
+    const taken = (JSON.parse(o.session.taken()) as number[]).filter((k) => !o.sent.has(k));
+    if (taken.length === 0) return;
+    for (const k of taken) o.sent.add(k);
+    post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answerOf(JSON.stringify(taken))) as LaneAnswer[] });
+  }
+}
+
+/** Pushes the aliases that changed since the bind's answer or the last push, where any did. */
+function pushAliases(o: Open): void {
+  const changed = o.session.aliasesChanged();
+  if (changed === "[]") return;
+  post({ push: "aliases", key: o.key, changed: JSON.parse(changed) as AliasChange[] });
+}
+
+/** Pushes the passes' progress, the line on the decode record and where the List's span stands,
+ * where any changed since last pushed; whether it pushed. */
+function pushProgress(o: Open): boolean {
+  const progress = o.session.progress();
+  const line = o.session.recordLine();
+  const listing = o.session.listing();
+  if (progress === o.pushed.progress && line === o.pushed.line && listing === o.pushed.listing) return false;
+  [o.pushed.progress, o.pushed.line, o.pushed.listing] = [progress, line, listing];
+  post({
+    push: "progress",
+    key: o.key,
+    progress: JSON.parse(progress) as Progress[],
+    line: JSON.parse(line) as RecordLine | null,
+    listing: JSON.parse(listing) as SpanListed | null,
+  });
+  return true;
+}
+
+/** Steps `o`'s host a slice at a time while it has work or the panel's indexes are reading,
+ * turning to the worker's messages between slices. */
+function step(o: Open): void {
+  if (o.stepping || o.failed || o.closed) return;
+  o.stepping = true;
+  void (async () => {
+    try {
+      for (;;) {
+        const stepped = JSON.parse(o.session.step(SLICE)) as { ran: boolean; changed: boolean; reading: boolean };
+        o.reading = stepped.reading;
+        const more = stepped.ran || stepped.reading;
+        push(o, stepped.changed, !more);
+        for (const w of o.waiters) {
+          if (more && !w.test()) continue;
+          o.waiters.delete(w);
+          w.resolve();
+        }
+        if (!more) break;
+        await turn();
+        if (o.closed || o.failed) break;
+      }
+    } catch (e) {
+      if (o.closed) return;
+      o.failed = true;
+      const err = failure(e);
+      for (const w of o.waiters) w.reject(err);
+      o.waiters.clear();
+      post({ push: "failed", key: o.key, name: err.name, message: err.message });
+    } finally {
+      o.stepping = false;
+    }
+  })();
+}
+
+/** Waits until `test` holds or nothing is left to step, stepping `o` meanwhile. */
+function until(o: Open, test: () => boolean, signal: AbortSignal): Promise<void> {
+  if (o.closed) return Promise.reject(named("TickwaveClosed", `${o.name} is closed`));
+  o.failed = false;
+  return new Promise<void>((resolve, reject) => {
+    const w: Waiter = {
+      test,
+      resolve: () => {
+        signal.removeEventListener("abort", stop);
+        resolve();
+      },
+      reject: (e) => {
+        signal.removeEventListener("abort", stop);
+        reject(e);
+      },
+    };
+    const stop = () => {
+      o.waiters.delete(w);
+      reject(aborted());
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    o.waiters.add(w);
+    step(o);
+  });
+}
+
+/** A failure as the page hears of it: a panic's message where the module trapped. */
+function failure(e: unknown): Error {
+  if (panic) return named("TickwaveDecodePanic", `tickwave's decoding failed: ${panic}`);
+  if (e instanceof Error) return e;
+  return new Error(String(e));
+}
+
+const superseded = (gen: number) => new DOMException(`window ${gen} was superseded`, "AbortError");
+
+async function opened(key: string): Promise<Open> {
+  const o = sessions.get(key);
+  if (!o) throw new Error(`${key} is not bound`);
+  return o;
+}
+
+async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
+  switch (m.op) {
+    case "bind": {
+      const old = await sessions.get(m.key)?.catch(() => null);
+      sessions.delete(m.key);
+      if (old) close(old);
+      const o = bind(m, signal);
+      sessions.set(m.key, o);
+      o.catch(() => sessions.get(m.key) === o && sessions.delete(m.key));
+      const s = await o;
+      const [progress, line] = [s.session.progress(), s.session.recordLine()];
+      [s.pushed.progress, s.pushed.line] = [progress, line];
+      const bound: Bound = {
+        analyses: JSON.parse((s.pushed.analyses = s.session.analyses())) as Analyses,
+        aliases: JSON.parse(s.session.aliases()) as Aliases,
+        progress: JSON.parse(progress) as Progress[],
+        line: JSON.parse(line) as RecordLine | null,
+      };
+      step(s);
+      return bound;
+    }
+    case "window": {
+      const o = await opened(m.key);
+      if (m.gen <= o.gen) throw superseded(m.gen);
+      o.gen = m.gen;
+      // A newer window stops this one's fetches and its wait.
+      o.window?.abort();
+      const stop = (o.window = new AbortController());
+      const both = AbortSignal.any([signal, stop.signal]);
+      const window = JSON.stringify(m.window);
+      const t0 = performance.now();
+      const [requests, bytes] = [o.counts.ahead.requests, o.counts.ahead.bytes];
+      let t1 = t0;
+      try {
+        for (let round = 0; round < ROUNDS; round++) {
+          const plan = JSON.parse(o.session.plan(window)) as { ready: boolean; ranges: [number, number][] };
+          await fetchAhead(o, plan.ranges, both);
+          if (plan.ready) break;
+        }
+        t1 = performance.now();
+        o.session.window(window);
+        [o.asked, o.sent] = [m.gen, new Set()];
+        await until(o, () => !o.session.deriving(), both);
+      } catch (e) {
+        throw stop.signal.aborted ? superseded(m.gen) : e;
+      }
+      o.answered = m.gen;
+      const answer = JSON.parse(o.session.answer()) as LaneAnswer[];
+      const t2 = performance.now();
+      o.last = { fetchMs: t1 - t0, deriveMs: t2 - t1, ahead: { requests: o.counts.ahead.requests - requests, bytes: o.counts.ahead.bytes - bytes } };
+      return answer;
+    }
+    case "select": {
+      const o = await opened(m.key);
+      await until(o, () => !o.reading, signal);
+      return JSON.parse(o.session.select(m.analysis, JSON.stringify(m.item)));
+    }
+    case "cite": {
+      const o = await opened(m.key);
+      await until(o, () => !o.reading, signal);
+      return JSON.parse(o.session.cite(m.citation, m.window ? JSON.stringify(m.window) : undefined)) as Cited;
+    }
+    case "stretch": {
+      const o = await opened(m.key);
+      return JSON.parse(o.session.stretch(m.analysis, m.kind, m.at, m.next)) as Stretch;
+    }
+    case "apart": {
+      const o = await opened(m.key);
+      return JSON.parse(o.session.apart(m.analysis, m.at, JSON.stringify(m.window))) as [number, number] | null;
+    }
+    case "list": {
+      const o = await opened(m.key);
+      await until(o, () => !o.reading, signal);
+      return JSON.parse(o.session.list(m.analysis, Uint16Array.from(m.hidden), m.conditions, m.rows[0], m.rows[1], JSON.stringify(m.item), m.span)) as ListPage;
+    }
+    case "listSpan": {
+      const o = await opened(m.key);
+      const mine = ++o.listed;
+      const dropped: SpanListed = { state: "dropped", done: null, items: null, atMost: null };
+      if (!m.span) {
+        o.session.listSpan(m.analysis, undefined);
+        return dropped;
+      }
+      const span = JSON.stringify(m.span);
+      // Fetched ahead as a window's derive is, where the pass has counted the span already; a
+      // derive that waits for the pass reads as it goes.
+      for (let round = 0; round < ROUNDS; round++) {
+        const plan = JSON.parse(o.session.listPlan(m.analysis, span)) as { ready: boolean; ranges: [number, number][] };
+        await fetchAhead(o, plan.ranges, signal);
+        if (plan.ready) break;
+      }
+      if (mine !== o.listed) return dropped;
+      o.session.listSpan(m.analysis, span);
+      const state = () => JSON.parse(o.session.listing()) as SpanListed | null;
+      const settled = (s: SpanListed | null) => !s || (s.state !== "decoding" && s.state !== "waiting");
+      await until(o, () => mine !== o.listed || settled(state()), signal);
+      return mine !== o.listed ? dropped : (state() ?? dropped);
+    }
+    case "rank": {
+      await load();
+      return JSON.parse(rank(m.typed, JSON.stringify(m.choices))) as Ranked;
+    }
+    case "text": {
+      const o = await opened(m.key);
+      await until(o, () => !o.reading, signal);
+      return JSON.parse(o.session.text(m.analysis, m.lines[0], m.lines[1], m.columns)) as TextPage;
+    }
+    case "aliasState": {
+      const o = await opened(m.key);
+      return JSON.parse(o.session.aliasState(m.alias)) as AliasState | null;
+    }
+    case "watch": {
+      const o = await opened(m.key);
+      if (!o.session.watch(m.citation)) return null;
+      // Its derive's reads ahead of the step that starts it, as a bind's aliases' are.
+      for (let round = 0; round < ROUNDS; round++) {
+        const plan = JSON.parse(o.session.citePlan()) as { ready: boolean; ranges: [number, number][] };
+        await fetchAhead(o, plan.ranges, signal);
+        if (plan.ready) break;
+      }
+      step(o);
+      return null;
+    }
+    case "setRecipe":
+    case "useRecording":
+    case "useRecordingAll":
+    case "change": {
+      const o = await opened(m.key);
+      let analyses: string;
+      try {
+        if (m.op === "setRecipe") o.session.setRecipe(m.text);
+        else if (m.op === "useRecording") o.session.useRecording(m.alias, m.on);
+        else if (m.op === "useRecordingAll") o.session.useRecordingAll(m.on);
+        else o.session.change(JSON.stringify(m.change));
+        analyses = o.pushed.analyses = o.session.analyses();
+        // The line on the decode record as the change leaves it, before the answer: the view lays
+        // it out with the change, not a push later, so nothing moves after the view settles.
+        o.pushedAt = performance.now();
+        pushProgress(o);
+      } finally {
+        // Made, or refused part way through a recipe: the steps push the window answered last
+        // once it is derived again, and the analyses where the answer won't carry them. They
+        // start after this answer goes, so the page has the analyses before a window of them.
+        o.reading = true;
+        o.failed = false;
+        setTimeout(() => step(o), 0);
+      }
+      return JSON.parse(analyses) as Analyses;
+    }
+    case "fetched": {
+      const o = await opened(m.key);
+      return {
+        ahead: { ...o.counts.ahead },
+        sync: { ...o.counts.sync },
+        whole: o.bytes instanceof HttpBytes && o.bytes.whole !== null,
+        decoded: o.file.decoded(),
+        lastWindow: o.last,
+      } satisfies Fetched;
+    }
+    case "close": {
+      const o = sessions.get(m.key);
+      sessions.delete(m.key);
+      if (o) close(await o);
+      return null;
+    }
+  }
+}
+
+scope.onmessage = (e) => {
+  const m = e.data;
+  if (m.op === "abort") running.get(m.id)?.abort();
+  else void run(m);
+};
+
+async function run(m: DecodeRequest): Promise<void> {
+  const controller = new AbortController();
+  running.set(m.id, controller);
+  let reply: DecodeReply;
+  try {
+    if (panic) throw failure(null);
+    reply = { id: m.id, ok: true, value: await handle(m, controller.signal) };
+  } catch (err) {
+    const e = controller.signal.aborted && !(err instanceof DOMException) ? aborted() : failure(err);
+    reply = { id: m.id, ok: false, name: e.name, message: e.message };
+  } finally {
+    running.delete(m.id);
+  }
+  post(reply);
+}

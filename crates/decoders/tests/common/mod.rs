@@ -6,8 +6,15 @@
 #[path = "../../examples/check/rows.rs"]
 mod rows;
 
-use escapement_tickwave_decode::{Host, Observed, Source, SourceError, Span, Tick, Window};
+pub mod cjtag_wire;
+pub mod jtag_wire;
+
+use escapement_tickwave_decode::{
+    Bound, Decoder, Exchange, Factory, Host, Observed, Pause, Restorer, Source, SourceError, Span,
+    Tick, Window,
+};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 
 /// One line: its level from tick 0, its edges, and its gaps.
 #[derive(Clone, Debug, Default)]
@@ -115,7 +122,17 @@ impl Source for Wires {
     fn fork(&self) -> Option<Box<dyn Source>> {
         Some(Box::new(self.clone()))
     }
+    /// The tests' ticks are nanoseconds.
+    fn tick(&self) -> Option<escapement_tickwave_decode::TickLength> {
+        Some(NS)
+    }
 }
+
+/// A tick of a nanosecond.
+pub const NS: escapement_tickwave_decode::TickLength = escapement_tickwave_decode::TickLength {
+    num: 1,
+    den: 1_000_000_000,
+};
 
 /// `wires` with port `port` left without a channel: its line is not read.
 #[derive(Clone, Debug)]
@@ -162,6 +179,9 @@ impl Source for Without {
     }
     fn fork(&self) -> Option<Box<dyn Source>> {
         Some(Box::new(self.clone()))
+    }
+    fn tick(&self) -> Option<escapement_tickwave_decode::TickLength> {
+        Some(NS)
     }
 }
 
@@ -298,4 +318,201 @@ pub fn fits_its_rows(h: &Host, a: escapement_tickwave_decode::AnalysisId) {
     for (row, (most, lanes)) in rows::most_at_once(schema, spans).into_iter().enumerate() {
         assert!(most <= lanes, "row {row}: {most} at once in {lanes} lanes");
     }
+}
+
+/// The states a `Swapping` decoder wrote, in the order it wrote them.
+pub type Written = Arc<Mutex<Vec<Vec<u8>>>>;
+
+/// A decoder that, at every `every`th turn, writes its decoder's state, makes a decoder from the
+/// bytes and takes the turn with that one, once the new one writes the same bytes again. So a run
+/// of it equals an unbroken run only where every state it wrote held all the decoder needed.
+pub struct Swapping {
+    inner: Box<dyn Decoder>,
+    restorer: Arc<Restorer>,
+    bound: Bound,
+    every: usize,
+    turns: usize,
+    written: Written,
+}
+
+impl Decoder for Swapping {
+    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
+        if self.turns.is_multiple_of(self.every) {
+            let mut bytes = vec![];
+            if self.inner.write_state(&mut bytes) {
+                let restored =
+                    (self.restorer)(&self.bound, &bytes).expect("a state it wrote restores");
+                let mut again = vec![];
+                assert!(
+                    restored.write_state(&mut again),
+                    "a restored decoder writes its state"
+                );
+                assert_eq!(again, bytes, "write, restore and write give the same bytes");
+                self.inner = restored;
+                self.written.lock().unwrap().push(bytes);
+            }
+        }
+        self.turns += 1;
+        self.inner.turn(ex)
+    }
+}
+
+/// `factory`'s runs, each swapped for one `restorer` makes from its state every `every`th turn.
+pub fn swapping(factory: Factory, restorer: Restorer, every: usize, written: &Written) -> Factory {
+    let (restorer, written) = (Arc::new(restorer), written.clone());
+    Box::new(move |b, local| {
+        Box::new(Swapping {
+            inner: factory(b, local),
+            restorer: restorer.clone(),
+            bound: b.clone(),
+            every,
+            turns: 0,
+            written: written.clone(),
+        })
+    })
+}
+
+/// Each of a few of `written` cut short, and with a byte past its end, is refused; with one byte
+/// changed it restores or is refused, and a decoder it restores writes a state. None of it
+/// panics. A long state is cut at its first 256 lengths and its last, and every few between, and
+/// changed at about 512 places.
+pub fn refuses_broken_states(restorer: &Restorer, bound: &Bound, written: &[Vec<u8>]) {
+    assert!(!written.is_empty(), "no state was written");
+    let picks = [0, written.len() / 3, written.len() / 2, written.len() - 1];
+    for &k in &picks {
+        let bytes = &written[k];
+        let stride = (bytes.len() / 512).max(1);
+        let cuts = (0..bytes.len()).filter(|&n| n < 256 || n % stride == 0 || n + 1 == bytes.len());
+        for n in cuts {
+            assert!(
+                restorer(bound, &bytes[..n]).is_err(),
+                "state {k} cut to {n} bytes"
+            );
+        }
+        let mut long = bytes.clone();
+        long.push(0);
+        assert!(
+            restorer(bound, &long).is_err(),
+            "state {k} with a byte past its end"
+        );
+        for at in (0..bytes.len()).step_by(stride) {
+            for flip in [0x01, 0x40, 0x80, 0xFF] {
+                let mut changed = bytes.clone();
+                changed[at] ^= flip;
+                if let Ok(d) = restorer(bound, &changed) {
+                    d.write_state(&mut vec![]);
+                }
+            }
+        }
+    }
+}
+
+/// cJTAG on `w` with `settings`, and JTAG on it, in windows of `window` ticks; each decoder
+/// swapped every `every`th turn for one restored from its state where `every` is given. The
+/// analyses, and the states each wrote.
+pub fn cjtag_stack(
+    w: Wires,
+    window: Tick,
+    settings: &[(&str, escapement_tickwave_decode::Setting)],
+    every: Option<usize>,
+) -> (
+    Host,
+    [escapement_tickwave_decode::AnalysisId; 2],
+    [Written; 2],
+) {
+    use escapement_tickwave_decode::{InputSpec, name};
+    use escapement_tickwave_decoders::{cjtag, jtag};
+    let written: [Written; 2] = Default::default();
+    let f = |k: usize, factory: Factory, restorer: Restorer| match every {
+        Some(n) => swapping(factory, restorer, n, &written[k]),
+        None => factory,
+    };
+    let all = vec![Span {
+        start: Tick::MIN,
+        end: Tick::MAX,
+    }];
+    let mut h = Host::default();
+    let c = h
+        .add(
+            name("cjtag"),
+            cjtag::definition(),
+            InputSpec::Wire {
+                source: Box::new(w),
+                local: None,
+            },
+            f(
+                0,
+                cjtag::Cjtag::factory(window),
+                cjtag::Cjtag::restorer(window),
+            ),
+            settings,
+            all.clone(),
+        )
+        .unwrap();
+    let j = h
+        .add(
+            name("jtag"),
+            jtag::definition(),
+            InputSpec::Upstream(c),
+            f(
+                1,
+                jtag::Jtag::factory(1 << 16),
+                jtag::Jtag::restorer(1 << 16),
+            ),
+            &[jtag::chain(&[4])],
+            all,
+        )
+        .unwrap();
+    h.run_until(|_| false).unwrap();
+    (h, [c, j], written)
+}
+
+/// `w`'s lines as a recording's digital channels `names`, in order, at 1 GHz: the bytes of a
+/// tickwave file.
+pub fn tickwave_file(w: &Wires, names: &[&str]) -> Vec<u8> {
+    use escapement_tickwave_format::{
+        header::{Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader},
+        model::{Gap, Ratio},
+        writer::{Finish, WriteOptions, Writer},
+    };
+
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let digital = |n: &str| {
+        DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
+            .with_source_name(n.to_lowercase())
+    };
+    let d = Declaration::new(
+        timebase,
+        names.iter().map(|n| digital(n)).collect(),
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
+    let options = WriteOptions::default().with_block_bytes(4096);
+    let mut wr = Writer::new(d, options).unwrap();
+    let mut file = wr.take_output();
+    let mut at: Vec<(Tick, usize, Option<Tick>)> = vec![];
+    for (c, l) in w.lines.iter().enumerate() {
+        let inside = |t: Tick| l.gaps.iter().any(|g| g.start <= t && t < g.end);
+        at.extend(
+            l.edges
+                .iter()
+                .filter(|&&t| !inside(t))
+                .map(|&t| (t, c, None)),
+        );
+        at.extend(l.gaps.iter().map(|g| (g.start, c, Some(g.end))));
+    }
+    at.sort();
+    for (t, c, gap) in at {
+        match gap {
+            None => wr.edge(c, t).unwrap(),
+            Some(to) => {
+                let level = w.lines[c].level_at(to).unwrap();
+                wr.gap(c, Gap { from: t, to, level }).unwrap();
+            }
+        }
+    }
+    file.extend(wr.take_output());
+    let known = vec![w.end; names.len()];
+    file.extend(&wr.finish(w.end, &known, Finish::default()).unwrap().tail);
+    file
 }

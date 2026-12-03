@@ -52,6 +52,66 @@ impl Live {
         self.writer.snapshot()
     }
 
+    /// Writes pairs up to `to`, flushed only at each whole second before them, and the snapshot
+    /// that covers them.
+    pub fn write_unflushed(&mut self, to: u64) -> Snapshot {
+        self.cap.items(&mut self.writer, self.pairs..to);
+        self.file.write_all(&self.writer.take_output()).unwrap();
+        self.file.flush().unwrap();
+        self.pairs = to;
+        self.writer.snapshot()
+    }
+
+    /// Writes an edge of digital channel `c` at `tick`, which may lie behind pairs already
+    /// written, as a channel whose items come late has one.
+    pub fn edge(&mut self, c: usize, tick: i64) {
+        self.writer.edge(c, tick).unwrap();
+    }
+
+    /// Writes marker `number` at `tick`, wherever the pairs have reached, and the snapshot after
+    /// it.
+    pub fn mark(&mut self, tick: i64, number: u64) -> Snapshot {
+        super::marker(
+            &mut self.writer,
+            &(tick, number, format!("marker {number}")),
+        );
+        self.file.write_all(&self.writer.take_output()).unwrap();
+        self.file.flush().unwrap();
+        self.writer.snapshot()
+    }
+
+    /// Writes pairs up to `to` as verge's energy recorder does: in messages of `per` pairs, each
+    /// after `Writer::promise` with the message before's last pair, a flush at each whole second,
+    /// and the snapshot after the last whole message. With each item promising nothing
+    /// (`promise_with_items` off), a lane is known only to the message before's last pair, or
+    /// the last flush, while V and I hold the current message's.
+    pub fn messages(&mut self, to: u64, per: u64) -> Snapshot {
+        assert!(
+            !self.cap.promise_with_items,
+            "verge writes with promise_with_items off"
+        );
+        while self.pairs < to {
+            let end = (self.pairs + per).min(to);
+            if self.pairs > 0 {
+                let last = self.cap.tick(self.pairs - 1);
+                self.writer
+                    .promise(last.max(self.writer.promised()))
+                    .unwrap();
+                // `items` flushes at each whole second inside the pairs it writes, not at one
+                // they start on.
+                let at = self.cap.tick(self.pairs);
+                if at % SECOND == 0 {
+                    self.writer.flush(at).unwrap();
+                }
+            }
+            self.cap.items(&mut self.writer, self.pairs..end);
+            self.pairs = end;
+        }
+        self.file.write_all(&self.writer.take_output()).unwrap();
+        self.file.flush().unwrap();
+        self.writer.snapshot()
+    }
+
     /// Writes the rest of the pairs and finishes the file.
     pub fn finish(&mut self) {
         self.write(self.cap.count);
@@ -75,7 +135,7 @@ fn repaint(h: &Harness<'_, Host>) -> Duration {
 }
 
 /// The right end of the trace drawn: the greatest x of its lines' and dots' corners.
-fn trace_end(h: &Harness<'_, Host>) -> f32 {
+pub(super) fn trace_end(h: &Harness<'_, Host>) -> f32 {
     let plot = plot(h);
     let p = palette();
     vertices_of(h, plot, p.trace.unwrap())
@@ -467,6 +527,20 @@ fn a_zoom_step_while_following_keeps_following_and_eases_the_span_at_the_end() {
     assert!(spans[0] > 600 * MS, "{spans:?}");
     assert!(spans.windows(2).all(|p| p[1] <= p[0]), "{spans:?}");
     assert_eq!(*spans.last().unwrap(), 500 * MS, "{spans:?}");
+}
+
+/// Following a live recording 3 s long over a span of 10 s, as a host set it, the wheel zooming
+/// out keeps the span: a zoom out never narrows, and grows no wider than the larger of the span
+/// and the data so far.
+#[test]
+fn a_notch_out_of_a_follow_wider_than_the_data_so_far_keeps_its_span() {
+    let mut live = Live::new(Capture::new(1000, 10_000, noisy));
+    let snapshot = live.write(3000);
+    let mut h = harness(follow(10 * SECOND));
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    stepped(&mut h, "an answer", |h| viewer(h).answer().is_some());
+    notch_out(&mut h);
+    assert_eq!(h.state().state.window, Window::Follow { span: 10 * SECOND });
 }
 
 #[test]

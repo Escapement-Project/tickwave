@@ -23,6 +23,7 @@ use crate::recording::{Error, Place, Recording};
 use crate::runs::Runs;
 
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Statistics {
     pub interval: Range<i64>,
     /// By channel index: None for a digital channel and one this version can't read.
@@ -61,6 +62,7 @@ impl PartialEq for Ticks {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ChannelStatistics {
     pub samples: u64,
     /// The time the counted samples cover inside the interval.

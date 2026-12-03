@@ -18,6 +18,7 @@ function palette(name: string, host: Partial<RoleTokens>, night: boolean): Palet
     rule: "",
     page: "",
     wash: "",
+    attention: "",
     trace: "trace",
     night,
     fontText: "",

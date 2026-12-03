@@ -39,7 +39,7 @@ pub enum Error {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub title: Option<String>,
-    /// Free metadata, such as `probe = verge`.
+    /// Free metadata, such as `firmware = verge`.
     pub meta: BTreeMap<String, String>,
     /// The zstd level.
     pub level: i32,
@@ -47,8 +47,6 @@ pub struct Settings {
     pub block_kib: u32,
     /// Analog channels' units, by channel name, where the source does not state one.
     pub units: Vec<(String, String)>,
-    /// Store analog values as exact integer codes where some reproduce them.
-    pub codes: bool,
     /// Channels to move, by name, each by a time in the source's time (ANNOTATIONS.md, "Times"):
     /// a whole tick count, or a decimal with a unit. Positive moves the channel later.
     pub offsets: Vec<(String, String)>,
@@ -64,7 +62,6 @@ impl Default for Settings {
             level: 19,
             block_kib: 1024,
             units: Vec::new(),
-            codes: true,
             offsets: Vec::new(),
             keeps: Vec::new(),
         }
@@ -300,11 +297,7 @@ pub fn convert<F: Write + Seek>(
         };
         Ok(plan.apply(recording))
     };
-    let (analog, codes) = if settings.codes {
-        recover_codes(open()?, progress)
-    } else {
-        (Vec::new(), Vec::new())
-    };
+    let (analog, codes) = recover_codes(open()?, progress);
     let options = {
         let mut o = Options::default();
         o.level = settings.level;

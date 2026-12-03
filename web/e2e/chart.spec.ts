@@ -77,30 +77,30 @@ test.describe("at rest", () => {
     expect(await hollow.evaluate((e) => getComputedStyle(e).fill)).toBe(surface);
   });
 
-  test("the keys step through the settings, the readout keeps every digit, and the group follows", async ({ page }) => {
+  test("the focus picks the last setting, the keys step through the settings from there, the readout keeps every digit, and the group follows", async ({ page }) => {
     const picks = await recordPicks(page);
     const c1 = page.locator("#c1");
     const rows = c1.locator(".tw-readout > div");
     const c2rows = page.locator("#c2 .tw-readout > div");
     await page.keyboard.press("Tab");
     await expect(c1).toBeFocused();
-    await page.keyboard.press("ArrowRight");
-    await expect(c1.locator(".tw-readout b")).toHaveText("1 MHz");
-    await expect(rows).toHaveText(["Verge 81.0 KiB/s", "NXP 76.7 KiB/s"]);
-    await page.keyboard.press("End");
+    await expect(c1.locator(".tw-readout b")).toHaveText("50 MHz");
     await expect(rows).toHaveText(["Verge 2,257.8 KiB/s", "NXP failed in 1 of 2 runs (744.6 KiB/s in the other), reads wrong"]);
     await page.keyboard.press("ArrowLeft");
     await expect(rows).toHaveText(["Verge 1,779.8 KiB/s", "NXP failed"]);
     // The second chart reads below its plot, by full names, and shows GCC.
     await expect(page.locator("#c2 .tw-readout b")).toHaveText("30 MHz");
     await expect(c2rows).toHaveText(["Verge, Clang build 1,779.8 KiB/s", "Verge, GCC build 1,641.9 KiB/s"]);
+    await page.keyboard.press("Home");
+    await expect(c1.locator(".tw-readout b")).toHaveText("1 MHz");
+    await expect(rows).toHaveText(["Verge 81.0 KiB/s", "NXP 76.7 KiB/s"]);
     await page.keyboard.press("Escape");
     await expect(rows).toHaveCount(0);
     await expect(c2rows).toHaveCount(0);
     expect(await picks()).toEqual([
-      { chart: "c1", x: "1", series: null },
       { chart: "c1", x: "50", series: null },
       { chart: "c1", x: "30", series: null },
+      { chart: "c1", x: "1", series: null },
       { chart: "c1", x: null, series: null },
     ]);
   });
@@ -295,6 +295,36 @@ test.describe("at rest", () => {
     await expect(limit).toHaveAttribute("stroke-width", "1");
   });
 
+  test("a point's own ring is a thin circle in ink, apart from a highlight's ring; a point without one has none", async ({ page }) => {
+    const c1 = page.locator("#c1");
+    await expect(c1.locator("g.tw-marked")).toHaveCount(0);
+    await c1.evaluate(async (c) => {
+      const data = await (await fetch("/fixtures/figure1.chart.json")).json();
+      data.series[0].points[5].ring = true;
+      (c as HTMLElement & { data: unknown }).data = data;
+    });
+    const ring = c1.locator("g.tw-marked circle");
+    await expect(ring).toHaveCount(1);
+    // Around Verge's 30 MHz point, 8 px out, unfilled, a pixel wide.
+    const point = c1.locator('g.tw-series[data-series="clang"] circle.tw-pt').nth(5);
+    for (const a of ["cx", "cy"]) await expect(ring).toHaveAttribute(a, (await point.getAttribute(a))!);
+    await expect(ring).toHaveAttribute("r", "8");
+    await expect(ring).toHaveAttribute("fill", "none");
+    await expect(ring).toHaveAttribute("stroke-width", "1");
+    const ink = await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.color = "var(--ink)";
+      const colour = getComputedStyle(probe).color;
+      probe.remove();
+      return colour;
+    });
+    expect(await ring.evaluate((e) => getComputedStyle(e).stroke)).toBe(ink);
+    // A highlight on the same point rings it besides, wider and heavier.
+    await c1.evaluate((c) => c.setAttribute("highlight", "clang@30"));
+    await expect(c1.locator('svg circle[r="9"][stroke-width="2"]')).toHaveCount(1);
+    await expect(ring).toHaveCount(1);
+  });
+
   test("a hidden series draws while the page picks it", async ({ page }) => {
     const c1 = page.locator("#c1");
     await c1.evaluate((c) => (c as HTMLElement & { pick(x: string, s: string): void }).pick("20", "gcc"));
@@ -387,6 +417,21 @@ test("a chart below the fold is drawn whole, hidden by CSS alone until its sweep
   await expect(c3.locator(".tw-data")).toBeVisible();
   await expect(c3.locator('g.tw-series[data-series="clang"] circle.tw-pt')).toHaveCount(7);
   await expect(c3.locator("text.tw-end")).toHaveText(["Verge", "NXP"]);
+});
+
+test("rings set on a chart still waiting for its sweep stay hidden with its plot until it draws", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto(PAGE);
+  const c3 = page.locator("#c3");
+  await expect(c3).toHaveAttribute("data-pending", "");
+  await c3.evaluate((c) => c.setAttribute("highlight", "clang@50"));
+  await expect(c3.locator('.tw-rings circle[r="9"]')).toHaveCount(1);
+  await expect(c3).toHaveAttribute("data-pending", "");
+  await expect(c3.locator(".tw-rings circle")).toBeHidden();
+  await c3.scrollIntoViewIfNeeded();
+  await expect(c3).not.toHaveAttribute("data-pending", "");
+  await expect(c3.locator(".tw-rings circle")).toBeVisible();
 });
 
 test("a chart a fifth on screen waits; its sweep plays once 60 % of it shows", async ({ page }) => {
@@ -577,14 +622,14 @@ test("a readout below keeps a line a series at any width: a name too long beside
   const names = chart.locator(".tw-readout .tw-name");
   // What a reader sees, and what a screen reader reads.
   await expect(names.locator("> :not(.tw-full)")).toHaveText(["Verge, capturing", "NXP"]);
-  await expect(names.locator(".tw-full")).toHaveText(["Verge, GCC build, capturing energy at 100,000 pairs/s", "NXP's firmware V3.174"]);
+  await expect(names.locator(".tw-full")).toHaveText(["Verge, GCC build, capturing energy at 100,000 samples/s", "NXP's firmware V3.174"]);
   await expect(names.first()).toHaveText("Verge, GCC build");
   // Wide, every name is whole.
   await page.goto(`${RESERVE}?${new URLSearchParams({ ...wire, width: "620px" })}`);
   await page.evaluate(() => (window as unknown as { define: () => Promise<unknown> }).define());
   await chart.evaluate((c) => (c as Chart).settled());
   await chart.evaluate((c) => (c as Chart).pick("50"));
-  await expect(names).toHaveText(["Verge, GCC build", "Verge, GCC build, capturing energy at 100,000 pairs/s", "NXP's firmware V3.174"]);
+  await expect(names).toHaveText(["Verge, GCC build", "Verge, GCC build, capturing energy at 100,000 samples/s", "NXP's firmware V3.174"]);
   await expect(chart.locator(".tw-full")).toHaveCount(0);
   expect(warnings).toEqual([]);
 });
@@ -851,8 +896,17 @@ test.describe("evidence", () => {
   test("the keys reach a point's evidence: Escape closes it, Enter opens the view there", async ({ page }) => {
     const pop = page.locator("#c .tw-pop");
     const inset = pop.locator("tickwave-inset");
+    // The focus picks the last setting, and opens nothing: a reader tabbing past loads nothing. End
+    // reaches its point's evidence.
     await page.locator("#c").focus();
-    await page.keyboard.press("ArrowRight");
+    await expect(page.locator("#c .tw-readout b")).toHaveText("3");
+    await page.waitForTimeout(300);
+    await expect(pop).toBeHidden();
+    expect(await page.evaluate(() => customElements.get("tickwave-inset") === undefined)).toBe(true);
+    await page.keyboard.press("End");
+    await expect(inset).toHaveAttribute("annotation", "dpidr-read");
+    await expect(pop).toBeVisible();
+    await page.keyboard.press("Home");
     await expect(inset).toHaveAttribute("annotation", "attach");
     await expect(pop).toBeVisible();
     await page.keyboard.press("ArrowRight");
@@ -968,7 +1022,7 @@ test.describe("a wire-clock chart", () => {
     await page.locator("#w").evaluate((c) => (c as HTMLElement & { pick(x: string, s: string): void }).pick("50", "capture"));
     await page.mouse.move(p.x, p.y);
     await expect(pop.locator("tickwave-inset")).toHaveAttribute("annotation", "first-wait");
-    await expect(pop.locator(".tw-pop-head")).toHaveText("Verge, GCC build, capturing energy at 100,000 pairs/s");
+    await expect(pop.locator(".tw-pop-head")).toHaveText("Verge, GCC build, capturing energy at 100,000 samples/s");
   });
 
   test("a failure's mark opens the failed run's recording, from the pointer and the keys; an unmarked failure opens nothing", async ({ page }) => {

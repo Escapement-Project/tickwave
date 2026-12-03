@@ -2,8 +2,6 @@
 //! their extremes, overview sums, derived channels, lost counts, edges at tick 0, the content id,
 //! repair's new length, and the header rules a reader refuses.
 
-use std::collections::BTreeMap;
-
 use escapement_tickwave_format::decode::{
     BlockChannel, Footer, Index, derived_values, from_memory,
 };
@@ -30,69 +28,42 @@ fn int(
     scale: Option<(i64, i64)>,
     offset: Option<(i64, i64)>,
 ) -> AnalogCoding {
-    AnalogCoding::Int(IntCoding {
-        bits,
-        signed,
-        scale: scale.map(|(n, d)| Exact::new(n, d).unwrap()),
-        offset: offset.map(|(n, d)| Exact::new(n, d).unwrap()),
-    })
+    AnalogCoding::Int(
+        IntCoding::new(bits, signed)
+            .with_scale(scale.map(|(n, d)| Exact::new(n, d).unwrap()))
+            .with_offset(offset.map(|(n, d)| Exact::new(n, d).unwrap())),
+    )
 }
 
 fn analog(name: &str, coding: AnalogCoding, period: u64) -> DeclaredChannel {
-    DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(period).unwrap(),
-            coding,
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    }
+    DeclaredChannel::new(
+        name.into(),
+        DeclaredKind::analog("V".into(), Ratio::integer(period).unwrap(), coding),
+    )
+    .with_source_name(name.to_lowercase())
 }
 
 fn digital(name: &str, initial: bool) -> DeclaredChannel {
-    DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    }
+    DeclaredChannel::new(name.into(), DeclaredKind::digital(initial))
+        .with_source_name(name.to_lowercase())
 }
 
 fn declaration(channels: Vec<DeclaredChannel>, derived: Vec<Derived>, shift: u8) -> Declaration {
     let timebase = Ratio::integer(1_000_000).unwrap();
-    Declaration {
+    Declaration::new(
         timebase,
         channels,
-        derived,
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: shift,
-        requires: Vec::new(),
-    }
+    )
+    .with_derived(derived)
+    .with_overview_shift(shift)
 }
 
 fn options() -> WriteOptions {
-    WriteOptions {
-        level: 3,
-        block_bytes: 1 << 20,
-        ..WriteOptions::default()
-    }
+    WriteOptions::default().with_level(3)
 }
 
 /// Writes `samples[c]` to analog channel c from tick 0, and `edges[c]` to digital channel c, in
@@ -375,24 +346,16 @@ fn every_coding_round_trips_its_extremes_and_its_overview_is_formats() {
 fn an_int_value_in_f64_is_the_code_times_the_numerator_over_the_denominator() {
     // An ADC's counts come out as the f64 nearest their value: 3300 mV is 3.3 V, where
     // 3300 x (1/1000) would be 3.3000000000000003.
-    let mv = IntCoding {
-        scale: Exact::new(1, 1000),
-        ..IntCoding::new(32, false)
-    };
+    let mv = IntCoding::new(32, false).with_scale(Exact::new(1, 1000));
     assert_eq!(mv.value(3300), 3.3);
     assert_ne!(3300.0 * (1.0 / 1000.0), 3.3);
     // An offset adds its numerator over its denominator, once: 7/10 + 1/3.
-    let offset = IntCoding {
-        scale: Exact::new(1, 10),
-        offset: Exact::new(1, 3),
-        ..IntCoding::new(8, false)
-    };
+    let offset = IntCoding::new(8, false)
+        .with_scale(Exact::new(1, 10))
+        .with_offset(Exact::new(1, 3));
     assert_eq!(offset.value(7), 0.7 + 1.0 / 3.0);
     // No offset adds nothing, not even +0: a zero code at a negative scale stays -0.
-    let negative = IntCoding {
-        scale: Exact::new(-3, 7),
-        ..IntCoding::new(8, true)
-    };
+    let negative = IntCoding::new(8, true).with_scale(Exact::new(-3, 7));
     assert!(negative.value(0).is_sign_negative());
     // verge's power, 3,304,033,619 pW, is the f64 nearest 0.003304033619 W: the code over 10^12
     // in one division, where code x 10^-12 gives 0.0033040336189999998.
@@ -634,19 +597,15 @@ fn a_channel_of_a_recording_of_several_sources_hashes_its_placement() {
     );
     slow.align = Some(8);
     slow.origin = 8;
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![a, b],
-        derived: vec![],
-        sources: vec![
+        vec![a, b],
+        vec![
             SourceHeader::new(SourceFormat::Other("fast".into()), timebase),
             slow,
         ],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     let mut w = Writer::new(declaration, options()).unwrap();
     w.edge(0, 5).unwrap();
     // B is not known at its start, axis tick 8, until its source tick 1, axis tick 12.
@@ -709,15 +668,7 @@ fn verge() -> Declaration {
             analog("V", int(32, false, Some((1, 1000)), None), 960),
             analog("I", int(32, false, Some((1, 1_000_000_000)), None), 960),
         ],
-        vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
+        vec![Derived::multiply("P", "W", "I", "V")],
         12,
     );
     d.timebase = Ratio::integer(96_000_000).unwrap();
@@ -763,15 +714,7 @@ fn a_derived_product_past_64_bits_or_of_floats_is_an_f64_rounded_once() {
             analog("A", AnalogCoding::F32, 10),
             analog("B", AnalogCoding::F64, 10),
         ],
-        vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["A".into(), "B".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
+        vec![Derived::multiply("P", "W", "A", "B")],
         4,
     );
     // 0.1f32 is 0.100000001490116119384765625 exactly; times 3 it rounds once in f64.
@@ -794,15 +737,7 @@ fn a_derived_product_past_64_bits_or_of_floats_is_an_f64_rounded_once() {
             analog("A", int(33, false, None, None), 10),
             analog("B", int(32, false, None, None), 10),
         ],
-        vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["A".into(), "B".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
+        vec![Derived::multiply("P", "W", "A", "B")],
         4,
     );
     let samples = vec![vec![Sample::U64((1 << 32) + 3)], vec![Sample::U64(1 << 31)]];
@@ -980,7 +915,7 @@ fn repair_keeps_marks_past_the_last_block_and_a_file_of_marks_alone() {
     // No block, and a digital channel declared high: it is never known, and keeps its declared
     // level.
     let mut high = d.clone();
-    high.channels[0].data = DeclaredKind::Digital { initial: true };
+    high.channels[0].data = DeclaredKind::digital(true);
     let mut w = Writer::new(high, options()).unwrap();
     w.annotation("verge", mark(10)).unwrap();
     let cut = w.take_output();
@@ -1055,7 +990,7 @@ fn repair_finishes_a_file_known_through_a_tick_with_no_block() {
         for (declared, c) in d.channels.iter().zip(&h.channels) {
             match (&declared.data, &c.data) {
                 (
-                    DeclaredKind::Digital { initial },
+                    DeclaredKind::Digital { initial, .. },
                     ChannelKind::Digital {
                         initial: i,
                         end,
@@ -1096,7 +1031,7 @@ fn repair_finishes_a_file_known_through_a_tick_with_no_block() {
                     source: c.source,
                     shaping: Default::default(),
                     data: match &c.data {
-                        DeclaredKind::Digital { initial } => ChannelData::Digital(Digital {
+                        DeclaredKind::Digital { initial, .. } => ChannelData::Digital(Digital {
                             initial: *initial,
                             end: t,
                             count: 0,
@@ -1227,7 +1162,7 @@ fn a_gap_recorded_past_the_last_block_leaves_nothing_known_beyond_it_and_repair_
     };
     assert_eq!(data(&direct), data(&fixed.header));
     // And bundles what repair bundles, in one pass.
-    let stem = || Bundle::Generated { stem: "rec".into() };
+    let stem = || Bundle::generated("rec".into());
     let mut r = Repairer::new(3);
     r.bundle(stem());
     r.feed(&cut).unwrap();
@@ -1263,12 +1198,7 @@ fn a_writer_bundles_its_annotations_with_a_sidecar_that_checks() {
         .finish(
             1000,
             &[],
-            Finish {
-                extra: vec![],
-                bundle: Some(Bundle::Generated { stem: "cap".into() }),
-                lost_after: Default::default(),
-                view: None,
-            },
+            Finish::default().with_bundle(Some(Bundle::generated("cap".into()))),
         )
         .unwrap();
     file.extend(&f.tail);
@@ -1293,7 +1223,8 @@ fn a_writer_bundles_its_annotations_with_a_sidecar_that_checks() {
         &head.header,
         Some("cap.tickwave"),
     )
-    .unwrap();
+    .unwrap()
+    .annotations;
     assert_eq!(
         resolved.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
         ["verge/marker/100", "verge/marker-after-loss/200"]
@@ -1353,10 +1284,7 @@ fn a_declaration_breaking_a_header_rule_is_refused_plainly() {
                 for c in &mut d.channels {
                     c.shaping.kept = Some(Kept { from: 0, to: 10 });
                 }
-                d.channels[0].shaping.offset = Some(Offset {
-                    ticks: 1,
-                    kind: Offset::DELAY.into(),
-                });
+                d.channels[0].shaping.offset = Some(Offset::new(1, Offset::DELAY.into()));
             }),
             "derived channel P: I and V come from different sources, or have different periods, \
              phases or moves",
@@ -1618,14 +1546,7 @@ fn a_gap_record_from_tick_0_after_an_edge_there_is_refused_by_the_reader() {
 fn an_operand_may_run_ahead_of_the_other_and_one_left_unpaired_is_refused_at_the_finish() {
     let mut d = verge();
     d.channels.push(digital("E", false));
-    let mut w = Writer::new(
-        d,
-        WriteOptions {
-            block_bytes: 1,
-            ..options()
-        },
-    )
-    .unwrap();
+    let mut w = Writer::new(d, options().with_block_bytes(1)).unwrap();
     w.run(0, 0, 0).unwrap();
     w.run(1, 0, 0).unwrap();
     w.sample(0, 1u64).unwrap();

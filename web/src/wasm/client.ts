@@ -1,13 +1,14 @@
 // The page's side of the decoder: a Source for each .tickwave recording, answered by one worker that
 // holds the WASM module. The worker starts when something first needs a recording.
 
-import { declaredFromCore, fromCore, NONE_DECLARED, type CoreAnnotation, type Sidecar, type StoredView } from "../annotations.ts";
+import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type CoreAnnotation, type Sidecar, type StoredView, type Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
 import type { PeriodStats } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
 import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source } from "../source.ts";
 import type { AnnotationsRead } from "./opened.ts";
 import { FIRST_READ, MAX_DECODED, type Reply, type Request } from "./protocol.ts";
+import { startWorker } from "./start.ts";
 
 const settings = { firstRead: FIRST_READ, maxDecodedBytes: MAX_DECODED, cacheBytes: 192 << 20 };
 
@@ -21,36 +22,9 @@ let worker: Worker | null = null;
 let nextId = 1;
 const pending = new Map<number, { resolve(v: unknown): void; reject(e: unknown): void }>();
 
-/**
- * A browser starts a worker only from the page's own origin. When this module came from another
- * one, as from a release's directory on tickwave's site, the worker is a script of the page's own
- * that imports the real one, which that server must send with CORS. The script is a classic one:
- * on a page opened from disk, Chromium refuses a module worker made from a blob. It holds every
- * message that comes before the import has run, kept from any handler the real one sets meanwhile,
- * then hands them on in order. An import that fails is thrown again outside its promise, so the
- * page's `error` handler hears of it. The real one finds its WASM beside itself, by its own URL.
- * The script's blob URL is never revoked: not every engine is known to keep it for a worker that
- * is still starting.
- */
-function startWorker(name: string): Worker {
-  const url = new URL("./tickwave-worker.js", import.meta.url);
-  if (url.origin === location.origin) return new Worker(url, { type: "module", name });
-  const script = `const held = [];
-const hold = (e) => (e.stopImmediatePropagation(), held.push(e));
-self.addEventListener("message", hold);
-import(${JSON.stringify(url.href)}).then(
-  () => {
-    self.removeEventListener("message", hold);
-    for (const e of held) self.dispatchEvent(new MessageEvent("message", { data: e.data, ports: e.ports }));
-  },
-  (e) => setTimeout(() => { throw e; }),
-);`;
-  return new Worker(URL.createObjectURL(new Blob([script], { type: "text/javascript" })), { name });
-}
-
 function start(): Worker {
   if (worker) return worker;
-  const w = startWorker("tickwave");
+  const w = startWorker("tickwave-worker.js", "tickwave");
   w.onmessage = (e: MessageEvent<Reply>) => {
     const r = e.data;
     const p = pending.get(r.id);
@@ -115,6 +89,13 @@ function call<T>(body: Body, signal?: AbortSignal): Promise<T> {
     signal?.addEventListener("abort", onAbort, { once: true });
     post(w, { ...body, id } as Request);
   });
+}
+
+/** A file's last bytes, from `from` to its `size`. */
+export interface FileTail {
+  readonly from: number;
+  readonly bytes: Uint8Array;
+  readonly size: number;
 }
 
 export class WasmSource implements Source {
@@ -189,14 +170,27 @@ export class WasmSource implements Source {
     return call<Overview | null>({ op: "overview", key: this.#key, channel, start, end, maxBucket }, signal);
   }
 
-  async sidecar(url: URL): Promise<Sidecar> {
+  /** A copy of the file's end as the worker's open read it, `[from, size)`, for the decode worker
+   * to take in place of reading it again; null for a local file. */
+  async tail(): Promise<FileTail | null> {
     await this.#open();
-    const { json, names } = await call<{ json: string; names: string[] }>({ op: "sidecar", key: this.#key, url: url.href, recordingFile: this.fileName });
+    return call<FileTail | null>({ op: "tail", key: this.#key });
+  }
+
+  /** Asked for with the open, not after it: the worker fetches the sidecar while the recording's
+   * head is read, and resolves it once both are in. */
+  async sidecar(url: URL): Promise<Sidecar> {
+    const [, { json, names }] = await Promise.all([
+      this.#open(),
+      call<{ json: string; names: string[] }>({ op: "sidecar", key: this.#key, url: url.href, recordingFile: this.fileName }),
+    ]);
     return { ...sidecarFromCore(json), files: names };
   }
 
-  /** The sidecar whose hand-written file is `text`. Its includes are beside `base`, or among the
-   * local files that came with the recording when there is no `base`. */
+  /** The sidecar whose hand-written file is `text`. Its includes are beside `base`; with no
+   * `base`, among the local files that came with the recording, else among the files the
+   * recording bundles, read as its bundled sidecar's are. Rejects with every problem, one a
+   * line. */
   async sidecarText(text: string, base: URL | null): Promise<Sidecar> {
     await this.#open();
     let json: string;
@@ -204,15 +198,28 @@ export class WasmSource implements Source {
       const rest = this.#sidecar.filter((f) => !f.name.endsWith(".toml"));
       const texts = await Promise.all(rest.map((f) => f.text()));
       json = await call<string>({ op: "resolve", key: this.#key, hand: text, names: rest.map((f) => f.name), texts, recordingFile: this.fileName });
-    } else json = await call<string>({ op: "sidecarText", key: this.#key, hand: text, base: base?.href ?? null, recordingFile: this.fileName });
+    } else {
+      const read = base === null ? await call<AnnotationsRead | null>({ op: "bundledText", key: this.#key, hand: text }) : null;
+      if (read) {
+        if (read.problems.length > 0) throw new Error(read.problems.join("\n"));
+        return { annotations: read.list.map(fromCore), notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators, ...declaredFromCore(read.roles, read.view) };
+      }
+      json = await call<string>({ op: "sidecarText", key: this.#key, hand: text, base: base?.href ?? null, recordingFile: this.fileName });
+    }
     return sidecarFromCore(json);
+  }
+
+  /** The recording's bundled sidecar's hand-written file, by name; null where it bundles none. */
+  async bundledHand(): Promise<{ name: string; text: string } | null> {
+    await this.#open();
+    return call<{ name: string; text: string } | null>({ op: "bundleHand", key: this.#key });
   }
 
   /** A local file's sidecar files when it came with them, else the recording's bundled sidecar,
    * whole. */
   async bundled(): Promise<Sidecar | null> {
     const read = await this.bundledIn(null);
-    return read && { annotations: read.annotations, ...(read.declared ?? NONE_DECLARED), notes: read.notes };
+    return read && { annotations: read.annotations, ...(read.declared ?? NONE_DECLARED), notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators };
   }
 
   /** A local file's sidecar files when it came with them, whole; else the recording's bundled
@@ -227,17 +234,28 @@ export class WasmSource implements Source {
       const [text, ...texts] = await Promise.all([hand[0].text(), ...rest.map((f) => f.text())]);
       const json = await call<string>({ op: "resolve", key: this.#key, hand: text, names: rest.map((f) => f.name), texts, recordingFile: this.fileName });
       const whole = sidecarFromCore(json);
-      return { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole };
+      return { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending, generators: whole.generators };
     }
     const read = await call<AnnotationsRead | null>({ op: "bundled", key: this.#key, span });
-    return read && { annotations: read.list.map(fromCore), problems: read.problems, notes: read.notes, complete: read.complete, declared: declaredFromCore(read.roles, read.view) };
+    return (
+      read && {
+        annotations: read.list.map(fromCore),
+        problems: read.problems,
+        notes: read.notes,
+        complete: read.complete,
+        declared: declaredFromCore(read.roles, read.view),
+        analyses: read.analyses,
+        pending: read.pending,
+        generators: read.generators,
+      }
+    );
   }
 }
 
 /** A sidecar as the decoder resolves it whole (`Recording.resolveAnnotations`). */
 function sidecarFromCore(json: string): Sidecar {
-  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; notes: string[]; roles: Role[]; view: StoredView | null };
-  return { annotations: s.annotations.map(fromCore), notes: s.notes, ...declaredFromCore(s.roles, s.view) };
+  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; pending: Waiting[]; analyses: Analysis[]; generators: string[]; notes: string[]; roles: Role[]; view: StoredView | null };
+  return { annotations: s.annotations.map(fromCore), notes: s.notes, analyses: s.analyses, pending: s.pending, generators: s.generators, ...declaredFromCore(s.roles, s.view) };
 }
 
 function abortOf(signal: AbortSignal): Promise<never> {
@@ -275,6 +293,11 @@ export function registeredSidecar(url: URL): readonly File[] {
   return files.get(url.href)?.sidecar ?? [];
 }
 
+/** A registered local file itself; null for any other URL. */
+export function registeredFile(url: URL): File | null {
+  return files.get(url.href)?.file ?? null;
+}
+
 /** The names a sidecar's hand-written file includes, in its order: the file served at `url`, or
  * `text`, which `where` names in a syntax error. Read by the worker, which holds the TOML parser. */
 export function includesOf(from: { url: URL } | { text: string; where: string }): Promise<string[]> {
@@ -295,4 +318,5 @@ export const tickwaveLoader: Loader = {
   annotationsText: (text, base, _recording, source) => (source as WasmSource).sidecarText(text, base),
   bundled: (_recording, source) => (source as WasmSource).bundled(),
   bundledIn: (_recording, source, span) => (source as WasmSource).bundledIn(span),
+  bundledHand: (_recording, source) => (source as WasmSource).bundledHand(),
 };

@@ -4,6 +4,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { fromPageMenu, menuButton, menuItems, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 
 const SITE = "/dist/site/";
 const IDENTIFY = `${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`;
@@ -77,7 +78,78 @@ test("a new annotation over the selection goes at the end of the sidecar, which 
   expect(await handed(view)).toBe(SIDECAR + table);
   const saved = await download(page);
   expect(saved).toEqual({ name: "identify-swd.annotations.toml", text: SIDECAR + table });
-  await expect(page.locator("#edit-state")).toHaveText("");
+  await expect(page.locator("#edit-state")).toHaveText("Downloaded identify-swd.annotations.toml");
+  // The next change says so again.
+  await page.locator("#note-label").fill("A burst of clocks, then");
+  await page.locator("#note-apply").click();
+  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+});
+
+test("a note the editor takes after the reader has moved on leaves the focus where they went; one taken while they stay in the form focuses its label", async ({ page }) => {
+  // Each message to a worker waits while the page holds them, so the editor's change lands only
+  // when the test lets it.
+  await page.addInitScript(() => {
+    const w = window as unknown as { hold: Promise<void> | null; release: () => void };
+    w.hold = null;
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      const held = w.hold;
+      const post = () => (send as (...a: unknown[]) => void).apply(this, args);
+      if (held) void held.then(post);
+      else post();
+    } as Worker["postMessage"];
+  });
+  const hold = () =>
+    page.evaluate(() => {
+      const w = window as unknown as { hold: Promise<void> | null; release: () => void };
+      w.hold = new Promise<void>((r) => (w.release = () => ((w.hold = null), r())));
+    });
+  const release = () => page.evaluate(() => (window as unknown as { release: () => void }).release());
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await page.locator("#edit").click();
+  await select(page, view, 0.3, 0.6);
+  await page.getByRole("button", { name: "New annotation" }).click();
+  await page.locator("#note-label").fill("A burst of clocks");
+  const apply = page.locator("#note-apply");
+  // Add, then on to the plot before the editor has taken the note.
+  await hold();
+  await apply.click();
+  await view.locator(".plot").focus();
+  await release();
+  await expect(apply).toHaveAccessibleName("Apply");
+  expect(await view.evaluate((v) => document.activeElement === v && v.shadowRoot!.activeElement?.classList.contains("plot"))).toBe(true);
+  // Apply, staying in the form: the label takes the focus once the change lands.
+  await page.locator("#note-label").fill("A burst of clocks, then");
+  await hold();
+  await apply.click();
+  await expect(page.locator("#note-label")).not.toBeFocused();
+  await release();
+  await expect(page.locator("#note-label")).toBeFocused();
+  expect(await handed(view)).toContain('label = "A burst of clocks, then"');
+});
+
+test("on a recording with no sidecar, the lane the editor adds takes a click as a row does, placing cursor A, and the state says the new sidecar isn't saved yet until its first save", async ({ page }) => {
+  await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave`);
+  const view = await viewReady(page);
+  await page.locator("#edit").click();
+  const state = page.locator("#edit-state");
+  await expect(state).toHaveText("New sidecar, not saved yet");
+  // The lane at the plot's top, empty: a click there places cursor A.
+  const box = (await view.locator(".plot").boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + 6);
+  await expect(view.locator(".readout")).toContainText("A ");
+  await select(page, view, 0.3, 0.6);
+  await page.getByRole("button", { name: "New annotation" }).click();
+  await page.locator("#note-label").fill("A burst of clocks");
+  await page.locator("#note-apply").click();
+  await expect(page.locator("#note-title")).toHaveText("a-burst-of-clocks");
+  await expect(state).toHaveText("New sidecar, not saved yet");
+  await download(page);
+  await expect(state).toHaveText("Downloaded identify-swd.annotations.toml");
+  await page.locator("#note-label").fill("Clocks");
+  await page.locator("#note-apply").click();
+  await expect(state).toHaveText("Changes not saved");
 });
 
 test("a change that wouldn't check is refused, and the sidecar stays as it was", async ({ page }) => {
@@ -135,7 +207,7 @@ test("a generator's annotation is read, not edited, and naming it adds a hand-wr
   await expect(page.locator("#note-title")).toHaveText(id);
   await expect(page.locator("#note-label")).toBeDisabled();
   await expect(page.locator("#note-apply")).toBeDisabled();
-  await page.getByRole("button", { name: "Name it" }).click();
+  await fromPageMenu(page, "note", "Name it");
   await expect(page.locator("#note-title")).toHaveText(`A name for ${id}`);
   await expect(page.locator("#note-start")).toBeDisabled();
   await page.locator("#note-label").fill("The probe's first request");
@@ -145,7 +217,7 @@ test("a generator's annotation is read, not edited, and naming it adds a hand-wr
 });
 
 test("a recording with no sidecar starts one, and its annotation lane is there before the first annotation", async ({ page }) => {
-  await page.goto(`${SITE}open.html?src=fixtures/swd50-cut.tickwave`);
+  await page.goto(`${SITE}open.html?src=fixtures/session50-cut.tickwave`);
   const view = await viewReady(page);
   const plot = view.locator(".plot");
   const before = (await plot.boundingBox())!.height;
@@ -162,7 +234,7 @@ test("a recording with no sidecar starts one, and its annotation lane is there b
   const start = await page.locator("#note-start").inputValue();
   expect(start).toMatch(/^\d+(\.\d+)? (s|ms|µs|ns)$/);
   await expect(page.locator("#note-end")).toHaveValue("");
-  await page.locator("#note-label").fill("Reset released");
+  await page.locator("#note-label").fill("A write");
   await page.locator("#note-apply").click();
   await expect(page.locator("#notes li")).toHaveCount(1);
   // Firefox's box can be off by 2^-15 px from one measure to the next; a lane is whole pixels.
@@ -170,8 +242,8 @@ test("a recording with no sidecar starts one, and its annotation lane is there b
 
   const contentId = await page.locator("#facts dd").last().textContent();
   expect(await download(page)).toEqual({
-    name: "swd50-cut.annotations.toml",
-    text: `format = "tickwave-annotations/1"\nrecording = "swd50-cut.tickwave"\nrecording_id = "${contentId}"\n\n[[annotation]]\nid = "reset-released"\nstart = "${start}"\nlabel = "Reset released"\n`,
+    name: "session50-cut.annotations.toml",
+    text: `format = "tickwave-annotations/1"\nrecording = "session50-cut.tickwave"\nrecording_id = "${contentId}"\n\n[[annotation]]\nid = "a-write"\nstart = "${start}"\nlabel = "A write"\n`,
   });
 });
 
@@ -283,7 +355,7 @@ test("served by tickwave open, the sidecar is saved in place, over the version r
   await page.locator("#note-apply").click();
   await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
   await save.click();
-  await expect(page.locator("#edit-state")).toHaveText("");
+  await expect(page.locator("#edit-state")).toHaveText("Saved identify-swd.annotations.toml");
   expect(puts[0].headers["content-type"]).toBe("application/toml");
   expect(puts[0].headers["if-match"]).toBe('"read"');
   expect(puts[0].body).toBe(await handed(view));
@@ -295,4 +367,96 @@ test("served by tickwave open, the sidecar is saved in place, over the version r
   await expect(page.locator("#editor-problem")).toContainText("identify-swd.annotations.toml changed on disk since this page read it, so it wasn't saved over.");
   expect(puts[1].headers["if-match"]).toBe('"first"');
   await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+});
+
+// decoding.bundle.tickwave bundles identify-swd's sidecar, which includes its decoder's
+// annotations (identify-swd.swd.jsonl, in the bundle and its parts), with an SWD table and an
+// alias, first-read, added.
+const BUNDLED = "fixtures/decoding.bundle.tickwave";
+
+test("a recording's bundled sidecar reads as text, and that text, handed in with no address, reads its includes from the bundle; one the bundle doesn't hold is reported", async ({ page }) => {
+  await page.goto(`${SITE}open.html?src=../../${BUNDLED}`);
+  const view = await viewReady(page);
+  const read = await page.evaluate(async (src) => {
+    // A path the page resolves, not one the compiler can.
+    const at = "/dist/tickwave.js";
+    const tw = (await import(at)) as unknown as {
+      bundledSidecar(src: string): Promise<{ name: string; text: string } | null>;
+      readSidecar(src: string, text: string, annotations: string | null): Promise<{ annotations: { id: string }[]; pending: { alias: { id: string } }[] }>;
+    };
+    const none = await tw.bundledSidecar("../../fixtures/identify-swd.tickwave");
+    const b = (await tw.bundledSidecar(src))!;
+    const whole = await tw.readSidecar(src, b.text, null);
+    const missing = await tw.readSidecar(src, b.text.replace('include = ["identify-swd.swd.jsonl"]', 'include = ["nope.jsonl"]'), null).then(
+      () => "read",
+      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    );
+    return { none, name: b.name, text: b.text, ids: whole.annotations.map((a) => a.id), aliases: whole.pending.map((w) => w.alias.id), missing };
+  }, new URL(`/${BUNDLED}`, page.url()).href);
+  expect(read.none).toBeNull();
+  expect(read.name).toBe("identify-swd.annotations.toml");
+  expect(read.text).toContain('include = ["identify-swd.swd.jsonl"]');
+  // The hand-written file's own, the included file's lines, and the alias of a decoded item,
+  // which waits for the decode.
+  expect(read.ids).toContain("attach");
+  expect(read.aliases).toEqual(["first-read"]);
+  expect(read.ids.filter((id) => id.startsWith("swd/")).length).toBeGreaterThan(600);
+  expect(read.missing).toMatch(/nope\.jsonl/);
+  // The view handed it the same way says so too.
+  const text = read.text.replace('include = ["identify-swd.swd.jsonl"]', 'include = ["nope.jsonl"]');
+  await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), text);
+  await expect(view.locator('[part="notice"]')).toContainText("nope.jsonl");
+});
+
+test("a note's channels are one list filtered as typed, its measure one dropdown, and its other actions in its ⋯, each offered where it applies", async ({ page }) => {
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await page.locator("#edit").click();
+  const body = page.locator("body");
+  // A new note over the selection: its own, so it takes a span, but there is nothing to delete or
+  // name yet.
+  await select(page, view, 0.3, 0.6);
+  await page.getByRole("button", { name: "New annotation" }).click();
+  await menuButton(body, "note").click();
+  await expect(menuItems(body, "note")).toHaveText(["Take the selection", "Name it", "Delete"]);
+  expect(await menuItems(body, "note").evaluateAll((es) => es.map((e) => e.getAttribute("aria-disabled")))).toEqual([null, "true", "true"]);
+  await page.keyboard.press("Escape");
+  await expect(menuButton(body, "note")).toBeFocused();
+  // Channels: every one until chosen; typed, the list keeps those that match, the letters marked.
+  const channels = pickerButton(body, "note-channels");
+  await expect(channels).toHaveAccessibleName("Channels");
+  await expect(channels.locator(".held > span:not(.widest)")).toHaveText("Every channel ▾");
+  await channels.click();
+  await pickerField(body, "note-channels").fill("dio");
+  await expect(pickerOptions(body, "note-channels")).toHaveText(["SWDIO"]);
+  await expect(pickerOptions(body, "note-channels").locator(".matched")).toHaveText(["D", "I", "O"]);
+  await page.keyboard.press("Enter");
+  await pickerField(body, "note-channels").fill("");
+  await expect(pickerOptions(body, "note-channels")).toHaveText(["SWCLK", "✓SWDIO"]);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(channels).toBeFocused();
+  await expect(channels.locator(".held > span:not(.widest)")).toHaveText("2 channels ▾");
+  // As wide whatever it says.
+  const width = (await channels.boundingBox())!.width;
+  await channels.click();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(channels.locator(".held > span:not(.widest)")).toHaveText("SWDIO ▾");
+  expect((await channels.boundingBox())!.width).toBe(width);
+  // The measure: none, or one of each digital channel's.
+  await expect(page.locator("#note-measure option")).toHaveText(["none", "rate of SWCLK", "period of SWCLK", "duration of SWCLK", "rate of SWDIO", "period of SWDIO", "duration of SWDIO"]);
+  await page.locator("#note-measure").selectOption({ label: "period of SWCLK" });
+  await page.locator("#note-label").fill("A period");
+  await page.locator("#note-apply").click();
+  await expect(page.locator("#note-problem")).toBeHidden();
+  await expect.poll(() => handed(view)).toContain('label = "A period"');
+  const text = (await handed(view))!;
+  const added = text.slice(text.lastIndexOf("[[annotation]]"));
+  expect(added).toContain('channels = ["SWDIO"]');
+  expect(added).toContain('measure = { channel = "SWCLK", what = "period" }');
+  // The file's own now: Delete applies; Name it is for a decoder's.
+  await menuButton(body, "note").click();
+  expect(await menuItems(body, "note").evaluateAll((es) => es.map((e) => e.getAttribute("aria-disabled")))).toEqual([null, "true", null]);
+  await page.keyboard.press("Escape");
 });

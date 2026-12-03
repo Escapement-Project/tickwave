@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Aliases of decoded items: a view, a reference and insets of one recording</title>
+<!--
+  ?src=  the recording, relative to web/ (default fixtures/swd-long-aliases.record.tickwave)
+  ?view  a view of it, #v, open; ?view=closed, closed; ?window= its window attribute
+  ?ref=ID  a reference to annotation ID, #r, for #v where there is one
+  ?inset=ID  an inset of annotation ID, #i0, #i1, ... for each
+  ?details=ID  an inset of annotation ID, #d0, in a closed <details>, #d
+  ?style=  each element's style attribute
+  ?tag=, ?after=N&stall=MS, ?until=M  passed on to the server with the recording's URL
+-->
+<script type="module">
+import "../../dist/tickwave.js";
+const q = new URLSearchParams(location.search);
+const served = new URLSearchParams([...q].filter(([k]) => ["tag", "after", "until", "fail", "stall"].includes(k)));
+const src = `../../${q.get("src") ?? "fixtures/swd-long-aliases.record.tickwave"}${served.size > 0 ? `?${served}` : ""}`;
+const make = (name, attributes) => {
+  const e = document.createElement(name);
+  for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
+  if (q.get("style")) e.setAttribute("style", q.get("style"));
+  return e;
+};
+const body = document.body;
+if (q.has("view")) {
+  const view = make("tickwave-view", { id: "v", src });
+  if (q.get("view") !== "closed") view.setAttribute("open", "");
+  if (q.get("window")) view.setAttribute("window", q.get("window"));
+  body.append(view);
+}
+if (q.get("ref")) {
+  const ref = make("tickwave-ref", { id: "r", annotation: q.get("ref") });
+  if (q.has("view")) ref.setAttribute("for", "v");
+  else ref.setAttribute("src", src);
+  ref.textContent = "the cited item";
+  const p = document.createElement("p");
+  p.append("See ", ref, ".");
+  body.append(p);
+}
+q.getAll("inset").forEach((id, i) => {
+  const inset = make("tickwave-inset", { id: `i${i}`, src, annotation: id, sweep: "off" });
+  inset.style.maxWidth = "440px";
+  body.append(inset);
+});
+if (q.get("details")) {
+  const details = document.createElement("details");
+  details.id = "d";
+  const summary = document.createElement("summary");
+  summary.textContent = "The evidence";
+  const inset = make("tickwave-inset", { id: "d0", src, annotation: q.get("details"), sweep: "off" });
+  inset.style.maxWidth = "440px";
+  details.append(summary, inset);
+  body.append(details);
+}
+</script>
+</head>
+<body></body>
+</html>

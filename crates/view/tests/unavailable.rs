@@ -3,7 +3,6 @@
 //! whose row states more than a block may decode, and one with more gaps inline than a header
 //! holds. Nothing of the channel's index is read, and the other channels read as ever.
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -41,45 +40,30 @@ impl Bytes for Counted {
 }
 
 fn channel(name: &str, data: DeclaredKind) -> DeclaredChannel {
-    DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data,
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    }
+    DeclaredChannel::new(name.into(), data).with_source_name(name.to_lowercase())
 }
 
 /// V and I analog, D digital with an edge, P = I × V.
 fn three_channels() -> Vec<u8> {
-    let analog = || DeclaredKind::Analog {
-        unit: "V".into(),
-        period: Ratio::ONE,
-        coding: AnalogCoding::Int(IntCoding {
-            scale: Exact::new(1, 1000),
-            ..IntCoding::new(16, false)
-        }),
-        significant: None,
-        phase: None,
+    let analog = || {
+        DeclaredKind::analog(
+            "V".into(),
+            Ratio::ONE,
+            AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000))),
+        )
     };
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             channel("V", analog()),
             channel("I", analog()),
-            channel("D", DeclaredKind::Digital { initial: false }),
+            channel("D", DeclaredKind::digital(false)),
         ],
-        derived: vec![Derived::multiply("P", "W", "I", "V")],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_overview_shift(4);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     for c in 0..2 {
         w.run(c, 0, 0).unwrap();

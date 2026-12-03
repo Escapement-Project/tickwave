@@ -161,6 +161,14 @@ fn gap_bounds(gaps: &[Gap], map: &Mapping, out: &mut Vec<Boundary>) {
 }
 
 impl DigitalCursor {
+    /// Digital channel `channel`'s source, and where a finished file's channel ends on the source's
+    /// timeline: what `source` and `end` say of a cursor on it, read from the header alone.
+    pub fn bounds(rec: &Recording, channel: usize) -> Result<(u32, Option<i64>), Error> {
+        let f = facts(rec, channel)?;
+        let end = f.end.map(|e| e.saturating_add(f.map.offset()));
+        Ok((source_of(rec, channel), end))
+    }
+
     /// A cursor at the first observation at or after axis tick `t`, and the level there. On a
     /// live recording `t` must be settled, else `Error::Unsettled`.
     pub fn seek(
@@ -581,7 +589,7 @@ pub fn whole_line(
 ) -> Result<Vec<Stretch>, Error> {
     let budget = Budget {
         items: 4096,
-        block_bytes: u32::MAX,
+        ..Budget::LARGE
     };
     let mut cur = DigitalCursor::seek(rec, c, 0, &budget, cancel)?;
     let mut out: Vec<Stretch> = Vec::new();

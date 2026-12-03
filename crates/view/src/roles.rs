@@ -4,6 +4,8 @@
 //! `web/src/roles.ts`, and both are held to `testdata/view/roles.json`, so a native renderer and
 //! the browser draw a role alike.
 
+use std::ops::Range;
+
 use escapement_tickwave_format::annotations::Role;
 use escapement_tickwave_format::annotations::roles::{dash_fits, weight_fits};
 
@@ -35,6 +37,14 @@ impl<C> Default for Host<C> {
             dash: None,
         }
     }
+}
+
+/// A stretch of a wire painted by the role that drives it, from decoded output: the role by its
+/// index in the roles handed with it, and the span in axis ticks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Driven {
+    pub role: u16,
+    pub span: Range<i64>,
 }
 
 /// Where a look's colour comes from.
@@ -115,14 +125,21 @@ pub struct Stretch {
 /// where several cover a column, the latest draws it. A span naming a role `roles` doesn't hold
 /// draws nothing, so what lies under it shows. Neighbours in one role are one stretch.
 pub fn stretches(spans: &[(i64, i64, &str)], roles: &[Role], px0: i64, px1: i64) -> Vec<Stretch> {
+    let placed: Vec<(i64, i64, usize)> = (spans.iter())
+        .filter_map(|&(from, to, role)| {
+            Some((from, to, roles.iter().position(|r| r.name == role)?))
+        })
+        .collect();
+    stretches_by_place(&placed, px0, px1)
+}
+
+/// `stretches`, of spans that each give their role by its place among the roles.
+pub fn stretches_by_place(spans: &[(i64, i64, usize)], px0: i64, px1: i64) -> Vec<Stretch> {
     // (column, span, whether it begins there); a span is its place in sidecar order and its role's.
     let mut marks: Vec<(i64, usize, bool)> = Vec::new();
     let mut kept: Vec<usize> = Vec::new();
-    for &(from, to, role) in spans {
+    for &(from, to, r) in spans {
         let (from, to) = (from.max(px0), to.min(px1));
-        let Some(r) = roles.iter().position(|r| r.name == role) else {
-            continue;
-        };
         if to <= from {
             continue;
         }

@@ -16,7 +16,6 @@
 //! A's second sample lies at tick 103, where a reader that drops the phase puts it at 102; its
 //! twelfth at 142, where one that takes the declared phase for the break's puts it at 143.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use escapement_tickwave_format::header::{
@@ -34,60 +33,35 @@ fn main() {
             .nth(1)
             .expect("the directory to write into"),
     );
-    let analog = |name: &str, phase: Option<Ratio>| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::new(5, 2).unwrap(),
-            coding: AnalogCoding::Int(IntCoding {
-                scale: Exact::new(1, 1000),
-                ..IntCoding::new(16, false)
-            }),
-            significant: None,
-            phase,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str, phase: Option<Ratio>| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                Ratio::new(5, 2).unwrap(),
+                AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000))),
+            )
+            .with_phase(phase),
+        )
+        .with_source_name(name.to_lowercase())
     };
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("A", Some(Ratio::new(3, 4).unwrap())),
             analog("B", None),
-            DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("phased".into()),
             timebase,
         )],
-        title: Some("Samples between ticks".into()),
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
-    let mut w = Writer::new(
-        declaration,
-        WriteOptions {
-            level: 19,
-            ..WriteOptions::default()
-        },
     )
-    .unwrap();
+    .with_title(Some("Samples between ticks".into()))
+    .with_overview_shift(4);
+    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     w.run(0, 100, 0).unwrap();
     for i in 0..10u64 {
         w.sample(0, 1000 + i).unwrap();

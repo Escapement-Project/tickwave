@@ -432,7 +432,7 @@ impl Merge {
     ) -> Result<(Stop, i64), Error> {
         let port_budget = Budget {
             items: PORT_BATCH,
-            block_bytes: budget.block_bytes,
+            ..*budget
         };
         let until = bound.limit();
         let past = |x: Exact| limit.is_some_and(|(l, at)| x > l || (x == l && !at));

@@ -20,6 +20,8 @@ mod host;
 mod output;
 #[cfg(feature = "recipe")]
 pub mod recipe;
+#[cfg(feature = "record")]
+pub mod record;
 mod schema;
 mod store;
 #[cfg(feature = "wire")]
@@ -28,8 +30,8 @@ pub mod wire;
 pub use host::{
     AnalysisId, Batch, BindError, Binding, Bound, Checkpoint, CheckpointError, Completed, Decoder,
     Delivery, Derived, Exchange, Factory, Host, HostOptions, InputSpec, Keeping, Kept, LogEntry,
-    Mode, Observed, PIECE_CHUNK, Pause, Piece, Refusal, Reply, Request, RequestId, RunId, RunView,
-    Seek, Source, SourceError, Stats, Turn, Window, WindowId, citation,
+    Mode, Observed, PIECE_CHUNK, Pause, Piece, Refusal, Reply, Request, RequestId, Restorer, RunId,
+    RunView, Seek, Source, SourceError, StateError, Stats, Turn, Window, WindowId, citation,
 };
 pub use output::{
     BitBytes, Cause, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_CHUNK, MAX_FIELDS,
@@ -37,10 +39,11 @@ pub use output::{
     Value,
 };
 pub use schema::{
-    CONTRACT, Contract, Definition, ElementType, FieldDecl, FieldType, InputDecl, InputId,
-    KindDecl, Label, LabelPiece, LinkDecl, LinkTo, MAX_FIELD_NAMES, MAX_KINDS, MAX_LABEL_PIECES,
-    MAX_LABELS, MAX_LANES, MAX_LINK_ROLES, MAX_LINK_TARGETS, MAX_LIST, MAX_NAME, MAX_PHRASE,
-    MAX_ROLES, MAX_SEQUENCES, Mismatch, Name, Notation, PortDecl, Schema, SchemaError, SeqDecl,
-    Setting, SettingDecl, SettingId, SettingType, UpstreamDecl, field, name, seq,
+    CONTRACT, Contract, Decimal, Definition, ElementType, FieldDecl, FieldType, Find, InputDecl,
+    InputId, KindDecl, Label, LabelPiece, LinkDecl, LinkTo, MAX_FIELD_NAMES, MAX_KINDS,
+    MAX_LABEL_PIECES, MAX_LABELS, MAX_LANES, MAX_LINK_ROLES, MAX_LINK_TARGETS, MAX_LIST, MAX_NAME,
+    MAX_PHRASE, MAX_ROLES, MAX_SEQUENCES, Measure, MeasureDecl, Mismatch, Name, Notation, PortDecl,
+    Schema, SchemaError, SeqDecl, Setting, SettingDecl, SettingId, SettingType, TickLength, Time,
+    UpstreamDecl, field, grouped, name, seq,
 };
 pub use store::{CHANGES_AT_MOST, Closed, Counts, Field, Item, Refused, Revision, Store};

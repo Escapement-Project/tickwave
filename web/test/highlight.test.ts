@@ -47,7 +47,16 @@ test("HTML in a block is escaped, and its tag names and attributes take their ro
 });
 
 test("every code block in the docs keeps its text exactly", () => {
-  const sources = ["../site/docs/converter.md", "../ANNOTATIONS.md", "../CHARTS.md", "../README.md"];
+  const sources = [
+    "../site/docs/getting-started.md",
+    "../site/docs/converter.md",
+    "../site/docs/worked-example.md",
+    "../ANNOTATIONS.md",
+    "../CHARTS.md",
+    "../README.md",
+    "../DECODING.md",
+    "../crates/egui/README.md",
+  ];
   let blocks = 0;
   for (const f of sources) {
     for (const m of readFileSync(new URL(`../${f}`, import.meta.url), "utf8").matchAll(/^```(sh|toml|json|html)\n([\s\S]*?)^```/gm)) {

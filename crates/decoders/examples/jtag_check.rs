@@ -17,25 +17,38 @@
 mod check;
 
 use check::Seen;
+use clap::Parser;
 use escapement_tickwave_decode::{Host, InputSpec, name, wire::WireSource};
 use escapement_tickwave_decoders::jtag;
 use escapement_tickwave_view::{Cache, Recording};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+#[derive(Parser)]
+struct Args {
+    rec: PathBuf,
+    /// Read TDO at TCK's rise.
+    #[arg(long, conflicts_with = "tdo_at_fall")]
+    tdo_at_rise: bool,
+    /// Read TDO at TCK's fall.
+    #[arg(long)]
+    tdo_at_fall: bool,
+    /// Keep each item's span, to check it against JTAG's rows and lanes.
+    #[arg(long)]
+    rows: bool,
+    #[command(flatten)]
+    taps: check::Taps,
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::args()
-        .nth(1)
-        .ok_or("usage: jtag_check REC [--tdo-at-rise | --tdo-at-fall] [--rows]")?;
-    let rows = std::env::args().any(|a| a == "--rows");
-    // `--chain 4,6`: each TAP's IR length, nearest TDO first; `--dp 0`: JTAG-DP on that TAP.
-    let (chain, dp_tap) = check::chain_args();
-    let flag = |f: &str| std::env::args().any(|a| a == f);
-    let edge = match (flag("--tdo-at-rise"), flag("--tdo-at-fall")) {
+    let args = Args::parse();
+    let (rows, chain, dp_tap) = (args.rows, args.taps.chain, args.taps.dp);
+    let edge = match (args.tdo_at_rise, args.tdo_at_fall) {
         (true, _) => jtag::TdoEdge::Rise,
         (_, true) => jtag::TdoEdge::Fall,
         _ => jtag::TdoEdge::IrCapture,
     };
-    let file = std::fs::File::open(&path)?;
+    let file = std::fs::File::open(&args.rec)?;
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20))?);
     let mut lines = vec![];
     for n in ["TCK", "TMS", "TDI"] {

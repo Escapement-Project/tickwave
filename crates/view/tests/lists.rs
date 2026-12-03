@@ -4,7 +4,6 @@
 //! reads none of it. Each page a view reads is checked, and the blocks it places are checked
 //! against the list entries their ticks need.
 
-use std::collections::BTreeMap;
 use std::ops::{ControlFlow, Range};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -79,61 +78,37 @@ fn listed() -> (Vec<u8>, i64) {
 /// The recording, without A's and B's samples where `pairs` is false: D alone has data.
 fn listed_with(pairs: bool) -> (Vec<u8>, i64) {
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let analog = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(10).unwrap(),
-            coding: AnalogCoding::Int(IntCoding::new(16, false)),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: Some(6),
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                Ratio::integer(10).unwrap(),
+                AnalogCoding::Int(IntCoding::new(16, false)),
+            ),
+        )
+        .with_source_name(name.to_lowercase())
+        .with_overview_shift(Some(6))
     };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("A"),
             analog("B"),
-            DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: Some(6),
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into())
+                .with_overview_shift(Some(6)),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["A".into(), "B".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "A", "B")])
+    .with_overview_shift(6);
     let mut w = Writer::new(
         d,
-        WriteOptions {
-            block_bytes: 4096,
-            promise_with_items: true,
-            level: 1,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_block_bytes(4096)
+            .with_promise_with_items(true)
+            .with_level(1),
     )
     .unwrap();
     let mut file = w.take_output();
@@ -248,10 +223,8 @@ fn query(window: Range<i64>, columns: u32) -> Query {
 
 /// `got` and `want`, made by two recordings of one file, the same but for their revisions.
 fn same(got: &Answer, want: &Answer, at: &str) {
-    let got = Answer {
-        revision: want.revision,
-        ..got.clone()
-    };
+    let mut got = got.clone();
+    got.revision = want.revision;
     assert_eq!(got.channels.len(), want.channels.len(), "{at}");
     for (i, (g, w)) in got.channels.iter().zip(&want.channels).enumerate() {
         assert_eq!(g, w, "{at}, channel {i} of the query");

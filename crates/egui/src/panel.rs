@@ -5,30 +5,38 @@
 //! height it reserves, and the panel scrolls inside it. Its collapse control sits at the top
 //! right, where it stays open or collapsed.
 //!
-//! An item shows its fullest label, its time and duration, its status and its citation, with
-//! controls that copy the citation, or what the tab shows as text; then its unspanned fields flat,
-//! its spanned fields as sections that open to their span and bits, the values it could not know as
-//! one sentence for each reason, its links, and the items in the analyses stacked on its own that
-//! read it ("read as"). Above it, fixed where they are pressed, previous and next step to the items
-//! of its kind before and after it. Pointing at a section, the heading or a reader lights its span,
-//! which the host passes to its tracks and graph.
+//! An item shows its fullest label, its time and duration, its status and its citation, with a ⋯
+//! menu that copies the citation or what the tab shows as text, or zooms to the item; then its
+//! unspanned fields flat, its spanned fields as sections that open to their span and bits, the
+//! values it could not know as one sentence for each reason, its links, and among them the items in
+//! the analyses stacked on its own that read it, by title, which select them. Above it, fixed where
+//! they are pressed, previous and next step to the items of its kind before and after it. Pointing
+//! at a section, the heading, a link or a reader lights its span, which the host passes to its
+//! tracks and graph.
 //!
-//! The List tab shows one analysis's items as rows, in time order: each its start, its kind while
-//! more than one kind is shown, its label and, where it holds a condition, a mark. Kinds can be
-//! left out, or every item but those holding a condition. A row the pointer rests on lights its
-//! span, and a click selects it. When the selection changes the list scrolls to it.
+//! The List tab shows one analysis's items as rows, in time order, the analysis chosen from a
+//! dropdown where the panel has several: each row its start, its kind while more than one kind is
+//! shown, its label and, where it holds a condition, a mark. Its Kinds button opens a list of the
+//! kinds, filtered as the reader types, each ticked while the List shows it, and "marked only",
+//! which shows the items holding a condition alone. A row the pointer rests on lights its span, and
+//! a click selects it. When the selection changes the list scrolls to it. Its ⋯ menu copies the
+//! rows shown, a row a line, the columns tab-separated (`Row::tabbed`). Where a decode view gives
+//! the panel what it can list (`spans`), the List lists the window, or from its "Items over"
+//! dropdown the graph's selection, the span from the host's cursor A to its B, or the selected
+//! session: the decode decodes that span for the List alone, whatever the plot shows, and the List
+//! says how far it has come, that it waits for the pass to count the span, or that the span holds
+//! more items than it lists.
 //!
-//! The Text tab joins the bytes of an analysis whose schema declares a kind's text
-//! into lines, each after its start: a line ends at a newline, shown as `\n` with a carriage
-//! return before it dropped, or wraps at `LINE_AT_MOST` characters. Any other byte that is not
-//! printable shows as an escape, `\r` or `\x15`, and a value the decoder could not know as ·:
-//! characters a host's fonts all hold. The character under the pointer lights its item's span,
-//! and a click selects that item.
+//! The Text tab joins the bytes of an analysis whose schema declares a kind's text, chosen from a
+//! dropdown where several do, into lines, each after its start: a line ends at a newline, shown as
+//! `\n` with a carriage return before it dropped, or wraps at `LINE_AT_MOST` characters. Any other
+//! byte that is not printable shows as an escape, `\r` or `\x15`, and a value the decoder could not
+//! know as ·: characters a host's fonts all hold. The character under the pointer lights its item's
+//! span, and a click selects that item. Its ⋯ menu copies the lines, each after its start.
 //!
-//! The Decoders tab, where a decode view gives the panel its analyses as bound (`stack`), shows
-//! each analysis under the one it reads, with its inputs, its settings as controls and how far its
-//! pass has come, and what can be added: a decoder reading the recording's channels, one reading
-//! an analysis there, or a preset stack. Its host acts on what the reader changes there.
+//! The panel holds the decode's results alone: the decoders are set in the decoder dialog, which a
+//! track's name and the host's menu open (`Decode::menu`). With nothing decoded, Selected says how
+//! to add a decoder.
 //!
 //! The panel keeps its own reading of each analysis's store, and its tabs draw from that, so a
 //! selection, a filter or another analysis chosen costs a few lookups, however many items the
@@ -38,51 +46,45 @@
 //! Text tabs say so in place of their rows, an item's previous waits until the reading has
 //! passed it, and the Selected tab says what it shows may be missing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::ops::Range;
 
 use egui::{
-    Align, Align2, Button, CollapsingHeader, Grid, Layout, Rect, Response, RichText, Role,
-    ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
+    Align, Align2, Button, CollapsingHeader, ComboBox, Grid, Layout, Rect, Response, RichText,
+    Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
-use escapement_tickwave_decode::{
-    ElementType, Id, Item, KindId, LinkId, Observation, Ref, Schema, Span, Status, Store, Tick,
-    Value, citation,
-};
+use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
+use escapement_tickwave_present::decoding::{Listing, list_empty, span_says, text_empty};
+use escapement_tickwave_present::selected::{self, Panelled, Selected, span_of};
+use escapement_tickwave_present::{self as present, Found, Index, Labels, Line, Row};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 
 use crate::palette::Palette;
-use crate::track::{self, Labels, condition, heading, value_text};
 
-mod index;
-mod stack;
+pub(crate) mod pick;
 
-pub use index::READ_AT_MOST;
-use index::{Index, Line};
-use stack::StackState;
-pub(crate) use stack::{Change, Configured, Stack};
+pub use escapement_tickwave_present::{LINE_AT_MOST, READ_AT_MOST};
 
-/// The most elements a part's section lists; the rest are counted.
-const ELEMENTS_AT_MOST: usize = 64;
-/// The most items a "read as" list shows; the rest are counted.
-const READERS_AT_MOST: usize = 32;
 /// The collapse control's size, and the height of the row it heads.
 const CONTROL: f32 = 24.0;
 /// A list row's height.
 const ROW: f32 = 18.0;
-/// The most characters a line of text holds before it wraps.
-pub const LINE_AT_MOST: usize = 120;
 
-/// One analysis as the panel reads it: its name, its schema, the labels its track draws it with,
-/// its store, and the analysis it is stacked on, by its index among the panel's. An analysis keeps
-/// its place among them: the panel's reading of the store at a place is kept between frames.
+/// One analysis as the panel reads it: its id, which its items' citations name it by, its name,
+/// its schema, the labels its track draws it with, its store, the analysis it is stacked on, by
+/// its index among the panel's, and the map that places its items' ticks on the recording's axis.
+/// An analysis keeps its place among them: the panel's reading of the store at a place is kept
+/// between frames.
 pub struct Analysis<'a> {
+    pub id: &'a str,
     pub name: &'a str,
     pub schema: &'a Schema,
     pub labels: &'a Labels,
     pub store: &'a Store,
     pub reads: Option<usize>,
+    pub map: Mapping,
 }
 
 /// Where a list row's columns start, from its left: the kind's where it has one, and the label's.
@@ -90,6 +92,53 @@ pub struct Analysis<'a> {
 struct Columns {
     kind: Option<f32>,
     label: f32,
+}
+
+/// What the List lists: the window, as the tracks draw it, or a span decoded for it alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Over {
+    Window,
+    Selection,
+    Cursors,
+    Item,
+}
+
+/// A span the List lists in place of the window.
+#[derive(Clone, Debug)]
+pub(crate) struct Spanned {
+    over: Over,
+    /// What the dropdown names it by while its item is no longer selected: "the session".
+    words: String,
+    /// On the axis.
+    axis: Range<i64>,
+    /// The analysis it was decoded for, by its place.
+    pub(crate) lane: usize,
+    /// The panel's reading of its items.
+    index: Index,
+}
+
+/// What the List can list besides the window, and where the span it lists stands: what a decode
+/// view gives the panel for the List's "Items over" dropdown (`Panel::spans`).
+pub(crate) struct Spans<'a> {
+    /// The graph's selection, on the axis.
+    pub selection: Option<Range<i64>>,
+    /// From the host's cursor A to its B, on the axis, where it has both apart.
+    pub cursors: Option<Range<i64>>,
+    /// The selected item, where it is a summary with a length: its kind's name, and its span on
+    /// the axis.
+    pub item: Option<(String, Range<i64>)>,
+    /// Where the span asked for stands (`Running::listed`), and its analysis's items over it once
+    /// decoded (`Running::listed_store`).
+    pub listing: Option<Listing>,
+    pub store: Option<&'a Store>,
+    /// The most items a span may hold (`Running::list_at_most`).
+    pub at_most: u64,
+    /// Whether the window counts each analysis's items rather than holding them, by its place.
+    pub counted: Vec<bool>,
+    /// What the List asked of the decode this frame: a span of an analysis's chain decoded, or
+    /// with none, the span it decoded let go. A span the decode refuses puts the List back on the
+    /// window (`PanelState::span`).
+    pub ask: &'a mut Option<Option<(usize, Range<i64>)>>,
 }
 
 /// The panel's tabs.
@@ -102,8 +151,6 @@ pub enum Tab {
     List,
     /// One analysis's text, joined into lines.
     Text,
-    /// The analyses as bound, their settings, and what can be added.
-    Decoders,
 }
 
 /// What the panel shows and keeps between frames. Its host owns it, as it owns a graph's
@@ -134,8 +181,10 @@ pub struct PanelState {
     indexes: Vec<Index>,
     /// The frame it last read them in: a frame of several passes reads once.
     read_at: Option<u64>,
-    /// What the Decoders tab keeps between frames.
-    stack: StackState,
+    /// The span the List lists in place of the window, where it lists one.
+    pub(crate) span: Option<Spanned>,
+    /// The reader asked to zoom to the selected item; its host takes it.
+    pub(crate) frame: bool,
 }
 
 impl PanelState {
@@ -145,23 +194,9 @@ impl PanelState {
         *self = PanelState {
             tab: self.tab,
             collapsed: self.collapsed,
-            stack: std::mem::take(&mut self.stack),
             ..PanelState::default()
         };
     }
-}
-
-/// What the Selected tab shows around the selected item, found in the indexes each frame.
-struct Found {
-    previous: Option<Id>,
-    next: Option<Id>,
-    /// The first `READERS_AT_MOST` items that read it: each one's analysis, id, and the link by
-    /// which it reads it.
-    readers: Vec<(usize, Id, LinkId)>,
-    /// How many read it in all.
-    read_by: usize,
-    /// An index these come from is still reading its store: some may be missing.
-    reading: bool,
 }
 
 /// The side panel, `width` points wide when open.
@@ -173,9 +208,8 @@ pub struct Panel<'a> {
     /// Under the plot, this many points tall; else beside it.
     under: Option<f32>,
     timebase: Ratio,
-    map: Mapping,
-    /// The analyses as bound, for the Decoders tab.
-    stack: Option<Stack<'a>>,
+    /// What the List can list besides the window.
+    spans: Option<Spans<'a>>,
 }
 
 impl<'a> Panel<'a> {
@@ -185,14 +219,14 @@ impl<'a> Panel<'a> {
     /// The least width a plot keeps beside an open panel, in points.
     pub const PLOT_AT_LEAST: f32 = 480.0;
 
-    /// `map` places the analyses' ticks on the recording's axis, whose ticks are `timebase`'s.
+    /// `timebase` gives the ticks of the recording's axis, which each analysis's map places its
+    /// items on.
     pub fn new(
         palette: &'a Palette,
         state: &'a mut PanelState,
         analyses: &'a [Analysis<'a>],
         width: f32,
         timebase: Ratio,
-        map: Mapping,
     ) -> Self {
         Self {
             palette,
@@ -201,14 +235,13 @@ impl<'a> Panel<'a> {
             width,
             under: None,
             timebase,
-            map,
-            stack: None,
+            spans: None,
         }
     }
 
-    /// The analyses as bound, which the Decoders tab shows and changes.
-    pub(crate) fn stack(mut self, stack: Stack<'a>) -> Self {
-        self.stack = Some(stack);
+    /// What the List can list besides the window, for its "Items over" dropdown.
+    pub(crate) fn spans(mut self, spans: Spans<'a>) -> Self {
+        self.spans = Some(spans);
         self
     }
 
@@ -250,24 +283,10 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// A tick of the item's timeline as a time on the recording's axis, to the axis's resolution.
-    fn time(&self, t: Tick) -> String {
-        track::time(&self.map, self.timebase, t)
-    }
-
-    /// A span's start and length, or its start alone while it is open.
-    fn when(&self, start: Tick, end: Option<Tick>) -> String {
-        track::when(&self.map, self.timebase, start, end)
-    }
-
-    /// `to` against `from`, signed: "+40 ns".
-    fn offset(&self, from: Tick, to: Tick) -> String {
-        let ticks = self.map.axis_saturating(to) - self.map.axis_saturating(from);
-        let sign = if ticks < 0 { "" } else { "+" };
-        format!(
-            "{sign}{}",
-            format_interval(ticks, self.timebase, self.map.m())
-        )
+    /// A tick of analysis `a`'s items' timeline as a time on the recording's axis, to the axis's
+    /// resolution.
+    fn time(&self, a: usize, t: Tick) -> String {
+        present::time(&self.analyses[a].map, self.timebase, t)
     }
 
     fn text(&self, t: impl Into<String>) -> RichText {
@@ -330,35 +349,27 @@ impl<'a> Panel<'a> {
                 left -= index.step(an.store, an.schema, an.reads.is_some(), left);
             }
         }
-        if self.state.indexes.iter().any(|i| !i.current()) {
+        let mut behind = self.state.indexes.iter().any(|i| !i.current());
+        // The List's span, once decoded, with what the analyses left, a few ids at least.
+        let decoded = (self.spans.as_ref())
+            .filter(|s| s.listing == Some(Listing::Listed))
+            .and_then(|s| s.store);
+        if let (Some(span), Some(store)) = (self.state.span.as_mut(), decoded)
+            && let Some(an) = self.analyses.get(span.lane)
+        {
+            span.index
+                .step(store, an.schema, an.reads.is_some(), left.max(1));
+            behind |= !span.index.current();
+        }
+        if behind {
             ctx.request_repaint();
         }
     }
 
     /// The neighbours of `selected` and the items that read it.
-    fn found(&self, (a, id): (usize, Id)) -> Found {
-        let indexes = &self.state.indexes;
-        let (previous, next) = indexes[a].neighbours(id);
-        let mut found = Found {
-            previous,
-            next,
-            readers: Vec::new(),
-            read_by: 0,
-            reading: !indexes[a].current(),
-        };
-        for (b, reader) in self.analyses.iter().enumerate() {
-            if reader.reads != Some(a) {
-                continue;
-            }
-            found.reading |= !indexes[b].current();
-            for (r, link) in indexes[b].readers_of(id) {
-                found.read_by += 1;
-                if found.readers.len() < READERS_AT_MOST {
-                    found.readers.push((b, r, link));
-                }
-            }
-        }
-        found
+    fn found(&self, selected: (usize, Id)) -> Found {
+        let reads = self.analyses.iter().map(|a| a.reads);
+        Found::of(&self.state.indexes, reads, selected)
     }
 
     fn list_tab(&mut self, ui: &mut Ui, lit: &mut Option<Span>, go: &mut Option<(usize, Id)>) {
@@ -370,48 +381,98 @@ impl<'a> Panel<'a> {
             .or(self.state.selected.map(|(a, _)| a))
             .unwrap_or(0)
             .min(last);
-        if self.analyses.len() > 1 {
-            ui.horizontal_wrapped(|ui| {
-                for (k, a) in self.analyses.iter().enumerate() {
-                    if self.toggle(ui, k == listed, a.name).clicked() {
-                        self.state.listed = Some(k);
-                    }
-                }
-            });
-        }
         let schema = self.analyses[listed].schema;
+        let mut copy = false;
+        let mut spans = self.spans.take();
+        // A span decoded for another analysis than the one listed now: decoded again for this one.
+        if let (Some(span), Some(spans)) = (self.state.span.as_mut(), spans.as_mut())
+            && span.lane != listed
+        {
+            (span.lane, span.index) = (listed, Index::default());
+            *spans.ask = Some(Some((listed, span.axis.clone())));
+        }
         ui.horizontal_wrapped(|ui| {
-            for (k, decl) in schema.kinds.iter().enumerate() {
-                let kind = (listed, KindId(k as u16));
-                let shown = !self.state.hidden.contains(&kind);
-                if self.toggle(ui, shown, &decl.name).clicked() {
-                    if shown {
-                        self.state.hidden.insert(kind);
-                    } else {
-                        self.state.hidden.remove(&kind);
-                    }
+            if self.analyses.len() > 1 {
+                let mut chosen = listed;
+                ComboBox::from_id_salt("panel list analysis")
+                    .selected_text(self.text(self.analyses[listed].name))
+                    .show_ui(ui, |ui| {
+                        for (k, a) in self.analyses.iter().enumerate() {
+                            ui.selectable_value(&mut chosen, k, a.name);
+                        }
+                    })
+                    .response
+                    .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Analysis"));
+                if chosen != listed {
+                    self.state.listed = Some(chosen);
                 }
             }
-            let only = self.state.conditions;
-            if self.toggle(ui, only, "conditions only").clicked() {
-                self.state.conditions = !only;
+            if let Some(spans) = spans.as_mut() {
+                self.span_dropdown(ui, listed, spans);
             }
+            self.kinds(ui, listed, schema);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.menu_button(self.text("⋯"), |ui| {
+                    copy = ui.button("Copy the rows").clicked();
+                })
+                .response
+                .on_hover_text("More for the List");
+            });
         });
         ui.separator();
         let hidden: Vec<KindId> = (self.state.hidden.iter())
             .filter(|(b, _)| *b == listed)
             .map(|&(_, k)| k)
             .collect();
-        let index = &self.state.indexes[listed];
+        let (index, store) = match (&self.state.span, &spans) {
+            (Some(span), Some(spans)) => {
+                // Its length to the analysis's times' resolution, as `Running::span_line` gives
+                // the web's. In the frame the span is chosen, before the decode has it, its line
+                // starts from none.
+                let ticks = span.axis.end - span.axis.start;
+                let length =
+                    format_interval(ticks, self.timebase, self.analyses[span.lane].map.m());
+                let read = span.index.read();
+                if let Some(says) = span_says(spans.listing, read, &length, spans.at_most) {
+                    ui.label(self.quiet(says));
+                    return;
+                }
+                let Some(store) = spans.store else {
+                    return;
+                };
+                (&span.index, store)
+            }
+            _ => (&self.state.indexes[listed], self.analyses[listed].store),
+        };
+        let (span, counted) = (
+            self.state.span.is_some(),
+            (spans.as_ref()).is_some_and(|s| s.counted.get(listed) == Some(&true)),
+        );
         // Rows only once its store is read through, so none come in above those shown.
         if !index.read() {
-            ui.label(self.quiet("Still reading the decode."));
+            if let Some(reading) = list_empty(false, 0, span, counted) {
+                ui.label(self.quiet(reading));
+            }
             return;
         }
         let shown = index.shown(&hidden, self.state.conditions);
         let total = shown.len();
-        if total == 0 {
-            ui.label(self.quiet("No items here."));
+        let kinds = schema.kinds.len().saturating_sub(hidden.len()) > 1;
+        if copy {
+            let an = &self.analyses[listed];
+            let items = store.items();
+            let (map, timebase) = (&an.map, self.timebase);
+            let rows = (shown.rows(0..total).into_iter())
+                .filter_map(|id| items.get(&id))
+                .map(|i| Row::of(an.schema, an.labels, items, i, map, timebase, kinds).tabbed());
+            let text: String = std::iter::once(Row::header(kinds).to_owned())
+                .chain(rows)
+                .map(|l| l + "\n")
+                .collect();
+            ui.ctx().copy_text(text);
+        }
+        if let Some(none) = list_empty(true, total, span, counted) {
+            ui.label(self.quiet(none));
             return;
         }
         let gap = ui.spacing().item_spacing.y;
@@ -436,9 +497,9 @@ impl<'a> Panel<'a> {
         // wide as the schema's widest so it stays put as kinds are shown and left out.
         let mut at = Columns {
             kind: None,
-            label: self.label_at(ui),
+            label: self.label_at(ui, listed),
         };
-        if schema.kinds.len().saturating_sub(hidden.len()) > 1 {
+        if kinds {
             let widest = (schema.kinds.iter())
                 .map(|k| self.width(ui, k.name.to_string()))
                 .fold(0.0, f32::max);
@@ -446,25 +507,136 @@ impl<'a> Panel<'a> {
             at.label += widest + 12.0;
         }
         let selected = self.state.selected;
-        let store = self.analyses[listed].store;
         scroll.show_rows(ui, ROW, total, |ui, range| {
             for id in shown.rows(range) {
                 let Some(item) = store.items().get(&id) else {
                     continue;
                 };
                 let on = selected == Some((listed, id));
-                self.row(ui, listed, item, at, on, lit, go);
+                self.row(ui, listed, store, item, at, on, lit, go);
             }
         });
     }
 
-    /// One list row: the item's start, its kind where `at` has a column for it, its label, and a
-    /// mark where it holds a condition.
+    /// The List's "Items over" dropdown: the window, and each span there is to list besides it, the
+    /// one listed while it is, whatever the marks do since. A span chosen is decoded for analysis
+    /// `a`; the window chosen lets the span go.
+    fn span_dropdown(&mut self, ui: &mut Ui, a: usize, spans: &mut Spans<'_>) {
+        let now = self.state.span.as_ref();
+        let over = now.map_or(Over::Window, |s| s.over);
+        let item = (spans.item.as_ref()).map(|(kind, span)| (format!("the {kind}"), span.clone()));
+        let mut options = vec![(Over::Window, "the window".to_owned())];
+        if spans.selection.is_some() || over == Over::Selection {
+            options.push((Over::Selection, "the selection".to_owned()));
+        }
+        if spans.cursors.is_some() || over == Over::Cursors {
+            options.push((Over::Cursors, "A to B".to_owned()));
+        }
+        match (&item, now) {
+            (Some((words, _)), _) => options.push((Over::Item, words.clone())),
+            (None, Some(s)) if s.over == Over::Item => options.push((Over::Item, s.words.clone())),
+            _ => {}
+        }
+        let says = (options.iter())
+            .find(|(o, _)| *o == over)
+            .map_or_else(String::new, |(_, w)| w.clone());
+        let mut chosen = over;
+        ComboBox::from_id_salt("panel list span")
+            .selected_text(self.text(says))
+            .show_ui(ui, |ui| {
+                for (o, words) in &options {
+                    ui.selectable_value(&mut chosen, *o, words);
+                }
+            })
+            .response
+            .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Items over"));
+        if chosen == over {
+            return;
+        }
+        let at = match chosen {
+            Over::Window => None,
+            Over::Selection => spans.selection.clone(),
+            Over::Cursors => spans.cursors.clone(),
+            Over::Item => item.as_ref().map(|(_, span)| span.clone()),
+        };
+        self.state.span = at.clone().map(|axis| Spanned {
+            over: chosen,
+            words: (item.as_ref())
+                .filter(|_| chosen == Over::Item)
+                .map_or_else(String::new, |(w, _)| w.clone()),
+            axis,
+            lane: a,
+            index: Index::default(),
+        });
+        *spans.ask = Some(at.map(|axis| (a, axis)));
+    }
+
+    /// The List's Kinds button: a list of analysis `a`'s kinds, filtered as typed, each ticked
+    /// while the List shows it, and "marked only" at its top. It says how many are shown.
+    fn kinds(&mut self, ui: &mut Ui, a: usize, schema: &Schema) {
+        let all = schema.kinds.len();
+        let shown = (0..all)
+            .filter(|&k| !self.state.hidden.contains(&(a, KindId(k as u16))))
+            .count();
+        let lead = if self.state.conditions {
+            "Marked"
+        } else {
+            "Kinds"
+        };
+        let says = match shown == all && !self.state.conditions {
+            true => format!("Kinds: all {all} ▾"),
+            false => format!("{lead}: {shown} of {all} ▾"),
+        };
+        // As wide as the widest it can say, so what follows it holds its place.
+        let width = self.width(ui, format!("Marked: {all} of {all} ▾"))
+            + 2.0 * ui.spacing().button_padding.x;
+        let names: Vec<String> = std::iter::once("marked only".to_owned())
+            .chain(schema.kinds.iter().map(|k| k.name.to_string()))
+            .collect();
+        let choices: Vec<pick::Choice<'_>> = (names.iter().enumerate())
+            .map(|(i, n)| pick::Choice {
+                label: n,
+                ticked: Some(match i {
+                    0 => self.state.conditions,
+                    k => !self.state.hidden.contains(&(a, KindId(k as u16 - 1))),
+                }),
+                hint: (i == 0).then_some("items marked on their tracks"),
+            })
+            .collect();
+        let (button, taken) = pick::pick(
+            ui,
+            self.palette,
+            &pick::Pick {
+                id: ui.make_persistent_id(("panel kinds", a)),
+                text: self.text(says),
+                width,
+                name: "Kinds",
+                choices: &choices,
+                first: &[],
+                multi: true,
+            },
+        );
+        button.on_hover_text("Choose which kinds the List shows");
+        match taken {
+            Some(0) => self.state.conditions = !self.state.conditions,
+            Some(k) => {
+                let kind = (a, KindId(k as u16 - 1));
+                if !self.state.hidden.remove(&kind) {
+                    self.state.hidden.insert(kind);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// One list row of analysis `a`'s, from `store`: the item's start, its kind where `at` has a
+    /// column for it, its label, and a mark where it holds a condition.
     #[expect(clippy::too_many_arguments, reason = "each is the row's own")]
     fn row(
         &self,
         ui: &mut Ui,
         a: usize,
+        store: &Store,
         item: &Item,
         at: Columns,
         selected: bool,
@@ -475,16 +647,17 @@ impl<'a> Panel<'a> {
         let an = &self.analyses[a];
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-        let time = self.time(item.start);
-        let label = heading(an.schema, an.labels, item);
-        let kind = (at.kind)
-            .and_then(|_| an.schema.kind(item.id.kind))
-            .map(|k| k.name.to_string());
-        let marked = condition(item);
-        let named = match &kind {
-            Some(k) => format!("{time}  {k}  {label}"),
-            None => format!("{time}  {label}"),
-        };
+        let (items, kinds) = (store.items(), at.kind.is_some());
+        let (map, timebase) = (&an.map, self.timebase);
+        let row = Row::of(an.schema, an.labels, items, item, map, timebase, kinds);
+        let named = row.line();
+        let Row {
+            time,
+            kind,
+            label,
+            marked,
+            ..
+        } = row;
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &named));
         let painter = ui.painter_at(rect);
         if response.hovered() {
@@ -527,10 +700,10 @@ impl<'a> Panel<'a> {
         galley.size().x
     }
 
-    /// Where a row's text starts: past a time with the most figures.
-    fn label_at(&self, ui: &Ui) -> f32 {
+    /// Where a row of analysis `a`'s text starts: past a time with the most figures.
+    fn label_at(&self, ui: &Ui, a: usize) -> f32 {
         let widest = ui.painter().layout_no_wrap(
-            self.time(Tick::MAX / 2),
+            self.time(a, Tick::MAX / 2),
             self.palette.figures.clone(),
             self.palette.ink,
         );
@@ -550,34 +723,49 @@ impl<'a> Panel<'a> {
         let chosen = (self.state.texted.filter(held))
             .or(self.state.selected.map(|(a, _)| a).filter(held))
             .unwrap_or(first);
-        if texted.len() > 1 {
-            ui.horizontal_wrapped(|ui| {
-                for &k in &texted {
-                    if self
-                        .toggle(ui, k == chosen, self.analyses[k].name)
-                        .clicked()
-                    {
-                        self.state.texted = Some(k);
-                    }
+        let mut copy = false;
+        ui.horizontal_wrapped(|ui| {
+            if texted.len() > 1 {
+                let mut to = chosen;
+                ComboBox::from_id_salt("panel text analysis")
+                    .selected_text(self.text(self.analyses[chosen].name))
+                    .show_ui(ui, |ui| {
+                        for &k in &texted {
+                            ui.selectable_value(&mut to, k, self.analyses[k].name);
+                        }
+                    })
+                    .response
+                    .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Analysis"));
+                if to != chosen {
+                    self.state.texted = Some(to);
                 }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.menu_button(self.text("⋯"), |ui| {
+                    copy = ui.button("Copy the text").clicked();
+                })
+                .response
+                .on_hover_text("More for the Text");
             });
-            ui.separator();
-        }
+        });
+        ui.separator();
         let index = &self.state.indexes[chosen];
-        if !index.read() {
-            ui.label(self.quiet("Still reading the decode."));
+        if copy && index.read() {
+            let text: String = (index.lines().iter())
+                .map(|l| format!("{}\t{}\n", self.time(chosen, l.start), l.text))
+                .collect();
+            ui.ctx().copy_text(text);
+        }
+        if let Some(none) = text_empty(index.read(), index.lines().len()) {
+            ui.label(self.quiet(none));
             return;
         }
-        if index.lines.is_empty() {
-            ui.label(self.quiet("No text decoded here yet."));
-            return;
-        }
-        let label_at = self.label_at(ui);
+        let label_at = self.label_at(ui, chosen);
         (ScrollArea::vertical())
             .auto_shrink(false)
             .id_salt(("panel text", chosen))
-            .show_rows(ui, ROW, index.lines.len(), |ui, range| {
-                for line in &index.lines[range] {
+            .show_rows(ui, ROW, index.lines().len(), |ui, range| {
+                for line in &index.lines()[range] {
                     self.text_row(ui, chosen, line, label_at, lit, go);
                 }
             });
@@ -597,7 +785,7 @@ impl<'a> Panel<'a> {
         let p = self.palette;
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-        let time = self.time(line.start);
+        let time = self.time(a, line.start);
         let named = format!("{time}  {}", line.text);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &named));
         let painter = ui.painter_at(rect);
@@ -648,6 +836,9 @@ impl<'a> Panel<'a> {
         });
         let Some((a, item)) = found else {
             let note = match self.state.selected {
+                None if self.analyses.is_empty() => {
+                    "Nothing decoded yet: add a decoder with Add decoder…."
+                }
                 None => "Select an item on a track to see it here.",
                 Some(_) => "The item selected is not decoded here.",
             };
@@ -655,102 +846,124 @@ impl<'a> Panel<'a> {
             return;
         };
         let f = self.found((a, item.id));
-        let an = &self.analyses[a];
-        let kind = an.schema.kind(item.id.kind).map_or("item", |k| &k.name);
+        let sel = selected::selected(&self.panelled(), &f, a, item, self.timebase);
+        let kind = &sel.kind;
         // Fixed above the item, so stepping through a run keeps the pointer on the control.
         ui.horizontal(|ui| {
             let previous = Button::new(self.text(format!("◂ previous {kind}"))).frame(false);
-            if ui.add_enabled(f.previous.is_some(), previous).clicked() {
-                *go = f.previous.map(|id| (a, id));
+            if ui.add_enabled(sel.previous.is_some(), previous).clicked() {
+                *go = sel.previous.map(|id| (a, id));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let next = Button::new(self.text(format!("next {kind} ▸"))).frame(false);
-                if ui.add_enabled(f.next.is_some(), next).clicked() {
-                    *go = f.next.map(|id| (a, id));
+                if ui.add_enabled(sel.next.is_some(), next).clicked() {
+                    *go = sel.next.map(|id| (a, id));
                 }
             });
         });
         ui.separator();
-        ScrollArea::vertical()
+        let framed = ScrollArea::vertical()
             .auto_shrink(false)
             .id_salt("panel selected")
-            .show(ui, |ui| self.show(ui, a, item, &f, lit, go));
+            .show(ui, |ui| self.show(ui, a, item, &sel, lit, go));
+        self.state.frame |= framed.inner;
     }
 
+    /// The analyses as the Selected tab's composition reads them.
+    fn panelled(&self) -> Vec<Panelled<'_>> {
+        (self.analyses.iter())
+            .map(|an| Panelled {
+                id: an.id,
+                name: an.name,
+                schema: an.schema,
+                labels: an.labels,
+                items: an.store.items(),
+                reads: an.reads,
+                map: an.map,
+            })
+            .collect()
+    }
+
+    /// The selected item in full: whether the reader asked to zoom to it.
     fn show(
         &self,
         ui: &mut Ui,
         a: usize,
         item: &Item,
-        found: &Found,
+        sel: &Selected,
         lit: &mut Option<Span>,
         go: &mut Option<(usize, Id)>,
-    ) {
-        let an = &self.analyses[a];
-        let schema = an.schema;
-        let span = |i: &Item| Span {
-            start: i.start,
-            end: i.end.unwrap_or(i.start),
-        };
-        let head = ui.add(
-            egui::Label::new(self.text(heading(schema, an.labels, item)).strong())
-                .sense(Sense::hover()),
-        );
+    ) -> bool {
+        let head =
+            ui.add(egui::Label::new(self.text(sel.heading.clone()).strong()).sense(Sense::hover()));
         if head.hovered() {
-            *lit = Some(span(item));
+            *lit = Some(span_of(item));
         }
         // The status on a line of its own, so an open item closing moves nothing after it.
-        ui.label(self.figures(self.when(item.start, item.end)));
-        ui.label(self.text(status(schema, item)));
-        let cite = citation(an.name, schema, &item.id);
+        ui.label(self.figures(sel.when.clone()));
+        ui.label(self.text(sel.status.clone()));
+        // Why the track marks it, in the ink it marks it with.
+        if let Some(why) = &sel.marked {
+            ui.label(self.text(why.clone()).color(self.palette.attention_ink));
+        }
+        let cite = sel.citation.clone();
+        let mut frame = false;
         ui.horizontal_wrapped(|ui| {
             ui.label(self.quiet(cite.clone()));
-            let copy = ui.add(Button::new(self.quiet("copy")).frame(false));
-            if copy.on_hover_text("Copy the citation").clicked() {
-                ui.ctx().copy_text(cite.clone());
-            }
-            let all = ui.add(Button::new(self.quiet("copy item")).frame(false));
-            if all.on_hover_text("Copy this tab as text").clicked() {
-                ui.ctx().copy_text(self.as_text(a, item, found));
-            }
+            ui.menu_button(self.text("⋯"), |ui| {
+                if ui.button("Copy the citation").clicked() {
+                    ui.ctx().copy_text(cite.clone());
+                }
+                if ui.button("Copy as text").clicked() {
+                    ui.ctx().copy_text(sel.as_text());
+                }
+                if ui.button("Zoom to it").clicked() {
+                    frame = true;
+                }
+            })
+            .response
+            .on_hover_text("More for the selected item");
         });
         ui.add_space(6.0);
 
-        self.flat(ui, schema, item, ("panel fields", item.id));
-        for f in item.fields.iter().filter(|f| f.span.is_some()) {
-            let field = field_name(schema, item, f);
-            let section = CollapsingHeader::new(self.figures(part_title(schema, item, f)))
+        self.flat(ui, &sel.fields, ("panel fields", item.id));
+        let spanned = item.fields.iter().filter(|f| f.span.is_some());
+        for (f, part) in spanned.zip(&sel.parts) {
+            let section = CollapsingHeader::new(self.figures(part.title.clone()))
                 .id_salt(("panel part", item.id, f.field.0))
-                .show(ui, |ui| self.part(ui, schema, item, f, &field));
+                .show(ui, |ui| self.part(ui, a, item, f, part));
             if section.header_response.hovered() {
-                *lit = f.span;
+                *lit = part.span;
             }
         }
-        for sentence in unknowns(schema, item) {
-            ui.label(self.quiet(sentence));
+        for sentence in &sel.unknowns {
+            ui.label(self.quiet(sentence.clone()));
         }
-        if !item.links.is_empty() {
+        if !sel.links.is_empty() || !sel.readers.is_empty() {
             ui.add_space(6.0);
             Grid::new(("panel links", item.id))
                 .num_columns(2)
                 .show(ui, |ui| {
-                    for (l, r) in &item.links {
-                        let role = link_role(schema, item, *l);
-                        let (to, target) = self.link_to(a, r);
-                        ui.label(self.quiet(role.to_string()));
+                    for l in &sel.links {
+                        ui.label(self.quiet(l.role.clone()));
                         // A link to an item the panel holds selects it.
-                        let held = target.and_then(|(b, id)| {
+                        let held = l.target.and_then(|(b, id)| {
                             Some((b, self.analyses.get(b)?.store.items().get(&id)?))
                         });
-                        let link =
-                            ui.add(egui::Label::new(self.figures(to)).sense(if held.is_some() {
-                                Sense::click()
-                            } else {
-                                Sense::hover()
-                            }));
+                        // The item by name where the decode holds it, its citation on hover.
+                        let named = match &l.name {
+                            Some(name) => self.text(name.clone()),
+                            None => self.figures(l.citation.clone()),
+                        };
+                        let sense = match held {
+                            Some(_) => Sense::click(),
+                            None => Sense::hover(),
+                        };
+                        let link = ui.add(egui::Label::new(named).sense(sense));
+                        let link = link.on_hover_text(l.citation.clone());
                         if let Some((b, linked)) = held {
                             if link.hovered() {
-                                *lit = Some(span(linked));
+                                *lit = Some(span_of(linked));
                             }
                             if link.clicked() {
                                 *go = Some((b, linked.id));
@@ -758,234 +971,85 @@ impl<'a> Panel<'a> {
                         }
                         ui.end_row();
                     }
+                    // Each item that reads it, by its title, which names how; its fields on hover.
+                    for r in &sel.readers {
+                        let fields: Vec<String> = (r.fields.iter())
+                            .map(|(n, v)| format!("{n}: {v}"))
+                            .collect();
+                        ui.label("");
+                        let link = ui.add(
+                            egui::Label::new(self.text(r.title.clone())).sense(Sense::click()),
+                        );
+                        let link = link.on_hover_text(fields.join("\n"));
+                        if link.hovered() {
+                            *lit = Some(r.span);
+                        }
+                        if link.clicked() {
+                            *go = Some((r.analysis, r.id));
+                        }
+                        ui.end_row();
+                    }
                 });
         }
-        if !found.readers.is_empty() {
-            ui.add_space(6.0);
-            for &(b, id, link) in &found.readers {
-                let Some(reader) = self.analyses[b].store.items().get(&id) else {
-                    continue;
-                };
-                let rb = &self.analyses[b];
-                let title = self.text(self.reader_title(b, reader, link));
-                let section = CollapsingHeader::new(title)
-                    .id_salt(("panel reader", item.id, b, id))
-                    .show(ui, |ui| {
-                        self.flat(ui, rb.schema, reader, ("panel reader fields", id));
-                        if ui.button(self.text("select it")).clicked() {
-                            *go = Some((b, id));
-                        }
-                    });
-                if section.header_response.hovered() {
-                    *lit = Some(span(reader));
-                }
-            }
-            if let Some(more) = more_readers(found) {
-                ui.label(self.quiet(more));
-            }
+        if let Some(more) = &sel.more_readers {
+            ui.label(self.quiet(more.clone()));
         }
         // Last, so it moves nothing when it goes.
-        if found.reading {
+        if sel.reading {
             ui.add_space(6.0);
             ui.label(
                 self.quiet("Still reading the decode: its neighbours and readers may be missing."),
             );
         }
+        frame
     }
 
-    /// An item's fields without a span and with a value, as name and value.
-    fn flat(&self, ui: &mut Ui, schema: &Schema, item: &Item, salt: (&str, Id)) {
+    /// Fields without a span and with a value, as name and value.
+    fn flat(&self, ui: &mut Ui, fields: &[(String, String)], salt: (&str, Id)) {
         Grid::new(salt).num_columns(2).show(ui, |ui| {
-            for (name, value) in flat_fields(schema, item) {
-                ui.label(self.quiet(name));
-                ui.label(self.figures(value));
+            for (name, value) in fields {
+                ui.label(self.quiet(name.clone()));
+                ui.label(self.figures(value.clone()));
                 ui.end_row();
             }
         });
     }
 
-    /// Where a link of an item of analysis `a` goes: its citation, and the item it names by its
-    /// analysis where the panel has that analysis.
-    fn link_to(&self, a: usize, r: &Ref) -> (String, Option<(usize, Id)>) {
-        let an = &self.analyses[a];
-        match (r, an.reads) {
-            (Ref::Own(id), _) => (citation(an.name, an.schema, id), Some((a, *id))),
-            (Ref::Upstream(id), Some(u)) => {
-                let up = &self.analyses[u];
-                (citation(up.name, up.schema, id), Some((u, *id)))
-            }
-            (Ref::Upstream(id), None) => (format!("upstream {}", id.anchor), None),
-            _ => ("?".to_owned(), None),
-        }
-    }
-
-    /// An item of analysis `b` that reads the selected one by its link `link`: "read as AP read
-    /// DRW 0x...  (ADIv5, its request)".
-    fn reader_title(&self, b: usize, reader: &Item, link: LinkId) -> String {
-        let rb = &self.analyses[b];
-        format!(
-            "read as {}  ({}, its {})",
-            heading(rb.schema, rb.labels, reader),
-            rb.name,
-            link_role(rb.schema, reader, link)
-        )
-    }
-
-    /// What the Selected tab shows of `item`, an item of analysis `a`, as lines of text: what its
-    /// sections hold when closed, and none of their bits.
-    fn as_text(&self, a: usize, item: &Item, found: &Found) -> String {
-        let an = &self.analyses[a];
-        let schema = an.schema;
-        let mut lines = vec![
-            heading(schema, an.labels, item),
-            self.when(item.start, item.end),
-            status(schema, item),
-            citation(an.name, schema, &item.id),
-        ];
-        lines.extend((flat_fields(schema, item).into_iter()).map(|(n, v)| format!("{n}  {v}")));
-        let parts = item.fields.iter().filter(|f| f.span.is_some());
-        lines.extend(parts.map(|f| part_title(schema, item, f)));
-        lines.extend(unknowns(schema, item));
-        for (l, r) in &item.links {
-            lines.push(format!(
-                "{}  {}",
-                link_role(schema, item, *l),
-                self.link_to(a, r).0
-            ));
-        }
-        for &(b, id, link) in &found.readers {
-            if let Some(reader) = self.analyses[b].store.items().get(&id) {
-                lines.push(self.reader_title(b, reader, link));
-            }
-        }
-        lines.extend(more_readers(found));
-        lines.join("\n")
-    }
-
-    /// A spanned field's section: its span, who drives it, and its sequence's elements where it
-    /// has one of its name.
+    /// A spanned field's section of analysis `a`'s item: its span, who drives it, and its
+    /// sequence's elements where it has one of its name.
     fn part(
         &self,
         ui: &mut Ui,
-        schema: &Schema,
+        a: usize,
         item: &Item,
         f: &escapement_tickwave_decode::Field,
-        field: &str,
+        part: &selected::Part,
     ) {
-        if let Some(span) = f.span {
-            ui.label(self.figures(self.when(span.start, Some(span.end))));
+        if let Some(when) = &part.when {
+            ui.label(self.figures(when.clone()));
         }
-        if let Some(role) = f.driver.and_then(|d| schema.roles.get(usize::from(d.0))) {
+        if let Some(role) = &part.driver {
             ui.label(self.quiet(format!("driven by {role}")));
         }
-        let kind = schema.kind(item.id.kind);
-        let Some((k, decl)) =
-            kind.and_then(|k| (k.sequences.iter().enumerate()).find(|(_, s)| s.name == field))
-        else {
+        let an = &self.analyses[a];
+        let (elements, more) = selected::part_elements(an.schema, &an.map, self.timebase, item, f);
+        if elements.is_empty() && more == 0 {
             return;
-        };
-        let elements = item.seq(escapement_tickwave_decode::SeqId(k as u16));
+        }
         Grid::new(("panel elements", item.id, f.field.0))
             .num_columns(3)
             .show(ui, |ui| {
-                for (n, e) in elements.iter().enumerate().take(ELEMENTS_AT_MOST) {
-                    let value = match &decl.element {
-                        ElementType::Name(names) => names
-                            .get(usize::from(e.value))
-                            .map_or_else(|| "?".to_owned(), |v| v.to_string()),
-                        _ => e.value.to_string(),
-                    };
-                    // From the part's start, which the line above gives in full.
-                    let at = match (e.at, f.span) {
-                        (Observation::Wire(t), Some(span)) => self.offset(span.start, t),
-                        (Observation::Wire(t), None) => self.time(t),
-                        _ => "from upstream".to_owned(),
-                    };
+                for (n, value, at) in elements {
                     ui.label(self.quiet(n.to_string()));
                     ui.label(self.figures(value));
                     ui.label(self.quiet(at));
                     ui.end_row();
                 }
             });
-        if elements.len() > ELEMENTS_AT_MOST {
-            ui.label(self.quiet(format!("and {} more", elements.len() - ELEMENTS_AT_MOST)));
+        if more > 0 {
+            ui.label(self.quiet(format!("and {more} more")));
         }
     }
-}
-
-/// An item's status: complete, incomplete and why, or open.
-fn status(schema: &Schema, item: &Item) -> String {
-    match item.status {
-        Some(Status::Complete) => "complete".to_owned(),
-        Some(Status::Incomplete(c)) => {
-            let why = schema.causes.get(usize::from(c.0)).map_or("?", |w| w);
-            format!("incomplete: {why}")
-        }
-        _ => "open".to_owned(),
-    }
-}
-
-fn field_name(schema: &Schema, item: &Item, f: &escapement_tickwave_decode::Field) -> String {
-    (schema.kind(item.id.kind))
-        .and_then(|k| k.fields.get(usize::from(f.field.0)))
-        .map_or_else(|| "?".to_owned(), |d| d.name.to_string())
-}
-
-/// An item's fields without a span and with a value known, as name and value.
-fn flat_fields(schema: &Schema, item: &Item) -> Vec<(String, String)> {
-    (item.fields.iter())
-        .filter(|f| f.span.is_none() && !matches!(f.value, Value::Unknown { .. }))
-        .map(|f| {
-            let value = value_text(schema, item.id.kind, f.field, &f.value);
-            (field_name(schema, item, f), value)
-        })
-        .collect()
-}
-
-/// A spanned field's section heading: its name and its value, "?" where it is not known.
-fn part_title(schema: &Schema, item: &Item, f: &escapement_tickwave_decode::Field) -> String {
-    let field = field_name(schema, item, f);
-    let value = match f.value {
-        Value::Unknown { .. } => "?".to_owned(),
-        _ => value_text(schema, item.id.kind, f.field, &f.value),
-    };
-    match value.as_str() {
-        "" => field,
-        v => format!("{field}  {v}"),
-    }
-}
-
-/// The values an item could not know, one sentence for each reason and need, naming the fields
-/// it holds for.
-fn unknowns(schema: &Schema, item: &Item) -> Vec<String> {
-    let mut by: BTreeMap<(u16, Option<u16>), Vec<String>> = BTreeMap::new();
-    for f in &item.fields {
-        if let Value::Unknown { reason, needs } = f.value {
-            let key = (reason.0, needs.map(|n| n.0));
-            by.entry(key).or_default().push(field_name(schema, item, f));
-        }
-    }
-    (by.into_iter())
-        .map(|((reason, needs), fields)| {
-            let why = schema.reasons.get(usize::from(reason)).map_or("?", |w| w);
-            let need = needs
-                .and_then(|n| schema.needs.get(usize::from(n)))
-                .map_or(String::new(), |n| format!("; needs {n}"));
-            format!("{} unknown: {why}{need}", fields.join(", "))
-        })
-        .collect()
-}
-
-fn link_role<'s>(schema: &'s Schema, item: &Item, link: LinkId) -> &'s str {
-    (schema.kind(item.id.kind))
-        .and_then(|k| k.links.get(usize::from(link.0)))
-        .map_or("?", |d| &d.role)
-}
-
-/// How many more items read the selected one than the tab lists, where it lists fewer.
-fn more_readers(found: &Found) -> Option<String> {
-    let more = found.read_by.checked_sub(found.readers.len())?;
-    (more > 0).then(|| format!("and {more} more that read it"))
 }
 
 impl Widget for Panel<'_> {
@@ -1012,6 +1076,13 @@ impl Widget for Panel<'_> {
         let toggle = ui.put(control, Button::new(self.text(sign)).frame(false));
         if toggle.on_hover_text(hint).clicked() {
             self.state.collapsed = !self.state.collapsed;
+            // Put away, the List's span is let go.
+            if self.state.collapsed
+                && self.state.span.take().is_some()
+                && let Some(spans) = self.spans.as_mut()
+            {
+                *spans.ask = Some(None);
+            }
         }
         let mut lit = None;
         let mut go = None;
@@ -1029,13 +1100,8 @@ impl Widget for Panel<'_> {
                     (Tab::Selected, "Selected"),
                     (Tab::List, "List"),
                     (Tab::Text, "Text"),
-                    (Tab::Decoders, "Decoders"),
                 ];
-                let stacked = self.stack.is_some();
-                for (tab, name) in tabs
-                    .into_iter()
-                    .filter(|(t, _)| stacked || *t != Tab::Decoders)
-                {
+                for (tab, name) in tabs {
                     if self.toggle(ui, self.state.tab == tab, name).clicked() {
                         self.state.tab = tab;
                     }
@@ -1051,7 +1117,6 @@ impl Widget for Panel<'_> {
                     Tab::Selected => self.selected_tab(ui, &mut lit, &mut go),
                     Tab::List => self.list_tab(ui, &mut lit, &mut go),
                     Tab::Text => self.text_tab(ui, &mut lit, &mut go),
-                    Tab::Decoders => self.decoders_tab(ui),
                 }
             });
         }

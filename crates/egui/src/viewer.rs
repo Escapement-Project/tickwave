@@ -5,7 +5,7 @@ use std::io;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::JoinHandle;
 
@@ -13,6 +13,8 @@ use escapement_tickwave_view::format::annotations::{Colour, Role};
 use escapement_tickwave_view::format::model::Ratio;
 #[cfg(feature = "live")]
 use escapement_tickwave_view::format::snapshot::Snapshot;
+use escapement_tickwave_view::probe::{self, Known, Pulse};
+use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{
     Answer, Bytes, Cache, ChannelInfo, Error, MarkerQuery, Query, Recording,
 };
@@ -68,7 +70,8 @@ impl Request {
     }
 
     /// The query, its window resolved against `extent`. A recording being written, followed,
-    /// has its columns at fixed ticks, so the next snapshot's answer extends this one's.
+    /// has its columns at fixed ticks, and a window of its own stays where it is, so the next
+    /// snapshot's answer extends this one's.
     fn query(&self, extent: Option<&Range<i64>>, live: bool) -> Query {
         let window = self.window.resolve(extent, self.now);
         let mut q = Query::new(window.clone(), self.columns);
@@ -94,6 +97,39 @@ pub(crate) struct Held {
     pub generation: u64,
     pub query: Arc<Query>,
     pub answer: Arc<Answer>,
+    /// Each of the request's channels' step, the ticks one tick of its source spans: a reading's
+    /// digits keep to it. 1 in a sketch, which reads nothing past the footer.
+    pub steps: Arc<[Ratio]>,
+}
+
+/// A pulse a graph asks to have the edges it lacks found, once the pointer has rested in it. Its
+/// edges are searched for either side of `after`: the pointer's tick, or for a pulse measured
+/// before to the end of what was known then, the last tick known, its start already found.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Measure {
+    pub channel: usize,
+    pub pulse: Pulse,
+    pub tick: i64,
+    pub after: i64,
+}
+
+/// A pulse measured: its edges, the span its channel is known over around it, whether a gap of
+/// lost edges bounds that span before it and after it, and the recording's length then.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Measured {
+    pub channel: usize,
+    pub pulse: Pulse,
+    pub known: Known,
+    pub lost: (bool, bool),
+    pub length: i64,
+}
+
+/// What a measurement asked came to.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Landed {
+    Measured(Measured),
+    /// It failed: the row's own query reports why.
+    Failed,
 }
 
 /// What a frame reads of the recording without taking its lock.
@@ -105,6 +141,9 @@ pub(crate) struct Facts {
     pub markers: bool,
     /// Made from a writer's snapshot, and not reopened since.
     pub live: bool,
+    /// The recording's length: a measured pulse that runs to the end of what is known is
+    /// measured again once it grows.
+    pub length: i64,
     /// The paint roles the sidecar declares, in order: the graph keeps room for their key
     /// whenever there are any.
     pub roles: Arc<[Role]>,
@@ -121,6 +160,7 @@ impl Facts {
             channels: r.channels().into(),
             markers: r.has_markers(),
             live,
+            length: r.length(),
             roles: r.roles().unwrap_or_default().into(),
             stored: r.stored_view().ok().flatten().and_then(|v| v.colour),
         }
@@ -182,6 +222,17 @@ struct Slot {
     no_sketch: bool,
     /// The file is let go of until `reopen`: the query thread runs nothing.
     released: bool,
+    /// The newest pulse a graph asked to have measured, not yet started, by its ask's number.
+    measure: Option<(u64, Measure)>,
+    /// The measurement running, which a newer ask or `cancel_measure` cancels.
+    measuring: Option<(u64, Arc<AtomicBool>)>,
+    /// The last measurement to end, cancelled ones aside, by its ask's number.
+    measured: Option<(u64, Landed)>,
+    /// Asks so far.
+    measures: u64,
+    /// Measurements run to their end or cancelled, for the tests.
+    #[cfg(test)]
+    measure_runs: u64,
     /// Made from a writer's snapshot and opened finished since: a snapshot given now is one the
     /// host took before the finish, and is dropped.
     #[cfg(feature = "live")]
@@ -189,14 +240,16 @@ struct Slot {
     stopped: bool,
 }
 
-type Answered = std::thread::Result<Result<(Answer, Query), Error>>;
+type Answered = std::thread::Result<Result<(Answer, Query, Arc<[Ratio]>), Error>>;
 
 impl Slot {
-    /// After a snapshot, the newest request again, where it follows the recording, ending at the
-    /// graph's latest now: from the answer to it where that is the one held.
+    /// After a snapshot, the newest request again, whatever its window, from the answer to it
+    /// where that is the one held: a snapshot can change any answer, through its channels, its
+    /// gaps, its markers, or the extent its strip spans. One that follows the recording ends at
+    /// the graph's latest now.
     #[cfg(feature = "live")]
     fn again(&self) -> Option<Job> {
-        let request = self.sent.as_ref().filter(|r| r.follows())?;
+        let request = self.sent.as_ref()?;
         let request = match self.now {
             now if now == request.now => Arc::clone(request),
             now => Arc::new(Request {
@@ -220,7 +273,7 @@ impl Slot {
             return false;
         }
         match answered {
-            Ok(Ok((answer, query))) => {
+            Ok(Ok((answer, query, steps))) => {
                 #[cfg(test)]
                 self.landed.push((job.generation, self.issued));
                 self.held = Some(Held {
@@ -229,6 +282,7 @@ impl Slot {
                     generation: job.generation,
                     query: Arc::new(query),
                     answer: Arc::new(answer),
+                    steps,
                 });
                 self.sketch = None;
                 self.query_failure = None;
@@ -315,7 +369,12 @@ impl Shared {
 pub struct Viewer {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    /// Told apart from every other viewer in the process: a graph's id may be handed another.
+    id: u64,
 }
+
+/// The next viewer's `id`.
+static VIEWERS: AtomicU64 = AtomicU64::new(1);
 
 const _: fn() = || {
     fn send<T: Send>() {}
@@ -436,6 +495,12 @@ impl Viewer {
                 idle: false,
                 no_sketch: false,
                 released: false,
+                measure: None,
+                measuring: None,
+                measured: None,
+                measures: 0,
+                #[cfg(test)]
+                measure_runs: 0,
                 #[cfg(feature = "live")]
                 finished_live: false,
                 stopped: false,
@@ -451,6 +516,7 @@ impl Viewer {
         Self {
             shared,
             thread: Some(thread),
+            id: VIEWERS.fetch_add(1, Ordering::Relaxed),
         }
     }
 
@@ -608,8 +674,8 @@ impl Viewer {
 
     /// A request or a snapshot is waiting, a snapshot is being taken, or a query runs, a
     /// snapshot's follow-up included: the answer drawn may be older than what the graph asks.
-    /// Once it is false, a followed window's answer is of the last snapshot given, unless
-    /// `failure` says why not; a window of its own is not asked again after a snapshot.
+    /// Once it is false, the answer is of the last snapshot given, unless `failure` says why
+    /// not.
     pub fn busy(&self) -> bool {
         let slot = self.shared.slot();
         #[cfg(feature = "live")]
@@ -645,6 +711,61 @@ impl Viewer {
     pub(crate) fn held(&self) -> Option<Held> {
         let slot = self.shared.slot();
         slot.held.clone().or_else(|| slot.sketch.clone())
+    }
+
+    /// Asks the query thread to find the edges `m`'s pulse lacks, replacing an ask not yet
+    /// started and cancelling one under way. It runs before the next snapshot is taken and
+    /// cancels nothing else. The ask's number, which `measured` gives the answer under.
+    pub(crate) fn measure(&self, m: Measure) -> u64 {
+        let mut slot = self.shared.slot();
+        slot.measures += 1;
+        if let Some((_, cancel)) = &slot.measuring {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        let ask = slot.measures;
+        slot.measure = Some((ask, m));
+        drop(slot);
+        self.shared.wake.notify_all();
+        ask
+    }
+
+    /// Drops the ask not yet started and cancels the one under way.
+    pub(crate) fn cancel_measure(&self) {
+        let mut slot = self.shared.slot();
+        slot.measure = None;
+        if let Some((_, cancel)) = &slot.measuring {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Told apart from every other viewer in the process.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// What ask `ask` came to, once its measurement has ended.
+    pub(crate) fn measured(&self, ask: u64) -> Option<Landed> {
+        let slot = self.shared.slot();
+        (slot.measured.as_ref()).and_then(|(a, m)| (*a == ask).then(|| m.clone()))
+    }
+
+    /// Measurements run so far, cancelled ones too.
+    #[cfg(test)]
+    pub(crate) fn measure_runs(&self) -> u64 {
+        self.shared.slot().measure_runs
+    }
+
+    /// Measurements asked so far: the last one's ask.
+    #[cfg(test)]
+    pub(crate) fn measure_asks(&self) -> u64 {
+        self.shared.slot().measures
+    }
+
+    /// The ask whose measurement landed last, and whether it measured.
+    #[cfg(test)]
+    pub(crate) fn measure_landed(&self) -> Option<(u64, bool)> {
+        let slot = self.shared.slot();
+        (slot.measured.as_ref()).map(|(a, l)| (*a, matches!(l, Landed::Measured(_))))
     }
 
     /// Sketches held so far.
@@ -714,6 +835,13 @@ impl Viewer {
         self.shared.slot().running.is_some()
     }
 
+    /// The query running has been cancelled.
+    #[cfg(test)]
+    pub(crate) fn cancelled(&self) -> bool {
+        let slot = self.shared.slot();
+        (slot.running.as_ref()).is_some_and(|c| c.load(Ordering::Relaxed))
+    }
+
     /// The query thread waits with nothing to run: it runs nothing more until a request, a
     /// snapshot, a reopen or a release.
     #[cfg(test)]
@@ -749,8 +877,8 @@ impl Drop for Viewer {
     }
 }
 
-/// The query thread: a new recording or snapshot first, then the newest request. After a
-/// snapshot it answers a request that follows the recording again at once, with no frame's
+/// The query thread: a new recording or snapshot first, then the newest request. After each
+/// snapshot it answers the newest request again at once, whatever its window, with no frame's
 /// asking, extending the answer held for it.
 fn answer(shared: &Shared) {
     loop {
@@ -771,6 +899,33 @@ fn answer(shared: &Shared) {
                     slot = shared.slot();
                     slot.facts = facts;
                     slot.update_failure = None;
+                    continue;
+                }
+                if let Some((ask, m)) = slot.measure.take() {
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    slot.measuring = Some((ask, Arc::clone(&cancel)));
+                    drop(slot);
+                    let done = {
+                        let _span = tracing::debug_span!("measure", channel = m.channel).entered();
+                        let recording = shared.read();
+                        catch_unwind(AssertUnwindSafe(|| measure(&recording, &m, &cancel)))
+                    };
+                    slot = shared.slot();
+                    slot.measuring = None;
+                    #[cfg(test)]
+                    {
+                        slot.measure_runs += 1;
+                    }
+                    // A cancelled measurement lands nothing; one that fails lands as failed, so the
+                    // graph stops waiting on it, and the row's own query reports why.
+                    if !cancel.load(Ordering::Relaxed) {
+                        let landed = match done {
+                            Ok(Ok(found)) => Landed::Measured(found),
+                            _ => Landed::Failed,
+                        };
+                        slot.measured = Some((ask, landed));
+                        shared.ctx.request_repaint();
+                    }
                     continue;
                 }
                 #[cfg(feature = "live")]
@@ -841,11 +996,14 @@ fn answer(shared: &Shared) {
                     None => None,
                 };
                 let from_held = extended.is_some();
+                let steps = (job.request.channels.iter())
+                    .map(|&c| recording.mapping(c).map_or(Ratio::ONE, |m| m.m()))
+                    .collect();
                 match extended {
                     Some(answer) => Ok(answer),
                     None => recording.query(&query, &job.cancel),
                 }
-                .map(|answer| (answer, query, from_held))
+                .map(|answer| (answer, query, steps, from_held))
             }))
         };
         let mut slot = shared.slot();
@@ -854,14 +1012,37 @@ fn answer(shared: &Shared) {
         #[cfg(test)]
         {
             slot.runs += 1;
-            slot.extends += u64::from(matches!(answered, Ok(Ok((_, _, true)))));
+            slot.extends += u64::from(matches!(answered, Ok(Ok((_, _, _, true)))));
         }
-        let answered = answered.map(|a| a.map(|(answer, query, _)| (answer, query)));
+        let answered = answered.map(|a| a.map(|(answer, query, steps, _)| (answer, query, steps)));
         if slot.land(job, answered) {
             drop(slot);
             shared.ctx.request_repaint();
         }
     }
+}
+
+/// `m`'s pulse with the edges it lacks found in `r`, the span its channel is known over around
+/// `m.tick` and the gaps bounding that span.
+fn measure(r: &Recording, m: &Measure, cancel: &AtomicBool) -> Result<Measured, Error> {
+    let place = r.known(m.channel)?;
+    let known = probe::known_span(&place, Some(m.tick));
+    let pulse = probe::complete_pulse(r, m.channel, &m.pulse, m.after, known, cancel)?;
+    let gaps = match place {
+        ChannelPlace::Digital { gaps, .. } => gaps,
+        ChannelPlace::Analog { .. } => &[],
+    };
+    let lost = (
+        gaps.iter().any(|g| g.to == known.start),
+        gaps.iter().any(|g| g.from == known.end),
+    );
+    Ok(Measured {
+        channel: m.channel,
+        pulse,
+        known,
+        lost,
+        length: r.length(),
+    })
 }
 
 /// The sketch of `job`'s request, held for frames to draw until an answer lands, unless the job
@@ -887,6 +1068,7 @@ fn sketch(shared: &Shared, job: &Job, live: bool) {
         return;
     }
     slot.sketch = Some(Held {
+        steps: vec![Ratio::ONE; job.request.channels.len()].into(),
         request: Arc::clone(&job.request),
         #[cfg(feature = "live")]
         generation: job.generation,
@@ -935,6 +1117,7 @@ mod tests {
                 channels: Arc::new([]),
                 markers: false,
                 live: true,
+                length: 0,
                 roles: Arc::new([]),
                 stored: None,
             },
@@ -946,6 +1129,11 @@ mod tests {
             idle: false,
             no_sketch: false,
             released: false,
+            measure: None,
+            measuring: None,
+            measured: None,
+            measures: 0,
+            measure_runs: 0,
             #[cfg(feature = "live")]
             finished_live: false,
             stopped: false,
@@ -984,6 +1172,7 @@ mod tests {
             generation: 1,
             query: Arc::new(q.clone()),
             answer: Arc::new(a.clone()),
+            steps: Arc::new([Ratio::ONE]),
         };
         let mut s = slot(2, Some(held.clone()));
         let extend = Job {
@@ -992,7 +1181,7 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             held: Some(held),
         };
-        assert!(!s.land(extend, Ok(Ok((a, q)))));
+        assert!(!s.land(extend, Ok(Ok((a, q, Arc::new([Ratio::ONE]))))));
         assert_eq!(s.held.as_ref().map(|h| h.generation), Some(1));
         assert!(s.landed.is_empty());
         let pan = Arc::new(request(Window::At(0..1_000_000)));
@@ -1003,7 +1192,7 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             held: None,
         };
-        assert!(s.land(job, Ok(Ok((b, r)))));
+        assert!(s.land(job, Ok(Ok((b, r, Arc::new([Ratio::ONE]))))));
         assert_eq!(s.held.as_ref().map(|h| h.generation), Some(2));
         assert_eq!(s.landed, [(2, 2)]);
     }

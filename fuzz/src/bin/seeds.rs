@@ -6,12 +6,52 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use clap::Parser;
 use escapement_tickwave_format::decode::{Footer, Index};
 use escapement_tickwave_format::reader::{Ending, Reader};
 use escapement_tickwave_format::verify::verify;
 use escapement_tickwave_fuzz::{self as fz, RAW};
 use escapement_tickwave_import::convert::{self, Pass, Progress, Settings, Step};
 use escapement_tickwave_import::{merge, recording, vcd};
+
+/// The SWD fixture with the SWD preset's decode record in it, as `tickwave decode --record`
+/// places one: a header that states `auxiliary`, for the targets that read a header.
+fn decoded(fixtures: &Path) -> Vec<u8> {
+    use escapement_tickwave_decode::record;
+    use escapement_tickwave_format::auxiliary::place_decode_record;
+    use escapement_tickwave_format::decode::from_memory;
+    use escapement_tickwave_view::{Cache, Recording};
+    let bytes = fs::read(fixtures.join("identify-swd.tickwave")).unwrap();
+    let rec = Recording::open(Arc::new(bytes.clone()), Cache::new(16 << 20)).unwrap();
+    let rec = Arc::new(rec);
+    let reg = escapement_tickwave_decoders::recipe::registry();
+    let channels: Vec<String> = rec.channels().iter().map(|c| c.name.clone()).collect();
+    let recipe = reg.presets[0].recipe.on_channels(&reg, &channels);
+    let w = record::write(&rec, &recipe, &reg).unwrap();
+    let f = Footer::parse(&bytes, bytes.len() as u64).unwrap();
+    let at = f.trailer.footer_offset as usize;
+    let footer = &bytes[at..at + f.trailer.footer_len as usize];
+    let placed = place_decode_record(footer, &f, Some(&w.record), from_memory(&bytes)).unwrap();
+    let mut out = bytes[..placed.keep as usize].to_vec();
+    out.extend(placed.tail);
+    out
+}
+
+/// `len` bytes of a fixed stream from `seed`: a structured target reads any bytes as an input.
+fn noise(seed: u64, len: usize) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 32) as u8
+        })
+        .collect()
+}
+
+/// The lengths of the structured targets' seeds.
+const NOISE: [usize; 4] = [64, 512, 4096, 16384];
 
 struct Quiet;
 
@@ -136,48 +176,36 @@ fn revision() -> Vec<u8> {
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::recut::Recutter;
     use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
-    let analog = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::new(7, 3).unwrap(),
-            coding: AnalogCoding::Int(IntCoding {
-                scale: Exact::new(1, 1000),
-                ..IntCoding::new(12, false)
-            }),
-            significant: None,
-            phase: Ratio::new(1, 3),
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                Ratio::new(7, 3).unwrap(),
+                AnalogCoding::Int(IntCoding::new(12, false).with_scale(Exact::new(1, 1000))),
+            )
+            .with_phase(Ratio::new(1, 3)),
+        )
+        .with_source_name(name.to_lowercase())
     };
     let timebase = Ratio::integer(1000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![analog("V"), analog("I")],
-        derived: vec![
-            Derived::multiply("P", "W", "I", "V"),
-            Derived::subtract("D", "V", "V", "I"),
-        ],
-        sources: vec![SourceHeader::new(
+        vec![analog("V"), analog("I")],
+        vec![SourceHeader::new(
             SourceFormat::Other("seeds".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
-    let options = WriteOptions {
-        level: 1,
-        block_bytes: 64,
-        promise_with_items: true,
-        ..WriteOptions::default()
-    };
+    )
+    .with_derived(vec![
+        Derived::multiply("P", "W", "I", "V"),
+        Derived::subtract("D", "V", "V", "I"),
+    ])
+    .with_overview_shift(4);
+    let options = WriteOptions::default()
+        .with_level(1)
+        .with_block_bytes(64)
+        .with_promise_with_items(true);
     let mut w = Writer::new(d, options).unwrap();
     for (run, (tick, phase)) in [(0i64, 1u32), (400, 2), (900, 0)].into_iter().enumerate() {
         for c in 0..2 {
@@ -200,17 +228,11 @@ fn revision() -> Vec<u8> {
         }
     }
     let mut file = w.take_output();
-    let finish = Finish {
-        bundle: Some(Bundle::Generated { stem: "rev".into() }),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::generated("rev".into())));
     file.extend(w.finish(1200, &[], finish).unwrap().tail);
     // Again through a re-cut, which takes a channel's items a block at a time: its annotations
     // as parts that stand alone.
-    let mut r = Recutter::new(WriteOptions {
-        level: 1,
-        ..WriteOptions::default()
-    });
+    let mut r = Recutter::new(WriteOptions::default().with_level(1));
     r.feed(&file).unwrap();
     let mut out = r.take_output();
     out.extend(r.finish().unwrap().tail);
@@ -303,18 +325,69 @@ fn export(dir: &Path, v0: bool) -> Vec<u8> {
     out
 }
 
+#[derive(Parser)]
+struct Args {
+    /// The repository, whose fixtures, testdata and local corpora the seeds are made from.
+    repo: PathBuf,
+    /// Where each target's seeds go, in a directory of its own.
+    root: PathBuf,
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let (repo, root) = (PathBuf::from(&args[1]), PathBuf::from(&args[2]));
+    let Args { repo, root } = Args::parse();
     let mut c = Corpus {
         root,
         count: BTreeMap::new(),
     };
-    let fixtures = repo.join("web/fixtures");
-    let mut recordings: Vec<(String, Vec<u8>, bool)> = files(&fixtures, "tickwave")
-        .iter()
-        .map(|p| (stem(p), fs::read(p).unwrap(), false))
+    // The record target's first, from a recording it writes itself: its record's payload and
+    // each of its checkpoints.
+    for (k, input) in fz::decode_record::seeds().iter().enumerate() {
+        c.put("record", &format!("fixture-{k}"), input);
+    }
+    // The structured targets', from no fixture: a few lengths of a fixed stream each.
+    let noise: Vec<(String, Vec<u8>)> = (NOISE.iter().enumerate())
+        .map(|(k, &len)| (format!("noise-{len}"), noise(k as u64 + 1, len)))
         .collect();
+    for target in [
+        "writer",
+        "host",
+        "decode_swd",
+        "decode_jtag",
+        "decode_cjtag",
+    ] {
+        for (name, bytes) in &noise {
+            c.put(target, name, bytes);
+        }
+    }
+    // The restore target's, from no fixture: states the decoders wrote on their targets' seeds,
+    // and on a sample of their local corpora, where those are there.
+    for (stack, target) in ["decode_swd", "decode_jtag", "decode_cjtag"]
+        .iter()
+        .enumerate()
+    {
+        let mut cases = noise.clone();
+        if let Ok(d) = fs::read_dir(repo.join("fuzz/corpus").join(target)) {
+            let mut local: Vec<PathBuf> = d.flatten().map(|e| e.path()).collect();
+            local.sort();
+            let every = (local.len() / 64).max(1);
+            for p in local.iter().step_by(every) {
+                cases.push((stem(p), fs::read(p).unwrap()));
+            }
+        }
+        for (name, case) in &cases {
+            for (k, input) in fz::restore::seeds(stack, case).iter().enumerate() {
+                c.put("restore", &format!("{target}-{name}-{k}"), input);
+            }
+        }
+    }
+    let fixtures = repo.join("web/fixtures");
+    let mut recordings: Vec<(String, Vec<u8>, bool)> =
+        vec![("decoded".into(), decoded(&fixtures), false)];
+    recordings.extend(
+        files(&fixtures, "tickwave")
+            .iter()
+            .map(|p| (stem(p), fs::read(p).unwrap(), false)),
+    );
     recordings.extend(
         files(&fixtures.join("crafted"), "tickwave")
             .iter()
@@ -446,7 +519,50 @@ fn main() {
         serde_json::json!([{"name": "probe", "label": "probe drives"}, {"name": "target", "label": "target drives", "weight": 1}]),
     );
     let declaring = [&serde_json::to_vec(&head).unwrap()[..], &jsonl[head_end..]].concat();
-    c.put("annotations", "roles", &[&roles[..], b"\0identify-swd.swd.jsonl\0", &declaring[..]].concat());
+    c.put(
+        "annotations",
+        "roles",
+        &[&roles[..], b"\0identify-swd.swd.jsonl\0", &declaring[..]].concat(),
+    );
+    // A 1.1 file: `[[decode]]` tables, one reading another, and aliases of decoded items, one with
+    // a discriminator. Then each rule broken: a table named as the generator, a cycle, a channel
+    // the recording lacks, and a citation of no item's shape.
+    let format = |text: &[u8]| {
+        String::from_utf8_lossy(text).replacen(
+            "format = \"tickwave-annotations/1\"",
+            "format = \"tickwave-annotations/1.1\"",
+            1,
+        )
+    };
+    let decoding = format(&toml)
+        + "\n[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\nlabel = \"SWD\"\n\
+           inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n\n[[decode]]\nid = \"adi\"\n\
+           decoder = \"adiv5\"\nversion = 1\ninputs = { transfers = { analysis = \"wire\" } }\n\
+           settings = { pause = \"20 ms\", list = [1, 2] }\n\n[[annotation]]\nid = \"read\"\n\
+           ref = \"wire/transfer/377094557\"\nlabel = \"The first read\"\n\
+           values = { asked = \"1 MHz\" }\n\n[[annotation]]\nid = \"access\"\n\
+           ref = \"adi/access/377094557.1\"\n";
+    c.put(
+        "annotations",
+        "decode",
+        &[
+            decoding.as_bytes(),
+            b"\0identify-swd.swd.jsonl\0",
+            &jsonl[..],
+        ]
+        .concat(),
+    );
+    let broken = format(&toml)
+        + "\n[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\ninputs = {}\n\n\
+           [[decode]]\nid = \"a\"\ndecoder = \"d\"\nversion = 1\n\
+           inputs = { up = { analysis = \"b\" }, clock = \"TCK\" }\n\n[[decode]]\nid = \"b\"\n\
+           decoder = \"d\"\nversion = 4294967296\ninputs = { up = { analysis = \"a\" } }\n\n\
+           [[annotation]]\nid = \"bad\"\nref = \"a/kind/0123\"\nchannels = [\"SWCLK\"]\n";
+    c.put(
+        "annotations",
+        "decode-broken",
+        &[broken.as_bytes(), b"\0identify-swd.swd.jsonl\0", &jsonl[..]].concat(),
+    );
     for (name, op) in [
         (
             "insert",
@@ -458,6 +574,11 @@ fn main() {
         ),
         ("remove", r#"{"op":"remove","index":2}"#),
         ("move", r#"{"op":"move","from":0,"to":3}"#),
+        (
+            "decode",
+            r#"{"op":"decode","recipe":"[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\ninputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\nsettings = { turnaround = 2 }\n"}"#,
+        ),
+        ("decode-none", r#"{"op":"decode","recipe":""}"#),
     ] {
         c.put("edit", name, &[&toml[..], b"\0", op.as_bytes()].concat());
     }
@@ -465,6 +586,13 @@ fn main() {
         "edit",
         "start",
         br#"\0{"op":"start","recording":"r.tickwave","recording_id":"blake3:00"}"#,
+    );
+    // A file with tables, one kept, one changed and one added.
+    let recipe = r#"{"op":"decode","recipe":"[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\nlabel = \"SWD\"\ninputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n\n[[decode]]\nid = \"adi\"\ndecoder = \"adiv5\"\nversion = 1\ninputs = { transfers = { analysis = \"wire\" } }\nsettings = { pause = \"1 ms\", list = [1, 2] }\n\n[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = { clock = \"SWCLK\" }\n"}"#;
+    c.put(
+        "edit",
+        "decode-tables",
+        &[decoding.as_bytes(), b"\0", recipe.as_bytes()].concat(),
     );
 
     for p in files(&fixtures.join("zip"), "zip") {

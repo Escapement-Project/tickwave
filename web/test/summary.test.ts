@@ -39,6 +39,8 @@ test("a view of some channels names them out of the recording's, and gives the l
 test("a one-channel recording says one channel; one without a size leaves it out", () => {
   const one: RecordingInfo = { ...CJTAG, channels: [digital("TCKC", 1_000_000)], bytes: undefined };
   assert.deepEqual(summaryFacts(one), [["fact-length", nb("1.00 ms")], ["fact-channels", "1 channel: TCKC"]]);
+  // Under the names a page gives them, by their recorded names.
+  assert.deepEqual(summaryFacts(CJTAG, [0, 2], new Map([["TCKC", "clock"]]))[1], ["fact-channels", "2 of 3 channels: clock, SWO"]);
 });
 
 test("the span a view of some channels covers reaches over the samples an analog one lost after its last", () => {

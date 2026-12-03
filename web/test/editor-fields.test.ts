@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { idFrom, timeText } from "../../site/editor-fields.ts";
+import { idFrom, shifted, timeText } from "../../site/editor-fields.ts";
 import { parseTime, toTicks } from "../src/time.ts";
 
 test("a time is written at the recording's resolution and reads back as its tick", () => {
@@ -28,4 +28,13 @@ test("an id comes from the label, in lower case with dashes, and unlike the ids 
   assert.equal(idFrom("  ", new Set()), "annotation");
   assert.ok(idFrom("x".repeat(60), new Set()).length <= 40);
   assert.doesNotMatch(idFrom("a / b c", new Set()), /[\s/]/);
+});
+
+test("a time field shifted by a move: ticks or a time, written back as a time; as typed where there is no move or no time", () => {
+  const tb = { num: 10_000_000, den: 1 };
+  assert.equal(shifted(5000, -10, tb), timeText(4990, tb));
+  assert.equal(shifted("500.0 µs", 10, tb), timeText(5010, tb));
+  assert.equal(shifted("0.5 ms", 0, tb), "0.5 ms");
+  assert.equal(shifted(undefined, 10, tb), undefined);
+  assert.equal(shifted("soon", 10, tb), "soon");
 });

@@ -1,12 +1,16 @@
-# A release: a tag vX.Y.Z runs the test suites (ci.yml), then builds the web files and the site,
-# adds them to gh-pages (pages.sh: the files in vX.Y.Z/, which never change once published, and the
-# site at the root for the highest version), then makes the GitHub release with CHANGELOG.md's
-# notes for it.
+# A release: a tag vX.Y.Z runs the test suites (ci.yml), then builds the web files and the site
+# once, on Linux, and the converter with its viewer, which carries the site, for Linux x86_64
+# (static, on musl), macOS on Apple silicon and Windows x86_64. It adds the web files and the site
+# to gh-pages (pages.sh: the files in vX.Y.Z/, which never change once published, and the site at
+# the root for the highest version), then makes the GitHub release with CHANGELOG.md's notes for
+# it, the converter's archives, tickwave-vX.Y.Z-<target>, and their SHA256SUMS. Run by hand, it
+# builds all of it and publishes nothing.
 name: release
 
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -19,23 +23,27 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
-  release:
+  web:
     needs: ci
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
-      - name: The tag names the CLI's version, and CHANGELOG.md has its notes
+      - name: The CLI's version, which a tag names, and CHANGELOG.md's notes for it
+        id: version
         run: |
-          version="${GITHUB_REF_NAME#v}"
           cli=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/cli/Cargo.toml | head -1)
-          if [ "$version" != "$cli" ]; then
-            echo "the tag is $GITHUB_REF_NAME, the CLI is $cli" >&2
-            exit 1
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "${GITHUB_REF_NAME#v}" != "$cli" ]; then
+              echo "the tag is $GITHUB_REF_NAME, the CLI is $cli" >&2
+              exit 1
+            fi
+            # A release needs CHANGELOG.md's notes for it: refused before anything is built.
+            .github/scripts/notes.sh "$cli" > /dev/null
           fi
-          .github/scripts/notes.sh "$version" > "$RUNNER_TEMP/notes.md"
+          echo "version=$cli" >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -51,16 +59,104 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Build the decoder and the converter for the browser
+      - name: Build the decoder, the converter and the protocol decoders for the browser
         run: |
           crates/wasm/build.sh
           crates/convert-wasm/build.sh
+          crates/decode-wasm/build.sh
 
       - name: Build the web files and the site
         working-directory: web
         run: |
           npm ci
           npm run build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+
+  # The converter carries web/dist/site, which the web job built: each build takes it from there.
+  cli:
+    needs: web
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      # libzstd is C, compiled for the target: on musl, with musl's own compiler.
+      - name: musl's C compiler
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+
+      - run: cargo build --release --locked -p escapement-tickwave-cli --features viewer --target ${{ matrix.target }}
+
+      # The binary, with the licences and the marks' licence, as the viewer carries the marks.
+      - name: The archive
+        shell: bash
+        run: |
+          name="tickwave-v${{ needs.web.outputs.version }}-${{ matrix.target }}"
+          exe=tickwave
+          [ "$RUNNER_OS" = Windows ] && exe=tickwave.exe
+          mkdir -p "archives/$name"
+          cp "target/${{ matrix.target }}/release/$exe" LICENSE-MIT LICENSE-APACHE site/CC-BY-4.0.txt "archives/$name/"
+          cd archives
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "$name.zip" "$name"; else tar -czf "$name.tar.gz" "$name"; fi
+          rm -r "$name"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-${{ matrix.target }}
+          path: archives
+          if-no-files-found: error
+
+  release:
+    needs: [web, cli]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: CHANGELOG.md's notes for the version
+        run: .github/scripts/notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: cli-*
+          path: archives
+          merge-multiple: true
+
+      - name: The archives' SHA256SUMS
+        working-directory: archives
+        run: sha256sum tickwave-v* > SHA256SUMS
 
       - name: Add the release to gh-pages
         run: |
@@ -81,4 +177,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "tickwave $GITHUB_REF_NAME" \
-            --notes-file "$RUNNER_TEMP/notes.md"
+            --notes-file "$RUNNER_TEMP/notes.md" archives/*

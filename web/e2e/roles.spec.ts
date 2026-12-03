@@ -45,30 +45,85 @@ test("a sidecar's stored view sets the channels, the span and the trace's colour
   ]);
 });
 
-test("a key too wide for the toolbar is cut at its end, its first role in view beside the buttons; one that fits sits at the line's end", async ({ page }) => {
+/** The key's entries shown: their labels, whether they are its first ones, each whole within the
+ * key, the last at its end, and the key beside the zoom buttons. */
+function keyShown(key: Locator) {
+  return key.evaluate((k) => {
+    const box = k.getBoundingClientRect();
+    const buttons = k.parentElement!.querySelector(".group")!.getBoundingClientRect();
+    const items = [...k.children] as HTMLElement[];
+    const seen = items.filter((c) => !c.hidden);
+    const rects = seen.map((c) => c.getBoundingClientRect());
+    return {
+      labels: seen.map((c) => c.textContent),
+      first: seen.every((c, i) => c === items[i]),
+      whole: rects.every((r) => r.left >= box.left - 0.5 && r.right <= box.right + 0.5),
+      atEnd: rects.length === 0 || Math.abs(rects.at(-1)!.right - box.right) < 1,
+      besideButtons: box.left >= buttons.right,
+    };
+  });
+}
+
+const ALL_ROLES = ["probe drives", "target drives", "neither drives"];
+
+/** Where the key sits: on a line of its own, under the buttons, and as wide as the toolbar. */
+const placed = (key: Locator) =>
+  key.evaluate((k) => {
+    const box = k.getBoundingClientRect();
+    const bar = k.parentElement!.getBoundingClientRect();
+    const buttons = k.parentElement!.querySelector(".group")!.getBoundingClientRect();
+    return { alone: k.classList.contains("alone"), below: box.top >= buttons.bottom - 0.5, full: box.width > bar.width * 0.8 };
+  });
+
+test("a key whose place beside the buttons doesn't hold every role takes lines of its own holding all three, at 320, 360 and 390 px; at 1280 it stays beside them", async ({ page }) => {
+  for (const width of [320, 360, 390, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
+    const view = page.locator("#v");
+    await ready(view);
+    const key = view.locator(".key");
+    await expect.poll(async () => (await swatches(key)).length).toBe(3);
+    await expect.poll(() => keyShown(key), `${width} px`).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
+    const alone = width < 1280;
+    expect(await placed(key), `${width} px`).toEqual({ alone, below: alone, full: alone });
+  }
+  // Narrowed from there, as a phone turned: its own line again.
   await page.setViewportSize({ width: 320, height: 800 });
+  const key = page.locator("#v").locator(".key");
+  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
+  await expect.poll(() => keyShown(key)).toMatchObject({ labels: ALL_ROLES, whole: true });
+});
+
+test("a key whose place beside the steps holds not even its first role takes a line of its own, and widened goes back", async ({ page }) => {
+  // At 420 px the zoom buttons and the steps share the toolbar's line and leave the key about 30 px.
+  await page.setViewportSize({ width: 420, height: 800 });
   await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
   const view = page.locator("#v");
   await ready(view);
   const key = view.locator(".key");
   await expect.poll(async () => (await swatches(key)).length).toBe(3);
-  const edges = () =>
-    key.evaluate((k) => {
-      const box = k.getBoundingClientRect();
-      const items = [...k.children].map((c) => c.getBoundingClientRect());
-      const buttons = k.parentElement!.querySelector(".group")!.getBoundingClientRect();
-      // Whichever end it overflows at: scrollWidth counts no overflow past the start.
-      const cut = items.at(-1)!.right - items[0]!.left > box.width + 0.5;
-      return { left: box.left, right: box.right, first: items[0]!.left, last: items.at(-1)!.right, buttons: buttons.right, cut };
-    });
-  const narrow = await edges();
-  expect(narrow.cut, "three roles do not fit beside the buttons at 320 px").toBe(true);
-  expect(narrow.left).toBeGreaterThanOrEqual(narrow.buttons);
-  expect(narrow.first).toBeGreaterThanOrEqual(narrow.left - 0.5);
+  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
+  expect(await keyShown(key)).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
   await page.setViewportSize({ width: 1100, height: 800 });
-  await expect.poll(async () => (await edges()).cut).toBe(false);
-  const wide = await edges();
-  expect(Math.abs(wide.last - wide.right)).toBeLessThan(1);
+  await expect.poll(() => placed(key)).toEqual({ alone: false, below: false, full: false });
+  await expect.poll(() => keyShown(key)).toEqual({ labels: ALL_ROLES, first: true, whole: true, atEnd: true, besideButtons: true });
+  await page.setViewportSize({ width: 420, height: 800 });
+  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
+});
+
+test("a font that arrives wider fits the key again, on lines of its own", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
+  const view = page.locator("#v");
+  await ready(view);
+  const key = view.locator(".key");
+  await expect.poll(() => keyShown(key)).toMatchObject({ labels: ALL_ROLES, whole: true });
+  expect(await placed(key)).toMatchObject({ alone: false });
+  // The page's styles reach the key's text, not its box; then the font the text waited for loads.
+  await page.addStyleTag({ content: "tickwave-view::part(key) { letter-spacing: 20px; }" });
+  await page.evaluate(() => document.fonts.dispatchEvent(new Event("loadingdone")));
+  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
+  await expect.poll(() => keyShown(key)).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
 });
 
 test("the page's attributes and tokens win over the stored view and the declared looks, each on its own", async ({ page }) => {

@@ -23,10 +23,7 @@ fn open(file: &[u8]) -> Recording {
 }
 
 fn kept(from: i64, to: i64) -> Shaping {
-    Shaping {
-        offset: None,
-        kept: Some(Kept { from, to }),
-    }
+    Shaping::default().with_kept(Some(Kept { from, to }))
 }
 
 fn source(name: &str, rate: u64) -> Source {
@@ -127,13 +124,9 @@ fn three_sources() -> Vec<u8> {
                         level: false,
                     }],
                 ),
-                shaping: Shaping {
-                    offset: Some(Offset {
-                        ticks: 3,
-                        kind: Offset::DELAY.into(),
-                    }),
-                    kept: Some(Kept { from: 0, to: 1_600 }),
-                },
+                shaping: Shaping::default()
+                    .with_offset(Some(Offset::new(3, Offset::DELAY.into())))
+                    .with_kept(Some(Kept { from: 0, to: 1_600 })),
             },
             Channel {
                 name: "C".into(),
@@ -328,48 +321,28 @@ fn attached() -> (
     Vec<u8>,
 ) {
     let tb = Ratio::integer(1_000).unwrap();
-    let digital = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Shaping::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |name: &str| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
     };
-    let declaration = Declaration {
-        timebase: tb,
-        channels: vec![
-            DeclaredChannel {
-                name: "V".into(),
-                source_name: "v".into(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::integer(10).unwrap(),
-                    coding: AnalogCoding::F32,
-                    significant: None,
-                    phase: None,
-                },
-                shaping: Shaping::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+    let declaration = Declaration::new(
+        tb,
+        vec![
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), AnalogCoding::F32),
+            )
+            .with_source_name("v".into()),
             digital("D"),
             digital("E"),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader {
-            origin: -1_000,
-            ..SourceHeader::new(SourceFormat::Other("verge".into()), tb)
+        vec![{
+            let mut s = SourceHeader::new(SourceFormat::Other("verge".into()), tb);
+            s.origin = -1_000;
+            s
         }],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     // (source tick, what, sample index): a gap, a sample, an edge.
     let mut items: Vec<(i64, u8, u64)> = (0..100u64)
@@ -476,34 +449,27 @@ fn an_attached_stream_s_ticks_lie_its_origin_earlier_finished_and_live() {
 fn a_grid_and_a_stretch_whose_units_pass_a_u64_measure_exactly() {
     let b = (1u64 << 52) - 3;
     let timebase = Ratio::integer(1000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "V".into(),
-            source_name: "v".into(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: "V".into(),
-                period: Ratio::new(65_537, 65_535).unwrap(),
-                coding: AnalogCoding::F32,
-                significant: None,
-                phase: None,
-            },
-            shaping: kept(0, 10),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+        vec![
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog(
+                    "V".into(),
+                    Ratio::new(65_537, 65_535).unwrap(),
+                    AnalogCoding::F32,
+                ),
+            )
+            .with_source_name("v".into())
+            .with_shaping(kept(0, 10)),
+        ],
+        vec![{
+            let mut s = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+            s.stretch = Ratio::new((1 << 52) - 1, b);
+            s
         }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader {
-            stretch: Ratio::new((1 << 52) - 1, b),
-            ..SourceHeader::new(SourceFormat::Other("test".into()), timebase)
-        }],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     w.run(0, 0, 0).unwrap();
     for i in 0..3 {

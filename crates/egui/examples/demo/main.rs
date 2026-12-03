@@ -3,20 +3,25 @@
 //!     cargo run --release -p escapement-tickwave-egui --features decode --example demo -- web/fixtures/energy.tickwave
 //!     cargo run --release -p escapement-tickwave-egui --features decode --example demo -- --live 100000
 //!
-//! With `--live N` it records a synthetic capture at N pairs a second, laid out as verge's energy
-//! captures are, and shows it as it is written; with `--seconds S` as well, the recorder
-//! finishes after S seconds and the demo reopens the recording finished; with `--from S` it starts
-//! S seconds in, written as fast as they can be. A recording's stored view (ANNOTATIONS.md, "The
-//! stored view") gives the channels drawn, the window it opens at and the trace's colour, as a
-//! page's view takes them; a recording that stores no colour draws its trace in ink. The other
-//! colours are the project's design tokens, from `site/tokens.css`. `--trace FILE` writes every
-//! span as a Chrome trace, for Perfetto or chrome://tracing, and `--quit-after S` closes the
-//! window after S seconds. For measuring, `--window FROM..TO` opens at a window, in seconds, and
-//! `--repaint` draws every frame though nothing changes.
+//! With `--live N` it records a synthetic capture at N samples a second, with V and I samples, a
+//! range flag, `under_range` and DIO lanes, as verge's energy captures have when they record DIO
+//! pins, and shows it as it is written; with `--seconds S` as well, the recorder finishes after S
+//! seconds and the demo reopens the recording finished; with `--from S` it starts S seconds in,
+//! written as fast as they can be. A recording's stored view (ANNOTATIONS.md, "The stored view")
+//! gives the channels drawn, the window it opens at and the trace's colour, as a page's view takes
+//! them; a recording that stores no colour draws its trace in ink. The other colours are the
+//! project's design tokens, from `site/tokens.css`. The graph's probe reads the row under the
+//! pointer, and a sample its `under_range` flag is high at reads "under range". `--trace FILE`
+//! writes every span as a Chrome trace, for Perfetto or chrome://tracing, and `--quit-after S`
+//! closes the window after S seconds. For measuring, `--window FROM..TO` opens at a window, in
+//! seconds, `--selection FROM..TO` selects a span, and `--repaint` draws every frame though nothing
+//! changes. As it exits, the demo logs its peak resident set, as Linux gives it.
 //!
 //! `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, through the
-//! reference decoders, and draws the decoded tracks under the graph with the side panel beside it,
-//! whose Decoders tab changes them; `--decode` starts with nothing decoded, to add decoders there:
+//! reference decoders, and draws the decoded tracks under the graph with the side panel beside it.
+//! A track's name opens its decoder's dialog, and the ⋯ menu in the top bar adds a decoder or puts
+//! the recording's settings back (`Decode::menu`). `--decode` starts with nothing decoded, to add
+//! decoders there:
 //!
 //!     cargo run --release -p escapement-tickwave-egui --features decode --example demo -- \
 //!         web/fixtures/identify-swd.tickwave --recipe crates/decoders/recipes/swd.toml
@@ -48,7 +53,7 @@ struct Args {
     /// A finished recording to open.
     #[arg(required_unless_present = "live")]
     recording: Option<PathBuf>,
-    /// Record a synthetic capture at this many pairs a second and show it as it is written.
+    /// Record a synthetic capture at this many samples a second and show it as it is written.
     #[arg(long, conflicts_with = "recording")]
     live: Option<u64>,
     /// With `--live`, finish the recording after this many seconds and reopen it finished.
@@ -67,13 +72,16 @@ struct Args {
     /// Open at this window, `FROM..TO` in seconds, rather than following.
     #[arg(long, value_parser = seconds)]
     window: Option<(f64, f64)>,
+    /// Open with this span selected, `FROM..TO` in seconds.
+    #[arg(long, value_parser = seconds)]
+    selection: Option<(f64, f64)>,
     /// Draw every frame, though nothing changes, to measure a frame's cost.
     #[arg(long)]
     repaint: bool,
     /// Decode the recording as this file's `[[decode]]` tables say.
     #[arg(long, requires = "recording")]
     recipe: Option<PathBuf>,
-    /// Decode the recording, starting with nothing decoded: add decoders in the side panel.
+    /// Decode the recording, starting with nothing decoded: add decoders from the ⋯ menu.
     #[arg(long, requires = "recording", conflicts_with = "recipe")]
     decode: bool,
 }
@@ -214,12 +222,10 @@ impl Demo {
                 let length = viewer.recording(|r| r.length());
                 Window::At(v.start.unwrap_or(0)..v.end.unwrap_or(length))
             });
+        let timebase = viewer.recording(|r| r.timebase());
+        let tick = |s: f64| (s * timebase.num() as f64 / timebase.den() as f64) as i64;
         let window = match (args.window, stored_span) {
-            (Some((a, b)), _) => {
-                let timebase = viewer.recording(|r| r.timebase());
-                let tick = |s: f64| (s * timebase.num() as f64 / timebase.den() as f64) as i64;
-                Window::At(tick(a)..tick(b))
-            }
+            (Some((a, b)), _) => Window::At(tick(a)..tick(b)),
             (None, Some(span)) => span,
             (None, None) => follow.clone(),
         };
@@ -228,6 +234,7 @@ impl Demo {
             state: {
                 let mut state = ViewState::default();
                 state.window = window;
+                state.selection = args.selection.map(|(a, b)| tick(a)..tick(b));
                 state
             },
             faces,
@@ -276,6 +283,11 @@ impl Demo {
                     Window::At(self.state.window.resolve(extent.as_ref(), self.now()))
                 };
             }
+            if let Some((decode, state)) = &mut self.decode {
+                ui.menu_button("⋯", |ui| decode.menu(ui, state))
+                    .response
+                    .on_hover_text("More for the view");
+            }
             if let Some(failure) = self.viewer.failure() {
                 ui.colored_label(
                     self.faces[usize::from(self.night)].palette.attention_ink,
@@ -305,13 +317,14 @@ impl eframe::App for Demo {
         let now = self.now();
         let face = &self.faces[usize::from(self.night)];
         egui::CentralPanel::default().show(ui, |ui| {
-            let tracks = (self.decode.as_ref()).map_or(0.0, |(d, s)| d.tracks_height(s));
+            let tracks = (self.decode.as_ref()).map_or(0.0, |(d, _)| d.tracks_height());
             let height = ui.available_height() - STRIP - SPACE - tracks;
             let graph = match self.trace {
                 Some(trace) => Graph::new(&self.viewer, &mut self.state, &face.palette, trace),
                 None => Graph::lanes_only(&self.viewer, &mut self.state, &face.palette),
             }
             .flag(self.flag)
+            .flag_word("under range")
             .lanes(&self.lanes)
             .include_zero(true)
             .now(now)
@@ -333,6 +346,13 @@ impl eframe::App for Demo {
             );
         });
     }
+}
+
+/// The process's peak resident set, `VmHWM` in /proc/self/status, where the system gives one.
+fn peak_rss() -> Option<String> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find_map(|l| l.strip_prefix("VmHWM:"))?;
+    Some(line.trim().to_owned())
 }
 
 fn main() -> std::process::ExitCode {
@@ -372,6 +392,9 @@ fn main() -> std::process::ExitCode {
         options,
         Box::new(move |cc| Ok(Box::new(Demo::new(cc, &args, faces)?))),
     );
+    if let Some(peak) = peak_rss() {
+        info!(peak, "peak resident set");
+    }
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {

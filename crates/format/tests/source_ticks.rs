@@ -27,13 +27,9 @@ fn source(name: &str, hz: u64) -> Source {
 }
 
 fn kept(from: i64, to: i64, offset: i64) -> Shaping {
-    Shaping {
-        offset: (offset != 0).then(|| Offset {
-            ticks: offset,
-            kind: Offset::DELAY.into(),
-        }),
-        kept: Some(Kept { from, to }),
-    }
+    Shaping::default()
+        .with_offset((offset != 0).then(|| Offset::new(offset, Offset::DELAY.into())))
+        .with_kept(Some(Kept { from, to }))
 }
 
 fn digital(name: &str, source: u32, edges: Vec<i64>, end: i64, shaping: Shaping) -> Channel {
@@ -369,53 +365,34 @@ fn declaration(stretch: Option<Ratio>) -> Declaration {
         from: 0,
         to: 1 << 40,
     });
-    Declaration {
-        timebase: rate(1_000_000),
-        channels: vec![
-            DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Shaping { offset: None, kept },
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
-            DeclaredChannel {
-                name: "V".into(),
-                source_name: "v".into(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: rate(10),
-                    coding: escapement_tickwave_format::header::AnalogCoding::F32,
-                    significant: None,
-                    phase: None,
-                },
-                shaping: Shaping { offset: None, kept },
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+    Declaration::new(
+        rate(1_000_000),
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into())
+                .with_shaping(Shaping::default().with_kept(kept)),
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog(
+                    "V".into(),
+                    rate(10),
+                    escapement_tickwave_format::header::AnalogCoding::F32,
+                ),
+            )
+            .with_source_name("v".into())
+            .with_shaping(Shaping::default().with_kept(kept)),
         ],
-        derived: Vec::new(),
-        sources: vec![s],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 12,
-        requires: Vec::new(),
-    }
+        vec![s],
+    )
+    .with_overview_shift(12)
 }
 
 fn writer(stretch: Option<Ratio>) -> Writer {
     Writer::new(
         declaration(stretch),
-        WriteOptions {
-            level: 3,
-            block_bytes: 1 << 16,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_level(3)
+            .with_block_bytes(1 << 16),
     )
     .unwrap()
 }

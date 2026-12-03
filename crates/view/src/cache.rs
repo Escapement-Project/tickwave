@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use escapement_tickwave_format::decode::{
     Block, BlockChannel, BlockRef, LevelRef, List, OverviewBlock,
@@ -62,6 +62,9 @@ struct Held {
     lru: LruCache<Key, (Entry, usize)>,
     bytes: usize,
     limit: usize,
+    /// The blocks reads that keep nothing decoded, found while a cursor still holds them: a
+    /// window read where a pass reads takes the pass's block, not a decode of its own.
+    passing: HashMap<Key, Weak<Block>>,
 }
 
 /// Decoded blocks, overview blocks and index pages of one file, least recently used out, by
@@ -80,6 +83,7 @@ impl Cache {
                 lru: LruCache::unbounded(),
                 bytes: 0,
                 limit: bytes,
+                passing: HashMap::new(),
             })),
         }
     }
@@ -95,17 +99,50 @@ impl Cache {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The entry for `key`, made by `make` if the cache doesn't hold it. `make` runs without the
-    /// lock, so two threads can make the same entry; both get one.
+    /// The entry for `key`, made by `make` if the cache neither holds it nor finds it passing,
+    /// and not kept: only found while whoever took it holds it.
+    fn pass<E>(
+        &self,
+        key: Key,
+        make: impl FnOnce() -> Result<(Entry, usize), E>,
+    ) -> Result<Entry, E> {
+        {
+            let mut held = self.lock();
+            if let Some((entry, _)) = held.lru.get(&key) {
+                return Ok(entry.clone());
+            }
+            if let Some(block) = held.passing.get(&key).and_then(Weak::upgrade) {
+                return Ok(Entry::Block(block));
+            }
+        }
+        let (entry, _) = make()?;
+        if let Entry::Block(block) = &entry {
+            let mut held = self.lock();
+            held.passing.retain(|_, w| w.strong_count() > 0);
+            held.passing.insert(key, Arc::downgrade(block));
+        }
+        Ok(entry)
+    }
+
+    /// The entry for `key`, made by `make` if the cache doesn't hold it, nor finds it passing.
+    /// `make` runs without the lock, so two threads can make the same entry; both get one.
     pub(crate) fn get_or_make<E>(
         &self,
         key: Key,
         make: impl FnOnce() -> Result<(Entry, usize), E>,
     ) -> Result<Entry, E> {
-        if let Some((entry, _)) = self.lock().lru.get(&key) {
-            return Ok(entry.clone());
-        }
-        let (entry, size) = make()?;
+        let passed = {
+            let mut held = self.lock();
+            if let Some((entry, _)) = held.lru.get(&key) {
+                return Ok(entry.clone());
+            }
+            (held.passing.remove(&key).and_then(|w| w.upgrade()))
+                .map(|block| (block_size(&block), Entry::Block(block)))
+        };
+        let (entry, size) = match passed {
+            Some((size, entry)) => (entry, size),
+            None => make()?,
+        };
         let mut held = self.lock();
         if let Some((_, old)) = held.lru.put(key, (entry.clone(), size)) {
             held.bytes -= old;
@@ -127,6 +164,8 @@ impl Cache {
 pub(crate) struct Reading<'a> {
     pub cancel: &'a std::sync::atomic::AtomicBool,
     pins: RefCell<HashMap<Key, Entry>>,
+    /// Whether the blocks it decodes go into the cache (`Budget::keep`).
+    keep: bool,
 }
 
 impl<'a> Reading<'a> {
@@ -134,7 +173,14 @@ impl<'a> Reading<'a> {
         Self {
             cancel,
             pins: RefCell::new(HashMap::new()),
+            keep: true,
         }
+    }
+
+    /// The same, the blocks it decodes kept in the cache or not.
+    pub fn keeping(mut self, keep: bool) -> Self {
+        self.keep = keep;
+        self
     }
 
     /// The entry for `key`: the one this read took already, else the cache's, else made by
@@ -148,7 +194,10 @@ impl<'a> Reading<'a> {
         if let Some(entry) = self.pins.borrow().get(&key) {
             return Ok(entry.clone());
         }
-        let entry = cache.get_or_make(key, make)?;
+        let entry = match (self.keep, key) {
+            (false, Key::Block(_)) => cache.pass(key, make)?,
+            _ => cache.get_or_make(key, make)?,
+        };
         self.pins.borrow_mut().insert(key, entry.clone());
         Ok(entry)
     }

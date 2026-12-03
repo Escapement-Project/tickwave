@@ -1,5 +1,6 @@
-//! The rendering `swd_canon` and `jtag_canon` share: every item of an analysis by name, sorted by
-//! anchor, kind and discriminator, hashed with FNV-1a.
+//! The rendering `swd_canon` and `jtag_canon` share, and the decoders' expected-output test
+//! (`tests/expected.rs`): every item of an analysis by name, sorted by anchor, kind and
+//! discriminator, hashed with FNV-1a.
 
 #![allow(dead_code)]
 
@@ -134,24 +135,30 @@ impl Names<'_> {
     }
 }
 
+/// Each item analysis `x`'s store holds, rendered by name, in order of anchor, kind name and
+/// discriminator; `up` names the analysis it is stacked on. With each, its kind's name.
+pub fn lines(h: &Host, x: AnalysisId, up: Option<AnalysisId>) -> Vec<(String, String)> {
+    let names = Names {
+        track: h.name(x),
+        def: h.definition(x),
+        up: up.map(|u| (h.name(u), h.definition(u))),
+    };
+    let mut lines: Vec<(Tick, String, u32, String)> = (h.store(x).items().values())
+        .map(|i| {
+            let kind = names.def.schema.kind(i.id.kind).map_or("?", |k| &k.name);
+            (i.id.anchor, kind.to_string(), i.id.disc, names.render(i))
+        })
+        .collect();
+    lines.sort();
+    lines.into_iter().map(|l| (l.1, l.3)).collect()
+}
+
 /// Prints each analysis's counts and the digest of its items rendered by name; `up` names the
 /// analysis each is stacked on.
 pub fn print(h: &Host, analyses: &[(AnalysisId, Option<AnalysisId>)]) {
     for &(x, u) in analyses {
-        let names = Names {
-            track: h.name(x),
-            def: h.definition(x),
-            up: u.map(|u| (h.name(u), h.definition(u))),
-        };
         let store = h.store(x);
-        let mut lines: Vec<(Tick, String, u32, String)> = (store.items().values())
-            .map(|i| {
-                let kind = names.def.schema.kind(i.id.kind).map_or("?", |k| &k.name);
-                (i.id.anchor, kind.to_string(), i.id.disc, names.render(i))
-            })
-            .collect();
-        lines.sort();
-        let lines: Vec<String> = lines.into_iter().map(|l| l.3).collect();
+        let lines: Vec<String> = lines(h, x, u).into_iter().map(|l| l.1).collect();
         let c = store.counts;
         println!(
             "{}: items {} ops {} opens {} sets {} spanned {} extends {} elements {} links {} closes {} incomplete {} peak_open {} lost {} canon {:016x}",

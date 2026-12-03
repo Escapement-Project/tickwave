@@ -3,7 +3,6 @@
 //! writer driven at random. A lane's fallback is the exception: an extend keeps the held one where
 //! what a host draws of it is as it was, and `same` holds a kept one to that rule.
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -87,76 +86,49 @@ fn first1(t: i64) -> i64 {
 /// keeps: to axis tick `to`.
 fn declaration(shift: u8, to: i64) -> Declaration {
     let axis = Ratio::integer(1000).unwrap();
-    let int = |den| {
-        AnalogCoding::Int(IntCoding {
-            scale: Exact::new(1, den),
-            ..IntCoding::new(32, false)
-        })
-    };
+    let int = |den| AnalogCoding::Int(IntCoding::new(32, false).with_scale(Exact::new(1, den)));
     // Source 1's last tick at or before `to`.
-    let kept = |source: u32| Shaping {
-        offset: None,
-        kept: Some(Kept {
+    let kept = |source: u32| {
+        Shaping::default().with_kept(Some(Kept {
             from: 0,
             to: if source == 0 { to } else { 2 * to / 5 },
-        }),
+        }))
     };
-    let analog = |name: &str, source: u32, period: i64, coding| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(period as u64).unwrap(),
-            coding,
-            significant: Some(4),
-            phase: None,
-        },
-        shaping: kept(source),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str, source: u32, period: i64, coding| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog("V".into(), Ratio::integer(period as u64).unwrap(), coding)
+                .with_significant(Some(4)),
+        )
+        .with_source_name(name.to_lowercase())
+        .with_source(source)
+        .with_shaping(kept(source))
     };
-    let digital = |name: &str, source: u32, initial| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source,
-        data: DeclaredKind::Digital { initial },
-        shaping: kept(source),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |name: &str, source: u32, initial| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(initial))
+            .with_source_name(name.to_lowercase())
+            .with_source(source)
+            .with_shaping(kept(source))
     };
-    Declaration {
-        timebase: axis,
-        channels: vec![
+    Declaration::new(
+        axis,
+        vec![
             analog("V", 0, PAIR, int(1000)),
             analog("I", 0, PAIR, int(1_000_000_000)),
             analog("F", 1, STEP, AnalogCoding::F32),
             digital("D0", 0, false),
             digital("D1", 1, true),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![
+        vec![
             SourceHeader::new(SourceFormat::Other("a".into()), axis),
             SourceHeader::new(
                 SourceFormat::Other("b".into()),
                 Ratio::integer(400).unwrap(),
             ),
         ],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: shift,
-        requires: Vec::new(),
-    }
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_overview_shift(shift)
 }
 
 /// A writer driven in random batches: pairs and F's samples in runs that pause and lose
@@ -183,16 +155,15 @@ struct Recorder {
 impl Recorder {
     fn new(seed: u64, to: i64) -> Self {
         let mut r = Random(seed);
-        let options = WriteOptions {
-            level: 1,
-            block_bytes: 32 + r.below(400) as usize,
-            compression: if r.below(2) == 0 {
+        let options = WriteOptions::default()
+            .with_level(1)
+            .with_block_bytes(32 + r.below(400) as usize)
+            .with_compression(if r.below(2) == 0 {
                 Compression::Spread
             } else {
                 Compression::Offload
-            },
-            promise_with_items: true,
-        };
+            })
+            .with_promise_with_items(true);
         let mut w = Writer::new(declaration(3, to), options).unwrap();
         let file = Arc::new(Growing::default());
         file.bytes.lock().unwrap().extend(w.take_output());
@@ -389,12 +360,14 @@ fn same(got: &Answer, held: &Answer, want: &Answer, at: &str) -> usize {
                     samples: s,
                     lost: l,
                     fit: f,
+                    ..
                 },
                 Drawn::Analog {
                     columns: b,
                     samples: t,
                     lost: m,
                     fit: g,
+                    ..
                 },
             ) => {
                 let column = |c: &escapement_tickwave_view::AnalogColumns, k: usize| {
@@ -429,10 +402,12 @@ fn same(got: &Answer, held: &Answer, want: &Answer, at: &str) -> usize {
                 Drawn::Digital {
                     columns: a,
                     gaps: g,
+                    ..
                 },
                 Drawn::Digital {
                     columns: b,
                     gaps: h,
+                    ..
                 },
             ) => {
                 assert_eq!(a.state.len(), b.state.len(), "{at}");
@@ -456,10 +431,29 @@ fn same(got: &Answer, held: &Answer, want: &Answer, at: &str) -> usize {
         (&want.extent, want.revision),
         "{at}"
     );
+    for (i, (x, y)) in got.channels.iter().zip(&want.channels).enumerate() {
+        if let (
+            Drawn::Digital {
+                edges: e,
+                crowded: c,
+                ..
+            },
+            Drawn::Digital {
+                edges: f,
+                crowded: d,
+                ..
+            },
+        ) = (x, y)
+        {
+            assert_eq!(e, f, "{at}, channel {i} of the query: its edges");
+            assert_eq!(c, d, "{at}, channel {i} of the query: its crowded columns");
+        }
+    }
     // Whatever the fields above leave out.
-    let unfallen = |a: &Answer| Answer {
-        fallbacks: Vec::new(),
-        ..a.clone()
+    let unfallen = |a: &Answer| {
+        let mut a = a.clone();
+        a.fallbacks.clear();
+        a
     };
     assert_eq!(unfallen(got), unfallen(want), "{at}");
     kept(got, held, want, at)
@@ -610,7 +604,7 @@ struct Follow {
 fn follow_every_snapshot(
     seeds: std::ops::RangeInclusive<u64>,
     run_one_in: u64,
-) -> (Vec<Follow>, Vec<u32>, Vec<u32>, usize) {
+) -> (Vec<Follow>, Vec<u32>, Vec<u32>, usize, [usize; 2]) {
     let follows = [
         // Columns of 6, 8 and 9 ticks either side of the finest bucket's 8.
         (40, 7, false, Some((I, 13)), 1),
@@ -637,6 +631,7 @@ fn follow_every_snapshot(
     let cancel = AtomicBool::new(false);
     let (mut extended, mut refused) = (vec![0u32; follows.len()], vec![0u32; follows.len()]);
     let mut kept = 0;
+    let mut probed = [0; 2];
     for seed in seeds {
         let mut rec = Recorder::new(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15), 1 << 40);
         rec.run_one_in = run_one_in;
@@ -673,10 +668,17 @@ fn follow_every_snapshot(
                     f.width, f.columns, q.window
                 );
                 let fresh = r.query(&q, &cancel).unwrap();
+                crowded_bound(&fresh, &at);
                 let next = match &held[k] {
                     Some((answer, asked)) => match r.extend(answer, asked, &q, &cancel).unwrap() {
                         Some(e) => {
                             kept += same(&e, answer, &fresh, &at);
+                            for d in &e.channels {
+                                if let Drawn::Digital { edges, crowded, .. } = d {
+                                    probed[0] += usize::from(edges.is_some());
+                                    probed[1] += usize::from(!crowded.is_empty());
+                                }
+                            }
                             extended[k] += 1;
                             e
                         }
@@ -691,14 +693,35 @@ fn follow_every_snapshot(
             }
         }
     }
-    (follows.into(), extended, refused, kept)
+    (follows.into(), extended, refused, kept, probed)
+}
+
+/// A crowded column's bounds hold its own count: the buckets it met stand for at least its
+/// columns' estimate, which a column read from edges in part would add to.
+fn crowded_bound(answer: &Answer, at: &str) {
+    for (i, d) in answer.channels.iter().enumerate() {
+        if let Drawn::Digital {
+            columns, crowded, ..
+        } = d
+        {
+            for (k, dense) in crowded.iter() {
+                assert!(
+                    columns.edges[k] <= dense.edges.1 as f64 + 1e-9,
+                    "{at}, channel {i} of the query, column {k}: {} edges past {dense:?}",
+                    columns.edges[k]
+                );
+            }
+        }
+    }
 }
 
 #[test]
 fn an_extended_answer_is_a_fresh_querys_after_every_snapshot() {
-    let (follows, extended, refused, kept) = follow_every_snapshot(1..=6, 12);
+    let (follows, extended, refused, kept, probed) = follow_every_snapshot(1..=6, 12);
     // A followed window's lanes keep their fallbacks while the extent grows inside `around`.
     assert!(kept > 1000, "{kept} fallbacks kept");
+    // Extended lanes held to a fresh query's with a probe's edges, and with its crowded columns.
+    assert!(probed[0] > 1000 && probed[1] > 1000, "{probed:?}");
     // Every way of following extended at least as many answers as it refused: for a width that
     // grew while the window began at the extent's, for `around`'s start moving on, or for a
     // window moved more than its width.
@@ -723,7 +746,7 @@ fn an_extended_answer_is_a_fresh_querys_after_every_snapshot() {
 /// before it, backing off past each that starts there.
 #[test]
 fn an_extended_answer_is_a_fresh_querys_with_runs_starting_every_other_batch() {
-    let (follows, extended, _, _) = follow_every_snapshot(1..=3, 2);
+    let (follows, extended, _, _, _) = follow_every_snapshot(1..=3, 2);
     for (k, f) in follows.iter().enumerate() {
         assert!(
             extended[k] > 0,
@@ -734,15 +757,97 @@ fn an_extended_answer_is_a_fresh_querys_with_runs_starting_every_other_batch() {
     }
 }
 
+/// Windows of their own, each set once at snapshot 60 a way from the extent's end there and held
+/// still, answered fresh and extended after every snapshot after it, for each of `seeds`: the
+/// extended answer held against the fresh one by `same`. Each window's extends and refusals.
+fn own_windows_every_snapshot(seeds: std::ops::RangeInclusive<u64>) -> Vec<(i64, i64, u32, u32)> {
+    // (from the extent's end, width, columns): columns of 57 1/7 ticks, of 111 1/9 reading the
+    // overview, of 80, under a tick each, a window ahead of the data, and one before tick 0 whose
+    // `around` starts there too.
+    let windows: [(i64, i64, u32); 6] = [
+        (-300, 400, 7),
+        (-1200, 1000, 9),
+        (-10, 50, 60),
+        (0, 640, 8),
+        (500, 3000, 11),
+        (-6000, 273, 13),
+    ];
+    let cancel = AtomicBool::new(false);
+    let mut counts: Vec<(i64, i64, u32, u32)> =
+        windows.iter().map(|&(a, w, _)| (a, w, 0, 0)).collect();
+    for seed in seeds {
+        let mut rec = Recorder::new(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15), 1 << 40);
+        let cache = Cache::new(if seed % 2 == 0 { 0 } else { 1 << 20 });
+        let mut live: Option<Recording> = None;
+        let mut held: Vec<Option<(Answer, Query)>> = windows.iter().map(|_| None).collect();
+        let mut queries: Vec<Option<Query>> = windows.iter().map(|_| None).collect();
+        for n in 0..250u64 {
+            let snapshot = rec.batch();
+            match &mut live {
+                None => {
+                    live =
+                        Some(Recording::live(snapshot, rec.file.clone(), cache.clone()).unwrap());
+                }
+                Some(r) => r.update(snapshot).unwrap(),
+            }
+            let r = live.as_ref().unwrap();
+            let Some(extent) = r.extent() else {
+                continue;
+            };
+            if n < 60 {
+                continue;
+            }
+            for (k, &(from_end, width, columns)) in windows.iter().enumerate() {
+                let q = queries[k].get_or_insert_with(|| {
+                    let start = extent.end + from_end;
+                    let mut q = query(start..start + width, columns, Some((P, 9)));
+                    q.aligned = false;
+                    q
+                });
+                let at = format!(
+                    "seed {seed}, snapshot {n}, {width} ticks in {columns} columns, window {:?}",
+                    q.window
+                );
+                let fresh = r.query(q, &cancel).unwrap();
+                crowded_bound(&fresh, &at);
+                let next = match &held[k] {
+                    Some((answer, asked)) => match r.extend(answer, asked, q, &cancel).unwrap() {
+                        Some(e) => {
+                            same(&e, answer, &fresh, &at);
+                            counts[k].2 += 1;
+                            e
+                        }
+                        None => {
+                            counts[k].3 += 1;
+                            fresh
+                        }
+                    },
+                    None => fresh,
+                };
+                held[k] = Some((next, q.clone()));
+            }
+        }
+    }
+    counts
+}
+
+#[test]
+fn a_window_of_its_own_extended_is_a_fresh_querys_after_every_snapshot() {
+    for (from_end, width, extended, refused) in own_windows_every_snapshot(1..=6) {
+        assert!(
+            extended > 1000 && refused == 0,
+            "{width} ticks from {from_end}: {extended} extended, {refused} refused"
+        );
+    }
+}
+
 /// A live recording of V and I at a pair every 10 ticks to tick 1,990, in blocks of 16 samples,
 /// each item promising its tick, read through `file`, and its writer.
 fn pairs_to_1990(file: &Arc<Growing>) -> (Writer, Recording) {
-    let options = WriteOptions {
-        level: 1,
-        block_bytes: 64,
-        promise_with_items: true,
-        ..WriteOptions::default()
-    };
+    let options = WriteOptions::default()
+        .with_level(1)
+        .with_block_bytes(64)
+        .with_promise_with_items(true);
     // Buckets of 256 ticks, wider than the columns asked of it: they read the samples.
     let mut w = Writer::new(declaration(8, 1 << 40), options).unwrap();
     file.bytes.lock().unwrap().extend(w.take_output());
@@ -830,6 +935,56 @@ fn an_extend_keeps_the_columns_before_the_first_change_and_reads_from_there() {
     rec.query(&q, &cancel).unwrap();
     let all = file.reads.lock().unwrap().len();
     assert!(all > 4 * reads.len(), "{all} against {}", reads.len());
+}
+
+/// A window of its own, not aligned, its columns 400 / 7 ticks: column 12 runs from 1,985 5/7 to
+/// 2,042 6/7, so it holds the last pair, at 1,990.
+#[test]
+fn a_window_of_its_own_keeps_its_columns_before_the_first_change() {
+    let file = Arc::new(Growing::default());
+    let (mut w, mut rec) = pairs_to_1990(&file);
+    let cancel = AtomicBool::new(false);
+    let mut asked = Query::new(1700..2100, 7);
+    asked.channels = vec![I];
+    let mut held = rec.query(&asked, &cancel).unwrap();
+    assert_eq!((held.around.clone(), held.grid.count), (1300..2500, 21));
+    let Drawn::Analog { columns, .. } = &mut held.channels[0] else {
+        panic!("I is analog")
+    };
+    for k in [11, 12] {
+        columns.min[k] = -1.0;
+    }
+    for n in 200..203u64 {
+        w.sample(V, 3300 + n % 7).unwrap();
+        w.sample(I, 1_000_000 + n * 37).unwrap();
+    }
+    w.flush(2021).unwrap();
+    let snapshot = w.snapshot();
+    file.bytes.lock().unwrap().extend(w.take_output());
+    rec.update(snapshot).unwrap();
+    let extended = rec.extend(&held, &asked, &asked, &cancel).unwrap().unwrap();
+    let fresh = rec.query(&asked, &cancel).unwrap();
+    let (Drawn::Analog { columns: e, .. }, Drawn::Analog { columns: f, .. }) =
+        (&extended.channels[0], &fresh.channels[0])
+    else {
+        panic!("I is analog")
+    };
+    assert_eq!(e.min[11], -1.0, "kept");
+    assert_ne!(f.min[11], -1.0);
+    assert_eq!(
+        &e.min[12..],
+        &f.min[12..],
+        "worked out again from column 12"
+    );
+    assert_eq!(&e.max, &f.max);
+    let mut moved = asked.clone();
+    moved.window = 1701..2101;
+    assert!(
+        rec.extend(&held, &asked, &moved, &cancel)
+            .unwrap()
+            .is_none(),
+        "moved by a tick: its columns sit at other ticks"
+    );
 }
 
 #[test]
@@ -940,12 +1095,9 @@ struct Lagging {
 impl Lagging {
     fn new(seed: u64) -> Self {
         let mut r = Random(seed);
-        let options = WriteOptions {
-            level: 1,
-            block_bytes: 32 + r.below(200) as usize,
-            compression: Compression::Spread,
-            promise_with_items: false,
-        };
+        let options = WriteOptions::default()
+            .with_level(1)
+            .with_block_bytes(32 + r.below(200) as usize);
         let mut w = Writer::new(declaration(3, 1 << 40), options).unwrap();
         let file = Arc::new(Growing::default());
         file.bytes.lock().unwrap().extend(w.take_output());
@@ -1084,6 +1236,7 @@ fn follow_lagging(v_lags: bool) {
                 let q = query(followed(&extent, width, 0), columns, Some((F, 7)));
                 let at = format!("seed {seed}, snapshot {n}, {width} ticks in {columns} columns");
                 let fresh = r.query(&q, &cancel).unwrap();
+                crowded_bound(&fresh, &at);
                 let next = match &held[k] {
                     Some((answer, asked)) => match r.extend(answer, asked, &q, &cancel).unwrap() {
                         Some(e) => {
@@ -1139,6 +1292,7 @@ fn a_fallback_is_read_again_where_the_extent_grows_outside_around() {
         for (k, w) in windows.iter().enumerate() {
             let q = query(w.clone(), 10, None);
             let fresh = r.query(&q, &cancel).unwrap();
+            crowded_bound(&fresh, &format!("snapshot {n}, window {w:?}"));
             let next = match &held[k] {
                 Some((answer, asked)) => {
                     let e = r.extend(answer, asked, &q, &cancel).unwrap();
@@ -1196,12 +1350,10 @@ fn a_kept_fallback_is_cut_where_around_cuts_it_now() {
 #[test]
 fn a_fallback_whose_extent_ends_before_around_is_read_again() {
     let file = Arc::new(Growing::default());
-    let options = WriteOptions {
-        level: 1,
-        block_bytes: 64,
-        promise_with_items: true,
-        ..WriteOptions::default()
-    };
+    let options = WriteOptions::default()
+        .with_level(1)
+        .with_block_bytes(64)
+        .with_promise_with_items(true);
     let mut w = Writer::new(declaration(3, 1 << 40), options).unwrap();
     file.bytes.lock().unwrap().extend(w.take_output());
     let pairs = |w: &mut Writer, from: i64, n: u64| {

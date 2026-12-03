@@ -2,7 +2,6 @@
 //! wanted for the whole process, and a test running beside this one, with no subscriber, would
 //! settle it for spans this one has not reached yet.
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -45,51 +44,34 @@ impl tracing::Subscriber for Spans {
 /// 10 ms.
 fn recording() -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let digital = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |name: &str| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
     };
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![
-            DeclaredChannel {
-                name: "I".into(),
-                source_name: "i".into(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    unit: "A".into(),
-                    period: Ratio::integer(1000).unwrap(),
-                    coding: AnalogCoding::Int(IntCoding {
-                        scale: Exact::new(1, 1_000_000_000),
-                        ..IntCoding::new(32, false)
-                    }),
-                    significant: Some(4),
-                    phase: None,
-                },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+        vec![
+            DeclaredChannel::new(
+                "I".into(),
+                DeclaredKind::analog(
+                    "A".into(),
+                    Ratio::integer(1000).unwrap(),
+                    AnalogCoding::Int(
+                        IntCoding::new(32, false).with_scale(Exact::new(1, 1_000_000_000)),
+                    ),
+                )
+                .with_significant(Some(4)),
+            )
+            .with_source_name("i".into()),
             digital("DIO0"),
             digital("DIO1"),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("verge-energy".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 20,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(20);
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     w.run(0, 0, 0).unwrap();
     for i in 0..2000u64 {

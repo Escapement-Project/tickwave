@@ -15,6 +15,7 @@ import {
   fillRuns,
   firstAt,
   IDENTITY,
+  isAbort,
   named,
   placeAfter,
   SAMPLES_PER_RUN,
@@ -33,15 +34,19 @@ import {
   type Samples,
   type SourceHeader,
 } from "../source.ts";
-import type { CoreAnnotation, StoredView } from "../annotations.ts";
+import type { Analysis, CoreAnnotation, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
-import { join, type Bytes } from "./bytes.ts";
+import { HttpBytes, join, type Bytes } from "./bytes.ts";
 import { handJson } from "./hand.ts";
 import { FIRST_READ } from "./protocol.ts";
+
+/** The length of the magic a recording starts with. */
+const MAGIC_LEN = 8;
 
 /** What the opened recording needs from the wasm-bindgen module. */
 export interface WasmApi {
   footerStart(tail: Uint8Array, fileLen: number): number;
+  cutOff(head: Uint8Array, tail: Uint8Array): boolean;
   Recording: new (tail: Uint8Array, fileLen: number, maxDecoded?: number) => WasmRecording;
 }
 
@@ -246,6 +251,12 @@ export interface AnnotationsRead {
   /** The roles and the stored view the bundle declares, whole before any part is read. */
   readonly roles: Role[];
   readonly view: StoredView | null;
+  /** The analyses the bundle's `[[decode]]` tables give, whole before any part is read. */
+  readonly analyses: Analysis[];
+  /** The hand-written file's aliases of decoded items, each at the index it takes in `list`. */
+  readonly pending: Waiting[];
+  /** The bundle's generators' names, which no analysis takes, whole before any part is read. */
+  readonly generators: string[];
 }
 
 /** The generator a bundled file's first line names, where it is a generator file's head. */
@@ -308,54 +319,54 @@ function afterTask(f: () => void): void {
 interface Flight {
   readonly keys: readonly string[];
   readonly result: Promise<Map<string, Sized>>;
-  readonly controller: AbortController;
-  waiters: number;
 }
 
 /**
  * Ranges of one recording read and made into what a request wants, each kept in the cache under its
  * key. The ranges every request asks for in one turn are read together, and those lying close share
  * one read: a view asks for each of its channels apart, and Chromium starts a request to a URL only
- * once the one before it has its answer. An abort stops waiting at once, and stops a read no other
- * request waits on.
+ * once the one before it has its answer. A read in flight is shared by every request for its
+ * ranges. An abort stops waiting at once and leaves the read going, so a window that takes the
+ * place of an aborted one finds its bytes in flight or in the cache, not read twice.
  */
 class Reader {
   readonly #bytes: Bytes;
   readonly #flights = new Map<string, Flight>();
   /** The ranges asked for and not yet read, by key, until the turn ends. */
   readonly #queued = new Map<string, Want<Sized>>();
-  #turn: Promise<void> | null = null;
+  #turn: Promise<Map<string, Flight>> | null = null;
 
   constructor(bytes: Bytes) {
     this.#bytes = bytes;
   }
 
-  /** Resolves once the ranges queued in this turn are in flight. */
-  #flush(): Promise<void> {
+  /** Resolves, once the ranges queued in this turn are in flight, with each one's flight by key. */
+  #flush(): Promise<Map<string, Flight>> {
     this.#turn ??= new Promise((resolve) =>
       afterTask(() => {
         this.#turn = null;
         const order = [...this.#queued.values()].sort((a, b) => a.from - b.from);
         this.#queued.clear();
+        const flown = new Map<string, Flight>();
         for (let i = 0; i < order.length; ) {
           let j = i + 1;
           let to = order[i].to;
           while (j < order.length && order[j].from - to <= JOIN) to = Math.max(to, order[j++].to);
-          this.#fly(order.slice(i, j));
+          const f = this.#fly(order.slice(i, j));
+          for (const k of f.keys) flown.set(k, f);
           i = j;
         }
-        resolve();
+        resolve(flown);
       }),
     );
     return this.#turn;
   }
 
   #fly(wants: readonly Want<Sized>[]): Flight {
-    const controller = new AbortController();
     const from = wants[0].from;
     const to = Math.max(...wants.map((w) => w.to));
     const result = (async () => {
-      const bytes = await this.#bytes.read(from, to, controller.signal);
+      const bytes = await this.#bytes.read(from, to);
       if (bytes.length !== to - from) throw new Error(`${this.#bytes.name}: the file ends before byte ${to}`);
       const out = new Map<string, Sized>();
       for (const w of wants) {
@@ -365,7 +376,7 @@ class Reader {
       }
       return out;
     })();
-    const flight: Flight = { keys: wants.map((w) => w.key), result, controller, waiters: 0 };
+    const flight: Flight = { keys: wants.map((w) => w.key), result };
     for (const k of flight.keys) this.#flights.set(k, flight);
     result.then(
       () => this.#land(flight),
@@ -374,7 +385,8 @@ class Reader {
     return flight;
   }
 
-  /** Takes a flight off the board, so the next request for its ranges starts afresh. */
+  /** Takes a flight off the board once it lands: its ranges are in the cache, or a failed read is
+   * tried afresh by the next request for them. */
   #land(flight: Flight): void {
     for (const k of flight.keys) if (this.#flights.get(k) === flight) this.#flights.delete(k);
   }
@@ -384,66 +396,37 @@ class Reader {
     if (signal?.aborted) throw aborted();
     const got = new Map<string, T>();
     const joined = new Set<Flight>();
-    let fresh = new Map<string, Want<T>>();
-    const sort = (w: Want<T>) => {
+    const fresh = new Map<string, Want<T>>();
+    for (const w of wants) {
+      if (got.has(w.key) || fresh.has(w.key)) continue;
       const cached = cache.get(w.key) as T | undefined;
       const flying = this.#flights.get(w.key);
       if (cached) got.set(w.key, cached);
       else if (flying) joined.add(flying);
-      else return true;
-      return false;
-    };
-    for (const w of wants) if (!got.has(w.key) && !fresh.has(w.key) && sort(w)) fresh.set(w.key, w);
-    // A range another request's abort took off the board before this one joined it is asked for
-    // again in the next turn.
-    while (fresh.size > 0) {
+      else fresh.set(w.key, w);
+    }
+    if (fresh.size > 0) {
       for (const [k, w] of fresh) if (!this.#queued.has(k)) this.#queued.set(k, w);
-      await this.#flush();
-      if (signal?.aborted) {
-        for (const k of fresh.keys()) {
-          const f = this.#flights.get(k);
-          if (f && f.waiters === 0) {
-            this.#land(f);
-            f.controller.abort();
-          }
-        }
-        throw aborted();
-      }
-      const again = new Map<string, Want<T>>();
-      for (const [k, w] of fresh) if (sort(w)) again.set(k, w);
-      fresh = again;
+      const flown = await this.#flush();
+      if (signal?.aborted) throw aborted();
+      for (const k of fresh.keys()) joined.add(flown.get(k)!);
     }
     if (joined.size > 0) {
-      for (const f of joined) f.waiters++;
-      // An aborted read must not be joined by a later request, so it lands as it aborts.
-      const leave = () => {
-        for (const f of joined) {
-          if (--f.waiters > 0) continue;
-          this.#land(f);
-          f.controller.abort();
-        }
-      };
-      try {
-        const results = await new Promise<Map<string, Sized>[]>((resolve, reject) => {
-          const onAbort = () => reject(aborted());
-          signal?.addEventListener("abort", onAbort, { once: true });
-          Promise.all([...joined].map((f) => f.result)).then(
-            (r) => {
-              signal?.removeEventListener("abort", onAbort);
-              resolve(r);
-            },
-            (e) => {
-              signal?.removeEventListener("abort", onAbort);
-              reject(e);
-            },
-          );
-        });
-        for (const m of results) for (const [k, v] of m) got.set(k, v as T);
-      } catch (e) {
-        leave();
-        throw e;
-      }
-      for (const f of joined) f.waiters--;
+      const results = await new Promise<Map<string, Sized>[]>((resolve, reject) => {
+        const onAbort = () => reject(aborted());
+        signal?.addEventListener("abort", onAbort, { once: true });
+        Promise.all([...joined].map((f) => f.result)).then(
+          (r) => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve(r);
+          },
+          (e) => {
+            signal?.removeEventListener("abort", onAbort);
+            reject(e);
+          },
+        );
+      });
+      for (const m of results) for (const [k, v] of m) got.set(k, v as T);
     }
     return wants.map((w) => got.get(w.key)!);
   }
@@ -493,6 +476,7 @@ export class Opened {
   readonly #rec: WasmRecording;
   readonly #id = nextId++;
   readonly #reader: Reader;
+  readonly #bytes: Bytes;
   readonly #name: string;
   /** Each channel's and derived channel's mapping to the axis, and its start in source ticks. */
   readonly #maps: Mapping[];
@@ -508,6 +492,7 @@ export class Opened {
   private constructor(rec: WasmRecording, fileLength: number, bytes: Bytes) {
     this.#rec = rec;
     this.#reader = new Reader(bytes);
+    this.#bytes = bytes;
     this.#name = bytes.name;
     this.header = JSON.parse(rec.header) as Header;
     const h = this.header;
@@ -625,6 +610,7 @@ export class Opened {
       sources: h.sources,
       ...(h.meta && { meta: h.meta }),
       ...(rec.bundleRange().length > 0 && { bundled: true }),
+      ...(rec.decodeRecorded() && { decodeRecorded: true }),
     };
   }
 
@@ -640,7 +626,17 @@ export class Opened {
         throw notRecording(e);
       }
     };
-    for (let from = size - tail.length, need = footerStart(tail); need < from; from = size - tail.length, need = footerStart(tail)) {
+    let first: number;
+    try {
+      first = api.footerStart(tail, size);
+    } catch (e) {
+      // A recording's start with no trailer at its end was cut off, and a repair finishes it. A
+      // start that doesn't read leaves the trailer's refusal to say what it can.
+      const head = tail.length >= size ? tail : await bytes.read(0, Math.min(MAGIC_LEN, size), signal).catch((r: unknown) => (isAbort(r) ? Promise.reject(r) : null));
+      if (head && api.cutOff(head, tail)) throw named("TickwaveUnfinished", `${bytes.name}: the recording has no footer: it was cut off, or is still being written`);
+      throw notRecording(e);
+    }
+    for (let from = size - tail.length, need = first; need < from; from = size - tail.length, need = footerStart(tail)) {
       const more = await bytes.read(need, from, signal);
       if (more.length !== from - need) throw new Error(`${bytes.name}: the file changed while it was read`);
       tail = join(more, tail);
@@ -652,6 +648,14 @@ export class Opened {
       throw notRecording(e);
     }
     return new Opened(rec, size, bytes);
+  }
+
+  /** A copy of the file's end as the open read it, `[from, size)`, for the decode worker to take
+   * in place of reading it again; null for a local file. */
+  tail(): { from: number; bytes: Uint8Array; size: number } | null {
+    const end = this.#bytes instanceof HttpBytes ? this.#bytes.end : null;
+    // What it holds of the end runs to the file's last byte.
+    return end && { from: end.from, bytes: end.bytes.slice(), size: end.from + end.bytes.length };
   }
 
   /** Overview channel `o`'s levels' shifts, finest first, its strip's last. */
@@ -1178,24 +1182,50 @@ export class Opened {
       if (hand.length !== 1) throw new Error(`${this.#name}: the bundled sidecar has ${hand.length} TOML files, not one`);
       const { json } = handJson(files[hand[0]], hand[0]);
       const names = Object.keys(files).filter((n) => n !== hand[0]);
-      const texts = names.map((n) => files[n]);
-      const refs = new Set<string>();
-      const entries: unknown = (JSON.parse(json) as { annotation?: unknown }).annotation;
-      for (const a of Array.isArray(entries) ? entries : []) if (a && typeof a === "object" && typeof a.ref === "string") refs.add(a.ref);
-      // The files' order and which are kept come from resolving the file apart, refs aside.
-      const apart = JSON.parse(this.#rec.resolveBundled(json, names, texts, "[]")) as { files: { name: string; kept: boolean }[] };
-      const rank = new Map(apart.files.map((f, i) => [f.name, f.kept ? i + 1 : null]));
-      const ranks = new Map<string, number | null>();
-      for (const name of names) {
-        const source = generatorOf(files[name]);
-        if (source === null) continue;
-        if (ranks.has(source)) throw new Error(`${this.#name}: the annotation bundle holds two files of generator ${JSON.stringify(source)}`);
-        ranks.set(source, rank.get(name) ?? null);
-      }
-      return { hand: json, refs, names, texts, ranks };
+      return this.#withHand(json, names, names.map((n) => files[n]));
     })();
     this.#bundleRead.catch(() => (this.#bundleRead = null));
     return this.#bundleRead;
+  }
+
+  /** The bundle as reading annotations needs it, with `json` its hand-written file: the full ids
+   * that file's refs name, and each generator's file's rank in the order it includes them. */
+  #withHand(json: string, names: string[], texts: string[]): BundleRead {
+    const refs = new Set<string>();
+    const entries: unknown = (JSON.parse(json) as { annotation?: unknown }).annotation;
+    for (const a of Array.isArray(entries) ? entries : []) if (a && typeof a === "object" && typeof a.ref === "string") refs.add(a.ref);
+    // The files' order and which are kept come from resolving the file apart, refs aside.
+    const apart = JSON.parse(this.#rec.resolveBundled(json, names, texts, "[]")) as { files: { name: string; kept: boolean }[] };
+    const rank = new Map(apart.files.map((f, i) => [f.name, f.kept ? i + 1 : null]));
+    const ranks = new Map<string, number | null>();
+    names.forEach((name, i) => {
+      const source = generatorOf(texts[i]);
+      if (source === null) return;
+      if (ranks.has(source)) throw new Error(`${this.#name}: the annotation bundle holds two files of generator ${JSON.stringify(source)}`);
+      ranks.set(source, rank.get(name) ?? null);
+    });
+    return { hand: json, refs, names, texts, ranks };
+  }
+
+  /** The bundled sidecar's hand-written file, by name; null for a recording that bundles none. */
+  async bundleHand(signal?: AbortSignal): Promise<{ name: string; text: string } | null> {
+    const files = await this.bundle(signal);
+    if (!files) return null;
+    const hand = Object.keys(files).filter((n) => n.endsWith(".toml"));
+    if (hand.length !== 1) throw new Error(`${this.#name}: the bundled sidecar has ${hand.length} TOML files, not one`);
+    return { name: hand[0], text: files[hand[0]] };
+  }
+
+  /** The annotations of a sidecar whose hand-written file is `text` and whose includes are the
+   * bundle's files, each with every annotation part's lines, read as the bundled sidecar's own
+   * are: a file it includes that the bundle doesn't hold is among the problems. Null for a
+   * recording that bundles none. */
+  async textAnnotations(text: string, signal?: AbortSignal): Promise<AnnotationsRead | null> {
+    const b = await this.#readBundle();
+    if (!b) return null;
+    const { json } = handJson(text, "the TOML file");
+    await this.annotations(null, signal);
+    return this.#gathered(this.#withHand(json, b.names, b.texts));
   }
 
   /**
@@ -1270,14 +1300,21 @@ export class Opened {
     const targets = complete ? generated.filter((g) => b.refs.has(g.a.id)).map((g) => g.a) : [];
     const apart = JSON.parse(this.#rec.resolveBundled(b.hand, b.names, b.texts, JSON.stringify(targets))) as {
       annotations: { place: number; annotation: CoreAnnotation }[];
+      pending: Waiting[];
+      analyses: Analysis[];
+      generators: string[];
       problems: string[];
       notes: string[];
       roles: Role[];
       view: StoredView | null;
     };
     if (complete) problems.push(...apart.problems);
-    const hand = apart.annotations.sort((x, y) => x.place - y.place).map((h) => h.annotation);
-    return { list: [...hand, ...generated.map((g) => g.a)], problems, notes: [...apart.notes, ...notes], complete, roles: apart.roles, view: apart.view };
+    const placed = apart.annotations.sort((x, y) => x.place - y.place);
+    const hand = placed.map((h) => h.annotation);
+    // From its place in the hand-written file to the index it takes in the list, as a sidecar
+    // resolved whole gives it.
+    const pending = apart.pending.map((w, before) => ({ place: placed.filter((h) => h.place < w.place).length + before, alias: w.alias }));
+    return { list: [...hand, ...generated.map((g) => g.a)], problems, notes: [...apart.notes, ...notes], complete, roles: apart.roles, view: apart.view, analyses: apart.analyses, pending, generators: apart.generators };
   }
 
   /** Resolves a sidecar (the hand-written file as JSON, and the files it includes) against this recording. */

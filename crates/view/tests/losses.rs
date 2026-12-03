@@ -43,56 +43,32 @@ const PAST: usize = 4;
 
 fn declaration() -> Declaration {
     let timebase = Ratio::integer(1000).unwrap();
-    let analog = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: String::new(),
-            period: Ratio::integer(10).unwrap(),
-            coding: AnalogCoding::Int(IntCoding::new(16, false)),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                String::new(),
+                Ratio::integer(10).unwrap(),
+                AnalogCoding::Int(IntCoding::new(16, false)),
+            ),
+        )
+        .with_source_name(name.to_lowercase())
     };
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("V"),
             analog("I"),
-            DeclaredChannel {
-                name: "DIO0".into(),
-                source_name: "dio0".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("DIO0".into(), DeclaredKind::digital(false))
+                .with_source_name("dio0".into()),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: String::new(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("crafted".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+    )
+    .with_derived(vec![Derived::multiply("P", "", "I", "V")])
+    .with_overview_shift(4)
 }
 
 /// Each channel's `(lost_before, lost_after)`, one past the last included.
@@ -117,12 +93,10 @@ fn expected(before: u64, after: u64) -> Vec<(u64, u64)> {
 fn an_analog_channels_losses_at_either_end_read_live_and_finished() {
     let mut w = Writer::new(
         declaration(),
-        WriteOptions {
-            level: 3,
-            block_bytes: 64,
-            promise_with_items: true,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_level(3)
+            .with_block_bytes(64)
+            .with_promise_with_items(true),
     )
     .unwrap();
     let file = Arc::new(Growing::default());
@@ -156,10 +130,7 @@ fn an_analog_channels_losses_at_either_end_read_live_and_finished() {
         .finish(
             500,
             &[500],
-            Finish {
-                lost_after: BTreeMap::from([(V, AFTER), (I, AFTER)]),
-                ..Finish::default()
-            },
+            Finish::default().with_lost_after(BTreeMap::from([(V, AFTER), (I, AFTER)])),
         )
         .unwrap();
     let mut bytes = file.0.lock().unwrap().clone();
@@ -204,12 +175,10 @@ fn pale(r: &Recording, extent: std::ops::Range<i64>) -> (Vec<std::ops::Range<i64
 fn the_spans_lost_at_either_end_are_pale_and_unmeasured() {
     let mut w = Writer::new(
         declaration(),
-        WriteOptions {
-            level: 3,
-            block_bytes: 64,
-            promise_with_items: true,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_level(3)
+            .with_block_bytes(64)
+            .with_promise_with_items(true),
     )
     .unwrap();
     let file = Arc::new(Growing::default());
@@ -231,15 +200,29 @@ fn the_spans_lost_at_either_end_are_pale_and_unmeasured() {
         (lost.len(), lost.first(), pale_at),
         (1, Some(&(0..30)), vec![0, 10, 20])
     );
+    // The column from the loss's end holds none of it, though the quotient there over this grid,
+    // 34 / (34 / 7), is 7.000000000000001 and its edge 30.0: only the column before it is pale.
+    let a = live
+        .query(
+            &{
+                let mut query = Query::new(30..64, 7);
+                query.channels = vec![V];
+                query
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    let Drawn::Analog { columns, .. } = &a.channels[0] else {
+        panic!("V is analog")
+    };
+    assert_eq!(a.grid.x0 + 7.0 * a.grid.per, 30.0);
+    assert_eq!(&columns.pale[5..9], [true, true, false, false]);
     // The 5 lost after the last, places 40 to 44: ticks 430 to 480.
     let finished = w
         .finish(
             500,
             &[500],
-            Finish {
-                lost_after: BTreeMap::from([(V, AFTER), (I, AFTER)]),
-                ..Finish::default()
-            },
+            Finish::default().with_lost_after(BTreeMap::from([(V, AFTER), (I, AFTER)])),
         )
         .unwrap();
     let mut bytes = file.0.lock().unwrap().clone();

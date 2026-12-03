@@ -1,12 +1,15 @@
 //! `tickwave`: convert captures into tickwave's recording format, describe a recording, check one
-//! against its source, repair one cut off before its end, re-cut one into full-size blocks, and
-//! open one in the browser.
+//! against its source, repair one cut off before its end, re-cut one into full-size blocks, run
+//! protocol decoders over one, and open one in the browser.
 
+mod check;
+mod decode;
 mod open;
+mod record;
 
 use std::cell::RefCell;
 use std::fs;
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,14 +20,16 @@ use clap::{Args, Parser, Subcommand};
 use escapement_tickwave_format::annotations::{self, Included};
 use escapement_tickwave_format::bundle::Tail;
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer, Index};
-use escapement_tickwave_format::header::{AnalogCoding, ChannelKind, Header, MAGIC, Op};
+use escapement_tickwave_format::header::{
+    AnalogCoding, ChannelKind, Header, MAGIC, Op, TRAILER_LEN,
+};
 use escapement_tickwave_format::model::{RateOrigin, Recording, SourceFormat};
 use escapement_tickwave_format::recut::{RecutError, Recutter};
 use escapement_tickwave_format::repair::{RepairError, Repairer};
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_format::verify::verify_limited;
 use escapement_tickwave_format::writer::{
-    Bundle, Compression, Finished, WriteOptions, generator_file,
+    Bundle, Compression, Finished, MAX_TARGET, WriteOptions, generator_file,
 };
 use escapement_tickwave_import::convert::{
     self, Keep, Pass, Progress, Settings, Step, counted, select, set_units,
@@ -44,11 +49,14 @@ use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
+/// The most `--block-kib` takes: the writer's largest block size target, in KiB.
+const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
+
 #[derive(Parser)]
 #[command(
     name = "tickwave",
     version,
-    about = "Convert, describe, verify, repair, re-cut and open tickwave recordings"
+    about = "Convert, describe, verify, repair, re-cut, decode and open tickwave recordings"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -135,26 +143,89 @@ enum Command {
         /// The zstd level.
         #[arg(long, default_value_t = 19)]
         level: i32,
-        /// The decoded size each block aims for, in KiB: at most 65,536, what a reader holds by
-        /// default.
-        #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=65_536))]
+        /// The decoded size each block aims for, in KiB: at most 2048, half the most a block
+        /// holds.
+        #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
         block_kib: u32,
         #[command(flatten)]
         and_open: AndOpen,
     },
     /// Write a copy of a recording with its sidecar's files inside, for a single-file share. The
-    /// sidecar is checked first.
+    /// sidecar is checked first. The copy holds no decode record.
     Bundle {
         recording: PathBuf,
         /// The hand-written TOML file. Its includes are read from beside it.
         sidecar: PathBuf,
-        #[arg(short, long)]
-        output: PathBuf,
+        #[arg(
+            short,
+            long,
+            required_unless_present = "check",
+            conflicts_with = "check"
+        )]
+        output: Option<PathBuf>,
+        /// Write nothing: compare the recording with the copy bundling it with the sidecar would
+        /// write, leaving out both files' auxiliary records, such as a decode record. Exits with
+        /// status 0 where they are alike, and 3 where they differ, saying where. Any other
+        /// problem, such as a sidecar that fails its check, exits with status 1.
+        #[arg(long)]
+        check: bool,
     },
     /// Work with a recording's sidecar annotations.
     Annotations {
         #[command(subcommand)]
         command: AnnotationsCommand,
+    },
+    /// Run protocol decoders over a recording, from its start, and count the items of each kind
+    /// they decode, or with --json write each item out. With --record, write what they decode into
+    /// the recording as its decode record; with --check, say whether the one it holds is current.
+    Decode {
+        recording: PathBuf,
+        /// A recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels or
+        /// the analysis it reads. Without it or --sidecar, the tables of the sidecar bundled in the
+        /// recording.
+        #[arg(long, conflicts_with = "sidecar")]
+        recipe: Option<PathBuf>,
+        /// A sidecar's hand-written TOML file, whose `[[decode]]` tables to run. Its includes are
+        /// read from beside it, and it is checked against the recording first.
+        #[arg(long)]
+        sidecar: Option<PathBuf>,
+        /// Only these kinds of item, separated by commas, each `<kind>` of any analysis or
+        /// `<analysis>/<kind>`. Analyses that none of them needs are not run.
+        #[arg(long, value_delimiter = ',', value_name = "KINDS")]
+        kinds: Vec<String>,
+        /// Only items that end after this time on the recording's axis: a whole number of its
+        /// ticks, or a decimal with a unit, such as 1.5ms.
+        #[arg(long, value_name = "TIME")]
+        from: Option<String>,
+        /// Only items that start before this time. The decoders stop once each of those has
+        /// closed.
+        #[arg(long, value_name = "TIME")]
+        to: Option<String>,
+        /// Write one JSON object a line for each item, in the order the items close: its
+        /// citation, kind, span in axis ticks, label, fields, links, who drives the line, and
+        /// its kind's measure as an inset shows it.
+        #[arg(long)]
+        json: bool,
+        /// Decode the whole recording and write its decode record into it, in place: its
+        /// summaries, how many items start where, and checkpoints, from which a view decodes any
+        /// stretch at once. Where the record it holds gives the same result already, the file is
+        /// left as it is.
+        #[arg(long, conflicts_with_all = ["check", "kinds", "from", "to", "json"])]
+        record: bool,
+        /// With --record: write a copy with the record here instead, leaving the recording as it
+        /// is.
+        #[arg(short, long, requires = "record")]
+        output: Option<PathBuf>,
+        /// Write nothing: exit with status 0 where the recording's decode record is current for
+        /// these tables and this version's decoders; 3 where it is missing or stale, its stamps
+        /// differing from what the tables bind, naming the analysis; and 4 where its stamps match
+        /// and a part of it doesn't read, broken. Any other problem exits with status 1.
+        #[arg(long, conflicts_with_all = ["kinds", "from", "to", "json"])]
+        check: bool,
+        /// With --check: also decode the whole recording again and compare the result with the
+        /// record's, exiting with status 4 where the versions match and the results differ.
+        #[arg(long, requires = "check", conflicts_with_all = ["kinds", "from", "to", "json"])]
+        full: bool,
     },
     /// Finish a recording cut off before its footer, by a crash, a power cut or a full disk: a
     /// copy with every whole record and a footer for them. Each annotation generator's file goes
@@ -177,9 +248,9 @@ enum Command {
         input: PathBuf,
         #[arg(short, long)]
         output: PathBuf,
-        /// The decoded size each block aims for, in KiB: at most 65,536, what a reader holds by
-        /// default.
-        #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=65_536))]
+        /// The decoded size each block aims for, in KiB: at most 2048, half the most a block
+        /// holds.
+        #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
         block_kib: u32,
         /// The zstd level.
         #[arg(long, default_value_t = 19)]
@@ -256,6 +327,28 @@ enum AnnotationsCommand {
         /// Print the resolved annotations as JSON.
         #[arg(long)]
         json: bool,
+        /// Bind the sidecar's [[decode]] tables and resolve each alias of a decoded item with its
+        /// item: its span, label, measure and values. Summaries come from the recording's decode
+        /// record and other items from its nearest checkpoint. Where the record is missing, stale
+        /// for these tables and this version's decoders, or broken, it decodes the whole recording
+        /// instead and reports the record as a problem. Where that is the only one, it exits with
+        /// status 3 for a missing or stale record and 4 for a broken one.
+        #[arg(long)]
+        decode: bool,
+        /// Check that the decoded item a page cites directly exists and is of the kind its
+        /// citation names, as `<analysis>/<kind>/<anchor>`. Give it once for each citation. Decodes
+        /// as --decode does. With --json, prints an object of the annotations and each citation's
+        /// kind and span.
+        #[arg(long, value_name = "CITATION")]
+        cite: Vec<String>,
+        /// Decode as --decode does, then resolve each alias and citation again by a pass from the
+        /// start of the recording, and compare the two items whole: span, parent, status, fields,
+        /// links and parts, though not elements, which the decode record and the check keep none
+        /// of. Exits with status 4 where they differ, naming the citation and the first
+        /// difference. Without a current decode record there is nothing to compare, and it exits
+        /// as --decode does.
+        #[arg(long)]
+        full: bool,
     },
 }
 
@@ -314,21 +407,18 @@ enum Source {
 struct Common {
     #[arg(long)]
     title: Option<String>,
-    /// Free metadata, as `<key>=<value>`, such as `probe=verge`.
+    /// Free metadata, as `<key>=<value>`, such as `firmware=verge`.
     #[arg(long = "meta", value_parser = pair)]
     meta: Vec<(String, String)>,
     /// The zstd level.
     #[arg(long, default_value_t = 19)]
     level: i32,
-    /// The decoded size each block aims for, in KiB: at most 65,536, what a reader holds by default.
-    #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=65_536))]
+    /// The decoded size each block aims for, in KiB: at most 2048, half the most a block holds.
+    #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
     block_kib: u32,
     /// An analog channel's unit, as `<name>=<unit>`, where the source does not state one.
     #[arg(long = "unit", value_parser = pair)]
     units: Vec<(String, String)>,
-    /// Store analog values as f32 even where exact integer codes reproduce them.
-    #[arg(long)]
-    no_codes: bool,
     /// Move a channel along the time axis, as `<name>=<time>`, such as `SWCLK=-40ns`. A positive
     /// time moves it later. The name is the one stored, after --channel. The time is the source's:
     /// a whole number of its ticks, or a decimal with a unit (s, ms, us, ns, ps), within 0.01 of a
@@ -429,12 +519,31 @@ fn main() -> std::process::ExitCode {
         {
             std::process::ExitCode::SUCCESS
         }
+        // The problems are printed already: the status tells this one from the rest.
+        Err(e) if e.downcast_ref::<check::OnlyNoRecord>().is_some() => {
+            std::process::ExitCode::from(check::NO_RECORD_EXIT)
+        }
+        Err(e) if let Some(&Exit(status)) = e.downcast_ref::<Exit>() => {
+            std::process::ExitCode::from(status)
+        }
         Err(e) => {
             eprintln!("Error: {e:?}");
             std::process::ExitCode::FAILURE
         }
     }
 }
+
+/// A command that has said what it found, and ends with this exit status.
+#[derive(Debug)]
+pub struct Exit(pub u8);
+
+impl std::fmt::Display for Exit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exit status {}", self.0)
+    }
+}
+
+impl std::error::Error for Exit {}
 
 fn run() -> Result<()> {
     let indicatif = IndicatifLayer::new();
@@ -590,15 +699,76 @@ fn execute(command: Command, max: usize) -> Result<()> {
             recording,
             sidecar,
             output,
-        } => bundle_file(&recording, &sidecar, &output),
+            check,
+        } => match output {
+            Some(output) if !check => bundle_file(&recording, &sidecar, &output),
+            _ => bundle_check(&recording, &sidecar),
+        },
         Command::Annotations {
             command:
                 AnnotationsCommand::Check {
                     recording,
                     sidecar,
                     json,
+                    decode,
+                    cite,
+                    full,
                 },
-        } => check_annotations(&recording, &sidecar, json),
+        } => check_annotations(
+            &recording,
+            &sidecar,
+            json,
+            decode || full,
+            full,
+            &cite,
+            &mut std::io::stdout(),
+        ),
+        Command::Decode {
+            recording,
+            recipe,
+            sidecar,
+            kinds,
+            from,
+            to,
+            json,
+            record,
+            output,
+            check,
+            full,
+        } => {
+            let tables = match (&recipe, &sidecar) {
+                (Some(r), _) => record::Tables::Recipe(r),
+                (None, Some(s)) => record::Tables::Sidecar(s),
+                (None, None) => record::Tables::Bundled,
+            };
+            let registry = escapement_tickwave_decoders::recipe::registry();
+            let options = escapement_tickwave_decode::record::Options::default();
+            if record {
+                return record::write(&registry, &recording, output.as_deref(), tables, options);
+            }
+            if check {
+                return record::check(&registry, &recording, tables, full, options);
+            }
+            let (mut file, _, footer) = read_footer(&recording)?;
+            let recipe = record::recipe_of(&recording, &mut file, &footer, tables)?;
+            drop(file);
+            let asked = decode::Asked {
+                kinds,
+                from,
+                to,
+                json,
+            };
+            // Through the bars' writer only on a terminal, where they share the screen.
+            if std::io::stdout().is_terminal()
+                && let Some(w) = tracing_indicatif::writer::get_indicatif_stdout_writer()
+            {
+                let mut out = std::io::BufWriter::with_capacity(1 << 16, w);
+                decode::decode(&registry, &recording, recipe, &asked, &mut out)
+            } else {
+                let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
+                decode::decode(&registry, &recording, recipe, &asked, &mut out)
+            }
+        }
         Command::Repair {
             file,
             output,
@@ -612,12 +782,10 @@ fn execute(command: Command, max: usize) -> Result<()> {
         } => recut_file(
             &input,
             &output,
-            WriteOptions {
-                level,
-                block_bytes: block_kib as usize * 1024,
-                compression: Compression::Offload,
-                ..WriteOptions::default()
-            },
+            WriteOptions::default()
+                .with_level(level)
+                .with_block_bytes(block_kib as usize * 1024)
+                .with_compression(Compression::Offload),
         ),
         Command::Open {
             recording,
@@ -688,7 +856,6 @@ impl Common {
             level: self.level,
             block_kib: self.block_kib,
             units: self.units.clone(),
-            codes: !self.no_codes,
             offsets: self.offsets.clone(),
             keeps: self.keeps.clone(),
         }
@@ -790,6 +957,14 @@ fn copy_then(from: &mut fs::File, keep: u64, tail: &[u8], to: &mut fs::File) -> 
     }
     to.write_all(tail)?;
     Ok(())
+}
+
+/// `n` annotations, as a line says them: "1 annotation", "2 annotations".
+fn annotations(n: u64) -> String {
+    match n {
+        1 => "1 annotation".into(),
+        n => format!("{n} annotations"),
+    }
 }
 
 /// A tick as seconds, to the decimal place of one tick and no further: as many digits as the
@@ -1421,7 +1596,7 @@ fn load_sidecar(
     header: &Header,
     recording: &Path,
     sidecar: &Path,
-) -> Result<(Vec<annotations::Annotation>, SidecarFiles)> {
+) -> Result<(annotations::Checked, SidecarFiles)> {
     let files = read_sidecar(sidecar)?;
     let resolved = resolve_sidecar(header, recording, sidecar, &files)?;
     Ok((resolved, files))
@@ -1470,13 +1645,13 @@ fn with_includes(sidecar: &Path, hand: String) -> SidecarFiles {
     files
 }
 
-/// Checks a sidecar's `files` against the recording whose header is `header`: the annotations,
-/// or every problem.
+/// Checks a sidecar's `files` against the recording whose header is `header`: the annotations and
+/// the aliases of decoded items, or every problem.
 fn resolve_files(
     header: &Header,
     recording: &Path,
     files: &SidecarFiles,
-) -> Result<Vec<annotations::Annotation>, Vec<String>> {
+) -> Result<annotations::Checked, Vec<String>> {
     let included: Vec<Included<'_>> = files[1..]
         .iter()
         .map(|(name, text)| Included { name, text })
@@ -1494,8 +1669,16 @@ fn resolve_sidecar(
     recording: &Path,
     sidecar: &Path,
     files: &SidecarFiles,
-) -> Result<Vec<annotations::Annotation>> {
-    match resolve_files(header, recording, files) {
+) -> Result<annotations::Checked> {
+    reported(sidecar, resolve_files(header, recording, files))
+}
+
+/// `checked`, the check of the sidecar `sidecar`, or a failure with each problem printed.
+fn reported(
+    sidecar: &Path,
+    checked: Result<annotations::Checked, Vec<String>>,
+) -> Result<annotations::Checked> {
+    match checked {
         Ok(resolved) => Ok(resolved),
         Err(problems) => {
             for problem in &problems {
@@ -1509,99 +1692,469 @@ fn resolve_sidecar(
     }
 }
 
-fn check_annotations(recording: &Path, sidecar: &Path, json: bool) -> Result<()> {
+/// A sidecar's `files` checked against a recording whose header is `header`, as a bundle of it
+/// is: its `recording` names the file it was bundled from, so it isn't held against a name.
+fn resolve_bundled(
+    header: &Header,
+    files: &SidecarFiles,
+) -> Result<annotations::Checked, Vec<String>> {
+    let included: Vec<Included<'_>> = files[1..]
+        .iter()
+        .map(|(name, text)| Included { name, text })
+        .collect();
+    annotations::resolve(&files[0].1, &included, header, None)
+}
+
+/// Checks a sidecar against its recording, the JSON written to `out`.
+fn check_annotations(
+    recording: &Path,
+    sidecar: &Path,
+    json: bool,
+    decode: bool,
+    full: bool,
+    cite: &[String],
+    out: &mut dyn Write,
+) -> Result<()> {
     let (_, _, head) = read_footer(recording)?;
-    let (resolved, _) = load_sidecar(&head.header, recording, sidecar)?;
-    if json {
-        writeln!(
-            std::io::stdout(),
-            "{}",
-            serde_json::to_string_pretty(&resolved)?
-        )?;
-    } else {
-        let generated = resolved.iter().filter(|a| a.source.is_some()).count();
-        info!(
-            "{}: {} annotations, {} hand-written and {generated} generated, all check",
-            sidecar.display(),
-            resolved.len(),
-            resolved.len() - generated
+    let (resolved, files) = load_sidecar(&head.header, recording, sidecar)?;
+    if decode || !cite.is_empty() {
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        return check_decoded(
+            &registry, recording, sidecar, &head, &files, &resolved, json, full, cite, out,
         );
     }
+    if json {
+        // An alias of a decoded item has its `ref` and no span until a decode resolves it
+        // (ANNOTATIONS.md, "Resolved annotations").
+        let mut list = resolved
+            .annotations
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<serde_json::Result<Vec<_>>>()?;
+        for (at, alias) in &resolved.pending {
+            let mut alias = serde_json::to_value(alias)?;
+            alias["source"] = serde_json::Value::Null;
+            list.insert((*at).min(list.len()), alias);
+        }
+        writeln!(out, "{}", serde_json::to_string_pretty(&list)?)?;
+    } else {
+        let all = &resolved.annotations;
+        let generated = all.iter().filter(|a| a.source.is_some()).count();
+        let waiting = match resolved.pending.len() {
+            0 => String::new(),
+            1 => ", and 1 alias of a decoded item, which a decode resolves".into(),
+            n => format!(", and {n} aliases of decoded items, which a decode resolves"),
+        };
+        info!(
+            "{}: {}, {} hand-written and {generated} generated, all check{waiting}",
+            sidecar.display(),
+            annotations(all.len() as u64),
+            all.len() - generated
+        );
+    }
+    Ok(())
+}
+
+/// `check --decode` and `--cite`: the sidecar's decoded items resolved and its citations checked
+/// through `registry`, the JSON written to `out`, with each problem; with `full`, each item from
+/// the record compared with an unbroken pass's.
+#[expect(clippy::too_many_arguments, reason = "each is the check's own")]
+fn check_decoded(
+    registry: &escapement_tickwave_decode::recipe::Registry,
+    recording: &Path,
+    sidecar: &Path,
+    footer: &Footer,
+    files: &SidecarFiles,
+    resolved: &annotations::Checked,
+    json: bool,
+    full: bool,
+    cite: &[String],
+    out: &mut dyn Write,
+) -> Result<()> {
+    let included: Vec<Included<'_>> = files[1..]
+        .iter()
+        .map(|(name, text)| Included { name, text })
+        .collect();
+    let decoded = |how| {
+        check::decode(
+            registry,
+            recording,
+            footer,
+            &files[0].1,
+            &included,
+            resolved,
+            cite,
+            how,
+        )
+    };
+    let mut d = decoded(check::How {
+        record: true,
+        parts: full,
+    })?;
+    // Without a current record the first decode was the pass from the start: nothing to compare.
+    let compared = full && d.from_record;
+    if compared {
+        let pass = decoded(check::How {
+            record: false,
+            parts: true,
+        })?;
+        let differs = check::compared(&d, &pass);
+        d.problems.extend(differs);
+    }
+    if json {
+        let printed = if cite.is_empty() {
+            serde_json::Value::Array(d.annotations)
+        } else {
+            serde_json::json!({ "annotations": d.annotations, "cited": d.cited })
+        };
+        writeln!(out, "{}", serde_json::to_string_pretty(&printed)?)?;
+    } else {
+        let aliases = match resolved.pending.len() {
+            1 => "1 alias of a decoded item".to_owned(),
+            n => format!("{n} aliases of decoded items"),
+        };
+        let cited = match cite.len() {
+            1 => "1 citation".to_owned(),
+            n => format!("{n} citations"),
+        };
+        if compared {
+            info!(
+                "{}: resolved {aliases} and {cited} from the decode record and by a pass from the \
+                 start, and compared them",
+                sidecar.display()
+            );
+        } else if d.from_record {
+            info!(
+                "{}: resolved {aliases} and {cited} from the decode record",
+                sidecar.display()
+            );
+        } else {
+            info!(
+                "{}: decoded the recording for {aliases} and {cited}",
+                sidecar.display()
+            );
+        }
+    }
+    for problem in &d.problems {
+        eprintln!("{}: {problem}", sidecar.display());
+    }
+    match &d.problems[..] {
+        [] => Ok(()),
+        [only] if check::record_exit(only) == Some(check::NO_RECORD_EXIT) => {
+            Err(check::OnlyNoRecord.into())
+        }
+        [only] if let Some(status) = check::record_exit(only) => Err(Exit(status).into()),
+        // A difference is tickwave's fault, as a broken record is (DECODING.md, "From the command
+        // line").
+        all if all.iter().all(|p| {
+            p.starts_with(check::DIFFERS)
+                || check::record_exit(p) == Some(check::BROKEN_RECORD_EXIT)
+        }) =>
+        {
+            Err(Exit(check::BROKEN_RECORD_EXIT).into())
+        }
+        [_] => bail!("1 problem"),
+        all => bail!("{} problems", all.len()),
+    }
+}
+
+/// The copy bundling a sidecar's files into a recording writes, to compare: the recording's first
+/// `keep` bytes, then `tail`; or, where the recording is written again, a file of its own and its
+/// length.
+enum Bundled {
+    Append { keep: u64, tail: Vec<u8> },
+    Whole(fs::File, u64),
+}
+
+impl Bundled {
+    fn len(&self) -> u64 {
+        match self {
+            Bundled::Append { keep, tail } => keep + tail.len() as u64,
+            Bundled::Whole(_, len) => *len,
+        }
+    }
+
+    /// Reads `len` bytes of the copy from `at`, the recording's bytes from `file`.
+    fn fetch<'a>(
+        &'a mut self,
+        file: &'a mut fs::File,
+    ) -> impl FnMut(u64, u32) -> Result<Vec<u8>> + 'a {
+        let total = self.len();
+        move |at, len| {
+            let end = at
+                .checked_add(u64::from(len))
+                .filter(|&e| e <= total)
+                .with_context(|| format!("bytes {at} to {at} + {len} past the copy's end"))?;
+            match &mut *self {
+                Bundled::Whole(copy, _) => record::fetch(copy)(at, len),
+                Bundled::Append { keep, tail } => {
+                    let mut out = Vec::with_capacity(len as usize);
+                    if at < *keep {
+                        let upto = end.min(*keep);
+                        out.extend(record::fetch(file)(at, (upto - at) as u32)?);
+                    }
+                    if end > *keep {
+                        let from = (at.max(*keep) - *keep) as usize;
+                        out.extend_from_slice(&tail[from..(end - *keep) as usize]);
+                    }
+                    Ok(out)
+                }
+            }
+        }
+    }
+}
+
+/// What bundling `files` into the recording open as `file`, with footer `head`, changes, at the
+/// converter's level.
+fn bundled_tail(file: &mut fs::File, head: &Footer, files: SidecarFiles) -> Result<Tail> {
+    let footer_record = record::fetch(file)(head.trailer.footer_offset, head.trailer.footer_len)?;
+    escapement_tickwave_format::bundle::bundled_tail(
+        &footer_record,
+        head,
+        files.into_iter().collect(),
+        bundle_level(),
+        record::fetch(file),
+    )
+}
+
+/// A sidecar is small, and read once: bundled at the converter's level.
+fn bundle_level() -> i32 {
+    Settings::default().level
+}
+
+/// Writes the recording at `recording`, open as `file`, again into `out` through a `Recutter`
+/// with `files` as its sidecar, a megabyte at a time.
+fn recut_with_sidecar(
+    recording: &Path,
+    file: &mut fs::File,
+    files: std::collections::BTreeMap<String, String>,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let mut recutter = Recutter::new(WriteOptions::default().with_level(bundle_level()));
+    recutter.sidecar(files);
+    file.seek(SeekFrom::Start(0))?;
+    let mut chunk = vec![0; 1 << 20];
+    loop {
+        let n = file.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        recutter
+            .feed(&chunk[..n])
+            .with_context(|| format!("reading {}", recording.display()))?;
+        out.write_all(recutter.output())?;
+        let written = recutter.output().len();
+        recutter.consume(written);
+    }
+    out.write_all(&recutter.finish()?.tail)?;
     Ok(())
 }
 
 fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()> {
     let (mut file, _, head) = read_footer(recording)?;
     let (resolved, files) = load_sidecar(&head.header, recording, sidecar)?;
-    let mut record = vec![0; head.trailer.footer_len as usize];
-    file.seek(SeekFrom::Start(head.trailer.footer_offset))?;
-    file.read_exact(&mut record)?;
-    // At the converter's level: a sidecar is small, and read once.
-    let level = Settings::default().level;
-    let fetch = |offset: u64, len: u32| -> Result<Vec<u8>> {
-        let mut bytes = vec![0; len as usize];
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(&mut bytes)?;
-        Ok(bytes)
-    };
-    let tail = escapement_tickwave_format::bundle::bundled_tail(
-        &record,
-        &head,
-        files.into_iter().collect(),
-        level,
-        fetch,
-    )?;
-    match tail {
+    match bundled_tail(&mut file, &head, files)? {
         Tail::Append { keep, tail } => {
             write_atomically(output, |out| copy_then(&mut file, keep, &tail, out))?
         }
         // A recorder's file: its annotations are written again in parts with the copy.
-        Tail::Recut(files) => {
-            let mut recutter = Recutter::new(WriteOptions {
-                level,
-                ..WriteOptions::default()
-            });
-            recutter.sidecar(files);
-            file.seek(SeekFrom::Start(0))?;
-            write_atomically(output, |out| {
-                let mut chunk = vec![0; 1 << 20];
-                loop {
-                    let n = file.read(&mut chunk)?;
-                    if n == 0 {
-                        break;
-                    }
-                    recutter
-                        .feed(&chunk[..n])
-                        .with_context(|| format!("reading {}", recording.display()))?;
-                    out.write_all(recutter.output())?;
-                    let written = recutter.output().len();
-                    recutter.consume(written);
-                }
-                out.write_all(&recutter.finish()?.tail)?;
-                Ok(())
-            })?
-        }
+        Tail::Recut(files) => write_atomically(output, |out| {
+            recut_with_sidecar(recording, &mut file, files, out)
+        })?,
     }
     let (_, _, check) = read_footer(output)?;
     if check.header.content_id != head.header.content_id {
         bail!("bundling changed the content id");
     }
     info!(
-        "{}: {} with {} annotations",
+        "{}: {} with {}",
         output.display(),
         recording.display(),
-        resolved.len()
+        annotations((resolved.annotations.len() + resolved.pending.len()) as u64)
     );
     Ok(())
+}
+
+/// `bundle --check`: whether the recording is alike, but for both files' auxiliary records, to
+/// the copy bundling the sidecar into it would write (FORMAT.md, "Files alike but for their
+/// auxiliary records"). Fails with `record::STALE_EXIT` where they differ, saying where. The
+/// recording is a bundle of the one the sidecar names, so its name isn't held against it.
+fn bundle_check(recording: &Path, sidecar: &Path) -> Result<()> {
+    use escapement_tickwave_format::auxiliary::{Segment, auxiliary_free};
+    let (mut file, _, head) = read_footer(recording)?;
+    let files = read_sidecar(sidecar)?;
+    reported(sidecar, resolve_bundled(&head.header, &files))?;
+    // A copy written again goes to a file of its own, as a recorder's file runs to gigabytes.
+    let mut copy = match bundled_tail(&mut file, &head, files)? {
+        Tail::Append { keep, tail } => Bundled::Append { keep, tail },
+        Tail::Recut(files) => {
+            let mut out = tempfile::tempfile().context("a temporary file for the copy")?;
+            let mut writer = std::io::BufWriter::new(&mut out);
+            recut_with_sidecar(recording, &mut file, files, &mut writer)?;
+            writer.flush()?;
+            drop(writer);
+            let len = out.seek(SeekFrom::End(0))?;
+            Bundled::Whole(out, len)
+        }
+    };
+    let footer_record =
+        record::fetch(&mut file)(head.trailer.footer_offset, head.trailer.footer_len)?;
+    let ours = auxiliary_free(&footer_record, &head, record::fetch(&mut file))?;
+    let mut copy_file = file.try_clone()?;
+    let copy_head = {
+        let len = copy.len();
+        let from = len.saturating_sub(FIRST_READ as u64);
+        let mut fetch = copy.fetch(&mut copy_file);
+        let mut from = from;
+        loop {
+            let tail = fetch(from, (len - from) as u32)?;
+            match Footer::parse(&tail, len) {
+                Ok(footer) => break footer,
+                Err(DecodeError::NeedFrom(at)) if at < from => from = at,
+                Err(e) => return Err(e).context("parsing the copy's footer"),
+            }
+        }
+    };
+    let copy_record = copy.fetch(&mut copy_file)(
+        copy_head.trailer.footer_offset,
+        copy_head.trailer.footer_len,
+    )?;
+    let theirs = auxiliary_free(&copy_record, &copy_head, copy.fetch(&mut copy_file))?;
+    let differ = |why: String| -> Result<()> {
+        eprintln!(
+            "{}: differs from the copy bundling {} would write: {why}",
+            recording.display(),
+            sidecar.display()
+        );
+        Err(Exit(record::STALE_EXIT).into())
+    };
+    let (ours, theirs) = match (ours, theirs) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(why), _) => return differ(format!("the recording is alike to no file: {why}")),
+        (_, Err(why)) => return differ(format!("the copy is alike to no file: {why}")),
+    };
+    let total: u64 = (ours.iter())
+        .map(|s| match s {
+            Segment::File { len, .. } => *len,
+            Segment::Bytes(b) => b.len() as u64,
+        })
+        .sum();
+    let tail_len = match ours.last() {
+        Some(Segment::Bytes(b)) => b.len() as u64,
+        _ => 0,
+    };
+    let at = first_difference(
+        &ours,
+        &mut record::fetch(&mut file),
+        &theirs,
+        &mut copy.fetch(&mut copy_file),
+    )?;
+    if let Some(at) = at {
+        let part = if at >= total {
+            "past the recording's end".to_owned()
+        } else if at < total - tail_len {
+            "in its records".to_owned()
+        } else if at < total - TRAILER_LEN as u64 {
+            "in its footer".to_owned()
+        } else {
+            "in its trailer".to_owned()
+        };
+        return differ(format!(
+            "at byte {at} of their auxiliary-free forms, {part}"
+        ));
+    }
+    info!(
+        "{}: carries {} as it is, but for its auxiliary records",
+        recording.display(),
+        sidecar.display()
+    );
+    Ok(())
+}
+
+/// Where two auxiliary-free forms first differ, each read through its fetch; None where they are
+/// equal, byte for byte.
+fn first_difference(
+    a: &[escapement_tickwave_format::auxiliary::Segment],
+    fa: &mut dyn FnMut(u64, u32) -> Result<Vec<u8>>,
+    b: &[escapement_tickwave_format::auxiliary::Segment],
+    fb: &mut dyn FnMut(u64, u32) -> Result<Vec<u8>>,
+) -> Result<Option<u64>> {
+    let mut ra = Form::new(a);
+    let mut rb = Form::new(b);
+    let mut at = 0u64;
+    loop {
+        let x = ra.read(1 << 20, fa)?;
+        let y = rb.read(1 << 20, fb)?;
+        if let Some(k) = x.iter().zip(&y).position(|(p, q)| p != q) {
+            return Ok(Some(at + k as u64));
+        }
+        if x.len() != y.len() {
+            return Ok(Some(at + x.len().min(y.len()) as u64));
+        }
+        if x.is_empty() {
+            return Ok(None);
+        }
+        at += x.len() as u64;
+    }
+}
+
+/// A reader of an auxiliary-free form, from its start.
+struct Form<'a> {
+    segments: &'a [escapement_tickwave_format::auxiliary::Segment],
+    /// The segment under way, and how far into it.
+    k: usize,
+    into: u64,
+}
+
+impl<'a> Form<'a> {
+    fn new(segments: &'a [escapement_tickwave_format::auxiliary::Segment]) -> Self {
+        Self {
+            segments,
+            k: 0,
+            into: 0,
+        }
+    }
+
+    /// The form's next `n` bytes, fewer only at its end.
+    fn read(
+        &mut self,
+        n: usize,
+        fetch: &mut dyn FnMut(u64, u32) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        use escapement_tickwave_format::auxiliary::Segment;
+        let mut out = Vec::with_capacity(n);
+        while out.len() < n && self.k < self.segments.len() {
+            let want = (n - out.len()) as u64;
+            let (left, got) = match &self.segments[self.k] {
+                Segment::File { at, len } => {
+                    let take = want.min(len - self.into);
+                    (len - self.into, fetch(at + self.into, take as u32)?)
+                }
+                Segment::Bytes(bytes) => {
+                    let from = self.into as usize;
+                    let take = (want as usize).min(bytes.len() - from);
+                    (
+                        (bytes.len() - from) as u64,
+                        bytes[from..from + take].to_vec(),
+                    )
+                }
+            };
+            self.into += got.len() as u64;
+            out.extend_from_slice(&got);
+            if got.len() as u64 == left {
+                self.k += 1;
+                self.into = 0;
+            }
+        }
+        Ok(out)
+    }
 }
 
 fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
     let mut opened = fs::File::open(file).with_context(|| format!("reading {}", file.display()))?;
     let len = opened.metadata()?.len();
     let mut repairer = Repairer::new(level);
-    repairer.bundle(Bundle::Generated {
-        stem: stem_of(output),
-    });
+    repairer.bundle(Bundle::generated(stem_of(output)));
     let mut chunk = vec![0; 1 << 20];
     loop {
         let n = opened.read(&mut chunk)?;
@@ -1634,11 +2187,9 @@ fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
             let (finished, lines) = recut_into(
                 file,
                 output,
-                WriteOptions {
-                    level,
-                    compression: Compression::Offload,
-                    ..WriteOptions::default()
-                },
+                WriteOptions::default()
+                    .with_level(level)
+                    .with_compression(Compression::Offload),
             )?;
             write_generated(output)?;
             lines.report();
@@ -1775,7 +2326,7 @@ fn write_generated(output: &Path) -> Result<()> {
             }
             return Err(e).with_context(|| format!("renaming to {}", g.path.display()));
         }
-        info!("{}: {} annotations", g.path.display(), g.lines);
+        info!("{}: {}", g.path.display(), annotations(g.lines));
     }
     Ok(())
 }
@@ -1814,9 +2365,7 @@ fn recut_into(input: &Path, output: &Path, options: WriteOptions) -> Result<(Fin
     let mut opened =
         fs::File::open(input).with_context(|| format!("reading {}", input.display()))?;
     let mut recutter = Recutter::new(options);
-    recutter.bundle(Bundle::Generated {
-        stem: stem_of(output),
-    });
+    recutter.bundle(Bundle::generated(stem_of(output)));
     let (finished, lines) = write_atomically(output, |out| {
         let mut chunk = vec![0; 1 << 20];
         loop {
@@ -1934,10 +2483,10 @@ fn sidecar_for(
     let checks = match resolve_sidecar(header, recording, &path, &read) {
         Ok(resolved) => {
             info!(
-                "{}: with its sidecar {}, {} annotations",
+                "{}: with its sidecar {}, {}",
                 recording.display(),
                 path.display(),
-                resolved.len()
+                annotations((resolved.annotations.len() + resolved.pending.len()) as u64)
             );
             true
         }
@@ -2585,36 +3134,26 @@ mod tests {
         };
         use escapement_tickwave_format::model::Ratio;
         use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
-        let analog = |name: &str, phase| DeclaredChannel {
-            name: name.into(),
-            source_name: name.to_lowercase(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: "V".into(),
-                period: Ratio::integer(1).unwrap(),
-                coding: AnalogCoding::Int(IntCoding {
-                    scale: Exact::new(1, 1000),
-                    ..IntCoding::new(16, false)
-                }),
-                significant: None,
-                phase,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+        let analog = |name: &str, phase| {
+            DeclaredChannel::new(
+                name.into(),
+                DeclaredKind::analog(
+                    "V".into(),
+                    Ratio::integer(1).unwrap(),
+                    AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000))),
+                )
+                .with_phase(phase),
+            )
+            .with_source_name(name.to_lowercase())
         };
         let tb = Ratio::integer(1000).unwrap();
-        let d = Declaration {
-            timebase: tb,
-            channels: vec![analog("V", Ratio::new(1, 3)), analog("I", Ratio::new(1, 3))],
-            derived: vec![Derived::multiply("P", "W", "I", "V")],
-            sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), tb)],
-            title: None,
-            meta: Default::default(),
-            overview_shift: 4,
-            requires: Vec::new(),
-        };
+        let d = Declaration::new(
+            tb,
+            vec![analog("V", Ratio::new(1, 3)), analog("I", Ratio::new(1, 3))],
+            vec![SourceHeader::new(SourceFormat::Other("t".into()), tb)],
+        )
+        .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+        .with_overview_shift(4);
         let mut w = Writer::new(d, WriteOptions::default()).unwrap();
         for c in 0..2 {
             w.run(c, 0, 0).unwrap();
@@ -2628,10 +3167,7 @@ mod tests {
         };
         w.annotation("verge", m).unwrap();
         let mut file = w.take_output();
-        let finish = Finish {
-            bundle: Some(Bundle::Generated { stem: "rec".into() }),
-            ..Finish::default()
-        };
+        let finish = Finish::default().with_bundle(Some(Bundle::generated("rec".into())));
         file.extend(w.finish(20, &[], finish).unwrap().tail);
         let mut header = Footer::parse_file(&file).unwrap().header;
         header.channels[1].requires = vec!["frobs".into()];
@@ -2705,38 +3241,22 @@ mod tests {
         use escapement_tickwave_format::model::Ratio;
         use escapement_tickwave_format::record::{self, Kind};
         use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-        let channel = |name: &str, data| DeclaredChannel {
-            name: name.into(),
-            source_name: name.to_lowercase(),
-            source: 0,
-            data,
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+        let channel = |name: &str, data| {
+            DeclaredChannel::new(name.into(), data).with_source_name(name.to_lowercase())
         };
-        let analog = DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(1).unwrap(),
-            coding: AnalogCoding::F32,
-            significant: None,
-            phase: None,
-        };
+        let analog =
+            DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), AnalogCoding::F32);
         let tb = Ratio::integer(1000).unwrap();
-        let d = Declaration {
-            timebase: tb,
-            channels: vec![
+        let d = Declaration::new(
+            tb,
+            vec![
                 channel("V", analog.clone()),
                 channel("I", analog),
-                channel("D", DeclaredKind::Digital { initial: false }),
+                channel("D", DeclaredKind::digital(false)),
             ],
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), tb)],
-            title: None,
-            meta: Default::default(),
-            overview_shift: 4,
-            requires: Vec::new(),
-        };
+            vec![SourceHeader::new(SourceFormat::Other("t".into()), tb)],
+        )
+        .with_overview_shift(4);
         let mut w = Writer::new(d, WriteOptions::default()).unwrap();
         for c in 0..2 {
             w.run(c, 0, 0).unwrap();
@@ -2833,32 +3353,20 @@ mod tests {
         use escapement_tickwave_format::model::Ratio;
         use escapement_tickwave_format::writer::{Finish, Writer};
         let timebase = Ratio::integer(1_000_000_000).unwrap();
-        let digital = |name: &str, shift| DeclaredChannel {
-            name: name.into(),
-            source_name: name.into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: shift,
-            codec: None,
-            requires: Vec::new(),
+        let digital = |name: &str, shift| {
+            DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+                .with_overview_shift(shift)
         };
-        let d = Declaration {
+        let d = Declaration::new(
             timebase,
-            channels: vec![digital("D", None), digital("L", Some(0))],
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-            title: None,
-            meta: Default::default(),
-            overview_shift: 40,
-            requires: Vec::new(),
-        };
-        let options = WriteOptions {
-            block_bytes: 1,
-            promise_with_items: true,
-            level: 1,
-            ..WriteOptions::default()
-        };
+            vec![digital("D", None), digital("L", Some(0))],
+            vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        )
+        .with_overview_shift(40);
+        let options = WriteOptions::default()
+            .with_block_bytes(1)
+            .with_promise_with_items(true)
+            .with_level(1);
         let mut w = Writer::new(d, options).unwrap();
         let mut file = w.take_output();
         // D's edges a block each; L's one in each 4,096-tick overview block, each in another
@@ -2899,6 +3407,48 @@ mod tests {
         let text = lines(info(false, false));
         assert!(text.iter().any(|l| l.contains("74101 blocks")), "{text:?}");
         assert_eq!(text, lines(info(true, false)));
+    }
+
+    #[test]
+    fn each_cite_takes_one_citation_so_the_paths_may_follow_it() {
+        let parsed = |args: &[&str]| {
+            let all = [&["tickwave", "annotations", "check"], args].concat();
+            match Cli::try_parse_from(all).map(|c| c.command) {
+                Ok(Command::Annotations {
+                    command:
+                        AnnotationsCommand::Check {
+                            recording,
+                            sidecar,
+                            cite,
+                            ..
+                        },
+                }) => Some((recording, sidecar, cite)),
+                _ => None,
+            }
+        };
+        let want = |cite: &[&str]| {
+            Some((
+                PathBuf::from("r.tickwave"),
+                PathBuf::from("r.annotations.toml"),
+                cite.iter().map(|c| c.to_string()).collect::<Vec<_>>(),
+            ))
+        };
+        let (one, two) = ("swd/transfer/100", "adi/dp-read/100");
+        assert_eq!(
+            parsed(&["--cite", one, "r.tickwave", "r.annotations.toml"]),
+            want(&[one])
+        );
+        assert_eq!(
+            parsed(&[
+                "r.tickwave",
+                "--cite",
+                one,
+                "r.annotations.toml",
+                "--cite",
+                two
+            ]),
+            want(&[one, two])
+        );
     }
 
     /// Runs `tickwave` as a user would, with `args`.
@@ -3504,12 +4054,9 @@ mod tests {
         .unwrap();
         let input = dir.path().join("in.tickwave");
         fs::write(&input, &bytes).unwrap();
-        let options = WriteOptions {
-            level: 1,
-            block_bytes: 4 << 10,
-            compression: Compression::Spread,
-            ..WriteOptions::default()
-        };
+        let options = WriteOptions::default()
+            .with_level(1)
+            .with_block_bytes(4 << 10);
         // The case: recut_file's loop, as its reads come, leaves bytes waiting.
         let mut r = Recutter::new(options.clone());
         for chunk in bytes.chunks(1 << 20) {

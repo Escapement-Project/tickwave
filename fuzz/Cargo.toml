@@ -21,8 +21,9 @@ fuzz = ["dep:libfuzzer-sys"]
 [dependencies]
 arbitrary = { version = "1.5.0", features = ["derive"] }
 blake3 = "1.8.7"
-escapement-tickwave-decode = { version = "0.1.0", path = "../crates/decode" }
-escapement-tickwave-decoders = { version = "0.1.0", path = "../crates/decoders" }
+clap = { version = "4.6.10", features = ["derive"] }
+escapement-tickwave-decode = { version = "0.1.0", path = "../crates/decode", features = ["record"] }
+escapement-tickwave-decoders = { version = "0.1.0", path = "../crates/decoders", features = ["recipe"] }
 escapement-tickwave-format = { version = "0.1.0", path = "../crates/format", features = ["edit"] }
 escapement-tickwave-import = { version = "0.1.0", path = "../crates/import" }
 escapement-tickwave-view = { version = "0.1.0", path = "../crates/view" }
@@ -176,6 +177,22 @@ required-features = ["fuzz"]
 [[bin]]
 name = "decode_swd"
 path = "fuzz_targets/decode_swd.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
+[[bin]]
+name = "record"
+path = "fuzz_targets/record.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
+[[bin]]
+name = "restore"
+path = "fuzz_targets/restore.rs"
 test = false
 doc = false
 bench = false
