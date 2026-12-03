@@ -1192,13 +1192,12 @@ impl Sink for Check {
         let Some(r) = self.rows.last_mut() else {
             return;
         };
-        let ordered = r.counts.last().is_none_or(|&p| p < of);
+        if r.counts.last().is_some_and(|&p| p >= of) {
+            return self.broke("density counts out of order, or one twice");
+        }
         r.counts.push(of);
         // Its buckets by the length listed: where one then breaks a rule, the density is refused.
-        r.buckets[of as usize] += buckets as u64;
-        if !ordered {
-            self.broke("density counts out of order, or one twice");
-        }
+        r.buckets[of as usize] = buckets as u64;
     }
 
     #[inline(always)]
@@ -2204,6 +2203,21 @@ mod tests {
             good.into_iter().map(Ok).collect::<Vec<_>>()
         );
         assert!(differ > cases.len() / 2, "few cases broke a rule: {differ}");
+    }
+
+    /// A row's count listed twice is refused before its length is added to the row's buckets: a
+    /// second length of 2^64 - 1 would overflow them.
+    #[test]
+    fn a_count_listed_twice_is_refused_before_its_buckets_are_added() {
+        // One analysis, one row (row 0, shift 0), its tops with one bucket, then its tops again
+        // with 2^64 - 1 buckets, which the bytes end before.
+        let mut raw = vec![1, 1, 0, 0, 2, 0, 1, 0, 1, 0];
+        raw.extend_from_slice(&[0xff; 9]);
+        raw.push(1);
+        let read = Densities::read(raw.clone(), 1, 100);
+        assert_eq!(walked(&read), whole(&raw, 1, 100));
+        let why = read.each[0].as_ref().unwrap_err();
+        assert!(why.0.starts_with("the density overview: "), "{why:?}");
     }
 
     /// `HEAD_AT_MOST` counts a frame length for each frame a head can list: the least a listed
