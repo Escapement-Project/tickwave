@@ -653,14 +653,13 @@ fn a_bundle_holding_two_toml_files_says_so_and_gives_neither_ones_markers() {
     ]);
     let file = escapement_tickwave_format::bundle::bundle(&plain, &footer, files, 3).unwrap();
     let rec = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();
-    let says = ": the bundled sidecar holds 2 TOML files, not one";
-    let err = rec.load_markers().unwrap_err().to_string();
-    assert!(err.ends_with(says), "{err}");
+    let says = "the annotations: the bundled sidecar holds 2 TOML files, not one";
+    assert_eq!(rec.load_markers().unwrap_err().to_string(), says);
     let err = rec
         .try_markers(0..100_000, None, 10)
         .unwrap_err()
         .to_string();
-    assert!(err.ends_with(says), "{err}");
+    assert_eq!(err, says);
     assert!(within(&rec, 0..100_000).is_empty());
     assert!(rec.roles().is_err());
 }

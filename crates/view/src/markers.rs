@@ -14,7 +14,7 @@ use escapement_tickwave_format::parts::{self, Part, PartRow};
 
 use crate::bytes::read;
 use crate::cache::{Entry, Key, list_size};
-use crate::recording::{Error, Markers, Recording, bundled, marked, widen};
+use crate::recording::{Error, Markers, Recording, annotations_cause, bundled, marked, widen};
 
 /// Where a marker sits in the order markers are listed: its start tick, then its arrival. A
 /// finished file's arrival is its place in the sidecar's order: the hand-written file's
@@ -522,7 +522,7 @@ impl Recording {
     /// call while it doesn't read.
     fn file_annotations(&self) -> Result<&FileAnnotations, Error> {
         self.bundle
-            .get_or_init(|| self.read_file_annotations().map_err(|e| e.to_string()))
+            .get_or_init(|| self.read_file_annotations().map_err(annotations_cause))
             .as_ref()
             .map_err(|e| Error::Annotations(e.clone()))
     }

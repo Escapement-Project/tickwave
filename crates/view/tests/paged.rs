@@ -579,7 +579,10 @@ fn a_bundle_that_does_not_resolve_fails_only_the_queries_that_ask_for_markers() 
         .query(&markers_query(), &cancel)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("holds 0 TOML files, not one"), "{err}");
+    assert_eq!(
+        err,
+        "the annotations: the bundled sidecar holds 0 TOML files, not one"
+    );
     let q = {
         let mut query = markers_query();
         query.markers = MarkerQuery::default();
@@ -623,25 +626,36 @@ fn load_markers_says_why_on_every_call_and_threads_read_the_bundle_once() {
     use escapement_tickwave_format::writer::Bundle;
     let files = BTreeMap::from([("rec.verge.jsonl".to_owned(), "{}\n".to_owned())]);
     let rec = Recording::open(Arc::new(marked(Bundle::Files(files))), Cache::new(1 << 20)).unwrap();
+    // Each call says the prefix once, whether it reads the bundle or the cache.
+    let says = "the annotations: the bundled sidecar holds 0 TOML files, not one";
     for call in 0..2 {
         let err = rec
             .try_markers(0..i64::MAX, None, 10)
             .unwrap_err()
             .to_string();
-        assert!(
-            err.contains("holds 0 TOML files, not one"),
-            "call {call}: {err}"
-        );
+        assert_eq!(err, says, "call {call}");
         let err = rec.load_markers().unwrap_err().to_string();
-        assert!(
-            err.contains("holds 0 TOML files, not one"),
-            "call {call}: {err}"
-        );
+        assert_eq!(err, says, "call {call}");
     }
     assert!(rec.markers(0..i64::MAX, None, 10).entries.is_empty());
     assert_eq!(rec.markers_span(), None);
     assert!(rec.has_markers());
     assert_eq!(rec.marker_count(), 0);
+    // A cause of another kind, the bundle record's check broken, says the prefix once too.
+    let mut file = marked(Bundle::generated("rec".into()));
+    let (at, len) = Footer::parse_file(&file).unwrap().bundle.unwrap();
+    file[(at + u64::from(len)) as usize - 1] ^= 1;
+    let rec = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();
+    let says = "the annotations: the annotation bundle record is not whole";
+    for call in 0..2 {
+        let err = rec
+            .try_markers(0..i64::MAX, None, 10)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, says, "call {call}");
+        let err = rec.load_markers().unwrap_err().to_string();
+        assert_eq!(err, says, "call {call}");
+    }
     let file = marked(Bundle::generated("rec".into()));
     let (at, _) = Footer::parse_file(&file).unwrap().bundle.unwrap();
     let bytes = Arc::new(Slow {

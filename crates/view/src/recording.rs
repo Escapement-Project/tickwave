@@ -1038,6 +1038,15 @@ fn markers_of(annotations: Vec<Annotation>) -> Vec<Marker> {
     markers
 }
 
+/// What a cache of an annotations read keeps of `e`, which every read of the cache wraps in
+/// `Error::Annotations` again: an annotations error's own text, so that the prefix shows once.
+pub(crate) fn annotations_cause(e: Error) -> String {
+    match e {
+        Error::Annotations(cause) => cause,
+        e => e.to_string(),
+    }
+}
+
 /// The hand-written file of a bundle, its one TOML file, and the files it includes; or how many
 /// TOML files the bundle holds, where that isn't one.
 pub(crate) fn bundled(
@@ -1948,7 +1957,7 @@ impl Recording {
     /// Every marker, a finished file's read from its bundle and parts the first time.
     pub(crate) fn read_markers(&self) -> Result<&Markers, Error> {
         self.markers
-            .get_or_init(|| self.bundled_markers().map_err(|e| e.to_string()))
+            .get_or_init(|| self.bundled_markers().map_err(annotations_cause))
             .as_ref()
             .map_err(|e| Error::Annotations(e.clone()))
     }
