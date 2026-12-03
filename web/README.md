@@ -422,17 +422,17 @@ them at the middle of the view. On a view with decoded tracks, Enter selects the
 cursor A instead, the highest track's first, placing A at the middle first where there is none, and
 opens the panel; the stepper's ‹ and › go on from it. Where a track counts its items there, it
 zooms in on them first, as a click on the column does. Shift+Enter places cursor B at the middle of
-the view, on any view. A click's cursor snaps to an edge within 6 pixels on the row clicked. One on
-the annotation lane, between its notes, places a cursor too, on no row's edges. The readout gives
-both times, the interval between them, and each analog channel's value at each. That value is the
-last sample at or before the cursor, to the digit one code step carries; where the recording gives
-the channel no unit, its line says "no unit". It also gives each digital channel's pulse at cursor
-A, with the figures the pointer gives, and with B placed, each digital channel's periods between the
-cursors, with the figures a selection gives for one channel (below). From the view's first layout,
-the readout keeps room for cursor A's line, with Clear and a tap's words. The lines a cursor or a
-selection adds under it grow the readout the first time they come, and it keeps the most it has
-been, so after that no readout, and no Clear, moves anything under the view. In a view the page
-gives a height, that first line comes out of the plot's.
+the view, or A where none is placed, on any view. A click's cursor snaps to an edge within 6 pixels
+on the row clicked. One on the annotation lane, between its notes, places a cursor too, on no row's
+edges. The readout gives both times, the interval between them, and each analog channel's value at
+each. That value is the last sample at or before the cursor, to the digit one code step carries;
+where the recording gives the channel no unit, its line says "no unit". It also gives each digital
+channel's pulse at cursor A, with the figures the pointer gives, and with B placed, each digital
+channel's periods between the cursors, with the figures a selection gives for one channel (below).
+From the view's first layout, the readout keeps room for cursor A's line, with Clear and a tap's
+words. The lines a cursor or a selection adds under it grow the readout the first time they come,
+and it keeps the most it has been, so after that no readout, and no Clear, moves anything under the
+view. In a view the page gives a height, that first line comes out of the plot's.
 
 A drag along the time axis, or a Shift-drag anywhere on the plot, selects a span; a plain drag on
 the plot moves along the capture. A Shift-press that moves less than a drag's few pixels is a click,

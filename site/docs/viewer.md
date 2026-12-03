@@ -233,8 +233,8 @@ alone until the view has shown all of the channel, and then its scale.
   readout under the view says so after the first. A cursor snaps to an edge within a few pixels on
   the row clicked. A click on the annotation lane at the top, between its notes, places one too.
   With the view focused, Enter places them at the middle of the view, and Shift+Enter places cursor
-  B there. On a view with decoded tracks, Enter selects a decoded item instead
-  ([Selecting an item](#selecting-an-item)).
+  B there, or A where none is placed. On a view with decoded tracks, Enter selects a decoded item
+  instead ([Selecting an item](#selecting-an-item)).
 - **A span.** Drag along the time axis to select a span, or hold Shift and drag anywhere on the
   plot. The plot says so as the pointer comes onto the axis, until you have done it once.
 - **Clear.** Clear, at the end of the readout's first line, removes the cursors and the selection,
@@ -515,7 +515,7 @@ keys for a few seconds.
 | The plot | ↑ ↓, + − | zoom in, zoom out |
 | The plot | Home | show the whole capture, and every analog channel's whole range |
 | The plot | Enter | place cursors A and B at the middle of the view; on a view with decoded tracks, select the item under cursor A |
-| The plot | Shift+Enter | place cursor B at the middle of the view |
+| The plot | Shift+Enter | place cursor B at the middle of the view, or A where none is placed |
 | The plot | Escape | clear the cursors and the selection |
 | A row's lower edge | ↑ ↓ | make the row shorter or taller; with Shift, by bigger steps |
 | A row's lower edge | Home, End | give the row its least or its greatest height |
