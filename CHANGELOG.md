@@ -5,6 +5,41 @@
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
 macOS on Apple silicon and Windows on x86_64.
 
+A view decodes protocols in the browser, as the native renderer does. The `[[decode]]` tables of a
+recording's sidecar say which decoders run, and each analysis draws as a track under the plot, its
+items in the side panel's Selected, List and Text.
+
+A sidecar of format `tickwave-annotations/1.1` may hold `[[decode]]` tables, and an annotation's
+`ref` may cite a decoded item, as `<analysis>/<kind>/<anchor>`: the annotation takes the item's
+span, channels, label and values. A page may cite a decoded item directly, as it cites an
+annotation.
+
+A recording can hold a decode record, which `tickwave decode --record` writes: what decoding it
+gives, so a view draws each decoded track, and any stretch of it, at once rather than decoding from
+the recording's start. `tickwave decode --check` exits with status 3 where the record is missing or
+stale for the sidecar's tables and this version's decoders, and 4 where it is broken. With `--full`
+it also decodes the recording again and compares the results.
+
+`tickwave decode` runs a recipe's or a sidecar's analyses over a recording and counts each kind's
+items. `--kinds` names the kinds to count, `--from` and `--to` keep the items in a span, and
+`--json` writes each item as a line of JSON.
+
+`tickwave annotations check --decode` resolves a sidecar's references to decoded items, from the
+recording's decode record where it is current, and reports one that names no item. `--cite` checks
+an item a page cites directly, and `--full` compares each cited item with one decoded from the
+recording's start.
+
+`tickwave bundle --check` says whether a recording is the copy bundling its sidecar would write,
+leaving the decode record aside.
+
+Two more decoders: `swd-sessions`, stacked on SWD, groups its transfers into sessions between
+pauses, with their counts, clocks and errors; `clock` finds a clock's sessions and bursts on any
+digital channel, and the periods it runs at.
+
+For decoder authors, the contract is at version 1.1: a kind may declare a measure and be a summary
+kind, a setting may be a time or a decimal, and a decoder may write its state as bytes, with a
+restorer that makes a decoder from them.
+
 The SWD decoder shows each run of WAITs to one request as an item in a row of its own: how many
 WAITs, how long they lasted, and how the retry was answered, or that none came. Each WAIT links to
 its run, and a transfer's acknowledge part says its acknowledge. A recording's decode record from
@@ -41,7 +76,7 @@ beside it. Add decoder… and Use the recording's settings go in a menu the host
 (`Decode::menu`). Its List can list the selection or the selected session, decoded for it, as a
 view's can. Its Selected tab keeps previous and next.
 
-A part's bits show once each of them fits, so they no longer overlap where one of them is wider.
+A part's bits show once each of them fits, so bits of different widths never overlap.
 
 `tickwave convert` no longer takes `--no-codes`, and the Open page no longer offers to store analog
 values as floats. A conversion stores an analog channel as the instrument's integer codes wherever
