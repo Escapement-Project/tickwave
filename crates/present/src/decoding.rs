@@ -945,9 +945,10 @@ impl Running {
         let given: Vec<(&str, Setting)> = (settings.iter())
             .map(|(n, v)| (n.as_str(), v.clone()))
             .collect();
-        let root = self.lanes[k].root;
+        let lane = self.lanes.get(k).ok_or(NO_SUCH_ANALYSIS)?;
+        let (id, root) = (lane.id, lane.root);
         let whole = self.host.finished(self.lanes[root].id).is_some();
-        (self.host.rebind(self.lanes[k].id, &given)).map_err(|e| e.to_string())?;
+        (self.host.rebind(id, &given)).map_err(|e| e.to_string())?;
         self.restarted(root, whole);
         Ok(())
     }
@@ -1016,7 +1017,7 @@ impl Running {
     /// `DecodeOptions::list_at_most` items in it, every analysis of the chain together.
     pub fn list_span(&mut self, k: usize, axis: Range<i64>) -> Result<Listing, String> {
         self.drop_list();
-        let root = self.lanes.get(k).ok_or("no such analysis")?.root;
+        let root = self.lanes.get(k).ok_or(NO_SUCH_ANALYSIS)?.root;
         let map = self.lanes[root].map;
         let span = Span {
             start: map.first_at(axis.start),
@@ -1084,7 +1085,7 @@ impl Running {
     /// The bytes decoding the span `axis` of lane `k`'s chain for the List reads, as `plan` gives
     /// a window's: none where it would wait for the pass or hold too many items.
     pub fn plan_list(&self, k: usize, axis: &Range<i64>) -> Result<Vec<(u64, u32)>, String> {
-        let root = self.lanes.get(k).ok_or("no such analysis")?.root;
+        let root = self.lanes.get(k).ok_or(NO_SUCH_ANALYSIS)?.root;
         let map = self.lanes[root].map;
         let span = Span {
             start: map.first_at(axis.start),
@@ -2065,6 +2066,23 @@ pub enum Change {
     Move(usize, usize),
 }
 
+/// Why a change of an analysis the decode doesn't hold is refused.
+pub const NO_SUCH_ANALYSIS: &str = "no such analysis";
+
+impl Change {
+    /// The place of the analysis it changes, None for analyses added.
+    pub fn analysis(&self) -> Option<usize> {
+        match self {
+            Self::Settings(k, _)
+            | Self::Remove(k)
+            | Self::Input(k, ..)
+            | Self::Edit(k, ..)
+            | Self::Move(k, _) => Some(*k),
+            Self::Add(_) => None,
+        }
+    }
+}
+
 /// `added` without each analysis that one in `now` stands for already: the same decoder, of the
 /// same version, on the same inputs, once an input from another of `added` is taken from the
 /// analysis that stands for that one. `added`'s ids are apart from `now`'s already
@@ -2195,7 +2213,7 @@ impl Running {
     /// (`Change::Move`): its block of tables goes before the block of the sibling it passes going
     /// up, or after it going down. The lanes keep their items, and their passes go on.
     fn move_lane(&mut self, k: usize, at: usize, recipe: &mut Recipe) -> Result<(), String> {
-        let lane = self.lanes.get(k).ok_or("no such analysis")?;
+        let lane = self.lanes.get(k).ok_or(NO_SUCH_ANALYSIS)?;
         let parent = lane.reads;
         let siblings: Vec<usize> = (self.in_table_order().into_iter())
             .filter(|&j| self.lanes[j].reads == parent)
@@ -2277,6 +2295,10 @@ impl Running {
         refused: &mut Option<String>,
         registry: &Registry,
     ) -> Option<Recipe> {
+        if change.analysis().is_some_and(|k| k >= self.lanes.len()) {
+            *refused = Some(NO_SUCH_ANALYSIS.into());
+            return None;
+        }
         match change {
             Change::Settings(k, settings) => match self.rebind(k, &settings) {
                 Ok(()) => {
@@ -2418,6 +2440,56 @@ impl Running {
 mod tests {
     use super::*;
     use escapement_tickwave_decode::{Definition, SettingDecl, TickLength, Time};
+
+    /// SWD bound over tickwave's own capture, as a view binds it.
+    fn swd() -> (Running, Recipe) {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/fixtures/identify-swd.tickwave"
+        );
+        let bytes: Arc<dyn escapement_tickwave_view::Bytes> =
+            Arc::new(std::fs::read(path).unwrap());
+        let open = move || -> Result<Arc<Recording>, BindFailure> {
+            let cache = escapement_tickwave_view::Cache::new(1 << 20);
+            Ok(Arc::new(Recording::open(Arc::clone(&bytes), cache)?))
+        };
+        let recipe = Recipe::parse(
+            "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+             inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n",
+        )
+        .unwrap();
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        let r = Running::bind(&open, &registry, &recipe, &DecodeOptions::default()).unwrap();
+        (r, recipe)
+    }
+
+    /// A change of an analysis the decode doesn't hold is refused, whatever it changes, and
+    /// changes nothing: the host's analyses and the recipe stay as they were.
+    #[test]
+    fn a_change_of_an_analysis_not_held_is_refused() {
+        let (mut r, mut recipe) = swd();
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        let turnaround = vec![("turnaround".to_owned(), Setting::Int(2))];
+        let port = || vec![("SWCLK".to_owned(), Some("SWDIO".to_owned()))];
+        for change in [
+            Change::Settings(5, turnaround.clone()),
+            Change::Edit(5, port(), vec![]),
+            Change::Edit(5, vec![], vec![]),
+            Change::Edit(5, port(), turnaround.clone()),
+            Change::Input(5, "SWCLK".into(), None),
+            Change::Remove(5),
+            Change::Move(5, 0),
+        ] {
+            let mut refused = None;
+            let afresh = r.apply(change.clone(), &mut recipe, &mut refused, &registry);
+            assert_eq!(afresh, None, "{change:?}");
+            assert_eq!(refused.as_deref(), Some(NO_SUCH_ANALYSIS), "{change:?}");
+            assert_eq!(r.lanes.len(), 1);
+        }
+        assert_eq!(r.rebind(5, &turnaround), Err(NO_SUCH_ANALYSIS.into()));
+        assert!(recipe.analyses[0].settings.is_empty());
+        r.rebind(0, &turnaround).unwrap();
+    }
 
     /// A panel's choice moves the window only where it does not show the item whole: keeping its
     /// span with the item in the middle, or fitting a longer item with a quarter of it either side.

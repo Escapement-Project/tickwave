@@ -13,8 +13,8 @@ use escapement_tickwave_decode::{
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
-    Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, Origin, Record,
-    Running, cite, held, not_bound, on_channels, settings, tab_added,
+    Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, NO_SUCH_ANALYSIS,
+    Origin, Record, Running, cite, held, not_bound, on_channels, settings, tab_added,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -1341,7 +1341,7 @@ impl Session {
         values: &serde_json::Map<String, Json>,
     ) -> Result<Result<Vec<(String, Setting)>, Refused>, String> {
         let r = &self.running;
-        let lane = r.lanes.get(k).ok_or("no such analysis")?;
+        let lane = r.lanes.get(k).ok_or(NO_SUCH_ANALYSIS)?;
         let def = r.host.definition(lane.id);
         let mut settings = held(def, r.host.settings(lane.id));
         for (name, v) in values {
@@ -1446,9 +1446,6 @@ impl Session {
             Change::Move(k, usize::try_from(to).unwrap_or(usize::MAX))
         } else if let Some(i) = change.get("input") {
             let k = (i.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
-            if k >= r.lanes.len() {
-                return Err("no such analysis".into());
-            }
             let port = (i.get("port").and_then(Json::as_str)).ok_or("no port")?;
             let channel = i.get("channel").and_then(Json::as_str).map(str::to_owned);
             Change::Input(k, port.to_owned(), channel)
@@ -1465,10 +1462,11 @@ impl Session {
         } else {
             return Err(format!("not a change: {change}"));
         };
-        if let Change::Remove(k) = &change
-            && *k >= self.running.lanes.len()
+        if change
+            .analysis()
+            .is_some_and(|k| k >= self.running.lanes.len())
         {
-            return Err("no such analysis".into());
+            return Err(NO_SUCH_ANALYSIS.into());
         }
         // Analyses added are checked whole before any binds, so a preset refused at its second
         // leaves nothing of its first.

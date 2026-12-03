@@ -760,6 +760,36 @@ fn a_setting_changed_an_analysis_added_and_one_removed() {
     assert!(s.change(&json!({"remove": 9})).is_err());
 }
 
+/// A change of an analysis the session doesn't hold is refused whatever it changes: a port alone, a
+/// port with values, values alone, nothing, a setting, an input, a removal or a move. The session
+/// stays as it was and takes a change of one it holds.
+#[test]
+fn a_change_of_an_analysis_not_held_is_refused_on_every_path() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    let before = s.analyses();
+    for change in [
+        json!({"edit": {"analysis": 5, "inputs": {"SWCLK": "SWDIO"}, "values": {}}}),
+        json!({"edit": {"analysis": 5, "inputs": {"SWCLK": "SWDIO"}, "values": {"turnaround": 2}}}),
+        json!({"edit": {"analysis": 5, "inputs": {}, "values": {"turnaround": 2}}}),
+        json!({"edit": {"analysis": 5}}),
+        json!({"settings": {"analysis": 5, "values": {"turnaround": 2}}}),
+        json!({"input": {"analysis": 5, "port": "SWCLK", "channel": "SWDIO"}}),
+        json!({"remove": 5}),
+        json!({"move": {"analysis": 5, "to": 0}}),
+    ] {
+        assert_eq!(
+            s.change(&change),
+            Err("no such analysis".into()),
+            "{change}"
+        );
+        assert_eq!(s.analyses(), before, "{change}");
+    }
+    s.change(&json!({"edit": {"analysis": 0, "values": {"turnaround": 2}}}))
+        .unwrap();
+    assert_eq!(s.tables()[0]["settings"]["turnaround"], 2);
+}
+
 /// Each setting says the recording's value where it differs from it: none as bound, a time the
 /// tables give in another unit included; the turnaround stepped, its recording's 1; a flag turned
 /// on, its recording's "off", as its toggles say it; and none for an analysis the reader added.
@@ -978,8 +1008,8 @@ fn a_move_reorders_the_tracks_and_tables_and_decodes_nothing_again() {
     assert_eq!(ids(&s), ["wire", "sessions", "adi", "clock"]);
     assert_eq!(finished(&s), done);
     // A move of no analysis is refused.
-    assert!(s.change(&json!({"move": {"analysis": 9, "to": 0}})).is_ok());
-    assert_eq!(s.analyses()["refused"], "no such analysis");
+    let moved = s.change(&json!({"move": {"analysis": 9, "to": 0}}));
+    assert_eq!(moved, Err("no such analysis".into()));
 }
 
 /// Without a record, over the whole recording, where the tracks draw their rows' density: an

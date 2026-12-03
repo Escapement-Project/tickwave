@@ -13,4 +13,4 @@ fuzzy-matcher = "0.3.7"
 indexset = "0.18.0"
 
 [dev-dependencies]
-escapement-tickwave-decoders = { path = "../decoders" }
+escapement-tickwave-decoders = { path = "../decoders", features = ["recipe"] }
