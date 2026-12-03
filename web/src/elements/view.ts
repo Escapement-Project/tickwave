@@ -41,8 +41,6 @@ const TRACK_GRIP_PX = 14;
 const TRACK_MORE_PX = 24;
 const TRACK_NAME_PX = 28;
 
-/** The width of a row's move grip, at the names column's left, while the view shapes. */
-
 const CSS = `
 /* The view keeps its panel in place itself as a track comes in above it (#readerChange): the
    browser's scroll anchoring, choosing a node inside it, would make up for the same move again. */

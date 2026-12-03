@@ -1,7 +1,7 @@
 // A view's decode, on the page's side: the recording's analyses bound in the decode worker, the
-// tracks they lay out, and the window answers the tracks draw. One window is asked for at a time:
-// one asked meanwhile waits, the latest replacing any before it, so a pan that outruns the worker
-// keeps drawing what came last, shifted, until the worker catches up.
+// tracks they lay out, and the window answers the tracks draw. A window asked while another is out
+// goes at once, and the worker drops the one it supersedes, so a pan that outruns the worker keeps
+// drawing what came last, shifted, until the worker catches up.
 
 import type { Analysis, Waiting } from "../annotations.ts";
 import { isAbort } from "../source.ts";
