@@ -1038,12 +1038,14 @@ test("a track moved from its ⋯, by its grip's keys and by a drag fires tickwav
 /** SWD and its sessions, as Escapement's SWD view shows them. */
 const SESSIONS = "fixtures/sessions.bundle.tickwave";
 
-// The names drawn at each width: at 390 as Escapement's SWD view showed them before the names had
-// controls; at 320 the sessions' name takes the room its first row's name gives up for it.
-for (const [width, names] of [
-  [390, ["SWCLK", "SWDIO", "SWD", "SWD sessi…"]],
-  [320, ["SWCLK", "SWDIO", "SWD", "SWD se…"]],
-] as const) {
+/** Whether `drawn` is `whole`, or `whole` cut short: its first six characters or more, then an
+ * ellipsis. */
+const cutFrom = (whole: string, drawn: string) => drawn === whole || (drawn.endsWith("…") && drawn.length > 6 && whole.startsWith(drawn.slice(0, -1)));
+
+// At 390 as Escapement's SWD view shows them; at 320 the sessions' name takes the room its first
+// row's name gives up for it. Where a name is cut depends on the page's font: the sessions' name is
+// held to its whole name cut short, not to one length.
+for (const width of [390, 320]) {
   test.describe(`at ${width}`, () => {
     test.use({ viewport: { width, height: 844 } });
 
@@ -1053,7 +1055,9 @@ for (const [width, names] of [
       await expect.poll(() => decoders(view)).toHaveLength(2);
       await settled(view);
       const drawn = await drawnNames(page);
-      expect(drawn).toEqual(names);
+      expect(drawn.slice(0, 3)).toEqual(["SWCLK", "SWDIO", "SWD"]);
+      expect(drawn).toHaveLength(4);
+      expect(cutFrom("SWD sessions", drawn[3]), `${drawn[3]} drawn for SWD sessions`).toBe(true);
       for (const label of ["SWD", "SWD sessions"]) {
         const name = row(view, label);
         const box = name.locator("..");
@@ -1072,7 +1076,7 @@ for (const [width, names] of [
         expect(g!.x).toBeGreaterThanOrEqual(n!.x + n!.width);
         expect(m!.x).toBeGreaterThanOrEqual(g!.x + g!.width);
         // The wash under the pointer lies over the name drawn, from its start.
-        const shown = label === "SWD" ? "SWD" : names[3];
+        const shown = label === "SWD" ? "SWD" : drawn[3];
         const w = await drawnWidth(page, shown);
         expect(w, `${shown} drawn`).not.toBeNull();
         expect(n!.x - plot!.x).toBeCloseTo(6, 0);

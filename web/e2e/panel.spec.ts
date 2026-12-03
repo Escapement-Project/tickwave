@@ -301,7 +301,9 @@ test.describe("on a phone", () => {
     await panelButton(view).tap();
     await expect(panel).toBeHidden();
     await panelButton(view).tap();
-    await expect.poll(() => panel.evaluate((p) => p.getBoundingClientRect().bottom)).toBeLessThanOrEqual(844);
+    // Into sight to the pixel: Chromium scrolls the page by whole pixels, so a foot that lies a
+    // fraction into one can stop up to half a pixel past the screen's edge.
+    await expect.poll(() => panel.evaluate((p) => p.getBoundingClientRect().bottom)).toBeLessThanOrEqual(844.5);
     expect(await scrolled()).toBeGreaterThan(before);
   });
 });
@@ -983,9 +985,14 @@ test("Enter on the plot selects the decoded item under cursor A, placing A at th
   await page.keyboard.press("Enter");
   await expect(whole.locator(".hint")).toHaveText("No decoded item at cursor A");
   expect(await item(whole)).toBeNull();
-  // Cursor A on the first read, by a click on the first row; then Enter.
-  // Escape takes cursor A away again.
+  // Escape takes cursor A away again. Cursor A on the first read by a click on the first row, over
+  // the read's window: across the whole capture a pixel holds ten times the read, and Firefox moves
+  // a click to a whole pixel. Then the whole capture again, and Enter.
   await page.keyboard.press("Escape");
+  const all = await win(whole);
+  const setWindow = (s: number, e: number) => whole.evaluate((v, [s, e]) => (v as unknown as { setWindow(s: number, e: number): void }).setWindow(s, e), [s, e]);
+  await setWindow(READ.start, READ.end);
+  await settled(whole);
   const at = await whole.evaluate((v) => {
     const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
     const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
@@ -995,6 +1002,10 @@ test("Enter on the plot selects the decoded item under cursor A, placing A at th
     return { x: c.x + a + ((377_120_000 - ta) / (tb - ta)) * (b - a), y: c.y + handle.offsetTop - 10 };
   });
   await page.mouse.click(at.x, at.y);
+  const a = await whole.evaluate((v) => (v as unknown as { cursors: { a: number | null } }).cursors.a);
+  expect(a !== null && first.start <= a && a < first.end, `cursor A at ${a}, the read from ${first.start} to ${first.end}`).toBe(true);
+  await setWindow(all.start, all.end);
+  await settled(whole);
   await plot2.focus();
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await item(whole))?.label ?? null, { timeout: 20_000 }).toBe(READ_LABEL);

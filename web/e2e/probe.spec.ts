@@ -274,7 +274,12 @@ const TALL = `${VIEW}?open&src=fixtures/energy.tickwave&style=${encodeURICompone
 test("in a tall analog row the label sits inside it, beside the pointer at its height", async ({ page }) => {
   await page.goto(TALL);
   const view = page.locator("#v");
-  await settle(view, 0, 2_880_000);
+  // Ticks 40,000 to 100,000: I holds its second step, 1.25 mA, from 48,000 to 96,000, most of the
+  // plot's width, and its trace runs under the middle of the row from the plot's left to there. A
+  // label beside the pointer at its height keeps clear of it however wide the font sets it. Over
+  // the whole capture I steps every 20 px or so, and whether a label fits between the steps
+  // depends on the font.
+  await settle(view, 40_000, 100_000);
   const ends = async () =>
     Promise.all([0, 1].map(async (i) => {
       const b = (await view.locator('[part="row-handle"]').nth(i).boundingBox())!;
@@ -293,6 +298,9 @@ test("in a tall analog row the label sits inside it, beside the pointer at its h
   expect(label.x + label.width <= x - 10 || label.x >= x + 10).toBe(true);
   expect(label.y).toBeGreaterThanOrEqual(vEnd);
   expect(label.y + label.height).toBeLessThanOrEqual(iEnd);
+  // At the pointer's height, to the pixel each is set on: Firefox moves the pointer to a whole CSS
+  // pixel, and the label sits on a device pixel.
+  expect(Math.abs(label.y + label.height / 2 - y), `the label's middle against the pointer at ${y}`).toBeLessThan(2);
   // Its lines, not one: the row has room for them.
   expect(await probe(view).innerText()).not.toContain(", ");
 });
