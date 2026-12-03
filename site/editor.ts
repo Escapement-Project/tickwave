@@ -454,8 +454,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   const asText = (v: unknown) => (v === undefined || v === null ? "" : String(v));
 
   /** The form on `what`: a new annotation, one of the hand-written file's, a generator's (to read
-   * and to name), or none. It keeps its height in every case, so nothing under it moves. */
-  function edit(what: Current): void {
+   * and to name), or none. It keeps its height in every case, so nothing under it moves. Its label
+   * takes the focus where `focus`. */
+  function edit(what: Current, focus = true): void {
     current = what;
     say(noteProblem, null);
     idTyped = what?.kind !== "new";
@@ -511,7 +512,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       f.id.value = idFrom(f.label.value || f.label.placeholder || f.kind.value, new Set(resolved.map((a) => a.id)));
     }
     say(problem, null);
-    f.label.focus();
+    if (focus) f.label.focus();
   }
 
   /** The selection's span, or a point at cursor A, into the time fields. False when there is neither. */
@@ -588,10 +589,16 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     e.preventDefault();
     const c = current;
     if (c === null || c.kind === "generated") return;
+    // The change lands after the worker answers: the label takes the focus only where the reader is
+    // still in the form, or nowhere, not wherever they have gone since.
+    const stayed = () => {
+      const here = document.activeElement;
+      return here === null || here === document.body || form.contains(here);
+    };
     if (c.kind === "new") {
       const index = hand.length;
-      if (await change({ op: "insert", index, fields: fields() })) edit({ kind: "hand", index });
-    } else if (await change({ op: "replace", index: c.index, fields: fields() })) edit({ kind: "hand", index: c.index });
+      if (await change({ op: "insert", index, fields: fields() })) edit({ kind: "hand", index }, stayed());
+    } else if (await change({ op: "replace", index: c.index, fields: fields() })) edit({ kind: "hand", index: c.index }, stayed());
   });
   on(byId("note-new"), "click", () => edit({ kind: "new", ref: null }));
   on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => void takeRecipe(e.detail.recipe)) as (e: Event) => void);

@@ -85,6 +85,50 @@ test("a new annotation over the selection goes at the end of the sidecar, which 
   await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
 });
 
+test("a note the editor takes after the reader has moved on leaves the focus where they went; one taken while they stay in the form focuses its label", async ({ page }) => {
+  // Each message to a worker waits while the page holds them, so the editor's change lands only
+  // when the test lets it.
+  await page.addInitScript(() => {
+    const w = window as unknown as { hold: Promise<void> | null; release: () => void };
+    w.hold = null;
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      const held = w.hold;
+      const post = () => (send as (...a: unknown[]) => void).apply(this, args);
+      if (held) void held.then(post);
+      else post();
+    } as Worker["postMessage"];
+  });
+  const hold = () =>
+    page.evaluate(() => {
+      const w = window as unknown as { hold: Promise<void> | null; release: () => void };
+      w.hold = new Promise<void>((r) => (w.release = () => ((w.hold = null), r())));
+    });
+  const release = () => page.evaluate(() => (window as unknown as { release: () => void }).release());
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await page.locator("#edit").click();
+  await select(page, view, 0.3, 0.6);
+  await page.getByRole("button", { name: "New annotation" }).click();
+  await page.locator("#note-label").fill("A burst of clocks");
+  const apply = page.locator("#note-apply");
+  // Add, then on to the plot before the editor has taken the note.
+  await hold();
+  await apply.click();
+  await view.locator(".plot").focus();
+  await release();
+  await expect(apply).toHaveAccessibleName("Apply");
+  expect(await view.evaluate((v) => document.activeElement === v && v.shadowRoot!.activeElement?.classList.contains("plot"))).toBe(true);
+  // Apply, staying in the form: the label takes the focus once the change lands.
+  await page.locator("#note-label").fill("A burst of clocks, then");
+  await hold();
+  await apply.click();
+  await expect(page.locator("#note-label")).not.toBeFocused();
+  await release();
+  await expect(page.locator("#note-label")).toBeFocused();
+  expect(await handed(view)).toContain('label = "A burst of clocks, then"');
+});
+
 test("on a recording with no sidecar, the lane the editor adds takes a click as a row does, placing cursor A, and the state says the new sidecar isn't saved yet until its first save", async ({ page }) => {
   await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave`);
   const view = await viewReady(page);
