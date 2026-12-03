@@ -1118,6 +1118,64 @@ fn an_analysis_added_draws_each_lanes_rows_zoomed_out() {
     assert!(each.len() == 2 && each.iter().all(|&n| n > 0), "{each:?}");
 }
 
+/// SWCLK clocking for `cycles` periods, each half wandering from 115 to 135 ns as `synthetic`'s
+/// spread does, with SWDIO held low: SWD finds no start bit, so no item, in its many blocks.
+fn clocked_idle(cycles: u32) -> Vec<u8> {
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let digital = |n: &str| {
+        DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
+            .with_source_name(n.to_lowercase())
+    };
+    let d = Declaration::new(
+        timebase,
+        vec![digital("SWCLK"), digital("SWDIO")],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
+    let o = WriteOptions::default()
+        .with_level(3)
+        .with_block_bytes(4 << 10)
+        .with_promise_with_items(true);
+    let mut wr = Writer::new(d, o).unwrap();
+    let mut file = wr.take_output();
+    let (mut at, mut seed) = (10i64, 1u32);
+    for _ in 0..cycles {
+        for _ in 0..2 {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            at += 115 + i64::from(seed >> 16) % 21;
+            wr.edge(0, at).unwrap();
+        }
+        file.extend(wr.take_output());
+    }
+    let end = at + PERIOD;
+    file.extend(&wr.finish(end, &[end; 2], Finish::default()).unwrap().tail);
+    file
+}
+
+/// A chain the record counts no item of, anywhere: a window over the whole capture holds nothing
+/// and nothing reaches into it, so it derives nothing and plans no read, where a derive would read
+/// every block from the capture's start.
+#[test]
+fn a_chain_the_record_counts_nothing_of_derives_no_window() {
+    let bytes = recorded(&clocked_idle(100_000), SYNTHETIC);
+    let (_, held) = served(bytes.clone());
+    opened(&held, &bytes);
+    let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    let whole = Recording::open(Arc::new(bytes.clone()), Cache::new(64 << 20)).unwrap();
+    let blocks = whole.block_ranges(0, 0, whole.length()).unwrap().len();
+    assert!(blocks > 10, "{blocks} blocks");
+    let w = window(0, whole.length(), 1200.0);
+    assert_eq!(s.plan(&w).unwrap(), json!({"ready": true, "ranges": []}));
+    s.window(&w).unwrap();
+    assert!(!s.deriving(), "a derive started");
+    let a = settled_answer(&mut s);
+    assert!(
+        a[0]["items"].as_array().is_none_or(Vec::is_empty),
+        "{}",
+        a[0]
+    );
+}
+
 /// The SWD capture with a record of SWD's chain alone, as web/fixtures/decoding.record.tickwave
 /// has it. ADIv5 added on SWD at a narrow plot makes the record's checkpoints not the chain's; a
 /// window narrow enough to draw items apart, as at the read before the change, still derives, each

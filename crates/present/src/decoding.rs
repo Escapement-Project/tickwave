@@ -1464,8 +1464,14 @@ impl Running {
             // Decided as for a window opened afresh: a chain derived for a narrower window that
             // covers this one doesn't draw it where the counts would.
             let covered = covers(&self.chains[root].drawn) || covers(&self.chains[root].pending);
+            // The record counts no item starting before the window's end: none lies in it or
+            // reaches into it. A derive would read from the chain's last checkpoint before the
+            // window to find nothing, so the record's overview answers it, as for the counts.
+            let empty = recorded
+                && counted
+                && lanes().all(|l| l.counting(true).count(i64::MIN, wide.end, 0.0).0 == 0);
             want.skipped = skip.then(|| window.clone());
-            if !skip && !covered {
+            if !skip && !covered && !empty {
                 want.derive = Some((span, recorded));
             }
             out.push(want);
