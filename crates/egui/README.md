@@ -1,74 +1,78 @@
 # escapement-tickwave-egui
 
-tickwave's native renderer: a recording drawn with egui, through the view core. A `Graph` draws
-one analog trace with digital lanes under it on the same time axis, or, made with
-`Graph::lanes_only`, digital lanes alone, and a `Strip` draws the whole recording small under the
+This is tickwave's native renderer, which draws a recording with egui, through the view core. A
+`Graph` draws one analog trace with digital lanes under it on the same time axis, or digital lanes
+alone when you make it with `Graph::lanes_only`. A `Strip` draws the whole recording small under the
 graph. Both draw what a `Viewer` answers.
 
 ## Adding it
 
-The crate isn't on crates.io. Depend on it by git, at a release's tag:
+The crate isn't on crates.io, so depend on it by git, at a release's tag:
 
 ```toml
 [dependencies]
 escapement-tickwave-egui = { git = "https://github.com/Escapement-Project/tickwave", tag = "vX.Y.Z", features = ["decode"] }
 ```
 
-It draws with egui 0.37, so a host builds against that egui too. The `decode` feature adds
-protocol decoders' tracks and the side panel ([Decoding](#decoding)). The `live` feature, on by
-default, follows a recording a writer in the same process is still writing
-([A recording being written](#a-recording-being-written)). A host that only opens finished files
-leaves it out with `default-features = false`.
+It draws with egui 0.37, so you build against that egui too. The `decode` feature adds protocol
+decoders' tracks and the side panel ([Decoding](#decoding)). The `live` feature, on by default,
+follows a recording a writer in the same process is still writing ([A recording being
+written](#a-recording-being-written)). If you only open finished files, leave it out with
+`default-features = false`.
 
 ## The viewer
 
-`Viewer::open` opens a finished recording at a path. `Viewer::live` opens one a writer in the
+`Viewer::open` opens a finished recording at a path. `Viewer::live` opens one that a writer in the
 same process is still writing, from the writer's snapshot, and `Viewer::update` takes each newer
-snapshot. When the writer finishes the file, or a compacted copy replaces it, `Viewer::reopen`
-opens the file at the path again, finished; the view stays as it was. A `Viewer` is `Send` and
-`Sync`, so a host may open it off the UI thread and hand it over, or call it from its file thread.
+snapshot. When the writer finishes the file, or a compacted copy replaces it, `Viewer::reopen` opens
+the file at the path again, finished, and the view stays as it was. A `Viewer` is `Send` and `Sync`,
+so you can open it off the UI thread and hand it over, or call it from your file thread.
 
-A viewer keeps decoded data in a cache: index pages, blocks and overview blocks, the least recently
-used let go of first. It holds about 256 MiB unless `ViewerOptions::cache_bytes`, given to
+A viewer keeps decoded data in a cache: index pages, blocks and overview blocks, letting the least
+recently used go first. It holds about 256 MiB unless `ViewerOptions::cache_bytes`, given to
 `Viewer::open_with` or `Viewer::live_with`, says otherwise, and `reopen` keeps that budget. A
-recording followed as it is written fills it with the tail's blocks, each decoded as the next
-answer reads it, until it reaches its budget: about 160 seconds into a verge capture at 100,000
-samples a second, with the default.
+recording followed as it's written fills the cache with the tail's blocks, each decoded as the next
+answer reads it, until it reaches its budget. With the default, that's about 160 seconds into a
+verge capture at 100,000 samples a second.
 
-A compaction renames a copy over the file, and Windows refuses that while the file is open.
-`Viewer::release` lets go of the file first: it cancels the query under way and runs none until
-`reopen`, while the graph draws the answer it holds, moved to the window on screen. What
-`Viewer::recording` reads of the file fails meanwhile. A `reopen` that finds the file still being
-written returns `Error::Unfinished`, and a live viewer let go of reads the file again and carries
-on live.
+A compaction renames a copy over the file, and Windows refuses that while the file is open. So
+`Viewer::release` lets go of the file first. It cancels the query under way and runs none until
+`reopen`, while the graph draws the answer it holds, moved to the window on screen. Meanwhile,
+whatever `Viewer::recording` reads of the file fails. A `reopen` that finds the file still being
+written returns `Error::Unfinished`, and a live viewer that was let go of reads the file again and
+carries on live.
 
-Queries run on a thread of their own. A newer query replaces one that hasn't started and cancels
-one that has, so only the newest answer is kept, and its arrival asks egui for a frame. Until the
-first answer arrives, the graph and the strip draw a sketch of the first query, from each
-channel's coarsest level: a finished file's footer holds it, so the first frame waits on nothing
-past the footer. The graph keeps room for the marker labels from that frame on whenever the
-recording has markers, read or not. A graph
-following a recording as it is written draws every frame. After each snapshot the viewer answers
-the last request again itself, at once, whatever its window: it keeps the columns of the answer it
-holds before the first tick the snapshot changed, and reads only from there. A followed window ends
-at the now the graph gave it last. The graph asks again only when what it asks changes, or when the
-window has moved past what the answer covers; there is no timer. A change of the channels drawn is
-asked at once. Any other change waits only for a request of the graph's own under way, so a pan
-draws its answers as they come rather than cancelling each one. It cancels a snapshot's follow-up,
-which the next snapshot runs again. An answer covers its window and at least a width either side, so
-a moving now alone asks nothing: the graph draws the answer it holds, moved to the window on screen,
-and the trace scrolls every frame. A followed window's columns sit at fixed ticks, so its answer's
-window ends a whole column on, and now scrolls the picture between columns. `Viewer::answer` gives
-the latest answer, with the window's and the selection's statistics for a host's panel.
-`Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query runs,
-a follow-up included, so the answer drawn may be older than the view. Once it is false, the answer
-is of the last snapshot given, unless `Viewer::failure` says why not. `Viewer::failure` says why the
-last query or snapshot failed. `Viewer::recording` reads the recording itself, for what it says of
-the whole capture: samples lost, gaps, sources and markers.
+Queries run on a thread of their own. A newer query replaces one that hasn't started and cancels one
+that has, so only the newest answer is kept, and its arrival asks egui for a frame. Until the first
+answer arrives, the graph and the strip draw a sketch of the first query from each channel's
+coarsest level. A finished file's footer holds that level, so the first frame waits on nothing past
+the footer. From that frame on, the graph keeps room for the marker labels whenever the recording
+has markers, read or not.
+
+A graph following a recording as it's written draws every frame. After each snapshot the viewer
+answers the last request again itself, at once, whatever its window: it keeps the columns of the
+answer it holds before the first tick the snapshot changed, and reads only from there. A followed
+window ends at the now the graph gave it last.
+
+The graph asks again only when what it asks changes, or when the window has moved past what the
+answer covers; there's no timer. A change of the channels drawn is asked at once. Any other change
+waits only for a request of the graph's own that's under way, so a pan draws its answers as they
+come rather than cancelling each one. Such a change does cancel a snapshot's follow-up, which the
+next snapshot runs again. An answer covers its window and at least a width either side, so a moving
+now alone asks nothing: the graph draws the answer it holds, moved to the window on screen, and the
+trace scrolls every frame. A followed window's columns sit at fixed ticks, so its answer's window
+ends a whole column on, and now scrolls the picture between columns.
+
+`Viewer::answer` gives the latest answer, with the window's and the selection's statistics for your
+panel. `Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query
+runs, a follow-up included, so the answer drawn may be older than the view. Once it's false, the
+answer is of the last snapshot given, unless `Viewer::failure` says why not. `Viewer::failure` says
+why the last query or snapshot failed. `Viewer::recording` reads the recording itself, for what it
+says of the whole capture: samples lost, gaps, sources and markers.
 
 ## A recording being written
 
-What a host does for a viewer of a recording its writer is still writing:
+What you do for a viewer of a recording that its writer is still writing:
 
 - **One snapshot a frame.** Give `Viewer::update` the writer's newest snapshot at most once a
   frame, taken on the UI thread. The viewer keeps only the newest it was given, but each one taken
@@ -78,16 +82,16 @@ What a host does for a viewer of a recording its writer is still writing:
 - **One viewer a capture.** Open a new `Viewer::live` for each capture. A snapshot of another
   writer is the `failure`.
 - **A finite span.** A followed window with a finite span is that span wide from the capture's
-  start: its part before the capture is empty, and the data enters from the right. Its width
-  stays the same, so each snapshot's follow-up extends the answer held. The whole recording
-  followed, `Follow { span: i64::MAX }`, starts at the recording's start and widens with each
+  start: its part before the capture is empty, and the data enters from the right. Its width stays
+  the same, so each snapshot's follow-up extends the answer held. A window following the whole
+  recording, `Follow { span: i64::MAX }`, starts at the recording's start and widens with each
   snapshot, so each follow-up is a whole query.
 - **Now.** Each frame while recording, give `Graph::now` in the recording's ticks: the newest
   snapshot's data end plus the time since it was published, kept a little ahead of the data at
   most. From the writer's finish on, give None: a now left set moves a followed window past the
   recording's end.
 - **Busy.** Once `busy` is false, a followed window's answer is of the last snapshot given, or
-  failed. A host that waits for the answer to a snapshot waits for `busy` to turn false.
+  failed. To wait for the answer to a snapshot, wait for `busy` to turn false.
 - **The window's statistics.** A snapshot's follow-up ends its window at the now the graph gave the
   frame before, so `statistics[0]` is of the window drawn then, a frame behind at most.
 - **The finish.** After the writer's finish, `reopen`. A snapshot given after that is one taken
@@ -100,28 +104,26 @@ What a host does for a viewer of a recording its writer is still writing:
 ## The view the host keeps
 
 A `ViewState` holds the window, the value range, the selection and whether a drag selects. The
-window follows the recording's end, or stays where it was put. The value range fits what the
-window shows, or stays where it was moved. The graph and the strip change the state as the
-reader moves them, and the host can change it too: a pan, a zoom or a selection gives the window
-a place of its own, and setting it to follow again resumes following. A zoom while following a
-recording being written keeps following, at the new span, about the end; a selection drag stops
-following, so the span marked stays where it was drawn.
+window follows the recording's end, or stays where it was put. The value range fits what the window
+shows, or stays where it was moved. The graph and the strip change the state as the reader moves
+them, and you can change it too. A pan, a zoom or a selection gives the window a place of its own,
+and setting it to follow again resumes following. A zoom while following a recording being written
+keeps following, at the new span, about the end. A selection drag stops following, so the span
+marked stays where it was drawn.
 
-`Graph::shown` reads, from the graph's response, the window and the value range it drew last,
-and what the probe read. A host fixes Y where it is on screen by setting `Y::Fixed` from that
-range.
+`Graph::shown` reads, from the graph's response, the window and the value range it drew last, and
+what the probe read. To fix Y where it is on screen, set `Y::Fixed` from that range.
 
-A host builds a `ViewState` from `ViewState::default()`, the whole recording followed, and sets
-the fields it wants on that value; the `Extras` a graph adds to its query for a host's own panel
-come the same way, from `Extras::default()`. The view core's `Query` starts from
-`Query::new(window, columns)` and its `MarkerQuery` from `MarkerQuery::default()`. None of the
-four is built as a literal outside its crate, so a later version can add a field, and a host
-matching on the view core's `Error` keeps an arm for errors added later.
+Build a `ViewState` from `ViewState::default()`, the whole recording followed, and set the fields
+you want on that value. The `Extras` a graph adds to its query for your own panel come the same way,
+from `Extras::default()`. The view core's `Query` starts from `Query::new(window, columns)` and its
+`MarkerQuery` from `MarkerQuery::default()`. None of the four can be built as a literal outside its
+crate, so a later version can add a field, and a match on the view core's `Error` keeps an arm for
+errors added later.
 
-While a recording is being written, the host passes its now, in ticks, to the graph and the
-strip. A followed window ends at the later of now and the data's end. Nothing is drawn between
-the data's end and now: the trace and the lanes stop where the data does. A finished recording
-takes no now.
+While a recording is being written, you pass its now, in ticks, to the graph and the strip. A
+followed window ends at the later of now and the data's end. Nothing is drawn between the data's end
+and now: the trace and the lanes stop where the data does. A finished recording takes no now.
 
 ## What the graph draws
 
@@ -220,8 +222,8 @@ frame waits on a query.
   old one measured.
 - **Where it sits.** The reading sits beside the row it reads, on the side toward the middle of the
   rows. A measured pulse's is centred under the pulse. Any other sits beside the pointer's x, as far
-  from it on either side, on the side away from a marker's tooltip where one shows, else to its
-  left, and to its right where the left has no room on screen; the neighbour it covers stays in view
+  from it on either side. It takes the side away from a marker's tooltip where one shows, else the
+  left, or the right where the left has no room on screen, and the neighbour it covers stays in view
   at the pointer. It never covers the row it reads, but may cover a neighbour. A row is tall when it
   is at least three times as tall as the tallest reading it gives: on the trace a value, and the
   flag word's line where the host names one; on a lane a measured pulse's six lines. In a tall row,
@@ -259,27 +261,27 @@ double click fits it again. A graph of lanes alone has no value range to move. W
 drag selects.
 
 A zoom step sets the host's window to where the view is going at once, so the response is
-`changed()` once a step, and the graph eases the window it draws there over 150 ms, quick at
+`changed()` once for each step, and the graph eases the window it draws there over 150 ms, quick at
 first. The step's query goes out in that frame, by the usual rule, and until its answer lands the
-graph draws what it holds mapped onto the window drawn, as for any query. A step during an ease
-goes on from where the last one was going, from the window drawn. A pan during an ease moves on
-from where it was going, at once. The graph eases only toward the window it set itself: a window
-the host sets is drawn at once, and a host that states the same window every frame, as one
-following a recording might, stops nothing. A host whose reader asked for less motion passes
-`Graph::motion(false)`, and each step jumps; the graph doesn't read the platform's setting.
+graph draws what it holds mapped onto the window drawn, as for any query. A step during an ease goes
+on from where the last one was going, from the window drawn. A pan during an ease moves on from
+where it was going, at once. The graph eases only toward the window it set itself: a window the host
+sets is drawn at once, and a host that states the same window every frame, as one following a
+recording might, stops nothing. If your reader asked for less motion, pass `Graph::motion(false)`
+and each step jumps. The graph doesn't read the platform's setting.
 
 The strip has a time axis along its foot. A click or a drag on it centres the window. A handle
 at each end of the window drags that end, at least one tick short of the other.
 
 ## The palette
 
-Every colour, font, opacity and line weight comes from the host's `Palette`; the crate has none
-of its own. A host starts from `Palette::from_visuals`, which takes the colours from its egui
-theme, as the web's elements take the system's colours on a page without tokens, and the web's
-opacities and line weight, then sets what its own tokens give. A `Palette` is built no other way:
-a later version may add a field. `line_weight`, in points, draws the trace's lines and the lanes'
-levels and edges, 1.5 from `from_visuals`. verge fills it from its design tokens. The demo reads
-the project's tokens from `site/tokens.css`, in the day and the night face.
+Every colour, font, opacity and line weight comes from your `Palette`, and the crate has none of its
+own. Start from `Palette::from_visuals`, which takes the colours from your egui theme, as the web's
+elements take the system's colours on a page without tokens, and the web's opacities and line
+weight. Then set what your own tokens give. A `Palette` can't be built any other way, because a
+later version may add a field. `line_weight`, in points, draws the trace's lines and the lanes'
+levels and edges, 1.5 from `from_visuals`. verge fills it from its design tokens. The demo reads the
+project's tokens from `site/tokens.css`, in the day and the night face.
 
 `trace` is the trace's colour and the lanes'. None, as `from_visuals` leaves it, takes the colour
 the recording stores ([ANNOTATIONS.md, "The stored view"](../../ANNOTATIONS.md#the-stored-view)) on
@@ -292,12 +294,12 @@ among the declared roles: the first takes the trace's, the rest `ink`.
 
 ## The stored view
 
-A recording's sidecar may store the channels a view shows and the span it opens at. The graph
-draws the channels and the window its host gives it, so applying them is the host's:
-`Viewer::recording` reads them with `Recording::stored_view`. The trace's stored colour is the
-graph's own, through `Palette::trace`. The demo applies the stored view: the first analog
-channel it names is the trace and its digital ones the lanes, in its order, and its span is the
-window where `--window` gives none.
+A recording's sidecar may store the channels a view shows and the span it opens at. The graph draws
+the channels and the window you give it, so applying them is up to you: `Viewer::recording` reads
+them with `Recording::stored_view`. The trace's stored colour is the graph's own, through
+`Palette::trace`. The demo applies the stored view: the first analog channel it names is the trace
+and its digital ones the lanes, in its order, and its span is the window where `--window` gives
+none.
 
 ## Spans
 
@@ -309,60 +311,62 @@ it can't.
 
 ## Decoding
 
-With the `decode` feature, a graph draws protocol decoders' items as tracks under it, one track an
-analysis, on the graph's time axis. `escapement-tickwave-decode` runs the decoders, and
-`escapement-tickwave-decoders` holds the reference ones and their registry. What the tracks and
-the side panel write of an item, the density a zoomed-out track draws, and the analyses a
-`Decode` runs on its worker come from `escapement-tickwave-present`, which has no drawing in it
-and builds for wasm32.
+With the `decode` feature, a graph draws protocol decoders' items as tracks under it, one track for
+each analysis, on the graph's time axis. `escapement-tickwave-decode` runs the decoders, and
+`escapement-tickwave-decoders` holds the reference ones and their registry. What the tracks and the
+side panel write of an item, the density a zoomed-out track draws, and the analyses a `Decode` runs
+on its worker come from `escapement-tickwave-present`, which has no drawing in it and builds for
+wasm32.
 
 `Decode::start` takes a recipe, the registry to bind it through, and a function that opens the
-recording. It returns at once: a worker opens the recording, binds the recipe and runs the forward
-pass. `Decode::progress` says where that stands, or why the recipe didn't bind. The pass keeps no
-items. It tallies each analysis's items as they close, each in its kind's row, and a track draws
-that tally zoomed out as a crowded lane draws its edges: in each row, a column where its items start
-is filled to the row's height, shaded by the rate they start at on the lanes' scale, so a steady run
-reads as one band. The parts row, named "bits", shows where the rows' items start together, since a
-part lies inside its item. Rows of summary kinds, such as SWD's sessions and groups, draw their
-items there still, from a decode record or as the pass hands them over, wherever few enough fall in
-the window to stand 3 points apart. The pointer on a column where a row's items start washes it
-under a zoom-in cursor, and a click there zooms in on it until the track draws those items as boxes
-(`Track::zoomed`, `Running::window_apart`). Zoomed in, the window on screen and a width either side
-are decoded again from the nearest checkpoint before them, and the tracks and the panel read those
-items: each lane once its own decoder has decoded past them, the wire's first, a lane stacked on it
-keeping what it drew until then. A window the pass hasn't reached yet is decoded from its own start,
-and draws pale with dashed outlines until the pass gets there, its analysis's paint on the wire too:
-each `DecodedPaint` says whether its window is provisional. Checkpoints take at most 64 MiB, unless
-`DecodeOptions` says otherwise.
+recording. It returns at once, and a worker opens the recording, binds the recipe and runs the
+forward pass. `Decode::progress` says where that stands, or why the recipe didn't bind. The pass
+keeps no items. It tallies each analysis's items as they close, each in its kind's row, and a track
+draws that tally zoomed out as a crowded lane draws its edges. In each row, a column where its items
+start is filled to the row's height, shaded by the rate they start at on the lanes' scale, so a
+steady run reads as one band. The parts row, named "bits", shows where the rows' items start
+together, since a part lies inside its item. Rows of summary kinds, such as SWD's sessions and
+groups, still draw their items there, from a decode record or as the pass hands them over, wherever
+few enough fall in the window to stand 3 points apart. The pointer on a column where a row's items
+start washes it under a zoom-in cursor, and a click there zooms in on it until the track draws those
+items as boxes (`Track::zoomed`, `Running::window_apart`).
+
+Zoomed in, the window on screen and a width either side are decoded again from the nearest
+checkpoint before them, and the tracks and the panel read those items. Each lane reads them once its
+own decoder has decoded past them, the wire's first, and a lane stacked on it keeps what it drew
+until then. A window the pass hasn't reached yet is decoded from its own start, and draws pale with
+dashed outlines until the pass gets there, its analysis's paint on the wire too: each `DecodedPaint`
+says whether its window is provisional. Checkpoints take at most 64 MiB, unless `DecodeOptions` says
+otherwise.
 
 On a row of more than one lane, an item keeps its lane from frame to frame while it stays in the
 window, and one coming into view takes the first lane free. Where the window turns from provisional
-to exact, or back, the items are laid afresh. A host keeps a `Kept` for each analysis and gives it
-to the analysis's `Track` (`Track::kept`), as the decoded graph does.
+to exact, or back, the items are laid afresh. Keep a `Kept` for each analysis and give it to the
+analysis's `Track` (`Track::kept`), as the decoded graph does.
 
 A recording that holds a decode record current for the recipe (`tickwave decode --record`) draws
 from it at once: zoomed out each row's density overview, and its summaries, such as SWD's sessions
 and groups. A chain the record gives whole runs no forward pass, and `Decode::progress` says it has
 finished. Its windows are decoded from the record's checkpoints, each fetched from the file as a
 window needs it, and are never provisional. A chain the record doesn't give, stale or broken,
-decodes as without one.
+decodes as it would without one.
 
 The sidecar's aliases of decoded items are markers, drawn with the recording's own and their labels
 in the same rows. The decode reads them from the recording its open function returns: a sidecar
-bundled in it, or one given with `Recording::with_sidecar`. Each resolves as `tickwave annotations
-check --decode` resolves it, from the record where it is current, else from the pass. A marker is
-current, pending until a result under the view's settings reaches its anchor, drawn pale and
-dashed, or missing, dashed in the attention ink. It keeps its label in its row in each, and the
-pointer resting near its line says where it stands.
+bundled in it, or one given with `Recording::with_sidecar`. Each resolves as
+`tickwave annotations check --decode` resolves it, from the record where it is current, else from
+the pass. A marker is current; or pending, drawn pale and dashed, until a result under the view's
+settings reaches its anchor; or missing, dashed in the attention ink. It keeps its label in its row
+in each, and the pointer resting near its line says where it stands.
 
-`Graph::decoded` draws a graph with a decode's tracks under it, from a `DecodeState` the host keeps
-as it keeps the `ViewState`. A channel on a port that several drivers take turns on, such as SWD's
-SWDIO, is drawn in the look of the role that drives each part of its analysis's items;
+`Graph::decoded` draws a graph with a decode's tracks under it, from a `DecodeState` you keep as you
+keep the `ViewState`. A channel on a port that several drivers take turns on, such as SWD's SWDIO,
+is drawn in the look of the role that drives each part of its analysis's items;
 `DecodedGraph::painted` names other channels. `DecodedGraph::panel` places the side panel beside the
 plot, or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen`
 let go of the file and open it again, as the viewer's do.
 
-A host must place `Decode::menu` in a menu of its own, as the demo does in its top bar: it adds
+You must place `Decode::menu` in a menu of your own, as the demo does in its top bar. It adds
 "Add decoder…" and "Use the recording's settings" to that menu, and nothing else adds a decoder.
 
 A track keeps its rows' height from the first frame. Its gutter names the analysis and each row.
@@ -417,19 +421,19 @@ The side panel holds the decode's results, in three tabs:
 
 With nothing decoded, Selected says to add a decoder with "Add decoder…".
 
-The decoder dialog (`egui::Modal`) holds a decoder's ports and settings, for adding and for
-editing. It is at most 480 points wide, 16 points in from either side of a narrower screen, its top
-fixed so nothing in it moves as it grows or shrinks, and it scrolls inside itself where it is taller
-than the screen. Its first control takes the focus as it opens, and what opened it takes the focus
-back as it closes. "Add decoder…" opens it on a list, filtered as you type and ranked as the web
-viewer's lists are, of what can be added, the picks made first while nothing is typed: a decoder
-reading the recording's channels, one reading an analysis already there, or a preset stack. A
-decoder on an analysis is offered while it doesn't read it already, and a stack while not all of it
-is there. Under the list are the sidecar's citations of items of analyses the recipe lacks, and
-where each stands. Taking one shows its form in the same dialog, a section a decoder for a stack,
-with each port on the channel of its name, and the clock that no channel is named for on the
-channel with clearly the most edges; one added that is there already is refused, saying so. A
-track added later lies right under the one it reads.
+The decoder dialog (`egui::Modal`) holds a decoder's ports and settings, for adding and for editing.
+It is at most 480 points wide, 16 points in from either side of a narrower screen, its top fixed so
+nothing in it moves as it grows or shrinks, and it scrolls inside itself where it is taller than the
+screen. Its first control takes the focus as it opens, and what opened it takes the focus back as it
+closes. "Add decoder…" opens it on a list, filtered as you type and ranked as the web viewer's lists
+are, of what can be added, the picks made first while nothing is typed: a decoder reading the
+recording's channels, one reading an analysis already there, or a preset stack. A decoder on an
+analysis is offered while it doesn't read it already, and a stack while not all of it is there.
+Under the list are the sidecar's citations of items of analyses the recipe lacks, and where each
+stands. Taking one shows its form in the same dialog, a section for each decoder of a stack, with
+each port on the channel of its name, and the clock that no channel is named for on the channel with
+clearly the most edges; one added that is there already is refused, saying so. A track added later
+lies right under the one it reads.
 
 A track's name opens its analysis's form, which says the decoder and what it reads; what it takes
 from the decode record, in plain words with the worker's on hover, wrapped where the dialog is
@@ -440,21 +444,20 @@ label, its key on hover, with its default beside it, what it does under it, and 
 from the recording's tables, their value. Under them, each of its items the sidecar cites, and
 whether it is current, pending or missing, and why.
 
-Save, or Enter in a field, makes the ports and settings one change, and with none changed closes the
-dialog, changing nothing; Reset puts every setting at its default, and Cancel or Escape closes the
+Save, or Enter in a field, makes the ports and settings one change, and with none changed it closes
+the dialog, changing nothing. Reset puts every setting at its default. Cancel or Escape closes the
 dialog, though Escape with one of its dropdowns open closes the dropdown alone. A value the decoder
 doesn't take is refused: the refusal names the setting by its label, the setting is marked with what
 it takes, and the dialog stays open. A setting changed decodes that analysis's chain again, and the
 window on screen at once, provisional until the pass reaches it; changed back to what the record
 holds, the chain takes the record again.
 
-"Use the recording's settings", in the host's menu, puts the recording's tables back in place of
-the reader's analyses, in their order, and reads "Use my settings" until taken again, which puts the
-reader's back; any other change lets the reader's go. It is offered where the reader's analyses
-differ from the recording's tables, their order included, and not where the recording has no
-tables.
+"Use the recording's settings", in the host's menu, puts the recording's tables back in place of the
+reader's analyses, in their order. Then it reads "Use my settings" until taken again, which puts the
+reader's back, and any other change lets the reader's go. It is offered where the reader's analyses
+differ from the recording's tables, their order included, and not where the recording has no tables.
 
-`Decode::recipe` gives the recipe as the reader has changed it, for a host that saves it.
+`Decode::recipe` gives the recipe as the reader has changed it, so you can save it.
 
 ## The demo
 
