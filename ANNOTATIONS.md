@@ -299,8 +299,8 @@ at the first edge's tick and ends one tick past the last.
 
 ## Values
 
-`values` holds the figures an annotation states, for a page's charts and tables to read. A decoder
-that measures a session writes them beside its label:
+`values` holds the figures an annotation states, for a page's charts and tables to read. An
+annotation gives them beside its label, as this alias of a session does:
 
 ```toml
 [[annotation]]
