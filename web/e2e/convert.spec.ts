@@ -583,6 +583,28 @@ test("Save with its sidecar while the capture is shaped converts it first, and g
   expect(bytes.equals(cliBundle(recording, "demo-logic.tickwave", readFileSync((await hand.path())!, "utf8"))), "the page's bundle is the CLI's").toBe(true);
 });
 
+test("Save with its sidecar refused by the table leaves the next Save the recording alone, as Save gives it with none before", async ({ page }) => {
+  const noted = async () => {
+    await page.goto(PAGE);
+    await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+    await converted(page);
+    await noteAtA(page, "Carried");
+  };
+  await noted();
+  const alone = await save(page);
+  // Again, Save with its sidecar refused: two channels given one name.
+  await noted();
+  const names = page.locator("#channels tr[data-source] input.name");
+  const second = await names.nth(1).inputValue();
+  await names.nth(1).fill(await names.nth(0).inputValue());
+  await fromPageMenu(page, "save", "Save with its sidecar");
+  await expect(page.locator("#problem")).toHaveText(/^Two channels are named .*: each needs its own name\.$/);
+  // Put right, Save gives the recording alone.
+  await names.nth(1).fill(second);
+  const after = await save(page);
+  expect(after.equals(alone), `Save's ${after.length} bytes, the recording alone's ${alone.length}`).toBe(true);
+});
+
 test("a channel's exact times are behind its Time, which opens and closes them as wide either way, and they follow the view's grips while closed", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));

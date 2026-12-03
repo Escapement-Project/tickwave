@@ -154,9 +154,6 @@ function openPage(): void {
   let editor: Editor | null = null;
   /** The recording the stage shows, as read: whether it bundles its sidecar. */
   let stageInfo: RecordingInfo | null = null;
-  /** Save with its sidecar was asked while the page converts: the recording Save writes goes with
-   * the sidecar it carries. */
-  let bundleNext = false;
 
   // The menus of the page's split controls, as the view's are.
   document.head.append(Object.assign(document.createElement("style"), { textContent: MENU_CSS }));
@@ -786,9 +783,10 @@ function openPage(): void {
       encode: merging ? "Merging" : "Encoding",
     })[pass];
 
-  function run(chosen: Settings): void {
+  /** Converts the capture with `chosen`; a Save's conversion with its sidecar where `bundle`. */
+  function run(chosen: Settings, bundle = false): void {
     work({ op: "convert", kind, files, settings: chosen }, (m) => {
-      if (m.op === "converted") converted(new File([m.file], `${stem}.tickwave`), m.codes, m.seconds, chosen);
+      if (m.op === "converted") converted(new File([m.file], `${stem}.tickwave`), m.codes, m.seconds, chosen, bundle);
     });
   }
 
@@ -832,15 +830,16 @@ function openPage(): void {
     });
   }
 
-  /** A conversion done: the capture's first is shaped next; a later one, made by Save, is saved. */
-  function converted(file: File, codes: [string, number | null][], seconds: number, chosen: Settings): void {
+  /** A conversion done: the capture's first is shaped next; a later one, made by Save, is saved,
+   * with its sidecar where `bundle`. */
+  function converted(file: File, codes: [string, number | null][], seconds: number, chosen: Settings, bundle: boolean): void {
     if (!capture) {
       capture = { file, codes, seconds, settings: chosen };
       for (const tr of rowsOf()) for (const cls of ["offset", "from", "to"]) input(tr, cls)!.value = "";
       shapeCapture();
     } else {
-      if (!bundleNext) download(file);
-      void showSaved(file, codes, seconds, null, carrying);
+      if (!bundle) download(file);
+      void showSaved(file, codes, seconds, null, carrying, bundle);
     }
   }
 
@@ -933,10 +932,8 @@ function openPage(): void {
 
   /** The recording saved, as a recording opened: annotations can be edited on it. A merge's
    * `report` says what it left out or renamed. The capture's notes and decoders `from` go into a
-   * new sidecar, not saved yet, which it opens with. */
-  async function showSaved(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null, from: Carrying | null = null): Promise<void> {
-    const bundling = bundleNext;
-    bundleNext = false;
+   * new sidecar, not saved yet, which it opens with, and where `bundle`, in the recording saved. */
+  async function showSaved(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null, from: Carrying | null = null, bundle = false): Promise<void> {
     result = file;
     carrying = null;
     const src = registerFile(file, []);
@@ -961,7 +958,7 @@ function openPage(): void {
       stageMenu.button.focus();
     }, null, null, sidecar, { written: sidecar !== null });
     // Asked to save with its sidecar: the recording goes with the one it carries, else alone.
-    if (bundling) {
+    if (bundle) {
       if (sidecar && text !== null) bundleInto(file, { [sidecar.name]: text });
       else download(file);
     }
@@ -1339,12 +1336,13 @@ function openPage(): void {
     return { inputs: out, settings: { stem: mergedName(), title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib, units, offsets, keeps } };
   }
 
-  function runMerge(chosen: { inputs: MergeInput[]; settings: MergeSettings }): void {
+  /** Merges the inputs as `chosen` says, and saves the merge, with its sidecar where `bundle`. */
+  function runMerge(chosen: { inputs: MergeInput[]; settings: MergeSettings }, bundle: boolean): void {
     work({ op: "merge", ...chosen }, (done) => {
       if (done.op !== "merged") return;
       const file = new File([done.file], `${mergedName()}.tickwave`);
-      if (!bundleNext) download(file);
-      void showSaved(file, [], done.seconds, done.report);
+      if (!bundle) download(file);
+      void showSaved(file, [], done.seconds, done.report, null, bundle);
     });
   }
 
@@ -1425,8 +1423,7 @@ function openPage(): void {
   /** Save with its sidecar: the recording the page holds, or the one Save writes, with its sidecar. */
   async function saveWithSidecar(): Promise<void> {
     if (making()) {
-      bundleNext = true;
-      save.click();
+      saveRecording(true);
       return;
     }
     const file = result ?? onStage?.file;
@@ -1439,8 +1436,9 @@ function openPage(): void {
   }
 
   /** Save: what the page shows when it is the recording to keep, else a conversion or a merge with
-   * the table's settings first. */
-  save.addEventListener("click", () => {
+   * the table's settings first, the sidecar it carries in it where `bundle`. A Save refused, failed
+   * or cancelled leaves the next as it is asked. */
+  function saveRecording(bundle: boolean): void {
     if (result) {
       download(result);
       return;
@@ -1448,7 +1446,7 @@ function openPage(): void {
     if (inputs.length >= 2) {
       const chosen = mergeSettings();
       if (typeof chosen === "string") say(chosen);
-      else runMerge(chosen);
+      else runMerge(chosen, bundle);
       return;
     }
     const c = capture;
@@ -1460,10 +1458,11 @@ function openPage(): void {
     }
     carrying = carryingAt(chosen);
     if (JSON.stringify(chosen) === JSON.stringify({ ...c.settings, offsets: [], keeps: [] })) {
-      if (!bundleNext) download(c.file);
-      void showSaved(c.file, c.codes, c.seconds, null, carrying);
-    } else run(chosen);
-  });
+      if (!bundle) download(c.file);
+      void showSaved(c.file, c.codes, c.seconds, null, carrying, bundle);
+    } else run(chosen, bundle);
+  }
+  save.addEventListener("click", () => saveRecording(false));
 
   settingsForm.addEventListener("submit", (e) => {
     e.preventDefault();
