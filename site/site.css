@@ -201,3 +201,16 @@ tickwave-view { margin: 12px 0; --tickwave-toolbar-top: var(--header); }
 .notes .move:disabled { visibility: hidden; }
 .button:disabled, .button:disabled:hover { opacity: .45; cursor: default; background: transparent; }
 #note-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* A doc's figure: a screenshot or a clip of the viewer, taken in both faces, shown in the page's. */
+article.doc figure.shot { margin: 0 0 18px; max-width: 720px; }
+/* At the size it was taken at, so its text reads at the page's size; narrower on a narrow screen. */
+article.doc figure.shot img, article.doc figure.shot video { display: block; max-width: 100%; height: auto; border: 1px solid var(--hair); border-radius: 8px; }
+article.doc figure.shot figcaption { margin-top: 6px; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
+article.doc figure.shot .face-night { display: none; }
+[data-face="night"] article.doc figure.shot .face-night { display: block; }
+[data-face="night"] article.doc figure.shot .face-day { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-face="day"]) article.doc figure.shot .face-night { display: block; }
+  :root:not([data-face="day"]) article.doc figure.shot .face-day { display: none; }
+}

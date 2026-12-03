@@ -48,6 +48,8 @@ await esbuild.build({
 // The design system's files, as copied into site/, and the site's own styles.
 for (const f of ["tokens.css", "base.css", "doc.css", "face.js", "header.js", "copy.js", "doc.js", "search.js", "mark.js", "favicon-tickwave.ico", "card-tickwave.png", "site.css"]) copyFileSync(join(site, f), join(out, f));
 cpSync(join(site, "fonts"), join(out, "fonts"), { recursive: true });
+// The docs' figures (scripts/doc-figures.ts).
+if (existsSync(join(site, "docs/img"))) cpSync(join(site, "docs/img"), join(out, "docs/img"), { recursive: true });
 
 // The overview's and the viewer's examples: committed fixtures, and the SWD annotations made from one.
 for (const f of ["identify-swd.tickwave", "identify-swd.annotations.toml", "session50-cut.tickwave"]) {
@@ -88,6 +90,63 @@ md.renderer.rules.fence = (tokens, i, options, env, self) => {
   if (!source) throw new Error("a Mermaid diagram outside a document of the repository's");
   return `<p class="diagram"><a href="${REPOSITORY}/blob/HEAD/${source}">The diagram here is drawn on GitHub, in ${md.utils.escapeHtml(source)}.</a></p>\n`;
 };
+
+// A paragraph that is only an image is a figure, its title the caption: the docs' screenshots and
+// clips, which scripts/doc-figures.ts takes from the viewer. A `-day` image with a `-night` one
+// beside it shows in the page's face; an image linked to an .mp4 is that clip's poster, and the clip
+// plays where the reader starts it. Its WebPs are taken at FIGURE_SCALE pixels a CSS pixel
+// (doc-figures.ts's SCALE). Any doc carries figures, from site/docs/img/ alone: its source names an
+// image relative to its own file, as GitHub resolves it, and the page in docs/ gets it as img/….
+const FIGURE_SCALE = 3;
+/** A WebP's size in pixels, from its header. */
+function webpSize(file: string): { width: number; height: number } {
+  const b = readFileSync(file);
+  if (b.toString("ascii", 0, 4) !== "RIFF" || b.toString("ascii", 8, 12) !== "WEBP") throw new Error(`${file}: not a WebP`);
+  const chunk = b.toString("ascii", 12, 16);
+  if (chunk === "VP8X") return { width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) };
+  if (chunk === "VP8L") {
+    const bits = b.readUInt32LE(21);
+    return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >>> 14) & 0x3fff) };
+  }
+  if (chunk === "VP8 ") return { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
+  throw new Error(`${file}: a WebP chunk ${chunk} this build doesn't size`);
+}
+md.core.ruler.push("figures", (state) => {
+  const source = (state.env as { source?: string } | undefined)?.source;
+  const t = state.tokens;
+  for (let i = 0; i + 2 < t.length; i++) {
+    if (t[i].type !== "paragraph_open" || t[i + 1].type !== "inline" || t[i + 2].type !== "paragraph_close") continue;
+    const parts = (t[i + 1].children ?? []).filter((c) => !(c.type === "text" && c.content.trim() === ""));
+    const clip = parts.length === 3 && parts[0].type === "link_open" && /\.mp4$/.test(String(parts[0].attrGet("href") ?? "")) && parts[1].type === "image" && parts[2].type === "link_close";
+    if (!(clip || (parts.length === 1 && parts[0].type === "image"))) continue;
+    const image = clip ? parts[1] : parts[0];
+    const given = String(image.attrGet("src") ?? "");
+    if (!source) throw new Error(`a figure, ${given}, outside a document of the repository's`);
+    const file = posix.normalize(posix.join(posix.dirname(source), given));
+    if (!file.startsWith("site/docs/img/")) throw new Error(`${source}: the figure ${given} isn't in site/docs/img/`);
+    // The page is in docs/, and site/docs/img/ is copied to docs/img/.
+    const src = posix.relative("site/docs", file);
+    const night = src.replace(/-day\.webp$/, "-night.webp");
+    const faced = file.endsWith("-day.webp") && existsSync(join(repo, file.replace(/-day\.webp$/, "-night.webp")));
+    const { width, height } = webpSize(join(repo, file));
+    const size = `width="${Math.round(width / FIGURE_SCALE)}" height="${Math.round(height / FIGURE_SCALE)}"`;
+    const esc = md.utils.escapeHtml;
+    const alt = esc(image.content);
+    const one = (still: string, face: string) => {
+      const cls = face ? ` class="face-${face}"` : "";
+      if (!clip) return `<img${cls} src="${esc(still)}" alt="${alt}" ${size} loading="lazy">`;
+      const movie = still.replace(/\.webp$/, ".mp4");
+      return `<video${cls} controls muted loop playsinline preload="none" poster="${esc(still)}" ${size} aria-label="${alt}"><source src="${esc(movie)}" type="video/mp4"></video>`;
+    };
+    if (clip && String(parts[0].attrGet("href")) !== given.replace(/\.webp$/, ".mp4")) throw new Error(`${source}: the clip ${parts[0].attrGet("href")} has another name than its poster ${given}`);
+    const media = faced ? `${one(src, "day")}\n${one(night, "night")}` : one(src, "");
+    const title = image.attrGet("title")?.toString();
+    const html = `<figure class="shot">\n${media}${title ? `\n<figcaption>${esc(title)}</figcaption>` : ""}\n</figure>\n`;
+    const block = new state.Token("html_block", "", 0);
+    block.content = html;
+    t.splice(i, 3, block);
+  }
+});
 
 /** The longest word of inline code kept on one line (the site's design/README.md, "A doc page"). */
 const WHOLE = 22;

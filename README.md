@@ -124,6 +124,11 @@ npx playwright install chromium firefox   # once, for the browser tests
 npm run check                             # typecheck, unit tests, build and browser tests
 ```
 
+The docs' screenshots and clips in `site/docs/img/` come from the viewer itself. After a change
+to what the viewer or the Open page shows, `npm run build` and then `npm run figures` takes them
+again, in both faces. It also checks what the docs quote about those screens, such as a
+transfer's heading and citation, and stops where one no longer holds. It needs ffmpeg.
+
 The fuzz targets build with cargo-fuzz on nightly, from `fuzz/`. `seeds` writes each target's seed
 corpus from the fixtures and testdata. A reader target takes a structured input that it builds
 into a file with its checks right, so mutations get past the checksums:
