@@ -1011,9 +1011,10 @@ A decoded track's controls over its name are a `track-name`, holding its `track-
 `decoder-dialog`, its add list's field `decoder-dialog-find` and the list `decoder-dialog-options`.
 Inside `facts`, each fact is a `fact` and also `fact-length`, `fact-channels` or `fact-size`, with a
 `fact-separator` ("; ") between two. On the inset: `inset`, `label`, `text`, `frame`, `canvas`,
-`plot` (over the canvas, what the pointer and the keys reach), `foot`, `measure`, `reading` (what
-the pointer or the keys lit), `key`, `notice` and `decoded-note` (over an alias's track, why its
-item doesn't show). On the reference: `popover` and `differs` (the line on the view's settings).
+`plot` (over the canvas, what the pointer and the keys reach), `opens-at` (its "Opens here"),
+`foot`, `measure`, `reading` (what the pointer or the keys lit), `open` (Open, at the foot's end),
+`key`, `notice` and `decoded-note` (over an alias's track, why its item doesn't show). On the
+reference: `popover` and `differs` (the line on the view's settings).
 
 A part an element hides stays hidden, whatever `display` a page's rule gives it. A page's slotted
 spans sit inside `title` and `facts`, and take the page's own rules.
