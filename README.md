@@ -23,12 +23,13 @@ computer.
 | `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, and the web's readouts, times, value scale, time axis and point probes |
 | `crates/egui` | the native renderer: a recording drawn with egui through `crates/view`, as a graph of a trace and digital lanes with a strip of the whole recording under it, for verge's desktop app; with its `decode` feature, protocol decoders' items as tracks under the graph, and a side panel for the one selected |
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
-| `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them |
+| `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them, SWD's sessions stacked on SWD, and a clock's sessions and bursts on any channel |
 | `crates/present` | what a view shows of decoded items, apart from the drawing: an item's labels and heading, its fields' values, conditions, the density a zoomed-out track draws, the side panel's List rows, text lines and the items that read an item, and a decode's analyses as a view runs them: the decode record, the window chains, the sidecar's cited items and a reader's changes. `crates/egui` draws from it, and it builds for wasm32 |
+| `crates/bench` | instruction-count benches, under Callgrind, for the writer, repair, the view, decoding and the native renderer's frames |
 | `web` | the custom elements, the chart, the converter's worker, and the build of the site |
 | `site` | the site's pages: an overview, a viewer that also converts, and the docs |
 | `bench` | the decode benchmark: the WASM decoder against JavaScript ones, on real recordings |
-| `fuzz` | a fuzz target for each reader, for the writer, for each stack of reference protocol decoders and for their host, in a workspace of its own |
+| `fuzz` | a fuzz target for each reader, for the writer, for each stack of reference protocol decoders and for their host, for the decode record and for a decoder made from its state, in a workspace of its own |
 
 ## Documents
 
@@ -137,9 +138,10 @@ cargo +nightly fuzz run reader corpus/reader seeds/reader -- \
 cargo run --no-default-features --bin show -- <input>   # the file an input builds, as read
 ```
 
-The protocol decoder targets take a structured input too, and have no seeds. `decode_swd`,
-`decode_jtag` and `decode_cjtag` build the lines a stack of reference decoders reads, and `host`
-builds the decoders it runs:
+The protocol decoder targets take a structured input too, and their seeds, like the writer's, are a
+few fixed strings of bytes, which they read as inputs. `decode_swd`, `decode_jtag` and
+`decode_cjtag` build the lines a stack of reference decoders reads, and `host` builds the decoders
+it runs:
 
 ```sh
 mkdir -p corpus/decode_swd
@@ -149,7 +151,7 @@ cargo +nightly fuzz run decode_swd corpus/decode_swd -- \
 
 `restore` makes one of those stacks' decoders from arbitrary bytes, as a decode record's
 checkpoint would, then runs the stack. `seeds` writes its seeds from the states the decoders wrote
-on a sample of the three decoder targets' corpora, so run those first:
+on the three decoder targets' seeds, and on a sample of their corpora where those are there:
 
 ```sh
 mkdir -p corpus/restore
