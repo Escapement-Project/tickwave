@@ -837,7 +837,8 @@ with annotation parts has a bundle record, and each part's generator has a file 
 refuses a recording that breaks either. A reader that wants the sidecar's files whole, to write them
 beside the recording, joins them back from the bundle and the parts. It leaves out and cuts
 annotations at the length as below while it joins, so the files it writes pass ANNOTATIONS.md's
-checks.
+checks. The bundle's hand-written file is its one TOML file: a reader that finds none in it, or
+more than one, takes none as the hand-written file and says so.
 
 A reader leaves out an annotation that starts at or past the length, and ends a span that ends past
 it at the length. A generator gives each annotation an id of its own (ANNOTATIONS.md). tickwave's
