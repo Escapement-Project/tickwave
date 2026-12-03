@@ -242,7 +242,8 @@ and cited the same way: `swd/request/412093311`.
 
 The anchor is written in digits, with a `-` before them where it is negative and no leading zero,
 and lies within 2^53 of 0. The discriminator is a whole number from 1, in digits with no leading
-zero. The kind is not empty and holds no whitespace.
+zero. A discriminator above 2^32 − 1 names no item: no decoder gives one. The kind is not empty and
+holds no whitespace.
 
 A page may cite a decoded item directly, as it cites an annotation by its id, without an alias. A
 citation resolves as an alias with no fields of its own does: to its item's span, channels, measure,
