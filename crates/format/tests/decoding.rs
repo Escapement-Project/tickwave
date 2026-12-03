@@ -756,6 +756,14 @@ fn a_citation_has_a_decoded_items_shape() {
         Citation::parse("swd/transfer/-40").map(|c| (c.anchor, c.discriminator)),
         Ok((-40, None))
     );
+    // Its discriminator as an id holds it: 0 where it gives none, and none past 2^32 - 1.
+    let disc = |c: &str| Citation::parse(c).unwrap().disc();
+    assert_eq!(disc("swd/transfer/40"), Ok(0));
+    assert_eq!(disc("swd/transfer/40.4294967295"), Ok(u32::MAX));
+    assert_eq!(
+        disc("swd/transfer/40.4294967296"),
+        Err("its discriminator isn't one swd gives".into())
+    );
 }
 
 /// In a 1.1 file, a `ref` whose first segment is no analysis is a generated annotation's id, and

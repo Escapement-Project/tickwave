@@ -560,14 +560,6 @@ fn runs(host: &mut Host, analyses: &[recipe::Bound], named: &[Named<'_>]) -> Vec
     runs
 }
 
-/// A named item's discriminator, 0 where its citation gives none.
-fn disc(n: &Named<'_>) -> u32 {
-    n.citation
-        .discriminator
-        .and_then(|d| d.parse::<u32>().ok())
-        .unwrap_or(0)
-}
-
 /// The pass over `runs`: what it has of the named items, from the record's summaries and the
 /// items the runs hand over, and what it still waits for.
 struct Pass<'a> {
@@ -607,7 +599,7 @@ impl<'a> Pass<'a> {
                     let k = runs.iter().position(|r| r.name == n.citation.analysis)?;
                     let kind = runs[k].schema.kind_id(n.citation.kind)?;
                     let mut id = Id::new(kind, n.citation.anchor);
-                    id.disc = disc(n);
+                    id.disc = n.citation.disc().ok()?;
                     Some((k, id))
                 })
                 .collect(),
@@ -625,7 +617,13 @@ impl<'a> Pass<'a> {
             whole,
             wanted: named.iter().map(|n| n.text).collect(),
             places: (named.iter())
-                .map(|n| (n.citation.analysis, n.citation.anchor, disc(n)))
+                .filter_map(|n| {
+                    Some((
+                        n.citation.analysis,
+                        n.citation.anchor,
+                        n.citation.disc().ok()?,
+                    ))
+                })
                 .collect(),
             named_ids,
             summaries,
@@ -898,13 +896,14 @@ impl<'a> Pass<'a> {
                 n.citation.analysis, n.citation.kind
             ));
         }
+        let disc = n.citation.disc()?;
         if let Some(item) = self.found.get(n.text) {
             return match item.holds_anchor() {
                 true => Ok((k, item)),
                 false => Err(item.off_anchor()),
             };
         }
-        let place = (run.name.clone(), n.citation.anchor, disc(n));
+        let place = (run.name.clone(), n.citation.anchor, disc);
         Err(match self.at_anchor.get(&place) {
             Some(other) => format!("names a {other}, not a {}", n.citation.kind),
             None => "names no item".to_owned(),
@@ -1784,6 +1783,7 @@ ref = "groups/group/100"
             "groups/group/101",
             "jtag/scan/1",
             "groups/group",
+            "groups/group/100.4294967296",
         ];
         for body in [
             "",
@@ -1812,6 +1812,8 @@ ref = "groups/group/100"
                     format!("--cite groups/group: {bad}"),
                     "--cite groups/member/100: names a group, not a member".into(),
                     "--cite groups/group/101: names no item".into(),
+                    "--cite groups/group/100.4294967296: its discriminator isn't one groups gives"
+                        .into(),
                     NO_RECORD.into(),
                 ],
                 "with {body:?}"

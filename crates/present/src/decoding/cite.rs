@@ -106,10 +106,7 @@ impl Running {
         let schema = &self.lanes[k].schema;
         let kind = (schema.kind_id(cited.kind))
             .ok_or_else(|| format!("{} has no kind {:?}", cited.analysis, cited.kind))?;
-        let disc = cited
-            .discriminator
-            .map_or(Ok(0), str::parse)
-            .map_err(|_| format!("its discriminator isn't one {} gives", cited.analysis))?;
+        let disc = cited.disc()?;
         let mut id = Id::new(kind, cited.anchor);
         id.disc = disc;
         Ok((k, id))

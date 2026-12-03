@@ -89,6 +89,13 @@ impl<'a> Citation<'a> {
             discriminator,
         })
     }
+
+    /// The discriminator as an item's id holds it, 0 where the citation gives none; or why it
+    /// names no item, where it is past what an id holds, 2^32 - 1, which no decoder gives.
+    pub fn disc(&self) -> Result<u32, String> {
+        (self.discriminator.map_or(Ok(0), str::parse))
+            .map_err(|_| format!("its discriminator isn't one {} gives", self.analysis))
+    }
 }
 
 /// A hand-written alias of a decoded item, which needs the item, so a decode, to resolve: its own
