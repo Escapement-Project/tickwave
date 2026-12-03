@@ -135,16 +135,26 @@ fn payload(record: &[u8]) -> &[u8] {
 /// A decode record a header places, its bytes and those opened, or why a reader ignores it.
 pub type Opened = Result<(Place, Vec<u8>, rec::Opened), String>;
 
-/// The decode record the file's header places, whole, and opened: None where it places none, and
-/// why a reader ignores it where it doesn't fit the file or doesn't open.
+/// The decode record the file's header places, whole, and opened from the head the header places,
+/// as a viewer opens it: None where it places none, and why a reader ignores it where it doesn't
+/// fit the file or doesn't open.
 pub fn placed(file: &mut fs::File, footer: &Footer) -> Result<Option<Opened>> {
     let Some(found) = auxiliary::placed(footer, fetch(file))? else {
         return Ok(None);
     };
     Ok(Some(found.and_then(|(place, bytes)| {
-        let opened = rec::Opened::open_whole(&bytes, &expect(footer)).map_err(|e| e.0)?;
+        let head = (bytes.get(..place.head as usize)).ok_or("a head past its record")?;
+        let opened = rec::Opened::open(head, place, &expect(footer)).map_err(|e| e.0)?;
         Ok((place, bytes, opened))
     })))
+}
+
+/// `n` of what `one` names, `many` past one: "1 analysis", "2 analyses".
+fn counted(n: usize, one: &str, many: &str) -> String {
+    match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    }
 }
 
 /// Writes the decode record of the recipe `tables` gives over the recording at `path`, through
@@ -211,9 +221,10 @@ pub fn write(
     }
     let checkpoints: usize = (written.chains.iter()).map(|c| c.checkpoints.len()).sum();
     info!(
-        "{}: decode record of {} analyses, {checkpoints} checkpoints, {} bytes, in {:.1} s",
+        "{}: decode record of {}, {}, {} bytes, in {:.1} s",
         dest.display(),
-        written.head.analyses.len(),
+        counted(written.head.analyses.len(), "analysis", "analyses"),
+        counted(checkpoints, "checkpoint", "checkpoints"),
         written.record.len(),
         started.elapsed().as_secs_f64()
     );
@@ -348,9 +359,9 @@ pub fn check(
         }
     }
     info!(
-        "{}: its decode record is current for {} analyses{}",
+        "{}: its decode record is current for {}{}",
         path.display(),
-        recipe.analyses.len(),
+        counted(recipe.analyses.len(), "analysis", "analyses"),
         if full {
             ", and decoding the recording again gives its result"
         } else {
@@ -752,6 +763,54 @@ inputs = { transfers = { analysis = "swd" } }
             exit(check(&registry(), &case.rec, tables, true, options())),
             None
         );
+    }
+
+    /// The file at `path` with its header placing its decode record's head as `head` bytes, every
+    /// other byte as it was.
+    fn with_head(path: &Path, head: u64) {
+        use escapement_tickwave_format::header::{Auxiliary, Trailer};
+        use escapement_tickwave_format::record::{self as framing, Kind};
+        let bytes = fs::read(path).unwrap();
+        let f = Footer::parse(&bytes, bytes.len() as u64).unwrap();
+        let place = f.header.auxiliary.unwrap().decode.unwrap();
+        let at = f.trailer.footer_offset as usize;
+        let payload = &bytes[at + PAYLOAD_AT..at + f.trailer.footer_len as usize - CHECK_LEN];
+        let (header, index) = footer_of(&bytes);
+        let strips = &payload[8 + header.len() + index.len()..];
+        let aux = Auxiliary {
+            decode: Some(Place { head, ..place }),
+        };
+        let header = auxiliary::with_auxiliary(&header, &aux).unwrap();
+        let footer = framing::footer_bytes(&header, &index, strips).unwrap();
+        let mut out = bytes[..at].to_vec();
+        framing::write(&mut out, Kind::Footer, &[&footer]);
+        let trailer = Trailer {
+            footer_len: (out.len() - at) as u32,
+            ..f.trailer
+        };
+        out.extend_from_slice(&trailer.to_bytes());
+        fs::write(path, out).unwrap();
+    }
+
+    /// A header that places the record's head one byte short: `--check` ignores the record, as a
+    /// viewer reading that head does, and `--record` writes it again, placed right.
+    #[test]
+    fn a_record_whose_header_places_another_head_is_ignored_and_written_again() {
+        let case = Case::new();
+        let tables = Tables::Sidecar(&case.sidecar);
+        let check = || exit(check(&registry(), &case.rec, tables, false, options()));
+        write(&registry(), &case.rec, None, tables, options()).unwrap();
+        let (place, record, _) = opened(&case.rec);
+        assert_eq!(check(), None);
+        with_head(&case.rec, place.head - 1);
+        let (mut file, _, f) = crate::read_footer(&case.rec).unwrap();
+        let why = placed(&mut file, &f).unwrap().unwrap().unwrap_err();
+        assert_eq!(why, "a head that doesn't end at its density frame's end");
+        assert_eq!(check(), Some(STALE_EXIT), "ignored");
+        write(&registry(), &case.rec, None, tables, options()).unwrap();
+        let (again, written, _) = opened(&case.rec);
+        assert_eq!((again, written), (place, record), "placed right");
+        assert_eq!(check(), None);
     }
 
     #[test]

@@ -308,6 +308,22 @@ fn bundle_and_check_count_one_annotation_in_the_singular() {
     }
 }
 
+/// One analysis is "1 analysis" where `decode --record` and `--check` count them, and three are
+/// "3 analyses".
+#[test]
+fn record_and_check_count_one_analysis_in_the_singular() {
+    let swd = TABLES.split("\n\n").next().unwrap();
+    for (tables, said) in [(swd, "1 analysis"), (TABLES, "3 analyses")] {
+        let f = Fixture::new(tables);
+        let (code, err) = status(&[&"decode", &f.rec, &"--sidecar", &f.sidecar, &"--record"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains(&format!("decode record of {said}, ")), "{err}");
+        let (code, err) = f.check();
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains(&format!("current for {said}\n")), "{err}");
+    }
+}
+
 /// Bundling, re-cutting, repairing and merging a decoded recording drop its record.
 #[test]
 fn every_tool_that_writes_the_recording_again_drops_the_record() {
