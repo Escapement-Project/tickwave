@@ -2732,37 +2732,6 @@ fn the_list_lists_a_selected_sessions_span_for_the_analysis_it_lists() {
     assert_eq!(listed(&h.state().decode, 2).unwrap(), clock);
 }
 
-/// The List's line on its span, for each state the decode gives it.
-#[test]
-fn the_lists_line_says_where_its_span_stands() {
-    use crate::decode::Listing;
-    let says = |l, read| crate::panel::span_says(l, read, "12\u{a0}ms", 150_000);
-    assert_eq!(
-        says(Some(Listing::Waiting), false).unwrap(),
-        "Waiting for the decode to reach the end of the 12\u{a0}ms span: until then nothing \
-         counts its items."
-    );
-    assert_eq!(
-        says(Some(Listing::TooMany(1_234_567)), false).unwrap(),
-        "This span holds about 1,234,567 items, and the List decodes 150,000 at most: choose a \
-         shorter span."
-    );
-    assert_eq!(
-        says(Some(Listing::Decoding(0.379)), false).unwrap(),
-        "Decoding 12\u{a0}ms for the List: 37 %"
-    );
-    assert_eq!(
-        says(Some(Listing::Listed), false).unwrap(),
-        "Decoding 12\u{a0}ms for the List: 100 %",
-        "listed, its items still being read"
-    );
-    assert_eq!(says(Some(Listing::Listed), true), None);
-    assert_eq!(
-        says(None, false).unwrap(),
-        "Decoding 12\u{a0}ms for the List: 0 %"
-    );
-}
-
 /// The host's menu: "Use the recording's settings" puts the recording's tables back in place
 /// of the reader's analyses, a setting changed and a decoder added; it reads "Use my settings"
 /// until taken again, which puts the reader's back. It is disabled where the reader's analyses

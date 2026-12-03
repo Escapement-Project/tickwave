@@ -54,8 +54,7 @@ use egui::{
     Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
-use escapement_tickwave_present::decoding::settings::grouped;
-use escapement_tickwave_present::decoding::{Listing, list_empty};
+use escapement_tickwave_present::decoding::{Listing, list_empty, span_says, text_empty};
 use escapement_tickwave_present::selected::{self, Panelled, Selected, span_of};
 use escapement_tickwave_present::{self as present, Found, Index, Labels, Line, Row};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -140,38 +139,6 @@ pub(crate) struct Spans<'a> {
     /// with none, the span it decoded let go. A span the decode refuses puts the List back on the
     /// window (`PanelState::span`).
     pub ask: &'a mut Option<Option<(usize, Range<i64>)>>,
-}
-
-/// What the List says of its span in place of its rows: how far its decode has come, that it waits
-/// for the pass to count the span, or that the span holds more items than the List lists; none
-/// once its items are listed, `read` through. `length` is the span's, as a time reads.
-pub(crate) fn span_says(
-    listing: Option<Listing>,
-    read: bool,
-    length: &str,
-    at_most: u64,
-) -> Option<String> {
-    let decoding = |done: f64| {
-        let done = (done * 100.0).floor();
-        format!("Decoding {length} for the List: {done:.0} %")
-    };
-    Some(match listing {
-        Some(Listing::TooMany(n)) => format!(
-            "This span holds about {} items, and the List decodes {} at most: choose a shorter \
-             span.",
-            grouped(n),
-            grouped(at_most)
-        ),
-        Some(Listing::Waiting) => format!(
-            "Waiting for the decode to reach the end of the {length} span: until then nothing \
-             counts its items."
-        ),
-        Some(Listing::Decoding(done)) => decoding(done),
-        Some(Listing::Listed) if !read => decoding(1.0),
-        Some(Listing::Listed) => return None,
-        // Asked this frame: the decode takes it after the panel draws.
-        None => decoding(0.0),
-    })
 }
 
 /// The panel's tabs.
@@ -459,8 +426,12 @@ impl<'a> Panel<'a> {
             .collect();
         let (index, store) = match (&self.state.span, &spans) {
             (Some(span), Some(spans)) => {
+                // Its length to the analysis's times' resolution, as `Running::span_line` gives
+                // the web's. In the frame the span is chosen, before the decode has it, its line
+                // starts from none.
+                let ticks = span.axis.end - span.axis.start;
                 let length =
-                    format_interval(span.axis.end - span.axis.start, self.timebase, Ratio::ONE);
+                    format_interval(ticks, self.timebase, self.analyses[span.lane].map.m());
                 let read = span.index.read();
                 if let Some(says) = span_says(spans.listing, read, &length, spans.at_most) {
                     ui.label(self.quiet(says));
@@ -473,9 +444,15 @@ impl<'a> Panel<'a> {
             }
             _ => (&self.state.indexes[listed], self.analyses[listed].store),
         };
+        let (span, counted) = (
+            self.state.span.is_some(),
+            (spans.as_ref()).is_some_and(|s| s.counted.get(listed) == Some(&true)),
+        );
         // Rows only once its store is read through, so none come in above those shown.
         if !index.read() {
-            ui.label(self.quiet("Still reading the decode."));
+            if let Some(reading) = list_empty(false, 0, span, counted) {
+                ui.label(self.quiet(reading));
+            }
             return;
         }
         let shown = index.shown(&hidden, self.state.conditions);
@@ -494,8 +471,7 @@ impl<'a> Panel<'a> {
                 .collect();
             ui.ctx().copy_text(text);
         }
-        let counted = (spans.as_ref()).is_some_and(|s| s.counted.get(listed) == Some(&true));
-        if let Some(none) = list_empty(true, total, self.state.span.is_some(), counted) {
+        if let Some(none) = list_empty(true, total, span, counted) {
             ui.label(self.quiet(none));
             return;
         }
@@ -780,12 +756,8 @@ impl<'a> Panel<'a> {
                 .collect();
             ui.ctx().copy_text(text);
         }
-        if !index.read() {
-            ui.label(self.quiet("Still reading the decode."));
-            return;
-        }
-        if index.lines().is_empty() {
-            ui.label(self.quiet("No text decoded here yet."));
+        if let Some(none) = text_empty(index.read(), index.lines().len()) {
+            ui.label(self.quiet(none));
             return;
         }
         let label_at = self.label_at(ui, chosen);

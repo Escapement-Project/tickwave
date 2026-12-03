@@ -2094,6 +2094,45 @@ fn the_panel_lets_go_of_what_its_store_drops() {
     assert!(h.query_by_label_contains("abz").is_none());
 }
 
+/// The List and the Text say present's lines in place of rows, as the web's say the worker's: while
+/// the panel still reads a store, and over a store with no items.
+#[test]
+fn the_lists_and_texts_lines_in_place_of_rows_are_presents() {
+    use egui_kittest::kittest::Queryable;
+    use escapement_tickwave_egui::panel::{READ_AT_MOST, Tab};
+    use escapement_tickwave_present::decoding::{list_empty, text_empty};
+    let timebase = open(&fixture()).timebase();
+    let palette = escapement_tickwave_egui::Palette::from_visuals(&egui::Visuals::default());
+    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+    // Ten slices to read: still reading after the harness's first frames. None: read at once.
+    for (values, read) in [(vec![Some(b'a'); 10 * READ_AT_MOST], false), (vec![], true)] {
+        let decoded = vec![bytes_decoded(&values)];
+        let lines = [
+            (Tab::List, list_empty(read, 0, false, false)),
+            (Tab::Text, text_empty(read, 0)),
+        ];
+        for (tab, line) in lines {
+            let mut state = PanelState::default();
+            state.tab = tab;
+            let h = Harness::builder()
+                .with_size(egui::vec2(400.0, 900.0))
+                .with_max_steps(1)
+                .build_ui_state(
+                    |ui, state: &mut PanelState| {
+                        let analyses = analyses(&decoded, map);
+                        ui.add(Panel::new(&palette, state, &analyses, 360.0, timebase));
+                    },
+                    state,
+                );
+            let line = line.expect("a line in place of rows");
+            assert!(
+                h.query_by_label(line).is_some(),
+                "{tab:?}, read {read}: {line}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_panel_reads_a_large_store_a_slice_a_frame() {
     use egui_kittest::kittest::Queryable;

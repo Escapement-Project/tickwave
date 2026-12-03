@@ -2539,6 +2539,36 @@ mod tests {
     use super::*;
     use escapement_tickwave_decode::{Definition, SettingDecl, TickLength, Time};
 
+    /// The List's line on its span, for each state the decode gives it.
+    #[test]
+    fn the_lists_line_says_where_its_span_stands() {
+        let says = |l, read| span_says(l, read, "12\u{a0}ms", 150_000);
+        assert_eq!(
+            says(Some(Listing::Waiting), false).unwrap(),
+            "Waiting for the decode to reach the end of the 12\u{a0}ms span: until then nothing \
+             counts its items."
+        );
+        assert_eq!(
+            says(Some(Listing::TooMany(1_234_567)), false).unwrap(),
+            "This span holds about 1,234,567 items, and the List decodes 150,000 at most: choose a \
+             shorter span."
+        );
+        assert_eq!(
+            says(Some(Listing::Decoding(0.379)), false).unwrap(),
+            "Decoding 12\u{a0}ms for the List: 37 %"
+        );
+        assert_eq!(
+            says(Some(Listing::Listed), false).unwrap(),
+            "Decoding 12\u{a0}ms for the List: 100 %",
+            "listed, its items still being read"
+        );
+        assert_eq!(says(Some(Listing::Listed), true), None);
+        assert_eq!(
+            says(None, false).unwrap(),
+            "Decoding 12\u{a0}ms for the List: 0 %"
+        );
+    }
+
     /// SWD bound over tickwave's own capture, as a view binds it.
     fn swd() -> (Running, Recipe) {
         let path = concat!(
