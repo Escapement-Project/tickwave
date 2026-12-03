@@ -407,7 +407,7 @@ enum Source {
 struct Common {
     #[arg(long)]
     title: Option<String>,
-    /// Free metadata, as `<key>=<value>`, such as `probe=verge`.
+    /// Free metadata, as `<key>=<value>`, such as `firmware=verge`.
     #[arg(long = "meta", value_parser = pair)]
     meta: Vec<(String, String)>,
     /// The zstd level.

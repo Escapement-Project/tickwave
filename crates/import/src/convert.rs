@@ -39,7 +39,7 @@ pub enum Error {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub title: Option<String>,
-    /// Free metadata, such as `probe = verge`.
+    /// Free metadata, such as `firmware = verge`.
     pub meta: BTreeMap<String, String>,
     /// The zstd level.
     pub level: i32,

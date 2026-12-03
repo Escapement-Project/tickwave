@@ -18,7 +18,7 @@
       ]
     },
     {
-      "id": "capture", "name": "Verge, GCC build, capturing energy at 100,000 pairs/s", "short": "Verge, capturing",
+      "id": "capture", "name": "Verge, GCC build, capturing energy at 100,000 samples/s", "short": "Verge, capturing",
       "colour": "verge", "pattern": "second-build", "marker": "square", "capture": true,
       "points": [
         null,

@@ -622,14 +622,14 @@ test("a readout below keeps a line a series at any width: a name too long beside
   const names = chart.locator(".tw-readout .tw-name");
   // What a reader sees, and what a screen reader reads.
   await expect(names.locator("> :not(.tw-full)")).toHaveText(["Verge, capturing", "NXP"]);
-  await expect(names.locator(".tw-full")).toHaveText(["Verge, GCC build, capturing energy at 100,000 pairs/s", "NXP's firmware V3.174"]);
+  await expect(names.locator(".tw-full")).toHaveText(["Verge, GCC build, capturing energy at 100,000 samples/s", "NXP's firmware V3.174"]);
   await expect(names.first()).toHaveText("Verge, GCC build");
   // Wide, every name is whole.
   await page.goto(`${RESERVE}?${new URLSearchParams({ ...wire, width: "620px" })}`);
   await page.evaluate(() => (window as unknown as { define: () => Promise<unknown> }).define());
   await chart.evaluate((c) => (c as Chart).settled());
   await chart.evaluate((c) => (c as Chart).pick("50"));
-  await expect(names).toHaveText(["Verge, GCC build", "Verge, GCC build, capturing energy at 100,000 pairs/s", "NXP's firmware V3.174"]);
+  await expect(names).toHaveText(["Verge, GCC build", "Verge, GCC build, capturing energy at 100,000 samples/s", "NXP's firmware V3.174"]);
   await expect(chart.locator(".tw-full")).toHaveCount(0);
   expect(warnings).toEqual([]);
 });
@@ -1022,7 +1022,7 @@ test.describe("a wire-clock chart", () => {
     await page.locator("#w").evaluate((c) => (c as HTMLElement & { pick(x: string, s: string): void }).pick("50", "capture"));
     await page.mouse.move(p.x, p.y);
     await expect(pop.locator("tickwave-inset")).toHaveAttribute("annotation", "first-wait");
-    await expect(pop.locator(".tw-pop-head")).toHaveText("Verge, GCC build, capturing energy at 100,000 pairs/s");
+    await expect(pop.locator(".tw-pop-head")).toHaveText("Verge, GCC build, capturing energy at 100,000 samples/s");
   });
 
   test("a failure's mark opens the failed run's recording, from the pointer and the keys; an unmarked failure opens nothing", async ({ page }) => {

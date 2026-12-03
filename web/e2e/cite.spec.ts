@@ -386,7 +386,7 @@ test("without scripts, a reference reads as its text", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await page.goto(`${ORIGIN}${PAGE}`);
-  await expect(page.locator("p.claim")).toHaveText("Verge writes at 2.9× the rate of NXP's firmware: 2,257.8 KiB/s at 50 MHz, against 666.7 KiB/s at 20 MHz.");
+  await expect(page.locator("p.claim")).toHaveText("Verge writes at 3.4× the rate of NXP's firmware: 2,257.8 KiB/s at 50 MHz, against 666.7 KiB/s at 20 MHz.");
   await expect(page.locator("#both")).toBeVisible();
   await context.close();
 });
