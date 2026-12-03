@@ -33,10 +33,7 @@ fn painted(capture: &Capture, body: &str) -> Vec<u8> {
         capture.items(&mut w, 0..capture.count);
         out.extend(w.take_output());
         let length = capture.length();
-        let finish = Finish {
-            bundle: files.map(Bundle::Files),
-            ..Finish::default()
-        };
+        let finish = Finish::default().with_bundle(files.map(Bundle::Files));
         out.extend(w.finish(length, &[length; 5], finish).unwrap().tail);
         out
     };

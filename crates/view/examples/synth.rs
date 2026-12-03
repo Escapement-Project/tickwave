@@ -119,15 +119,7 @@ fn main() {
         "writing {}",
         args.out.display()
     );
-    let mut w = Writer::new(
-        declaration,
-        WriteOptions {
-            level: 16,
-            block_bytes: 1 << 20,
-            ..WriteOptions::default()
-        },
-    )
-    .unwrap();
+    let mut w = Writer::new(declaration, WriteOptions::default().with_level(16)).unwrap();
     let mut file = File::create(&args.out).unwrap();
     let mut followed: Option<Recording> = None;
     let mut follows: Vec<(Duration, Duration)> = Vec::new();
@@ -220,10 +212,7 @@ fn main() {
         .and_then(|s| s.to_str())
         .unwrap_or("rec")
         .to_owned();
-    let finish = Finish {
-        bundle: Some(Bundle::Generated { stem }),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::generated(stem)));
     let finished = w.finish(length, &[length; 6], finish).unwrap();
     file.write_all(&finished.tail).unwrap();
     file.sync_all().unwrap();

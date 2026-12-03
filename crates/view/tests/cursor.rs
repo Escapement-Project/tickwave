@@ -6,7 +6,6 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::ops::{ControlFlow, Range};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -131,10 +130,7 @@ fn named(name: &str, source: u32, edges: Vec<i64>, end: i64, gaps: Vec<Gap>) -> 
             edges: Box::new(edges.into_iter()),
             gaps,
         }),
-        shaping: Shaping {
-            kept: Some(model::Kept { from: 0, to: end }),
-            ..Shaping::default()
-        },
+        shaping: Shaping::default().with_kept(Some(model::Kept { from: 0, to: end })),
     }
 }
 
@@ -494,10 +490,10 @@ fn a_timeline_bound_splits_two_edges_that_share_an_axis_tick() {
 fn a_channels_end_and_timeline_carry_its_offset() {
     // Moved 7 ticks later: source tick k on the axis, and on the timeline, at k + 7.
     let mut ch = channel(0, vec![2, 3], 8);
-    ch.shaping.offset = Some(escapement_tickwave_format::header::Offset {
-        ticks: 7,
-        kind: escapement_tickwave_format::header::Offset::DELAY.into(),
-    });
+    ch.shaping.offset = Some(escapement_tickwave_format::header::Offset::new(
+        7,
+        escapement_tickwave_format::header::Offset::DELAY.into(),
+    ));
     // An unmoved channel starts the recording at axis tick 0.
     let file = encoded(
         vec![ch, named("Z", 0, vec![], 16, vec![])],
@@ -525,10 +521,10 @@ fn a_channels_end_and_timeline_carry_its_offset() {
 #[test]
 fn bounds_say_what_a_cursor_does_of_its_source_and_end_reading_no_block() {
     let mut moved = channel(0, vec![2, 3], 8);
-    moved.shaping.offset = Some(escapement_tickwave_format::header::Offset {
-        ticks: 7,
-        kind: escapement_tickwave_format::header::Offset::DELAY.into(),
-    });
+    moved.shaping.offset = Some(escapement_tickwave_format::header::Offset::new(
+        7,
+        escapement_tickwave_format::header::Offset::DELAY.into(),
+    ));
     let offset = encoded(
         vec![moved, named("Z", 0, vec![], 16, vec![])],
         vec![source()],
@@ -579,10 +575,7 @@ fn exact_times_order_sources_whose_denominators_pass_u64() {
             significant: None,
             samples: Samples::F64(Box::new([0.0, 1.0, 2.0, 3.0].into_iter())),
         }),
-        shaping: Shaping {
-            kept: Some(model::Kept { from: 0, to: 8 }),
-            ..Shaping::default()
-        },
+        shaping: Shaping::default().with_kept(Some(model::Kept { from: 0, to: 8 })),
     };
     let file = encoded(
         vec![channel(0, vec![1, 2, 3], 8), analog],
@@ -1041,10 +1034,7 @@ fn many_breaks() -> (Vec<u8>, u64) {
             significant: None,
             samples: Samples::F64(Box::new((0..count).map(|i| i as f64))),
         }),
-        shaping: Shaping {
-            kept: Some(model::Kept { from: 0, to: end }),
-            ..Shaping::default()
-        },
+        shaping: Shaping::default().with_kept(Some(model::Kept { from: 0, to: end })),
     };
     (encoded(vec![ch], vec![source()], end), count)
 }
@@ -1228,46 +1218,27 @@ enum Op {
 /// after a pause.
 fn session() -> (Declaration, Vec<Op>) {
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
-            DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
-            DeclaredChannel {
-                name: "A".into(),
-                source_name: "a".into(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::integer(10).unwrap(),
-                    coding: AnalogCoding::Int(IntCoding::new(32, false)),
-                    significant: None,
-                    phase: None,
-                },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
+            DeclaredChannel::new(
+                "A".into(),
+                DeclaredKind::analog(
+                    "V".into(),
+                    Ratio::integer(10).unwrap(),
+                    AnalogCoding::Int(IntCoding::new(32, false)),
+                ),
+            )
+            .with_source_name("a".into()),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("cursor".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     let mut ops = vec![Op::Edge(0), Op::Edge(0), Op::Run(30, 3)];
     let mut v = 0;
     let mut samples = |ops: &mut Vec<Op>, n: u64| {
@@ -1360,12 +1331,11 @@ fn a_live_recording_reads_as_the_same_writes_finished_up_to_where_it_is_settled(
         (64, Compression::Offload),
         (1 << 20, Compression::Spread),
     ] {
-        let options = WriteOptions {
-            level: 3,
-            block_bytes,
-            compression,
-            promise_with_items: true,
-        };
+        let options = WriteOptions::default()
+            .with_level(3)
+            .with_block_bytes(block_bytes)
+            .with_compression(compression)
+            .with_promise_with_items(true);
         let mut w = Writer::new(d.clone(), options.clone()).unwrap();
         let file = Arc::new(Growing(Mutex::new(w.take_output())));
         let mut updated: Option<Recording> = None;
@@ -1493,12 +1463,10 @@ fn a_live_recording_read_that_keeps_nothing_reads_as_one_that_keeps_its_blocks()
             ops.push(Op::Flush(11 + 3 * k));
         }
     }
-    let options = WriteOptions {
-        level: 3,
-        block_bytes: 64,
-        compression: Compression::Spread,
-        promise_with_items: true,
-    };
+    let options = WriteOptions::default()
+        .with_level(3)
+        .with_block_bytes(64)
+        .with_promise_with_items(true);
     let mut w = Writer::new(d, options).unwrap();
     let file = Arc::new(Growing(Mutex::new(w.take_output())));
     let (passing, keeping) = (Cache::new(1 << 20), Cache::new(1 << 20));

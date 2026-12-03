@@ -3,7 +3,6 @@
 
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -197,81 +196,48 @@ pub struct Run {
 /// ticks. Its length ends `cut` ticks after A's last sample.
 pub fn synth(p: u64, shift: u8, runs: &[Run], cut: i64, block_bytes: usize) -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let analog = |name: &str, period: Ratio, coding| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period,
-            coding,
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str, period: Ratio, coding| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog("V".into(), period, coding),
+        )
+        .with_source_name(name.to_lowercase())
     };
     let int = |bits, signed, num, den| {
-        AnalogCoding::Int(IntCoding {
-            scale: Exact::new(num, den),
-            ..IntCoding::new(bits, signed)
-        })
+        AnalogCoding::Int(IntCoding::new(bits, signed).with_scale(Exact::new(num, den)))
     };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("A", Ratio::integer(p).unwrap(), int(32, false, 1, 1000)),
             analog("B", Ratio::integer(p).unwrap(), int(16, true, -1, 7)),
             analog("F", Ratio::new(3, 2).unwrap(), AnalogCoding::F32),
-            DeclaredChannel {
-                data: DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::new(7, 3).unwrap(),
-                    coding: int(8, false, 1, 1),
-                    significant: None,
-                    phase: Some(Ratio::new(1, 3).unwrap()),
-                },
-                ..analog("G", Ratio::new(7, 3).unwrap(), AnalogCoding::F32)
+            {
+                let mut g = analog("G", Ratio::new(7, 3).unwrap(), AnalogCoding::F32);
+                g.data = DeclaredKind::analog(
+                    "V".into(),
+                    Ratio::new(7, 3).unwrap(),
+                    int(8, false, 1, 1),
+                )
+                .with_phase(Some(Ratio::new(1, 3).unwrap()));
+                g
             },
-            DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["A".into(), "B".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("synth".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: shift,
-        requires: Vec::new(),
-    };
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "A", "B")])
+    .with_overview_shift(shift);
     let mut w = Writer::new(
         d,
-        WriteOptions {
-            level: 1,
-            block_bytes,
-            promise_with_items: true,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_level(1)
+            .with_block_bytes(block_bytes)
+            .with_promise_with_items(true),
     )
     .unwrap();
     // Every item with its tick, in tick order: (tick, order, what).

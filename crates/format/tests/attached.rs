@@ -7,61 +7,35 @@ use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind, Declaration, DeclaredChannel, DeclaredKind, SourceFormat,
     SourceHeader,
 };
-use escapement_tickwave_format::model::{Gap, Ratio, Sample, Shaping};
+use escapement_tickwave_format::model::{Gap, Ratio, Sample};
 use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::repair::repair;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 
 fn declaration() -> Declaration {
     let tb = Ratio::integer(1_000).unwrap();
-    Declaration {
-        timebase: tb,
-        channels: vec![
-            DeclaredChannel {
-                name: "V".into(),
-                source_name: "v".into(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::integer(10).unwrap(),
-                    coding: AnalogCoding::F32,
-                    significant: None,
-                    phase: None,
-                },
-                shaping: Shaping::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
-            DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Shaping::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+    Declaration::new(
+        tb,
+        vec![
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), AnalogCoding::F32),
+            )
+            .with_source_name("v".into()),
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader {
-            origin: -1_000,
-            ..SourceHeader::new(SourceFormat::Other("verge".into()), tb)
+        vec![{
+            let mut s = SourceHeader::new(SourceFormat::Other("verge".into()), tb);
+            s.origin = -1_000;
+            s
         }],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+    )
+    .with_overview_shift(4)
 }
 
 fn options() -> WriteOptions {
-    WriteOptions {
-        level: 3,
-        block_bytes: 1 << 20,
-        ..WriteOptions::default()
-    }
+    WriteOptions::default().with_level(3)
 }
 
 /// The flushes, at axis ticks: 300 and 700, source ticks 1,300 and 1,700.

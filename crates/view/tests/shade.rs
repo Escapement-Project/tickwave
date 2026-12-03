@@ -116,28 +116,18 @@ fn gapped() -> Vec<u8> {
     use escapement_tickwave_format::model::{Gap, Ratio};
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "D".into(),
-            source_name: "d".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     let mut file = w.take_output();
     for t in (0..=1000).step_by(10) {

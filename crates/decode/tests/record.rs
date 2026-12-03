@@ -11,12 +11,11 @@ use escapement_tickwave_decode::{
     Status, Tick,
 };
 use escapement_tickwave_view::format::header::{
-    Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader,
+    Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Cache, Recording};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The recording's length: a millisecond at 1 GS/s, several of the pass's 100 µs windows.
@@ -25,25 +24,15 @@ const LENGTH: Tick = 1_000_000;
 /// One digital channel, `line`, with an edge every microsecond.
 fn recording() -> Arc<Recording> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "line".into(),
-            source_name: "line".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Shaping::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: vec![],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
+        vec![DeclaredChannel::new(
+            "line".into(),
+            DeclaredKind::digital(false),
+        )],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     let mut bytes = w.take_output();
     for t in (1_000..LENGTH).step_by(1_000) {

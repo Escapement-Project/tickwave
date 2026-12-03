@@ -27,7 +27,7 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::track::Density;
 use escapement_tickwave_format::decode_record as rec;
 use escapement_tickwave_format::header::{
-    Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader,
+    Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::Ratio;
@@ -110,26 +110,16 @@ fn bits() -> Vec<bool> {
 /// The bits on SWCLK and SWDIO, written as a recording in memory.
 fn recording() -> Arc<Recording> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let digital = |n: &str| DeclaredChannel {
-        name: n.into(),
-        source_name: n.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Shaping::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |n: &str| {
+        DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
+            .with_source_name(n.to_lowercase())
     };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![digital("SWCLK"), digital("SWDIO")],
-        derived: vec![],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
+        vec![digital("SWCLK"), digital("SWDIO")],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
     let mut wr = Writer::new(d, WriteOptions::default()).unwrap();
     let mut file = wr.take_output();
     let mut level = false;
@@ -156,10 +146,7 @@ fn options() -> Options {
 }
 
 fn expect(r: &Recording) -> rec::Expect {
-    rec::Expect {
-        content_id: *r.content_id().unwrap().as_bytes(),
-        length: r.length(),
-    }
+    rec::Expect::new(*r.content_id().unwrap().as_bytes(), r.length())
 }
 
 fn written(r: &Arc<Recording>, recipe: &Recipe, reg: &Registry) -> Written {

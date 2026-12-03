@@ -151,10 +151,7 @@ fn written(rec: &Arc<Recording>, recipe: &Recipe, reg: &Registry) -> record::Wri
 }
 
 fn expect(rec: &Recording) -> rec::Expect {
-    rec::Expect {
-        content_id: *rec.content_id().unwrap().as_bytes(),
-        length: rec.length(),
-    }
+    rec::Expect::new(*rec.content_id().unwrap().as_bytes(), rec.length())
 }
 
 /// `recipe` bound over `rec` keeping `keep`, window chains taking every turn they can.

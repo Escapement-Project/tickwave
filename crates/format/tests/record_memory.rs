@@ -72,10 +72,7 @@ fn peak<T>(f: impl FnOnce() -> T) -> (T, usize) {
     (out, PEAK.load(Relaxed).saturating_sub(before))
 }
 
-const EXPECT: Expect = Expect {
-    content_id: [7; 32],
-    length: 100,
-};
+const EXPECT: Expect = Expect::new([7; 32], 100);
 
 fn varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {

@@ -637,22 +637,15 @@ pub(crate) mod tests {
         let from = (-origin).max(0);
         let length = origin + from + 5000;
         // A recording of several sources states each channel's kept span.
-        let channel = |name: &str, source: u32, kept: Kept| DeclaredChannel {
-            name: name.into(),
-            source_name: name.into(),
-            source,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Shaping {
-                kept: Some(kept),
-                ..Shaping::default()
-            },
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+        let channel = |name: &str, source: u32, kept: Kept| {
+            DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+                .with_source(source)
+                .with_shaping(Shaping::default().with_kept(Some(kept)))
         };
-        let source = |origin| SourceHeader {
-            origin,
-            ..SourceHeader::new(SourceFormat::Other("t".into()), timebase)
+        let source = |origin| {
+            let mut s = SourceHeader::new(SourceFormat::Other("t".into()), timebase);
+            s.origin = origin;
+            s
         };
         let line = Kept {
             from,
@@ -662,16 +655,12 @@ pub(crate) mod tests {
             from: 0,
             to: length,
         };
-        let d = Declaration {
+        let d = Declaration::new(
             timebase,
-            channels: vec![channel("line", 1, line), channel("other", 0, other)],
-            derived: vec![],
-            sources: vec![source(0), source(origin)],
-            title: None,
-            meta: BTreeMap::new(),
-            overview_shift: 6,
-            requires: Vec::new(),
-        };
+            vec![channel("line", 1, line), channel("other", 0, other)],
+            vec![source(0), source(origin)],
+        )
+        .with_overview_shift(6);
         let mut w = Writer::new(d, WriteOptions::default()).unwrap();
         let mut bytes = w.take_output();
         let finished = w.finish(length, &[line.to, length], Finish::default());

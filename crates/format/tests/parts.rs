@@ -23,37 +23,22 @@ use escapement_tickwave_format::writer::{
 };
 
 fn digital(name: &str) -> DeclaredChannel {
-    DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    }
+    DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+        .with_source_name(name.to_lowercase())
 }
 
 fn declaration() -> Declaration {
     let timebase = Ratio::integer(1_000_000).unwrap();
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: vec![digital("D")],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+        vec![digital("D")],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(4)
 }
 
 fn options() -> WriteOptions {
-    WriteOptions {
-        level: 3,
-        ..WriteOptions::default()
-    }
+    WriteOptions::default().with_level(3)
 }
 
 fn mark(id: &str, start: i64, end: Option<i64>) -> serde_json::Map<String, serde_json::Value> {
@@ -67,16 +52,13 @@ fn mark(id: &str, start: i64, end: Option<i64>) -> serde_json::Map<String, serde
 }
 
 fn stem() -> Option<Bundle> {
-    Some(Bundle::Generated { stem: "rec".into() })
+    Some(Bundle::generated("rec".into()))
 }
 
 /// The whole file a writer gives, finished at `length` with D known to it, bundled as `rec`.
 fn finished(mut w: Writer, length: i64) -> Vec<u8> {
     let mut file = w.take_output();
-    let finish = Finish {
-        bundle: stem(),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(stem());
     file.extend(w.finish(length, &[length], finish).unwrap().tail);
     file
 }
@@ -1046,10 +1028,7 @@ fn a_bundled_generator_file_is_its_first_line_alone_naming_each_key_once() {
     let mut given = files.clone();
     given.insert("rec.a.jsonl".into(), twice);
     let w = Writer::new(declaration(), options()).unwrap();
-    let finish = Finish {
-        bundle: Some(Bundle::Files(given)),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::Files(given)));
     match w.finish(10, &[10], finish) {
         Err(WriteError::Bundle(e)) => assert_eq!(
             e,
@@ -1064,10 +1043,7 @@ fn a_bundled_generator_file_is_its_first_line_alone_naming_each_key_once() {
     given.insert("rec.a.jsonl".into(), head.trim_end().to_owned());
     let mut w = Writer::new(declaration(), options()).unwrap();
     let mut written = w.take_output();
-    let finish = Finish {
-        bundle: Some(Bundle::Files(given)),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::Files(given)));
     written.extend(w.finish(10, &[10], finish).unwrap().tail);
     let bundled = Footer::parse_file(&written)
         .unwrap()
@@ -1079,7 +1055,7 @@ fn a_bundled_generator_file_is_its_first_line_alone_naming_each_key_once() {
 
 fn repaired(cut: &[u8]) -> Vec<u8> {
     let mut r = Repairer::new(3);
-    r.bundle(Bundle::Generated { stem: "rec".into() });
+    r.bundle(Bundle::generated("rec".into()));
     r.feed(cut).unwrap();
     let repaired = r.finish().unwrap();
     [&cut[..repaired.keep as usize], &repaired.tail].concat()
@@ -1207,16 +1183,9 @@ fn a_file_cut_anywhere_inside_its_finish_repairs_to_the_file_it_was() {
         }
         let mut file = w.take_output();
         file.extend(
-            w.finish(
-                200,
-                &[200],
-                Finish {
-                    bundle: stem(),
-                    ..Finish::default()
-                },
-            )
-            .unwrap()
-            .tail,
+            w.finish(200, &[200], Finish::default().with_bundle(stem()))
+                .unwrap()
+                .tail,
         );
         let records = records(&file);
         // From the record after the known-through record at the length, or after the last
@@ -1254,7 +1223,7 @@ fn the_repair_crash_files_repair_and_read_back_or_are_refused() {
     let file = testdata("kept-last-pages.tickwave");
     for piece in [7, file.len()] {
         let mut r = Repairer::new(1);
-        r.bundle(Bundle::Generated { stem: "r".into() });
+        r.bundle(Bundle::generated("r".into()));
         for chunk in file.chunks(piece) {
             r.feed(chunk).unwrap();
         }
@@ -1300,12 +1269,10 @@ fn the_writer_crash_calls_refuse_the_late_gap_and_the_finish_returns() {
     .unwrap();
     let mut w = Writer::new(
         d,
-        WriteOptions {
-            level: 1,
-            block_bytes: 35209,
-            promise_with_items: true,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_level(1)
+            .with_block_bytes(35209)
+            .with_promise_with_items(true),
     )
     .unwrap();
     w.flush(2049).unwrap();
@@ -1339,7 +1306,7 @@ fn the_writer_crash_calls_refuse_the_late_gap_and_the_finish_returns() {
 
 fn recut(file: &[u8], options: WriteOptions) -> Vec<u8> {
     let mut rc = Recutter::new(options);
-    rc.bundle(Bundle::Generated { stem: "rec".into() });
+    rc.bundle(Bundle::generated("rec".into()));
     rc.feed(file).unwrap();
     let mut out = rc.take_output();
     out.extend(rc.finish().unwrap().tail);
@@ -1368,21 +1335,11 @@ fn a_recut_writes_standalone_parts_and_the_gaps_the_header_lists() {
     .unwrap();
     let mut input = w.take_output();
     input.extend(
-        w.finish(
-            100,
-            &[80],
-            Finish {
-                bundle: stem(),
-                ..Finish::default()
-            },
-        )
-        .unwrap()
-        .tail,
+        w.finish(100, &[80], Finish::default().with_bundle(stem()))
+            .unwrap()
+            .tail,
     );
-    let tiny = WriteOptions {
-        block_bytes: 1,
-        ..options()
-    };
+    let tiny = options().with_block_bytes(1);
     let out = recut(&input, tiny);
     let (events, ending) = read_in_order(&out).unwrap();
     assert_eq!(ending, Ending::Complete);

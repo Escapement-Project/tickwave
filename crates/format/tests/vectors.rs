@@ -134,36 +134,24 @@ fn density_and_duty_are_the_vectors() {
 }
 
 fn digital(name: &str, initial: bool, shift: u8, kept: Option<Kept>) -> DeclaredChannel {
-    DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial },
-        shaping: escapement_tickwave_format::header::Shaping {
-            kept,
-            ..Default::default()
-        },
-        overview_shift: Some(shift),
-        codec: None,
-        requires: Vec::new(),
-    }
+    DeclaredChannel::new(name.into(), DeclaredKind::digital(initial))
+        .with_source_name(name.to_lowercase())
+        .with_shaping(escapement_tickwave_format::header::Shaping::default().with_kept(kept))
+        .with_overview_shift(Some(shift))
 }
 
 fn declaration(channels: Vec<DeclaredChannel>, derived: Vec<Derived>) -> Declaration {
     let timebase = Ratio::integer(1000).unwrap();
-    Declaration {
+    Declaration::new(
         timebase,
         channels,
-        derived,
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("vectors".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+    )
+    .with_derived(derived)
+    .with_overview_shift(4)
 }
 
 /// Every bucket of channel `o`'s level `li`, from its overview blocks or, for the last level,
@@ -292,10 +280,7 @@ fn a_writers_parts_table_is_the_vectors() {
         w.annotation(source, m).unwrap();
     }
     let mut file = w.take_output();
-    let finish = Finish {
-        bundle: Some(Bundle::Generated { stem: "rec".into() }),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::generated("rec".into())));
     file.extend(w.finish(last + 1, &[0], finish).unwrap().tail);
     let footer = Footer::parse_file(&file).unwrap();
     let rows = footer.part_rows(from_memory(&file)).unwrap();
@@ -343,24 +328,16 @@ fn a_writers_parts_table_is_the_vectors() {
 /// The vectors' recording written as `variant` says: its derived channel's operation and
 /// operands, the level and block size, and a re-cut.
 fn written(recording: &Value, variant: &Value) -> Vec<u8> {
-    let analog = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: ratio(&recording["period"]),
-            coding: AnalogCoding::Int(IntCoding {
-                scale: Exact::new(1, 1000),
-                ..IntCoding::new(16, false)
-            }),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                ratio(&recording["period"]),
+                AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000))),
+            ),
+        )
+        .with_source_name(name.to_lowercase())
     };
     let ops = variant["operands"].as_array().unwrap();
     let (a, b) = (ops[0].as_str().unwrap(), ops[1].as_str().unwrap());
@@ -370,12 +347,10 @@ fn written(recording: &Value, variant: &Value) -> Vec<u8> {
         op => panic!("{op}"),
     };
     // Each item promises its tick, so a block closes once it holds `block_bytes`.
-    let options = WriteOptions {
-        level: int(&variant["level"]) as i32,
-        block_bytes: int(&variant["block_bytes"]) as usize,
-        promise_with_items: true,
-        ..WriteOptions::default()
-    };
+    let options = WriteOptions::default()
+        .with_level(int(&variant["level"]) as i32)
+        .with_block_bytes(int(&variant["block_bytes"]) as usize)
+        .with_promise_with_items(true);
     let d = declaration(vec![analog("V"), analog("I")], vec![derived]);
     let mut w = Writer::new(d, options).unwrap();
     for c in 0..2 {
@@ -391,11 +366,11 @@ fn written(recording: &Value, variant: &Value) -> Vec<u8> {
     let Some(recut) = variant.get("recut") else {
         return file;
     };
-    let mut r = Recutter::new(WriteOptions {
-        level: int(&recut["level"]) as i32,
-        block_bytes: int(&recut["block_bytes"]) as usize,
-        ..WriteOptions::default()
-    });
+    let mut r = Recutter::new(
+        WriteOptions::default()
+            .with_level(int(&recut["level"]) as i32)
+            .with_block_bytes(int(&recut["block_bytes"]) as usize),
+    );
     r.feed(&file).unwrap();
     let mut out = r.take_output();
     out.extend(r.finish().unwrap().tail);

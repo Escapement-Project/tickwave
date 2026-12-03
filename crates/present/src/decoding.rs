@@ -329,10 +329,7 @@ impl Record {
         }
         let head =
             (recording.stored(place.offset, place.head as usize)).map_err(|e| e.to_string())?;
-        let expect = Expect {
-            content_id: *id.as_bytes(),
-            length: recording.length(),
-        };
+        let expect = Expect::new(*id.as_bytes(), recording.length());
         let opened = rec::Opened::open(&head, place, &expect).map_err(|e| e.0)?;
         Ok(Some((place, head, opened)))
     }
@@ -528,10 +525,8 @@ impl Running {
                 reading,
             } => {
                 drop(reading);
-                let expect = (self.recording.content_id()).map(|id| Expect {
-                    content_id: *id.as_bytes(),
-                    length: self.recording.length(),
-                });
+                let expect = (self.recording.content_id())
+                    .map(|id| Expect::new(*id.as_bytes(), self.recording.length()));
                 // The same bytes opened before, so this opens again.
                 match expect.map(|e| rec::Opened::open(&head, place, &e)) {
                     Some(Ok(opened)) => Record::Read {

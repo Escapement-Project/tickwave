@@ -245,6 +245,7 @@ pub const MAX_WAITING_GAPS: usize = 4 << 20;
 
 /// Where frames are compressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Compression {
     /// On the caller's thread, a slice of at most 8 KiB of decoded bytes a call, so no call does
     /// much work however large a block is.
@@ -256,6 +257,7 @@ pub enum Compression {
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct WriteOptions {
     /// The zstd level for blocks, annotation parts, strips and the annotation bundle.
     pub level: i32,
@@ -276,6 +278,36 @@ impl Default for WriteOptions {
             promise_with_items: false,
             compression: Compression::Spread,
         }
+    }
+}
+
+impl WriteOptions {
+    /// The zstd level for blocks, annotation parts, strips and the annotation bundle.
+    #[must_use]
+    pub fn with_level(mut self, level: i32) -> Self {
+        self.level = level;
+        self
+    }
+
+    /// The decoded size at which a channel's block closes: 1 byte to `MAX_TARGET`.
+    #[must_use]
+    pub fn with_block_bytes(mut self, block_bytes: usize) -> Self {
+        self.block_bytes = block_bytes;
+        self
+    }
+
+    /// Whether each item promises its own axis tick.
+    #[must_use]
+    pub fn with_promise_with_items(mut self, promise_with_items: bool) -> Self {
+        self.promise_with_items = promise_with_items;
+        self
+    }
+
+    /// Where frames are compressed.
+    #[must_use]
+    pub fn with_compression(mut self, compression: Compression) -> Self {
+        self.compression = compression;
+        self
     }
 }
 
@@ -621,6 +653,7 @@ impl Finished {
 
 /// What a writer's `finish` is told besides the length and the digital channels' ends.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct Finish {
     /// What each source states only at its end, such as a probe's totals, added to its `extra`,
     /// by source index. It may list fewer sources than the recording has.
@@ -640,17 +673,56 @@ pub struct Finish {
 
 /// What a finished file bundles in its annotation bundle record.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Bundle {
     /// The writer's own annotations: each source's generator file `<stem>.<source>.jsonl`, its
     /// first line alone, the rest in its parts, and a hand-written `<stem>.annotations.toml` that
     /// holds no annotation and includes them in the order of their first annotations, where
     /// `<stem>` names the recording `<stem>.tickwave`.
+    #[non_exhaustive]
     Generated { stem: String },
     /// These files, for a writer that took no annotation of its own: each generator file the
     /// hand-written file includes goes in parts that stand alone, in its order, its first line in
     /// the bundle, and every other file in the bundle whole. A generator file it doesn't include
     /// is refused.
     Files(BTreeMap<String, String>),
+}
+
+impl Finish {
+    /// What each source states only at its end, by source index.
+    #[must_use]
+    pub fn with_extra(mut self, extra: Vec<BTreeMap<String, String>>) -> Self {
+        self.extra = extra;
+        self
+    }
+
+    /// How to bundle the annotations the writer took.
+    #[must_use]
+    pub fn with_bundle(mut self, bundle: Option<Bundle>) -> Self {
+        self.bundle = bundle;
+        self
+    }
+
+    /// Samples the instrument lost after an analog channel's last, by channel index.
+    #[must_use]
+    pub fn with_lost_after(mut self, lost_after: BTreeMap<usize, u64>) -> Self {
+        self.lost_after = lost_after;
+        self
+    }
+
+    /// The stored view.
+    #[must_use]
+    pub fn with_view(mut self, view: Option<View>) -> Self {
+        self.view = view;
+        self
+    }
+}
+
+impl Bundle {
+    /// The writer's own annotations, its files named after `stem` (`Bundle::Generated`).
+    pub fn generated(stem: String) -> Self {
+        Self::Generated { stem }
+    }
 }
 
 /// The decoded size past which a writer writes a generator's lines as a part (FORMAT.md,

@@ -132,34 +132,19 @@ fn harness(path: &Path, size: (f32, f32), window: Window) -> Harness<'static, Ho
 /// 20 s of I at 1,000 samples a second in nA, about 2 mA with a 40 mA spike every seventh one, as a
 /// radio's bursts draw; DIO0 a 5 Hz square wave and DIO1 to DIO3 low; at 1 MHz.
 fn spiky(path: &Path) {
-    let int = |den| {
-        AnalogCoding::Int(IntCoding {
-            scale: Exact::new(1, den),
-            ..IntCoding::new(32, false)
-        })
+    let int = |den| AnalogCoding::Int(IntCoding::new(32, false).with_scale(Exact::new(1, den)));
+    let channel = |name: &str, data| {
+        DeclaredChannel::new(name.into(), data).with_source_name(name.to_lowercase())
     };
-    let channel = |name: &str, data| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data,
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |unit: &str, den| {
+        DeclaredKind::analog(unit.into(), Ratio::integer(1000).unwrap(), int(den))
+            .with_significant(Some(4))
     };
-    let analog = |unit: &str, den| DeclaredKind::Analog {
-        unit: unit.into(),
-        period: Ratio::integer(1000).unwrap(),
-        coding: int(den),
-        significant: Some(4),
-        phase: None,
-    };
-    let digital = || DeclaredKind::Digital { initial: false };
+    let digital = || DeclaredKind::digital(false);
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             channel("V", analog("V", 1000)),
             channel("I", analog("A", 1_000_000_000)),
             channel("under_range", digital()),
@@ -168,16 +153,12 @@ fn spiky(path: &Path) {
             channel("DIO2", digital()),
             channel("DIO3", digital()),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("verge-energy".into()),
             timebase,
         )],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 20,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(20);
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     let mut out = w.take_output();
     w.run(0, 0, 0).unwrap();

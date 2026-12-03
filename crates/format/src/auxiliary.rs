@@ -9,6 +9,7 @@ use crate::record::{self, Kind};
 
 /// A file written again: its first `keep` bytes, then `tail`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Placed {
     pub keep: u64,
     pub tail: Vec<u8>,

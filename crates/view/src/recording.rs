@@ -1192,7 +1192,7 @@ impl Recording {
             // A writer takes only a declaration that maps every channel.
             let map = d.mapping(i).unwrap_or(Mapping::IDENTITY);
             match &ch.data {
-                DeclaredKind::Digital { initial } => {
+                DeclaredKind::Digital { initial, .. } => {
                     built.channels.push(ChannelInfo {
                         name: ch.name.clone(),
                         kind: ChannelKind::Digital,
@@ -1212,6 +1212,7 @@ impl Recording {
                     phase,
                     coding,
                     significant,
+                    ..
                 } => {
                     built
                         .channels
@@ -2394,28 +2395,18 @@ mod tests {
     #[test]
     fn an_update_takes_only_what_came_since() {
         let timebase = Ratio::integer(1000).unwrap();
-        let d = Declaration {
+        let d = Declaration::new(
             timebase,
-            channels: vec![DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            }],
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(
+            vec![
+                DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                    .with_source_name("d".into()),
+            ],
+            vec![SourceHeader::new(
                 SourceFormat::Other("crafted".into()),
                 timebase,
             )],
-            title: None,
-            meta: Default::default(),
-            overview_shift: 4,
-            requires: Vec::new(),
-        };
+        )
+        .with_overview_shift(4);
         let mut w = Writer::new(d, WriteOptions::default()).unwrap();
         let mut file = w.take_output();
         let mut rec: Option<Recording> = None;
@@ -2512,18 +2503,13 @@ mod tests {
         assert_eq!(stored, record);
         let start = rec.finished().unwrap().footer().trailer.footer_offset;
         for bad in [
-            Place {
-                offset: start - place.length + 1,
-                ..place
-            },
-            Place { offset: 3, ..place },
-            Place {
-                offset: u64::MAX - 1,
-                ..place
-            },
+            Place::new(start - place.length + 1, place.length, place.head),
+            Place::new(3, place.length, place.head),
+            Place::new(u64::MAX - 1, place.length, place.head),
         ] {
             let f = rec.finished().unwrap();
-            f.footer.write().unwrap().header.auxiliary = Some(Auxiliary { decode: Some(bad) });
+            f.footer.write().unwrap().header.auxiliary =
+                Some(Auxiliary::default().with_decode(Some(bad)));
             let why = rec.decode_place().unwrap().unwrap_err();
             assert!(why.contains("outside the records"), "{bad:?}: {why}");
         }
@@ -2535,41 +2521,30 @@ mod tests {
     #[test]
     fn an_update_decodes_a_block_not_yet_written_once() {
         let timebase = Ratio::integer(1000).unwrap();
-        let d = Declaration {
+        let d = Declaration::new(
             timebase,
-            channels: vec![DeclaredChannel {
-                name: "V".into(),
-                source_name: "v".into(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::integer(10).unwrap(),
-                    coding: AnalogCoding::Int(IntCoding::new(32, false)),
-                    significant: None,
-                    phase: None,
-                },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            }],
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(
+            vec![
+                DeclaredChannel::new(
+                    "V".into(),
+                    DeclaredKind::analog(
+                        "V".into(),
+                        Ratio::integer(10).unwrap(),
+                        AnalogCoding::Int(IntCoding::new(32, false)),
+                    ),
+                )
+                .with_source_name("v".into()),
+            ],
+            vec![SourceHeader::new(
                 SourceFormat::Other("crafted".into()),
                 timebase,
             )],
-            title: None,
-            meta: Default::default(),
-            overview_shift: 4,
-            requires: Vec::new(),
-        };
+        )
+        .with_overview_shift(4);
         // A 64 KiB block of 16,384 samples takes eight calls to compress, at 8 KiB a call.
-        let options = WriteOptions {
-            level: 1,
-            block_bytes: 1 << 16,
-            promise_with_items: true,
-            ..WriteOptions::default()
-        };
+        let options = WriteOptions::default()
+            .with_level(1)
+            .with_block_bytes(1 << 16)
+            .with_promise_with_items(true);
         let mut w = Writer::new(d, options).unwrap();
         let file = Arc::new(Mutex::new(w.take_output()));
         w.run(0, 0, 0).unwrap();

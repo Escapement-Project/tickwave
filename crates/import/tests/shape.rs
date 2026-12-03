@@ -199,10 +199,7 @@ fn gap(from: i64, to: i64, level: bool) -> Gap {
 }
 
 fn moved(ticks: i64) -> Option<Offset> {
-    Some(Offset {
-        ticks,
-        kind: "delay".into(),
-    })
+    Some(Offset::new(ticks, "delay".into()))
 }
 
 fn kept(from: i64, to: i64) -> Option<Kept> {
@@ -225,10 +222,9 @@ fn an_offset_later_moves_one_channel_and_the_recording_keeps_its_start() {
     assert_eq!(out.axis[1], [12, 57]);
     assert_eq!(
         *out.shaping(1),
-        Shaping {
-            offset: moved(7),
-            kept: kept(0, 100)
-        }
+        Shaping::default()
+            .with_offset(moved(7))
+            .with_kept(kept(0, 100))
     );
     // A and V as the source has them, not moved, each kept whole from the source's start.
     assert_eq!(out.digital(0), (false, 100, &[][..], &[10, 20, 30, 40][..]));
@@ -254,10 +250,9 @@ fn an_offset_earlier_than_the_sources_start_starts_the_recording_there() {
     assert_eq!(out.axis[0], [10, 20, 30, 40]);
     assert_eq!(
         *out.shaping(0),
-        Shaping {
-            offset: moved(-15),
-            kept: kept(0, 100)
-        }
+        Shaping::default()
+            .with_offset(moved(-15))
+            .with_kept(kept(0, 100))
     );
     // B and V, not moved, start 15 ticks in: their kept spans, from the source's tick 0, say
     // the axis before holds nothing of the source.

@@ -1419,25 +1419,15 @@ mod tests {
     #[test]
     fn a_finished_recording_keeps_the_last_few_columns_over_its_extent() {
         let timebase = Ratio::integer(1000).unwrap();
-        let d = Declaration {
+        let d = Declaration::new(
             timebase,
-            channels: vec![DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            }],
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-            title: None,
-            meta: Default::default(),
-            overview_shift: 4,
-            requires: Vec::new(),
-        };
+            vec![
+                DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                    .with_source_name("d".into()),
+            ],
+            vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        )
+        .with_overview_shift(4);
         let mut w = Writer::new(d, WriteOptions::default()).unwrap();
         w.edge(0, 10).unwrap();
         let mut file = w.take_output();

@@ -14,6 +14,7 @@ pub(crate) const KEYS: [&str; 4] = ["channels", "start", "end", "colour"];
 
 /// The `[view]` table, held to the recording: its times in ticks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct View {
     /// The channels shown, in this order; None for every channel.
     pub channels: Option<Vec<String>>,
@@ -23,6 +24,36 @@ pub struct View {
     pub end: Option<i64>,
     /// The trace's colour, under a page's own.
     pub colour: Option<Colour>,
+}
+
+impl View {
+    /// The channels shown, in this order; None for every channel.
+    #[must_use]
+    pub fn with_channels(mut self, channels: Option<Vec<String>>) -> Self {
+        self.channels = channels;
+        self
+    }
+
+    /// The span's start; None for the capture's.
+    #[must_use]
+    pub fn with_start(mut self, start: Option<i64>) -> Self {
+        self.start = start;
+        self
+    }
+
+    /// The span's end, exclusive; None for the capture's.
+    #[must_use]
+    pub fn with_end(mut self, end: Option<i64>) -> Self {
+        self.end = end;
+        self
+    }
+
+    /// The trace's colour.
+    #[must_use]
+    pub fn with_colour(mut self, colour: Option<Colour>) -> Self {
+        self.colour = colour;
+        self
+    }
 }
 
 /// `[view]` as the hand-written file gives it, held to `header`, or every problem with it.

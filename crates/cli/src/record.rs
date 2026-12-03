@@ -118,10 +118,7 @@ fn open(path: &Path) -> Result<Arc<Recording>> {
 
 /// What a reader holds the record in a file of `footer` against.
 fn expect(footer: &Footer) -> Expect {
-    Expect {
-        content_id: *footer.header.content_id.as_bytes(),
-        length: footer.header.length,
-    }
+    Expect::new(*footer.header.content_id.as_bytes(), footer.header.length)
 }
 
 /// A whole record's payload.
@@ -388,11 +385,10 @@ pub(crate) mod tests {
     use super::*;
     use escapement_tickwave_format::decode::from_memory;
     use escapement_tickwave_format::header::{
-        Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader,
+        Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
     };
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-    use std::collections::BTreeMap;
 
     /// A clock period, in the recording's nanoseconds.
     const P: i64 = 20;
@@ -458,32 +454,19 @@ pub(crate) mod tests {
             }
             rise += PAUSE;
         }
-        let channel = |name: &str| DeclaredChannel {
-            name: name.into(),
-            source_name: name.to_lowercase(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Shaping::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+        let channel = |name: &str| {
+            DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+                .with_source_name(name.to_lowercase())
         };
         let timebase = Ratio::integer(1_000_000_000).unwrap();
-        let d = Declaration {
+        let d = Declaration::new(
             timebase,
-            channels: vec![channel("SWCLK"), channel("SWDIO")],
-            derived: vec![],
-            sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-            title: None,
-            meta: BTreeMap::new(),
-            overview_shift: 6,
-            requires: Vec::new(),
-        };
+            vec![channel("SWCLK"), channel("SWDIO")],
+            vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        )
+        .with_overview_shift(6);
         // Blocks far smaller than a re-cut's, so a recording written again shows.
-        let options = WriteOptions {
-            block_bytes: 1024,
-            ..WriteOptions::default()
-        };
+        let options = WriteOptions::default().with_block_bytes(1024);
         let mut w = Writer::new(d, options).unwrap();
         let mut bytes = w.take_output();
         let mut edges: Vec<(i64, usize)> = clk.iter().map(|&t| (t, 0)).collect();
@@ -774,9 +757,8 @@ inputs = { transfers = { analysis = "swd" } }
         let payload = &bytes[at + PAYLOAD_AT..at + f.trailer.footer_len as usize - CHECK_LEN];
         let (header, index) = footer_of(&bytes);
         let strips = &payload[8 + header.len() + index.len()..];
-        let aux = Auxiliary {
-            decode: Some(Place { head, ..place }),
-        };
+        let aux =
+            Auxiliary::default().with_decode(Some(Place::new(place.offset, place.length, head)));
         let header = auxiliary::with_auxiliary(&header, &aux).unwrap();
         let footer = framing::footer_bytes(&header, &index, strips).unwrap();
         let mut out = bytes[..at].to_vec();

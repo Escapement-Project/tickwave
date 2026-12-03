@@ -81,12 +81,7 @@ fn the_energy_fixture_holds_what_its_example_says() {
         ("verge-energy", 0, h.timebase, 0)
     );
     assert_eq!(source.extra["end_reason"], "stopped");
-    let int = |den| {
-        AnalogCoding::Int(IntCoding {
-            scale: Exact::new(1, den),
-            ..IntCoding::new(32, false)
-        })
-    };
+    let int = |den| AnalogCoding::Int(IntCoding::new(32, false).with_scale(Exact::new(1, den)));
     let lost = [
         Break {
             index: 1000,

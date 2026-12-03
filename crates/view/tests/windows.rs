@@ -262,34 +262,25 @@ fn a_run_that_shares_a_column_with_the_one_before_joins_from_its_own_values() {
     };
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
     let timebase = Ratio::integer(1000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "V".into(),
-            source_name: "v".into(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: "V".into(),
-                period: Ratio::integer(10).unwrap(),
-                coding: AnalogCoding::Int(IntCoding::new(32, false)),
-                significant: None,
-                phase: None,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog(
+                    "V".into(),
+                    Ratio::integer(10).unwrap(),
+                    AnalogCoding::Int(IntCoding::new(32, false)),
+                ),
+            )
+            .with_source_name("v".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("crafted".into()),
             timebase,
         )],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 12,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(12);
     // A run of ten 0s from tick 0, a pause, then 100 at 95 and 10 at 105 and 115.
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     w.run(0, 0, 0).unwrap();
@@ -364,28 +355,18 @@ fn a_live_recordings_gap_from_tick_0_sets_the_level_from_its_end() {
     use escapement_tickwave_view::{Cache, Recording};
     use std::sync::Arc;
     let timebase = Ratio::integer(1000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "A".into(),
-            source_name: "a".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new("A".into(), DeclaredKind::digital(false))
+                .with_source_name("a".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("crafted".into()),
             timebase,
         )],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     // Declared low, not known until 300 and high there, then edges at 400 and 405; a flush first
     // so the recording is made before the gap and takes it in an update.
     struct Growing(std::sync::Mutex<Vec<u8>>);

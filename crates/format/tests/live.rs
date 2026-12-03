@@ -1,7 +1,6 @@
 //! A live recorder's file afterwards and while it is written: the Recutter that writes a flushed
 //! file again with full-size blocks, and the snapshot a view in the same process reads.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use escapement_tickwave_format::decode::{Block, BlockChannel, Footer, Index, from_memory};
@@ -26,11 +25,9 @@ fn energy() -> Vec<u8> {
 }
 
 fn options(block_bytes: usize) -> WriteOptions {
-    WriteOptions {
-        level: 3,
-        block_bytes,
-        ..WriteOptions::default()
-    }
+    WriteOptions::default()
+        .with_level(3)
+        .with_block_bytes(block_bytes)
 }
 
 /// `file` fed to a Recutter in pieces of `piece` bytes: its output and what it finished with.
@@ -112,49 +109,23 @@ fn a_flushed_file_recut_has_full_size_blocks_and_the_same_content() {
 /// A recorder's file flushed every second: 10 kHz pairs for 20 s, at 96 MHz.
 fn flushed_each_second() -> Vec<u8> {
     let timebase = Ratio::integer(96_000_000).unwrap();
-    let int = |den| {
-        AnalogCoding::Int(IntCoding {
-            scale: Exact::new(1, den),
-            ..IntCoding::new(32, false)
-        })
+    let int = |den| AnalogCoding::Int(IntCoding::new(32, false).with_scale(Exact::new(1, den)));
+    let analog = |name: &str, coding| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog("V".into(), Ratio::integer(9600).unwrap(), coding),
+        )
     };
-    let analog = |name: &str, coding| DeclaredChannel {
-        name: name.into(),
-        source_name: name.into(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(9600).unwrap(),
-            coding,
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![analog("V", int(1000)), analog("I", int(1_000_000_000))],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(
+        vec![analog("V", int(1000)), analog("I", int(1_000_000_000))],
+        vec![SourceHeader::new(
             SourceFormat::Other("verge-energy".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 16,
-        requires: Vec::new(),
-    };
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_overview_shift(16);
     let mut w = Writer::new(d, options(1 << 20)).unwrap();
     w.run(0, 0, 0).unwrap();
     w.run(1, 0, 0).unwrap();
@@ -330,62 +301,29 @@ enum Op {
 /// gap, a loss and a pause, and flushes.
 fn session() -> (Declaration, Vec<Op>) {
     let timebase = Ratio::integer(96_000_000).unwrap();
-    let int = |den| {
-        AnalogCoding::Int(IntCoding {
-            scale: Exact::new(1, den),
-            ..IntCoding::new(32, false)
-        })
+    let int = |den| AnalogCoding::Int(IntCoding::new(32, false).with_scale(Exact::new(1, den)));
+    let analog = |name: &str, coding| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), coding)
+                .with_significant(Some(4)),
+        )
     };
-    let analog = |name: &str, coding| DeclaredChannel {
-        name: name.into(),
-        source_name: name.into(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(10).unwrap(),
-            coding,
-            significant: Some(4),
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("V", int(1000)),
             analog("I", int(1_000_000_000)),
-            DeclaredChannel {
-                name: "DIO0".into(),
-                source_name: "dio0".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("DIO0".into(), DeclaredKind::digital(false))
+                .with_source_name("dio0".into()),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("verge-energy".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_overview_shift(4);
     let mut ops = vec![Op::Run(0, 0), Op::Edge(0), Op::Edge(0)];
     let mut index = 0u64;
     let mut pairs = |ops: &mut Vec<Op>, n: u64| {
@@ -515,12 +453,10 @@ fn a_snapshot_with_the_bytes_written_so_far_gives_every_item_pushed() {
     ] {
         let mut w = Writer::new(
             d.clone(),
-            WriteOptions {
-                level: 3,
-                block_bytes,
-                compression,
-                ..WriteOptions::default()
-            },
+            WriteOptions::default()
+                .with_level(3)
+                .with_block_bytes(block_bytes)
+                .with_compression(compression),
         )
         .unwrap();
         let mut file = w.take_output();
@@ -673,12 +609,10 @@ fn a_snapshot_reads_every_settled_bucket_the_finished_file_has() {
         }
         let mut w = Writer::new(
             d.clone(),
-            WriteOptions {
-                level: 3,
-                block_bytes: 4096,
-                compression,
-                ..WriteOptions::default()
-            },
+            WriteOptions::default()
+                .with_level(3)
+                .with_block_bytes(4096)
+                .with_compression(compression),
         )
         .unwrap();
         let mut file = w.take_output();
@@ -821,7 +755,7 @@ fn a_cut_off_input_recut_follows_repairs_cut() {
 #[test]
 fn a_cut_off_input_with_no_block_and_a_channel_declared_high_recuts_as_repair_finishes_it() {
     let (mut d, _) = session();
-    d.channels[2].data = DeclaredKind::Digital { initial: true };
+    d.channels[2].data = DeclaredKind::digital(true);
     let mut w = Writer::new(d, options(1 << 20)).unwrap();
     let serde_json::Value::Object(m) = serde_json::json!({"id": "marker/4", "start": 4}) else {
         unreachable!()
@@ -847,41 +781,24 @@ fn a_cut_off_input_with_no_block_and_a_channel_declared_high_recuts_as_repair_fi
 #[test]
 fn a_snapshots_gaps_breaks_and_annotations_come_from_the_files_pages() {
     let timebase = Ratio::integer(1000).unwrap();
-    let channel = |name: &str, data| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data,
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let channel = |name: &str, data| {
+        DeclaredChannel::new(name.into(), data).with_source_name(name.to_lowercase())
     };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
-            channel("D", DeclaredKind::Digital { initial: false }),
+        vec![
+            channel("D", DeclaredKind::digital(false)),
             channel(
                 "V",
-                DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::integer(1).unwrap(),
-                    coding: AnalogCoding::F32,
-                    significant: None,
-                    phase: None,
-                },
+                DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), AnalogCoding::F32),
             ),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     let mut w = Writer::new(d, options(64)).unwrap();
     let mut file = w.take_output();
     let (mut gaps, mut runs, mut lines) = (Vec::new(), Vec::new(), Vec::new());
@@ -966,48 +883,27 @@ fn a_snapshots_gaps_breaks_and_annotations_come_from_the_files_pages() {
 #[test]
 fn an_open_block_grown_decodes_as_it_does_whole() {
     let timebase = Ratio::integer(1000).unwrap();
-    let analog = |name: &str, coding| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(10).unwrap(),
-            coding,
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str, coding| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), coding),
+        )
+        .with_source_name(name.to_lowercase())
     };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("A", AnalogCoding::F32),
             analog("A2", AnalogCoding::F32),
             analog("B", AnalogCoding::F64),
             analog("C", AnalogCoding::Int(IntCoding::new(12, false))),
             analog("D", AnalogCoding::Int(IntCoding::new(20, true))),
-            DeclaredChannel {
-                name: "E".into(),
-                source_name: "e".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("E".into(), DeclaredKind::digital(false))
+                .with_source_name("e".into()),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
     let mut w = Writer::new(d, options(512)).unwrap();
     for c in 0..5 {
         w.run(c, 0, 0).unwrap();

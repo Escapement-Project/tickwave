@@ -782,12 +782,10 @@ fn execute(command: Command, max: usize) -> Result<()> {
         } => recut_file(
             &input,
             &output,
-            WriteOptions {
-                level,
-                block_bytes: block_kib as usize * 1024,
-                compression: Compression::Offload,
-                ..WriteOptions::default()
-            },
+            WriteOptions::default()
+                .with_level(level)
+                .with_block_bytes(block_kib as usize * 1024)
+                .with_compression(Compression::Offload),
         ),
         Command::Open {
             recording,
@@ -1932,10 +1930,7 @@ fn recut_with_sidecar(
     files: std::collections::BTreeMap<String, String>,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let mut recutter = Recutter::new(WriteOptions {
-        level: bundle_level(),
-        ..WriteOptions::default()
-    });
+    let mut recutter = Recutter::new(WriteOptions::default().with_level(bundle_level()));
     recutter.sidecar(files);
     file.seek(SeekFrom::Start(0))?;
     let mut chunk = vec![0; 1 << 20];
@@ -2159,9 +2154,7 @@ fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
     let mut opened = fs::File::open(file).with_context(|| format!("reading {}", file.display()))?;
     let len = opened.metadata()?.len();
     let mut repairer = Repairer::new(level);
-    repairer.bundle(Bundle::Generated {
-        stem: stem_of(output),
-    });
+    repairer.bundle(Bundle::generated(stem_of(output)));
     let mut chunk = vec![0; 1 << 20];
     loop {
         let n = opened.read(&mut chunk)?;
@@ -2194,11 +2187,9 @@ fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
             let (finished, lines) = recut_into(
                 file,
                 output,
-                WriteOptions {
-                    level,
-                    compression: Compression::Offload,
-                    ..WriteOptions::default()
-                },
+                WriteOptions::default()
+                    .with_level(level)
+                    .with_compression(Compression::Offload),
             )?;
             write_generated(output)?;
             lines.report();
@@ -2374,9 +2365,7 @@ fn recut_into(input: &Path, output: &Path, options: WriteOptions) -> Result<(Fin
     let mut opened =
         fs::File::open(input).with_context(|| format!("reading {}", input.display()))?;
     let mut recutter = Recutter::new(options);
-    recutter.bundle(Bundle::Generated {
-        stem: stem_of(output),
-    });
+    recutter.bundle(Bundle::generated(stem_of(output)));
     let (finished, lines) = write_atomically(output, |out| {
         let mut chunk = vec![0; 1 << 20];
         loop {
@@ -3145,36 +3134,26 @@ mod tests {
         };
         use escapement_tickwave_format::model::Ratio;
         use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
-        let analog = |name: &str, phase| DeclaredChannel {
-            name: name.into(),
-            source_name: name.to_lowercase(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: "V".into(),
-                period: Ratio::integer(1).unwrap(),
-                coding: AnalogCoding::Int(IntCoding {
-                    scale: Exact::new(1, 1000),
-                    ..IntCoding::new(16, false)
-                }),
-                significant: None,
-                phase,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+        let analog = |name: &str, phase| {
+            DeclaredChannel::new(
+                name.into(),
+                DeclaredKind::analog(
+                    "V".into(),
+                    Ratio::integer(1).unwrap(),
+                    AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000))),
+                )
+                .with_phase(phase),
+            )
+            .with_source_name(name.to_lowercase())
         };
         let tb = Ratio::integer(1000).unwrap();
-        let d = Declaration {
-            timebase: tb,
-            channels: vec![analog("V", Ratio::new(1, 3)), analog("I", Ratio::new(1, 3))],
-            derived: vec![Derived::multiply("P", "W", "I", "V")],
-            sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), tb)],
-            title: None,
-            meta: Default::default(),
-            overview_shift: 4,
-            requires: Vec::new(),
-        };
+        let d = Declaration::new(
+            tb,
+            vec![analog("V", Ratio::new(1, 3)), analog("I", Ratio::new(1, 3))],
+            vec![SourceHeader::new(SourceFormat::Other("t".into()), tb)],
+        )
+        .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+        .with_overview_shift(4);
         let mut w = Writer::new(d, WriteOptions::default()).unwrap();
         for c in 0..2 {
             w.run(c, 0, 0).unwrap();
@@ -3188,10 +3167,7 @@ mod tests {
         };
         w.annotation("verge", m).unwrap();
         let mut file = w.take_output();
-        let finish = Finish {
-            bundle: Some(Bundle::Generated { stem: "rec".into() }),
-            ..Finish::default()
-        };
+        let finish = Finish::default().with_bundle(Some(Bundle::generated("rec".into())));
         file.extend(w.finish(20, &[], finish).unwrap().tail);
         let mut header = Footer::parse_file(&file).unwrap().header;
         header.channels[1].requires = vec!["frobs".into()];
@@ -3265,38 +3241,22 @@ mod tests {
         use escapement_tickwave_format::model::Ratio;
         use escapement_tickwave_format::record::{self, Kind};
         use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-        let channel = |name: &str, data| DeclaredChannel {
-            name: name.into(),
-            source_name: name.to_lowercase(),
-            source: 0,
-            data,
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+        let channel = |name: &str, data| {
+            DeclaredChannel::new(name.into(), data).with_source_name(name.to_lowercase())
         };
-        let analog = DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(1).unwrap(),
-            coding: AnalogCoding::F32,
-            significant: None,
-            phase: None,
-        };
+        let analog =
+            DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), AnalogCoding::F32);
         let tb = Ratio::integer(1000).unwrap();
-        let d = Declaration {
-            timebase: tb,
-            channels: vec![
+        let d = Declaration::new(
+            tb,
+            vec![
                 channel("V", analog.clone()),
                 channel("I", analog),
-                channel("D", DeclaredKind::Digital { initial: false }),
+                channel("D", DeclaredKind::digital(false)),
             ],
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), tb)],
-            title: None,
-            meta: Default::default(),
-            overview_shift: 4,
-            requires: Vec::new(),
-        };
+            vec![SourceHeader::new(SourceFormat::Other("t".into()), tb)],
+        )
+        .with_overview_shift(4);
         let mut w = Writer::new(d, WriteOptions::default()).unwrap();
         for c in 0..2 {
             w.run(c, 0, 0).unwrap();
@@ -3393,32 +3353,20 @@ mod tests {
         use escapement_tickwave_format::model::Ratio;
         use escapement_tickwave_format::writer::{Finish, Writer};
         let timebase = Ratio::integer(1_000_000_000).unwrap();
-        let digital = |name: &str, shift| DeclaredChannel {
-            name: name.into(),
-            source_name: name.into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: shift,
-            codec: None,
-            requires: Vec::new(),
+        let digital = |name: &str, shift| {
+            DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+                .with_overview_shift(shift)
         };
-        let d = Declaration {
+        let d = Declaration::new(
             timebase,
-            channels: vec![digital("D", None), digital("L", Some(0))],
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-            title: None,
-            meta: Default::default(),
-            overview_shift: 40,
-            requires: Vec::new(),
-        };
-        let options = WriteOptions {
-            block_bytes: 1,
-            promise_with_items: true,
-            level: 1,
-            ..WriteOptions::default()
-        };
+            vec![digital("D", None), digital("L", Some(0))],
+            vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        )
+        .with_overview_shift(40);
+        let options = WriteOptions::default()
+            .with_block_bytes(1)
+            .with_promise_with_items(true)
+            .with_level(1);
         let mut w = Writer::new(d, options).unwrap();
         let mut file = w.take_output();
         // D's edges a block each; L's one in each 4,096-tick overview block, each in another
@@ -4106,12 +4054,9 @@ mod tests {
         .unwrap();
         let input = dir.path().join("in.tickwave");
         fs::write(&input, &bytes).unwrap();
-        let options = WriteOptions {
-            level: 1,
-            block_bytes: 4 << 10,
-            compression: Compression::Spread,
-            ..WriteOptions::default()
-        };
+        let options = WriteOptions::default()
+            .with_level(1)
+            .with_block_bytes(4 << 10);
         // The case: recut_file's loop, as its reads come, leaves bytes waiting.
         let mut r = Recutter::new(options.clone());
         for chunk in bytes.chunks(1 << 20) {

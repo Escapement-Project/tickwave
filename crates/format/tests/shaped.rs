@@ -17,10 +17,7 @@ use common::patched;
 const LENGTH: i64 = 5000;
 
 fn offset(ticks: i64) -> Option<Offset> {
-    Some(Offset {
-        ticks,
-        kind: Offset::DELAY.into(),
-    })
+    Some(Offset::new(ticks, Offset::DELAY.into()))
 }
 
 fn kept(from: i64, to: i64) -> Option<Kept> {
@@ -64,10 +61,11 @@ fn recording(shaped: bool) -> Recording {
                         level: true,
                     }],
                 }),
-                shaping: shaping(Shaping {
-                    offset: offset(-40),
-                    kept: kept(150, 4050),
-                }),
+                shaping: shaping(
+                    Shaping::default()
+                        .with_offset(offset(-40))
+                        .with_kept(kept(150, 4050)),
+                ),
             },
             Channel {
                 name: "D".into(),
@@ -80,10 +78,11 @@ fn recording(shaped: bool) -> Recording {
                     count: 2,
                     gaps: Vec::new(),
                 }),
-                shaping: shaping(Shaping {
-                    offset: offset(10),
-                    kept: kept(0, LENGTH),
-                }),
+                shaping: shaping(
+                    Shaping::default()
+                        .with_offset(offset(10))
+                        .with_kept(kept(0, LENGTH)),
+                ),
             },
             Channel {
                 name: "V".into(),
@@ -101,10 +100,7 @@ fn recording(shaped: bool) -> Recording {
                     lost_after: 0,
                     phase: None,
                 }),
-                shaping: shaping(Shaping {
-                    offset: None,
-                    kept: kept(210, 3510),
-                }),
+                shaping: shaping(Shaping::default().with_kept(kept(210, 3510))),
             },
         ],
         derived: Vec::new(),
@@ -118,18 +114,13 @@ fn file(shaped: bool) -> Vec<u8> {
 
 fn shapings() -> [Shaping; 3] {
     [
-        Shaping {
-            offset: offset(-40),
-            kept: kept(150, 4050),
-        },
-        Shaping {
-            offset: offset(10),
-            kept: kept(0, LENGTH),
-        },
-        Shaping {
-            offset: None,
-            kept: kept(210, 3510),
-        },
+        Shaping::default()
+            .with_offset(offset(-40))
+            .with_kept(kept(150, 4050)),
+        Shaping::default()
+            .with_offset(offset(10))
+            .with_kept(kept(0, LENGTH)),
+        Shaping::default().with_kept(kept(210, 3510)),
     ]
 }
 

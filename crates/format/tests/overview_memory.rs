@@ -77,48 +77,31 @@ fn one() -> std::sync::MutexGuard<'static, ()> {
 /// so each flush closes a block of each.
 fn declaration() -> Declaration {
     let timebase = Ratio::integer(150_000_000).unwrap();
-    let analog = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(1500).unwrap(),
-            coding: AnalogCoding::Int(IntCoding::new(32, false)),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                Ratio::integer(1500).unwrap(),
+                AnalogCoding::Int(IntCoding::new(32, false)),
+            ),
+        )
+        .with_source_name(name.to_lowercase())
     };
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("V"),
             analog("I"),
-            DeclaredChannel {
-                name: "DIO0".into(),
-                source_name: "dio0".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("DIO0".into(), DeclaredKind::digital(false))
+                .with_source_name("dio0".into()),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("verge".into()),
             timebase,
         )],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 17,
-        requires: Vec::new(),
-    }
+    )
+    .with_overview_shift(17)
 }
 
 /// The most bytes the writer holds at once while it writes `flushes` flushes of 20 pairs and an
@@ -126,14 +109,7 @@ fn declaration() -> Declaration {
 fn held(flushes: i64) -> usize {
     let before = LIVE.load(Relaxed);
     PEAK.store(before, Relaxed);
-    let mut w = Writer::new(
-        declaration(),
-        WriteOptions {
-            level: 3,
-            ..WriteOptions::default()
-        },
-    )
-    .unwrap();
+    let mut w = Writer::new(declaration(), WriteOptions::default().with_level(3)).unwrap();
     drop(w.take_output());
     w.run(0, 0, 0).unwrap();
     w.run(1, 0, 0).unwrap();

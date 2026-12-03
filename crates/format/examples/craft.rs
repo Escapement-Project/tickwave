@@ -4,7 +4,6 @@
 //!
 //!     cargo run -p escapement-tickwave-format --example craft -- web/fixtures/crafted
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use escapement_tickwave_format::decode::Footer;
@@ -21,30 +20,20 @@ const LENGTH: i64 = 1_000_000;
 
 /// Two digital channels, A with three edges, B with none, a block each.
 fn base() -> Vec<u8> {
-    let channel = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let channel = |name: &str| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
     };
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![channel("A"), channel("B")],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![channel("A"), channel("B")],
+        vec![SourceHeader::new(
             SourceFormat::Other("crafted".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 12,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(12);
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     for t in [10, 20, 30] {
         w.edge(0, t).unwrap();

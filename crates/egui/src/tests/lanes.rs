@@ -22,35 +22,23 @@ struct Pins {
 impl Pins {
     fn new() -> (Self, Vec<u8>) {
         let timebase = Ratio::integer(SECOND as u64).unwrap();
-        let digital = |name: &str| DeclaredChannel {
-            name: name.into(),
-            source_name: name.to_lowercase(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+        let digital = |name: &str| {
+            DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+                .with_source_name(name.to_lowercase())
         };
-        let declaration = Declaration {
+        let declaration = Declaration::new(
             timebase,
-            channels: ["DIO0", "DIO1", "DIO2", "DIO3"].map(digital).to_vec(),
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(
+            ["DIO0", "DIO1", "DIO2", "DIO3"].map(digital).to_vec(),
+            vec![SourceHeader::new(
                 SourceFormat::Other("verge-dio".into()),
                 timebase,
             )],
-            title: None,
-            meta: BTreeMap::new(),
-            overview_shift: 12,
-            requires: Vec::new(),
-        };
-        let options = WriteOptions {
-            level: 1,
-            block_bytes: 1 << 16,
-            promise_with_items: true,
-            ..WriteOptions::default()
-        };
+        )
+        .with_overview_shift(12);
+        let options = WriteOptions::default()
+            .with_level(1)
+            .with_block_bytes(1 << 16)
+            .with_promise_with_items(true);
         let mut writer = Writer::new(declaration, options).unwrap();
         let head = writer.take_output();
         let pins = Self {
@@ -140,12 +128,7 @@ fn a_graph_of_lanes_alone_asks_for_its_lanes_and_draws_no_value_axis() {
     let tail = pins.writer.finish(
         length,
         &[length; 4],
-        Finish {
-            bundle: Some(Bundle::Generated {
-                stem: "pins".into(),
-            }),
-            ..Finish::default()
-        },
+        Finish::default().with_bundle(Some(Bundle::generated("pins".into()))),
     );
     file.extend(tail.unwrap().tail);
     let (mut h, _gate) = showing(file, ViewState::default(), true);

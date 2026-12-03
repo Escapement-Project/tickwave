@@ -120,42 +120,27 @@ impl Capture {
     }
 
     pub fn writer(&self) -> (Writer, Vec<u8>) {
-        let int = |den| {
-            AnalogCoding::Int(IntCoding {
-                scale: Exact::new(1, den),
-                ..IntCoding::new(32, false)
-            })
+        let int = |den| AnalogCoding::Int(IntCoding::new(32, false).with_scale(Exact::new(1, den)));
+        let analog = |name: &str, unit: &str, coding| {
+            DeclaredChannel::new(
+                name.into(),
+                DeclaredKind::analog(
+                    unit.into(),
+                    Ratio::integer(self.period() as u64).unwrap(),
+                    coding,
+                )
+                .with_significant(Some(4)),
+            )
+            .with_source_name(name.to_lowercase())
         };
-        let analog = |name: &str, unit: &str, coding| DeclaredChannel {
-            name: name.into(),
-            source_name: name.to_lowercase(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: unit.into(),
-                period: Ratio::integer(self.period() as u64).unwrap(),
-                coding,
-                significant: Some(4),
-                phase: None,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        };
-        let digital = |name: &str| DeclaredChannel {
-            name: name.into(),
-            source_name: name.to_lowercase(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+        let digital = |name: &str| {
+            DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+                .with_source_name(name.to_lowercase())
         };
         let timebase = Ratio::integer(SECOND as u64).unwrap();
-        let declaration = Declaration {
+        let declaration = Declaration::new(
             timebase,
-            channels: vec![
+            vec![
                 analog("V", "V", int(1000)),
                 analog("I", "A", int(1_000_000_000)),
                 digital("under_range"),
@@ -164,33 +149,20 @@ impl Capture {
                 digital("DIO2"),
                 digital("DIO3"),
             ],
-            derived: vec![Derived {
-                name: "P".into(),
-                unit: "W".into(),
-                op: escapement_tickwave_format::header::Op::Multiply,
-                operands: vec!["I".into(), "V".into()],
-                params: Default::default(),
-                requires: Vec::new(),
-                significant: None,
-            }],
-            sources: vec![SourceHeader::new(
+            vec![SourceHeader::new(
                 SourceFormat::Other("verge-energy".into()),
                 timebase,
             )],
-            title: None,
-            meta: BTreeMap::new(),
-            // The Recorder's rule: round(log2(1024 × ticks a pair)).
-            overview_shift: (1024.0 * self.period() as f64).log2().round() as u8,
-            requires: Vec::new(),
-        };
+        )
+        .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+        // The Recorder's rule: round(log2(1024 × ticks a pair)).
+        .with_overview_shift((1024.0 * self.period() as f64).log2().round() as u8);
         let mut w = Writer::new(
             declaration,
-            WriteOptions {
-                level: 1,
-                block_bytes: 1 << 16,
-                promise_with_items: self.promise_with_items,
-                ..WriteOptions::default()
-            },
+            WriteOptions::default()
+                .with_level(1)
+                .with_block_bytes(1 << 16)
+                .with_promise_with_items(self.promise_with_items),
         )
         .unwrap();
         let out = w.take_output();
@@ -268,12 +240,8 @@ impl Capture {
 
     pub fn finish(&self, w: Writer) -> Vec<u8> {
         let length = self.length();
-        let finish = Finish {
-            bundle: (!self.markers.is_empty()).then(|| Bundle::Generated {
-                stem: "capture".into(),
-            }),
-            ..Finish::default()
-        };
+        let finish = Finish::default()
+            .with_bundle((!self.markers.is_empty()).then(|| Bundle::generated("capture".into())));
         w.finish(length, &[length; 5], finish).unwrap().tail
     }
 }

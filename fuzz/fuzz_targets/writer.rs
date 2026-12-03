@@ -166,12 +166,11 @@ fn coding(c: &Coding) -> AnalogCoding {
             signed,
             scale,
             offset,
-        } => AnalogCoding::Int(IntCoding {
-            bits,
-            signed,
-            scale: exact(scale),
-            offset: exact(offset),
-        }),
+        } => AnalogCoding::Int(
+            IntCoding::new(bits, signed)
+                .with_scale(exact(scale))
+                .with_offset(exact(offset)),
+        ),
         Coding::Codes {
             bits,
             scale,
@@ -189,11 +188,12 @@ fn declaration(p: &Plan) -> Declaration {
         .sources
         .iter()
         .take(3)
-        .map(|s| SourceHeader {
-            origin: i64::from(s.origin),
-            align: s.align.map(i64::from),
-            stretch: s.stretch.map(|(n, d)| ratio((u32::from(n), d))),
-            ..SourceHeader::new(SourceFormat::Other("fuzz".into()), ratio(s.rate))
+        .map(|s| {
+            let mut h = SourceHeader::new(SourceFormat::Other("fuzz".into()), ratio(s.rate));
+            h.origin = i64::from(s.origin);
+            h.align = s.align.map(i64::from);
+            h.stretch = s.stretch.map(|(n, d)| ratio((u32::from(n), d)));
+            h
         })
         .collect();
     let timebase = match (sources.as_slice(), p.timebase) {
@@ -207,37 +207,36 @@ fn declaration(p: &Plan) -> Declaration {
         .iter()
         .take(6)
         .enumerate()
-        .map(|(i, c)| DeclaredChannel {
-            name: format!("c{i}"),
-            source_name: format!("s{i}"),
-            source: u32::from(c.source % n),
-            data: match &c.kind {
-                Kind::Digital(initial) => DeclaredKind::Digital { initial: *initial },
-                Kind::Analog {
-                    period,
-                    coding: k,
-                    significant,
-                } => DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: ratio((u32::from(period.0), period.1)),
-                    coding: coding(k),
-                    significant: *significant,
-                    phase: p.phases.get(i).copied().flatten().and_then(|(n, d)| {
+        .map(|(i, c)| {
+            DeclaredChannel::new(
+                format!("c{i}"),
+                match &c.kind {
+                    Kind::Digital(initial) => DeclaredKind::digital(*initial),
+                    Kind::Analog {
+                        period,
+                        coding: k,
+                        significant,
+                    } => DeclaredKind::analog(
+                        "V".into(),
+                        ratio((u32::from(period.0), period.1)),
+                        coding(k),
+                    )
+                    .with_significant(*significant)
+                    .with_phase(p.phases.get(i).copied().flatten().and_then(|(n, d)| {
                         let d = u64::from(d.max(1));
                         Ratio::new(u64::from(n) % d, d)
-                    }),
+                    })),
                 },
-            },
-            shaping: Shaping {
-                offset: c.offset.map(|t| Offset {
-                    ticks: i64::from(t),
-                    kind: Offset::DELAY.into(),
-                }),
-                kept: None,
-            },
-            overview_shift: p.shifts.get(i).copied().flatten().map(|s| s % 63),
-            codec: None,
-            requires: Vec::new(),
+            )
+            .with_source_name(format!("s{i}"))
+            .with_source(u32::from(c.source % n))
+            .with_shaping(
+                Shaping::default().with_offset(
+                    c.offset
+                        .map(|t| Offset::new(i64::from(t), Offset::DELAY.into())),
+                ),
+            )
+            .with_overview_shift(p.shifts.get(i).copied().flatten().map(|s| s % 63))
         })
         .collect();
     let derived = p
@@ -245,33 +244,18 @@ fn declaration(p: &Plan) -> Declaration {
         .iter()
         .take(2)
         .enumerate()
-        .map(|(i, &(a, b))| Derived {
-            name: format!("d{i}"),
-            unit: "W".into(),
-            op: if p.subtract.get(i).copied().unwrap_or(false) {
-                escapement_tickwave_format::header::Op::Subtract
-            } else {
-                escapement_tickwave_format::header::Op::Multiply
-            },
-            operands: vec![
-                format!("c{}", usize::from(a) % channels.len().max(1)),
-                format!("c{}", usize::from(b) % channels.len().max(1)),
-            ],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
+        .map(|(i, &(a, b))| {
+            let operand = |k: u8| format!("c{}", usize::from(k) % channels.len().max(1));
+            let (name, a, b) = (format!("d{i}"), operand(a), operand(b));
+            match p.subtract.get(i).copied().unwrap_or(false) {
+                true => Derived::subtract(&name, "W", &a, &b),
+                false => Derived::multiply(&name, "W", &a, &b),
+            }
         })
         .collect();
-    let mut d = Declaration {
-        timebase,
-        channels,
-        derived,
-        sources,
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: p.shift % 63,
-        requires: Vec::new(),
-    };
+    let mut d = Declaration::new(timebase, channels, sources)
+        .with_derived(derived)
+        .with_overview_shift(p.shift % 63);
     // Kept spans where the format calls for them, the first channel's from at the axis's tick 0.
     let shaped = p.shaped
         || d.sources.len() > 1
@@ -351,16 +335,15 @@ fuzz_target!(|p: Plan| {
             })
         })
         .collect();
-    let options = WriteOptions {
-        level: 1,
-        block_bytes: usize::from(p.block_bytes),
-        promise_with_items: p.writing & 1 != 0,
-        compression: if p.writing & 2 != 0 {
+    let options = WriteOptions::default()
+        .with_level(1)
+        .with_block_bytes(usize::from(p.block_bytes))
+        .with_promise_with_items(p.writing & 1 != 0)
+        .with_compression(if p.writing & 2 != 0 {
             Compression::Offload
         } else {
             Compression::Spread
-        },
-    };
+        });
     let Ok(mut w) = Writer::new(d, options) else {
         return;
     };
@@ -582,27 +565,27 @@ fuzz_target!(|p: Plan| {
         .zip(p.ends.iter().chain(std::iter::repeat(&Tick::Step(1))))
         .map(|(t, at)| source_tick(t, at).saturating_add(1))
         .collect();
-    let finish = Finish {
-        extra: p
-            .extra
-            .iter()
-            .map(|(s, v)| BTreeMap::from([(format!("k{s}"), v.clone())]))
-            .collect(),
-        bundle: match p.bundle % 3 {
+    let finish = Finish::default()
+        .with_extra(
+            p.extra
+                .iter()
+                .map(|(s, v)| BTreeMap::from([(format!("k{s}"), v.clone())]))
+                .collect(),
+        )
+        .with_bundle(match p.bundle % 3 {
             0 => None,
-            1 => Some(Bundle::Generated { stem: "w".into() }),
+            1 => Some(Bundle::generated("w".into())),
             _ => Some(Bundle::Files(BTreeMap::from([(
                 "w.annotations.toml".into(),
                 "format = 1".into(),
             )]))),
-        },
-        lost_after: p
-            .lost_after
-            .iter()
-            .map(|&(c, lost)| (usize::from(c) % n.max(1), u64::from(lost)))
-            .collect(),
-        view: None,
-    };
+        })
+        .with_lost_after(
+            p.lost_after
+                .iter()
+                .map(|&(c, lost)| (usize::from(c) % n.max(1), u64::from(lost)))
+                .collect(),
+        );
     take(&mut w);
     let length = axis_tick(last_axis + 1, &p.length);
     let Ok(finished) = w.finish(length, &ends, finish) else {

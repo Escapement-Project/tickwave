@@ -61,55 +61,34 @@ impl Counted {
 }
 
 fn analog(name: &str) -> DeclaredChannel {
-    DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(10).unwrap(),
-            coding: AnalogCoding::Int(IntCoding {
-                scale: Exact::new(1, 1000),
-                ..IntCoding::new(16, false)
-            }),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    }
+    DeclaredChannel::new(
+        name.into(),
+        DeclaredKind::analog(
+            "V".into(),
+            Ratio::integer(10).unwrap(),
+            AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000))),
+        ),
+    )
+    .with_source_name(name.to_lowercase())
 }
 
 fn digital(name: &str) -> DeclaredChannel {
-    DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    }
+    DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+        .with_source_name(name.to_lowercase())
 }
 
 fn declaration(channels: Vec<DeclaredChannel>, derived: Vec<Derived>) -> Declaration {
     let timebase = Ratio::integer(1000).unwrap();
-    Declaration {
+    Declaration::new(
         timebase,
         channels,
-        derived,
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+    )
+    .with_derived(derived)
+    .with_overview_shift(4)
 }
 
 fn object(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
@@ -147,12 +126,9 @@ fn written(length: i64, marks: &[i64], files: Option<BTreeMap<String, String>>) 
     }
     let bundle = match files {
         Some(files) => Bundle::Files(files),
-        None => Bundle::Generated { stem: "rec".into() },
+        None => Bundle::generated("rec".into()),
     };
-    let finish = Finish {
-        bundle: Some(bundle),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(bundle));
     let mut file = w.take_output();
     file.extend(w.finish(length, &[], finish).unwrap().tail);
     file
@@ -529,10 +505,7 @@ fn a_channel_this_version_cant_read_keeps_its_place_and_its_markers_are_left_out
         w.annotation("verge", object(m)).unwrap();
     }
     let mut file = w.take_output();
-    let finish = Finish {
-        bundle: Some(Bundle::Generated { stem: "rec".into() }),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::generated("rec".into())));
     file.extend(w.finish(100, &[100], finish).unwrap().tail);
     let mut header = Footer::parse_file(&file).unwrap().header;
     for c in [0, 2] {

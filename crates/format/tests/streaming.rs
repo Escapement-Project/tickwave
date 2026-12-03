@@ -26,54 +26,27 @@ mod common;
 /// A digital channel A, low at tick 0, and an analog channel V sampled every 10 ticks, with
 /// overview buckets of 16 ticks.
 fn declaration() -> Declaration {
-    Declaration {
-        timebase: Ratio::integer(96_000_000).unwrap(),
-        channels: vec![
-            DeclaredChannel {
-                name: "A".into(),
-                source_name: "dio0".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
-            DeclaredChannel {
-                name: "V".into(),
-                source_name: "v".into(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    significant: None,
-                    unit: "V".into(),
-                    period: Ratio::integer(10).unwrap(),
-                    coding: AnalogCoding::F32,
-                    phase: None,
-                },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+    Declaration::new(
+        Ratio::integer(96_000_000).unwrap(),
+        vec![
+            DeclaredChannel::new("A".into(), DeclaredKind::digital(false))
+                .with_source_name("dio0".into()),
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), AnalogCoding::F32),
+            )
+            .with_source_name("v".into()),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             Ratio::integer(96_000_000).unwrap(),
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+    )
+    .with_overview_shift(4)
 }
 
 fn options() -> WriteOptions {
-    WriteOptions {
-        level: 3,
-        block_bytes: 32,
-        ..WriteOptions::default()
-    }
+    WriteOptions::default().with_level(3).with_block_bytes(32)
 }
 
 #[derive(Clone, Debug)]
@@ -310,7 +283,7 @@ fn a_late_gap_or_an_edge_in_a_gap_is_refused() {
     assert!(matches!(w.sample(1, 1.0), Err(WriteError::NoRun { .. })));
     // A gap from tick 0 on a channel declared high.
     let mut d = declaration();
-    d.channels[0].data = DeclaredKind::Digital { initial: true };
+    d.channels[0].data = DeclaredKind::digital(true);
     let mut w = Writer::new(d, options()).unwrap();
     assert!(matches!(
         w.gap(0, gap(0, 9)),
@@ -324,14 +297,7 @@ fn a_late_gap_or_an_edge_in_a_gap_is_refused() {
 /// in order and repairs.
 #[test]
 fn a_flush_behind_a_block_a_channels_promise_closed_is_refused() {
-    let mut w = Writer::new(
-        declaration(),
-        WriteOptions {
-            block_bytes: 1,
-            ..options()
-        },
-    )
-    .unwrap();
+    let mut w = Writer::new(declaration(), options().with_block_bytes(1)).unwrap();
     w.edge(0, 10).unwrap();
     w.edge(0, 20).unwrap();
     w.promise_channel(0, 1000).unwrap();
@@ -606,12 +572,7 @@ fn finish_takes_what_the_source_states_at_its_end() {
         .finish(
             LENGTH,
             &[LENGTH],
-            Finish {
-                extra: vec![extra.clone()],
-                bundle: None,
-                lost_after: Default::default(),
-                view: None,
-            },
+            Finish::default().with_extra(vec![extra.clone()]),
         )
         .unwrap();
     out.extend_from_slice(&f.tail);
@@ -672,10 +633,7 @@ fn a_finish_whose_extras_or_losses_dont_fit_the_recording_is_refused() {
         w.finish(100, &[100], f)
     };
     let extra = |key: &str| BTreeMap::from([(key.to_owned(), "1".to_owned())]);
-    let extras = Finish {
-        extra: vec![extra("a"), extra("b")],
-        ..Finish::default()
-    };
+    let extras = Finish::default().with_extra(vec![extra("a"), extra("b")]);
     assert!(matches!(
         finish(declaration(), extras),
         Err(WriteError::Extras {
@@ -685,19 +643,13 @@ fn a_finish_whose_extras_or_losses_dont_fit_the_recording_is_refused() {
     ));
     let mut stated = declaration();
     stated.sources[0].extra = extra("probe");
-    let again = Finish {
-        extra: vec![extra("probe")],
-        ..Finish::default()
-    };
+    let again = Finish::default().with_extra(vec![extra("probe")]);
     assert!(matches!(
         finish(stated, again),
         Err(WriteError::Extra { index: 0, key }) if key == "probe"
     ));
     for c in [0, 2] {
-        let lost = Finish {
-            lost_after: BTreeMap::from([(c, 3)]),
-            ..Finish::default()
-        };
+        let lost = Finish::default().with_lost_after(BTreeMap::from([(c, 3)]));
         assert!(
             matches!(finish(declaration(), lost), Err(WriteError::LostAfterChannel(n)) if n == c),
             "channel {c}"
@@ -790,7 +742,9 @@ fn repair_asked_to_bundle_a_file_with_no_annotations_writes_no_bundle() {
     w.edge(0, 30).unwrap();
     let cut = w.take_output();
     let mut r = escapement_tickwave_format::repair::Repairer::new(3);
-    r.bundle(escapement_tickwave_format::writer::Bundle::Generated { stem: "s".into() });
+    r.bundle(escapement_tickwave_format::writer::Bundle::generated(
+        "s".into(),
+    ));
     r.feed(&cut).unwrap();
     let repaired = r.finish().unwrap();
     let mut fixed = cut[..repaired.keep as usize].to_vec();
@@ -1381,14 +1335,7 @@ fn repair_refuses_a_gap_record_it_keeps_that_the_header_cant_leave_out_and_recut
     };
     w.annotation("g", m).unwrap();
     let marked = w.take_output();
-    let mut w = Writer::new(
-        declaration(),
-        WriteOptions {
-            block_bytes: 1,
-            ..options()
-        },
-    )
-    .unwrap();
+    let mut w = Writer::new(declaration(), options().with_block_bytes(1)).unwrap();
     w.run(1, 0, 0).unwrap();
     for i in 0..10 {
         w.sample(1, i as f32).unwrap();
@@ -1568,7 +1515,7 @@ fn repair_and_recut_carry_and_name_what_a_later_minor_version_may_add() {
             "{left:?}"
         );
     };
-    let bundled = || Bundle::Generated { stem: "rec".into() };
+    let bundled = || Bundle::generated("rec".into());
     let mut r = Repairer::new(3);
     r.bundle(bundled());
     r.feed(&cut).unwrap();
@@ -1646,7 +1593,7 @@ fn repair_and_recut_leave_out_an_annotation_its_bundle_would_not_resolve() {
             .map(|a| a.id)
             .collect()
     };
-    let bundled = || Bundle::Generated { stem: "rec".into() };
+    let bundled = || Bundle::generated("rec".into());
 
     let mut r = Repairer::new(3);
     r.bundle(bundled());

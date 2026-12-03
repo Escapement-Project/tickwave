@@ -30,62 +30,29 @@ enum Op {
 /// DIO0, with a pulse at tick 0, a gap, a loss and a pause, and flushes.
 fn session() -> (Declaration, Vec<Op>) {
     let timebase = Ratio::integer(96_000_000).unwrap();
-    let int = |den| {
-        AnalogCoding::Int(IntCoding {
-            scale: Exact::new(1, den),
-            ..IntCoding::new(32, false)
-        })
+    let int = |den| AnalogCoding::Int(IntCoding::new(32, false).with_scale(Exact::new(1, den)));
+    let analog = |name: &str, coding| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), coding)
+                .with_significant(Some(4)),
+        )
     };
-    let analog = |name: &str, coding| DeclaredChannel {
-        name: name.into(),
-        source_name: name.into(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(10).unwrap(),
-            coding,
-            significant: Some(4),
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("V", int(1000)),
             analog("I", int(1_000_000_000)),
-            DeclaredChannel {
-                name: "DIO0".into(),
-                source_name: "dio0".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("DIO0".into(), DeclaredKind::digital(false))
+                .with_source_name("dio0".into()),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("verge-energy".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_overview_shift(4);
     let mut ops = vec![Op::Run(0, 0), Op::Edge(0), Op::Edge(0)];
     let mut index = 0u64;
     let mut pairs = |ops: &mut Vec<Op>, n: u64| {
@@ -200,12 +167,11 @@ fn a_live_recording_reads_as_the_same_file_finished_where_it_ends() {
         (64, Compression::Offload),
         (1 << 20, Compression::Spread),
     ] {
-        let options = WriteOptions {
-            level: 3,
-            block_bytes,
-            compression,
-            promise_with_items: true,
-        };
+        let options = WriteOptions::default()
+            .with_level(3)
+            .with_block_bytes(block_bytes)
+            .with_compression(compression)
+            .with_promise_with_items(true);
         for n in 0..ops.len() {
             let at = format!("{block_bytes} {compression:?}, after op {n} ({:?})", ops[n]);
             let mut w = Writer::new(d.clone(), options.clone()).unwrap();
@@ -235,10 +201,7 @@ fn a_live_recording_reads_as_the_same_file_finished_where_it_ends() {
                 apply(&mut f, op);
             }
             finished_file.extend(f.take_output());
-            let finish = Finish {
-                bundle: Some(Bundle::Generated { stem: "rec".into() }),
-                ..Finish::default()
-            };
+            let finish = Finish::default().with_bundle(Some(Bundle::generated("rec".into())));
             finished_file.extend(f.finish(length, &[length], finish).unwrap().tail);
             let finished = Recording::open(Arc::new(finished_file), Cache::new(1 << 20)).unwrap();
             assert_eq!(finished.length(), length, "{at}");
@@ -361,11 +324,9 @@ fn a_long_live_recording_reads_the_levels_the_file_finished_there_keeps() {
     // buckets), and its writer holds 2^12 as well. Zoomed out to 5,000 ticks a column, the live
     // view reads 2^8 as the finished file does, not 2^12, whose buckets reach across columns.
     let (d, _) = session();
-    let options = WriteOptions {
-        level: 1,
-        block_bytes: 1 << 12,
-        ..WriteOptions::default()
-    };
+    let options = WriteOptions::default()
+        .with_level(1)
+        .with_block_bytes(1 << 12);
     let write = |w: &mut Writer| {
         w.run(0, 0, 0).unwrap();
         w.run(1, 0, 0).unwrap();
@@ -433,12 +394,11 @@ fn one_recording_updated_with_each_snapshot_reads_as_one_made_from_it() {
         (64, Compression::Offload),
         (1 << 20, Compression::Spread),
     ] {
-        let options = WriteOptions {
-            level: 3,
-            block_bytes,
-            compression,
-            promise_with_items: true,
-        };
+        let options = WriteOptions::default()
+            .with_level(3)
+            .with_block_bytes(block_bytes)
+            .with_compression(compression)
+            .with_promise_with_items(true);
         let mut w = Writer::new(d.clone(), options).unwrap();
         let file = Arc::new(Growing(std::sync::Mutex::new(w.take_output())));
         let mut updated: Option<Recording> = None;
@@ -571,12 +531,10 @@ fn reads_as(got: &Recording, want: &Recording, at: &str) {
 fn an_update_whose_reads_fail_leaves_the_recording_as_it_was() {
     let (d, ops) = session();
     // 12 KiB blocks take two calls each to compress, so a snapshot can hold one closed.
-    let options = WriteOptions {
-        level: 3,
-        block_bytes: 12 << 10,
-        compression: Compression::Spread,
-        promise_with_items: true,
-    };
+    let options = WriteOptions::default()
+        .with_level(3)
+        .with_block_bytes(12 << 10)
+        .with_promise_with_items(true);
     let mut w = Writer::new(d, options).unwrap();
     let file = Arc::new(Failing {
         file: Growing(std::sync::Mutex::new(w.take_output())),
@@ -639,12 +597,10 @@ fn markers_read_a_snapshot_at_a_time_are_those_read_whole() {
     // b's. Spread compression keeps a cut part waiting a few calls. After each call, the markers
     // of the recording updated with every snapshot are those of one made live from it.
     let (d, _) = session();
-    let options = WriteOptions {
-        level: 3,
-        block_bytes: 64,
-        compression: Compression::Spread,
-        promise_with_items: true,
-    };
+    let options = WriteOptions::default()
+        .with_level(3)
+        .with_block_bytes(64)
+        .with_promise_with_items(true);
     let mut w = Writer::new(d, options).unwrap();
     let file = Arc::new(Growing(std::sync::Mutex::new(w.take_output())));
     w.run(0, 0, 0).unwrap();
@@ -747,12 +703,10 @@ fn a_long_recording_updated_with_each_snapshot_reads_as_one_made_from_it() {
             *period = Ratio::integer(16).unwrap();
         }
     }
-    let options = WriteOptions {
-        level: 1,
-        block_bytes: 1 << 16,
-        compression: Compression::Spread,
-        promise_with_items: true,
-    };
+    let options = WriteOptions::default()
+        .with_level(1)
+        .with_block_bytes(1 << 16)
+        .with_promise_with_items(true);
     let mut w = Writer::new(d, options).unwrap();
     let file = Arc::new(Growing(std::sync::Mutex::new(w.take_output())));
     w.run(0, 0, 0).unwrap();
@@ -846,29 +800,19 @@ fn as_repaired(live: &Recording, file: &[u8], q: &Query, at: &str) {
 /// DIO0 to DIO3 alone, each low at first, on a 96 MHz axis: a probe's digital stream.
 fn dio() -> Declaration {
     let timebase = Ratio::integer(96_000_000).unwrap();
-    let line = |n: usize| DeclaredChannel {
-        name: format!("DIO{n}"),
-        source_name: format!("dio{n}"),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let line = |n: usize| {
+        DeclaredChannel::new(format!("DIO{n}"), DeclaredKind::digital(false))
+            .with_source_name(format!("dio{n}"))
     };
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: (0..4).map(line).collect(),
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        (0..4).map(line).collect(),
+        vec![SourceHeader::new(
             SourceFormat::Other("verge-probe".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 16,
-        requires: Vec::new(),
-    }
+    )
+    .with_overview_shift(16)
 }
 
 /// What a graph following DIO0 to DIO3 asks: an aligned window 64,000,000 ticks wide in 1,000
@@ -910,12 +854,7 @@ fn a_heartbeat_moves_a_digital_recording_on_to_its_promise() {
         to: 95_000_000,
         level: false,
     };
-    let options = WriteOptions {
-        level: 3,
-        block_bytes: 64,
-        compression: Compression::Spread,
-        promise_with_items: false,
-    };
+    let options = WriteOptions::default().with_level(3).with_block_bytes(64);
     let mut w = Writer::new(dio(), options).unwrap();
     let file = Arc::new(Growing(std::sync::Mutex::new(w.take_output())));
     let take = |w: &mut Writer| {
@@ -983,12 +922,10 @@ fn a_heartbeat_moves_a_digital_recording_on_to_its_promise() {
 fn a_promise_past_an_analog_channels_last_sample_ends_its_extent_where_that_samples_time_does() {
     // Pairs every 10 ticks, the last at 490, whose time ends at 500.
     let (d, _) = session();
-    let options = WriteOptions {
-        level: 3,
-        block_bytes: 64,
-        compression: Compression::Spread,
-        promise_with_items: true,
-    };
+    let options = WriteOptions::default()
+        .with_level(3)
+        .with_block_bytes(64)
+        .with_promise_with_items(true);
     let mut w = Writer::new(d, options).unwrap();
     let mut file = w.take_output();
     w.run(0, 0, 0).unwrap();
@@ -1020,12 +957,7 @@ fn a_live_recordings_columns_over_the_extent_follow_its_data_where_the_extent_st
     // Pairs to 490, and nothing promised: DIO0 can take an edge behind them, which leaves the
     // extent as it was.
     let (d, _) = session();
-    let options = WriteOptions {
-        level: 3,
-        block_bytes: 1 << 20,
-        compression: Compression::Spread,
-        promise_with_items: false,
-    };
+    let options = WriteOptions::default().with_level(3);
     let mut w = Writer::new(d, options).unwrap();
     let file = Arc::new(Growing(std::sync::Mutex::new(w.take_output())));
     let take = |w: &mut Writer| {

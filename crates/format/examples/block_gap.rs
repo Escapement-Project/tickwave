@@ -4,7 +4,6 @@
 //!
 //!     cargo run -p escapement-tickwave-format --example block_gap -- DIR
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use escapement_tickwave_format::header::{
@@ -20,28 +19,18 @@ fn main() {
             .expect("the directory to write into"),
     );
     let timebase = Ratio::integer(1000).unwrap();
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "D".into(),
-            source_name: "d".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("crafted".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 12,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(12);
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     w.edge(0, 10).unwrap();
     w.flush(100).unwrap();

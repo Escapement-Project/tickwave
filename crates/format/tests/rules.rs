@@ -38,10 +38,7 @@ fn ratio(n: u64, d: u64) -> Ratio {
 }
 
 fn coding() -> IntCoding {
-    IntCoding {
-        scale: Exact::new(1, 1000),
-        ..IntCoding::new(12, true)
-    }
+    IntCoding::new(12, true).with_scale(Exact::new(1, 1000))
 }
 
 fn analog(name: &str) -> Channel {
@@ -124,15 +121,9 @@ fn base_recording() -> Recording {
             analog("V"),
             analog("I"),
         ],
-        derived: vec![escapement_tickwave_format::header::Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["V".into(), "I".into()],
-            params: BTreeMap::new(),
-            significant: None,
-            requires: Vec::new(),
-        }],
+        derived: vec![escapement_tickwave_format::header::Derived::multiply(
+            "P", "W", "V", "I",
+        )],
         sources: vec![Source::new(
             SourceFormat::Other("rules".into()),
             Ratio::integer(1_000_000).unwrap(),
@@ -585,36 +576,23 @@ fn live_declaration() -> escapement_tickwave_format::header::Declaration {
         Declaration, DeclaredChannel, DeclaredKind, SourceHeader,
     };
     let timebase = Ratio::integer(1_000_000).unwrap();
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "D".into(),
-            source_name: "d".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("live".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    }
+    )
+    .with_overview_shift(4)
 }
 
 fn live_writer() -> escapement_tickwave_format::writer::Writer {
     use escapement_tickwave_format::writer::{WriteOptions, Writer};
-    let options = WriteOptions {
-        level: 3,
-        ..WriteOptions::default()
-    };
+    let options = WriteOptions::default().with_level(3);
     Writer::new(live_declaration(), options).unwrap()
 }
 
@@ -2003,10 +1981,7 @@ fn kept_live() -> Vec<u8> {
     for ch in &mut d.channels {
         ch.shaping.kept = Some(Kept { from: 0, to: 500 });
     }
-    let options = WriteOptions {
-        level: 3,
-        ..WriteOptions::default()
-    };
+    let options = WriteOptions::default().with_level(3);
     let mut w = Writer::new(d, options).unwrap();
     for t in [10, 20, 30] {
         w.edge(0, t).unwrap();
@@ -2247,10 +2222,7 @@ fn verify_names_each_way_a_file_and_its_recording_differ() {
             "channel A: the offset or the kept span differs".into(),
             base_file(),
             recording_with(|r| {
-                r.channels[0].shaping.offset = Some(Offset {
-                    ticks: 5,
-                    kind: "delay".into(),
-                });
+                r.channels[0].shaping.offset = Some(Offset::new(5, "delay".into()));
                 r.channels[0].shaping.kept = Some(Kept {
                     from: 0,
                     to: LENGTH,

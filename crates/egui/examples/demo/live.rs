@@ -155,12 +155,9 @@ pub fn start(
     let path: PathBuf = dir.path().join("live.tickwave");
     let mut writer = Writer::new(
         declaration(period),
-        WriteOptions {
-            level: 16,
-            block_bytes: 1 << 20,
-            promise_with_items: true,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_level(16)
+            .with_promise_with_items(true),
     )
     .map_err(|e| e.to_string())?;
     let mut file = File::create(&path).map_err(|e| e.to_string())?;
@@ -266,12 +263,7 @@ fn record(
                 return;
             }
             let length = synth.end();
-            let finish = Finish {
-                bundle: Some(Bundle::Generated {
-                    stem: "live".into(),
-                }),
-                ..Finish::default()
-            };
+            let finish = Finish::default().with_bundle(Some(Bundle::generated("live".into())));
             let finished = synth
                 .writer
                 .finish(length, &[length; 6], finish)

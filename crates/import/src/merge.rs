@@ -907,10 +907,11 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
                     taken.insert(name.clone());
                     derived.push((
                         j,
-                        Derived {
-                            name,
-                            operands: renamed.into_iter().flatten().cloned().collect(),
-                            ..d.clone()
+                        {
+                            let mut e = d.clone();
+                            e.name = name;
+                            e.operands = renamed.into_iter().flatten().cloned().collect();
+                            e
                         },
                         d.clone(),
                     ));
@@ -1374,16 +1375,12 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
             cut: cut.cut,
             samples: cut.samples,
             edges: None,
-            shaping: Shaping {
-                offset: (cut.offset != 0).then_some(Offset {
-                    ticks: cut.offset,
-                    kind,
-                }),
-                kept: Some(Kept {
+            shaping: Shaping::default()
+                .with_offset((cut.offset != 0).then_some(Offset::new(cut.offset, kind)))
+                .with_kept(Some(Kept {
                     from: cut.from,
                     to: cut.to,
-                }),
-            },
+                })),
             unit: chosen.units[c].clone(),
         });
     }
@@ -1821,9 +1818,7 @@ pub fn merge<F: Write + Seek>(
             settings.block_kib
         ));
         o.analog = analog;
-        o.bundle = (!annotations.is_empty()).then(|| Bundle::Generated {
-            stem: settings.stem.clone(),
-        });
+        o.bundle = (!annotations.is_empty()).then(|| Bundle::generated(settings.stem.clone()));
         o.annotations = annotations;
         o.carried = true;
         o.heads = heads;

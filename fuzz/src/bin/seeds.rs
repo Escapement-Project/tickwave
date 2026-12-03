@@ -176,48 +176,36 @@ fn revision() -> Vec<u8> {
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::recut::Recutter;
     use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
-    let analog = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::new(7, 3).unwrap(),
-            coding: AnalogCoding::Int(IntCoding {
-                scale: Exact::new(1, 1000),
-                ..IntCoding::new(12, false)
-            }),
-            significant: None,
-            phase: Ratio::new(1, 3),
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                Ratio::new(7, 3).unwrap(),
+                AnalogCoding::Int(IntCoding::new(12, false).with_scale(Exact::new(1, 1000))),
+            )
+            .with_phase(Ratio::new(1, 3)),
+        )
+        .with_source_name(name.to_lowercase())
     };
     let timebase = Ratio::integer(1000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![analog("V"), analog("I")],
-        derived: vec![
-            Derived::multiply("P", "W", "I", "V"),
-            Derived::subtract("D", "V", "V", "I"),
-        ],
-        sources: vec![SourceHeader::new(
+        vec![analog("V"), analog("I")],
+        vec![SourceHeader::new(
             SourceFormat::Other("seeds".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
-    let options = WriteOptions {
-        level: 1,
-        block_bytes: 64,
-        promise_with_items: true,
-        ..WriteOptions::default()
-    };
+    )
+    .with_derived(vec![
+        Derived::multiply("P", "W", "I", "V"),
+        Derived::subtract("D", "V", "V", "I"),
+    ])
+    .with_overview_shift(4);
+    let options = WriteOptions::default()
+        .with_level(1)
+        .with_block_bytes(64)
+        .with_promise_with_items(true);
     let mut w = Writer::new(d, options).unwrap();
     for (run, (tick, phase)) in [(0i64, 1u32), (400, 2), (900, 0)].into_iter().enumerate() {
         for c in 0..2 {
@@ -240,17 +228,11 @@ fn revision() -> Vec<u8> {
         }
     }
     let mut file = w.take_output();
-    let finish = Finish {
-        bundle: Some(Bundle::Generated { stem: "rev".into() }),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(Bundle::generated("rev".into())));
     file.extend(w.finish(1200, &[], finish).unwrap().tail);
     // Again through a re-cut, which takes a channel's items a block at a time: its annotations
     // as parts that stand alone.
-    let mut r = Recutter::new(WriteOptions {
-        level: 1,
-        ..WriteOptions::default()
-    });
+    let mut r = Recutter::new(WriteOptions::default().with_level(1));
     r.feed(&file).unwrap();
     let mut out = r.take_output();
     out.extend(r.finish().unwrap().tail);

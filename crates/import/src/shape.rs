@@ -394,13 +394,9 @@ impl ChannelPlan {
     fn apply(&self, channel: Channel, length: i64) -> Channel {
         let cut = self.from.is_some() || self.to.is_some();
         let (from, to) = (self.from.unwrap_or(0), self.to.unwrap_or(length));
-        let shaping = Shaping {
-            offset: (self.offset != 0).then(|| Offset {
-                ticks: self.offset,
-                kind: Offset::DELAY.into(),
-            }),
-            kept: Some(Kept { from, to }),
-        };
+        let shaping = Shaping::default()
+            .with_offset((self.offset != 0).then(|| Offset::new(self.offset, Offset::DELAY.into())))
+            .with_kept(Some(Kept { from, to }));
         let data = if !cut {
             channel.data
         } else {

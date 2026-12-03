@@ -471,36 +471,23 @@ pub fn cjtag_stack(
 /// tickwave file.
 pub fn tickwave_file(w: &Wires, names: &[&str]) -> Vec<u8> {
     use escapement_tickwave_format::{
-        header::{Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader},
+        header::{Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader},
         model::{Gap, Ratio},
         writer::{Finish, WriteOptions, Writer},
     };
-    use std::collections::BTreeMap;
+
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let digital = |n: &str| DeclaredChannel {
-        name: n.into(),
-        source_name: n.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Shaping::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |n: &str| {
+        DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
+            .with_source_name(n.to_lowercase())
     };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: names.iter().map(|n| digital(n)).collect(),
-        derived: vec![],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
-    let options = WriteOptions {
-        block_bytes: 4096,
-        ..WriteOptions::default()
-    };
+        names.iter().map(|n| digital(n)).collect(),
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
+    let options = WriteOptions::default().with_block_bytes(4096);
     let mut wr = Writer::new(d, options).unwrap();
     let mut file = wr.take_output();
     let mut at: Vec<(Tick, usize, Option<Tick>)> = vec![];

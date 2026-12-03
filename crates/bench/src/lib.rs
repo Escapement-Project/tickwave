@@ -36,42 +36,22 @@ pub const DIO0: usize = 4;
 /// overview level by the recorder's rule.
 pub fn declaration(period: Ratio) -> Declaration {
     let timebase = Ratio::integer(CLOCK_HZ).unwrap();
-    let int = |den| {
-        AnalogCoding::Int(IntCoding {
-            scale: Exact::new(1, den),
-            ..IntCoding::new(32, false)
-        })
+    let int = |den| AnalogCoding::Int(IntCoding::new(32, false).with_scale(Exact::new(1, den)));
+    let analog = |name: &str, unit: &str, coding| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(unit.into(), period, coding).with_significant(Some(4)),
+        )
+        .with_source_name(name.to_lowercase())
     };
-    let analog = |name: &str, unit: &str, coding| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: unit.into(),
-            period,
-            coding,
-            significant: Some(4),
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
-    };
-    let digital = |name: &str| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |name: &str| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
     };
     let ticks = period.num() as f64 / period.den() as f64;
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("V", "V", int(1000)),
             analog("I", "A", int(1_000_000_000)),
             digital("range"),
@@ -81,16 +61,13 @@ pub fn declaration(period: Ratio) -> Declaration {
             digital("DIO2"),
             digital("DIO3"),
         ],
-        derived: vec![Derived::multiply("P", "W", "I", "V")],
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other("verge-energy".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: ((1024.0 * ticks).log2().round() as u8).min(24),
-        requires: Vec::new(),
-    }
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_overview_shift(((1024.0 * ticks).log2().round() as u8).min(24))
 }
 
 /// The digital channels' edges in second `s`, in order: (tick, channel).
@@ -175,15 +152,8 @@ impl Synth {
     /// `new`'s, with `declaration`, the bench crate's layout at that `period` changed as a caller
     /// needs.
     pub fn declared(declaration: Declaration, period: Ratio, rate: u64, level: i32) -> Self {
-        let mut writer = Writer::new(
-            declaration,
-            WriteOptions {
-                level,
-                block_bytes: 1 << 20,
-                ..WriteOptions::default()
-            },
-        )
-        .unwrap();
+        let mut writer =
+            Writer::new(declaration, WriteOptions::default().with_level(level)).unwrap();
         let file = writer.take_output();
         writer.run(0, 0, 0).unwrap();
         writer.run(1, 0, 0).unwrap();
@@ -251,21 +221,13 @@ impl Synth {
 
     /// The whole file, finished `seconds` in.
     pub fn finish(self, seconds: u64) -> Vec<u8> {
-        self.finish_bundled(
-            seconds,
-            Some(Bundle::Generated {
-                stem: "bench".into(),
-            }),
-        )
+        self.finish_bundled(seconds, Some(Bundle::generated("bench".into())))
     }
 
     /// The whole file, finished `seconds` in, `bundle` in it.
     pub fn finish_bundled(mut self, seconds: u64, bundle: Option<Bundle>) -> Vec<u8> {
         let length = (seconds * CLOCK_HZ) as i64;
-        let finish = Finish {
-            bundle,
-            ..Finish::default()
-        };
+        let finish = Finish::default().with_bundle(bundle);
         let finished = self.writer.finish(length, &[length; 6], finish).unwrap();
         self.file.extend(finished.tail);
         self.file
@@ -383,30 +345,20 @@ pub fn clock_edges() -> impl Iterator<Item = i64> {
 /// 2^`shift` ticks.
 pub fn digital_declaration(names: &[&str], hz: u64, source: &str, shift: u8) -> Declaration {
     let timebase = Ratio::integer(hz).unwrap();
-    Declaration {
+    Declaration::new(
         timebase,
-        channels: (names.iter())
-            .map(|&name| DeclaredChannel {
-                name: name.into(),
-                source_name: name.to_lowercase(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
+        (names.iter())
+            .map(|&name| {
+                DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+                    .with_source_name(name.to_lowercase())
             })
             .collect(),
-        derived: vec![],
-        sources: vec![SourceHeader::new(
+        vec![SourceHeader::new(
             SourceFormat::Other(source.into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: shift,
-        requires: Vec::new(),
-    }
+    )
+    .with_overview_shift(shift)
 }
 
 /// A finished recording of `lines`' edges, a line a channel of `declaration`, ending at `end`.

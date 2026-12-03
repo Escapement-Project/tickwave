@@ -19,9 +19,7 @@ fn cut(capture: Capture) -> Vec<u8> {
 #[bench::cut_markers(args = (Capture::CutMarkers,), setup = cut)]
 fn repair(cut: Vec<u8>) {
     let mut r = Repairer::new(3);
-    r.bundle(Bundle::Generated {
-        stem: "bench".into(),
-    });
+    r.bundle(Bundle::generated("bench".into()));
     r.feed(&cut).unwrap();
     black_box(r.finish().unwrap());
 }

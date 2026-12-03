@@ -131,10 +131,7 @@ fn placed(file: &[u8]) -> (rec::Place, rec::Opened) {
     let rec = open(file.to_vec());
     let place = rec.decode_place().unwrap().unwrap();
     let head = rec.stored(place.offset, place.head as usize).unwrap();
-    let expect = rec::Expect {
-        content_id: *rec.content_id().unwrap().as_bytes(),
-        length: rec.length(),
-    };
+    let expect = rec::Expect::new(*rec.content_id().unwrap().as_bytes(), rec.length());
     (place, rec::Opened::open(&head, place, &expect).unwrap())
 }
 
@@ -569,26 +566,16 @@ fn swd_long_of(bits: &[bool]) -> (Vec<u8>, i64) {
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
     const PERIOD: i64 = SWD_PERIOD;
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let digital = |n: &str| DeclaredChannel {
-        name: n.into(),
-        source_name: n.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |n: &str| {
+        DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
+            .with_source_name(n.to_lowercase())
     };
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: ["SWCLK", "SWDIO"].map(digital).to_vec(),
-        derived: vec![],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
+        ["SWCLK", "SWDIO"].map(digital).to_vec(),
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     let mut file = w.take_output();
     let (mut level, mut at) = (false, 10);

@@ -61,61 +61,36 @@ const LENGTH: i64 = 800_000;
 /// and D a digital channel at the recording's 2^6.
 fn recording() -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let analog = |name: &str, shift| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Analog {
-            unit: "V".into(),
-            period: Ratio::integer(10).unwrap(),
-            coding: AnalogCoding::Int(IntCoding::new(32, false)),
-            significant: None,
-            phase: None,
-        },
-        shaping: Default::default(),
-        overview_shift: Some(shift),
-        codec: None,
-        requires: Vec::new(),
+    let analog = |name: &str, shift| {
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog(
+                "V".into(),
+                Ratio::integer(10).unwrap(),
+                AnalogCoding::Int(IntCoding::new(32, false)),
+            ),
+        )
+        .with_source_name(name.to_lowercase())
+        .with_overview_shift(Some(shift))
     };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             analog("V", 4),
             analog("I", 8),
-            DeclaredChannel {
-                name: "D".into(),
-                source_name: "d".into(),
-                source: 0,
-                data: DeclaredKind::Digital { initial: false },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
         ],
-        derived: vec![Derived {
-            name: "P".into(),
-            unit: "W".into(),
-            op: escapement_tickwave_format::header::Op::Multiply,
-            operands: vec!["I".into(), "V".into()],
-            params: Default::default(),
-            requires: Vec::new(),
-            significant: None,
-        }],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
+    .with_overview_shift(6);
     let mut w = Writer::new(
         d,
-        WriteOptions {
-            block_bytes: 1,
-            promise_with_items: true,
-            level: 1,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_block_bytes(1)
+            .with_promise_with_items(true)
+            .with_level(1),
     )
     .unwrap();
     let mut file = w.take_output();
@@ -448,34 +423,21 @@ fn marked(bundle: escapement_tickwave_format::writer::Bundle) -> Vec<u8> {
     use escapement_tickwave_format::writer::Bundle;
     let takes = matches!(bundle, Bundle::Generated { .. });
     let timebase = Ratio::integer(1000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "V".into(),
-            source_name: "v".into(),
-            source: 0,
-            data: DeclaredKind::Analog {
-                unit: "V".into(),
-                period: Ratio::integer(10).unwrap(),
-                coding: AnalogCoding::F32,
-                significant: None,
-                phase: None,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
+        vec![
+            DeclaredChannel::new(
+                "V".into(),
+                DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), AnalogCoding::F32),
+            )
+            .with_source_name("v".into()),
+        ],
+        vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+    )
+    .with_overview_shift(4);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     let mark = |w: &mut Writer, t: i64| {
         let serde_json::Value::Object(m) = serde_json::json!({"id": format!("m/{t}"), "start": t})
@@ -493,10 +455,7 @@ fn marked(bundle: escapement_tickwave_format::writer::Bundle) -> Vec<u8> {
     }
     mark(&mut w, 400);
     let mut file = w.take_output();
-    let finish = Finish {
-        bundle: Some(bundle),
-        ..Finish::default()
-    };
+    let finish = Finish::default().with_bundle(Some(bundle));
     file.extend(w.finish(500, &[], finish).unwrap().tail);
     file
 }
@@ -586,7 +545,7 @@ fn a_sidecars_aliases_of_decoded_items_wait_for_a_decode_in_sidecar_order() {
 #[test]
 fn a_finished_files_markers_are_read_when_first_asked_for() {
     use escapement_tickwave_format::writer::Bundle;
-    let file = marked(Bundle::Generated { stem: "rec".into() });
+    let file = marked(Bundle::generated("rec".into()));
     let (at, _) = Footer::parse_file(&file).unwrap().bundle.unwrap();
     let bytes = Arc::new(Counted {
         bytes: file.clone(),
@@ -677,7 +636,7 @@ fn load_markers_says_why_on_every_call_and_threads_read_the_bundle_once() {
     assert_eq!(rec.markers_span(), None);
     assert!(rec.has_markers());
     assert_eq!(rec.marker_count(), 0);
-    let file = marked(Bundle::Generated { stem: "rec".into() });
+    let file = marked(Bundle::generated("rec".into()));
     let (at, _) = Footer::parse_file(&file).unwrap().bundle.unwrap();
     let bytes = Arc::new(Slow {
         bytes: file,

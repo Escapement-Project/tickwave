@@ -15,12 +15,11 @@ use escapement_tickwave_decode::{AnalysisId, Host, HostOptions, Span, Tick};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::decode_record::{self as rec, DensityWalk};
 use escapement_tickwave_format::header::{
-    Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader,
+    Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Cache, Recording};
-use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 const RECIPE: &str = r#"
@@ -116,26 +115,16 @@ fn fixture() -> &'static Fixture {
     static F: OnceLock<Fixture> = OnceLock::new();
     F.get_or_init(|| {
         let timebase = Ratio::integer(1_000_000_000).unwrap();
-        let digital = |n: &str| DeclaredChannel {
-            name: n.into(),
-            source_name: n.to_lowercase(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Shaping::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
+        let digital = |n: &str| {
+            DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
+                .with_source_name(n.to_lowercase())
         };
-        let d = Declaration {
+        let d = Declaration::new(
             timebase,
-            channels: vec![digital("SWCLK"), digital("SWDIO")],
-            derived: vec![],
-            sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-            title: None,
-            meta: BTreeMap::new(),
-            overview_shift: 6,
-            requires: Vec::new(),
-        };
+            vec![digital("SWCLK"), digital("SWDIO")],
+            vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+        )
+        .with_overview_shift(6);
         let mut wr = Writer::new(d, WriteOptions::default()).unwrap();
         let mut file = wr.take_output();
         let (clock, line, end) = swd(240, 20);
@@ -178,10 +167,10 @@ fn host(f: &Fixture) -> Host {
 }
 
 fn expect(f: &Fixture) -> rec::Expect {
-    rec::Expect {
-        content_id: *f.recording.content_id().unwrap().as_bytes(),
-        length: f.recording.length(),
-    }
+    rec::Expect::new(
+        *f.recording.content_id().unwrap().as_bytes(),
+        f.recording.length(),
+    )
 }
 
 /// Runs window chain `w` until it settles, or for `STEPS` steps, then retires it.

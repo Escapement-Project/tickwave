@@ -71,18 +71,36 @@ impl From<DecodeError> for RecordError {
 /// Where a header's `auxiliary` places the decode record: its offset in the file, its length with
 /// its framing, and its bytes from its start to the end of its density frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Place {
     pub offset: u64,
     pub length: u64,
     pub head: u64,
 }
 
+impl Place {
+    pub const fn new(offset: u64, length: u64, head: u64) -> Self {
+        Self {
+            offset,
+            length,
+            head,
+        }
+    }
+}
+
 /// What a reader holds a record against: the header's content id, and the axis's length, which
 /// bounds the density overview's buckets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Expect {
     pub content_id: [u8; 32],
     pub length: i64,
+}
+
+impl Expect {
+    pub const fn new(content_id: [u8; 32], length: i64) -> Self {
+        Self { content_id, length }
+    }
 }
 
 /// An item of another analysis or of this one, by its id.

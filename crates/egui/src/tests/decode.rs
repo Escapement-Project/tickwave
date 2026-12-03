@@ -588,26 +588,16 @@ fn two_wires() -> Vec<u8> {
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let digital = |n: &str| DeclaredChannel {
-        name: n.into(),
-        source_name: n.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |n: &str| {
+        DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
+            .with_source_name(n.to_lowercase())
     };
-    let declaration = Declaration {
+    let declaration = Declaration::new(
         timebase,
-        channels: ["SWCLK", "SWDIO", "CLK2", "DIO2"].map(digital).to_vec(),
-        derived: vec![],
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
+        ["SWCLK", "SWDIO", "CLK2", "DIO2"].map(digital).to_vec(),
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     let mut file = w.take_output();
     let (mut edges, mut level, mut at) = (vec![], false, 10);

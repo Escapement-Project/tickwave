@@ -658,10 +658,7 @@ pub fn bundle(request: &str) -> Result<Bundled, JsError> {
             })
         }
         Tail::Recut(files) => {
-            let mut recutter = Recutter::new(WriteOptions {
-                level,
-                ..WriteOptions::default()
-            });
+            let mut recutter = Recutter::new(WriteOptions::default().with_level(level));
             recutter.sidecar(files);
             let mut out = Vec::new();
             let mut chunk = vec![0; 1 << 20];

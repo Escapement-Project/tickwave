@@ -2,7 +2,6 @@
 //! `locate` walk the pages, and `Footer::block_page` and `level_page` turn each into the blocks
 //! and rows `block_refs` and `level_refs` give, checked as those check the whole table.
 
-use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 use escapement_tickwave_format::decode::{BlockRef, DecodeError, Footer, LevelRef, from_memory};
@@ -29,53 +28,35 @@ const LENGTH: i64 = MARKS * 4096 + 4096;
 /// place in it, so no two blocks are alike.
 fn recording() -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let digital = |name: &str, shift| DeclaredChannel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Default::default(),
-        overview_shift: shift,
-        codec: None,
-        requires: Vec::new(),
+    let digital = |name: &str, shift| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
+            .with_overview_shift(shift)
     };
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![
+        vec![
             digital("D", None),
-            DeclaredChannel {
-                name: "A".into(),
-                source_name: "a".into(),
-                source: 0,
-                data: DeclaredKind::Analog {
-                    unit: "V".into(),
-                    period: Ratio::integer(7).unwrap(),
-                    coding: AnalogCoding::Int(IntCoding::new(16, false)),
-                    significant: None,
-                    phase: None,
-                },
-                shaping: Default::default(),
-                overview_shift: None,
-                codec: None,
-                requires: Vec::new(),
-            },
+            DeclaredChannel::new(
+                "A".into(),
+                DeclaredKind::analog(
+                    "V".into(),
+                    Ratio::integer(7).unwrap(),
+                    AnalogCoding::Int(IntCoding::new(16, false)),
+                ),
+            )
+            .with_source_name("a".into()),
             digital("L", Some(0)),
         ],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 40,
-        requires: Vec::new(),
-    };
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(40);
     let mut w = Writer::new(
         d,
-        WriteOptions {
-            block_bytes: 1,
-            promise_with_items: true,
-            level: 1,
-            ..WriteOptions::default()
-        },
+        WriteOptions::default()
+            .with_block_bytes(1)
+            .with_promise_with_items(true)
+            .with_level(1),
     )
     .unwrap();
     let mut file = w.take_output();

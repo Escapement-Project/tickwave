@@ -12,7 +12,6 @@ use escapement_tickwave_view::format::header::{
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Cache, Recording};
-use std::collections::BTreeMap;
 use std::sync::{Arc, atomic::AtomicBool};
 
 /// Where the clock's source's tick 0 lies on the axis.
@@ -29,18 +28,10 @@ fn rises() -> Vec<i64> {
 
 fn recording() -> Recording {
     // A recording of several sources states each channel's kept span.
-    let channel = |name: &str, source: u32, to: i64| DeclaredChannel {
-        name: name.into(),
-        source_name: name.into(),
-        source,
-        data: DeclaredKind::Digital { initial: false },
-        shaping: Shaping {
-            kept: Some(Kept { from: 0, to }),
-            ..Default::default()
-        },
-        overview_shift: None,
-        codec: None,
-        requires: Vec::new(),
+    let channel = |name: &str, source: u32, to: i64| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source(source)
+            .with_shaping(Shaping::default().with_kept(Some(Kept { from: 0, to })))
     };
     let source = |rate| {
         SourceHeader::new(
@@ -51,20 +42,13 @@ fn recording() -> Recording {
     let mut late = source(1_000_000_000);
     late.origin = ORIGIN;
     let length = ORIGIN + 2 * END;
-    let d = Declaration {
-        timebase: Ratio::integer(2_000_000_000).unwrap(),
-        channels: vec![channel("clk", 1, END), channel("other", 0, length)],
-        derived: vec![],
-        sources: vec![source(2_000_000_000), late],
-        title: None,
-        meta: BTreeMap::new(),
-        overview_shift: 6,
-        requires: Vec::new(),
-    };
-    let options = WriteOptions {
-        block_bytes: 64,
-        ..WriteOptions::default()
-    };
+    let d = Declaration::new(
+        Ratio::integer(2_000_000_000).unwrap(),
+        vec![channel("clk", 1, END), channel("other", 0, length)],
+        vec![source(2_000_000_000), late],
+    )
+    .with_overview_shift(6);
+    let options = WriteOptions::default().with_block_bytes(64);
     let mut w = Writer::new(d, options).unwrap();
     let mut bytes = w.take_output();
     for r in rises() {

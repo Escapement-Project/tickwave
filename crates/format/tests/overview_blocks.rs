@@ -239,33 +239,16 @@ fn a_long_recording_keeps_each_channels_levels_before_its_strip_in_blocks() {
 /// its finest level at `shift`.
 fn clock(period: i64, length: i64, shift: u8) -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "CLK".into(),
-            source_name: "clk".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: Default::default(),
-        overview_shift: shift,
-        requires: Vec::new(),
-    };
-    let mut w = Writer::new(
-        d,
-        WriteOptions {
-            level: 3,
-            ..WriteOptions::default()
-        },
+        vec![
+            DeclaredChannel::new("CLK".into(), DeclaredKind::digital(false))
+                .with_source_name("clk".into()),
+        ],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
     )
-    .unwrap();
+    .with_overview_shift(shift);
+    let mut w = Writer::new(d, WriteOptions::default().with_level(3)).unwrap();
     let mut out = w.take_output();
     for k in 0..length / period {
         w.edge(0, k * period).unwrap();
@@ -298,25 +281,15 @@ fn runs_collapse_alike_blocks_and_never_take_the_last_one() {
     // An edge at the start and nothing for 2^40 ticks, at buckets of 2^4: 2^24 blocks at the
     // finest level, which take one row for the run of quiet ones and one for the last.
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let d = Declaration {
+    let d = Declaration::new(
         timebase,
-        channels: vec![DeclaredChannel {
-            name: "D".into(),
-            source_name: "d".into(),
-            source: 0,
-            data: DeclaredKind::Digital { initial: false },
-            shaping: Default::default(),
-            overview_shift: None,
-            codec: None,
-            requires: Vec::new(),
-        }],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-        title: None,
-        meta: Default::default(),
-        overview_shift: 4,
-        requires: Vec::new(),
-    };
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_source_name("d".into()),
+        ],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(4);
     let started = std::time::Instant::now();
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     w.edge(0, 3).unwrap();
