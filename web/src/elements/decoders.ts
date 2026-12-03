@@ -70,14 +70,9 @@ const button = (word: string, key: string, click: (e: MouseEvent) => void): HTML
   return b;
 };
 
-/** A pass's progress as the dialog says it: decoded, or how far, with the items so far. */
-function pass(p: Progress | undefined): string {
-  const items = (p?.items ?? 0).toLocaleString("en-US");
-  return p?.done === null || p?.done === undefined ? `decoded: ${items} items` : `decoding, ${Math.floor(p.done * 100)} %: ${items} items so far`;
-}
-
-/** What an analysis has decoded, or why it may decode nothing while it has none. */
-const said = (p: Progress | undefined, whyNone: string | null): string => ((p?.items ?? 0) === 0 && whyNone ? whyNone : pass(p));
+/** What an analysis has decoded, as the decode says its pass, or why it may decode nothing while it
+ * has none. */
+const said = (p: Progress | undefined, whyNone: string | null): string => ((p?.items ?? 0) === 0 && whyNone ? whyNone : (p?.pass ?? ""));
 
 /** A port's choices: each channel by name, with its edges in all where they are known. */
 const channelOptions = (a: Analyses): HTMLOptionElement[] =>

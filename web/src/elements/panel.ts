@@ -1,8 +1,9 @@
 // A decoded view's side panel, under its rows or beside them: the selected item in full, an
 // analysis's items as a list, and its text: the decode's results. The decoders themselves are
 // configured in the decoder dialog (decoders.ts), from the tracks' names and the toolbar's ⋯ menu.
-// Every word of decoding in it comes from the decode worker's answers; the panel sets them and its
-// own controls' words, and fits them to its rows. Each tab's secondary actions are in its ⋯ menu,
+// The item, the List's rows, the Text's lines and what either says in place of rows come from the
+// decode worker's answers; the panel sets them, its own notes on what it has to show and its
+// controls' words, and fits them to its rows. Each tab's secondary actions are in its ⋯ menu,
 // and each choice among several is one control: a dropdown, or a list filtered as the reader types.
 
 import type { AnalysisInfo, ItemAt, ItemKey, ListPage, Ranked, Selected, SpanListed, TextPage } from "../decode/protocol.ts";
@@ -158,11 +159,13 @@ interface Paged<T> {
   answered: boolean;
   total: number;
   reading: boolean;
+  /** Why the last answer holds no rows, as the decode says it. */
+  says: string | null;
   rows: Map<number, T>;
   asked: Set<number>;
 }
 
-const paged = <T>(version: number): Paged<T> => ({ version, answered: false, total: 0, reading: false, rows: new Map(), asked: new Set() });
+const paged = <T>(version: number): Paged<T> => ({ version, answered: false, total: 0, reading: false, says: null, rows: new Map(), asked: new Set() });
 
 type ListRow = ListPage["rows"][number];
 type TextLine = TextPage["lines"][number];
@@ -896,6 +899,7 @@ export class DecodePanel {
       list.answered = true;
       list.total = page.total;
       list.reading = page.reading;
+      list.says = page.says;
       if (page.reading) list.asked.clear();
       page.rows.forEach((r, k) => list.rows.set(start + k, r));
       if (find) this.#picked = page.row;
@@ -935,27 +939,11 @@ export class DecodePanel {
     else if (this.#tab === "text" && this.#rowsEl) this.#drawText(this.#rowsEl);
   }
 
-  /** What the List's line says: how its span stands while it isn't listed, else why it shows no
-   * rows; empty while it shows them. */
+  /** What the List's line says, as the decode says it: how its span stands while it isn't
+   * listed, else why it shows no rows; empty while it shows them. */
   #listSays(): string {
-    const list = this.#list;
-    const at = this.#spanAt;
-    const s = this.#spanState;
-    if (at && s?.state !== "listed") {
-      const length = this.#host.spanTime(at[0], at[1]);
-      if (s?.state === "too many") {
-        const [n, most] = [s.items ?? 0, s.atMost ?? 0].map((x) => x.toLocaleString("en-US"));
-        return `This span holds about ${n} items, and the List decodes ${most} at most: choose a shorter span.`;
-      }
-      if (s?.state === "waiting") return `Waiting for the decode to reach the end of the ${length} span: until then nothing counts its items.`;
-      const done = s?.done ?? 0;
-      return `Decoding ${length} for the List: ${Math.floor(done * 100)} %`;
-    }
-    if (list.reading) return "Still reading the decode.";
-    if (!list.answered || list.total > 0) return "";
-    // Zoomed out, the window counts the items rather than holding them.
-    if (at) return "No items in this span.";
-    return this.#host.counted(this.#listAnalysis()) ? "Zoom in to list items." : "No items here.";
+    if (this.#spanAt && this.#spanState?.state !== "listed") return this.#spanState?.says ?? "";
+    return this.#list.says ?? "";
   }
 
   #drawList(): void {
@@ -1164,6 +1152,7 @@ export class DecodePanel {
       text.answered = true;
       text.total = page.total;
       text.reading = page.reading;
+      text.says = page.says;
       if (page.reading) text.asked.clear();
       page.lines.forEach((l, k) => text.rows.set(start + k, l));
       this.#drawRows();
@@ -1177,7 +1166,7 @@ export class DecodePanel {
     const spacer = r.querySelector<HTMLElement>(".spacer")!;
     spacer.style.height = `${text.total * PANEL_ROW}px`;
     const note = this.#body.querySelector<HTMLElement>(".tab-note");
-    const say = text.reading ? "Still reading the decode." : text.answered && text.total === 0 ? "No text decoded here yet." : "";
+    const say = text.says ?? "";
     if (note && note.textContent !== say) note.textContent = say;
     const [from, to] = this.#onScreen();
     const s = this.#selected;

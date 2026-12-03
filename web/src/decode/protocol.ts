@@ -272,6 +272,8 @@ export interface SpanListed {
   readonly items: number | null;
   /** The most items a span the List decodes may hold; null where the span was let go. */
   readonly atMost: number | null;
+  /** What the List says in place of its rows until it lists them; none where the page made it. */
+  readonly says?: string | null;
 }
 
 /** Choices ranked against what was typed: their places, best first, and the characters of each
@@ -322,6 +324,8 @@ export interface Progress {
   /** The items it counts: those its pass closed that are no part of another, or the record's
    * count of them where it gives the analysis whole. */
   readonly items: number;
+  /** The pass as the decoder dialog says it: decoded, or how far, with the items so far. */
+  readonly pass: string;
 }
 
 export interface Aliases {
@@ -503,6 +507,8 @@ export interface Selected {
 export interface ListPage {
   readonly reading: boolean;
   readonly total: number;
+  /** Why it shows no rows, where it shows none. */
+  readonly says: string | null;
   /** The line naming each column, as Copy writes it first; null while the store is being read. */
   readonly header: string | null;
   /** The row of the item asked about, where the list holds it. */
@@ -526,6 +532,8 @@ export interface ListPage {
 export interface TextPage {
   readonly reading: boolean;
   readonly total: number;
+  /** Why it shows no lines, where it shows none. */
+  readonly says: string | null;
   /** Each line's items once, with their spans, and each character's item by its place among them. */
   readonly lines: readonly {
     readonly start: number;
