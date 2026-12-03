@@ -33,6 +33,8 @@ struct Inner {
     ranges: BTreeMap<u64, Range>,
     /// What the ranges outside `kept` hold.
     bytes: usize,
+    /// The longest range it has held: none starting further before a read holds it.
+    longest: u64,
     reads: u64,
     /// The whole file, where a server sent it whole.
     whole: Option<Arc<Vec<u8>>>,
@@ -61,6 +63,7 @@ impl Held {
             inner: Mutex::new(Inner {
                 ranges: BTreeMap::new(),
                 bytes: 0,
+                longest: 0,
                 reads: 0,
                 whole: None,
                 kept: 0..0,
@@ -84,6 +87,7 @@ impl Held {
         if !kept {
             g.bytes = g.bytes.saturating_add(bytes.len());
         }
+        g.longest = g.longest.max(bytes.len() as u64);
         let old = g.ranges.insert(
             offset,
             Range {
@@ -106,17 +110,19 @@ impl Held {
         g.whole = Some(Arc::new(bytes));
         g.ranges.clear();
         g.bytes = 0;
+        g.longest = 0;
     }
 
     /// Keeps whatever it holds of `span`, the decode record's place in the file, however much the
-    /// rest holds.
+    /// rest holds. Kept again, as each bind and change keeps it, it counts the rest afresh.
     pub fn keep(&self, span: std::ops::Range<u64>) {
         let mut g = self.lock();
-        let held: usize = (g.ranges.range(span.clone()))
+        let bytes = (g.ranges.iter())
+            .filter(|(o, _)| !span.contains(o))
             .map(|(_, r)| r.bytes.len())
             .sum();
-        g.bytes = g.bytes.saturating_sub(held);
-        g.kept = span;
+        (g.bytes, g.kept) = (bytes, span);
+        self.let_go(&mut g);
     }
 
     /// Whether a read of `len` bytes from `offset` is served without a fetch.
@@ -158,12 +164,13 @@ impl Held {
     }
 }
 
-/// The range that holds `len` bytes from `offset` whole, if one does: the latest starting at or
-/// before it.
+/// A range that holds `len` bytes from `offset` whole, if one does: the latest starting at or
+/// before it that reaches its end.
 fn covering(g: &Inner, offset: u64, len: u64) -> Option<(u64, Arc<Vec<u8>>)> {
-    let (&from, r) = g.ranges.range(..=offset).next_back()?;
     let end = offset.checked_add(len)?;
-    (from.saturating_add(r.bytes.len() as u64) >= end).then(|| (from, Arc::clone(&r.bytes)))
+    let mut near = g.ranges.range(offset.saturating_sub(g.longest)..=offset);
+    let (&from, r) = near.rfind(|(from, r)| from.saturating_add(r.bytes.len() as u64) >= end)?;
+    Some((from, Arc::clone(&r.bytes)))
 }
 
 impl Bytes for Held {
@@ -282,6 +289,41 @@ mod tests {
         h.add(2_000, vec![0; 100]);
         assert!(h.holds(0, 100) && h.holds(2_000, 100) && h.holds(9_000, 500));
         assert!(!h.holds(1_000, 100), "the least recently read let go");
+    }
+
+    /// The record's span kept again, as a session's every change keeps it, counts the rest
+    /// afresh: the ranges outside it stay within the bound.
+    #[test]
+    fn the_bound_holds_however_often_the_records_span_is_kept() {
+        let h = Held::new(10_000, Box::new(Counted(10_000, 0.into())), 250);
+        h.keep(9_000..10_000);
+        h.add(9_000, vec![0; 500]);
+        h.add(0, vec![0; 100]);
+        h.add(1_000, vec![0; 100]);
+        for _ in 0..3 {
+            h.keep(9_000..10_000);
+        }
+        h.add(2_000, vec![0; 100]);
+        h.add(3_000, vec![0; 100]);
+        let held: Vec<u64> = [0, 1_000, 2_000, 3_000]
+            .into_iter()
+            .filter(|&o| h.holds(o, 100))
+            .collect();
+        assert_eq!(held, [2_000, 3_000], "the two read last, 200 bytes of 250");
+        assert!(h.holds(9_000, 500), "the record's bytes stay");
+    }
+
+    /// A read inside a range that starts before a later, shorter one is served from it.
+    #[test]
+    fn a_read_inside_an_earlier_longer_range_is_served_from_it() {
+        let h = Held::new(1000, Box::new(Counted(1000, 0.into())), 1 << 20);
+        h.add(0, (0..600u64).map(|b| b as u8).collect());
+        h.add(100, (100..120u64).map(|b| b as u8).collect());
+        assert!(h.holds(300, 10));
+        assert_eq!(read(&h, 300, 10).unwrap(), (44..54).collect::<Vec<u8>>());
+        assert_eq!(read(&h, 110, 5).unwrap(), (110..115).collect::<Vec<u8>>());
+        assert_eq!(h.fetched(), (0, 0), "held: nothing fetched");
+        assert!(!h.holds(590, 20), "past every range's end");
     }
 
     #[test]
