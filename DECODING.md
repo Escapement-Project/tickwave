@@ -412,9 +412,10 @@ time axis.
 
 The view's side panel asks the worker for the selected item in full, a page of an analysis's List
 or lines of its Text, and the item a citation names, each with its span on the axis. The words are
-present's, as egui's panel has them. So is the view's line on the decode record, which says why
-the record doesn't give an analysis whole and how far the passes have come (`record_line`), and
-each analysis's `from` in `decoders` (`origin`).
+present's: the item's, the rows', and the line the List or the Text shows in place of rows, how far
+the List's span has decoded or why there are none. So is the view's line on the decode record, which
+says why the record doesn't give an analysis whole and how far the passes have come (`record_line`),
+and each analysis's `from` in `decoders` (`origin`).
 
 The host runs in slices of a few milliseconds, and between them the worker takes its messages. A
 newer window stops one still fetching or deriving, and an abort stops a request. While a pass
