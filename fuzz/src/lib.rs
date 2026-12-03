@@ -111,8 +111,8 @@ struct Written {
     pages: HashMap<Pages, Vec<(u64, u32)>>,
     /// The latest annotation bundle record: offset and length.
     bundle: Option<(u64, u32)>,
-    /// The annotation part records' frames, with their decoded lengths.
-    parts: Vec<Placed>,
+    /// The annotation part records' frames, each its offset, its length and what it decodes to.
+    parts: Vec<(u64, u32, u32)>,
 }
 
 impl Written {
@@ -159,11 +159,12 @@ impl Written {
             Some(Kind::Bundle) => {
                 self.bundle = Some((offset, (record::FRAMING + payload.len()) as u32));
             }
-            Some(Kind::Part) if payload.len() >= 4 => self.parts.push(Placed {
-                offset: frame_at(4),
-                length: (payload.len() - 4) as u32,
-                decoded: u32_at(payload, 0),
-            }),
+            Some(Kind::Part) => {
+                if let Some(decoded) = u32_at(payload, 0) {
+                    let length = (payload.len() - 4) as u32;
+                    self.parts.push((frame_at(4), length, decoded));
+                }
+            }
             _ => {}
         }
     }
@@ -233,13 +234,14 @@ impl Written {
                 .iter_mut()
                 .enumerate()
             {
-                if let Some(p) = self.parts.get(first.saturating_add(i)) {
-                    let was = PartRow::parse(r);
+                if let Some(&(offset, length, decoded_length)) =
+                    self.parts.get(first.saturating_add(i))
+                {
                     let row = PartRow {
-                        offset: p.offset,
-                        length: p.length,
-                        decoded_length: p.decoded.unwrap_or(was.decoded_length),
-                        ..was
+                        offset,
+                        length,
+                        decoded_length,
+                        ..PartRow::parse(r)
                     };
                     put_row(r, |out| row.write(out));
                 }
