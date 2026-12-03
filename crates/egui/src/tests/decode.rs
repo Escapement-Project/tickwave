@@ -582,26 +582,49 @@ const LATER: i64 = 4_000;
 
 /// SWCLK and SWDIO carrying `swd_bits(4)` from tick 10, and CLK2 and DIO2 the same `LATER`.
 fn two_wires() -> Vec<u8> {
+    wires(false)
+}
+
+/// `two_wires` with CLK2 and DIO2 on a second source at 500 MHz, so each of their ticks is two of
+/// the recording's.
+fn two_sources() -> Vec<u8> {
+    wires(true)
+}
+
+fn wires(two_sources: bool) -> Vec<u8> {
     use escapement_tickwave_format::header::{
-        Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+        Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader,
     };
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let digital = |n: &str| {
+    let bits = swd_bits(4);
+    let end = 10 + bits.len() as i64 * PERIOD + LATER + PERIOD;
+    // A recording of several sources states each channel's kept span.
+    let shaping = Shaping::default().with_kept(two_sources.then(|| (0, end).into()));
+    let digital = |n: &str, source: u32| {
         DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
             .with_source_name(n.to_lowercase())
+            .with_source(source)
+            .with_shaping(shaping.clone())
     };
-    let declaration = Declaration::new(
-        timebase,
-        ["SWCLK", "SWDIO", "CLK2", "DIO2"].map(digital).to_vec(),
-        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
-    )
-    .with_overview_shift(6);
+    let second = u32::from(two_sources);
+    let mut sources = vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)];
+    if two_sources {
+        let half = Ratio::integer(500_000_000).unwrap();
+        sources.push(SourceHeader::new(SourceFormat::Other("u".into()), half));
+    }
+    let channels = vec![
+        digital("SWCLK", 0),
+        digital("SWDIO", 0),
+        digital("CLK2", second),
+        digital("DIO2", second),
+    ];
+    let declaration = Declaration::new(timebase, channels, sources).with_overview_shift(6);
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     let mut file = w.take_output();
     let (mut edges, mut level, mut at) = (vec![], false, 10);
-    for b in swd_bits(4) {
+    for b in bits {
         if b != level {
             edges.extend([(at, 1), (at + LATER, 3)]);
             level = b;
@@ -615,9 +638,10 @@ fn two_wires() -> Vec<u8> {
     for (t, c) in edges {
         w.edge(c, t).unwrap();
     }
-    let end = at + LATER + PERIOD;
+    // On the recording's axis, where the second source's last tick is two of its ticks.
+    let length = if two_sources { 2 * end } else { end };
     file.extend(w.take_output());
-    file.extend(&w.finish(end, &[end; 4], Finish::default()).unwrap().tail);
+    file.extend(&w.finish(length, &[end; 4], Finish::default()).unwrap().tail);
     file
 }
 
@@ -729,6 +753,103 @@ fn the_decoded_graph_paints_each_analysis_s_channels_from_its_own_items() {
         (b - a - LATER as f32 * per).abs() < 2.0,
         "DIO2's target starts {LATER} ticks after SWDIO's, {} points: {a} and {b}",
         LATER as f32 * per
+    );
+}
+
+/// The panel times each analysis's items by its own source's map: the second SWD's first transfer,
+/// at its source's ticks 6,010 to 17,510, two of the recording's ticks each, starts 12.020 µs in
+/// and lasts 23.000 µs, where the first SWD's map would make it 6.010 µs for 11.500 µs. So in the
+/// Selected tab and in the List's rows.
+#[test]
+fn the_panel_times_each_analysis_s_items_by_its_own_map() {
+    use crate::panel::Tab;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("two.tickwave");
+    std::fs::write(&path, two_sources()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1400.0, 800.0))
+        .build_ui_state(
+            |ui, v: &mut Two| {
+                let palette = palette();
+                let graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                    .lanes(&v.lanes)
+                    .decoded(&v.decode, &mut v.decoded)
+                    .panel(Place::Beside(480.0));
+                v.shown = Graph::shown(&ui.add(graph));
+            },
+            {
+                let ctx = egui::Context::default();
+                Two {
+                    viewer: Viewer::open(&ctx, &path).unwrap(),
+                    state: ViewState {
+                        window: Window::At(0..2 * 40_000),
+                        ..ViewState::default()
+                    },
+                    decode: Decode::start(
+                        &ctx,
+                        DecodeOptions::default(),
+                        registry(),
+                        Recipe::parse(TWO).unwrap(),
+                        opening(path.clone()),
+                    ),
+                    decoded: DecodeState::default(),
+                    lanes: vec![0, 1, 2, 3],
+                    shown: None,
+                }
+            },
+        );
+    let t = Instant::now();
+    loop {
+        h.step();
+        let drawn = {
+            let g = h.state().decode.lock();
+            matches!(&g.phase, Phase::Running(r) if r.chains.iter().all(|c| c.drawn.is_some()))
+        };
+        if drawn && finished(&h.state().decode) {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "drawn");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(3);
+    let window = h.state().shown.clone().unwrap().window;
+    let item = {
+        let g = h.state().decode.lock();
+        let Phase::Running(r) = &g.phase else {
+            panic!("running")
+        };
+        r.source(1, &window).items.values().next().unwrap().clone()
+    };
+    assert_eq!((item.start, item.end), (6_010, Some(17_510)), "the item");
+    let (own, first) = ("12.020\u{a0}µs", "6.010\u{a0}µs");
+    h.state_mut().decoded.panel.selected = Some((1, item.id));
+    h.run_steps(3);
+    let shown = |h: &Harness<'_, Two>, label: &str| h.query_by_label(label).is_some();
+    assert_eq!(
+        (
+            shown(&h, &format!("{own} for 23.000\u{a0}µs")),
+            shown(&h, &format!("{first} for 11.500\u{a0}µs"))
+        ),
+        (true, false),
+        "the Selected tab's time, by the item's own map and by the first analysis's"
+    );
+    h.state_mut().decoded.panel.tab = Tab::List;
+    h.state_mut().decoded.panel.listed = Some(1);
+    let row = |h: &Harness<'_, Two>, time: &str| {
+        use egui_kittest::kittest::NodeT;
+        (h.query_all_by_label_contains(time))
+            .filter_map(|n| n.accesskit_node().label())
+            .any(|l| l.starts_with(time))
+    };
+    let t = Instant::now();
+    while !row(&h, own) && !row(&h, first) {
+        assert!(t.elapsed() < Duration::from_secs(20), "the List's rows");
+        h.step();
+    }
+    assert_eq!(
+        (row(&h, own), row(&h, first)),
+        (true, false),
+        "a List row's time, by the item's own map and by the first analysis's"
     );
 }
 

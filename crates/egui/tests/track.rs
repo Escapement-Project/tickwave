@@ -287,8 +287,8 @@ struct Host2 {
     timebase: Ratio,
 }
 
-/// The analyses as a panel reads them, each stacked on the one before it.
-fn analyses(decoded: &[Decoded]) -> Vec<Analysis<'_>> {
+/// The analyses as a panel reads them, each stacked on the one before it, all on `map`.
+fn analyses(decoded: &[Decoded], map: Mapping) -> Vec<Analysis<'_>> {
     (decoded.iter().enumerate())
         .map(|(k, d)| Analysis {
             id: d.name,
@@ -297,6 +297,7 @@ fn analyses(decoded: &[Decoded]) -> Vec<Analysis<'_>> {
             labels: &d.labels,
             store: &d.store,
             reads: k.checked_sub(1),
+            map,
         })
         .collect()
 }
@@ -360,14 +361,13 @@ fn harness(window: Window, case: Case) -> Harness<'static, Host2> {
                     ui.set_width(ui.available_width() - reserved - ui.spacing().item_spacing.x);
                     draw(ui, host);
                 });
-                let analyses = analyses(&host.decoded);
+                let analyses = analyses(&host.decoded, host.map);
                 ui.add(Panel::new(
                     &host.face.palette,
                     &mut host.panel,
                     &analyses,
                     PANEL,
                     host.timebase,
-                    host.map,
                 ));
             });
         },
@@ -1016,9 +1016,10 @@ fn placed<'a>(
                         labels: &d.labels,
                         store: replaced.as_ref().filter(|_| j == k).unwrap_or(&d.store),
                         reads: j.checked_sub(1),
+                        map,
                     })
                     .collect();
-                let panel = Panel::new(&palette, state, &analyses, 360.0, timebase, map);
+                let panel = Panel::new(&palette, state, &analyses, 360.0, timebase);
                 match under {
                     Some(h) => {
                         let plot = egui::vec2(ui.available_width(), PLOT);
@@ -1790,8 +1791,8 @@ fn panel_frame_times() {
         .with_max_steps(1)
         .build_ui_state(
             |ui, state: &mut PanelState| {
-                let analyses = analyses(&decoded);
-                ui.add(Panel::new(&palette, state, &analyses, 360.0, timebase, map));
+                let analyses = analyses(&decoded, map);
+                ui.add(Panel::new(&palette, state, &analyses, 360.0, timebase));
             },
             state,
         );
@@ -1853,10 +1854,10 @@ fn growing(
         .build_ui_state(
             move |ui, g: &mut Grown| {
                 let Grown { decoded, panel } = g;
-                let analyses = analyses(decoded);
+                let analyses = analyses(decoded, map);
                 let right = egui::Layout::right_to_left(egui::Align::Min);
                 ui.with_layout(right, |ui| {
-                    ui.add(Panel::new(&palette, panel, &analyses, 360.0, timebase, map));
+                    ui.add(Panel::new(&palette, panel, &analyses, 360.0, timebase));
                 });
             },
             Grown { decoded, panel },
@@ -2113,8 +2114,8 @@ fn a_panel_reads_a_large_store_a_slice_a_frame() {
         .with_max_steps(1)
         .build_ui_state(
             |ui, state: &mut PanelState| {
-                let analyses = analyses(&decoded);
-                ui.add(Panel::new(&palette, state, &analyses, 360.0, timebase, map));
+                let analyses = analyses(&decoded, map);
+                ui.add(Panel::new(&palette, state, &analyses, 360.0, timebase));
             },
             state,
         );

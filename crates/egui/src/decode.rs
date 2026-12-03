@@ -23,7 +23,6 @@ use escapement_tickwave_present::Kept;
 use escapement_tickwave_present::decoding::Open;
 use escapement_tickwave_present::decoding::cite::{Look, Marker};
 use escapement_tickwave_view::Recording;
-use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -790,6 +789,7 @@ fn panel(
                 labels: &lane.labels,
                 store: r.source(k, &window).store,
                 reads: lane.reads,
+                map: lane.map,
             }
         })
         .collect();
@@ -816,8 +816,7 @@ fn panel(
             .collect(),
         ask: &mut ask,
     };
-    let map = r.lanes.first().map_or(Mapping::IDENTITY, |l| l.map);
-    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase, map).spans(spans);
+    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase).spans(spans);
     let response = ui.add(match under {
         Some(h) => p.under(h),
         None => p,

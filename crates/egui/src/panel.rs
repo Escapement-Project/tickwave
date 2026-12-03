@@ -74,9 +74,10 @@ const CONTROL: f32 = 24.0;
 const ROW: f32 = 18.0;
 
 /// One analysis as the panel reads it: its id, which its items' citations name it by, its name,
-/// its schema, the labels its track draws it with, its store, and the analysis it is stacked on,
-/// by its index among the panel's. An analysis keeps its place among them: the panel's reading of
-/// the store at a place is kept between frames.
+/// its schema, the labels its track draws it with, its store, the analysis it is stacked on, by
+/// its index among the panel's, and the map that places its items' ticks on the recording's axis.
+/// An analysis keeps its place among them: the panel's reading of the store at a place is kept
+/// between frames.
 pub struct Analysis<'a> {
     pub id: &'a str,
     pub name: &'a str,
@@ -84,6 +85,7 @@ pub struct Analysis<'a> {
     pub labels: &'a Labels,
     pub store: &'a Store,
     pub reads: Option<usize>,
+    pub map: Mapping,
 }
 
 /// Where a list row's columns start, from its left: the kind's where it has one, and the label's.
@@ -239,7 +241,6 @@ pub struct Panel<'a> {
     /// Under the plot, this many points tall; else beside it.
     under: Option<f32>,
     timebase: Ratio,
-    map: Mapping,
     /// What the List can list besides the window.
     spans: Option<Spans<'a>>,
 }
@@ -251,14 +252,14 @@ impl<'a> Panel<'a> {
     /// The least width a plot keeps beside an open panel, in points.
     pub const PLOT_AT_LEAST: f32 = 480.0;
 
-    /// `map` places the analyses' ticks on the recording's axis, whose ticks are `timebase`'s.
+    /// `timebase` gives the ticks of the recording's axis, which each analysis's map places its
+    /// items on.
     pub fn new(
         palette: &'a Palette,
         state: &'a mut PanelState,
         analyses: &'a [Analysis<'a>],
         width: f32,
         timebase: Ratio,
-        map: Mapping,
     ) -> Self {
         Self {
             palette,
@@ -267,7 +268,6 @@ impl<'a> Panel<'a> {
             width,
             under: None,
             timebase,
-            map,
             spans: None,
         }
     }
@@ -316,9 +316,10 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// A tick of the item's timeline as a time on the recording's axis, to the axis's resolution.
-    fn time(&self, t: Tick) -> String {
-        present::time(&self.map, self.timebase, t)
+    /// A tick of analysis `a`'s items' timeline as a time on the recording's axis, to the axis's
+    /// resolution.
+    fn time(&self, a: usize, t: Tick) -> String {
+        present::time(&self.analyses[a].map, self.timebase, t)
     }
 
     fn text(&self, t: impl Into<String>) -> RichText {
@@ -483,7 +484,7 @@ impl<'a> Panel<'a> {
         if copy {
             let an = &self.analyses[listed];
             let items = store.items();
-            let (map, timebase) = (&self.map, self.timebase);
+            let (map, timebase) = (&an.map, self.timebase);
             let rows = (shown.rows(0..total).into_iter())
                 .filter_map(|id| items.get(&id))
                 .map(|i| Row::of(an.schema, an.labels, items, i, map, timebase, kinds).tabbed());
@@ -520,7 +521,7 @@ impl<'a> Panel<'a> {
         // wide as the schema's widest so it stays put as kinds are shown and left out.
         let mut at = Columns {
             kind: None,
-            label: self.label_at(ui),
+            label: self.label_at(ui, listed),
         };
         if kinds {
             let widest = (schema.kinds.iter())
@@ -671,7 +672,7 @@ impl<'a> Panel<'a> {
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
         let (items, kinds) = (store.items(), at.kind.is_some());
-        let (map, timebase) = (&self.map, self.timebase);
+        let (map, timebase) = (&an.map, self.timebase);
         let row = Row::of(an.schema, an.labels, items, item, map, timebase, kinds);
         let named = row.line();
         let Row {
@@ -723,10 +724,10 @@ impl<'a> Panel<'a> {
         galley.size().x
     }
 
-    /// Where a row's text starts: past a time with the most figures.
-    fn label_at(&self, ui: &Ui) -> f32 {
+    /// Where a row of analysis `a`'s text starts: past a time with the most figures.
+    fn label_at(&self, ui: &Ui, a: usize) -> f32 {
         let widest = ui.painter().layout_no_wrap(
-            self.time(Tick::MAX / 2),
+            self.time(a, Tick::MAX / 2),
             self.palette.figures.clone(),
             self.palette.ink,
         );
@@ -775,7 +776,7 @@ impl<'a> Panel<'a> {
         let index = &self.state.indexes[chosen];
         if copy && index.read() {
             let text: String = (index.lines().iter())
-                .map(|l| format!("{}\t{}\n", self.time(l.start), l.text))
+                .map(|l| format!("{}\t{}\n", self.time(chosen, l.start), l.text))
                 .collect();
             ui.ctx().copy_text(text);
         }
@@ -787,7 +788,7 @@ impl<'a> Panel<'a> {
             ui.label(self.quiet("No text decoded here yet."));
             return;
         }
-        let label_at = self.label_at(ui);
+        let label_at = self.label_at(ui, chosen);
         (ScrollArea::vertical())
             .auto_shrink(false)
             .id_salt(("panel text", chosen))
@@ -812,7 +813,7 @@ impl<'a> Panel<'a> {
         let p = self.palette;
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-        let time = self.time(line.start);
+        let time = self.time(a, line.start);
         let named = format!("{time}  {}", line.text);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &named));
         let painter = ui.painter_at(rect);
@@ -906,7 +907,7 @@ impl<'a> Panel<'a> {
                 labels: an.labels,
                 items: an.store.items(),
                 reads: an.reads,
-                map: self.map,
+                map: an.map,
             })
             .collect()
     }
@@ -921,7 +922,6 @@ impl<'a> Panel<'a> {
         lit: &mut Option<Span>,
         go: &mut Option<(usize, Id)>,
     ) -> bool {
-        let schema = self.analyses[a].schema;
         let head =
             ui.add(egui::Label::new(self.text(sel.heading.clone()).strong()).sense(Sense::hover()));
         if head.hovered() {
@@ -959,7 +959,7 @@ impl<'a> Panel<'a> {
         for (f, part) in spanned.zip(&sel.parts) {
             let section = CollapsingHeader::new(self.figures(part.title.clone()))
                 .id_salt(("panel part", item.id, f.field.0))
-                .show(ui, |ui| self.part(ui, schema, item, f, part));
+                .show(ui, |ui| self.part(ui, a, item, f, part));
             if section.header_response.hovered() {
                 *lit = part.span;
             }
@@ -1043,12 +1043,12 @@ impl<'a> Panel<'a> {
         });
     }
 
-    /// A spanned field's section: its span, who drives it, and its sequence's elements where it
-    /// has one of its name.
+    /// A spanned field's section of analysis `a`'s item: its span, who drives it, and its
+    /// sequence's elements where it has one of its name.
     fn part(
         &self,
         ui: &mut Ui,
-        schema: &Schema,
+        a: usize,
         item: &Item,
         f: &escapement_tickwave_decode::Field,
         part: &selected::Part,
@@ -1059,7 +1059,8 @@ impl<'a> Panel<'a> {
         if let Some(role) = &part.driver {
             ui.label(self.quiet(format!("driven by {role}")));
         }
-        let (elements, more) = selected::part_elements(schema, &self.map, self.timebase, item, f);
+        let an = &self.analyses[a];
+        let (elements, more) = selected::part_elements(an.schema, &an.map, self.timebase, item, f);
         if elements.is_empty() && more == 0 {
             return;
         }
