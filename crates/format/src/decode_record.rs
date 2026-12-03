@@ -338,16 +338,17 @@ struct WLink {
     id: WId,
 }
 
+/// The head as a writer writes it; a reader reads it as `RHead`, with the same encoding.
 #[derive(Serialize, Deserialize)]
-struct WHead {
+struct WHead<A = Vec<WAnalysis>, F = Vec<WFrame>> {
     content_id: [u8; 32],
     host_version: u32,
-    analyses: Vec<WAnalysis>,
-    frames: Vec<WFrame>,
+    analyses: A,
+    frames: F,
 }
 
 #[derive(Serialize, Deserialize)]
-struct WAnalysis {
+struct WAnalysis<S = Vec<WItem>> {
     id: String,
     decoder: String,
     major: u32,
@@ -355,8 +356,12 @@ struct WAnalysis {
     state: u32,
     inputs: Vec<(String, WInput)>,
     settings: Vec<(String, WSetting)>,
-    summaries: Vec<WItem>,
+    summaries: S,
 }
+
+/// The head as a reader reads it: its summaries and frames each read into their final form as
+/// they come, never held as a list of what was written first.
+type RHead = WHead<Vec<WAnalysis<Summaries>>, Frames>;
 
 #[derive(Serialize, Deserialize)]
 enum WInput {
@@ -632,22 +637,81 @@ fn write_item(i: &Item, base: i64) -> Result<WItem, RecordError> {
 }
 
 /// A list of items in order of id, none twice, each start against `base`, or against the start of
-/// the item before it where `chained`.
-fn read_items(ws: Vec<WItem>, base: i64, chained: bool) -> Result<Vec<Item>, RecordError> {
-    let mut out: Vec<Item> = Vec::with_capacity(ws.len());
-    let mut b = base;
-    for w in ws {
-        let item = read_item(w, b)?;
-        if chained {
-            b = item.start;
+/// the item before it where `chained`: read an item at a time, or the first rule one breaks.
+struct Items {
+    out: Result<Vec<Item>, RecordError>,
+    base: i64,
+    chained: bool,
+}
+
+impl Items {
+    fn new(base: i64, chained: bool, capacity: usize) -> Self {
+        Self {
+            out: Ok(Vec::with_capacity(capacity)),
+            base,
+            chained,
         }
-        check(
-            out.last().is_none_or(|p| p.id < item.id),
-            "items out of order of id, or one twice",
-        )?;
+    }
+
+    /// The next item. Once one has broken a rule, those built are let go and the rest dropped.
+    fn push(&mut self, w: WItem) {
+        let Ok(out) = &mut self.out else {
+            return;
+        };
+        let item = match read_item(w, self.base) {
+            Ok(item) if out.last().is_none_or(|p| p.id < item.id) => item,
+            Ok(_) => return self.out = bad("items out of order of id, or one twice"),
+            Err(e) => return self.out = Err(e),
+        };
+        if self.chained {
+            self.base = item.start;
+        }
         out.push(item);
     }
-    Ok(out)
+}
+
+fn read_items(ws: Vec<WItem>, base: i64, chained: bool) -> Result<Vec<Item>, RecordError> {
+    let mut items = Items::new(base, chained, ws.len());
+    for w in ws {
+        items.push(w);
+    }
+    items.out
+}
+
+/// The entries a list read as it comes makes room for at first, as serde's own lists do: no more
+/// than a MiB of them, whatever count the bytes state.
+fn cautious<T>(hint: Option<usize>) -> usize {
+    hint.unwrap_or(0)
+        .min((1 << 20) / std::mem::size_of::<T>().max(1))
+}
+
+/// An analysis's summaries, read into items as postcard hands each over.
+struct Summaries(Result<Vec<Item>, RecordError>);
+
+impl<'de> Deserialize<'de> for Summaries {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Each;
+        impl<'de> serde::de::Visitor<'de> for Each {
+            type Value = Summaries;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a list of items")
+            }
+
+            fn visit_seq<S: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: S,
+            ) -> Result<Summaries, S::Error> {
+                let capacity = cautious::<Item>(seq.size_hint());
+                let mut items = Items::new(0, true, capacity);
+                while let Some(w) = seq.next_element()? {
+                    items.push(w);
+                }
+                Ok(Summaries(items.out))
+            }
+        }
+        d.deserialize_seq(Each)
+    }
 }
 
 fn write_items(items: &[Item], base: i64, chained: bool) -> Result<Vec<WItem>, RecordError> {
@@ -796,7 +860,7 @@ fn write_analysis(a: &Analysis, index: usize) -> Result<WAnalysis, RecordError> 
     })
 }
 
-fn read_analysis(w: WAnalysis, index: usize) -> Result<Analysis, RecordError> {
+fn read_analysis(w: WAnalysis<Summaries>, index: usize) -> Result<Analysis, RecordError> {
     check(
         w.inputs
             .windows(2)
@@ -838,7 +902,7 @@ fn read_analysis(w: WAnalysis, index: usize) -> Result<Analysis, RecordError> {
         state: w.state,
         inputs,
         settings,
-        summaries: read_items(w.summaries, 0, true)?,
+        summaries: w.summaries.0?,
     })
 }
 
@@ -849,7 +913,93 @@ fn wire(analyses: &[Analysis], k: usize) -> bool {
         .is_some_and(|a| (a.inputs.iter()).all(|(_, i)| matches!(i, Input::Channel(_))))
 }
 
-fn read_head(w: WHead) -> Result<Head, RecordError> {
+/// A head's checkpoint frames, each read into its final form as postcard hands it over, held to its
+/// chain's order; or the first rule one breaks, after which the rest are dropped as they come.
+/// Whether each names a wire analysis waits for the analyses (`read_head`).
+struct Frames(Result<Vec<Frame>, RecordError>);
+
+impl<'de> Deserialize<'de> for Frames {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Each;
+        impl<'de> serde::de::Visitor<'de> for Each {
+            type Value = Frames;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a list of checkpoint frames")
+            }
+
+            fn visit_seq<S: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: S,
+            ) -> Result<Frames, S::Error> {
+                let mut frames = Ok(Vec::with_capacity(cautious::<Frame>(seq.size_hint())));
+                // Where the chain under way stands: its wire analysis, its last consumed and
+                // observations.
+                let mut chain: Option<(u32, i64, u64)> = None;
+                while let Some(f) = seq.next_element::<WFrame>()? {
+                    if let Ok(out) = &mut frames {
+                        match read_frame(f, &mut chain) {
+                            Ok(f) => out.push(f),
+                            Err(e) => frames = Err(e),
+                        }
+                    }
+                }
+                Ok(Frames(frames))
+            }
+        }
+        d.deserialize_seq(Each)
+    }
+}
+
+/// Frame `f` after the chain `chain` stood at, which it moves on.
+fn read_frame(f: WFrame, chain: &mut Option<(u32, i64, u64)>) -> Result<Frame, RecordError> {
+    check(
+        !f.checkpoints.is_empty(),
+        "a checkpoint frame of no checkpoint",
+    )?;
+    let (mut consumed, mut observed) = match *chain {
+        Some((w, c, o)) if w == f.wire => (c, o),
+        Some((w, ..)) => {
+            check(
+                w < f.wire,
+                "a chain's checkpoints out of the order of the analyses",
+            )?;
+            (0, 0)
+        }
+        None => (0, 0),
+    };
+    let first = chain.is_none_or(|(w, ..)| w != f.wire);
+    let mut entries = Vec::with_capacity(f.checkpoints.len());
+    let mut decoded = 0usize;
+    for (k, e) in f.checkpoints.into_iter().enumerate() {
+        let c = tick(consumed, e.consumed)?;
+        check(
+            (first && k == 0) || c > consumed,
+            "a chain's checkpoints out of the order of their input",
+        )?;
+        observed = (observed.checked_add(e.observed))
+            .ok_or_else(|| RecordError("observations past their count".into()))?;
+        check(
+            (e.length as usize) <= MAX_CHECKPOINT,
+            "a checkpoint past 4 MiB",
+        )?;
+        decoded += e.length as usize;
+        check(decoded <= MAX_FRAME, "a checkpoint frame past 8 MiB")?;
+        consumed = c;
+        entries.push(Entry {
+            consumed: c,
+            observed,
+            length: e.length,
+        });
+    }
+    *chain = Some((f.wire, consumed, observed));
+    Ok(Frame {
+        wire: f.wire,
+        checkpoints: entries,
+    })
+}
+
+fn read_head(w: RHead) -> Result<Head, RecordError> {
     check(
         (1..=MAX_ANALYSES).contains(&w.analyses.len()),
         "no analysis, or more than 64",
@@ -863,58 +1013,12 @@ fn read_head(w: WHead) -> Result<Head, RecordError> {
         )?;
         analyses.push(a);
     }
-    let mut frames: Vec<Frame> = Vec::with_capacity(w.frames.len());
-    // Where the chain under way stands: its wire analysis, its last consumed and observations.
-    let mut chain: Option<(u32, i64, u64)> = None;
-    for f in w.frames {
+    let frames = w.frames.0?;
+    for f in &frames {
         check(
             wire(&analyses, f.wire as usize),
             "a checkpoint frame of an analysis that doesn't read the wire",
         )?;
-        check(
-            !f.checkpoints.is_empty(),
-            "a checkpoint frame of no checkpoint",
-        )?;
-        let (mut consumed, mut observed) = match chain {
-            Some((w, c, o)) if w == f.wire => (c, o),
-            Some((w, ..)) => {
-                check(
-                    w < f.wire,
-                    "a chain's checkpoints out of the order of the analyses",
-                )?;
-                (0, 0)
-            }
-            None => (0, 0),
-        };
-        let first = chain.is_none_or(|(w, ..)| w != f.wire);
-        let mut entries = Vec::with_capacity(f.checkpoints.len());
-        let mut decoded = 0usize;
-        for (k, e) in f.checkpoints.into_iter().enumerate() {
-            let c = tick(consumed, e.consumed)?;
-            check(
-                (first && k == 0) || c > consumed,
-                "a chain's checkpoints out of the order of their input",
-            )?;
-            observed = (observed.checked_add(e.observed))
-                .ok_or_else(|| RecordError("observations past their count".into()))?;
-            check(
-                (e.length as usize) <= MAX_CHECKPOINT,
-                "a checkpoint past 4 MiB",
-            )?;
-            decoded += e.length as usize;
-            check(decoded <= MAX_FRAME, "a checkpoint frame past 8 MiB")?;
-            consumed = c;
-            entries.push(Entry {
-                consumed: c,
-                observed,
-                length: e.length,
-            });
-        }
-        chain = Some((f.wire, consumed, observed));
-        frames.push(Frame {
-            wire: f.wire,
-            checkpoints: entries,
-        });
     }
     Ok(Head {
         content_id: w.content_id,
@@ -922,6 +1026,11 @@ fn read_head(w: WHead) -> Result<Head, RecordError> {
         analyses,
         frames,
     })
+}
+
+/// The head its decoded bytes `raw` spell.
+fn head_from(raw: &[u8]) -> Result<Head, RecordError> {
+    read_head(from_bytes(raw, "the head")?)
 }
 
 fn write_head(head: &Head) -> Result<WHead, RecordError> {
@@ -1166,13 +1275,17 @@ impl Sink for Check {
             true => self.buckets = (self.length.max(0) as u64).div_ceil(1u64 << shift),
             false => self.broke("a density shift past 62"),
         }
-        self.rows.push(RowPlaced {
-            row,
-            shift,
-            counts: vec![],
-            span: None,
-            buckets: [0; 3],
-        });
+        // Rows in order number at most 256. Past a broken rule the density is refused, and the
+        // rest of its bytes are only read.
+        if self.broke.is_none() {
+            self.rows.push(RowPlaced {
+                row,
+                shift,
+                counts: vec![],
+                span: None,
+                buckets: [0; 3],
+            });
+        }
     }
 
     fn count(&mut self, of: u8, buckets: usize) {
@@ -1181,7 +1294,7 @@ impl Sink for Check {
         let Some(of) = CountOf::from_byte(of) else {
             return self.broke("a density count of nothing a row counts");
         };
-        let Some(r) = self.rows.last_mut() else {
+        let Some(r) = self.rows.last_mut().filter(|_| self.broke.is_none()) else {
             return;
         };
         if r.counts.last().is_some_and(|&p| p >= of) {
@@ -1552,7 +1665,7 @@ pub fn payload(
     };
     let head_raw = to_bytes(&write_head(&head)?)?;
     // Held as a reader holds it, so a writer never states what a reader refuses.
-    read_head(from_bytes(&head_raw, "the head")?)?;
+    head_from(&head_raw)?;
     check(head_raw.len() <= MAX_HEAD, "a head past 64 MiB")?;
     let density_raw = encode_density(density)?;
     check(
@@ -1625,7 +1738,7 @@ pub fn result(payload: &[u8]) -> Result<Unpacked, RecordError> {
     let head_frame = &payload[lens_end..lens_end + p.head_frame as usize];
     let density_frame = &payload[lens_end + p.head_frame as usize..p.frames_at];
     let head = inflate_frame(head_frame, p.head_len as usize, MAX_HEAD)?;
-    let read = read_head(from_bytes(&head, "the head")?)?;
+    let read = head_from(&head)?;
     check(
         read.frames.len() == p.frame_lens.len(),
         "a head that lists another number of frames than the payload",
@@ -1758,7 +1871,7 @@ impl Opened {
         let head_frame = &payload[lens_end..lens_end + p.head_frame as usize];
         let density_frame = &payload[lens_end + p.head_frame as usize..p.frames_at];
         let raw = inflate_frame(head_frame, p.head_len as usize, MAX_HEAD)?;
-        let head = read_head(from_bytes(&raw, "the head")?)?;
+        let head = head_from(&raw)?;
         check(
             head.content_id == expect.content_id,
             "a record of another recording's content",
@@ -2244,14 +2357,14 @@ mod tests {
                 checkpoints,
             }],
         };
-        let e = read_head(head(vec![])).unwrap_err();
+        let e = read(&head(vec![])).unwrap_err();
         assert!(e.0.contains("no checkpoint"), "{e:?}");
         let one = WEntry {
             consumed: 1,
             observed: 1,
             length: 1,
         };
-        read_head(head(vec![one])).unwrap();
+        read(&head(vec![one])).unwrap();
     }
 
     /// A chain's frames lie together: one whose wire analysis comes before the frame's before it
@@ -2282,9 +2395,9 @@ mod tests {
             analyses: vec![wire("a"), wire("b")],
             frames: wires.iter().map(|&w| frame(w)).collect(),
         };
-        read_head(head(&[0, 0, 1])).unwrap();
+        read(&head(&[0, 0, 1])).unwrap();
         assert_eq!(
-            read_head(head(&[0, 1, 0])),
+            read(&head(&[0, 1, 0])),
             bad("a chain's checkpoints out of the order of the analyses")
         );
     }
@@ -2322,7 +2435,7 @@ mod tests {
                 }],
             }],
         };
-        let read = read_head(head).unwrap();
+        let read = read(&head).unwrap();
         assert_eq!(
             read.analyses[0].settings,
             [(
@@ -2333,6 +2446,11 @@ mod tests {
                 }
             )]
         );
+    }
+
+    /// `head` written, then read as a reader reads it.
+    fn read(head: &WHead) -> Result<Head, RecordError> {
+        head_from(&postcard::to_allocvec(head).unwrap())
     }
 
     fn item(w: WItem) -> Result<Item, RecordError> {
