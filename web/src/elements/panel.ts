@@ -127,15 +127,11 @@ export interface PanelHost {
   go(at: ItemAt): void;
   /** The recording's length as a time reads, at its finest step: as wide as an item's time gets. */
   widestTime(): string | null;
-  /** A span's length as a time reads. */
-  spanTime(start: number, end: number): string;
   /** Zooms the plot to the selected item, so its label shows. */
   frame(): void;
   /** Gives the focus back to the plot. */
   back(): void;
   copy(text: string): void;
-  /** Whether the window counts the analysis's items, zoomed out, rather than holding them. */
-  counted(analysis: number): boolean;
   /** The panel was shown, or put away. */
   shown(open: boolean): void;
   /** The spans the List can list besides the window. */

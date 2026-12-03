@@ -490,14 +490,9 @@ export class TickwaveView extends TickwaveElement {
         const l = this.#loaded;
         return l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : null;
       },
-      spanTime: (start, end) => {
-        const l = this.#loaded;
-        return l ? formatInterval(end - start, l.info.timebase, readingStep(l.info)) : "";
-      },
       frame: () => this.#frameSelected(),
       back: () => this.#plotBox.focus(),
       copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
-      counted: (a) => !!this.#plot.trackAnswers[a]?.lane.density,
       shown: (open) => {
         this.#panelButton.setAttribute("aria-expanded", String(open));
         this.#placePanel();
