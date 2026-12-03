@@ -1,6 +1,6 @@
 [package]
 name = "escapement-tickwave-decoders"
-version = "0.1.2"
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 # The contract alone: a decoder reads no recording itself.
-escapement-tickwave-decode = { version = "0.1.2", path = "../decode", default-features = false, features = ["serde"] }
+escapement-tickwave-decode = { version = "0.2.0", path = "../decode", default-features = false, features = ["serde"] }
 foldhash = "0.2.0"
 postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -16,9 +16,9 @@ thiserror = "2.0.21"
 
 [dev-dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
-escapement-tickwave-decode = { version = "0.1.2", path = "../decode", features = ["record"] }
-escapement-tickwave-format = { version = "0.1.2", path = "../format" }
-escapement-tickwave-view = { version = "0.1.2", path = "../view" }
+escapement-tickwave-decode = { version = "0.2.0", path = "../decode", features = ["record"] }
+escapement-tickwave-format = { version = "0.2.0", path = "../format" }
+escapement-tickwave-view = { version = "0.2.0", path = "../view" }
 fastrand = "2.5.0"
 sha2 = "0.11.1"
 

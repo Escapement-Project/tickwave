@@ -1,6 +1,6 @@
 [package]
 name = "escapement-tickwave-decode-wasm"
-version = "0.1.2"
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -10,10 +10,10 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-escapement-tickwave-decode = { version = "0.1.2", path = "../decode", default-features = false, features = ["recipe", "record", "serde"] }
-escapement-tickwave-decoders = { version = "0.1.2", path = "../decoders", features = ["recipe"] }
-escapement-tickwave-present = { version = "0.1.2", path = "../present" }
-escapement-tickwave-view = { version = "0.1.2", path = "../view", default-features = false }
+escapement-tickwave-decode = { version = "0.2.0", path = "../decode", default-features = false, features = ["recipe", "record", "serde"] }
+escapement-tickwave-decoders = { version = "0.2.0", path = "../decoders", features = ["recipe"] }
+escapement-tickwave-present = { version = "0.2.0", path = "../present" }
+escapement-tickwave-view = { version = "0.2.0", path = "../view", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 

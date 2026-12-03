@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.2.0
 
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
 macOS on Apple silicon and Windows on x86_64.
@@ -99,6 +99,9 @@ Without a decode record, the first frame waits up to half a second for the decod
 item, and shows the citation where they haven't.
 
 On the Open page, a change to the decoders that can't go into the sidecar says why.
+
+On the Open page, a note you add or apply no longer takes the focus to its label when you have moved
+on to another field while the editor was taking it.
 
 A decoder added where the sidecar has a generator of the same name takes the next name that is free,
 such as `swd-2` beside the SWD example's `swd` annotations, so it can go into the sidecar. Its
