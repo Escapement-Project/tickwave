@@ -1,7 +1,9 @@
-//! Phase 3b's B7 measurements of a decode view over a real recording: ignored tests that print
-//! timings and sizes, each reading `TICKWAVE_DECODE_REC` (the recording without a record),
-//! `TICKWAVE_RECORD_REC` (its copy with one) and `TICKWAVE_DECODE_RECIPE` as `record.rs`'s timing
-//! tests do. Run each alone, in release, pinned to a core:
+//! Measurements of a decode view over a real recording, as tools rather than checks: each is an
+//! ignored test that prints timings and sizes, and fails only where it can't measure, as when its
+//! recording has no record, its run doesn't end in time or a command it runs fails. Each reads
+//! `TICKWAVE_DECODE_REC` (the recording without a record), `TICKWAVE_RECORD_REC` (its copy with
+//! one) and `TICKWAVE_DECODE_RECIPE` as `record.rs`'s timing tests do. Run each alone, in release,
+//! pinned to a core:
 //!
 //!     TICKWAVE_DECODE_REC=REC TICKWAVE_RECORD_REC=DECODED TICKWAVE_DECODE_RECIPE=RECIPE \
 //!         taskset -c 0 cargo test --release -p escapement-tickwave-egui --features decode \
@@ -655,9 +657,10 @@ fn window_turns() {
     }
 }
 
-/// A setting changed on the first chain, its pass run to its end, then set back, as B5b's timed
-/// test does: the resident set and the decode's parts before the change, once the pass has
-/// finished, at once after setting back, and once the record's windows are drawn again.
+/// A setting changed on the first chain, its pass run to its end, then set back, as
+/// `cite::cited_to_current` does: the resident set and the decode's parts before the change, once
+/// the pass has finished, at once after setting back, and once the record's windows are drawn
+/// again.
 /// `TICKWAVE_CHANGED_RECIPE` names the recipe with the setting changed.
 #[test]
 #[ignore = "prints a view's memory, part by part"]
@@ -793,7 +796,7 @@ fn monotonic_ns() -> i128 {
     0
 }
 
-/// B5b's `cited_to_current` again, its parts read at each phase: opened with the record and the
+/// `cite::cited_to_current` again, its parts read at each phase: opened with the record and the
 /// hand-written file `TICKWAVE_CITE_SIDECAR` names, the setting `TICKWAVE_CHANGED_RECIPE` changes
 /// given until no cited item is pending, then set back. Through the set-back, the resident set
 /// each frame, and the parts at the frame it peaks.
