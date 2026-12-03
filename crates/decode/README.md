@@ -117,9 +117,9 @@ The contract is versioned on its own, apart from how the host schedules, stores 
 checkpoints. `CONTRACT` is the version this host runs. A host whose contract is `M.h` runs a
 decoder that targets `M.m` for any `m` up to `h`, since a minor version only adds. A host refuses
 a decoder that targets any other when the decoder is added, never mid-run. Version 1.1 adds
-measures on kinds, a stacked kind's measure on its chain's wire port, time settings, counts with
-their thousands marked (`Notation::Grouped`), labels that name a linked item's field, and what a
-decode record needs (below); a decoder that declares any of them targets 1.1. A decoder's own
+measures on kinds, a stacked kind's measure on its chain's wire port, time and decimal settings,
+counts with their thousands marked (`Notation::Grouped`), labels that name a linked item's field,
+and what a decode record needs (below); a decoder that declares any of them targets 1.1. A decoder's own
 major version is its output schema's: its kinds and fields keep their meaning within it. A recipe
 names the major version it binds.
 

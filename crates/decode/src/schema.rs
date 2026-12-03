@@ -19,15 +19,15 @@ pub struct Contract {
 }
 
 /// The contract this host implements. 1.1 adds measures on kinds, a stacked analysis's measures on
-/// its chain's wire ports, time-valued settings with the timeline's tick, grouped counts, and
-/// labels that name a linked item's field.
+/// its chain's wire ports, time-valued settings with the timeline's tick, decimal settings, grouped
+/// counts, and labels that name a linked item's field.
 pub const CONTRACT: Contract = Contract { major: 1, minor: 1 };
 
 /// The first contract with measures on kinds.
 const MEASURES: Contract = Contract { major: 1, minor: 1 };
 
-/// The first contract with what summaries need: time-valued settings, grouped counts, and labels
-/// that name a linked item's field.
+/// The first contract with what summaries need: time-valued and decimal settings, grouped counts,
+/// and labels that name a linked item's field.
 const SUMMARIES: Contract = Contract { major: 1, minor: 1 };
 
 impl Contract {
