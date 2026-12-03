@@ -474,9 +474,8 @@ impl<'a> DecodedGraph<'a> {
 }
 
 impl Decode {
-    /// The decoded tracks' height as `state` leaves them, item spacing included: for a host that
-    /// lays out before it draws.
-    pub fn tracks_height(&self, _state: &DecodeState) -> f32 {
+    /// The decoded tracks' height, item spacing included: for a host that lays out before it draws.
+    pub fn tracks_height(&self) -> f32 {
         let gap = self.ctx.global_style().spacing.item_spacing.y;
         let g = self.lock();
         let Phase::Running(r) = &g.phase else {

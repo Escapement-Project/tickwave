@@ -317,7 +317,7 @@ impl eframe::App for Demo {
         let now = self.now();
         let face = &self.faces[usize::from(self.night)];
         egui::CentralPanel::default().show(ui, |ui| {
-            let tracks = (self.decode.as_ref()).map_or(0.0, |(d, s)| d.tracks_height(s));
+            let tracks = (self.decode.as_ref()).map_or(0.0, |(d, _)| d.tracks_height());
             let height = ui.available_height() - STRIP - SPACE - tracks;
             let graph = match self.trace {
                 Some(trace) => Graph::new(&self.viewer, &mut self.state, &face.palette, trace),

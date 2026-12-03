@@ -387,7 +387,7 @@ fn the_decoded_graph_draws_its_tracks_under_the_graph() {
             names > 60.0 && gutter >= names,
             "the gutter holds the tracks' names: {gutter} for {names}"
         );
-        assert!(h.state().decode.tracks_height(&h.state().decoded) > 0.0);
+        assert!(h.state().decode.tracks_height() > 0.0);
         heights.push(h.state().height);
         let named = (h.query_all_by_label("SWD on the debug port"))
             .filter(|n| n.accesskit_node().role() == Role::Button)
