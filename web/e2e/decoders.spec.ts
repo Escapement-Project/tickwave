@@ -1141,6 +1141,29 @@ test("a track dragged by its grip shows, faded, where it would land before it's 
   expect((await recipes(page)).length).toBe(1);
 });
 
+test("a grip the browser gives no focus when pressed, as Safari doesn't a button, takes it itself: Escape mid-drag puts the track back, and the page sees that key taken", async ({ page }) => {
+  const view = await openThree(page);
+  // As in Safari: a press moves no focus to the button pressed.
+  await view.evaluate((v) =>
+    v.shadowRoot!.addEventListener("mousedown", (e) => (e.target as Element).closest(".track-grip") && e.preventDefault(), { capture: true }),
+  );
+  await page.evaluate(() => {
+    const w = window as unknown as { escapes: boolean[] };
+    w.escapes = [];
+    document.addEventListener("keydown", (e) => e.key === "Escape" && w.escapes.push(e.defaultPrevented));
+  });
+  await dragGrip(page, view, "Clock", (await row(view, "SWD").boundingBox())!.y);
+  await expect.poll(() => trackOrder(view)).toEqual(["Clock", "SWD", "SWD sessions"]);
+  await expect(grip(view, "Clock")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => trackOrder(view)).toEqual(["SWD", "SWD sessions", "Clock"]);
+  expect(await page.evaluate(() => (window as unknown as { escapes: boolean[] }).escapes)).toEqual([true]);
+  await page.mouse.up();
+  await settled(view);
+  expect(await trackOrder(view)).toEqual(["SWD", "SWD sessions", "Clock"]);
+  expect(await recipes(page)).toEqual([]);
+});
+
 test("tracks slide to a new order over a few frames, quick at first; at once where the reader asks for less motion", async ({ page }) => {
   const view = await openThree(page);
   await watchTop(view, "Clock");

@@ -2107,6 +2107,8 @@ export class TickwaveView extends TickwaveElement {
       };
       drag = { pointer: e.pointerId, y: e.clientY, moved: false, middles: at.siblings.filter((k) => k !== at.k).map(middle) };
       grip.setPointerCapture(e.pointerId);
+      // Escape reaches the grip only with the focus, which Safari doesn't give a pressed button.
+      grip.focus({ preventScroll: true });
       grip.classList.add("dragging");
       box.classList.add("moving");
     });
