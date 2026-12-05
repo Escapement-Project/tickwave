@@ -248,6 +248,17 @@ A conversion opens its recording the same way with `--open`, once the recording 
 tickwave convert sigrok capture.sr -o capture.tickwave --open
 ```
 
+To start the native viewer for a local recording:
+
+```sh
+tickwave open --native capture.tickwave
+```
+
+Install the separate `tickwave-viewer` executable beside `tickwave` or on PATH. The
+command returns once it starts the app. The native viewer shows bundled markers and uses
+the capture's stored starting view. Use browser mode for external sidecars and decoded
+tracks, and for `--annotations`, `--port`, and `--no-browser`.
+
 ## Checking a recording against its capture
 
 ```sh

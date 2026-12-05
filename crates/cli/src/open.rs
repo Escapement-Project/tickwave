@@ -1,5 +1,5 @@
-//! `tickwave open`: the viewer, a recording and its sidecar, served on 127.0.0.1 until the process
-//! is stopped, with the viewer opened in the default browser.
+//! `tickwave open` starts the native viewer with `--native`. The browser mode serves the viewer,
+//! a recording and its sidecar on 127.0.0.1 until the process is stopped.
 //!
 //! The site is served at the root. The named files are served under a token drawn for this run,
 //! each by its own name, and nothing else from their directories. The browser is started on a
@@ -17,13 +17,14 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -63,10 +64,48 @@ pub fn viewer() -> Result<Box<dyn Site>> {
 #[cfg(not(feature = "viewer"))]
 pub fn viewer() -> Result<Box<dyn Site>> {
     bail!(
-        "this tickwave was built without the viewer, so it can't open a recording: run \
+        "this tickwave was built without the browser viewer: run \
          crates/wasm/build.sh, crates/convert-wasm/build.sh and crates/decode-wasm/build.sh, then \
          `npm run build` in web/, then build the CLI with `--features viewer`"
     )
+}
+
+pub fn launch_native(recording: &Path) -> Result<()> {
+    let executable = format!("tickwave-viewer{}", std::env::consts::EXE_SUFFIX);
+    let spawn = |program: &Path| {
+        let mut command = Command::new(program);
+        command
+            .arg("--")
+            .arg(recording)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        // A GUI holding a redirected pipe open would keep a caller waiting after we exit.
+        if !io::stderr().is_terminal() {
+            command.stderr(Stdio::null());
+        }
+        command.spawn()
+    };
+
+    if let Ok(cli) = std::env::current_exe() {
+        let sibling = cli.with_file_name(&executable);
+        match spawn(&sibling) {
+            Ok(_) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("starting {}", sibling.display()));
+            }
+        }
+    }
+
+    match spawn(Path::new(&executable)) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => bail!(
+            "{executable} was not found beside tickwave or on PATH. From the tickwave checkout, \
+             run `cargo build --locked --release -p escapement-tickwave-viewer` and install \
+             {executable} beside tickwave or in a directory on PATH"
+        ),
+        Err(error) => Err(error).with_context(|| format!("starting {executable} from PATH")),
+    }
 }
 
 /// A file served under the token by `name`, read from `path`.

@@ -118,6 +118,10 @@ Open (Ctrl+O). Use Channels to pick the analog trace and the digital lanes. Scro
 waveform to zoom, drag to move through time, and press Home or Fit capture to see the whole recording.
 The viewer reads bundled annotations and the stored starting view from the capture.
 
+With the CLI installed, run `tickwave open --native capture.tickwave`. Place
+`tickwave-viewer` beside `tickwave` or on PATH. The launcher works with any CLI build,
+including builds without embedded browser assets.
+
 On Linux, install the launcher and register `.tickwave` for your account. These commands use
 `desktop-file-utils`, `shared-mime-info` and `xdg-utils`. The file picker uses the desktop portal
 or Zenity.

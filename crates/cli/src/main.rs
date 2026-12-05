@@ -1,6 +1,6 @@
 //! `tickwave`: convert captures into tickwave's recording format, describe a recording, check one
 //! against its source, repair one cut off before its end, re-cut one into full-size blocks, run
-//! protocol decoders over one, and open one in the browser.
+//! protocol decoders over one, and open one in a viewer.
 
 mod check;
 mod decode;
@@ -256,13 +256,15 @@ enum Command {
         #[arg(long, default_value_t = 19)]
         level: i32,
     },
-    /// Open a recording in the browser, with its sidecar's annotations. The viewer and the files
-    /// are served on 127.0.0.1 until Ctrl-C, since the viewer reads the recording as it moves. The
-    /// page can save the sidecar's annotations in place.
+    /// Open a recording in the browser or the native viewer. In the browser, the viewer and the
+    /// files are served on 127.0.0.1 until Ctrl-C. The page can save annotations to the sidecar.
     Open {
         recording: PathBuf,
-        /// The sidecar's hand-written TOML file. Without it, `<name>.annotations.toml` beside the
-        /// recording is taken if there is one.
+        /// Start the installed tickwave-viewer app.
+        #[arg(long, conflicts_with_all = ["annotations", "port", "no_browser"])]
+        native: bool,
+        /// Browser: the sidecar's hand-written TOML file. Defaults to
+        /// `<name>.annotations.toml` beside the recording if it exists.
         #[arg(long)]
         annotations: Option<PathBuf>,
         #[command(flatten)]
@@ -272,7 +274,7 @@ enum Command {
 
 #[derive(Args)]
 struct Serve {
-    /// The port to serve on. 0 lets the system choose one.
+    /// Browser: the port to serve on. 0 lets the system choose one.
     #[arg(long, default_value_t = 0)]
     port: u16,
     /// Print the viewer's address without starting a browser.
@@ -789,15 +791,22 @@ fn execute(command: Command, max: usize) -> Result<()> {
         ),
         Command::Open {
             recording,
+            native,
             annotations,
             serve,
-        } => open_file(
-            open::viewer()?,
-            &recording,
-            annotations.as_deref(),
-            serve.port,
-            !serve.no_browser,
-        ),
+        } => {
+            if native {
+                open::launch_native(&recording)
+            } else {
+                open_file(
+                    open::viewer()?,
+                    &recording,
+                    annotations.as_deref(),
+                    serve.port,
+                    !serve.no_browser,
+                )
+            }
+        }
     }
 }
 
