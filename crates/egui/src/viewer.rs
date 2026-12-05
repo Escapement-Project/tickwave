@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::JoinHandle;
 
-use escapement_tickwave_view::format::annotations::{Colour, Role};
+use escapement_tickwave_view::format::annotations::{Colour, Included, Role};
 use escapement_tickwave_view::format::model::Ratio;
 #[cfg(feature = "live")]
 use escapement_tickwave_view::format::snapshot::Snapshot;
@@ -399,13 +399,33 @@ impl Viewer {
         path: &Path,
         options: ViewerOptions,
     ) -> Result<Self, Error> {
-        Self::opened(ctx, file(path), options.cache_bytes)
+        Self::opened(ctx, file(path), options.cache_bytes, None)
     }
 
-    fn opened(ctx: &egui::Context, open: Opener, cache_bytes: usize) -> Result<Self, Error> {
+    /// Open with an external sidecar in place of the bundled annotations. A later `reopen`
+    /// reads the annotations bundled in the new file.
+    pub fn open_annotated(
+        ctx: &egui::Context,
+        path: &Path,
+        hand: &str,
+        included: &[Included<'_>],
+    ) -> Result<Self, Error> {
+        Self::opened(ctx, file(path), CACHE_BYTES, Some((hand, included)))
+    }
+
+    fn opened(
+        ctx: &egui::Context,
+        open: Opener,
+        cache_bytes: usize,
+        sidecar: Option<(&str, &[Included<'_>])>,
+    ) -> Result<Self, Error> {
         let bytes = Releasable::new(open()?);
         let cache = Cache::new(cache_bytes);
         let recording = Recording::open(bytes.clone(), cache.clone())?;
+        let recording = match sidecar {
+            Some((hand, included)) => recording.with_sidecar(hand, included)?,
+            None => recording,
+        };
         Ok(Self::start(
             ctx,
             open,
@@ -790,7 +810,7 @@ impl Viewer {
         open: Opener,
         cache_bytes: usize,
     ) -> Result<Self, Error> {
-        Self::opened(ctx, open, cache_bytes)
+        Self::opened(ctx, open, cache_bytes, None)
     }
 
     #[cfg(all(test, feature = "live"))]

@@ -226,6 +226,14 @@ impl Decode {
         }
     }
 
+    /// Why the worker refused the current recipe or a decoding step.
+    pub fn failure(&self) -> Option<String> {
+        match &self.lock().phase {
+            Phase::Refused(why) => Some(why.clone()),
+            _ => None,
+        }
+    }
+
     /// What the checkpoints hold now, in bytes.
     pub fn checkpoint_bytes(&self) -> usize {
         let g = self.lock();

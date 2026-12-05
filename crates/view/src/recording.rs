@@ -1158,11 +1158,8 @@ impl Recording {
         let (resolved, declared) = match &self.store {
             Store::Finished(f) => {
                 let header = &f.footer().header;
-                let declared = crate::markers::Declared {
-                    roles: annotations::roles(hand, included).0,
-                    view: annotations::view(hand, header).map_err(|p| p.join("; ")),
-                    generators: annotations::generator_names(included),
-                };
+                let mut declared = crate::markers::Declared::from_sidecar(hand, included, header);
+                declared.external_analyses = Some(annotations::analyses(hand, included, header));
                 (annotations::resolve(hand, included, header, None), declared)
             }
             #[cfg(feature = "live")]

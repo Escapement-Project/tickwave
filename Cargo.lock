@@ -1620,8 +1620,11 @@ dependencies = [
  "clap",
  "eframe",
  "egui",
+ "escapement-tickwave-decode",
+ "escapement-tickwave-decoders",
  "escapement-tickwave-egui",
  "rfd",
+ "tempfile",
 ]
 
 [[package]]

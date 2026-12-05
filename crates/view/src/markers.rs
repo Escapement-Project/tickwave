@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use escapement_tickwave_format::annotations::{self, Annotation, Included, Role, View};
+use escapement_tickwave_format::annotations::{self, Analysis, Annotation, Included, Role, View};
 use escapement_tickwave_format::decode::{DecodeError, Footer};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::index::Table;
@@ -57,6 +57,7 @@ pub(crate) struct Declared {
     /// What's wrong with the `[view]` table, where it doesn't hold.
     pub view: Result<Option<View>, String>,
     pub generators: Vec<String>,
+    pub external_analyses: Option<(Vec<Analysis>, Vec<String>)>,
 }
 
 impl Default for Declared {
@@ -65,6 +66,18 @@ impl Default for Declared {
             roles: Vec::new(),
             view: Ok(None),
             generators: Vec::new(),
+            external_analyses: None,
+        }
+    }
+}
+
+impl Declared {
+    pub(crate) fn from_sidecar(hand: &str, included: &[Included<'_>], header: &Header) -> Self {
+        Self {
+            roles: annotations::roles(hand, included).0,
+            view: annotations::view(hand, header).map_err(|p| p.join("; ")),
+            generators: annotations::generator_names(included),
+            external_analyses: None,
         }
     }
 }
@@ -410,11 +423,10 @@ impl Recording {
         }
         let file = self.file_annotations()?;
         let declared = match (self.finished(), bundled(&file.files)) {
-            (Some(f), Ok((hand, included))) => Declared {
-                roles: annotations::roles(hand, &included).0,
-                view: annotations::view(hand, &f.footer().header).map_err(|p| p.join("; ")),
-                generators: annotations::generator_names(&included),
-            },
+            (Some(f), Ok((hand, included))) => {
+                let footer = f.footer();
+                Declared::from_sidecar(hand, &included, &footer.header)
+            }
             _ => Declared::default(),
         };
         Ok(self.declared.get_or_init(|| declared))
@@ -424,6 +436,24 @@ impl Recording {
     /// analysis of its `[[decode]]` tables, or one a reader adds, takes as its id.
     pub fn generators(&self) -> Result<Vec<String>, Error> {
         Ok(self.declared()?.generators.clone())
+    }
+
+    /// Valid decoder tables in sidecar order, and any problems found in those tables.
+    pub fn analyses(&self) -> Result<(Vec<Analysis>, Vec<String>), Error> {
+        if let Some(tables) = self
+            .declared
+            .get()
+            .and_then(|declared| declared.external_analyses.as_ref())
+        {
+            return Ok(tables.clone());
+        }
+        let file = self.file_annotations()?;
+        Ok(match (self.finished(), bundled(&file.files)) {
+            (Some(f), Ok((hand, included))) => {
+                annotations::analyses(hand, &included, &f.footer().header)
+            }
+            _ => Default::default(),
+        })
     }
 
     /// The paint roles the sidecar declares, in order (ANNOTATIONS.md, "Roles"): the hand-written

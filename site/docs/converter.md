@@ -255,9 +255,10 @@ tickwave open --native capture.tickwave
 ```
 
 Install the separate `tickwave-viewer` executable beside `tickwave` or on PATH. The
-command returns once it starts the app. The native viewer shows bundled markers and uses
-the capture's stored starting view. Use browser mode for external sidecars and decoded
-tracks, and for `--annotations`, `--port`, and `--no-browser`.
+command returns once it starts the app. The app reads annotations and decoder settings
+bundled in the capture or in its adjacent sidecar. Use Open annotations in the app to choose
+a different sidecar. Browser mode supports saving annotations and takes the CLI options
+`--annotations`, `--port`, and `--no-browser`.
 
 ## Checking a recording against its capture
 

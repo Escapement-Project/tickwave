@@ -114,9 +114,15 @@ target/release/tickwave-viewer web/fixtures/energy.tickwave
 ```
 
 Start without a path to open a capture from the window. Drop a file onto the window or use
-Open (Ctrl+O). Use Channels to pick the analog trace and the digital lanes. Scroll over the
+Open (Ctrl+O). Use Channels to pick the analog trace and the digital lanes. Ctrl-scroll over the
 waveform to zoom, drag to move through time, and press Home or Fit capture to see the whole recording.
-The viewer reads bundled annotations and the stored starting view from the capture.
+The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the
+capture, including its JSONL files and stored starting view. Use Open annotations or
+`tickwave-viewer --annotations notes.toml capture.tickwave` to choose another sidecar.
+Opening annotations is read-only.
+
+Decoder settings from the active sidecar open with the capture. Use Decoders to add an
+analysis. Select a decoded item in its track to inspect it in the Selected, List and Text panel.
 
 With the CLI installed, run `tickwave open --native capture.tickwave`. Place
 `tickwave-viewer` beside `tickwave` or on PATH. The launcher works with any CLI build,

@@ -1,10 +1,22 @@
+use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use eframe::egui;
-use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
-use escapement_tickwave_egui::{Graph, Palette, Strip, ViewState, Viewer, Window, Y};
+use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_egui::panel::Panel;
+use escapement_tickwave_egui::view::{Cache, ChannelInfo, ChannelKind, Error, Recording};
+use escapement_tickwave_egui::{
+    Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Strip, UNDER, ViewState, Viewer,
+    Window, Y,
+};
+
+use crate::sidecar::Sidecar;
 
 const STRIP_HEIGHT: f32 = 64.0;
+const DECODE_PANEL_WIDTH: f32 = 360.0;
+const DECODE_CACHE_BYTES: usize = 64 << 20;
 
 pub struct Capture {
     pub path: PathBuf,
@@ -14,6 +26,10 @@ pub struct Capture {
     trace: Option<usize>,
     lane_order: Vec<usize>,
     lanes: Vec<usize>,
+    sidecar: Option<Arc<Sidecar>>,
+    annotation_problem: Option<String>,
+    decode_problem: Option<String>,
+    decode: Option<(Decode, DecodeState)>,
 }
 
 fn analog(kind: ChannelKind) -> bool {
@@ -28,12 +44,33 @@ pub fn filename(path: &Path) -> String {
 }
 
 impl Capture {
-    pub fn open(ctx: &egui::Context, path: PathBuf) -> Result<Self, String> {
+    pub fn open(
+        ctx: &egui::Context,
+        path: PathBuf,
+        annotations: Option<PathBuf>,
+    ) -> Result<Self, String> {
         let metadata = path.metadata().map_err(|error| error.to_string())?;
         if !metadata.is_file() {
             return Err("Choose a capture file".into());
         }
-        let viewer = Viewer::open(ctx, &path).map_err(|error| error.to_string())?;
+        let required = annotations.is_some();
+        let sidecar = annotations.unwrap_or_else(|| Sidecar::adjacent(&path));
+        let (viewer, sidecar, annotation_problem) = match Sidecar::load(sidecar, required) {
+            Ok(Some(sidecar)) => {
+                match Viewer::open_annotated(ctx, &path, &sidecar.hand, &sidecar.included()) {
+                    Ok(viewer) => (Ok(viewer), Some(Arc::new(sidecar)), None),
+                    Err(Error::Annotations(problem)) => (
+                        Viewer::open(ctx, &path),
+                        None,
+                        Some(format!("{}: {problem}", sidecar.path.display())),
+                    ),
+                    Err(error) => (Err(error), None, None),
+                }
+            }
+            Ok(None) => (Viewer::open(ctx, &path), None, None),
+            Err(error) => (Viewer::open(ctx, &path), None, Some(error)),
+        };
+        let viewer = viewer.map_err(|error| error.to_string())?;
         let (state, channels, trace, lane_order, lanes) = viewer.recording(|recording| {
             let channels = recording.channels().to_vec();
             let stored = recording.stored_view().ok().flatten();
@@ -71,7 +108,17 @@ impl Capture {
             (state, channels, trace, lane_order, lanes)
         });
 
-        Ok(Self {
+        let (recipe, decode_problem) = viewer.recording(|r| match r.analyses() {
+            Ok((tables, mut problems)) => {
+                let recipe = Recipe::from_tables(&tables).unwrap_or_else(|error| {
+                    problems.push(error.to_string());
+                    Recipe::default()
+                });
+                (recipe, (!problems.is_empty()).then(|| problems.join("; ")))
+            }
+            Err(error) => (Recipe::default(), Some(error.to_string())),
+        });
+        let mut capture = Self {
             path,
             viewer,
             state,
@@ -79,7 +126,36 @@ impl Capture {
             trace,
             lane_order,
             lanes,
-        })
+            sidecar,
+            annotation_problem,
+            decode_problem,
+            decode: None,
+        };
+        if !recipe.analyses.is_empty() {
+            capture.start_decode(ctx, recipe);
+        }
+        Ok(capture)
+    }
+
+    fn start_decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
+        let path = self.path.clone();
+        let sidecar = self.sidecar.clone();
+        let decode = Decode::start(
+            ctx,
+            DecodeOptions::default(),
+            registry(),
+            recipe,
+            move || {
+                let file = File::open(&path)?;
+                let recording = Recording::open(Arc::new(file), Cache::new(DECODE_CACHE_BYTES))?;
+                let recording = match &sidecar {
+                    Some(sidecar) => recording.with_sidecar(&sidecar.hand, &sidecar.included())?,
+                    None => recording,
+                };
+                Ok(Arc::new(recording))
+            },
+        );
+        self.decode = Some((decode, DecodeState::default()));
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui) {
@@ -117,6 +193,22 @@ impl Capture {
                     }
                 });
         });
+        ui.menu_button("Decoders", |ui| {
+            let start = match &mut self.decode {
+                Some((decode, _)) if decode.failure().is_some() => {
+                    ui.button("Start with no decoders").clicked()
+                }
+                Some((decode, state)) => {
+                    decode.menu(ui, state);
+                    false
+                }
+                None => ui.button("Enable decoding").clicked(),
+            };
+            if start {
+                self.decode_problem = None;
+                self.start_decode(ui.ctx(), Recipe::default());
+            }
+        });
         let select =
             egui::Button::selectable(self.state.select_mode, "Select").frame_when_inactive(true);
         if ui.add(select).clicked() {
@@ -132,7 +224,26 @@ impl Capture {
     }
 
     pub fn failure(&self) -> Option<String> {
-        self.viewer.failure()
+        self.viewer
+            .failure()
+            .or_else(|| self.annotation_failure())
+            .or_else(|| {
+                self.decode_problem
+                    .as_ref()
+                    .map(|p| format!("Decoders: {p}"))
+            })
+            .or_else(|| {
+                let (decode, _) = self.decode.as_ref()?;
+                decode
+                    .failure()
+                    .map(|problem| format!("Decoders: {problem}"))
+            })
+    }
+
+    pub fn annotation_failure(&self) -> Option<String> {
+        self.annotation_problem
+            .as_ref()
+            .map(|problem| format!("Could not load annotations from {problem}"))
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
@@ -153,16 +264,136 @@ impl Capture {
             .max_height(height)
             .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR)
             .show(ui, |ui| {
-                let graph = match self.trace {
-                    Some(trace) => {
-                        Graph::new(&self.viewer, &mut self.state, palette, trace).height(height)
-                    }
-                    None => Graph::lanes_only(&self.viewer, &mut self.state, palette),
+                let tracks = self.decode.as_ref().map_or(0.0, |(d, _)| d.tracks_height());
+                let place = if tracks > 0.0 {
+                    Place::Beside(DECODE_PANEL_WIDTH)
+                } else {
+                    Place::Nowhere
                 };
-                ui.add(graph.lanes(&self.lanes));
+                let under = match &self.decode {
+                    Some((_, state))
+                        if tracks > 0.0
+                            && !Panel::fits_beside(ui.available_width(), DECODE_PANEL_WIDTH) =>
+                    {
+                        Panel::reserved_height(&state.panel, UNDER) + ui.spacing().item_spacing.y
+                    }
+                    _ => 0.0,
+                };
+                let graph = match self.trace {
+                    Some(trace) => Graph::new(&self.viewer, &mut self.state, palette, trace)
+                        .height(height - tracks - under),
+                    None => Graph::lanes_only(&self.viewer, &mut self.state, palette),
+                }
+                .lanes(&self.lanes);
+                if let Some((decode, state)) = &mut self.decode {
+                    ui.add(graph.decoded(decode, state).panel(place));
+                } else {
+                    ui.add(graph);
+                }
             });
         if has_trace {
             ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use escapement_tickwave_egui::Progress;
+    use std::fs;
+    use std::time::{Duration, Instant};
+
+    const CONTENT: &str = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
+
+    #[test]
+    fn adjacent_sidecar_loads_generated_markers_view_and_decoders() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("capture.tickwave");
+        fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../web/fixtures/identify-swd.tickwave"
+            ),
+            &recording,
+        )
+        .unwrap();
+        fs::write(
+            Sidecar::adjacent(&recording),
+            format!(
+                r#"format = "tickwave-annotations/1.1"
+recording_id = "{CONTENT}"
+include = ["events.jsonl"]
+
+[view]
+channels = ["SWDIO", "SWCLK"]
+start = 377090000
+end = 377250000
+
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+inputs = {{ SWCLK = "SWCLK", SWDIO = "SWDIO" }}
+
+[[annotation]]
+id = "first-read"
+ref = "wire/transfer/377095057"
+label = "First read"
+"#
+            ),
+        )
+        .unwrap();
+        let events = dir.path().join("events.jsonl");
+        fs::write(
+            &events,
+            format!(
+                "{{\"format\":\"tickwave-annotations/1\",\"source\":\"events\",\"recording_id\":\"{CONTENT}\"}}\n\
+                 {{\"id\":\"ready\",\"start\":377100000,\"label\":\"Ready\"}}\n"
+            ),
+        )
+        .unwrap();
+
+        let ctx = egui::Context::default();
+        let capture = Capture::open(&ctx, recording.clone(), None).unwrap();
+        assert_eq!(capture.failure(), None);
+        assert_eq!(capture.state.window, Window::At(377090000..377250000));
+        capture.viewer.recording(|r| {
+            let page = r.try_markers(377090000..377250000, None, 10).unwrap();
+            assert_eq!(page.entries[0].annotation.id, "events/ready");
+            assert_eq!(r.decoded_aliases().unwrap().len(), 1);
+        });
+        let (decode, _) = capture.decode.as_ref().unwrap();
+        assert_eq!(decode.recipe().analyses[0].id, "wire");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match decode.progress() {
+                Progress::Running(analyses) if analyses.len() == 1 => break,
+                Progress::Refused(problem) => panic!("{problem}"),
+                _ => assert!(Instant::now() < deadline, "decoder did not bind"),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let explicit = dir.path().join("explicit.toml");
+        fs::write(
+            &explicit,
+            format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{CONTENT}\"\n"),
+        )
+        .unwrap();
+        let capture = Capture::open(&ctx, recording.clone(), Some(explicit)).unwrap();
+        assert_eq!(capture.failure(), None);
+        assert_eq!(capture.viewer.recording(|r| r.marker_count()), 0);
+        assert!(capture.decode.is_none());
+
+        fs::remove_file(events).unwrap();
+        let capture = Capture::open(&ctx, recording, None).unwrap();
+        assert!(
+            capture
+                .annotation_failure()
+                .unwrap()
+                .contains("events.jsonl")
+        );
+        assert!(!capture.lanes.is_empty());
     }
 }

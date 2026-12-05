@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod capture;
+mod sidecar;
 mod style;
 
 use std::path::PathBuf;
@@ -21,10 +22,14 @@ const OPEN: egui::KeyboardShortcut =
 struct Args {
     /// A finished .tickwave capture to open.
     capture: Option<PathBuf>,
+    /// Open with this annotation sidecar.
+    #[arg(long, requires = "capture")]
+    annotations: Option<PathBuf>,
 }
 
 struct Opening {
     path: PathBuf,
+    replace_annotations: bool,
     result: Receiver<Result<Capture, String>>,
 }
 
@@ -36,20 +41,21 @@ struct App {
 }
 
 impl App {
-    fn new(ctx: &Context, path: Option<PathBuf>) -> Result<Self, String> {
+    fn new(ctx: &Context, args: Args) -> Result<Self, String> {
         let mut app = Self {
             palettes: style::install(ctx)?,
             capture: None,
             opening: None,
             error: None,
         };
-        if let Some(path) = path {
-            app.open(ctx, path);
+        if let Some(path) = args.capture {
+            app.open(ctx, path, args.annotations);
         }
         Ok(app)
     }
 
-    fn open(&mut self, ctx: &Context, path: PathBuf) {
+    fn open(&mut self, ctx: &Context, path: PathBuf, annotations: Option<PathBuf>) {
+        let replace_annotations = self.capture.is_some() && annotations.is_some();
         let (send, result) = mpsc::channel();
         let worker_path = path.clone();
         let worker_ctx = ctx.clone();
@@ -57,10 +63,16 @@ impl App {
         match std::thread::Builder::new()
             .name("tickwave open".into())
             .spawn(move || {
-                let _ = send.send(Capture::open(&worker_ctx, worker_path));
+                let _ = send.send(Capture::open(&worker_ctx, worker_path, annotations));
                 worker_ctx.request_repaint();
             }) {
-            Ok(_) => self.opening = Some(Opening { path, result }),
+            Ok(_) => {
+                self.opening = Some(Opening {
+                    path,
+                    replace_annotations,
+                    result,
+                });
+            }
             Err(error) => self.error = Some(format!("Could not open {}: {error}", filename(&path))),
         }
     }
@@ -78,7 +90,22 @@ impl App {
             dialog = dialog.set_directory(parent);
         }
         if let Some(path) = dialog.pick_file() {
-            self.open(ui.ctx(), path);
+            self.open(ui.ctx(), path, None);
+        }
+    }
+
+    fn pick_annotations(&mut self, ui: &Ui, frame: &eframe::Frame) {
+        let Some(capture) = &self.capture else { return };
+        let mut dialog = rfd::FileDialog::new()
+            .set_parent(frame)
+            .set_title("Open annotations for this capture")
+            .add_filter("Annotation sidecar", &["toml"]);
+        if let Some(parent) = capture.path.parent() {
+            dialog = dialog.set_directory(parent);
+        }
+        let path = capture.path.clone();
+        if let Some(sidecar) = dialog.pick_file() {
+            self.open(ui.ctx(), path, Some(sidecar));
         }
     }
 }
@@ -93,6 +120,13 @@ impl eframe::App for App {
         };
         match result {
             Ok(capture) => {
+                if opening.replace_annotations
+                    && let Some(error) = capture.annotation_failure()
+                {
+                    self.error = Some(error);
+                    self.opening = None;
+                    return;
+                }
                 let name = filename(&capture.path);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{name} · {TITLE}")));
                 self.capture = Some(capture);
@@ -118,6 +152,7 @@ impl eframe::App for App {
         let shortcut = ui.input_mut(|input| input.consume_shortcut(&OPEN));
         let ctx = ui.ctx().clone();
         let mut pick = false;
+        let mut pick_annotations = false;
         egui::Panel::top("capture controls")
             .frame(
                 egui::Frame::new()
@@ -131,12 +166,19 @@ impl eframe::App for App {
                         .add_enabled(self.opening.is_none(), egui::Button::new("Open…"))
                         .on_hover_text(shortcut_text)
                         .clicked();
+                    pick_annotations = ui
+                        .add_enabled(
+                            self.capture.is_some() && self.opening.is_none(),
+                            egui::Button::new("Open annotations…"),
+                        )
+                        .clicked();
                     ui.separator();
                     ui.add_enabled_ui(self.capture.is_some(), |ui| {
                         if let Some(capture) = &mut self.capture {
                             capture.controls(ui);
                         } else {
                             let _ = ui.button("Channels");
+                            let _ = ui.button("Decoders");
                             let _ = ui.button("Select");
                             let _ = ui.button("Fit capture");
                         }
@@ -164,9 +206,11 @@ impl eframe::App for App {
             });
         if self.opening.is_none() {
             if let Some(path) = dropped {
-                self.open(&ctx, path);
+                self.open(&ctx, path, None);
             } else if pick || shortcut {
                 self.pick(ui, frame);
+            } else if pick_annotations {
+                self.pick_annotations(ui, frame);
             }
         }
 
@@ -207,6 +251,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         TITLE,
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, args.capture)?))),
+        Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, args)?))),
     )
 }
