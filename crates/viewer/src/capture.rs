@@ -12,6 +12,7 @@ use escapement_tickwave_egui::{
     Window, Y,
 };
 
+use crate::annotation_edit::Editor;
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
 use crate::sidecar::Sidecar;
 
@@ -214,18 +215,63 @@ impl Capture {
         }
     }
 
-    pub fn annotation_panel(&mut self, ui: &mut egui::Ui) {
+    pub fn edit_annotations(&self, ctx: &egui::Context) -> Editor {
+        let span = self.state.selection.clone().unwrap_or_else(|| {
+            let window = self.state.window.resolve(Some(&(0..self.length)), None);
+            let tick = window
+                .start
+                .midpoint(window.end)
+                .clamp(0, (self.length - 1).max(0));
+            tick..tick
+        });
+        Editor::open(
+            ctx,
+            self.path.clone(),
+            Arc::clone(&self.viewer),
+            self.sidecar.clone(),
+            span,
+            self.channels.clone(),
+            self.navigation.selected_id(),
+        )
+    }
+
+    pub fn restore_view(&mut self, ctx: &egui::Context, previous: &Self) {
+        self.state = previous.state.clone();
+        self.trace = previous.trace;
+        self.lanes.clone_from(&previous.lanes);
+        self.lane_order.clone_from(&previous.lane_order);
+        if let Some((decoder, _)) = &previous.decode {
+            let recipe = decoder.recipe();
+            if self
+                .decode
+                .as_ref()
+                .is_none_or(|(new, _)| new.recipe() != recipe)
+            {
+                self.start_decode(ctx, recipe);
+            }
+        }
+        self.navigation.open = previous.navigation.open;
+        if self.navigation.open {
+            self.navigation.load(ctx, Arc::clone(&self.viewer));
+        }
+    }
+
+    pub fn annotation_panel(&mut self, ui: &mut egui::Ui, edit_enabled: bool) -> bool {
         if !self.navigation.open {
-            return;
+            return false;
         }
         self.navigation
             .sync_aliases(self.decode.as_ref().map(|(decode, _)| decode));
         let visible = self.state.window.resolve(Some(&(0..self.length)), None);
+        let mut edit = false;
         egui::Panel::bottom("annotation navigation")
             .default_size(190.0)
             .resizable(true)
             .size_range(132.0..=(ui.available_height() - 120.0).max(132.0))
             .show(ui, |ui| {
+                edit = ui
+                    .add_enabled(edit_enabled, egui::Button::new("Edit annotations…"))
+                    .clicked();
                 if let Some(target) = self.navigation.panel(ui, &visible) {
                     self.citation = None;
                     self.navigation_problem = None;
@@ -234,6 +280,7 @@ impl Capture {
                     self.poll_navigation();
                 }
             });
+        edit
     }
 
     fn start_decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
@@ -322,7 +369,8 @@ impl Capture {
         }
         let fit = ui.button("Fit capture").on_hover_text("Home");
         if fit.clicked()
-            || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Home))
+            || (ui.is_enabled()
+                && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Home)))
         {
             self.state.window = ViewState::default().window;
             self.state.y = Y::Fit;
@@ -351,6 +399,10 @@ impl Capture {
         self.annotation_problem
             .as_ref()
             .map(|problem| format!("Could not load annotations from {problem}"))
+    }
+
+    pub fn sidecar_path(&self) -> Option<&Path> {
+        self.sidecar.as_ref().map(|sidecar| sidecar.path.as_path())
     }
 
     pub fn navigation_status(&self) -> Option<String> {

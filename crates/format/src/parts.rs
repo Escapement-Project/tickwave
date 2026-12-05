@@ -510,11 +510,28 @@ impl Footer {
     /// bundle is refused.
     pub fn read_sidecar<E: From<DecodeError>>(
         &self,
+        fetch: impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
+    ) -> Result<Option<Sidecar>, E> {
+        self.read_sidecar_limited(fetch, usize::MAX)
+    }
+
+    /// Read the sidecar with a limit on the combined decoded text of its bundle and parts.
+    pub fn read_sidecar_limited<E: From<DecodeError>>(
+        &self,
         mut fetch: impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
+        max_bytes: usize,
     ) -> Result<Option<Sidecar>, E> {
         let Some(mut files) = self.read_bundle(&mut fetch)? else {
             return Ok(None);
         };
+        let limit = || {
+            corrupt(format!(
+                "the sidecar exceeds {max_bytes} bytes of decoded text"
+            ))
+        };
+        let base: usize = files.values().map(String::len).sum();
+        let mut remaining = max_bytes.checked_sub(base).ok_or_else(limit)?;
+        let mut output_remaining = remaining;
         let by_source = generator_files(&files)?;
         let length = self.header.length;
         let timebase = self.header.timebase;
@@ -523,6 +540,7 @@ impl Footer {
         for row in self.part_rows(&mut fetch)? {
             let frame = fetch(row.offset, row.length)?;
             let part = self.decode_part(&row, &frame)?;
+            remaining = remaining.checked_sub(part.lines.len()).ok_or_else(limit)?;
             let Some(name) = by_source.get(&part.source) else {
                 return Err(corrupt(format!(
                     "an annotation part of generator {:?}, which has no file in the bundle",
@@ -552,7 +570,11 @@ impl Footer {
                     ));
                     continue;
                 }
-                if !text.ends_with('\n') {
+                let needs_newline = !text.ends_with('\n');
+                output_remaining = output_remaining
+                    .checked_sub(line.len() + 1 + usize::from(needs_newline))
+                    .ok_or_else(limit)?;
+                if needs_newline {
                     text.push('\n');
                 }
                 text.push_str(&line);

@@ -269,6 +269,12 @@ pub struct Navigation {
 }
 
 impl Navigation {
+    pub fn selected_id(&self) -> Option<String> {
+        let List::Ready(catalog) = &self.list else {
+            return None;
+        };
+        Some(catalog.entries.get(self.selected?)?.id.clone())
+    }
     pub fn load(&mut self, ctx: &egui::Context, viewer: Arc<Viewer>) {
         if !matches!(self.list, List::Idle) {
             return;

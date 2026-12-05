@@ -1184,6 +1184,25 @@ impl Recording {
         Ok(self)
     }
 
+    /// Check external annotations against the finished recording.
+    pub fn check_sidecar(&self, hand: &str, included: &[Included<'_>]) -> Result<(), Error> {
+        let finished = self.finished().ok_or(Error::Unfinished)?;
+        annotations::resolve(hand, included, &finished.footer().header, None)
+            .map(|_| ())
+            .map_err(|problems| Error::Annotations(problems.join("\n")))
+    }
+
+    /// Read the bundled sidecar's TOML and JSONL files, with a bound on decoded text.
+    pub fn bundled_sidecar(
+        &self,
+        max_bytes: usize,
+    ) -> Result<Option<escapement_tickwave_format::parts::Sidecar>, Error> {
+        let finished = self.finished().ok_or(Error::Unfinished)?;
+        finished
+            .footer()
+            .read_sidecar_limited(|offset, len| self.stored(offset, len as usize), max_bytes)
+    }
+
     /// A file a writer in this process writes. `snapshot` is `Writer::snapshot()` taken after the
     /// bytes it covers are in the file (writer.rs:1009-1010); give it each newer one through
     /// `update`. Keep the same cache across a recording's snapshots: written blocks don't change.

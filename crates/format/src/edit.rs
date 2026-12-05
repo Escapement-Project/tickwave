@@ -68,7 +68,7 @@ pub enum Op {
 const DECODE_KEYS: [&str; 6] = ["id", "decoder", "version", "label", "inputs", "settings"];
 
 /// An annotation's managed fields. A null is the same as an absent field.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fields {
     pub id: Option<String>,
@@ -85,7 +85,7 @@ pub struct Fields {
 }
 
 /// `measure`, unchecked: the resolver says whether `what` is a measure.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MeasureField {
     pub channel: String,
@@ -95,6 +95,46 @@ pub struct MeasureField {
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct Error(String);
+
+/// Read the managed fields of each annotation in file order.
+pub fn fields(text: &str) -> Result<Vec<Fields>, Error> {
+    let doc = Document::parse(text).map_err(|why| Error(why.to_string()))?;
+    if let Some(item) = doc.as_table().get("annotation") {
+        annotation_tables(item)?;
+    }
+    let doc: toml::Table = toml::from_str(text).map_err(|why| Error(why.to_string()))?;
+    let Some(annotations) = doc.get("annotation") else {
+        return Ok(Vec::new());
+    };
+    let tables = annotations
+        .as_array()
+        .ok_or_else(|| Error("annotation must be a list".into()))?;
+    tables
+        .iter()
+        .map(|entry| {
+            let mut table = entry
+                .as_table()
+                .cloned()
+                .ok_or_else(|| Error("each annotation must be a table".into()))?;
+            table.retain(|name, _| MANAGED.contains(&name));
+            toml::Value::Table(table)
+                .try_into()
+                .map_err(|why: toml::de::Error| Error(why.to_string()))
+        })
+        .collect()
+}
+
+fn annotation_tables(item: &Item) -> Result<&ArrayOfTables, Error> {
+    match item {
+        Item::ArrayOfTables(array) => Ok(array),
+        Item::Value(Value::Array(_)) => Err(Error(
+            "`annotation` is an inline array, `annotation = [...]`; the editor edits `[[annotation]]` tables only".into(),
+        )),
+        _ => Err(Error(
+            "`annotation` is not an array of `[[annotation]]` tables, which is what the editor edits".into(),
+        )),
+    }
+}
 
 fn time(t: &Time) -> Value {
     match t {
@@ -570,23 +610,7 @@ impl Layout {
                 tables_under(item, None, text, &mut tables);
                 continue;
             }
-            let array = match item {
-                Item::ArrayOfTables(array) => array,
-                Item::Value(Value::Array(_)) => {
-                    return Err(Error(
-                        "`annotation` is an inline array, `annotation = [...]`; the editor edits \
-                         `[[annotation]]` tables only"
-                            .into(),
-                    ));
-                }
-                _ => {
-                    return Err(Error(
-                        "`annotation` is not an array of `[[annotation]]` tables, which is what \
-                         the editor edits"
-                            .into(),
-                    ));
-                }
-            };
+            let array = annotation_tables(item)?;
             for (i, table) in array.iter().enumerate() {
                 let start =
                     header_start(table, text).expect("an array of tables' table has a header");

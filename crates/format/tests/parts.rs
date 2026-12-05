@@ -692,6 +692,25 @@ fn the_read_api_finds_the_parts_a_span_meets_decodes_one_and_joins_the_sidecar()
         )
     );
     let sidecar = footer.read_sidecar(from_memory(&file)).unwrap().unwrap();
+    let base_size: usize = footer
+        .read_bundle(from_memory(&file))
+        .unwrap()
+        .unwrap()
+        .values()
+        .map(String::len)
+        .sum();
+    assert!(
+        footer
+            .read_sidecar_limited(from_memory(&file), base_size)
+            .is_err()
+    );
+    assert_eq!(
+        footer
+            .read_sidecar_limited(from_memory(&file), base_size + 1024)
+            .unwrap()
+            .unwrap(),
+        sidecar
+    );
     let id = footer.header.content_id;
     assert_eq!(
         sidecar.files["rec.b.jsonl"],

@@ -1,5 +1,5 @@
 use escapement_tickwave_format::annotations::{Analysis, Included, analyses, recipe_text, resolve};
-use escapement_tickwave_format::edit::edit_json;
+use escapement_tickwave_format::edit::{Fields, Op, edit, edit_json, fields};
 use escapement_tickwave_format::header::{
     ChannelHeader, ChannelKind, Header, SourceFormat, SourceHeader,
 };
@@ -49,6 +49,38 @@ const TAIL: &str = "\n# Kept at the end of the file.\n";
 
 fn fixture() -> String {
     [HEAD, A, B, C, TAIL].concat()
+}
+
+#[test]
+fn read_fields_then_replace_keeps_unmanaged_annotation_content() {
+    let original = fixture();
+    let entries = fields(&original).unwrap();
+    assert_eq!(
+        entries[0],
+        serde_json::from_str::<Fields>(A_FIELDS).unwrap()
+    );
+    assert_eq!(
+        entries[1],
+        serde_json::from_str::<Fields>(B_FIELDS).unwrap()
+    );
+    assert_eq!(
+        entries[2],
+        serde_json::from_str::<Fields>(C_FIELDS).unwrap()
+    );
+    let mut alias = entries[1].clone();
+    alias.label = Some("Changed label".into());
+    assert_eq!(
+        edit(
+            &original,
+            &Op::Replace {
+                index: 1,
+                fields: alias
+            }
+        )
+        .unwrap(),
+        original.replace("Misreads at 25 MHz", "Changed label")
+    );
+    assert!(fields("annotation = [{ id = 'a', start = 1 }]").is_err());
 }
 
 /// The fields each fixture table holds now, as the page would send them.

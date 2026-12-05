@@ -1,5 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod annotation_bundle;
+mod annotation_edit;
 mod capture;
 mod navigation;
 mod sidecar;
@@ -9,6 +11,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use annotation_edit::Editor;
 use capture::{Capture, filename};
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
@@ -50,7 +53,9 @@ struct App {
     capture: Option<Capture>,
     opening: Option<Opening>,
     saving: Option<Receiver<Result<(), String>>>,
+    editor: Option<Editor>,
     error: Option<String>,
+    notice: Option<String>,
 }
 
 impl App {
@@ -60,7 +65,9 @@ impl App {
             capture: None,
             opening: None,
             saving: None,
+            editor: None,
             error: None,
+            notice: None,
         };
         if let Some(path) = args.capture {
             app.open(
@@ -82,6 +89,7 @@ impl App {
         let worker_path = path.clone();
         let worker_ctx = ctx.clone();
         self.error = None;
+        self.notice = None;
         match std::thread::Builder::new()
             .name("tickwave open".into())
             .spawn(move || {
@@ -190,14 +198,18 @@ impl App {
 }
 
 fn write_export(path: &Path, text: &str) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty());
-    let mut file = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
+    let mut file = temporary_at(path)?;
     file.write_all(text.as_bytes())?;
     file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
+}
+
+fn temporary_at(path: &Path) -> io::Result<tempfile::NamedTempFile> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))
 }
 
 impl eframe::App for App {
@@ -243,7 +255,8 @@ impl eframe::App for App {
                 .first()
                 .map(|file| file.path().to_owned())
         });
-        let shortcut = ui.input_mut(|input| input.consume_shortcut(&OPEN));
+        let editor_closed = self.editor.is_none();
+        let shortcut = editor_closed && ui.input_mut(|input| input.consume_shortcut(&OPEN));
         let ctx = ui.ctx().clone();
         let mut pick = false;
         let mut pick_annotations = false;
@@ -268,7 +281,7 @@ impl eframe::App for App {
                         .clicked();
                     ui.separator();
                     if let Some(capture) = &mut self.capture {
-                        capture.controls(ui);
+                        ui.add_enabled_ui(editor_closed, |ui| capture.controls(ui));
                     } else {
                         ui.add_enabled_ui(false, |ui| {
                             let _ = ui.button("Channels");
@@ -300,10 +313,13 @@ impl eframe::App for App {
                         self.capture.as_ref().and_then(Capture::navigation_status)
                     {
                         ui.add(egui::Label::new(status).truncate());
+                    } else if let Some(notice) = &self.notice {
+                        ui.add(egui::Label::new(notice).truncate())
+                            .on_hover_text(notice);
                     }
                 });
             });
-        if self.opening.is_none() {
+        if self.opening.is_none() && self.editor.is_none() {
             if let Some(path) = dropped {
                 self.open(&ctx, path, None, OpenAt::default());
             } else if pick || shortcut {
@@ -313,15 +329,20 @@ impl eframe::App for App {
             }
         }
 
-        if let Some(capture) = &mut self.capture {
-            capture.annotation_panel(ui);
+        if let Some(capture) = &mut self.capture
+            && capture.annotation_panel(ui, self.opening.is_none() && self.editor.is_none())
+        {
+            self.editor = Some(capture.edit_annotations(&ctx));
+            self.notice = None;
         }
         let palette = &self.palettes[usize::from(ctx.theme() == egui::Theme::Dark)];
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.surface).inner_margin(16))
             .show(ui, |ui| {
                 if let Some(capture) = &mut self.capture {
-                    capture.enable_export(self.saving.is_none() && self.opening.is_none());
+                    capture.enable_export(
+                        self.saving.is_none() && self.opening.is_none() && self.editor.is_none(),
+                    );
                     capture.show(ui, palette);
                 } else {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
@@ -333,6 +354,22 @@ impl eframe::App for App {
                     });
                 }
             });
+        if let Some(editor) = &mut self.editor {
+            let mut close = false;
+            if let Some(mut updated) = editor.show(&ctx, frame, &mut close) {
+                if let Some(previous) = &self.capture {
+                    updated.restore_view(&ctx, previous);
+                }
+                self.notice = updated
+                    .sidecar_path()
+                    .map(|path| format!("Saved {}", filename(path)));
+                self.capture = Some(updated);
+                self.error = None;
+            }
+            if close {
+                self.editor = None;
+            }
+        }
         style::focus_ring(&ctx, palette.ink);
         if self.saving.is_none()
             && let Some(export) = self.capture.as_mut().and_then(Capture::take_export)

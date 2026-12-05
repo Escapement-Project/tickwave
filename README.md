@@ -119,7 +119,13 @@ waveform to zoom, drag to move through time, and press Home or Fit capture to se
 The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the
 capture, including its JSONL files and stored starting view. Use Open annotations or
 `tickwave-viewer --annotations notes.toml capture.tickwave` to choose another sidecar.
-Opening annotations is read-only.
+
+Open Annotations and choose Edit annotations to add, change, move or delete hand-written notes.
+Select a span on the waveform before opening the editor to use it for a new annotation.
+Use Reference to name a generated annotation or a decoded citation. Apply the edit, then
+choose Save sidecar to update the active TOML or create one beside the capture.
+Save a copy can write the sidecar with its included files or make a new `.tickwave` capture
+with the sidecar built in.
 
 Decoder settings from the active sidecar open with the capture. Use Decoders to add an
 analysis. Select a decoded item in its track to inspect it in the Selected, List and Text panel.
