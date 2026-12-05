@@ -8,8 +8,8 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::{Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Strip, UNDER, ViewState, Viewer,
-    Window, Y,
+    Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Strip, TraceState, UNDER, ViewState,
+    Viewer, Window, Y,
 };
 
 use crate::annotation_edit::Editor;
@@ -25,7 +25,8 @@ pub struct Capture {
     viewer: Arc<Viewer>,
     state: ViewState,
     channels: Vec<ChannelInfo>,
-    trace: Option<usize>,
+    traces: Vec<TraceState>,
+    trace_order: Vec<usize>,
     lane_order: Vec<usize>,
     lanes: Vec<usize>,
     sidecar: Option<Arc<Sidecar>>,
@@ -79,42 +80,52 @@ impl Capture {
             Err(error) => (Viewer::open(ctx, &path), None, Some(error)),
         };
         let viewer = viewer.map_err(|error| error.to_string())?;
-        let (state, channels, trace, lane_order, lanes) = viewer.recording(|recording| {
-            let channels = recording.channels().to_vec();
-            let stored = recording.stored_view().ok().flatten();
-            let listed: Vec<_> = (0..channels.len()).collect();
-            let visible = stored
-                .as_ref()
-                .and_then(|view| view.channels.as_ref())
-                .map_or_else(
-                    || listed.clone(),
-                    |names| {
-                        names
-                            .iter()
-                            .filter_map(|name| recording.channel(name))
-                            .collect()
-                    },
-                );
-            let trace = visible
-                .iter()
-                .copied()
-                .find(|&index| analog(channels[index].kind));
-            let lanes: Vec<_> = visible
-                .into_iter()
-                .filter(|&index| channels[index].kind == ChannelKind::Digital)
-                .collect();
-            let mut lane_order = lanes.clone();
-            lane_order.extend(listed.into_iter().filter(|&index| {
-                channels[index].kind == ChannelKind::Digital && !lanes.contains(&index)
-            }));
+        let (state, channels, traces, trace_order, lane_order, lanes) =
+            viewer.recording(|recording| {
+                let channels = recording.channels().to_vec();
+                let stored = recording.stored_view().ok().flatten();
+                let listed: Vec<_> = (0..channels.len()).collect();
+                let visible = stored
+                    .as_ref()
+                    .and_then(|view| view.channels.as_ref())
+                    .map_or_else(
+                        || listed.clone(),
+                        |names| {
+                            names
+                                .iter()
+                                .filter_map(|name| recording.channel(name))
+                                .collect()
+                        },
+                    );
+                let mut trace_order = Vec::new();
+                for index in visible.iter().copied().chain(0..channels.len()) {
+                    if analog(channels[index].kind) && !trace_order.contains(&index) {
+                        trace_order.push(index);
+                    }
+                }
+                let traces = trace_order
+                    .iter()
+                    .copied()
+                    .filter(|index| visible.contains(index))
+                    .map(TraceState::new)
+                    .collect();
+                let lanes: Vec<_> = visible
+                    .into_iter()
+                    .filter(|&index| channels[index].kind == ChannelKind::Digital)
+                    .collect();
+                let mut lane_order = lanes.clone();
+                lane_order.extend(listed.into_iter().filter(|&index| {
+                    channels[index].kind == ChannelKind::Digital && !lanes.contains(&index)
+                }));
 
-            let mut state = ViewState::default();
-            if let Some(view) = stored.filter(|view| view.start.is_some() || view.end.is_some()) {
-                state.window =
-                    Window::At(view.start.unwrap_or(0)..view.end.unwrap_or(recording.length()));
-            }
-            (state, channels, trace, lane_order, lanes)
-        });
+                let mut state = ViewState::default();
+                if let Some(view) = stored.filter(|view| view.start.is_some() || view.end.is_some())
+                {
+                    state.window =
+                        Window::At(view.start.unwrap_or(0)..view.end.unwrap_or(recording.length()));
+                }
+                (state, channels, traces, trace_order, lane_order, lanes)
+            });
 
         let (recipe, decode_problem) = viewer.recording(|r| match r.analyses() {
             Ok((tables, mut problems)) => {
@@ -132,7 +143,8 @@ impl Capture {
             viewer: Arc::new(viewer),
             state,
             channels,
-            trace,
+            traces,
+            trace_order,
             lane_order,
             lanes,
             sidecar,
@@ -237,7 +249,8 @@ impl Capture {
 
     pub fn restore_view(&mut self, ctx: &egui::Context, previous: &Self) {
         self.state = previous.state.clone();
-        self.trace = previous.trace;
+        self.traces.clone_from(&previous.traces);
+        self.trace_order.clone_from(&previous.trace_order);
         self.lanes.clone_from(&previous.lanes);
         self.lane_order.clone_from(&previous.lane_order);
         if let Some((decoder, _)) = &previous.decode {
@@ -309,22 +322,25 @@ impl Capture {
             egui::ScrollArea::vertical()
                 .max_height(280.0)
                 .show(ui, |ui| {
-                    ui.label("Analog trace");
-                    let previous = self.trace;
-                    ui.radio_value(&mut self.trace, None, "None");
-                    for (index, channel) in self
-                        .channels
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, c)| analog(c.kind))
-                    {
-                        ui.radio_value(&mut self.trace, Some(index), &channel.name);
-                    }
-                    if previous != self.trace {
-                        self.state.y = Y::Fit;
+                    if !self.trace_order.is_empty() {
+                        ui.label("Analog and derived traces");
+                        self.traces = self
+                            .trace_order
+                            .iter()
+                            .filter_map(|&index| {
+                                let shown = self.traces.iter().find(|row| row.channel == index);
+                                let mut visible = shown.is_some();
+                                ui.checkbox(&mut visible, &self.channels[index].name);
+                                visible.then(|| {
+                                    shown.copied().unwrap_or_else(|| TraceState::new(index))
+                                })
+                            })
+                            .collect();
                     }
                     if !self.lane_order.is_empty() {
-                        ui.separator();
+                        if !self.trace_order.is_empty() {
+                            ui.separator();
+                        }
                         ui.label("Digital lanes");
                         self.lanes = self
                             .lane_order
@@ -373,7 +389,9 @@ impl Capture {
                 && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Home)))
         {
             self.state.window = ViewState::default().window;
-            self.state.y = Y::Fit;
+            for trace in &mut self.traces {
+                trace.y = Y::Fit;
+            }
         }
     }
 
@@ -423,11 +441,11 @@ impl Capture {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
-        if self.trace.is_none() && self.lanes.is_empty() {
+        if self.traces.is_empty() && self.lanes.is_empty() {
             ui.centered_and_justified(|ui| ui.label("Choose a channel to display."));
             return;
         }
-        let has_trace = self.trace.is_some();
+        let has_trace = !self.traces.is_empty();
         let strip_space = if has_trace {
             STRIP_HEIGHT + ui.spacing().item_spacing.y
         } else {
@@ -455,12 +473,12 @@ impl Capture {
                     }
                     _ => 0.0,
                 };
-                let graph = match self.trace {
-                    Some(trace) => Graph::new(&self.viewer, &mut self.state, palette, trace)
-                        .height(height - tracks - under),
-                    None => Graph::lanes_only(&self.viewer, &mut self.state, palette),
+                let mut graph =
+                    Graph::traces(&self.viewer, &mut self.state, palette, &mut self.traces)
+                        .lanes(&self.lanes);
+                if has_trace {
+                    graph = graph.height(height - tracks - under);
                 }
-                .lanes(&self.lanes);
                 if let Some((decode, state)) = &mut self.decode {
                     ui.add(graph.decoded(decode, state).panel(place));
                 } else {
@@ -481,6 +499,47 @@ mod tests {
     use std::time::{Duration, Instant};
 
     const CONTENT: &str = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
+
+    #[test]
+    fn stored_view_can_list_derived_traces_before_analog_traces() {
+        let recording = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/fixtures/energy.tickwave"
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = dir.path().join("view.toml");
+        fs::write(
+            &sidecar,
+            r#"format = "tickwave-annotations/1"
+recording_id = "blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326"
+
+[view]
+channels = ["P", "I", "DIO0"]
+start = 480000
+end = 1920000
+"#,
+        )
+        .unwrap();
+        let capture = Capture::open(&egui::Context::default(), recording, Some(sidecar)).unwrap();
+        assert_eq!(capture.annotation_failure(), None);
+        assert_eq!(capture.state.window, Window::At(480000..1920000));
+        assert_eq!(
+            capture
+                .traces
+                .iter()
+                .map(|t| capture.channels[t.channel].name.as_str())
+                .collect::<Vec<_>>(),
+            ["P", "I"]
+        );
+        assert_eq!(
+            capture
+                .lanes
+                .iter()
+                .map(|&c| capture.channels[c].name.as_str())
+                .collect::<Vec<_>>(),
+            ["DIO0"]
+        );
+    }
 
     #[test]
     fn adjacent_sidecar_loads_generated_markers_view_and_decoders() {

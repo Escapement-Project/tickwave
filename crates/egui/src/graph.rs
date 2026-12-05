@@ -1,5 +1,4 @@
-//! The graph: one analog trace, or none, DIO lanes under it on the same time axis, markers, the
-//! selection, and the gestures that move them.
+//! Analog traces and digital lanes on a shared time axis with markers and selection.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -36,6 +35,7 @@ pub(crate) const LABEL_TOP: f32 = 4.0;
 /// Room above and below the key's labels.
 const KEY_PAD: f32 = 3.0;
 const MIN_TRACE: f32 = 40.0;
+const MIN_NAMED_TRACE: f32 = 112.0;
 /// A zoom step's ease, in seconds: a decode view's tracks slide and fade over it too.
 pub(crate) const EASE: f64 = 0.15;
 /// How near a marker's line, in points, the pointer reads it.
@@ -55,9 +55,9 @@ pub struct Extras {
     pub successor_of: Option<MarkerCursor>,
 }
 
-/// An analog or derived channel's trace, with digital channels in lanes under it, or digital
-/// channels alone (`lanes_only`). It queries through its `Viewer` and draws the latest answer,
-/// mapped to the window on screen while a newer one is on the way.
+/// One or more analog or derived traces, with digital lanes under them, on a shared time axis.
+/// A graph can also draw digital lanes alone. It draws its `Viewer`'s latest answer, mapped to
+/// the window on screen while a newer one is on the way.
 ///
 /// Drag or scroll to move along time, ctrl-scroll or pinch to zoom it. A vertical drag or
 /// scroll past a 12-point detent takes Y off the fit and moves it, a drag on the value axis
@@ -80,6 +80,7 @@ pub struct Graph<'a> {
     state: &'a mut ViewState,
     palette: &'a Palette,
     trace: Option<usize>,
+    traces: &'a mut [TraceState],
     flag: Option<usize>,
     lanes: &'a [usize],
     include_zero: bool,
@@ -95,6 +96,19 @@ pub struct Graph<'a> {
     gutter: f32,
     probe: bool,
     flag_word: Option<&'a str>,
+}
+
+/// An analog or derived row's channel index and value scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TraceState {
+    pub channel: usize,
+    pub y: Y,
+}
+
+impl TraceState {
+    pub fn new(channel: usize) -> Self {
+        Self { channel, y: Y::Fit }
+    }
 }
 
 pub use escapement_tickwave_view::roles::Driven;
@@ -158,6 +172,7 @@ impl<'a> Graph<'a> {
             state,
             palette,
             trace: Some(trace),
+            traces: &mut [],
             flag: None,
             lanes: &[],
             include_zero: false,
@@ -183,6 +198,34 @@ impl<'a> Graph<'a> {
         Self {
             trace: None,
             ..Self::new(viewer, state, palette, 0)
+        }
+    }
+
+    /// Draw these analog or derived channels, in order, with an independent scale for each.
+    /// The first channel supplies the overview strip.
+    pub fn traces(
+        viewer: &'a Viewer,
+        state: &'a mut ViewState,
+        palette: &'a Palette,
+        traces: &'a mut [TraceState],
+    ) -> Self {
+        Self {
+            traces,
+            ..Self::lanes_only(viewer, state, palette)
+        }
+    }
+
+    fn trace_channels(&self) -> impl Iterator<Item = usize> + '_ {
+        self.trace
+            .into_iter()
+            .chain(self.traces.iter().map(|t| t.channel))
+    }
+
+    fn scale(&mut self, row: usize) -> &mut Y {
+        if self.trace.is_some() {
+            &mut self.state.y
+        } else {
+            &mut self.traces[row].y
         }
     }
 
@@ -311,6 +354,7 @@ pub(crate) struct Layout {
     /// Left of the plot: the value axis beside the trace, the lane names beside the lanes.
     pub gutter: Rect,
     pub plot: Rect,
+    pub traces: Vec<Rect>,
     pub lanes: Vec<Rect>,
     pub axis: Rect,
     /// A marker label's row.
@@ -359,9 +403,11 @@ pub struct Shown {
     /// Where the plot lies across the graph, in points: a track drawn under the graph on its
     /// time axis lines up with it.
     pub plot: Range<f32>,
-    /// Low, then high, in the trace's unit. A graph of lanes alone draws no value range: this is
-    /// the one a trace would start from.
+    /// Low, then high, in the first trace's unit. For lanes alone this is the range a trace
+    /// would start from.
     pub y: (f64, f64),
+    /// Value ranges of the trace rows, by channel, in their drawn order.
+    pub traces: Vec<(usize, (f64, f64))>,
     /// The columns the lanes were drawn in, from the answer held; none before one has come. A
     /// track bins its density in them, so a bin lies under the column it counts.
     pub grid: Option<Grid>,
@@ -383,6 +429,7 @@ impl Shown {
             window,
             plot,
             y: (0.0, 1.0),
+            traces: Vec::new(),
             grid: None,
             reading: None,
             #[cfg(test)]
@@ -390,6 +437,7 @@ impl Shown {
                 rect: Rect::NOTHING,
                 gutter: Rect::NOTHING,
                 plot: Rect::NOTHING,
+                traces: Vec::new(),
                 lanes: Vec::new(),
                 axis: Rect::NOTHING,
                 label_row: 0.0,
@@ -417,6 +465,7 @@ struct Memory {
     ease: Option<Ease>,
     /// Vertical travel while Y fits, toward the detent.
     travel: f32,
+    scale_row: Option<usize>,
     /// A pan's part of a tick not yet moved.
     pan: f64,
     /// Where a selection drag started.
@@ -485,9 +534,6 @@ impl Graph<'_> {
     fn layout(&self, ui: &mut Ui, facts: &Facts) -> Layout {
         let _span = tracing::debug_span!("layout").entered();
         let p = self.palette;
-        let unit = (self.trace)
-            .and_then(|t| facts.channels.get(t))
-            .map_or("", |c| c.unit.as_str());
         let measure = |text: String, font: &egui::FontId| {
             ui.painter()
                 .layout_no_wrap(text, font.clone(), p.ink_2)
@@ -496,10 +542,15 @@ impl Graph<'_> {
         };
         // As wide as the widest value label a unit can take, so the plot stays where it is as
         // the labels change; with no trace, as wide as the lanes' names.
-        let mut gutter = match self.trace {
-            Some(_) => measure(format!("{MINUS}888.888{NBSP}M{unit}"), &p.figures),
-            None => 0.0,
-        };
+        let mut gutter: f32 = 0.0;
+        for c in self.trace_channels() {
+            let info = facts.channels.get(c);
+            let unit = info.map_or("", |c| c.unit.as_str());
+            gutter = gutter.max(measure(format!("{MINUS}888.888{NBSP}M{unit}"), &p.figures));
+            if let Some(info) = info.filter(|_| self.trace.is_none()) {
+                gutter = gutter.max(measure(info.name.clone(), &p.labels));
+            }
+        }
         for &c in self.lanes {
             if let Some(info) = facts.channels.get(c) {
                 gutter = gutter.max(measure(info.name.clone(), &p.labels));
@@ -512,27 +563,43 @@ impl Graph<'_> {
             true => 0.0,
             false => label_row + 2.0 * KEY_PAD,
         };
-        let height = match self.trace {
-            Some(_) => self
-                .height
-                .unwrap_or_else(|| ui.available_height())
-                .max(MIN_TRACE + lanes + AXIS_HEIGHT + key),
-            // The markers' labels in their rows above the lanes, where there are markers.
-            None => {
-                let band = match facts.markers || !self.decoded.cited.is_empty() {
-                    true => LABEL_TOP + LABEL_ROWS as f32 * label_row,
-                    false => 0.0,
-                };
-                let least = band + lanes + AXIS_HEIGHT + key;
-                self.height.unwrap_or(least).max(least)
-            }
+        let count = self.trace_channels().count();
+        let marker_band = if facts.markers || !self.decoded.cited.is_empty() {
+            LABEL_TOP + LABEL_ROWS as f32 * label_row
+        } else {
+            0.0
         };
+        let least = if self.trace.is_some() {
+            MIN_TRACE
+        } else if count > 0 {
+            MIN_NAMED_TRACE.max(2.0 * marker_band + label_row) * count as f32
+        } else {
+            marker_band
+        } + lanes
+            + AXIS_HEIGHT
+            + key;
+        let height = self
+            .height
+            .unwrap_or_else(|| {
+                if count > 0 {
+                    ui.available_height()
+                } else {
+                    least
+                }
+            })
+            .max(least);
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         let plot = Rect::from_min_max(
             pos2(rect.left() + gutter, rect.top()),
             pos2(rect.right(), rect.bottom() - lanes - AXIS_HEIGHT - key),
         );
+        let traces = (0..count)
+            .map(|i| {
+                let edge = |i| egui::lerp(plot.y_range(), i as f32 / count as f32);
+                Rect::from_min_max(pos2(plot.left(), edge(i)), pos2(plot.right(), edge(i + 1)))
+            })
+            .collect();
         let lanes = (0..self.lanes.len())
             .map(|i| {
                 let top = plot.bottom() + i as f32 * LANE_HEIGHT;
@@ -553,37 +620,52 @@ impl Graph<'_> {
             }),
             rect,
             plot,
+            traces,
             lanes,
             label_row,
         }
     }
 
-    /// The trace's value range as drawn over `view`, and the fit it would have.
-    fn y(
+    fn trace_range(
         &self,
-        trace: Option<&Trace>,
+        row: usize,
+        trace: &draw::TraceRow<'_>,
         view: &View,
         layout: &Layout,
         facts: &Facts,
         before: Option<&Shown>,
     ) -> ((f64, f64), Option<(f64, f64)>) {
-        let rows = match facts.markers || !self.decoded.cited.is_empty() {
-            true => LABEL_ROWS,
-            false => 0,
+        let rows = if row == 0 && (facts.markers || !self.decoded.cited.is_empty()) {
+            LABEL_ROWS
+        } else {
+            0
         };
-        let fit = trace.and_then(|t| t.fit(view)).map(|raw| {
+        let fit = trace.data.as_ref().and_then(|t| t.fit(view)).map(|raw| {
             fitted(
                 raw,
                 self.include_zero,
                 rows,
                 layout.label_row,
-                layout.plot.height(),
+                trace.rect.height(),
             )
         });
-        let y = match self.state.y {
+        let (scale, previous) = if self.trace.is_some() {
+            (self.state.y, before.map(|s| s.y))
+        } else {
+            (
+                self.traces[row].y,
+                before.and_then(|shown| {
+                    shown
+                        .traces
+                        .iter()
+                        .find(|(c, _)| *c == trace.channel)
+                        .map(|(_, y)| *y)
+                }),
+            )
+        };
+        let y = match scale {
             Y::Fixed { low, high } => (low, high),
-            // With nothing in view, the range stays where it was.
-            Y::Fit => fit.or(before.map(|s| s.y)).unwrap_or(if self.include_zero {
+            Y::Fit => fit.or(previous).unwrap_or(if self.include_zero {
                 (0.0, 1.0)
             } else {
                 (-1.0, 1.0)
@@ -593,11 +675,11 @@ impl Graph<'_> {
     }
 
     fn limits(
-        &self,
+        channel: usize,
         facts: &Facts,
         whole: (f64, f64),
     ) -> escapement_tickwave_view::scale::ScaleLimits {
-        let channel = self.trace.and_then(|t| facts.channels.get(t));
+        let channel = facts.channels.get(channel);
         let resolution = match channel.and_then(|c| c.resolution) {
             Some(Resolution::Code { scale, .. }) => {
                 Some((scale.num() as f64 / scale.den() as f64).abs())
@@ -695,27 +777,6 @@ impl Graph<'_> {
         }
     }
 
-    /// The value range moved by `by` points down, its content following.
-    fn y_moved(
-        &mut self,
-        y: (f64, f64),
-        by: f32,
-        layout: &Layout,
-        facts: &Facts,
-        whole: (f64, f64),
-    ) {
-        let per = (y.1 - y.0) / f64::from(layout.plot.height().max(1.0));
-        let r = move_range(
-            ValueRange { lo: y.0, hi: y.1 },
-            f64::from(by) * per,
-            &self.limits(facts, whole),
-        );
-        self.state.y = Y::Fixed {
-            low: r.lo,
-            high: r.hi,
-        };
-    }
-
     #[expect(
         clippy::too_many_arguments,
         reason = "a frame's gestures read all of it"
@@ -724,26 +785,18 @@ impl Graph<'_> {
         &mut self,
         ui: &Ui,
         response: &Response,
-        axis: &Response,
-        layout: &Layout,
+        plot: Rect,
         (view, target): (&View, &View),
-        y: (f64, f64),
-        fit: Option<(f64, f64)>,
-        facts: &Facts,
+        live: bool,
         extent: Option<&Range<i64>>,
         memory: &mut Memory,
-    ) {
-        let whole = fit.unwrap_or(y);
-        if response.double_clicked() {
-            self.state.y = Y::Fit;
-            memory.travel = 0.0;
-        }
+    ) -> Vec2 {
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let over = response.contains_pointer();
         if over && let Some(p) = pointer {
             let factor = ui.input(|i| i.zoom_delta_2d().x);
             if factor != 1.0 {
-                self.zoom(target, p.x, factor, facts.live, extent);
+                self.zoom(target, p.x, factor, live, extent);
             }
         }
         let scroll = if over {
@@ -753,7 +806,7 @@ impl Graph<'_> {
         };
         let panning = response.dragged_by(PointerButton::Primary) && !self.state.select_mode;
         if self.state.select_mode && response.dragged_by(PointerButton::Primary) {
-            let clamp = |x: f32| x.clamp(layout.plot.left(), layout.plot.right());
+            let clamp = |x: f32| x.clamp(plot.left(), plot.right());
             let tick = |x: f32| view.tick(clamp(x)).round() as i64;
             if response.drag_started() || memory.anchor.is_none() {
                 memory.anchor = ui.input(|i| i.pointer.press_origin()).map(|p| tick(p.x));
@@ -782,68 +835,84 @@ impl Graph<'_> {
         if delta.x != 0.0 {
             self.pan(target, delta.x, memory);
         }
-        if response.double_clicked() || self.trace.is_none() {
-            return;
-        }
-        match self.state.y {
-            Y::Fit => {
-                if !panning && scroll == Vec2::ZERO {
-                    memory.travel = 0.0;
-                } else if delta.y.abs() > delta.x.abs() {
-                    memory.travel += delta.y;
-                    if memory.travel.abs() > DETENT {
-                        let travel = std::mem::take(&mut memory.travel);
-                        self.y_moved(y, travel, layout, facts, whole);
-                    }
+        delta
+    }
+
+    fn scale_gesture(
+        trace: &draw::TraceRow<'_>,
+        scale: &mut Y,
+        fit: Option<(f64, f64)>,
+        facts: &Facts,
+        travel: &mut f32,
+        delta: Vec2,
+        axis_drag: Option<(f32, f32)>,
+    ) {
+        let y = trace.y;
+        let by = match *scale {
+            Y::Fit if delta.y.abs() > delta.x.abs() => {
+                *travel += delta.y;
+                if travel.abs() > DETENT {
+                    std::mem::take(travel)
+                } else {
+                    0.0
                 }
             }
+            Y::Fit => 0.0,
             Y::Fixed { .. } => {
-                memory.travel = 0.0;
-                if delta.y != 0.0 {
-                    self.y_moved(y, delta.y, layout, facts, whole);
-                }
+                *travel = 0.0;
+                delta.y
             }
+        };
+        if by != 0.0 {
+            let per = (y.1 - y.0) / f64::from(trace.rect.height().max(1.0));
+            let limits = Self::limits(trace.channel, facts, fit.unwrap_or(y));
+            let r = move_range(
+                ValueRange { lo: y.0, hi: y.1 },
+                f64::from(by) * per,
+                &limits,
+            );
+            *scale = Y::Fixed {
+                low: r.lo,
+                high: r.hi,
+            };
         }
-        if axis.dragged_by(PointerButton::Primary)
-            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        if let Some((origin, dy)) = axis_drag
+            && dy != 0.0
         {
-            let dy = axis.drag_delta().y;
-            if dy != 0.0 {
-                // Down zooms in, about where the drag started, as egui_plot's axis drag does for a
-                // slow drag; finite however far one frame moves.
-                let factor = (-0.02 * f64::from(dy)).exp();
-                let now = match self.state.y {
-                    Y::Fixed { low, high } => (low, high),
-                    Y::Fit => y,
-                };
-                let at = now.0
-                    + f64::from(layout.plot.bottom() - origin.y) / f64::from(layout.plot.height())
-                        * (now.1 - now.0);
-                let r = zoom_range(
-                    ValueRange {
-                        lo: now.0,
-                        hi: now.1,
-                    },
-                    at,
-                    factor,
-                    &self.limits(facts, whole),
-                );
-                self.state.y = Y::Fixed {
-                    low: r.lo,
-                    high: r.hi,
-                };
-            }
+            let limits = Self::limits(trace.channel, facts, fit.unwrap_or(y));
+            let factor = (-0.02 * f64::from(dy)).exp();
+            let now = match *scale {
+                Y::Fixed { low, high } => (low, high),
+                Y::Fit => y,
+            };
+            let at = now.0
+                + f64::from(trace.rect.bottom() - origin) / f64::from(trace.rect.height())
+                    * (now.1 - now.0);
+            let r = zoom_range(
+                ValueRange {
+                    lo: now.0,
+                    hi: now.1,
+                },
+                at,
+                factor,
+                &limits,
+            );
+            *scale = Y::Fixed {
+                low: r.lo,
+                high: r.hi,
+            };
         }
     }
 
     fn request(&self, columns: u32, facts: &Facts) -> Request {
-        let mut channels: Vec<usize> = self.trace.into_iter().collect();
+        let mut channels: Vec<usize> = self.trace_channels().collect();
+        let first = channels.first().copied();
         channels.extend_from_slice(self.lanes);
         // The flag's columns too, undrawn, where the probe gives its word: a column of the
         // trace too crowded for single samples reads the word where any of its samples is
         // flagged.
         if let Some(f) = self.flag.filter(|_| self.probe && self.flag_word.is_some())
-            && self.trace.is_some()
+            && first.is_some()
             && !channels.contains(&f)
         {
             channels.push(f);
@@ -862,8 +931,11 @@ impl Graph<'_> {
             now: self.now.filter(|_| following),
             columns,
             channels,
-            flags: (self.trace.zip(self.flag)).into_iter().collect(),
-            strip: self.trace.map(|t| (t, columns)),
+            flags: self
+                .trace_channels()
+                .filter_map(|t| self.flag.map(|f| (t, f)))
+                .collect(),
+            strip: first.map(|t| (t, columns)),
             fallbacks: self.lanes.iter().map(|&l| (l, columns)).collect(),
             selection: self.state.selection.clone(),
             markers,
@@ -912,16 +984,27 @@ impl Widget for Graph<'_> {
         let (held, asking) = self.viewer.held_asking();
         let layout = self.layout(ui, &facts);
         let mut response = ui.interact(layout.rect, id, Sense::click_and_drag());
-        let value_axis = match self.trace {
-            Some(_) => ui
-                .interact(layout.gutter, id.with("value axis"), Sense::drag())
-                .on_hover_and_drag_cursor(CursorIcon::ResizeVertical),
-            None => ui.interact(layout.gutter, id.with("value axis"), Sense::hover()),
-        };
+        let value_axes: Vec<_> = (layout.traces.iter().zip(self.trace_channels()))
+            .map(|(rect, channel)| {
+                let gutter = Rect::from_min_max(
+                    pos2(layout.gutter.left(), rect.top()),
+                    pos2(layout.gutter.right(), rect.bottom()),
+                );
+                ui.interact(gutter, id.with(("value axis", channel)), Sense::drag())
+                    .on_hover_and_drag_cursor(CursorIcon::ResizeVertical)
+            })
+            .collect();
         let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         let before = (self.state.window.clone(), self.state.selection.clone());
         let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
-        let trace = (held.as_ref().zip(self.trace)).and_then(|(h, t)| Trace::of(h, t));
+        let mut traces: Vec<_> = (self.trace_channels().zip(&layout.traces))
+            .map(|(channel, &rect)| draw::TraceRow {
+                channel,
+                rect,
+                y: (0.0, 1.0),
+                data: held.as_ref().and_then(|h| Trace::of(h, channel)),
+            })
+            .collect();
         let time = ui.input(|i| i.time);
         // The host set a window other than the one the ease is going to: it jumps there.
         if memory
@@ -937,25 +1020,58 @@ impl Widget for Graph<'_> {
             self.state.window.resolve(extent.as_ref(), self.now),
             layout.plot,
         );
-        let (y, fit) = self.y(
-            trace.as_ref(),
-            &view,
-            &layout,
-            &facts,
-            memory.shown.as_ref(),
-        );
-        self.gestures(
+        let delta = self.gestures(
             ui,
             &response,
-            &value_axis,
-            &layout,
+            layout.plot,
             (&view, &target),
-            y,
-            fit,
-            &facts,
+            facts.live,
             extent.as_ref(),
             &mut memory,
         );
+        let axis_drag = value_axes.iter().position(|axis| axis.dragged());
+        let origin = ui.input(|i| i.pointer.press_origin());
+        let pointer_row = || {
+            ui.input(|i| {
+                let pointer = if response.dragged() {
+                    origin
+                } else {
+                    i.pointer.hover_pos()
+                };
+                pointer.and_then(|p| layout.traces.iter().position(|r| r.contains(p)))
+            })
+        };
+        let active = axis_drag.or(self.trace.map(|_| 0)).or_else(pointer_row);
+        let active_channel = active.map(|i| traces[i].channel);
+        if memory.scale_row != active_channel {
+            memory.travel = 0.0;
+            memory.scale_row = active_channel;
+        }
+        if let Some(i) = active.filter(|_| response.double_clicked()) {
+            *self.scale(i) = Y::Fit;
+            memory.travel = 0.0;
+        } else if let Some(i) = active.filter(|_| axis_drag.is_some() || delta.y != 0.0) {
+            let trace = &mut traces[i];
+            let (y, fit) =
+                self.trace_range(i, trace, &view, &layout, &facts, memory.shown.as_ref());
+            trace.y = y;
+            let axis = axis_drag
+                .map(|j| &value_axes[j])
+                .filter(|axis| axis.dragged_by(PointerButton::Primary))
+                .zip(origin)
+                .map(|(axis, origin)| (origin.y, axis.drag_delta().y));
+            Self::scale_gesture(
+                trace,
+                self.scale(i),
+                fit,
+                &facts,
+                &mut memory.travel,
+                delta,
+                axis,
+            );
+        } else if !response.dragged() && delta == Vec2::ZERO {
+            memory.travel = 0.0;
+        }
         if self.state.window != before.0 {
             memory.ease = (self.zoomed && self.motion).then(|| Ease {
                 from: view.window.clone(),
@@ -965,13 +1081,11 @@ impl Widget for Graph<'_> {
         }
 
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
-        let (y, _) = self.y(
-            trace.as_ref(),
-            &view,
-            &layout,
-            &facts,
-            memory.shown.as_ref(),
-        );
+        for (i, trace) in traces.iter_mut().enumerate() {
+            trace.y = self
+                .trace_range(i, trace, &view, &layout, &facts, memory.shown.as_ref())
+                .0;
+        }
         let live = facts.live.then(|| self.live_rect(ui, &layout));
         if let Some(rect) = live {
             self.live_toggle(ui, id, rect, &view);
@@ -981,11 +1095,11 @@ impl Widget for Graph<'_> {
         let probing = tracing::debug_span!("probe").entered();
         let hover = ui
             .input(|i| i.pointer.hover_pos())
-            .filter(|p| layout.rect.contains(*p));
+            .filter(|p| layout.rect.intersect(ui.clip_rect()).contains(*p));
         // The marker whose tooltip shows: the only one asked for a tooltip, so it is the one lit.
         let marker = (hover.zip(held.as_ref())).and_then(|(p, h)| marker_at(p, h, &view, &layout));
         let pointer = hover.filter(|_| self.probe);
-        let pointer = pointer.filter(|_| !response.dragged() && !value_axis.dragged());
+        let pointer = pointer.filter(|_| !response.dragged() && axis_drag.is_none());
         if memory.viewer != self.viewer.id() {
             (memory.rest, memory.measured) = (None, None);
             memory.viewer = self.viewer.id();
@@ -1003,7 +1117,7 @@ impl Widget for Graph<'_> {
             let measured = memory.measured.as_ref();
             let flag = (self.flag, self.flag_word.filter(|_| self.flag.is_some()));
             probe::read(
-                p, &layout, &view, h, self.trace, self.lanes, &facts, flag, measured,
+                p, &layout, &view, h, &traces, self.lanes, &facts, flag, measured,
             )
         });
         self.rest(ui, &mut memory, probed.as_mut(), held.as_ref(), time);
@@ -1053,12 +1167,11 @@ impl Widget for Graph<'_> {
             &draw::Frame {
                 layout: &layout,
                 view: &view,
-                y,
+                traces: &traces,
+                named_traces: self.trace.is_none(),
                 palette: self.palette,
                 facts: &facts,
                 held: held.as_ref(),
-                channel: self.trace,
-                trace: trace.as_ref(),
                 lanes: self.lanes,
                 selection: self.state.selection.as_ref(),
                 lit: self.lit.as_ref(),
@@ -1093,19 +1206,19 @@ impl Widget for Graph<'_> {
             let _span = tracing::debug_span!("reading").entered();
             let visible = layout.rect.intersect(ui.clip_rect());
             // The trace's ranges under a reading across [x0, x1], as y spans.
+            let trace = match probed.row {
+                probe::Row::Trace(i) => traces.get(i),
+                probe::Row::Lane(_) => None,
+            };
             let band = |x0: f32, x1: f32| -> Vec<(f32, f32)> {
-                let Some(t) = trace.as_ref() else {
+                let Some((row, t)) = trace.and_then(|r| r.data.as_ref().map(|t| (r, t))) else {
                     return Vec::new();
                 };
                 let (a, b) = (view.tick(x0).floor() as i64, view.tick(x1).ceil() as i64);
-                let at = |v: f64| {
-                    layout.plot.bottom() - ((v - y.0) / (y.1 - y.0)) as f32 * layout.plot.height()
-                };
                 (t.ranges(&(a..b.max(a + 1))).into_iter())
-                    .map(|(lo, hi)| (at(hi), at(lo)))
+                    .map(|(lo, hi)| (row.y_at(hi), row.y_at(lo)))
                     .collect()
             };
-            let trace_row = self.trace.is_some();
             // The marker's tooltip as the last frame showed it, which the reading keeps clear of.
             let tooltip = marker.and_then(|i| {
                 let w = id.with(("marker", i));
@@ -1117,7 +1230,7 @@ impl Widget for Graph<'_> {
                     .flatten()
             });
             let (rect, on_one) = probe::place(
-                size, one_size, probed, tall, p, &layout, trace_row, visible, live, tooltip, band,
+                size, one_size, probed, tall, p, &layout, visible, live, tooltip, band,
             );
             let galleys = if on_one { one } else { many };
             probe::paint(ui, id, probed, galleys, rect, visible, self.palette);
@@ -1128,7 +1241,24 @@ impl Widget for Graph<'_> {
         }
         memory.shown = Some(Shown {
             reading: probed.map(|x| x.reading),
-            y,
+            y: traces.first().map_or_else(
+                || {
+                    let y = match self.state.y {
+                        Y::Fixed { low, high } => (low, high),
+                        Y::Fit => memory.shown.as_ref().map_or(
+                            if self.include_zero {
+                                (0.0, 1.0)
+                            } else {
+                                (-1.0, 1.0)
+                            },
+                            |s| s.y,
+                        ),
+                    };
+                    ordered(y)
+                },
+                |t| t.y,
+            ),
+            traces: traces.iter().map(|r| (r.channel, r.y)).collect(),
             grid: held.as_ref().map(|h| h.answer.grid),
             window: view.window.clone(),
             plot: layout.plot.left()..layout.plot.right(),

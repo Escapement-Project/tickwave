@@ -41,7 +41,7 @@ use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Answer, Bytes};
 
 use crate::graph::{Shown, shown};
-use crate::{Extras, Graph, Palette, Strip, ViewState, Viewer};
+use crate::{Extras, Graph, Palette, Strip, TraceState, ViewState, Viewer};
 
 /// Ticks a second: a microsecond each.
 pub const SECOND: i64 = 1_000_000;
@@ -448,6 +448,7 @@ pub struct Host {
     pub palette: Palette,
     /// None for a graph of lanes alone.
     pub trace: Option<usize>,
+    pub traces: Vec<TraceState>,
     pub flag: Option<usize>,
     pub lanes: Vec<usize>,
     pub include_zero: bool,
@@ -506,6 +507,7 @@ pub fn harness_sized(
         state,
         palette: palette(),
         trace: Some(I),
+        traces: Vec::new(),
         flag: Some(UNDER),
         lanes: LANES.to_vec(),
         include_zero: true,
@@ -544,6 +546,9 @@ pub fn harness_sized(
                 )
                 .collect();
             let graph = match host.trace {
+                _ if !host.traces.is_empty() => {
+                    Graph::traces(viewer, &mut host.state, &host.palette, &mut host.traces)
+                }
                 Some(t) => Graph::new(viewer, &mut host.state, &host.palette, t),
                 None => Graph::lanes_only(viewer, &mut host.state, &host.palette),
             };

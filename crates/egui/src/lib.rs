@@ -1,7 +1,7 @@
 //! tickwave's native renderer: a recording drawn with egui through the view core.
 //!
 //! A `Viewer` opens a recording, finished or still being written, and answers queries on a thread
-//! of its own. A `Graph` draws one analog trace with digital lanes under it, and a `Strip` the
+//! of its own. A `Graph` draws analog traces with digital lanes under them, and a `Strip` the
 //! whole recording small; both turn the reader's gestures into changes of the host's
 //! `ViewState`. Every colour and font comes from the host's `Palette`.
 //!
@@ -34,7 +34,7 @@ pub use decode::{
     Place, Progress, Reached, UNDER, WINDOW_ITEMS_AT_MOST,
 };
 pub use escapement_tickwave_view as view;
-pub use graph::{DecodedPaint, Driven, Extras, Graph, Shown};
+pub use graph::{DecodedPaint, Driven, Extras, Graph, Shown, TraceState};
 pub use palette::Palette;
 pub use probe::Reading;
 pub use state::{ViewState, Window, Y};

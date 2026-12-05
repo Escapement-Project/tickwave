@@ -23,7 +23,7 @@ reader's computer.
 | `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
 | `crates/decode-wasm` | protocol decoding compiled to WASM, for the browser's decode worker: a recording's analyses as `crates/present` runs them, read by byte range, answering a view's windows and its side panel |
 | `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, and the web's readouts, times, value scale, time axis and point probes |
-| `crates/egui` | the native renderer: a recording drawn with egui through `crates/view`, as a graph of a trace and digital lanes with a strip of the whole recording under it, for verge's desktop app; with its `decode` feature, protocol decoders' items as tracks under the graph, and a side panel for the one selected |
+| `crates/egui` | the native renderer: draws analog traces and digital lanes through `crates/view`, with an overview strip. The `decode` feature adds protocol tracks and a panel for inspecting decoded items. |
 | `crates/viewer` | `tickwave-viewer`, the native desktop app for opening captures |
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
 | `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them, SWD's sessions stacked on SWD, and a clock's sessions and bursts on any channel |
@@ -114,8 +114,11 @@ target/release/tickwave-viewer web/fixtures/energy.tickwave
 ```
 
 Start without a path to open a capture from the window. Drop a file onto the window or use
-Open (Ctrl+O). Use Channels to pick the analog trace and the digital lanes. Ctrl-scroll over the
-waveform to zoom, drag to move through time, and press Home or Fit capture to see the whole recording.
+Open (Ctrl+O). Use Channels to show or hide analog traces, derived traces and digital lanes.
+The rows share a time axis. Ctrl-scroll over a waveform to zoom in time, or drag to pan.
+Drag a trace's value axis to zoom its scale. Double-click the trace to fit its scale to the
+visible values. The first visible trace supplies the overview. Press Home or choose Fit capture
+to see the whole recording and fit every visible scale.
 The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the
 capture, including its JSONL files and stored starting view. Use Open annotations or
 `tickwave-viewer --annotations notes.toml capture.tickwave` to choose another sidecar.

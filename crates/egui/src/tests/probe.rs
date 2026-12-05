@@ -2099,7 +2099,6 @@ fn a_reading_beside_the_pointer_takes_the_side_away_from_a_markers_tooltip() {
             false,
             p,
             &layout,
-            true,
             layout.rect,
             None,
             tooltip,
@@ -2151,6 +2150,7 @@ fn placing() -> crate::graph::Layout {
         rect: r(0.0, 0.0, 1000.0, 384.0),
         gutter: r(0.0, 0.0, 100.0, 384.0),
         plot: r(100.0, 0.0, 1000.0, 300.0),
+        traces: vec![r(100.0, 0.0, 1000.0, 300.0)],
         lanes: vec![
             r(100.0, 300.0, 1000.0, 330.0),
             r(100.0, 330.0, 1000.0, 360.0),
@@ -2198,7 +2198,6 @@ fn placed_in(
         tall,
         p,
         layout,
-        true,
         visible,
         None,
         None,
@@ -2214,7 +2213,7 @@ fn a_reading_beside_the_pointer_keeps_the_cursors_room_on_either_side() {
     use crate::probe::Row;
     let layout = placing();
     let (plot, lane) = (layout.plot, layout.lanes[0]);
-    for (row, rect, tall) in [(Row::Trace, plot, true), (Row::Lane(0), lane, false)] {
+    for (row, rect, tall) in [(Row::Trace(0), plot, true), (Row::Lane(0), lane, false)] {
         let y = rect.center().y;
         // Mid-plot: to the left. By the plot's left edge, with no room there: to the right.
         let mid = Pos2::new(500.0, y);
@@ -2263,7 +2262,7 @@ fn a_tall_rows_reading_keeps_to_the_part_of_the_row_on_screen() {
     );
     let p = Pos2::new(500.0, 110.0);
     let r = placed_in(
-        &probed_in(Row::Trace, plot, p.x),
+        &probed_in(Row::Trace(0), plot, p.x),
         true,
         p,
         &layout,
@@ -2301,6 +2300,7 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
         rect: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1000.0, 54.0)),
         gutter: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(100.0, 54.0)),
         plot: Rect::from_min_max(Pos2::new(100.0, 0.0), Pos2::new(1000.0, 0.0)),
+        traces: vec![],
         lanes: vec![Rect::from_min_max(
             Pos2::new(100.0, 0.0),
             Pos2::new(1000.0, 30.0),
@@ -2314,9 +2314,8 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
     let probed = probed_in(Row::Lane(0), one.lanes[0], p.x);
     let (size, wide) = (egui::vec2(100.0, 40.0), egui::vec2(200.0, 20.0));
     let none = |_: f32, _: f32| Vec::new();
-    let (r, on_one) = crate::probe::place(
-        size, wide, &probed, false, p, &one, false, cut, None, None, none,
-    );
+    let (r, on_one) =
+        crate::probe::place(size, wide, &probed, false, p, &one, cut, None, None, none);
     assert!(on_one, "over the axis, on one line");
     assert!(cut.contains_rect(r), "{r:?} in {cut:?}");
     // Wider than what shows: its left edge on what shows's.

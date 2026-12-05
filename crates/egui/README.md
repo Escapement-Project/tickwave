@@ -1,9 +1,10 @@
 # escapement-tickwave-egui
 
 This is tickwave's native renderer, which draws a recording with egui, through the view core. A
-`Graph` draws one analog trace with digital lanes under it on the same time axis, or digital lanes
-alone when you make it with `Graph::lanes_only`. A `Strip` draws the whole recording small under the
-graph. Both draw what a `Viewer` answers.
+`Graph::new` draws one analog trace using the host's `ViewState::y`. Use `Graph::traces` to draw
+several analog or derived rows, each with a `TraceState` for its own scale. Digital lanes share
+the same time axis, and `Graph::lanes_only` draws them on their own. A `Strip` draws the first
+trace over the whole recording. Both widgets draw what a `Viewer` answers.
 
 ## Adding it
 

@@ -724,6 +724,61 @@ fn a_drag_on_the_value_axis_zooms_y_about_where_it_started() {
 }
 
 #[test]
+fn trace_rows_keep_separate_value_scales_and_share_time() {
+    let (mut h, _) = showing(fixture().write(), at(5 * SECOND..10 * SECOND), true);
+    let power = viewer(&h).recording(|r| r.channel("P").unwrap());
+    h.state_mut().traces = [0, I, power].map(TraceState::new).into();
+    h.state_mut().lanes = vec![DIO3];
+    wait(&mut h);
+    let before = drawn(&h);
+    assert_eq!(
+        before.traces.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
+        [0, I, power]
+    );
+    let [voltage, current, product] = before.layout.traces[..] else {
+        panic!("three trace rows");
+    };
+    let x = voltage.center().x;
+    for (rect, channel) in [(voltage, 0), (current, I), (product, power)] {
+        assert!(!vertices_of(&h, rect, palette().trace.unwrap()).is_empty());
+        h.event(egui::Event::PointerMoved(Pos2::new(x, rect.center().y)));
+        h.step();
+        let reading = drawn(&h).reading.unwrap();
+        assert_eq!(reading.channel, channel);
+        assert_eq!(reading.tick, 7_500_000);
+    }
+
+    let from = Pos2::new(before.layout.gutter.center().x, current.center().y);
+    drag(&mut h, from, vec2(0.0, 30.0), 3);
+    let after = drawn(&h);
+    assert_eq!(after.window, before.window);
+    assert_eq!(after.traces[0], before.traces[0]);
+    assert_ne!(after.traces[1], before.traces[1]);
+    assert_eq!(after.traces[2], before.traces[2]);
+
+    drag(&mut h, product.center(), vec2(60.0, 0.0), 3);
+    let panned = drawn(&h);
+    assert!(panned.window.start < before.window.start);
+    assert_eq!(panned.traces[1], after.traces[1]);
+    h.event(egui::Event::Zoom(2.0));
+    h.step();
+    let zoomed = drawn(&h);
+    assert!(zoomed.window.end - zoomed.window.start < panned.window.end - panned.window.start);
+
+    h.state_mut().state.select_mode = true;
+    let from = voltage.left_top() + vec2(voltage.width() * 0.25, voltage.height() * 0.5);
+    let to = product.left_top() + vec2(product.width() * 0.75, product.height() * 0.5);
+    drag(&mut h, from, to - from, 3);
+    let selected = drawn(&h);
+    assert_eq!(selected.window, zoomed.window);
+    let span = selected.window.end - selected.window.start;
+    let selection = h.state().state.selection.as_ref().unwrap();
+    assert!((selection.start - (selected.window.start + span / 4)).abs() <= 1);
+    assert!((selection.end - (selected.window.start + span * 3 / 4)).abs() <= 1);
+    assert_eq!(selected.traces[1], after.traces[1]);
+}
+
+#[test]
 fn a_lane_shades_its_gaps_and_what_it_cannot_resolve() {
     // DIO3 high for 2 ms of every 10, with its edges lost from 5.0013 s to 5.0057 s.
     let mut cap = Capture::new(1000, 20_000, noisy);

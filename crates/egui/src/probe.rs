@@ -18,6 +18,7 @@ use escapement_tickwave_view::{
     AnalogColumns, ChannelInfo, Crowded, Drawn, Point, Resolution, SpanEdges,
 };
 
+use crate::draw::TraceRow;
 use crate::graph::{Layout, View};
 use crate::palette::Palette;
 use crate::viewer::{Facts, Held, Measure, Measured};
@@ -61,10 +62,10 @@ pub struct Reading {
     pub measuring: bool,
 }
 
-/// A row of the graph: the trace, or a lane by its place under it.
+/// A row by its position among the traces or digital lanes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Row {
-    Trace,
+    Trace(usize),
     Lane(usize),
 }
 
@@ -108,12 +109,12 @@ pub(crate) struct Probed {
 }
 
 /// The row at `p`, if any: the trace's plot, or a lane, across the plot's width.
-pub(crate) fn row_at(p: Pos2, layout: &Layout, trace: bool) -> Option<(Row, Rect)> {
+fn row_at(p: Pos2, layout: &Layout) -> Option<(Row, Rect)> {
     if p.x < layout.plot.left() || p.x >= layout.plot.right() {
         return None;
     }
-    if trace && layout.plot.contains(p) {
-        return Some((Row::Trace, layout.plot));
+    if let Some(i) = layout.traces.iter().position(|r| r.contains(p)) {
+        return Some((Row::Trace(i), layout.traces[i]));
     }
     let i = layout.lanes.iter().position(|r| r.contains(p))?;
     Some((Row::Lane(i), layout.lanes[i]))
@@ -222,15 +223,15 @@ pub(crate) fn read(
     layout: &Layout,
     view: &View,
     held: &Held,
-    trace: Option<usize>,
+    traces: &[TraceRow<'_>],
     lanes: &[usize],
     facts: &Facts,
     flag: (Option<usize>, Option<&str>),
     measured: Option<&Measured>,
 ) -> Option<Probed> {
-    let (row, rect) = row_at(p, layout, trace.is_some())?;
+    let (row, rect) = row_at(p, layout)?;
     let channel = match row {
-        Row::Trace => trace?,
+        Row::Trace(i) => traces.get(i)?.channel,
         Row::Lane(i) => *lanes.get(i)?,
     };
     let info = facts.channels.get(channel)?;
@@ -636,7 +637,7 @@ pub(crate) fn tall(row: Rect, tallest: f32) -> bool {
 /// one side.
 pub(crate) fn tallest(ui: &Ui, row: Row, flag_word: Option<&str>, palette: &Palette) -> f32 {
     let lines: Vec<String> = match row {
-        Row::Trace => std::iter::once("0")
+        Row::Trace(_) => std::iter::once("0")
             .chain(flag_word)
             .map(str::to_owned)
             .collect(),
@@ -667,7 +668,6 @@ pub(crate) fn place(
     tall: bool,
     p: Pos2,
     layout: &Layout,
-    trace: bool,
     visible: Rect,
     live: Option<Rect>,
     tooltip: Option<Rect>,
@@ -724,11 +724,9 @@ pub(crate) fn place(
             return (keep(Rect::from_min_size(pos2(x, y), size)), false);
         }
     }
-    let rows: Vec<Rect> = (trace.then_some(plot).into_iter())
-        .chain(layout.lanes.iter().copied())
-        .collect();
-    let top = rows.first().map_or(row.top(), |r| r.top());
-    let bottom = rows.last().map_or(row.bottom(), |r| r.bottom());
+    let mut rows = layout.traces.iter().chain(&layout.lanes);
+    let top = rows.next().map_or(row.top(), |r| r.top());
+    let bottom = rows.next_back().map_or(row.bottom(), |r| r.bottom());
     let below = row.center().y <= (top + bottom) / 2.0;
     // Across, `w` wide, short of `right`.
     let across = |w: f32, right: f32| {
@@ -757,7 +755,7 @@ pub(crate) fn place(
         };
         y.map(|y| Rect::from_min_size(pos2(x, y), size))
     };
-    if rows.len() > 1
+    if layout.traces.len() + layout.lanes.len() > 1
         || (row.top() - layout.rect.top()).max(layout.rect.bottom() - row.bottom()) >= size.y + GAP
     {
         if let Some(r) = beside(size) {

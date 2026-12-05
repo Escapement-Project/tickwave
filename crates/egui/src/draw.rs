@@ -250,17 +250,29 @@ fn part(c: &Columns, from: i64, to: i64, clip: bool, out: &mut Vec<Piece>) {
     }
 }
 
+pub(crate) struct TraceRow<'a> {
+    pub channel: usize,
+    pub rect: Rect,
+    pub y: (f64, f64),
+    pub data: Option<Trace<'a>>,
+}
+
+impl TraceRow<'_> {
+    pub fn y_at(&self, value: f64) -> f32 {
+        let (lo, hi) = self.y;
+        self.rect.bottom() - ((value - lo) / (hi - lo)) as f32 * self.rect.height()
+    }
+}
+
 /// What a frame draws from.
 pub(crate) struct Frame<'a> {
     pub layout: &'a Layout,
     pub view: &'a View,
-    pub y: (f64, f64),
+    pub traces: &'a [TraceRow<'a>],
+    pub named_traces: bool,
     pub palette: &'a Palette,
     pub facts: &'a Facts,
     pub held: Option<&'a Held>,
-    /// The trace's channel; None for a graph of lanes alone.
-    pub channel: Option<usize>,
-    pub trace: Option<&'a Trace<'a>>,
     pub lanes: &'a [usize],
     pub selection: Option<&'a Range<i64>>,
     /// A span pointed at elsewhere, washed and edged.
@@ -289,12 +301,6 @@ pub(crate) struct Frame<'a> {
 }
 
 impl Frame<'_> {
-    fn y_at(&self, v: f64) -> f32 {
-        let plot = self.layout.plot;
-        let (lo, hi) = self.y;
-        plot.bottom() - ((v - lo) / (hi - lo)) as f32 * plot.height()
-    }
-
     /// The part of the plot and the lanes the graph draws over.
     fn field(&self) -> Rect {
         let l = self.layout;
@@ -1050,14 +1056,19 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     };
     let plot = ui.painter().with_clip_rect(l.plot);
     let pens = Pens::of(f);
-    if let Some(c) = f.channel {
-        let _span = tracing::debug_span!("trace").entered();
-        let ink = trace(f, px, &plot);
-        let cut = stretches(f, &pens, c, l.plot);
+    for row in f
+        .traces
+        .iter()
+        .filter(|row| row.rect.intersects(ui.clip_rect()))
+    {
+        let _span = tracing::debug_span!("trace", channel = row.channel).entered();
+        let plot = ui.painter().with_clip_rect(row.rect);
+        let ink = trace(f, row, px, &plot);
+        let cut = stretches(f, &pens, row.channel, row.rect);
         let dashed = cut.iter().any(|(_, pen)| pen.dash.is_some());
         let measured = Measured::of(&ink, cut.len(), dashed);
         let _span = tracing::debug_span!("tessellate").entered();
-        paint_row(ui, l.plot, &cut, &[(ink, measured)], |_| 0);
+        paint_row(ui, row.rect, &cut, &[(ink, measured)], |_| 0);
     }
     for (&c, rect) in f.lanes.iter().zip(&l.lanes) {
         let _span = tracing::debug_span!("lane", channel = c).entered();
@@ -1094,8 +1105,11 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     if let Some((lane, mark)) = &f.mark {
         crate::probe::paint_mark(ui, mark, *lane, f.view, p);
     }
-    if let Some((x, spot)) = f.spot {
-        crate::probe::paint_spot(ui, spot, x, |v| f.y_at(v), l.plot, p);
+    if let Some((x, spot)) = f.spot
+        && let Some((crate::probe::Row::Trace(i), _)) = f.probed
+    {
+        let row = &f.traces[i];
+        crate::probe::paint_spot(ui, spot, x, |v| row.y_at(v), row.rect, p);
     }
     {
         let _span = tracing::debug_span!("markers").entered();
@@ -1186,18 +1200,35 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
             p.ink_2,
         ));
     }
-    let unit = (f.channel)
-        .and_then(|c| f.facts.channels.get(c))
-        .map_or("", |c| c.unit.as_str());
-    // A graph of lanes alone has no value axis.
-    let marks = f.channel.and_then(|_| {
-        range_marks(ValueRange {
-            lo: f.y.0,
-            hi: f.y.1,
-        })
-    });
-    if let Some(m) = marks {
+    for (i, row) in f.traces.iter().enumerate() {
+        let rect = row.rect;
+        if rect.bottom() < ui.clip_rect().top() || rect.top() > ui.clip_rect().bottom() {
+            continue;
+        }
+        let info = f.facts.channels.get(row.channel);
         let right = l.gutter.right() - 6.0;
+        if i > 0 {
+            painter.line_segment([rect.left_top(), rect.right_top()], hair);
+        }
+        if f.named_traces
+            && let Some(info) = info
+        {
+            let read = matches!(f.probed, Some((crate::probe::Row::Trace(j), _)) if j == i);
+            labels.push((
+                info.name.clone(),
+                pos2(right, rect.center().y),
+                Align2::RIGHT_CENTER,
+                p.labels.clone(),
+                if read { p.ink } else { p.ink_2 },
+            ));
+        }
+        let Some(m) = range_marks(ValueRange {
+            lo: row.y.0,
+            hi: row.y.1,
+        }) else {
+            continue;
+        };
+        let unit = info.map_or("", |info| info.unit.as_str());
         let texts = format_marks(m.top, m.bottom, m.place, unit);
         for (value, text, align, nudge) in [
             (m.top, texts.as_ref().map(|t| &t.0), Align2::RIGHT_TOP, 1.0),
@@ -1208,8 +1239,8 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
                 -1.0,
             ),
         ] {
-            let y = f.y_at(value);
-            painter.line_segment([pos2(l.plot.left(), y), pos2(l.plot.right(), y)], hair);
+            let y = row.y_at(value);
+            painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], hair);
             if let Some(text) = text {
                 labels.push((
                     text.clone(),
@@ -1241,16 +1272,23 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
 
 /// The trace's band fills, its lines and its dots, as tints of the colour each stretch draws in,
 /// with the lost time shaded under them.
-fn trace(f: &Frame, px: f32, plot: &egui::Painter) -> Ink {
+fn trace(f: &Frame, row: &TraceRow<'_>, px: f32, plot: &egui::Painter) -> Ink {
     let p = f.palette;
     let mut ink = Ink::default();
-    let Some(t) = f.trace else {
+    let Some(t) = &row.data else {
         return ink;
     };
     let w = &f.view.window;
-    shade_lost(plot, f.view, f.layout.plot, t.lost(w), px, p);
+    shade_lost(plot, f.view, row.rect, t.lost(w), px, p);
     let mut chain = 0;
-    bands(&t.pieces(w), f.view, |v| f.y_at(v), p, &mut ink, &mut chain);
+    bands(
+        &t.pieces(w),
+        f.view,
+        |v| row.y_at(v),
+        p,
+        &mut ink,
+        &mut chain,
+    );
     if let Some(points) = t.samples {
         let mut line = Vec::new();
         let mut drawing: Option<(Tint, i64, f32)> = None;
@@ -1267,7 +1305,7 @@ fn trace(f: &Frame, px: f32, plot: &egui::Painter) -> Ink {
             let (x0, x1, y) = (
                 f.view.x(s.tick as f64),
                 f.view.x(s.end as f64),
-                f.y_at(s.value),
+                row.y_at(s.value),
             );
             let joined = s.joined && drawing.is_some_and(|(_, end, _)| end == s.tick);
             match drawing {
@@ -1299,7 +1337,7 @@ fn trace(f: &Frame, px: f32, plot: &egui::Painter) -> Ink {
         if shown > 0 && f.view.width / shown as f32 >= DOT_SPACING {
             for s in points.iter().filter(|s| !s.value.is_nan()) {
                 ink.dots.push((
-                    pos2(f.view.x(s.tick as f64), f.y_at(s.value)),
+                    pos2(f.view.x(s.tick as f64), row.y_at(s.value)),
                     Tint::trace(p, s.flagged),
                 ));
             }
