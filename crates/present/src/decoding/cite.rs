@@ -8,6 +8,8 @@
 //! settings that has passed it; pending where no such result has reached its anchor yet; and
 //! missing where one has, with no item at the citation.
 
+use std::ops::Range;
+
 use super::{Record, Running};
 use escapement_tickwave_decode::{AnalysisId, Host, Id, Item, Span, Tick, WindowId};
 use escapement_tickwave_view::format::annotations::{Annotation, Citation, Pending};
@@ -21,14 +23,21 @@ pub struct Cite {
     /// the analyses bound.
     at: Result<(usize, Id), String>,
     pub state: Cited,
-    /// The window chain deriving its item from a checkpoint of the record, and the span it asks
-    /// for.
+    /// The window chain deriving its item and the span it reads.
     deriving: Option<(WindowId, Span)>,
     /// A citation a page watches (`Running::watch`) rather than an alias of the sidecar: resolved
     /// as one, and drawn nowhere.
     watched: bool,
+    late_read: LateRead,
     /// Whether it may have changed since `take_changed` last said.
     changed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LateRead {
+    Off,
+    Requested,
+    Finished,
 }
 
 impl Cite {
@@ -124,6 +133,7 @@ impl Running {
                 state: Cited::Pending("not resolved yet".into()),
                 deriving: None,
                 watched: false,
+                late_read: LateRead::Off,
                 changed: true,
             })
             .collect();
@@ -153,10 +163,46 @@ impl Running {
             state: Cited::Pending("not resolved yet".into()),
             deriving: None,
             watched: true,
+            late_read: LateRead::Off,
             changed: false,
         });
         self.link_cites();
         true
+    }
+
+    /// Ask the worker to resolve an item by citation. Returns true for a new request.
+    pub fn request_citation(&mut self, citation: &str) -> Result<bool, String> {
+        if self.cites.iter().any(|c| c.alias.citation == citation) {
+            return Ok(false);
+        }
+        self.find(citation)?;
+        let new = self.watch(citation);
+        if new && let Some(cite) = self.cites.last_mut() {
+            cite.late_read = LateRead::Requested;
+        }
+        Ok(new)
+    }
+
+    /// The span, lane and item for a citation the view watches or a sidecar names.
+    pub fn citation_target(
+        &self,
+        citation: &str,
+    ) -> Result<Option<(Range<i64>, usize, Id)>, String> {
+        let Some(cite) = self.cites.iter().find(|c| c.alias.citation == citation) else {
+            return Ok(None);
+        };
+        match &cite.state {
+            Cited::Current { marker, .. } => {
+                let (lane, item) = cite.at.clone()?;
+                Ok(Some((
+                    marker.start..marker.end.unwrap_or(marker.start),
+                    lane,
+                    item,
+                )))
+            }
+            Cited::Pending(_) => Ok(None),
+            Cited::Missing(why) => Err(why.clone()),
+        }
     }
 
     /// Links each alias to the lane of the analysis it cites, and has each such analysis's forward
@@ -198,6 +244,9 @@ impl Running {
                 self.host.retire(w);
             }
             c.state = Cited::Pending("not resolved yet".into());
+            if c.late_read == LateRead::Finished {
+                c.late_read = LateRead::Requested;
+            }
             c.changed = true;
         }
     }
@@ -269,7 +318,8 @@ impl Running {
             Err(why) => return Cited::Missing(why.clone()),
         };
         // From the record, resolved once until a change starts it again.
-        if matches!(self.cites[c].state, Cited::Current { record: true, .. })
+        if self.cites[c].late_read == LateRead::Finished
+            || matches!(self.cites[c].state, Cited::Current { record: true, .. })
             || (matches!(self.cites[c].state, Cited::Missing(_)) && self.checkpoints_of(k))
         {
             return self.cites[c].state.clone();
@@ -284,11 +334,22 @@ impl Running {
         }
         // None before the record's first checkpoint, with the chain's pass under way.
         if self.checkpoints_of(k)
-            && let Some(state) = (self.windowed(c, k, id)).or_else(|| self.derived(c, k, id))
+            && let Some(state) = (self.windowed(c, k, id)).or_else(|| self.derived(c, k, id, true))
         {
             return state;
         }
-        self.passed(c, k, id)
+        let state = self.passed(c, k, id);
+        if self.cites[c].late_read == LateRead::Requested
+            && matches!(state, Cited::Missing(_))
+            && !self.checkpoints_of(k)
+        {
+            let recovered = self.derived(c, k, id, false).unwrap_or(state);
+            if !matches!(recovered, Cited::Pending(_)) {
+                self.cites[c].late_read = LateRead::Finished;
+            }
+            return recovered;
+        }
+        state
     }
 
     /// Whether lane `k`'s chain takes the record's checkpoints.
@@ -324,12 +385,28 @@ impl Running {
     /// where the chain holds no such item. An item still open across the window's end is derived
     /// again over a window twice as long. None where the anchor lies before the record's first
     /// checkpoint and the chain isn't held at its start, so only its pass gives the item.
-    fn derived(&mut self, c: usize, k: usize, id: Id) -> Option<Cited> {
+    fn derived(&mut self, c: usize, k: usize, id: Id, record: bool) -> Option<Cited> {
         let a = self.lanes[k].id;
-        let pending = || Cited::Pending("deriving it from the decode record's checkpoint".into());
+        let pending = || {
+            Cited::Pending(
+                if record {
+                    "deriving it from the decode record's checkpoint"
+                } else {
+                    "reading its span again under these settings"
+                }
+                .into(),
+            )
+        };
         let Some((w, span)) = self.cites[c].deriving else {
-            let (_, span) = self.derive_due(&self.cites[c])?;
-            return match self.derive_cited(k, span) {
+            let span = if record {
+                self.derive_due(&self.cites[c])?.1
+            } else {
+                Span {
+                    start: id.anchor,
+                    end: id.anchor.saturating_add(self.window.max(1)),
+                }
+            };
+            return match self.derive_item(k, span, record) {
                 Ok(Some(w)) => {
                     self.cites[c].deriving = Some((w, span));
                     Some(pending())
@@ -347,15 +424,20 @@ impl Running {
         if !self.host.window_settled(w) {
             return Some(pending());
         }
-        if let Record::Read { reading, .. } = &self.record {
+        if record && let Record::Read { reading, .. } = &self.record {
             reading.close_summaries(&mut self.host, w);
         }
         let items = self.host.window_run(w, a)?.store().items();
         let state = match items.get(&id) {
-            Some(item) if item.end.is_some() => Some(self.current(c, k, item, &[items], true)),
+            Some(item) if item.end.is_some() => Some(self.current(c, k, item, &[items], record)),
             Some(_) => None,
             None => Some(Cited::Missing(
-                "deriving it from the decode record found no item at it".into(),
+                if record {
+                    "deriving it from the decode record found no item at it"
+                } else {
+                    "reading its span again found no item at it"
+                }
+                .into(),
             )),
         };
         self.host.retire(w);
@@ -368,13 +450,34 @@ impl Running {
             start: span.start,
             end: (span.end).saturating_add(span.end.saturating_sub(span.start)),
         };
-        match self.derive_cited(k, longer) {
+        match self.derive_item(k, longer, record) {
             Ok(Some(again)) => {
                 self.cites[c].deriving = Some((again, longer));
                 Some(pending())
             }
             _ => None,
         }
+    }
+
+    fn derive_item(
+        &mut self,
+        k: usize,
+        span: Span,
+        record: bool,
+    ) -> Result<Option<WindowId>, String> {
+        if record {
+            return self.derive_cited(k, span);
+        }
+        let root = self.lanes[self.lanes[k].root].id;
+        let derived = self
+            .host
+            .derive(root, span)
+            .map_err(|why| why.to_string())?;
+        if derived.provisional {
+            self.host.retire(derived.window);
+            return Ok(None);
+        }
+        Ok(Some(derived.window))
     }
 
     /// Derives `span` of lane `k`'s chain from the record's latest checkpoint before its start, or
@@ -583,6 +686,12 @@ impl Running {
     pub fn alias_at(&self, i: usize) -> Option<(Marker, (String, String), Aliased)> {
         let c = self.cites.get(i).filter(|c| !c.watched)?;
         Some((self.marker_of(c), line_of(c), self.aliased_of(c)))
+    }
+
+    /// The annotation and its resolution state at this index in the sidecar's aliases.
+    pub fn aliased_at(&self, i: usize) -> Option<Aliased> {
+        let c = self.cites.get(i).filter(|c| !c.watched)?;
+        Some(self.aliased_of(c))
     }
 
     /// The aliases of the sidecar's that may have changed in `cited_markers`, `cited_lines` or

@@ -10,7 +10,7 @@
 use crate::dialog::{Configured, Dialog, DialogState, Stack};
 use crate::graph::{CitedLook, CitedMarker, DecodedPaint, EASE, Graph, Shown};
 use crate::palette::{Palette, mix};
-use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans};
+use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans, Tab};
 use crate::state::Window;
 use crate::track::{self, Track, decoder_roles, driver_paints, track_height};
 use egui::emath::TSTransform;
@@ -23,7 +23,7 @@ use escapement_tickwave_decode::AnalysisId;
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_present::Kept;
 use escapement_tickwave_present::decoding::Open;
-use escapement_tickwave_present::decoding::cite::{Look, Marker};
+use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::model::Ratio;
 use std::collections::BTreeMap;
@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{JoinHandle, Thread};
 use std::time::Instant;
 
+pub use escapement_tickwave_present::decoding::cite::{Aliased, Look};
 pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
@@ -234,6 +235,51 @@ impl Decode {
         }
     }
 
+    /// Annotation aliases that changed since the host last read them. Returns `None` while
+    /// there is no bound decode. The first call after each bind includes every alias.
+    pub fn take_alias_changes(&self) -> Option<Vec<Aliased>> {
+        let mut inner = self.lock();
+        let Phase::Running(running) = &mut inner.phase else {
+            return None;
+        };
+        Some(
+            running
+                .take_changed()
+                .into_iter()
+                .filter_map(|index| running.aliased_at(index))
+                .collect(),
+        )
+    }
+
+    /// Select a decoded citation once it resolves and return its span on the recording's axis.
+    /// `Ok(None)` means the worker is still reading it.
+    pub fn select_citation(
+        &self,
+        state: &mut DecodeState,
+        citation: &str,
+    ) -> Result<Option<Range<i64>>, String> {
+        let (requested, target) = match &mut self.lock().phase {
+            Phase::Running(running) => (
+                running.request_citation(citation)?,
+                running.citation_target(citation)?,
+            ),
+            Phase::Binding => return Ok(None),
+            Phase::Refused(why) => return Err(why.clone()),
+            Phase::Released => return Err("the decoder has been released".into()),
+        };
+        if requested {
+            self.wake();
+        }
+        if let Some((span, lane, item)) = target {
+            state.panel.selected = Some((lane, item));
+            state.panel.tab = Tab::Selected;
+            state.panel.collapsed = false;
+            Ok(Some(span))
+        } else {
+            Ok(None)
+        }
+    }
+
     /// What the checkpoints hold now, in bytes.
     pub fn checkpoint_bytes(&self) -> usize {
         let g = self.lock();
@@ -355,7 +401,8 @@ fn work(
             ctx.request_repaint();
             repainted = Instant::now();
         }
-        if !ran {
+        // Resolving a citation can enqueue a derive after the last runnable turn.
+        if !ran && !drawn {
             ctx.request_repaint();
             std::thread::park();
         }

@@ -123,6 +123,20 @@ Opening annotations is read-only.
 
 Decoder settings from the active sidecar open with the capture. Use Decoders to add an
 analysis. Select a decoded item in its track to inspect it in the Selected, List and Text panel.
+Each tab's menu can save the same data it copies. List and Text save TSV files, and
+Selected saves the item's details and citation as text.
+
+Open Annotations to search by label or ID. Select a row to jump to it, and use Previous
+and Next to step through annotations of the same kind. Decoded aliases join that order
+once they resolve. Enter an exact annotation ID or decoded citation and choose Go to open it.
+
+```sh
+tickwave-viewer --at first-read capture.tickwave
+tickwave-viewer --window '377.09 ms..377.25 ms' capture.tickwave
+```
+
+The window accepts ticks or times with units. Give both options to open the target in that
+window.
 
 With the CLI installed, run `tickwave open --native capture.tickwave`. Place
 `tickwave-viewer` beside `tickwave` or on PATH. The launcher works with any CLI build,

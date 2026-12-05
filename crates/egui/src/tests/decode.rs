@@ -885,6 +885,7 @@ fn an_analysis_labelled_apart_from_its_id_is_cited_by_its_id() {
     let cite = escapement_tickwave_decode::citation("wire", &all.definition(swd).schema, &item.id);
     let mut decoded = DecodeState::default();
     decoded.panel.selected = Some((0, item.id));
+    decoded.panel.enable_export(true);
     let mut h = Harness::builder()
         .with_size(egui::vec2(1400.0, 700.0))
         .build_ui_state(
@@ -947,6 +948,10 @@ fn an_analysis_labelled_apart_from_its_id_is_cited_by_its_id() {
         "the tab copied as text: {text}"
     );
     assert!(!text.contains("SWD/"), "the tab copied as text: {text}");
+    super::from_menu(&mut h, 0, "Save item as text…");
+    let export = h.state_mut().decoded.panel.take_export().unwrap();
+    assert_eq!(export.filename, "decoded-item.txt");
+    assert_eq!(export.text, text);
 }
 
 /// Pictures of the decoded graph: SWD and ADIv5 under SWCLK and SWDIO, zoomed in to the first

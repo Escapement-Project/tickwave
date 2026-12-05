@@ -153,6 +153,33 @@ pub enum Tab {
     Text,
 }
 
+/// Text to save after the panel has drawn.
+#[derive(Clone, Debug)]
+pub struct Export {
+    pub filename: &'static str,
+    pub text: String,
+}
+
+enum Output {
+    Copy,
+    Save,
+}
+
+impl Output {
+    fn write(
+        self,
+        ctx: &egui::Context,
+        export: &mut Option<Export>,
+        filename: &'static str,
+        text: String,
+    ) {
+        match self {
+            Self::Copy => ctx.copy_text(text),
+            Self::Save => *export = Some(Export { filename, text }),
+        }
+    }
+}
+
 /// What the panel shows and keeps between frames. Its host owns it, as it owns a graph's
 /// `ViewState`: it passes the selection to its tracks, sets it from `Track::clicked`, and passes
 /// `lit` to its tracks and graph.
@@ -185,15 +212,35 @@ pub struct PanelState {
     pub(crate) span: Option<Spanned>,
     /// The reader asked to zoom to the selected item; its host takes it.
     pub(crate) frame: bool,
+    export_enabled: bool,
+    export: Option<Export>,
 }
 
 impl PanelState {
+    /// Show file export commands when the host can save an export.
+    pub fn enable_export(&mut self, enabled: bool) {
+        self.export_enabled = enabled;
+    }
+
+    pub fn take_export(&mut self) -> Option<Export> {
+        self.export.take()
+    }
+
+    fn output_menu(&self, ui: &mut Ui, copy: &str, save: &str) -> Option<Output> {
+        if ui.button(copy).clicked() {
+            return Some(Output::Copy);
+        }
+        (self.export_enabled && ui.button(save).clicked()).then_some(Output::Save)
+    }
+
     /// Lets go of what it read of each analysis and what it selected: for analyses bound anew,
     /// whose places no longer hold the same ones.
     pub(crate) fn forget(&mut self) {
         *self = PanelState {
             tab: self.tab,
             collapsed: self.collapsed,
+            export_enabled: self.export_enabled,
+            export: self.export.take(),
             ..PanelState::default()
         };
     }
@@ -382,7 +429,7 @@ impl<'a> Panel<'a> {
             .unwrap_or(0)
             .min(last);
         let schema = self.analyses[listed].schema;
-        let mut copy = false;
+        let mut output = None;
         let mut spans = self.spans.take();
         // A span decoded for another analysis than the one listed now: decoded again for this one.
         if let (Some(span), Some(spans)) = (self.state.span.as_mut(), spans.as_mut())
@@ -413,7 +460,9 @@ impl<'a> Panel<'a> {
             self.kinds(ui, listed, schema);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button(self.text("⋯"), |ui| {
-                    copy = ui.button("Copy the rows").clicked();
+                    output = self
+                        .state
+                        .output_menu(ui, "Copy the rows", "Save rows as TSV…");
                 })
                 .response
                 .on_hover_text("More for the List");
@@ -458,7 +507,7 @@ impl<'a> Panel<'a> {
         let shown = index.shown(&hidden, self.state.conditions);
         let total = shown.len();
         let kinds = schema.kinds.len().saturating_sub(hidden.len()) > 1;
-        if copy {
+        if let Some(output) = output {
             let an = &self.analyses[listed];
             let items = store.items();
             let (map, timebase) = (&an.map, self.timebase);
@@ -469,7 +518,7 @@ impl<'a> Panel<'a> {
                 .chain(rows)
                 .map(|l| l + "\n")
                 .collect();
-            ui.ctx().copy_text(text);
+            output.write(ui.ctx(), &mut self.state.export, "decoded-rows.tsv", text);
         }
         if let Some(none) = list_empty(true, total, span, counted) {
             ui.label(self.quiet(none));
@@ -723,7 +772,7 @@ impl<'a> Panel<'a> {
         let chosen = (self.state.texted.filter(held))
             .or(self.state.selected.map(|(a, _)| a).filter(held))
             .unwrap_or(first);
-        let mut copy = false;
+        let mut output = None;
         ui.horizontal_wrapped(|ui| {
             if texted.len() > 1 {
                 let mut to = chosen;
@@ -742,7 +791,9 @@ impl<'a> Panel<'a> {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button(self.text("⋯"), |ui| {
-                    copy = ui.button("Copy the text").clicked();
+                    output = self
+                        .state
+                        .output_menu(ui, "Copy the text", "Save text as TSV…");
                 })
                 .response
                 .on_hover_text("More for the Text");
@@ -750,11 +801,13 @@ impl<'a> Panel<'a> {
         });
         ui.separator();
         let index = &self.state.indexes[chosen];
-        if copy && index.read() {
+        if let Some(output) = output
+            && index.read()
+        {
             let text: String = (index.lines().iter())
                 .map(|l| format!("{}\t{}\n", self.time(chosen, l.start), l.text))
                 .collect();
-            ui.ctx().copy_text(text);
+            output.write(ui.ctx(), &mut self.state.export, "decoded-text.tsv", text);
         }
         if let Some(none) = text_empty(index.read(), index.lines().len()) {
             ui.label(self.quiet(none));
@@ -830,8 +883,9 @@ impl<'a> Panel<'a> {
     }
 
     fn selected_tab(&mut self, ui: &mut Ui, lit: &mut Option<Span>, go: &mut Option<(usize, Id)>) {
+        let analyses = self.analyses;
         let found = self.state.selected.and_then(|(a, id)| {
-            let item = self.analyses.get(a)?.store.items().get(&id)?;
+            let item = analyses.get(a)?.store.items().get(&id)?;
             Some((a, item))
         });
         let Some((a, item)) = found else {
@@ -886,7 +940,7 @@ impl<'a> Panel<'a> {
 
     /// The selected item in full: whether the reader asked to zoom to it.
     fn show(
-        &self,
+        &mut self,
         ui: &mut Ui,
         a: usize,
         item: &Item,
@@ -914,8 +968,16 @@ impl<'a> Panel<'a> {
                 if ui.button("Copy the citation").clicked() {
                     ui.ctx().copy_text(cite.clone());
                 }
-                if ui.button("Copy as text").clicked() {
-                    ui.ctx().copy_text(sel.as_text());
+                if let Some(output) =
+                    self.state
+                        .output_menu(ui, "Copy as text", "Save item as text…")
+                {
+                    output.write(
+                        ui.ctx(),
+                        &mut self.state.export,
+                        "decoded-item.txt",
+                        sel.as_text(),
+                    );
                 }
                 if ui.button("Zoom to it").clicked() {
                     frame = true;

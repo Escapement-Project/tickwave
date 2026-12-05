@@ -18,6 +18,4 @@ escapement-tickwave-decode = { version = "0.2.0", path = "../decode", default-fe
 escapement-tickwave-decoders = { version = "0.2.0", path = "../decoders", features = ["recipe"] }
 escapement-tickwave-egui = { path = "../egui", default-features = false, version = "0.2.0", features = ["decode"] }
 rfd = "0.18.0"
-
-[dev-dependencies]
 tempfile = "3.27.0"

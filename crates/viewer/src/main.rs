@@ -1,16 +1,22 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod capture;
+mod navigation;
 mod sidecar;
 mod style;
 
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use capture::{Capture, filename};
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_egui::panel::Export;
+use escapement_tickwave_egui::view::time::TimeSpec;
+use navigation::{OpenAt, parse_window};
+use std::ops::Range;
 
 const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
@@ -25,6 +31,12 @@ struct Args {
     /// Open with this annotation sidecar.
     #[arg(long, requires = "capture")]
     annotations: Option<PathBuf>,
+    /// Open at an annotation ID or decoded citation.
+    #[arg(long, requires = "capture", value_name = "ID")]
+    at: Option<String>,
+    /// Open at START..END in ticks or with time units.
+    #[arg(long, requires = "capture", value_parser = parse_window, value_name = "START..END")]
+    window: Option<Range<TimeSpec>>,
 }
 
 struct Opening {
@@ -37,6 +49,7 @@ struct App {
     palettes: [Palette; 2],
     capture: Option<Capture>,
     opening: Option<Opening>,
+    saving: Option<Receiver<Result<(), String>>>,
     error: Option<String>,
 }
 
@@ -46,15 +59,24 @@ impl App {
             palettes: style::install(ctx)?,
             capture: None,
             opening: None,
+            saving: None,
             error: None,
         };
         if let Some(path) = args.capture {
-            app.open(ctx, path, args.annotations);
+            app.open(
+                ctx,
+                path,
+                args.annotations,
+                OpenAt {
+                    id: args.at,
+                    window: args.window,
+                },
+            );
         }
         Ok(app)
     }
 
-    fn open(&mut self, ctx: &Context, path: PathBuf, annotations: Option<PathBuf>) {
+    fn open(&mut self, ctx: &Context, path: PathBuf, annotations: Option<PathBuf>, target: OpenAt) {
         let replace_annotations = self.capture.is_some() && annotations.is_some();
         let (send, result) = mpsc::channel();
         let worker_path = path.clone();
@@ -63,7 +85,12 @@ impl App {
         match std::thread::Builder::new()
             .name("tickwave open".into())
             .spawn(move || {
-                let _ = send.send(Capture::open(&worker_ctx, worker_path, annotations));
+                let result =
+                    Capture::open(&worker_ctx, worker_path, annotations).map(|mut capture| {
+                        capture.open_at(&worker_ctx, target);
+                        capture
+                    });
+                let _ = send.send(result);
                 worker_ctx.request_repaint();
             }) {
             Ok(_) => {
@@ -90,7 +117,7 @@ impl App {
             dialog = dialog.set_directory(parent);
         }
         if let Some(path) = dialog.pick_file() {
-            self.open(ui.ctx(), path, None);
+            self.open(ui.ctx(), path, None, OpenAt::default());
         }
     }
 
@@ -105,13 +132,77 @@ impl App {
         }
         let path = capture.path.clone();
         if let Some(sidecar) = dialog.pick_file() {
-            self.open(ui.ctx(), path, Some(sidecar));
+            self.open(ui.ctx(), path, Some(sidecar), OpenAt::default());
         }
     }
+
+    fn save_export(&mut self, ctx: &Context, frame: &eframe::Frame, export: Export) {
+        let mut dialog = rfd::FileDialog::new()
+            .set_parent(frame)
+            .set_title("Save decoded data")
+            .set_file_name(export.filename);
+        dialog = if export.filename.ends_with(".tsv") {
+            dialog.add_filter("Tab-separated values", &["tsv"])
+        } else {
+            dialog.add_filter("Text", &["txt"])
+        };
+        if let Some(parent) = self
+            .capture
+            .as_ref()
+            .and_then(|capture| capture.path.parent())
+        {
+            dialog = dialog.set_directory(parent);
+        }
+        let Some(path) = dialog.save_file() else {
+            return;
+        };
+        let (send, receive) = mpsc::channel();
+        let ctx = ctx.clone();
+        let worker = std::thread::Builder::new()
+            .name("tickwave export".into())
+            .spawn(move || {
+                let result = write_export(&path, &export.text)
+                    .map_err(|why| format!("Could not save {}: {why}", filename(&path)));
+                let _ = send.send(result);
+                ctx.request_repaint();
+            });
+        match worker {
+            Ok(_) => {
+                self.error = None;
+                self.saving = Some(receive);
+            }
+            Err(why) => self.error = Some(format!("Could not start the export: {why}")),
+        }
+    }
+
+    fn poll_export(&mut self) {
+        let Some(saving) = &self.saving else { return };
+        match saving.try_recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(problem)) => self.error = Some(problem),
+            Err(TryRecvError::Disconnected) => {
+                self.error = Some("The export writer stopped.".into())
+            }
+            Err(TryRecvError::Empty) => return,
+        }
+        self.saving = None;
+    }
+}
+
+fn write_export(path: &Path, text: &str) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    let mut file = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
+    file.write_all(text.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
 }
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.poll_export();
         let Some(opening) = &self.opening else { return };
         let result = match opening.result.try_recv() {
             Ok(result) => result,
@@ -142,6 +233,9 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        if let Some(capture) = &mut self.capture {
+            capture.poll_navigation();
+        }
         let dropped = ui.input(|input| {
             input
                 .raw
@@ -160,7 +254,7 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(16, 8)),
             )
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let shortcut_text = ctx.format_shortcut(&OPEN);
                     pick = ui
                         .add_enabled(self.opening.is_none(), egui::Button::new("Open…"))
@@ -173,16 +267,17 @@ impl eframe::App for App {
                         )
                         .clicked();
                     ui.separator();
-                    ui.add_enabled_ui(self.capture.is_some(), |ui| {
-                        if let Some(capture) = &mut self.capture {
-                            capture.controls(ui);
-                        } else {
+                    if let Some(capture) = &mut self.capture {
+                        capture.controls(ui);
+                    } else {
+                        ui.add_enabled_ui(false, |ui| {
                             let _ = ui.button("Channels");
                             let _ = ui.button("Decoders");
+                            let _ = ui.button("Annotations");
                             let _ = ui.button("Select");
                             let _ = ui.button("Fit capture");
-                        }
-                    });
+                        });
+                    }
 
                     if let Some(opening) = &self.opening {
                         ui.add(
@@ -201,12 +296,16 @@ impl eframe::App for App {
                             .truncate(),
                         )
                         .on_hover_text(error);
+                    } else if let Some(status) =
+                        self.capture.as_ref().and_then(Capture::navigation_status)
+                    {
+                        ui.add(egui::Label::new(status).truncate());
                     }
                 });
             });
         if self.opening.is_none() {
             if let Some(path) = dropped {
-                self.open(&ctx, path, None);
+                self.open(&ctx, path, None, OpenAt::default());
             } else if pick || shortcut {
                 self.pick(ui, frame);
             } else if pick_annotations {
@@ -214,11 +313,15 @@ impl eframe::App for App {
             }
         }
 
+        if let Some(capture) = &mut self.capture {
+            capture.annotation_panel(ui);
+        }
         let palette = &self.palettes[usize::from(ctx.theme() == egui::Theme::Dark)];
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.surface).inner_margin(16))
             .show(ui, |ui| {
                 if let Some(capture) = &mut self.capture {
+                    capture.enable_export(self.saving.is_none() && self.opening.is_none());
                     capture.show(ui, palette);
                 } else {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
@@ -231,6 +334,11 @@ impl eframe::App for App {
                 }
             });
         style::focus_ring(&ctx, palette.ink);
+        if self.saving.is_none()
+            && let Some(export) = self.capture.as_mut().and_then(Capture::take_export)
+        {
+            self.save_export(&ctx, frame, export);
+        }
     }
 }
 
@@ -253,4 +361,26 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, args)?))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_replaces_a_file_and_cleans_up_if_the_rename_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("decode.tsv");
+        write_export(&destination, "time\tlabel\n").unwrap();
+        write_export(&destination, "1 µs\tread\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(destination).unwrap(),
+            "1 µs\tread\n"
+        );
+        let directory = dir.path().join("directory");
+        std::fs::create_dir(&directory).unwrap();
+        assert!(write_export(&directory, "ignored").is_err());
+        assert!(directory.is_dir());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
 }

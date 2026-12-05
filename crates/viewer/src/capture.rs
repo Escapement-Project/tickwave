@@ -5,13 +5,14 @@ use std::sync::Arc;
 use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_egui::panel::Panel;
+use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::{Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
     Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Strip, UNDER, ViewState, Viewer,
     Window, Y,
 };
 
+use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
 use crate::sidecar::Sidecar;
 
 const STRIP_HEIGHT: f32 = 64.0;
@@ -20,7 +21,7 @@ const DECODE_CACHE_BYTES: usize = 64 << 20;
 
 pub struct Capture {
     pub path: PathBuf,
-    viewer: Viewer,
+    viewer: Arc<Viewer>,
     state: ViewState,
     channels: Vec<ChannelInfo>,
     trace: Option<usize>,
@@ -30,6 +31,12 @@ pub struct Capture {
     annotation_problem: Option<String>,
     decode_problem: Option<String>,
     decode: Option<(Decode, DecodeState)>,
+    navigation: Navigation,
+    target: Option<DestinationRequest>,
+    citation: Option<String>,
+    keep_window: bool,
+    navigation_problem: Option<String>,
+    length: i64,
 }
 
 fn analog(kind: ChannelKind) -> bool {
@@ -118,9 +125,10 @@ impl Capture {
             }
             Err(error) => (Recipe::default(), Some(error.to_string())),
         });
+        let length = viewer.recording(|r| r.length());
         let mut capture = Self {
             path,
-            viewer,
+            viewer: Arc::new(viewer),
             state,
             channels,
             trace,
@@ -130,11 +138,102 @@ impl Capture {
             annotation_problem,
             decode_problem,
             decode: None,
+            navigation: Navigation::default(),
+            target: None,
+            citation: None,
+            keep_window: false,
+            navigation_problem: None,
+            length,
         };
         if !recipe.analyses.is_empty() {
             capture.start_decode(ctx, recipe);
         }
         Ok(capture)
+    }
+
+    pub fn open_at(&mut self, ctx: &egui::Context, target: OpenAt) {
+        if let Some(window) = target.window {
+            match navigation::window_ticks(window, self.viewer.recording(|r| r.timebase())) {
+                Ok(window) => {
+                    self.state.window = Window::At(window);
+                    self.keep_window = true;
+                }
+                Err(problem) => self.navigation_problem = Some(problem),
+            }
+        }
+        if let Some(id) = target.id {
+            self.navigation.load(ctx, Arc::clone(&self.viewer));
+            self.target = Some(DestinationRequest::Id(id));
+        }
+    }
+
+    fn focus_span(&mut self, span: std::ops::Range<i64>) {
+        if !self.keep_window {
+            self.state.window = Window::At(navigation::around(span, self.length));
+        }
+        self.keep_window = false;
+    }
+
+    pub fn poll_navigation(&mut self) {
+        self.navigation.poll();
+        if let Some(target) = self.target.take() {
+            match target {
+                DestinationRequest::Destination(Destination::Marker(span)) => self.focus_span(span),
+                DestinationRequest::Destination(Destination::Citation(citation)) => {
+                    self.citation = Some(citation)
+                }
+                DestinationRequest::Id(id) => match self.navigation.locate(&id) {
+                    Some(Ok(Destination::Marker(span))) => self.focus_span(span),
+                    Some(Ok(Destination::Citation(citation))) => self.citation = Some(citation),
+                    Some(Err(problem)) => {
+                        self.navigation_problem = Some(problem);
+                        self.keep_window = false;
+                    }
+                    None => self.target = Some(DestinationRequest::Id(id)),
+                },
+            }
+        }
+        let Some(citation) = &self.citation else {
+            return;
+        };
+        let result = match &mut self.decode {
+            Some((decoder, state)) => decoder.select_citation(state, citation),
+            None => Err("The capture has no active decoder for this citation.".into()),
+        };
+        match result {
+            Ok(Some(span)) => {
+                self.citation = None;
+                self.focus_span(span);
+            }
+            Err(error) => {
+                self.navigation_problem = Some(format!("Could not find {citation:?}: {error}"));
+                self.citation = None;
+                self.keep_window = false;
+            }
+            Ok(None) => {}
+        }
+    }
+
+    pub fn annotation_panel(&mut self, ui: &mut egui::Ui) {
+        if !self.navigation.open {
+            return;
+        }
+        self.navigation
+            .sync_aliases(self.decode.as_ref().map(|(decode, _)| decode));
+        let visible = self.state.window.resolve(Some(&(0..self.length)), None);
+        egui::Panel::bottom("annotation navigation")
+            .default_size(190.0)
+            .resizable(true)
+            .size_range(132.0..=(ui.available_height() - 120.0).max(132.0))
+            .show(ui, |ui| {
+                if let Some(target) = self.navigation.panel(ui, &visible) {
+                    self.citation = None;
+                    self.navigation_problem = None;
+                    self.keep_window = false;
+                    self.target = Some(target);
+                    self.poll_navigation();
+                }
+            });
     }
 
     fn start_decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
@@ -209,6 +308,13 @@ impl Capture {
                 self.start_decode(ui.ctx(), Recipe::default());
             }
         });
+        if ui
+            .toggle_value(&mut self.navigation.open, "Annotations")
+            .clicked()
+            && self.navigation.open
+        {
+            self.navigation.load(ui.ctx(), Arc::clone(&self.viewer));
+        }
         let select =
             egui::Button::selectable(self.state.select_mode, "Select").frame_when_inactive(true);
         if ui.add(select).clicked() {
@@ -227,6 +333,7 @@ impl Capture {
         self.viewer
             .failure()
             .or_else(|| self.annotation_failure())
+            .or_else(|| self.navigation_problem.clone())
             .or_else(|| {
                 self.decode_problem
                     .as_ref()
@@ -244,6 +351,23 @@ impl Capture {
         self.annotation_problem
             .as_ref()
             .map(|problem| format!("Could not load annotations from {problem}"))
+    }
+
+    pub fn navigation_status(&self) -> Option<String> {
+        if let Some(citation) = &self.citation {
+            return Some(format!("Finding {citation}…"));
+        }
+        self.target.as_ref().map(|_| "Reading annotations…".into())
+    }
+
+    pub fn enable_export(&mut self, enabled: bool) {
+        if let Some((_, state)) = &mut self.decode {
+            state.panel.enable_export(enabled);
+        }
+    }
+
+    pub fn take_export(&mut self) -> Option<Export> {
+        self.decode.as_mut()?.1.panel.take_export()
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
@@ -336,6 +460,18 @@ decoder = "swd"
 version = 1
 inputs = {{ SWCLK = "SWCLK", SWDIO = "SWDIO" }}
 
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = {{ transfers = {{ analysis = "wire" }} }}
+
+[[decode]]
+id = "mem"
+decoder = "mem-ap"
+version = 1
+inputs = {{ accesses = {{ analysis = "adi" }} }}
+
 [[annotation]]
 id = "first-read"
 ref = "wire/transfer/377095057"
@@ -355,7 +491,7 @@ label = "First read"
         .unwrap();
 
         let ctx = egui::Context::default();
-        let capture = Capture::open(&ctx, recording.clone(), None).unwrap();
+        let mut capture = Capture::open(&ctx, recording.clone(), None).unwrap();
         assert_eq!(capture.failure(), None);
         assert_eq!(capture.state.window, Window::At(377090000..377250000));
         capture.viewer.recording(|r| {
@@ -368,12 +504,54 @@ label = "First read"
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match decode.progress() {
-                Progress::Running(analyses) if analyses.len() == 1 => break,
+                Progress::Running(analyses)
+                    if analyses.len() == 3
+                        && analyses.iter().all(|analysis| analysis.finished.is_some()) =>
+                {
+                    break;
+                }
                 Progress::Refused(problem) => panic!("{problem}"),
                 _ => assert!(Instant::now() < deadline, "decoder did not bind"),
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+
+        jump(&mut capture, &ctx, "events/ready", None);
+        assert_eq!(
+            capture.state.window,
+            Window::At(navigation::around(377100000..377100000, capture.length))
+        );
+        jump(&mut capture, &ctx, "first-read", None);
+        assert_eq!(capture.navigation_problem, None);
+        let framed = capture.state.window.clone();
+        assert_ne!(framed, Window::At(377090000..377250000));
+        assert!(capture.decode.as_ref().unwrap().1.panel.selected.is_some());
+
+        jump(
+            &mut capture,
+            &ctx,
+            "wire/request/377095057",
+            Some("377.09ms..377.25ms"),
+        );
+        assert_eq!(capture.navigation_problem, None);
+        assert_eq!(capture.state.window, Window::At(377090000..377250000));
+
+        jump(&mut capture, &ctx, "not-an-annotation", None);
+        assert_eq!(capture.state.window, Window::At(377090000..377250000));
+        assert!(
+            capture
+                .navigation_problem
+                .as_deref()
+                .unwrap()
+                .contains("No annotation")
+        );
+        capture.navigation_problem = None;
+        jump(&mut capture, &ctx, "mem/mem-read/380577389", None);
+        assert_eq!(capture.navigation_problem, None);
+        assert_eq!(
+            capture.state.window,
+            Window::At(navigation::around(380576889..380670081, capture.length))
+        );
 
         let explicit = dir.path().join("explicit.toml");
         fs::write(
@@ -395,5 +573,24 @@ label = "First read"
                 .contains("events.jsonl")
         );
         assert!(!capture.lanes.is_empty());
+    }
+
+    fn jump(capture: &mut Capture, ctx: &egui::Context, id: &str, window: Option<&str>) {
+        capture.open_at(
+            ctx,
+            OpenAt {
+                id: Some(id.to_owned()),
+                window: window.map(|span| navigation::parse_window(span).unwrap()),
+            },
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            capture.poll_navigation();
+            if capture.navigation_status().is_none() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "still finding {id}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
