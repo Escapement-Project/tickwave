@@ -778,6 +778,7 @@ impl Widget for DecodedGraph<'_> {
                         tracked(ui, graph, decode, state, painted, named)
                     }))
                     .inner;
+                    let marks = marks.with_graph_cursors(state.shown.as_ref());
                     panel(ui, decode, state, palette, timebase, w, None, marks);
                     response
                 })
@@ -785,6 +786,7 @@ impl Widget for DecodedGraph<'_> {
             }
             Place::Under(h) => {
                 let response = tracked(ui, graph, decode, state, painted, named);
+                let marks = marks.with_graph_cursors(state.shown.as_ref());
                 panel(
                     ui,
                     decode,
@@ -1078,6 +1080,13 @@ fn zoomed(
 struct Marks {
     selection: Option<Range<i64>>,
     cursors: Option<Range<i64>>,
+}
+
+impl Marks {
+    fn with_graph_cursors(mut self, shown: Option<&Shown>) -> Self {
+        self.cursors = self.cursors.or_else(|| shown?.cursor_span.clone());
+        self
+    }
 }
 
 /// The side panel over what the tracks drew, `width` wide, beside the plot or `under` it; then

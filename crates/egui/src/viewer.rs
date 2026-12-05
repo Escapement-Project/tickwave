@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::JoinHandle;
 
@@ -19,6 +20,7 @@ use escapement_tickwave_view::{
     Answer, Bytes, Cache, ChannelInfo, Error, MarkerQuery, Query, Recording,
 };
 
+use crate::cursors::{PendingSnap, Snap};
 use crate::state::Window;
 
 /// Decoded data a viewer keeps by default: one step in on a synthetic hour at 100k pairs a second,
@@ -175,6 +177,27 @@ struct Job {
     held: Option<Held>,
 }
 
+struct SnapJob {
+    query: Snap,
+    cancel: Arc<AtomicBool>,
+    answer: Sender<Option<i64>>,
+}
+
+#[derive(Default)]
+struct Snaps {
+    pending: [Option<SnapJob>; 2],
+    running: Option<Arc<AtomicBool>>,
+}
+
+impl Snaps {
+    fn cancel(&mut self) {
+        self.pending = [None, None];
+        if let Some(cancel) = &self.running {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 struct Slot {
     /// The generation of the newest request: an answer to an older one is never held.
     issued: u64,
@@ -222,6 +245,7 @@ struct Slot {
     no_sketch: bool,
     /// The file is let go of until `reopen`: the query thread runs nothing.
     released: bool,
+    snaps: Snaps,
     /// The newest pulse a graph asked to have measured, not yet started, by its ask's number.
     measure: Option<(u64, Measure)>,
     /// The measurement running, which a newer ask or `cancel_measure` cancels.
@@ -516,6 +540,7 @@ impl Viewer {
                 no_sketch: false,
                 released: false,
                 measure: None,
+                snaps: Snaps::default(),
                 measuring: None,
                 measured: None,
                 measures: 0,
@@ -589,6 +614,7 @@ impl Viewer {
             *self.shared.cache.lock().unwrap_or_else(|e| e.into_inner()) = cache;
         }
         slot.replace = Some(recording);
+        slot.snaps.cancel();
         slot.released = false;
         #[cfg(feature = "live")]
         {
@@ -617,6 +643,7 @@ impl Viewer {
         let bytes = {
             let mut slot = self.shared.slot();
             slot.released = true;
+            slot.snaps.cancel();
             if let Some(cancel) = &slot.running {
                 cancel.store(true, Ordering::Relaxed);
             }
@@ -758,6 +785,22 @@ impl Viewer {
         }
     }
 
+    pub(crate) fn snap(&self, index: usize, query: Snap) -> PendingSnap {
+        let (send, answer) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut slot = self.shared.slot();
+        if !slot.released && slot.replace.is_none() {
+            slot.snaps.pending[index] = Some(SnapJob {
+                query,
+                cancel: Arc::clone(&cancel),
+                answer: send,
+            });
+        }
+        drop(slot);
+        self.shared.wake.notify_all();
+        PendingSnap { answer, cancel }
+    }
+
     /// Told apart from every other viewer in the process.
     pub(crate) fn id(&self) -> u64 {
         self.id
@@ -886,6 +929,7 @@ impl Drop for Viewer {
     fn drop(&mut self) {
         let mut slot = self.shared.slot();
         slot.stopped = true;
+        slot.snaps.cancel();
         if let Some(cancel) = &slot.running {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -919,6 +963,26 @@ fn answer(shared: &Shared) {
                     slot = shared.slot();
                     slot.facts = facts;
                     slot.update_failure = None;
+                    continue;
+                }
+                if let Some(snap) = slot.snaps.pending.iter_mut().find_map(Option::take) {
+                    if snap.cancel.load(Ordering::Relaxed) {
+                        continue;
+                    }
+                    slot.snaps.running = Some(Arc::clone(&snap.cancel));
+                    drop(slot);
+                    let edge = catch_unwind(AssertUnwindSafe(|| {
+                        snap.query.find(&shared.read(), &snap.cancel)
+                    }))
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten();
+                    slot = shared.slot();
+                    slot.snaps.running = None;
+                    let edge = edge.filter(|_| !snap.cancel.load(Ordering::Relaxed));
+                    if snap.answer.send(edge).is_ok() {
+                        shared.ctx.request_repaint();
+                    }
                     continue;
                 }
                 if let Some((ask, m)) = slot.measure.take() {
@@ -1111,7 +1175,7 @@ mod tests {
     use escapement_tickwave_view::format::model::Ratio;
     use escapement_tickwave_view::{Cache, MarkerQuery, Recording};
 
-    use super::{Facts, Held, Job, Request, Slot};
+    use super::{Facts, Held, Job, Request, Slot, Snaps};
     use crate::Window;
 
     fn slot(issued: u64, held: Option<Held>) -> Slot {
@@ -1149,6 +1213,7 @@ mod tests {
             idle: false,
             no_sketch: false,
             released: false,
+            snaps: Snaps::default(),
             measure: None,
             measuring: None,
             measured: None,

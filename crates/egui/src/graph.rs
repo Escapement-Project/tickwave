@@ -14,6 +14,7 @@ use escapement_tickwave_view::readouts::{MINUS, NBSP, format_interval};
 use escapement_tickwave_view::scale::{ValueRange, move_range, scale_limits, zoom_range};
 use escapement_tickwave_view::{MarkerCursor, MarkerQuery, Resolution};
 
+use crate::cursors::Cursors;
 use crate::draw::{self, Trace};
 use crate::palette::Palette;
 use crate::probe::{self, Probed, REST, Reading};
@@ -96,6 +97,7 @@ pub struct Graph<'a> {
     gutter: f32,
     probe: bool,
     flag_word: Option<&'a str>,
+    cursors: Option<&'a mut Cursors>,
 }
 
 /// An analog or derived row's channel index and value scale.
@@ -187,6 +189,7 @@ impl<'a> Graph<'a> {
             gutter: 0.0,
             probe: true,
             flag_word: None,
+            cursors: None,
         }
     }
 
@@ -213,6 +216,14 @@ impl<'a> Graph<'a> {
             traces,
             ..Self::lanes_only(viewer, state, palette)
         }
+    }
+
+    /// Place A/B cursors on clicks, snapping to a nearby transition on the clicked digital lane.
+    /// Escape clears the marks and selection when the graph has focus. A cursor change marks
+    /// the response as changed.
+    pub fn cursors(mut self, cursors: &'a mut Cursors) -> Self {
+        self.cursors = Some(cursors);
+        self
     }
 
     fn trace_channels(&self) -> impl Iterator<Item = usize> + '_ {
@@ -414,6 +425,8 @@ pub struct Shown {
     /// What the probe read under the pointer in that frame; None where it read nothing, while a
     /// drag held the graph, and with the probe off.
     pub reading: Option<Reading>,
+    /// The span between two distinct cursors once both placements are resolved.
+    pub cursor_span: Option<Range<i64>>,
     #[cfg(test)]
     pub(crate) layout: Layout,
     /// Where the reading was painted, before the clip.
@@ -432,6 +445,7 @@ impl Shown {
             traces: Vec::new(),
             grid: None,
             reading: None,
+            cursor_span: None,
             #[cfg(test)]
             layout: Layout {
                 rect: Rect::NOTHING,
@@ -1081,6 +1095,30 @@ impl Widget for Graph<'_> {
         }
 
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
+        if let Some(cursors) = &mut self.cursors {
+            let before = (cursors.ticks(), cursors.span());
+            cursors.poll();
+            if response.lost_focus()
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                cursors.clear();
+                self.state.selection = None;
+            } else if response.clicked_by(PointerButton::Primary)
+                && let Some(p) = response.interact_pointer_pos()
+                && Rect::from_min_max(layout.plot.min, layout.axis.max).contains(p)
+            {
+                let lane = layout
+                    .lanes
+                    .iter()
+                    .position(|r| r.contains(p))
+                    .map(|i| self.lanes[i]);
+                cursors.place(p.x, &view, lane, self.viewer);
+                response.request_focus();
+            }
+            if (cursors.ticks(), cursors.span()) != before {
+                response.mark_changed();
+            }
+        }
         for (i, trace) in traces.iter_mut().enumerate() {
             trace.y = self
                 .trace_range(i, trace, &view, &layout, &facts, memory.shown.as_ref())
@@ -1192,6 +1230,9 @@ impl Widget for Graph<'_> {
                 lit_marker,
             },
         );
+        if let Some(cursors) = &self.cursors {
+            cursors.paint(ui, &view, &layout, self.palette);
+        }
         if let Some(rect) = live {
             self.paint_live(ui, id.with("live"), rect);
         }
@@ -1241,6 +1282,7 @@ impl Widget for Graph<'_> {
         }
         memory.shown = Some(Shown {
             reading: probed.map(|x| x.reading),
+            cursor_span: self.cursors.as_ref().and_then(|c| c.span()),
             y: traces.first().map_or_else(
                 || {
                     let y = match self.state.y {

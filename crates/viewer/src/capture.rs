@@ -6,10 +6,12 @@ use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::panel::{Export, Panel};
+use escapement_tickwave_egui::view::format::{mapping::axis_ratio, model::Ratio};
+use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::{Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Strip, TraceState, UNDER, ViewState,
-    Viewer, Window, Y,
+    Cursors, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Strip, TraceState, UNDER,
+    ViewState, Viewer, Window, Y,
 };
 
 use crate::annotation_edit::Editor;
@@ -24,6 +26,9 @@ pub struct Capture {
     pub path: PathBuf,
     viewer: Arc<Viewer>,
     state: ViewState,
+    cursors: Cursors,
+    timebase: Ratio,
+    cursor_step: Ratio,
     channels: Vec<ChannelInfo>,
     traces: Vec<TraceState>,
     trace_order: Vec<usize>,
@@ -137,11 +142,26 @@ impl Capture {
             }
             Err(error) => (Recipe::default(), Some(error.to_string())),
         });
-        let length = viewer.recording(|r| r.length());
+        let (length, timebase, cursor_step) = viewer.recording(|r| {
+            let timebase = r.timebase();
+            let step = r
+                .sources()
+                .iter()
+                .filter_map(|s| axis_ratio(s.stretch.unwrap_or(Ratio::ONE), timebase, s.timebase))
+                .min_by(|a, b| {
+                    let cross = |a: Ratio, b: Ratio| u128::from(a.num()) * u128::from(b.den());
+                    cross(*a, *b).cmp(&cross(*b, *a))
+                })
+                .unwrap_or(Ratio::ONE);
+            (r.length(), timebase, step)
+        });
         let mut capture = Self {
             path,
             viewer: Arc::new(viewer),
             state,
+            cursors: Cursors::default(),
+            timebase,
+            cursor_step,
             channels,
             traces,
             trace_order,
@@ -247,8 +267,9 @@ impl Capture {
         )
     }
 
-    pub fn restore_view(&mut self, ctx: &egui::Context, previous: &Self) {
+    pub fn restore_view(&mut self, ctx: &egui::Context, previous: &mut Self) {
         self.state = previous.state.clone();
+        self.cursors = std::mem::take(&mut previous.cursors);
         self.traces.clone_from(&previous.traces);
         self.trace_order.clone_from(&previous.trace_order);
         self.lanes.clone_from(&previous.lanes);
@@ -441,8 +462,21 @@ impl Capture {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        let readout_height = ui.spacing().interact_size.y.max(
+            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
+        );
+        let readout_space = readout_height + ui.spacing().item_spacing.y;
         if self.traces.is_empty() && self.lanes.is_empty() {
-            ui.centered_and_justified(|ui| ui.label("Choose a channel to display."));
+            self.cursors.poll();
+            ui.allocate_ui_with_layout(
+                egui::vec2(
+                    ui.available_width(),
+                    (ui.available_height() - readout_space).max(0.0),
+                ),
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                |ui| ui.label("Choose a channel to display."),
+            );
+            self.cursor_readout(ui, palette, readout_height);
             return;
         }
         let has_trace = !self.traces.is_empty();
@@ -451,7 +485,7 @@ impl Capture {
         } else {
             0.0
         };
-        let height = ui.available_height() - strip_space;
+        let height = (ui.available_height() - strip_space - readout_space).max(0.0);
         // The graph uses the wheel for time zoom. Its scrollbar reaches lanes below the window.
         egui::ScrollArea::both()
             .id_salt(&self.path)
@@ -475,7 +509,8 @@ impl Capture {
                 };
                 let mut graph =
                     Graph::traces(&self.viewer, &mut self.state, palette, &mut self.traces)
-                        .lanes(&self.lanes);
+                        .lanes(&self.lanes)
+                        .cursors(&mut self.cursors);
                 if has_trace {
                     graph = graph.height(height - tracks - under);
                 }
@@ -488,6 +523,51 @@ impl Capture {
         if has_trace {
             ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
         }
+        self.cursor_readout(ui, palette, readout_height);
+    }
+
+    fn cursor_readout(&mut self, ui: &mut egui::Ui, palette: &Palette, height: f32) {
+        let [a, b] = self.cursors.ticks();
+        let delta = a.zip(b).and_then(|(a, b)| b.checked_sub(a));
+        ui.horizontal(|ui| {
+            let clear_width = 56.0;
+            let width = ((ui.available_width() - clear_width - 3.0 * ui.spacing().item_spacing.x)
+                / 3.0)
+                .clamp(0.0, 164.0);
+            for (name, ticks) in [("A", a), ("B", b), ("Δt", delta)] {
+                let time = ticks.map_or_else(
+                    || "—".into(),
+                    |ticks| format_interval(ticks, self.timebase, self.cursor_step),
+                );
+                let text =
+                    egui::RichText::new(format!("{name}  {time}")).font(palette.figures.clone());
+                let label = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(width, height),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_width(width);
+                            ui.add(egui::Label::new(text).truncate())
+                        },
+                    )
+                    .inner;
+                if a.is_none() {
+                    label.on_hover_text("Click the plot to place A, then B");
+                }
+            }
+            if ui
+                .add_enabled(
+                    a.is_some() || self.state.selection.is_some(),
+                    egui::Button::new("Clear").min_size(egui::vec2(clear_width, height)),
+                )
+                .on_hover_text("Clear cursors and selection")
+                .clicked()
+            {
+                self.cursors.clear();
+                self.state.selection = None;
+                ui.request_repaint();
+            }
+        });
     }
 }
 

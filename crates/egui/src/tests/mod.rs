@@ -474,6 +474,7 @@ pub struct Host {
     pub probe: bool,
     /// The probe's word for flagged samples.
     pub flag_word: Option<&'static str>,
+    pub cursors: Option<crate::Cursors>,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -524,6 +525,7 @@ pub fn harness_sized(
         lit: None,
         probe: true,
         flag_word: None,
+        cursors: None,
     };
     let builder = Harness::builder()
         .with_size(size)
@@ -565,6 +567,9 @@ pub fn harness_sized(
                 .id_salt(SALT);
             if let Some(word) = host.flag_word {
                 graph = graph.flag_word(word);
+            }
+            if let Some(cursors) = &mut host.cursors {
+                graph = graph.cursors(cursors);
             }
             if host.strip {
                 graph = graph.height(ui.available_height() - STRIP - 8.0);

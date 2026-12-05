@@ -119,6 +119,12 @@ The rows share a time axis. Ctrl-scroll over a waveform to zoom in time, or drag
 Drag a trace's value axis to zoom its scale. Double-click the trace to fit its scale to the
 visible values. The first visible trace supplies the overview. Press Home or choose Fit capture
 to see the whole recording and fit every visible scale.
+
+Click the waveform or time axis to place cursor A, then click again to place B. A third
+click starts a new pair. A click on a digital lane snaps to a nearby transition on that
+lane. Read A, B and their time delta below the plot. Use Clear or press Escape with the
+plot focused to remove the cursors and selection.
+
 The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the
 capture, including its JSONL files and stored starting view. Use Open annotations or
 `tickwave-viewer --annotations notes.toml capture.tickwave` to choose another sidecar.
@@ -132,6 +138,7 @@ with the sidecar built in.
 
 Decoder settings from the active sidecar open with the capture. Use Decoders to add an
 analysis. Select a decoded item in its track to inspect it in the Selected, List and Text panel.
+Choose A to B in List to see decoded items between the cursors.
 Each tab's menu can save the same data it copies. List and Text save TSV files, and
 Selected saves the item's details and citation as text.
 

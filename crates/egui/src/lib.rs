@@ -9,6 +9,7 @@
 //! `build query`, `axes`, `trace`, `lane`, `markers` and `tessellate`, and `strip`. The query
 //! thread's are `sketch job`, `query job` and `snapshot`, around the view core's own.
 
+mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
 #[cfg(feature = "decode")]
@@ -28,6 +29,7 @@ mod viewer;
 #[cfg(test)]
 mod tests;
 
+pub use cursors::Cursors;
 #[cfg(feature = "decode")]
 pub use decode::{
     AHEAD_AT_MOST, Aliased, BindFailure, Decode, DecodeOptions, DecodeState, DecodedGraph, Look,

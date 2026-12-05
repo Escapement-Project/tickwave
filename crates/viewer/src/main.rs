@@ -357,7 +357,7 @@ impl eframe::App for App {
         if let Some(editor) = &mut self.editor {
             let mut close = false;
             if let Some(mut updated) = editor.show(&ctx, frame, &mut close) {
-                if let Some(previous) = &self.capture {
+                if let Some(previous) = &mut self.capture {
                     updated.restore_view(&ctx, previous);
                 }
                 self.notice = updated

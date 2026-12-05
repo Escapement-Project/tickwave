@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use egui::{Color32, Pos2, Shape, vec2};
+use egui::{Color32, Pos2, Shape, pos2, vec2};
 use escapement_tickwave_view::{Answer, Drawn, MarkerCursor};
 
 use super::*;
@@ -776,6 +776,66 @@ fn trace_rows_keep_separate_value_scales_and_share_time() {
     assert!((selection.start - (selected.window.start + span / 4)).abs() <= 1);
     assert!((selection.end - (selected.window.start + span * 3 / 4)).abs() <= 1);
     assert_eq!(selected.traces[1], after.traces[1]);
+}
+
+#[test]
+fn cursors_snap_on_the_clicked_lane_and_keep_the_drag_selection() {
+    let range = 4_990 * MS..5_020 * MS;
+    let capture = Capture {
+        dio: true,
+        ..fixture()
+    };
+    let (mut h, gate) = showing(capture.write(), at(range.clone()), false);
+    h.state_mut().cursors = Some(crate::Cursors::default());
+    wait(&mut h);
+    let layout = drawn(&h).layout;
+    let click = |h: &mut Harness<'_, Host>, pos| {
+        h.event(egui::Event::PointerMoved(pos));
+        h.step();
+        button(h, pos, true);
+        button(h, pos, false);
+        h.step();
+    };
+    let ticks = |h: &Harness<'_, Host>| h.state().cursors.as_ref().unwrap().ticks();
+    let edge = 5 * SECOND;
+    let near = x_of(&h, edge) + 4.0;
+    let view = crate::graph::View::new(range, layout.plot);
+    let unsnapped = view.tick(near).round() as i64;
+    assert_ne!(unsnapped, edge);
+
+    // Both clicks land before the edge read finishes. The quiet lane must keep its own tick.
+    let open = Opens(Arc::clone(&gate));
+    gate.close();
+    click(&mut h, pos2(near, layout.lanes[3].center().y));
+    click(&mut h, pos2(near, layout.lanes[0].center().y));
+    assert_eq!(ticks(&h), [Some(unsnapped), Some(unsnapped)]);
+    drop(open);
+    for _ in 0..400 {
+        h.step();
+        if drawn(&h).cursor_span.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(ticks(&h), [Some(edge), Some(unsnapped)]);
+    assert_eq!(drawn(&h).cursor_span, Some(edge..unsnapped));
+
+    h.state_mut().state.select_mode = true;
+    drag(&mut h, layout.plot.center(), vec2(60.0, 0.0), 3);
+    assert!(h.state().state.selection.is_some());
+    assert_eq!(ticks(&h), [Some(edge), Some(unsnapped)]);
+    h.key_press(egui::Key::Escape);
+    h.step();
+    assert_eq!(ticks(&h), [None, None]);
+    assert!(h.state().state.selection.is_none());
+
+    // A trace and the time axis use the shared x coordinate without snapping to a digital edge.
+    click(&mut h, pos2(near, layout.plot.center().y));
+    click(&mut h, pos2(near, layout.axis.center().y));
+    assert_eq!(ticks(&h), [Some(unsnapped), Some(unsnapped)]);
+    assert_eq!(drawn(&h).cursor_span, None);
+    click(&mut h, pos2(near, layout.plot.center().y));
+    assert_eq!(ticks(&h), [Some(unsnapped), None]);
 }
 
 #[test]
