@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-tickwave">
+    <comment>tickwave capture</comment>
+    <glob pattern="*.tickwave"/>
+    <magic priority="60">
+      <match type="string" value="\x89TKW\r\n\x1a\n" offset="0"/>
+    </magic>
+  </mime-type>
+</mime-info>

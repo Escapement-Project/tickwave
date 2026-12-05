@@ -1,4 +1,4 @@
-//! The project's design tokens for the demo, read from `site/tokens.css`: each face's colours
+//! The project's design tokens for the native hosts, read from `site/tokens.css`: each face's colours
 //! from its `[data-face="..."]` block, mapped to a `Palette` as verge maps its `Face`.
 
 use std::collections::HashMap;
@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use egui::{Color32, FontId};
 use escapement_tickwave_egui::Palette;
 
-pub const CSS: &str = include_str!("../../../../site/tokens.css");
+pub const CSS: &str = include_str!("../../../site/tokens.css");
 
 /// The colours a host needs around the graph: its page, and the graph's palette.
 #[derive(Clone, Debug)]
@@ -14,9 +14,6 @@ pub struct Face {
     pub page: Color32,
     pub ink: Color32,
     pub night: bool,
-    /// `--series-verge`: the shots draw their traces in it, the demo in the recording's colour.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the shots alone"))]
-    pub series: Color32,
     pub palette: Palette,
 }
 
@@ -100,12 +97,16 @@ const SHADE: f32 = 0.2;
 /// The day or night face, as verge fills its graph from tokens.rs: the trace in the recording's
 /// stored colour, else ink, the selection in `--wash`, figures and labels in monospace at 11
 /// points.
-pub fn face(night: bool) -> Result<Face, String> {
+pub fn colours(night: bool) -> Result<impl Fn(&str) -> Result<Color32, String>, String> {
     let props = block(CSS, if night { "night" } else { "day" })?;
-    let get = |name: &str| -> Result<Color32, String> {
+    Ok(move |name: &str| -> Result<Color32, String> {
         let value = props.get(name).ok_or(format!("no {name}"))?;
         Ok(color32(colour(&props, value)?))
-    };
+    })
+}
+
+pub fn face(night: bool) -> Result<Face, String> {
+    let get = colours(night)?;
     let mut palette = Palette::from_visuals(&egui::Visuals::default());
     palette.trace = None;
     palette.dark = night;
@@ -126,7 +127,6 @@ pub fn face(night: bool) -> Result<Face, String> {
         page: get("--page")?,
         ink: get("--ink")?,
         night,
-        series: get("--series-verge")?,
         palette,
     })
 }

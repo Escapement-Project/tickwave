@@ -29,6 +29,7 @@
 //! A recording with no analog channel then draws its digital ones as lanes alone.
 
 mod live;
+#[path = "../../host/tokens.rs"]
 mod tokens;
 
 use std::path::PathBuf;

@@ -12,7 +12,7 @@
 //! trace zoomed out, its columns spanning the row: the reading beside the row, under it with the
 //! DIO lanes, over the time axis with the I row alone.
 
-#[path = "../examples/demo/tokens.rs"]
+#[path = "../host/tokens.rs"]
 mod tokens;
 
 use std::ops::Range;
@@ -56,7 +56,7 @@ struct Host {
 
 fn face(night: bool) -> tokens::Face {
     let mut face = tokens::face(night).unwrap();
-    face.palette.trace = Some(face.series);
+    face.palette.trace = Some(tokens::colours(night).unwrap()("--series-verge").unwrap());
     face
 }
 

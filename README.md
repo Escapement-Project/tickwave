@@ -24,6 +24,7 @@ reader's computer.
 | `crates/decode-wasm` | protocol decoding compiled to WASM, for the browser's decode worker: a recording's analyses as `crates/present` runs them, read by byte range, answering a view's windows and its side panel |
 | `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, and the web's readouts, times, value scale, time axis and point probes |
 | `crates/egui` | the native renderer: a recording drawn with egui through `crates/view`, as a graph of a trace and digital lanes with a strip of the whole recording under it, for verge's desktop app; with its `decode` feature, protocol decoders' items as tracks under the graph, and a side panel for the one selected |
+| `crates/viewer` | `tickwave-viewer`, the native desktop app for opening captures |
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
 | `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them, SWD's sessions stacked on SWD, and a clock's sessions and bursts on any channel |
 | `crates/present` | what a view shows of decoded items, apart from the drawing: an item's labels and heading, its fields' values, conditions, the density a zoomed-out track draws, the side panel's List rows, text lines and the items that read an item, and a decode's analyses as a view runs them: the decode record, the window chains, the sidecar's cited items and a reader's changes. `crates/egui` draws from it, and it builds for wasm32 |
@@ -102,6 +103,41 @@ cargo build -p escapement-tickwave-decode --target wasm32-unknown-unknown --no-d
 cargo build -p escapement-tickwave-present --target wasm32-unknown-unknown
 cargo build --release -p escapement-tickwave-cli     # the converter, at target/release/tickwave
 ```
+
+### Native viewer
+
+Build and open a finished capture from the repository root.
+
+```sh
+cargo build --locked --release -p escapement-tickwave-viewer
+target/release/tickwave-viewer web/fixtures/energy.tickwave
+```
+
+Start without a path to open a capture from the window. Drop a file onto the window or use
+Open (Ctrl+O). Use Channels to pick the analog trace and the digital lanes. Scroll over the
+waveform to zoom, drag to move through time, and press Home or Fit capture to see the whole recording.
+The viewer reads bundled annotations and the stored starting view from the capture.
+
+On Linux, install the launcher and register `.tickwave` for your account. These commands use
+`desktop-file-utils`, `shared-mime-info` and `xdg-utils`. The file picker uses the desktop portal
+or Zenity.
+
+```sh
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
+app_id=io.github.escapement_project.Tickwave
+binary="$HOME/.local/bin/tickwave-viewer"
+launcher="$data_dir/applications/$app_id.desktop"
+install -Dm755 target/release/tickwave-viewer "$binary"
+install -Dm644 "crates/viewer/linux/$app_id.desktop" "$launcher"
+desktop-file-edit --set-exec="\"$binary\" -- %f" --set-key=TryExec --set-value="$binary" "$launcher"
+install -Dm644 crates/viewer/linux/tickwave.xml "$data_dir/mime/packages/tickwave.xml"
+install -Dm644 crates/viewer/icons/tickwave-128.png "$data_dir/icons/hicolor/128x128/apps/$app_id.png"
+update-mime-database "$data_dir/mime"
+update-desktop-database "$data_dir/applications"
+xdg-mime default "$app_id.desktop" application/x-tickwave
+```
+
+### Renderer demo and web build
 
 The native renderer's demo opens a recording, or records a synthetic one live:
 
@@ -190,4 +226,6 @@ and `favicon-tickwave.ico`) are the Escapement Project's marks, under CC BY 4.0 
 tools. Don't use them, changed or not, as another project's mark, or to suggest that the project
 made or endorses something it didn't. The `tickwave` binary built with the `viewer` feature
 carries them, so its crate's licence is `(MIT OR Apache-2.0) AND CC-BY-4.0`. The fonts in
-`site/fonts/` are under the SIL Open Font License, each beside its text.
+`site/fonts/` are under the SIL Open Font License, each beside its text. The native viewer carries
+the tickwave icon under the same terms. It embeds the fixed instances of the site's fonts from
+`crates/viewer/fonts/` under those same font licences.

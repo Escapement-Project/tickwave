@@ -10,7 +10,7 @@
 
 #![cfg(feature = "decode")]
 
-#[path = "../examples/demo/tokens.rs"]
+#[path = "../host/tokens.rs"]
 mod tokens;
 
 use std::path::{Path, PathBuf};
@@ -305,7 +305,7 @@ fn analyses(decoded: &[Decoded], map: Mapping) -> Vec<Analysis<'_>> {
 /// A face whose levels are in `--series-verge`, as a page naming the series draws them.
 fn series_face(night: bool) -> tokens::Face {
     let mut face = tokens::face(night).unwrap();
-    face.palette.trace = Some(face.series);
+    face.palette.trace = Some(tokens::colours(night).unwrap()("--series-verge").unwrap());
     face
 }
 

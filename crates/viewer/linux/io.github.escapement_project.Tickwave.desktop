@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=tickwave
+Comment=View mixed-signal captures
+Exec=tickwave-viewer -- %f
+TryExec=tickwave-viewer
+Icon=io.github.escapement_project.Tickwave
+Terminal=false
+Categories=Development;Electronics;
+MimeType=application/x-tickwave;
+StartupWMClass=io.github.escapement_project.Tickwave

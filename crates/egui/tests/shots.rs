@@ -8,7 +8,7 @@
 //! second; without it the hour's pictures are left out. The adapter that rendered them is written
 //! to `adapter.txt` beside them.
 
-#[path = "../examples/demo/tokens.rs"]
+#[path = "../host/tokens.rs"]
 mod tokens;
 
 use std::ops::Range;
@@ -34,7 +34,7 @@ const SPACE: f32 = 8.0;
 /// A face whose trace is in `--series-verge`, as a page naming the series draws it.
 fn series_face(night: bool) -> tokens::Face {
     let mut face = tokens::face(night).unwrap();
-    face.palette.trace = Some(face.series);
+    face.palette.trace = Some(tokens::colours(night).unwrap()("--series-verge").unwrap());
     face
 }
 
@@ -290,7 +290,10 @@ fn the_demo_reads_each_face_from_the_site_tokens() {
         night.palette.surface,
         egui::Color32::from_rgb(0x15, 0x1b, 0x21)
     );
-    assert_eq!(night.series, egui::Color32::from_rgb(0x1a, 0xa3, 0x84));
+    assert_eq!(
+        tokens::colours(true).unwrap()("--series-verge").unwrap(),
+        egui::Color32::from_rgb(0x1a, 0xa3, 0x84)
+    );
     // The trace is left to a recording's stored colour, on the face's own.
     assert_eq!((day.palette.trace, day.palette.dark), (None, false));
     assert_eq!((night.palette.trace, night.palette.dark), (None, true));
