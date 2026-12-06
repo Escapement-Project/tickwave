@@ -924,7 +924,9 @@ fn tracked(
                     reads: lane.reads.map_or("the channels", |j| &r.lanes[j].name),
                 };
                 let rect = t.rect.translate(vec2(0.0, offset));
-                match name_controls(ui, palette, rect, &lane.name, id, &among, state) {
+                let row_name =
+                    track::first_row_name(ui, palette, &lane.schema, rect, shown.plot.start);
+                match name_controls(ui, palette, rect, &lane.name, row_name, id, &among, state) {
                     Some(Named::Move(to)) => state.dialog.change = Some(Change::Move(k, to)),
                     Some(Named::Remove) => state.dialog.change = Some(Change::Remove(k)),
                     None => {}
@@ -1334,13 +1336,19 @@ fn grip_id(ui: &Ui, id: &str) -> Id {
 /// siblings (`Tracks::order`), as do the up and down arrows while it has the focus; and a ⋯ after
 /// that with Move up and Move down, each disabled at its end of the siblings, and Remove. `among`
 /// gives its place among its siblings. Alone among them, its grip is disabled and says why. The
-/// grip and the ⋯ show over the start of the name's row's label while the pointer is over the row,
-/// or a control of the three has the focus, so the name stays whole.
+/// grip and the ⋯ show over the name's row's label while the pointer is over the row, or a control
+/// of the three has the focus, so the name stays whole; that label, drawn at `row_name`, is covered
+/// whole where they reach it, rather than a piece of it left showing past the ⋯.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a name's controls read all of it"
+)]
 fn name_controls(
     ui: &mut Ui,
     palette: &Palette,
     rect: Rect,
     label: &str,
+    row_name: Option<Rect>,
     id: &str,
     among: &Among<'_>,
     state: &mut DecodeState,
@@ -1376,6 +1384,10 @@ fn name_controls(
     }
     if !shown {
         return None;
+    }
+    if let Some(r) = row_name.filter(|r| r.left() < more_left + MORE) {
+        ui.painter()
+            .rect_filled(r.expand2(vec2(0.0, 1.0)), 0.0, palette.surface);
     }
     let (place, count) = (among.place, among.count);
     let alone = count < 2;

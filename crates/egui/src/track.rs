@@ -90,6 +90,28 @@ pub(crate) fn name_rect(ui: &Ui, palette: &Palette, rect: Rect, name: &str) -> R
     Align2::LEFT_CENTER.anchor_size(at, galley.size())
 }
 
+/// Where a track's row name sits: ending `GUTTER_PAD` left of the plot, across the middle `y`.
+fn row_name_at(plot_left: f32, y: f32) -> egui::Pos2 {
+    pos2(plot_left - GUTTER_PAD, y)
+}
+
+/// Where a track of `schema` drawn at `rect`, its plot from `plot_left`, draws its first row's
+/// name, which its name's grip and ⋯ can reach; None where that row has no name.
+pub(crate) fn first_row_name(
+    ui: &Ui,
+    palette: &Palette,
+    schema: &Schema,
+    rect: Rect,
+    plot_left: f32,
+) -> Option<Rect> {
+    let (_, rows) = schema.layout();
+    let (_, name) = (named_rows(schema, &rows).into_iter()).find(|&(lane, _)| lane == 0)?;
+    let galley =
+        (ui.painter()).layout_no_wrap(name.to_owned(), palette.labels.clone(), palette.ink_2);
+    let at = row_name_at(plot_left.max(rect.left()), rect.top() + ROW / 2.0);
+    Some(Align2::RIGHT_CENTER.anchor_size(at, galley.size()))
+}
+
 /// The roles a decoder declares, as a graph takes them: named, labelled with their names, with
 /// no look of their own, so the host's or the sidecar's look for the name draws them.
 pub fn decoder_roles(schema: &Schema) -> Vec<Role> {
@@ -326,7 +348,7 @@ impl Widget for Track<'_> {
         let parts = self.parts.then_some((self.lanes, PARTS_ROW));
         for (lane, name) in named_rows(self.schema, &self.rows).into_iter().chain(parts) {
             painter.text(
-                pos2(plot.left() - GUTTER_PAD, row(lane).center().y),
+                row_name_at(plot.left(), row(lane).center().y),
                 Align2::RIGHT_CENTER,
                 name,
                 p.labels.clone(),

@@ -2901,7 +2901,7 @@ fn the_add_list_shows_a_form_in_the_same_dialog() {
 }
 
 /// A track's grip and ⋯ show after its name, the grip first, while the name has the focus: the
-/// name stays whole.
+/// name stays whole, and its first row's name, where they reach it, is covered whole.
 #[test]
 fn a_tracks_grip_and_more_come_after_its_name() {
     use egui::accesskit::Role;
@@ -2909,6 +2909,7 @@ fn a_tracks_grip_and_more_come_after_its_name() {
     let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
     stepped(&mut h, "decoded", finished);
     h.run_steps(2);
+    let mut reached = 0;
     for label in ["SWD", "SWD sessions", "Clock"] {
         h.get(by().label(label).role(Role::Button)).focus();
         h.run_steps(2);
@@ -2929,7 +2930,49 @@ fn a_tracks_grip_and_more_come_after_its_name() {
                 "{label}: {r:?} over the name's row"
             );
         }
+        // The first row's name they reach is covered whole once drawn; one they don't, isn't.
+        for (row, covered) in row_names_after(&h, name) {
+            assert_eq!(
+                covered,
+                row.left() < more.right(),
+                "{label}: row name at {row:?}, ⋯ {more:?}"
+            );
+            reached += usize::from(covered);
+        }
     }
+    assert!(reached > 0, "a row's name the grip and ⋯ reach");
+    // With the focus gone, they hide, and so does what covered the name.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    for label in ["SWD", "SWD sessions", "Clock"] {
+        let name = h.get(by().label(label).role(Role::Button)).rect();
+        assert!(
+            row_names_after(&h, name)
+                .iter()
+                .all(|(_, covered)| !covered),
+            "{label}: a row name covered with its controls hidden"
+        );
+    }
+}
+
+/// The texts the last frame drew on the line of the name at `name` and right of it, each with
+/// whether a rect in the surface's colour painted after it covers it.
+fn row_names_after(h: &Harness<'_, Configuring>, name: egui::Rect) -> Vec<(egui::Rect, bool)> {
+    let shapes = &h.output().shapes;
+    let surface = super::palette().surface;
+    (shapes.iter().enumerate())
+        .filter_map(|(i, s)| match &s.shape {
+            egui::Shape::Text(t) => Some((i, t.visual_bounding_rect())),
+            _ => None,
+        })
+        .filter(|(_, r)| r.left() > name.right() && (r.center().y - name.center().y).abs() < 4.0)
+        .map(|(i, r)| {
+            let covered = shapes[i + 1..].iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Rect(c) if c.fill == surface && c.rect.contains_rect(r))
+            });
+            (r, covered)
+        })
+        .collect()
 }
 
 /// A track's grip and ⋯ show over its name's row while the name has the focus, and not before.
