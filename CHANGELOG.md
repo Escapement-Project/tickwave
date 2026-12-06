@@ -6,6 +6,11 @@ A decoded track you drag by its grip shows faded where it will land, and the tra
 aside; Escape puts it back. A track with no other track to move among has its grip dimmed, and its
 tooltip says why.
 
+Escape cancels a track's drag in Safari too. A decoded item you selected stays selected when the
+decoders change, where the item is still there; on a slow machine it was sometimes let go. A
+focused grip's or ⋯'s ring stays clear of the track's name, and a row label the grip and ⋯ reach is
+hidden while they show, rather than left half covered.
+
 ## v0.2.0
 
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
