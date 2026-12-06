@@ -409,8 +409,10 @@ impl Capture {
             self.state.select_mode = !self.state.select_mode;
         }
         let fit = ui.button("Fit capture").on_hover_text("Home");
+        // A text field with the focus keeps Home for its caret.
         if fit.clicked()
             || (ui.is_enabled()
+                && !ui.ctx().text_edit_focused()
                 && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Home)))
         {
             self.state.window = ViewState::default().window;
@@ -671,6 +673,47 @@ end = 1920000
                 .collect::<Vec<_>>(),
             ["DIO0"]
         );
+    }
+
+    #[test]
+    fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
+        let recording = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/fixtures/energy.tickwave"
+        ));
+        let ctx = egui::Context::default();
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        let shown = Window::At(480000..1920000);
+        capture.state.window = shown.clone();
+        let mut text = String::from("ready");
+        let mut frame = |capture: &mut Capture, home: bool, focus: bool| {
+            let mut input = egui::RawInput::default();
+            if home {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Home,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            ctx.run_ui(input, |ui| {
+                capture.controls(ui);
+                let edit = ui.add(egui::TextEdit::singleline(&mut text).id_salt("search"));
+                if focus {
+                    edit.request_focus();
+                } else {
+                    edit.surrender_focus();
+                }
+            })
+            .drop_without_applying_deltas();
+        };
+        frame(&mut capture, false, true);
+        frame(&mut capture, true, true);
+        assert_eq!(capture.state.window, shown, "Home in a text field");
+        frame(&mut capture, false, false);
+        frame(&mut capture, true, false);
+        assert_eq!(capture.state.window, ViewState::default().window);
     }
 
     #[test]
