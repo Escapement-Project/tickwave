@@ -14,6 +14,19 @@ hidden while they show, rather than left half covered.
 A sidecar's `[view]` may name a derived channel among its `channels`. tickwave 0.2.0 and earlier
 refuse such a sidecar.
 
+`tickwave-viewer` is a desktop app that opens a finished recording. Its analog, derived and digital
+channels share one time axis, each trace on its own scale. A and B cursors snap to a digital lane's
+edges, and Measurements reads every shown channel at them. It reads the sidecar beside the
+recording, or one you open: its annotations, to search, step through, edit and save, or to bundle
+into a copy of the recording; and its decoders, with their tracks and the Selected, List and Text
+panel, whose contents it can save. `--at` opens it at an annotation or a decoded item, and
+`--window` at a span. `tickwave open --native` starts it from the command line.
+
+The native renderer draws several analog or derived traces on one time axis with `Graph::traces`,
+each keeping its own scale, and places A and B cursors with `Graph::cursors`. Its decode view
+selects a decoded item by citation, and its side panel offers the host its List, Text and selected
+item to save.
+
 ## v0.2.0
 
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
