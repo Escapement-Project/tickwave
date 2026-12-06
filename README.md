@@ -268,8 +268,8 @@ tickwave's icon and the project's dial in `site/` (`tickwave.svg`, `tickwave-mar
 and `favicon-tickwave.ico`) are the Escapement Project's marks, under CC BY 4.0 in
 `site/CC-BY-4.0.txt`. Credit the Escapement Project. Use the marks to refer to the project or its
 tools. Don't use them, changed or not, as another project's mark, or to suggest that the project
-made or endorses something it didn't. The `tickwave` binary built with the `viewer` feature
-carries them, so its crate's licence is `(MIT OR Apache-2.0) AND CC-BY-4.0`. The fonts in
-`site/fonts/` are under the SIL Open Font License, each beside its text. The native viewer carries
-the tickwave icon under the same terms. It embeds the fixed instances of the site's fonts from
-`crates/viewer/fonts/` under those same font licences.
+made or endorses something it didn't. The fonts in `site/fonts/` are under the SIL Open Font
+License, each beside its text. The `tickwave` binary built with the `viewer` feature carries the
+marks and those fonts, so its crate's licence is `(MIT OR Apache-2.0) AND CC-BY-4.0 AND OFL-1.1`.
+The native viewer carries the tickwave icon and fixed instances of the same fonts, in
+`crates/viewer/fonts/` beside their texts, under the same licence.

@@ -3,7 +3,7 @@ name = "escapement-tickwave-cli"
 version = "0.2.0"
 edition.workspace = true
 # The `viewer` feature embeds the site, and with it the project's marks (site/CC-BY-4.0.txt).
-license = "(MIT OR Apache-2.0) AND CC-BY-4.0"
+license = "(MIT OR Apache-2.0) AND CC-BY-4.0 AND OFL-1.1"
 repository.workspace = true
 publish.workspace = true
 
