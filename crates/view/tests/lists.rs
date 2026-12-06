@@ -202,6 +202,45 @@ fn read_pages(pages: &[(Located, Range<u64>)], reads: &[Range<u64>]) -> usize {
         .count()
 }
 
+#[test]
+fn cursor_readings_respect_sample_support_and_the_next_gap_in_pages() {
+    let (file, length) = listed();
+    let (pa, pd) = (list_pages(&file, A), list_pages(&file, D));
+    let bytes = Counted::new(file);
+    let rec = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
+    let cancel = AtomicBool::new(false);
+    let _ = bytes.take();
+
+    let tick = pa[1].0.entry.first;
+    let a = probe::value_at(&rec, A, tick + 9, &cancel)
+        .unwrap()
+        .unwrap();
+    let b = probe::value_at(&rec, B, tick + 9, &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        probe::value_at(&rec, P, tick, &cancel).unwrap(),
+        Some(a * b)
+    );
+    assert_eq!(probe::value_at(&rec, P, tick - 1, &cancel).unwrap(), None);
+    assert!(read_pages(&pa, &bytes.take()) < pa.len());
+    assert_eq!(probe::value_at(&rec, A, length, &cancel).unwrap(), None);
+
+    let gap = pd[1].0.entry.first;
+    let pulse = probe::pulse_at(&rec, D, gap - 50, &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pulse.width, "at least 50\u{a0}µs");
+    assert!(pulse.period.is_none());
+    assert_eq!(probe::pulse_at(&rec, D, gap, &cancel).unwrap(), None);
+    assert!(
+        probe::pulse_at(&rec, D, gap + 50, &cancel)
+            .unwrap()
+            .is_some()
+    );
+    assert!(read_pages(&pd, &bytes.take()) < pd.len());
+}
+
 /// A recording of `file` with every list read whole, as `runs` and `known` read them: the
 /// answers the span-limited reads are held to.
 fn whole(file: &[u8]) -> Recording {

@@ -29,16 +29,21 @@ impl Cursors {
         self.marks.each_ref().map(|m| m.as_ref().map(|m| m.tick))
     }
 
+    /// Positions whose edge search, if any, has finished.
+    pub fn resolved_ticks(&self) -> [Option<i64>; 2] {
+        self.marks
+            .each_ref()
+            .map(|m| m.as_ref().filter(|m| m.pending.is_none()).map(|m| m.tick))
+    }
+
     pub fn clear(&mut self) {
         self.marks = [None, None];
     }
 
     pub(crate) fn span(&self) -> Option<Range<i64>> {
-        let [Some(a), Some(b)] = &self.marks else {
-            return None;
-        };
-        (a.pending.is_none() && b.pending.is_none() && a.tick != b.tick)
-            .then(|| a.tick.min(b.tick)..a.tick.max(b.tick))
+        let [a, b] = self.resolved_ticks();
+        a.zip(b)
+            .and_then(|(a, b)| (a != b).then(|| a.min(b)..a.max(b)))
     }
 
     pub(crate) fn place(&mut self, x: f32, view: &View, lane: Option<usize>, viewer: &Viewer) {

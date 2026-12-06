@@ -125,6 +125,10 @@ click starts a new pair. A click on a digital lane snaps to a nearby transition 
 lane. Read A, B and their time delta below the plot. Use Clear or press Escape with the
 plot focused to remove the cursors and selection.
 
+Open Measurements below the plot to read the visible channels at the cursors. Analog
+and derived traces show the recorded values at A and B and the difference, B − A.
+Digital lanes show the pulse at A. A dash means there is no value at that position.
+
 The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the
 capture, including its JSONL files and stored starting view. Use Open annotations or
 `tickwave-viewer --annotations notes.toml capture.tickwave` to choose another sidecar.

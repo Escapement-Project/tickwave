@@ -8,10 +8,11 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_format::model::Ratio;
 
+use crate::cache::Reading;
 use crate::columns::{AnalogOverview, DigitalOverview, Edges, Samples};
 use crate::js;
 use crate::readouts::{format_count, format_interval, format_rate};
-use crate::recording::{Error, Recording};
+use crate::recording::{Error, Place, Recording};
 use crate::runs::{Runs, sample_at_or_before};
 use crate::shade::{counts, duty_share};
 use crate::spans::{ChannelPlace, known_spans};
@@ -571,4 +572,83 @@ pub fn complete_pulse(
         end,
         next,
     })
+}
+
+/// The recorded sample supporting `tick`, including for a derived channel. A gap or a
+/// non-finite sample has no reading.
+pub fn value_at(
+    rec: &Recording,
+    channel: usize,
+    tick: i64,
+    cancel: &AtomicBool,
+) -> Result<Option<f64>, Error> {
+    let reading = Reading::new(cancel);
+    let place = rec.place_over(&reading, channel, tick..tick.saturating_add(1))?;
+    let ChannelPlace::Analog { runs, end } = place.known() else {
+        return Err(Error::NoChannel(channel));
+    };
+    let Some(index) = sample_at_or_before(&runs, end, tick as f64) else {
+        return Ok(None);
+    };
+    if !runs
+        .support(index, end)
+        .is_some_and(|span| span.contains(&tick))
+    {
+        return Ok(None);
+    }
+    let mut value = None;
+    rec.each_sample_in(
+        &reading,
+        channel,
+        &place,
+        index,
+        index + 1,
+        |_, sample, _| {
+            value = sample.is_finite().then_some(sample);
+            Ok(())
+        },
+    )?;
+    Ok(value)
+}
+
+/// The digital pulse at `tick`, bounded by the channel's known span on either side.
+pub fn pulse_at(
+    rec: &Recording,
+    channel: usize,
+    tick: i64,
+    cancel: &AtomicBool,
+) -> Result<Option<PulseFigures>, Error> {
+    let reading = Reading::new(cancel);
+    let to = tick.saturating_add(1);
+    let place = rec.place_at_pulse(&reading, channel, tick..to)?;
+    let Place::Digital {
+        start,
+        end,
+        gaps,
+        map,
+        ..
+    } = &*place
+    else {
+        return Err(Error::NoChannel(channel));
+    };
+    if !(*start..*end).contains(&tick) {
+        return Ok(None);
+    }
+    let gap = gaps.partition_point(|g| g.from <= tick);
+    let before = gap.checked_sub(1).map_or(*start, |i| gaps[i].to);
+    if tick < before {
+        return Ok(None);
+    }
+    let known = Known {
+        start: before,
+        end: gaps.get(gap).map_or(*end, |g| g.from),
+    };
+    let (level, ticks) = rec.edges_in(&reading, channel, &place, tick, to)?;
+    let edges = Edges {
+        level,
+        ticks: &ticks,
+    };
+    let initial = pulse_from_edges(&edges, tick, to, known, tick);
+    let pulse = complete_pulse(rec, channel, &initial, tick, known, cancel)?;
+    Ok(Some(pulse_figures(&pulse, rec.timebase(), known, map.m())))
 }

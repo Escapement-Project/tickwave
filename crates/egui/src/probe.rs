@@ -120,14 +120,6 @@ fn row_at(p: Pos2, layout: &Layout) -> Option<(Row, Rect)> {
     Some((Row::Lane(i), layout.lanes[i]))
 }
 
-/// One code step of a channel, as its readouts keep to.
-fn resolution(r: Option<Resolution>) -> Option<f64> {
-    match r? {
-        Resolution::Code { scale, .. } => Some((scale.num() as f64 / scale.den() as f64).abs()),
-        Resolution::Step(step) => Some(step.abs()),
-    }
-}
-
 /// An analog channel over the ticks [c0, c1) a column covers, from the samples the answer holds:
 /// the one sample whose time holds `tick` where the column holds at most one, else the smallest
 /// and largest in it, as the trace draws them; and whether any of them is flagged.
@@ -330,7 +322,7 @@ fn read_trace(
     let v = |x: f64| {
         format_value(
             x,
-            resolution(info.resolution),
+            info.resolution.map(Resolution::step),
             &info.unit,
             info.significant.map(u32::from),
         )

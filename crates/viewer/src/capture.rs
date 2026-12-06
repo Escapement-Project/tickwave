@@ -15,6 +15,7 @@ use escapement_tickwave_egui::{
 };
 
 use crate::annotation_edit::Editor;
+use crate::measurements::{self, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
 use crate::sidecar::Sidecar;
 
@@ -27,6 +28,7 @@ pub struct Capture {
     viewer: Arc<Viewer>,
     state: ViewState,
     cursors: Cursors,
+    measurements: Measurements,
     timebase: Ratio,
     cursor_step: Ratio,
     channels: Vec<ChannelInfo>,
@@ -160,6 +162,7 @@ impl Capture {
             viewer: Arc::new(viewer),
             state,
             cursors: Cursors::default(),
+            measurements: Measurements::default(),
             timebase,
             cursor_step,
             channels,
@@ -270,6 +273,7 @@ impl Capture {
     pub fn restore_view(&mut self, ctx: &egui::Context, previous: &mut Self) {
         self.state = previous.state.clone();
         self.cursors = std::mem::take(&mut previous.cursors);
+        self.measurements.open = previous.measurements.open;
         self.traces.clone_from(&previous.traces);
         self.trace_order.clone_from(&previous.trace_order);
         self.lanes.clone_from(&previous.lanes);
@@ -465,7 +469,12 @@ impl Capture {
         let readout_height = ui.spacing().interact_size.y.max(
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
         );
-        let readout_space = readout_height + ui.spacing().item_spacing.y;
+        let measurements_space = if self.measurements.open {
+            measurements::HEIGHT + ui.spacing().item_spacing.y
+        } else {
+            0.0
+        };
+        let readout_space = readout_height + ui.spacing().item_spacing.y + measurements_space;
         if self.traces.is_empty() && self.lanes.is_empty() {
             self.cursors.poll();
             ui.allocate_ui_with_layout(
@@ -490,6 +499,7 @@ impl Capture {
         egui::ScrollArea::both()
             .id_salt(&self.path)
             .max_height(height)
+            .auto_shrink([true, false])
             .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR)
             .show(ui, |ui| {
                 let tracks = self.decode.as_ref().map_or(0.0, |(d, _)| d.tracks_height());
@@ -529,9 +539,19 @@ impl Capture {
     fn cursor_readout(&mut self, ui: &mut egui::Ui, palette: &Palette, height: f32) {
         let [a, b] = self.cursors.ticks();
         let delta = a.zip(b).and_then(|(a, b)| b.checked_sub(a));
+        let open = self.measurements.open;
+        let panel = open.then(|| {
+            let (_, rect) =
+                ui.allocate_space(egui::vec2(ui.available_width(), measurements::HEIGHT));
+            rect
+        });
         ui.horizontal(|ui| {
             let clear_width = 56.0;
-            let width = ((ui.available_width() - clear_width - 3.0 * ui.spacing().item_spacing.x)
+            let toggle_width = 110.0;
+            let width = ((ui.available_width()
+                - clear_width
+                - toggle_width
+                - 4.0 * ui.spacing().item_spacing.x)
                 / 3.0)
                 .clamp(0.0, 164.0);
             for (name, ticks) in [("A", a), ("B", b), ("Δt", delta)] {
@@ -567,7 +587,39 @@ impl Capture {
                 self.state.selection = None;
                 ui.request_repaint();
             }
+            if ui
+                .add(
+                    egui::Button::selectable(open, "Measurements")
+                        .min_size(egui::vec2(toggle_width, height)),
+                )
+                .clicked()
+            {
+                self.measurements.open = !open;
+            }
         });
+        let ticks = self.cursors.resolved_ticks();
+        let channels = self
+            .traces
+            .iter()
+            .map(|trace| trace.channel)
+            .chain(self.lanes.iter().copied());
+        self.measurements
+            .update(ui.ctx(), &self.viewer, ticks, channels);
+        if let Some(rect) = panel.filter(|_| self.measurements.open) {
+            let mut panel = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("measurements")
+                    .max_rect(rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            panel.shrink_clip_rect(rect);
+            self.measurements.show(
+                &mut panel,
+                palette,
+                &self.channels,
+                self.cursors.ticks()[0].is_some(),
+            );
+        }
     }
 }
 

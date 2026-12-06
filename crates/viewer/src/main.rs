@@ -3,6 +3,7 @@
 mod annotation_bundle;
 mod annotation_edit;
 mod capture;
+mod measurements;
 mod navigation;
 mod sidecar;
 mod style;

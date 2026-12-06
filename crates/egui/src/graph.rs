@@ -694,13 +694,7 @@ impl Graph<'_> {
         whole: (f64, f64),
     ) -> escapement_tickwave_view::scale::ScaleLimits {
         let channel = facts.channels.get(channel);
-        let resolution = match channel.and_then(|c| c.resolution) {
-            Some(Resolution::Code { scale, .. }) => {
-                Some((scale.num() as f64 / scale.den() as f64).abs())
-            }
-            Some(Resolution::Step(step)) => Some(step.abs()),
-            None => None,
-        };
+        let resolution = channel.and_then(|c| c.resolution).map(Resolution::step);
         let (lo, hi) = ordered(whole);
         scale_limits(ValueRange { lo, hi }, resolution)
     }

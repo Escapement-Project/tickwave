@@ -115,6 +115,16 @@ pub enum Resolution {
     Step(f64),
 }
 
+impl Resolution {
+    /// The magnitude of one code step, in the channel's unit.
+    pub fn step(self) -> f64 {
+        match self {
+            Self::Code { scale, .. } => (scale.num() as f64 / scale.den() as f64).abs(),
+            Self::Step(step) => step.abs(),
+        }
+    }
+}
+
 /// A channel as a view names and reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChannelInfo {
@@ -2208,6 +2218,22 @@ impl Recording {
         Ok(Cow::Owned(sliced_place(&f.footer(), channel, slice)))
     }
 
+    /// The digital place around a pulse, including the first gap after the cursor.
+    pub(crate) fn place_at_pulse(
+        &self,
+        r: &Reading,
+        channel: usize,
+        span: Range<i64>,
+    ) -> Result<Cow<'_, Place>, Error> {
+        if self.paged(channel)
+            && let Some(f) = self.finished()
+        {
+            let slice = self.list_slice(r, f, channel, span, true)?;
+            return Ok(Cow::Owned(sliced_place(&f.footer(), channel, slice)));
+        }
+        self.place_over(r, channel, span)
+    }
+
     /// Channel `channel`'s place for a sketch, which reads nothing past the footer: a channel
     /// whose list is in pages not read whole is its header's alone (`header_place`).
     pub(crate) fn sketch_place(&self, channel: usize) -> Result<Cow<'_, Place>, Error> {
@@ -2226,6 +2252,17 @@ impl Recording {
         f: &Finished,
         c: usize,
         span: Range<i64>,
+    ) -> Result<Slice, Error> {
+        self.list_slice(r, f, c, span, false)
+    }
+
+    fn list_slice(
+        &self,
+        r: &Reading,
+        f: &Finished,
+        c: usize,
+        span: Range<i64>,
+        next_gap: bool,
     ) -> Result<Slice, Error> {
         let (table, map) = {
             let footer = f.footer();
@@ -2284,9 +2321,8 @@ impl Recording {
                 lists.insert(0, (at.j, self.list_page(r, f, &table, c, &at)?));
             }
         }
-        // A channel's breaks through the first at or past the span's end: the page after the
-        // last where it holds none.
-        if !gaps
+        // A sample's support and a pulse's known span need the next list entry.
+        if (!gaps || next_gap)
             && let Some(last) = pages.last()
             && let Some((next, _)) = last.next
             && lists
