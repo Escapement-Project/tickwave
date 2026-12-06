@@ -639,8 +639,8 @@ value the decoder doesn't take is refused, naming the setting by its label and s
 takes. The dialog then stays open with what was typed and the setting marked, to be put right.
 
 A decoded track's name is a button over its name in the names column. While it has the pointer or
-the focus, a grip (⠿) and a ⋯ show after the name, over the start of its row's label, so the name
-stays whole. On a touch screen, a first tap on a name shows them, and the next opens its dialog.
+the focus, a grip (⠿) and a ⋯ show after the name, so the name stays whole. Where they reach the
+row's label, the label is left off until they hide. On a touch screen, a first tap on a name shows them, and the next opens its dialog.
 The ⋯ holds Move up and Move down, each disabled at its end of the track's siblings, and Remove,
 which removes the track with every analysis reading it. A drag of the grip up or down moves the
 track, and so do the up and down arrows while the grip has the focus. A track moves among its
