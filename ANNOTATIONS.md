@@ -169,8 +169,8 @@ colour = ["#d9480f", "#ff8a50"]
 | `start`, `end` | The span a view shows first: times, as annotations' are. The capture's start and end where they are left out. |
 | `colour` | The trace's colour, `"#rrggbb"` or a `[day, night]` pair, under the page's `series` colour. Ink where it is left out. |
 
-Each channel is the recording's and named once, and `channels` lists at least one. The span lies in
-the capture and ends after it starts. The table takes no other field.
+Each channel is the recording's, a derived channel included, and named once, and `channels` lists
+at least one. The span lies in the capture and ends after it starts. The table takes no other field.
 
 ## Decoding
 

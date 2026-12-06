@@ -76,7 +76,10 @@ pub(crate) fn view(v: &Value, header: &Header) -> Result<View, Vec<String>> {
                     Some(n) if names.iter().any(|m| m == n) => {
                         problems.push(format!("view: channel {n:?} is listed twice"));
                     }
-                    Some(n) if !header.channels.iter().any(|h| h.name == n) => {
+                    Some(n)
+                        if !header.channels.iter().any(|h| h.name == n)
+                            && !header.derived.iter().any(|h| h.name == n) =>
+                    {
                         problems.push(format!("view: no channel {n:?}"));
                     }
                     Some(n) => names.push(n.to_owned()),

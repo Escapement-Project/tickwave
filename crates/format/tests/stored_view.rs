@@ -99,6 +99,34 @@ fn a_view_reads_its_channels_span_and_colour_in_ticks() {
 }
 
 #[test]
+fn a_view_recognises_derived_channel_names() {
+    let header = Footer::parse_file(include_bytes!("../../../web/fixtures/energy.tickwave"))
+        .unwrap()
+        .header;
+    let hand = |list: &str| {
+        format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{}\"\n\n[view]\nchannels = {list}\n",
+            header.content_id,
+        )
+    };
+    for (list, names) in [
+        (r#"["P", "V", "I"]"#, &["P", "V", "I"][..]),
+        (r#"["P"]"#, &["P"][..]),
+    ] {
+        let stored = view(&hand(list), &header).unwrap().unwrap();
+        assert_eq!(stored.channels.unwrap(), names);
+        assert!(resolve(&hand(list), &[], &header, None).is_ok());
+    }
+    for (list, problem) in [
+        (r#"["P", "P"]"#, r#"view: channel "P" is listed twice"#),
+        (r#"["P", "missing"]"#, r#"view: no channel "missing""#),
+    ] {
+        let problems = resolve(&hand(list), &[], &header, None).unwrap_err();
+        assert!(problems.iter().any(|message| message == problem));
+    }
+}
+
+#[test]
 fn a_view_that_doesnt_hold_is_refused_saying_why() {
     for (table, says) in [
         ("channels = [\"TDO\"]", "view: no channel \"TDO\""),

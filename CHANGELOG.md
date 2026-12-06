@@ -11,6 +11,9 @@ decoders change, where the item is still there; on a slow machine it was sometim
 focused grip's or ⋯'s ring stays clear of the track's name, and a row label the grip and ⋯ reach is
 hidden while they show, rather than left half covered.
 
+A sidecar's `[view]` may name a derived channel among its `channels`. tickwave 0.2.0 and earlier
+refuse such a sidecar.
+
 ## v0.2.0
 
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
