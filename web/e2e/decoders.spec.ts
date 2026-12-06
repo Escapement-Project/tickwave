@@ -391,20 +391,24 @@ test("a decoder change keeps the panel open on its tab, and the selection where 
   await expect(view.locator(".panel")).toBeVisible();
 });
 
-/** The names the view's tracks draw, top down, from here on: each frame's, as drawn last. */
+/** The names the view's tracks draw, top down, from here on, and their rows' labels: each frame's,
+ * as drawn last. */
 async function trackNames(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const w = window as unknown as { names: [string, number, number][]; drawing: [string, number, number][] };
-    [w.names, w.drawing] = [[], []];
+    type Drawn = [string, number, number][];
+    const w = window as unknown as { names: Drawn; drawing: Drawn; labels: Drawn; labelling: Drawn };
+    [w.names, w.drawing, w.labels, w.labelling] = [[], [], [], []];
     const fill = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, max?: number) {
+      const width = Math.min(this.measureText(text).width, max ?? Infinity);
       // A track's name sits at the names column's left, 6 px in: its text, its line and how wide it
-      // draws, in CSS px.
-      if (x === 6 && this.textAlign === "left") w.drawing.push([text, y, Math.min(this.measureText(text).width, max ?? Infinity)]);
+      // draws, in CSS px. A row's label ends at the column's right: its text, line and start.
+      if (x === 6 && this.textAlign === "left") w.drawing.push([text, y, width]);
+      else if (this.textAlign === "right") w.labelling.push([text, y, x - width]);
       return (fill as (...a: unknown[]) => void).call(this, text, x, y, max);
     };
     const frame = () => {
-      if (w.drawing.length > 0) [w.names, w.drawing] = [w.drawing, []];
+      if (w.drawing.length > 0) [w.names, w.drawing, w.labels, w.labelling] = [w.drawing, [], w.labelling, []];
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
@@ -412,6 +416,15 @@ async function trackNames(page: Page): Promise<void> {
 }
 
 const drawnNames = (page: Page) => page.evaluate(() => (window as unknown as { names: [string, number, number][] }).names.toSorted((a, b) => a[1] - b[1]).map(([t]) => t));
+
+/** The label drawn on the line of the track name drawn as `name`, and where it starts, in CSS px. */
+const rowLabel = (page: Page, name: string) =>
+  page.evaluate((name) => {
+    const w = window as unknown as { names: [string, number, number][]; labels: [string, number, number][] };
+    const y = w.names.find(([t]) => t === name)?.[1];
+    const label = w.labels.find(([, ly]) => ly === y);
+    return label ? { text: label[0], left: label[2] } : null;
+  }, name);
 
 /** How wide the name drawn as `text` draws, in CSS px. */
 const drawnWidth = (page: Page, text: string) => page.evaluate((text) => (window as unknown as { names: [string, number, number][] }).names.find(([t]) => t === text)?.[2] ?? null, text);
@@ -1211,10 +1224,13 @@ for (const width of [390, 320]) {
       expect(drawn.slice(0, 3)).toEqual(["SWCLK", "SWDIO", "SWD"]);
       expect(drawn).toHaveLength(4);
       expect(cutFrom("SWD sessions", drawn[3]), `${drawn[3]} drawn for SWD sessions`).toBe(true);
+      let covered = 0;
       for (const label of ["SWD", "SWD sessions"]) {
         const name = row(view, label);
         const box = name.locator("..");
+        const shown = label === "SWD" ? "SWD" : drawn[3];
         await expect(box.locator(".track-grip")).toBeHidden();
+        const before = await rowLabel(page, shown);
         await name.hover();
         await expect(box.locator(".track-grip")).toBeVisible();
         await expect(box.locator(".menu-button")).toBeVisible();
@@ -1229,7 +1245,6 @@ for (const width of [390, 320]) {
         expect(g!.x).toBeGreaterThanOrEqual(n!.x + n!.width);
         expect(m!.x).toBeGreaterThanOrEqual(g!.x + g!.width);
         // The wash under the pointer lies over the name drawn, from its start.
-        const shown = label === "SWD" ? "SWD" : drawn[3];
         const w = await drawnWidth(page, shown);
         expect(w, `${shown} drawn`).not.toBeNull();
         expect(n!.x - plot!.x).toBeCloseTo(6, 0);
@@ -1237,6 +1252,11 @@ for (const width of [390, 320]) {
         await page.evaluate(() => new Promise(requestAnimationFrame));
         await page.evaluate(() => new Promise(requestAnimationFrame));
         expect(await drawnNames(page)).toEqual(drawn);
+        // The row's label they lie over is left off whole while they show, and drawn again once they
+        // hide; one they don't reach stays.
+        const under = before !== null && m!.x + m!.width > plot!.x + before.left;
+        covered += Number(under);
+        expect(await rowLabel(page, shown), `${label}'s row label under its grip and ⋯`).toEqual(under ? null : before);
         // The focus ring of each reaches no further out than the gap before it, so it doesn't
         // cover the name's last letter or the grip: with tickwave's ring, and a page's wider one.
         const reach = (l: Locator) => l.evaluate((e) => parseFloat(getComputedStyle(e).outlineWidth) + parseFloat(getComputedStyle(e).outlineOffset));
@@ -1251,7 +1271,16 @@ for (const width of [390, 320]) {
           }
         }
         await view.evaluate((v) => (v as HTMLElement).style.removeProperty("--focus-width"));
+        await page.evaluate(() => {
+          let a = document.activeElement;
+          while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+          (a as HTMLElement | null)?.blur();
+        });
+        await page.mouse.move(1, 1);
+        await expect(box.locator(".track-grip")).toBeHidden();
+        await expect.poll(() => rowLabel(page, shown)).toEqual(before);
       }
+      expect(covered, "a row label the grip and ⋯ lie over").toBeGreaterThan(0);
     });
   });
 

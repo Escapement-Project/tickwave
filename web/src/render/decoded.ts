@@ -221,6 +221,9 @@ export interface DrawTracks {
   /** A role's colour, by its name; null for none. */
   readonly roleColour: (name: string) => string | null;
   readonly selected: Picked | null;
+  /** Where a track's grip and ⋯ end while they show, by its analysis's id: its first row's name, which
+   * they lie over where it starts before that, is left off whole. */
+  readonly controls?: ReadonlyMap<string, number>;
 }
 
 /** Draws every track, each at its opacity; the boxes drawn, for the pointer. */
@@ -332,7 +335,12 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
   if (label) ctx.fillText(label, NAME_LEFT, laneTop(0) + LANE_PX / 2 + 4, room);
   ctx.textAlign = "right";
   ctx.fillStyle = p.ink2;
-  for (const [lane, name, width] of rows) if (name) ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4, width);
+  const controls = d.controls?.get(spec.id);
+  for (const [lane, name, width] of rows) {
+    if (!name) continue;
+    if (lane === 0 && controls !== undefined && controls > plotLeft - 6 - Math.min(measure(name), width)) continue;
+    ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4, width);
+  }
   ctx.textAlign = "left";
   // A row of more than one lane bracketed down its lanes beside the plot, so a lane under its
   // name, or under the track's where the row has none, reads as the row's.

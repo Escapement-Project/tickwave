@@ -338,6 +338,9 @@ export class Plot {
   aliasNotes: ReadonlyMap<string, { readonly anchor: number; readonly look: "current" | "pending" | "missing" }> = new Map();
   /** The annotation lane shows even with nothing in it, as while a page edits the annotations. */
   keepLane = false;
+  /** Where each decoded track's grip and ⋯ end, CSS px from the canvas's left, by its analysis's id,
+   * while they show: its first row's name under them is left off. */
+  trackControls: ReadonlyMap<string, number> = new Map();
   /** Said in a kept lane where no annotation falls on a shown channel, anywhere in the recording.
    * Null while the annotations are read, or where the sidecar failed and the notice speaks. */
   emptyLane: string | null = null;
@@ -1052,6 +1055,7 @@ export class Plot {
             labelPx: this.config.labelPx,
             roleColour: (name) => this.#decodedLook(name)?.colour ?? null,
             selected: this.selectedItem,
+            controls: this.trackControls,
           })
         : [];
 

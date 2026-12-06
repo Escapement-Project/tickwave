@@ -42,6 +42,10 @@ const TRACK_MORE_PX = 24;
 const TRACK_NAME_PX = 28;
 /** The gap before each of the grip and the ⋯, which its focus ring keeps within. */
 const TRACK_GAP_PX = 2;
+/** A decoded track's name row in any of these shows its grip and its ⋯: under the pointer, with the
+ * focus, while it moves, and while its menu is open, whose list lies outside it, so the focus can
+ * come back to the ⋯. */
+const CONTROLS_SHOWN = [":hover", ":focus-within", ".moving", ":has(> [aria-expanded=true])"];
 
 const CSS = `
 /* The view keeps its panel in place itself as a track comes in above it (#readerChange): the
@@ -121,9 +125,9 @@ canvas { display: block; }
 .grip:hover, .grip.dragging { background-color: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .grip.dragging { cursor: grabbing; }
 .grip:focus-visible { outline-offset: -2px; }
-/* A decoded track's name opens its decoder dialog; its grip and its ⋯ show after it, over the
-   start of its row's label, while the name has the pointer or the focus, so the name stays
-   whole. */
+/* A decoded track's name opens its decoder dialog; its grip and its ⋯ show after it, over its
+   row's label, which the plot leaves off while they show, while the name has the pointer or the
+   focus, so the name stays whole. */
 .track-name { position: absolute; left: 0; }
 .track-name > button { position: absolute; top: 2px; bottom: 2px; min-height: 0; min-width: 0; margin: 0; box-sizing: border-box; }
 .track-name > .name { left: ${NAME_LEFT}px; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
@@ -138,11 +142,7 @@ canvas { display: block; }
 .track-name > .menu-button { width: ${TRACK_MORE_PX}px; }
 /* A ring wider than the gap grows inward, so it doesn't cover the name's last letter or the grip. */
 .track-name > .track-grip:focus-visible, .track-name > .menu-button:focus-visible { outline-offset: calc(${TRACK_GAP_PX}px - var(--focus-width, 2px)); }
-/* And while its menu is open, whose list lies outside it, so the focus can come back to the ⋯. */
-.track-name:hover > .track-grip, .track-name:focus-within > .track-grip, .track-name.moving > .track-grip,
-.track-name:has(> [aria-expanded=true]) > .track-grip,
-.track-name:hover > .menu-button, .track-name:focus-within > .menu-button, .track-name.moving > .menu-button,
-.track-name:has(> [aria-expanded=true]) > .menu-button { visibility: visible; }
+${CONTROLS_SHOWN.flatMap((s) => [`.track-name${s} > .track-grip`, `.track-name${s} > .menu-button`]).join(", ")} { visibility: visible; }
 /* A recording's alignment beside the pointer while its grip is dragged. */
 .align-says { position: absolute; z-index: 3; pointer-events: none; white-space: nowrap; padding: 2px 6px; border-radius: 4px;
   font: 12px/16px var(--font-figures, inherit); font-variant-numeric: tabular-nums; color: var(--ink, CanvasText);
@@ -1950,8 +1950,9 @@ export class TickwaveView extends TickwaveElement {
    * Each decoded track's controls over its name in the names column: the name, a button that opens
    * its decoder dialog; a grip after it, which a drag up or down, or ArrowUp and ArrowDown, moves
    * among its siblings; and a ⋯ after that with Move up, Move down and Remove. The grip and the ⋯
-   * show over the start of the row's label while the name has the pointer or the focus, so the name
-   * stays whole; on a touch screen a first tap on a name shows them, and the next opens its dialog.
+   * show over the row's label while the name has the pointer or the focus, so the name stays whole,
+   * and the plot leaves off the label they lie over (`#showControls`); on a touch screen a first tap
+   * on a name shows them, and the next opens its dialog.
    */
   #placeTrackNames(): void {
     const l = this.#plot.layout;
@@ -1998,6 +1999,18 @@ export class TickwaveView extends TickwaveElement {
       t.more.list.remove();
       this.#trackNames.delete(id);
     }
+    this.#showControls();
+  }
+
+  /** Tells the plot where each decoded track's grip and ⋯ end while they show, so it leaves off the
+   * row's label they lie over rather than a piece of it; it draws again where that changes. */
+  #showControls(): void {
+    const shown = new Map<string, number>();
+    for (const [id, t] of this.#trackNames) if (t.box.matches(CONTROLS_SHOWN.join(", "))) shown.set(id, parseFloat(t.box.style.width));
+    const was = this.#plot.trackControls;
+    if (shown.size === was.size && [...shown].every(([id, end]) => was.get(id) === end)) return;
+    this.#plot.trackControls = shown;
+    this.#plot.invalidate();
   }
 
   /** Analysis `id`'s place among the analyses as bound, and its siblings' in their tracks' order:
@@ -2052,6 +2065,9 @@ export class TickwaveView extends TickwaveElement {
       () => this.#viewer,
     );
     box.append(name, grip, more.button);
+    // Whatever shows or hides the grip and the ⋯: the pointer, the focus, a move, the menu.
+    for (const type of ["pointerenter", "pointerleave", "focusin", "focusout"]) box.addEventListener(type, () => this.#showControls());
+    new MutationObserver(() => this.#showControls()).observe(box, { subtree: true, attributeFilter: ["class", "aria-expanded"] });
     // The plot's own handlers pan, measure and zoom: none of that on a name's controls.
     box.addEventListener("pointerdown", (e) => e.stopPropagation());
     box.addEventListener("dblclick", (e) => e.stopPropagation());
