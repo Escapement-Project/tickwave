@@ -5,8 +5,8 @@
 //! against the list entries their ticks need.
 
 use std::ops::{ControlFlow, Range};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 use escapement_tickwave_format::decode::{DecodeError, Footer, from_memory};
 use escapement_tickwave_format::header::{
@@ -17,42 +17,11 @@ use escapement_tickwave_format::index::{Located, PAGE_HEAD};
 use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::record::{self, Kind};
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::{Answer, Bytes, Cache, Query, Recording, probe};
+use escapement_tickwave_view::{Answer, Cache, Query, Recording, probe};
 
-/// A file in memory that records each read.
-struct Counted {
-    bytes: Vec<u8>,
-    reads: Mutex<Vec<Range<u64>>>,
-}
+mod common;
 
-impl Bytes for Counted {
-    fn size(&self) -> std::io::Result<u64> {
-        Ok(self.bytes.len() as u64)
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
-        self.reads
-            .lock()
-            .unwrap()
-            .push(offset..offset + buf.len() as u64);
-        let at = offset as usize;
-        buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
-        Ok(())
-    }
-}
-
-impl Counted {
-    fn new(bytes: Vec<u8>) -> Arc<Self> {
-        Arc::new(Self {
-            bytes,
-            reads: Mutex::default(),
-        })
-    }
-
-    fn take(&self) -> Vec<Range<u64>> {
-        std::mem::take(&mut *self.reads.lock().unwrap())
-    }
-}
+use common::Counted;
 
 const A: usize = 0;
 const B: usize = 1;

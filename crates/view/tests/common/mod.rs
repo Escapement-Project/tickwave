@@ -3,8 +3,9 @@
 
 #![allow(dead_code)]
 
+use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use escapement_tickwave_format::decode::{BlockChannel, Index};
 use escapement_tickwave_format::header::{
@@ -15,7 +16,7 @@ use escapement_tickwave_format::model::{Ratio, Sample};
 use escapement_tickwave_format::overview::Level;
 use escapement_tickwave_format::samples::value_f64;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::{Cache, Recording, Ticks};
+use escapement_tickwave_view::{Bytes, Cache, Recording, Ticks};
 
 pub fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -350,4 +351,40 @@ pub fn synth_cases(block_bytes: usize) -> Vec<u8> {
         },
     ];
     synth(10, 4, &runs, 3, block_bytes)
+}
+
+/// A file in memory that records each read.
+pub struct Counted {
+    pub bytes: Vec<u8>,
+    pub reads: Mutex<Vec<Range<u64>>>,
+}
+
+impl Bytes for Counted {
+    fn size(&self) -> std::io::Result<u64> {
+        Ok(self.bytes.len() as u64)
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.reads
+            .lock()
+            .unwrap()
+            .push(offset..offset + buf.len() as u64);
+        let at = offset as usize;
+        buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
+        Ok(())
+    }
+}
+
+impl Counted {
+    pub fn new(bytes: Vec<u8>) -> Arc<Self> {
+        Arc::new(Self {
+            bytes,
+            reads: Mutex::default(),
+        })
+    }
+
+    /// The reads since the last call.
+    pub fn take(&self) -> Vec<Range<u64>> {
+        std::mem::take(&mut *self.reads.lock().unwrap())
+    }
 }

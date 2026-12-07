@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 use std::ops::{ControlFlow, Range};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 use escapement_tickwave_format::decode::{DecodeError, Footer, from_memory};
 use escapement_tickwave_format::header::{
@@ -18,33 +18,9 @@ use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Bytes, Cache, MarkerQuery, Query, Recording};
 
-/// A file in memory that records each read.
-struct Counted {
-    bytes: Vec<u8>,
-    reads: Mutex<Vec<Range<u64>>>,
-}
+mod common;
 
-impl Bytes for Counted {
-    fn size(&self) -> std::io::Result<u64> {
-        Ok(self.bytes.len() as u64)
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
-        self.reads
-            .lock()
-            .unwrap()
-            .push(offset..offset + buf.len() as u64);
-        let at = offset as usize;
-        buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
-        Ok(())
-    }
-}
-
-impl Counted {
-    fn take(&self) -> Vec<Range<u64>> {
-        std::mem::take(&mut *self.reads.lock().unwrap())
-    }
-}
+use common::Counted;
 
 const V: usize = 0;
 const I: usize = 1;
@@ -158,10 +134,7 @@ fn open_reads_the_trailer_and_the_footer_and_no_page() {
     }
     let all = pages(&file);
     assert!(all.len() > 30, "{} pages", all.len());
-    let bytes = Arc::new(Counted {
-        bytes: file.clone(),
-        reads: Mutex::default(),
-    });
+    let bytes = Counted::new(file.clone());
     let rec = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     let reads = bytes.take();
     let footer_at = footer.trailer.footer_offset;
@@ -191,10 +164,7 @@ fn query(window: Range<i64>, columns: u32) -> Query {
 fn a_query_reads_the_pages_of_the_span_it_covers() {
     let file = recording();
     let all = pages(&file);
-    let bytes = Arc::new(Counted {
-        bytes: file.clone(),
-        reads: Mutex::default(),
-    });
+    let bytes = Counted::new(file.clone());
     let rec = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     bytes.take();
     let cancel = AtomicBool::new(false);
@@ -262,10 +232,7 @@ fn a_query_decodes_each_block_once_whatever_the_cache_keeps() {
             .map(|b| b.row.offset..b.row.offset + u64::from(b.row.length))
             .collect()
     };
-    let bytes = Arc::new(Counted {
-        bytes: file.clone(),
-        reads: Mutex::default(),
-    });
+    let bytes = Counted::new(file.clone());
     // A cache that keeps nothing: each part of the query that takes a block would decode it
     // again.
     let rec = Recording::open(bytes.clone(), Cache::new(0)).unwrap();
@@ -314,10 +281,7 @@ fn frames(file: &[u8]) -> Vec<(Range<u64>, usize, Option<u8>)> {
 fn each_channel_takes_its_own_level_for_a_column() {
     let file = recording();
     let frames = frames(&file);
-    let bytes = Arc::new(Counted {
-        bytes: file.clone(),
-        reads: Mutex::default(),
-    });
+    let bytes = Counted::new(file.clone());
     let cancel = AtomicBool::new(false);
     // What one channel's query of 100 columns of `per` ticks from tick 300,000 reads, the file
     // opened afresh: the channels whose blocks, and the (channel, shift) of the overview blocks.
@@ -366,10 +330,7 @@ fn a_first_draw_reads_nothing_past_the_footer_and_holds_the_exact_picture() {
     use escapement_tickwave_view::Drawn;
     use escapement_tickwave_view::columns::State;
     let file = recording();
-    let bytes = Arc::new(Counted {
-        bytes: file.clone(),
-        reads: Mutex::default(),
-    });
+    let bytes = Counted::new(file.clone());
     let rec = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     let opened: u64 = bytes.take().iter().map(|r| r.end - r.start).sum();
     assert!(opened <= 256 << 10, "{opened} bytes");
@@ -547,10 +508,7 @@ fn a_finished_files_markers_are_read_when_first_asked_for() {
     use escapement_tickwave_format::writer::Bundle;
     let file = marked(Bundle::generated("rec".into()));
     let (at, _) = Footer::parse_file(&file).unwrap().bundle.unwrap();
-    let bytes = Arc::new(Counted {
-        bytes: file.clone(),
-        reads: Mutex::default(),
-    });
+    let bytes = Counted::new(file.clone());
     let read_bundle = |reads: &[Range<u64>]| reads.iter().filter(|r| r.start == at).count();
     let rec = Recording::open(bytes.clone(), Cache::new(1 << 20)).unwrap();
     let cancel = AtomicBool::new(false);

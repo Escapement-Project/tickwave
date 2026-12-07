@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 use escapement_tickwave_format::annotations::{self, Included};
 use escapement_tickwave_format::decode::{DecodeError, Footer};
@@ -17,40 +17,13 @@ use escapement_tickwave_format::header::{
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::parts::PartRow;
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer, generator_file};
-use escapement_tickwave_view::{
-    Bytes, Cache, ChannelKind, Drawn, Marker, MarkerQuery, Query, Recording,
-};
+use escapement_tickwave_view::{Cache, ChannelKind, Drawn, Marker, MarkerQuery, Query, Recording};
 
-/// A file in memory that records each read.
-struct Counted {
-    bytes: Vec<u8>,
-    reads: Mutex<Vec<Range<u64>>>,
-}
+mod common;
 
-impl Bytes for Counted {
-    fn size(&self) -> std::io::Result<u64> {
-        Ok(self.bytes.len() as u64)
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
-        self.reads
-            .lock()
-            .unwrap()
-            .push(offset..offset + buf.len() as u64);
-        let at = offset as usize;
-        buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
-        Ok(())
-    }
-}
+use common::Counted;
 
 impl Counted {
-    fn new(bytes: Vec<u8>) -> Arc<Self> {
-        Arc::new(Self {
-            bytes,
-            reads: Mutex::default(),
-        })
-    }
-
     /// The rows of `rows` whose part's frame was read since the last call.
     fn parts_read(&self, rows: &[PartRow]) -> Vec<usize> {
         let reads = std::mem::take(&mut *self.reads.lock().unwrap());

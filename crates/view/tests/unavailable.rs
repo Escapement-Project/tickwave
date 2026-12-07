@@ -3,9 +3,7 @@
 //! whose row states more than a block may decode, and one with more gaps inline than a header
 //! holds. Nothing of the channel's index is read, and the other channels read as ever.
 
-use std::ops::Range;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::{
@@ -15,29 +13,11 @@ use escapement_tickwave_format::header::{
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::record::{self, Kind};
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Drawn, Query, Recording};
+use escapement_tickwave_view::{Cache, ChannelKind, Drawn, Query, Recording};
 
-/// A file in memory that records each read.
-struct Counted {
-    bytes: Vec<u8>,
-    reads: Mutex<Vec<Range<u64>>>,
-}
+mod common;
 
-impl Bytes for Counted {
-    fn size(&self) -> std::io::Result<u64> {
-        Ok(self.bytes.len() as u64)
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
-        self.reads
-            .lock()
-            .unwrap()
-            .push(offset..offset + buf.len() as u64);
-        let at = offset as usize;
-        buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
-        Ok(())
-    }
-}
+use common::Counted;
 
 fn channel(name: &str, data: DeclaredKind) -> DeclaredChannel {
     DeclaredChannel::new(name.into(), data).with_source_name(name.to_lowercase())
@@ -139,10 +119,7 @@ fn index_pages(file: &[u8], o: usize) -> Vec<u64> {
 
 /// `file` opened: which channels are unavailable, and whether any of `pages` was read.
 fn opened(file: Vec<u8>, pages: &[u64]) -> (Recording, Vec<Option<String>>, bool) {
-    let bytes = Arc::new(Counted {
-        bytes: file,
-        reads: Mutex::default(),
-    });
+    let bytes = Counted::new(file);
     let rec = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     let mut q = Query::new(0..8, 8);
     q.channels = (0..rec.channels().len()).collect();

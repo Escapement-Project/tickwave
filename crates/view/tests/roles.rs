@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use escapement_tickwave_format::annotations::{Colour, Included, View};
 use escapement_tickwave_format::decode::{DecodeError, Footer};
@@ -12,30 +12,13 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer, generator_head};
-use escapement_tickwave_view::{Bytes, Cache, MarkerQuery, Paint, Query, Recording};
+use escapement_tickwave_view::{Cache, MarkerQuery, Paint, Query, Recording};
+
+mod common;
+
+use common::Counted;
 
 const LENGTH: i64 = 100_000;
-
-struct Counted {
-    bytes: Vec<u8>,
-    reads: Mutex<Vec<Range<u64>>>,
-}
-
-impl Bytes for Counted {
-    fn size(&self) -> std::io::Result<u64> {
-        Ok(self.bytes.len() as u64)
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
-        self.reads
-            .lock()
-            .unwrap()
-            .push(offset..offset + buf.len() as u64);
-        let at = offset as usize;
-        buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
-        Ok(())
-    }
-}
 
 fn declaration() -> Declaration {
     let timebase = Ratio::integer(1000).unwrap();
@@ -116,10 +99,7 @@ fn written() -> Vec<u8> {
 }
 
 fn opened() -> (Arc<Counted>, Recording) {
-    let bytes = Arc::new(Counted {
-        bytes: written(),
-        reads: Mutex::default(),
-    });
+    let bytes = Counted::new(written());
     let rec = Recording::open(bytes.clone(), Cache::new(1 << 24)).unwrap();
     (bytes, rec)
 }

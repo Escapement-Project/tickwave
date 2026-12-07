@@ -31,6 +31,8 @@ use escapement_tickwave_view::spans::known_spans;
 use escapement_tickwave_view::{Bytes, Cache, Error, Query, Recording};
 use num_bigint::BigInt;
 
+use common::Counted;
+
 static NEVER: AtomicBool = AtomicBool::new(false);
 
 fn view(file: &[u8]) -> Recording {
@@ -292,7 +294,7 @@ fn a_read_that_keeps_nothing_leaves_its_blocks_out_of_the_cache() {
 #[test]
 fn a_block_a_read_that_keeps_nothing_holds_is_found_without_a_second_decode() {
     let (file, length) = dense();
-    let bytes = Counted::new(&file);
+    let bytes = Counted::new(file.to_vec());
     let cache = Cache::new(64 << 20);
     let rec = Recording::open(bytes.clone(), cache.clone()).unwrap();
     let passing = Budget {
@@ -538,7 +540,7 @@ fn bounds_say_what_a_cursor_does_of_its_source_and_end_reading_no_block() {
         offset,
     ] {
         let r = view(&file);
-        let counted = Counted::new(&file);
+        let counted = Counted::new(file.to_vec());
         let fresh = Recording::open(counted.clone(), Cache::new(1 << 20)).unwrap();
         counted.take();
         for c in (0..r.channels().len()).filter(|&c| digital(&r, c)) {
@@ -730,41 +732,6 @@ fn analog_samples_keep_their_places_and_breaks() {
     }
 }
 
-/// A file in memory that records each read.
-struct Counted {
-    bytes: Vec<u8>,
-    reads: Mutex<Vec<Range<u64>>>,
-}
-
-impl Bytes for Counted {
-    fn size(&self) -> std::io::Result<u64> {
-        Ok(self.bytes.len() as u64)
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
-        self.reads
-            .lock()
-            .unwrap()
-            .push(offset..offset + buf.len() as u64);
-        let at = offset as usize;
-        buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
-        Ok(())
-    }
-}
-
-impl Counted {
-    fn new(file: &[u8]) -> Arc<Self> {
-        Arc::new(Self {
-            bytes: file.to_vec(),
-            reads: Mutex::default(),
-        })
-    }
-
-    fn take(&self) -> Vec<Range<u64>> {
-        std::mem::take(&mut *self.reads.lock().unwrap())
-    }
-}
-
 /// Every index, list and directory page of the file, each its record's bytes: from the top index
 /// down, read as the format crate reads them.
 fn pages(file: &[u8]) -> Vec<Range<u64>> {
@@ -822,7 +789,7 @@ fn a_cursor_reads_only_the_index_pages_and_blocks_a_window_needs() {
     assert_eq!(whole.iter().map(|e| e.axis).collect::<Vec<_>>(), expected);
     // A window in the middle, cold: the directory, one index page and the blocks it covers.
     let all_pages = pages(&file);
-    let bytes = Counted::new(&file);
+    let bytes = Counted::new(file.to_vec());
     let cold = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     bytes.take();
     let mid = expected[35_000];
@@ -987,7 +954,7 @@ fn gaps_in_list_pages_read_only_the_pages_a_window_needs() {
     }
     // A cold seek in the middle and 1,000 ticks read one or two list pages, not ten.
     let all_pages = pages(&file);
-    let bytes = Counted::new(&file);
+    let bytes = Counted::new(file.to_vec());
     let cold = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     bytes.take();
     let t = 100 * 20_000 + 55;
@@ -1121,7 +1088,7 @@ fn breaks_in_list_pages_and_lost_samples_match_the_format() {
         }
     }
     let all_pages = pages(&file);
-    let bytes = Counted::new(&file);
+    let bytes = Counted::new(file.to_vec());
     let cold = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     bytes.take();
     let mid = analog_all(&cold, 0, length / 2, length / 2 + 1000, &Budget::LARGE);
@@ -1136,7 +1103,7 @@ fn a_cursors_blocks_come_from_the_views_cache() {
     let window = expected[30_000]..expected[30_100];
     // The view first, over the window and the tick after it, where the edge lies that ends the
     // cursor's last batch: the cursor reads nothing it read.
-    let bytes = Counted::new(&file);
+    let bytes = Counted::new(file.to_vec());
     let r = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     bytes.take();
     let past = window.end + 1;
@@ -1153,7 +1120,7 @@ fn a_cursors_blocks_come_from_the_views_cache() {
     );
     assert_eq!(bytes.take(), []);
     // The cursor first: it reads nothing twice, and the view's edges read nothing it read.
-    let bytes = Counted::new(&file);
+    let bytes = Counted::new(file.to_vec());
     let r = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     bytes.take();
     all(&r, 0, window.start, window.end, &Budget::LARGE, 13);
@@ -1174,7 +1141,7 @@ fn a_cursors_blocks_come_from_the_views_cache() {
     );
     // An analog channel's samples alike, after `each_sample`.
     let file = common::fixture("swd50-cut.tickwave");
-    let bytes = Counted::new(&file);
+    let bytes = Counted::new(file.to_vec());
     let r = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
     r.each_sample(0, 20_000, 20_500, &NEVER, |_, _, _| Ok(()))
         .unwrap();

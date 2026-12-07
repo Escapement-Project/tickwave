@@ -5,35 +5,14 @@
 
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 use escapement_tickwave_format::decode::{DecodeError, Footer};
 use escapement_tickwave_view::columns::State;
-use escapement_tickwave_view::{Bytes, Cache, Drawn, Query, Recording};
+use escapement_tickwave_view::{Cache, Drawn, Query, Recording};
 
 mod common;
 
-/// A file in memory that records each read.
-struct Counted {
-    bytes: Vec<u8>,
-    reads: Mutex<Vec<Range<u64>>>,
-}
-
-impl Bytes for Counted {
-    fn size(&self) -> std::io::Result<u64> {
-        Ok(self.bytes.len() as u64)
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
-        self.reads
-            .lock()
-            .unwrap()
-            .push(offset..offset + buf.len() as u64);
-        let at = offset as usize;
-        buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
-        Ok(())
-    }
-}
+use common::Counted;
 
 /// The burst's first edge: 30 minutes and a tick. It runs 40 ms.
 const AT: i64 = 1_800_000_000_001;
@@ -53,10 +32,7 @@ fn a_window_reads_the_bursts_edges_only_once_its_columns_hold_few_enough() {
         .map(|b| b.row.offset)
         .collect();
     assert!(blocks.len() >= 19, "{} blocks", blocks.len());
-    let bytes = Arc::new(Counted {
-        bytes: file,
-        reads: Mutex::default(),
-    });
+    let bytes = Counted::new(file);
     let rec = Recording::open(bytes.clone(), Cache::new(256 << 20)).unwrap();
     let cancel = AtomicBool::new(false);
     let decoded = |window: Range<i64>| {
