@@ -425,6 +425,9 @@ impl eframe::App for App {
                 if let Some(capture) = &mut self.capture {
                     capture.enable_export(self.saving.is_none() && idle && self.editor.is_none());
                     capture.show(ui, palette);
+                    if editor_closed {
+                        capture.home(&ctx);
+                    }
                 } else {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                         ui.add_space((ui.available_height() - 50.0).max(0.0) / 2.0);

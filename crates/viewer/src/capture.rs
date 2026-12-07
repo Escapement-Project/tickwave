@@ -10,8 +10,8 @@ use escapement_tickwave_egui::view::format::{mapping::axis_ratio, model::Ratio};
 use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::{Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Strip, TraceState, UNDER,
-    ViewState, Viewer, Window, Y,
+    Cursors, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Shown, Strip, TraceState,
+    UNDER, ViewState, Viewer, Window, Y,
 };
 
 use crate::annotation_edit::Editor;
@@ -50,6 +50,23 @@ pub struct Capture {
 
 fn analog(kind: ChannelKind) -> bool {
     matches!(kind, ChannelKind::Analog | ChannelKind::Derived { .. })
+}
+
+/// The wheel over the names column, left of the plot, scrolls the rows of the scroll area `ui` is
+/// in, the value scales aside: called after the graph, which leaves the wheel there and zooms a
+/// scale's values with it.
+fn scroll_names(ui: &egui::Ui, shown: &Shown) {
+    let clip = ui.clip_rect();
+    let left = shown.plot.start;
+    let names = egui::Rect::from_min_max(clip.left_top(), egui::pos2(left, clip.bottom()));
+    let on_scale = shown.scales.iter().any(|&s| ui.rect_contains_pointer(s));
+    if on_scale || !ui.rect_contains_pointer(names) {
+        return;
+    }
+    let dy = ui.input_mut(|input| std::mem::take(&mut input.smooth_scroll_delta.y));
+    if dy != 0.0 {
+        ui.scroll_with_delta_animation(egui::vec2(0.0, dy), egui::style::ScrollAnimation::none());
+    }
 }
 
 pub fn filename(path: &Path) -> String {
@@ -408,17 +425,26 @@ impl Capture {
         if ui.add(select).clicked() {
             self.state.select_mode = !self.state.select_mode;
         }
-        let fit = ui.button("Fit capture").on_hover_text("Home");
-        // A text field with the focus keeps Home for its caret.
-        if fit.clicked()
-            || (ui.is_enabled()
-                && !ui.ctx().text_edit_focused()
-                && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Home)))
+        if ui.button("Fit capture").on_hover_text("Home").clicked() {
+            self.fit();
+        }
+    }
+
+    /// Home fits the capture where nothing drawn before took it: called after the capture is
+    /// drawn, so a focused value scale takes it for its channel's whole range. A text field with
+    /// the focus keeps it for its caret.
+    pub fn home(&mut self, ctx: &egui::Context) {
+        if !ctx.text_edit_focused()
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Home))
         {
-            self.state.window = ViewState::default().window;
-            for trace in &mut self.traces {
-                trace.y = Y::Fit;
-            }
+            self.fit();
+        }
+    }
+
+    fn fit(&mut self) {
+        self.state.window = ViewState::default().window;
+        for trace in &mut self.traces {
+            trace.y = Y::Fit;
         }
     }
 
@@ -497,7 +523,8 @@ impl Capture {
             0.0
         };
         let height = (ui.available_height() - strip_space - readout_space).max(0.0);
-        // The graph uses the wheel for time zoom. Its scrollbar reaches lanes below the window.
+        // The graph takes the wheel over its plot for time; over the names column the wheel
+        // scrolls the rows (`scroll_names`), and so does the scrollbar.
         egui::ScrollArea::both()
             .id_salt(&self.path)
             .max_height(height)
@@ -527,10 +554,13 @@ impl Capture {
                 if has_trace {
                     graph = graph.height(height - tracks - under);
                 }
-                if let Some((decode, state)) = &mut self.decode {
-                    ui.add(graph.decoded(decode, state).panel(place));
+                let response = if let Some((decode, state)) = &mut self.decode {
+                    ui.add(graph.decoded(decode, state).panel(place))
                 } else {
-                    ui.add(graph);
+                    ui.add(graph)
+                };
+                if let Some(shown) = Graph::shown(&response) {
+                    scroll_names(ui, &shown);
                 }
             });
         if has_trace {
@@ -706,6 +736,7 @@ end = 1920000
                 } else {
                     edit.surrender_focus();
                 }
+                capture.home(ui.ctx());
             })
             .drop_without_applying_deltas();
         };
@@ -715,6 +746,184 @@ end = 1920000
         frame(&mut capture, false, false);
         frame(&mut capture, true, false);
         assert_eq!(capture.state.window, ViewState::default().window);
+    }
+
+    /// A frame as the app draws one, on a screen `size` points: the toolbar, the capture, then
+    /// Home. Returns the AccessKit nodes it gave whose labels start "Scale of", with their bounds.
+    fn drawn(
+        capture: &mut Capture,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Rect)> {
+        let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            ui.horizontal_wrapped(|ui| capture.controls(ui));
+            capture.show(ui, &palette);
+            capture.home(ui.ctx());
+        });
+        let nodes = output.platform_output.accesskit_update.as_ref();
+        let scales = nodes.map_or(vec![], |update| {
+            (update.nodes.iter())
+                .filter_map(|(_, node)| {
+                    let label = node.label().filter(|l| l.starts_with("Scale of"))?;
+                    let b = node.bounds()?;
+                    let rect = egui::Rect::from_min_max(
+                        egui::pos2(b.x0 as f32, b.y0 as f32),
+                        egui::pos2(b.x1 as f32, b.y1 as f32),
+                    );
+                    Some((label.to_owned(), rect))
+                })
+                .collect()
+        });
+        output.drop_without_applying_deltas();
+        scales
+    }
+
+    /// The energy fixture opened over 0.48 s to 1.92 s and drawn until its answer has landed.
+    fn energy(ctx: &egui::Context, size: egui::Vec2) -> Capture {
+        let recording = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/fixtures/energy.tickwave"
+        ));
+        ctx.enable_accesskit();
+        let mut capture = Capture::open(ctx, recording, None).unwrap();
+        capture.state.window = Window::At(480000..1920000);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while capture.viewer.answer().is_none() || capture.viewer.busy() {
+            assert!(Instant::now() < deadline, "no answer");
+            drawn(&mut capture, ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        capture
+    }
+
+    fn click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ]
+    }
+
+    fn home() -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::Home,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// A value scale the reader clicked has the focus, and Home shows its channel's whole range
+    /// there: the toolbar's Home, drawn before the capture, leaves it the key.
+    #[test]
+    fn home_on_a_focused_value_scale_is_the_scales() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1000.0, 700.0);
+        let mut capture = energy(&ctx, size);
+        let shown = capture.state.window.clone();
+        let scales = drawn(&mut capture, &ctx, size, vec![]);
+        let (_, first) = (scales.iter())
+            .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+            .expect("a scale's node");
+        for events in click(first.center()) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        drawn(&mut capture, &ctx, size, vec![home()]);
+        assert_eq!(capture.state.window, shown);
+        assert!(
+            matches!(capture.traces[0].y, Y::Fixed { .. }),
+            "{:?}",
+            capture.traces[0].y
+        );
+        assert!(capture.traces[1..].iter().all(|t| t.y == Y::Fit));
+    }
+
+    /// Rows taller than the window scroll by the wheel over a lane's name. Over a value scale the
+    /// wheel zooms its values and moves no row, even turned more sideways than up, which the graph
+    /// leaves; over the plot it zooms time and moves no row.
+    #[test]
+    fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zooms() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1000.0, 260.0);
+        let mut capture = energy(&ctx, size);
+        // One trace, so the first lane's name is in sight under its scale, the rows still running
+        // past the window.
+        capture.traces.truncate(1);
+        let shown = capture.state.window.clone();
+        drawn(&mut capture, &ctx, size, vec![]);
+        let scales = drawn(&mut capture, &ctx, size, vec![]);
+        let [(label, scale)] = &scales[..] else {
+            panic!("one scale: {scales:?}");
+        };
+        let (label, scale) = (label.clone(), *scale);
+        let wheel = |at: egui::Pos2, delta: egui::Vec2| {
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let settle = |capture: &mut Capture, events| {
+            drawn(capture, &ctx, size, events);
+            (0..30)
+                .map(|_| drawn(capture, &ctx, size, vec![]))
+                .last()
+                .unwrap()
+        };
+        // Its label goes on to the range it shows, which a zoom changes.
+        let name = |label: &str| label.split(',').next().unwrap_or_default().to_owned();
+        let at = |scales: &[(String, egui::Rect)]| {
+            (scales.iter())
+                .find(|(l, _)| name(l) == name(&label))
+                .map(|(_, r)| *r)
+                .expect("the scale's node")
+        };
+        let on_scale = egui::pos2(scale.center().x, scale.top() + 20.0);
+        let after = at(&settle(
+            &mut capture,
+            wheel(on_scale, egui::vec2(0.0, -30.0)),
+        ));
+        assert_eq!(after, scale, "the wheel over the scale");
+        let zoomed = capture.traces[0].y;
+        assert!(matches!(zoomed, Y::Fixed { .. }), "{zoomed:?}");
+        // egui hands a swipe over a frame at a time, each axis eased apart, so one twice as far
+        // sideways as up has a frame turned more up as its upward part runs out.
+        let after = at(&settle(
+            &mut capture,
+            wheel(on_scale, egui::vec2(200.0, -30.0)),
+        ));
+        assert_eq!(after, scale, "a swipe more sideways than up over the scale");
+        assert_eq!(capture.traces[0].y, zoomed);
+        let lane = egui::pos2(scale.center().x, scale.bottom() + 8.0);
+        let scrolled = at(&settle(&mut capture, wheel(lane, egui::vec2(0.0, -20.0))));
+        assert!(
+            (scale.top() - scrolled.top() - 20.0).abs() < 0.5,
+            "{scale:?} to {scrolled:?}"
+        );
+        assert_eq!(capture.state.window, shown);
+        let plot = egui::pos2(size.x / 2.0, scrolled.top() + 20.0);
+        let still = at(&settle(&mut capture, wheel(plot, egui::vec2(0.0, -20.0))));
+        assert_eq!(still, scrolled);
+        assert_ne!(capture.state.window, shown);
     }
 
     #[test]
