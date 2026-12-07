@@ -176,7 +176,7 @@ A dash whose period comes to less than a device pixel, as a tiny `line_weight` m
 solid.
 
 A graph from `Graph::lanes_only` draws its lanes, a band above them for the markers' labels where
-the recording has markers, and the time axis: no trace, no value axis, and no flag. Its height is
+the recording has markers, and the time axis: no trace, no value scale, and no flag. Its height is
 what those take unless the host gives one. It has no strip either: the strip is the trace's
 overview, so a view of digital channels alone has none.
 
@@ -245,8 +245,8 @@ frame waits on a query.
   name drawn. The marker within reach of the pointer is washed too. Where markers sit closer than
   the pointer's reach, that is the first of them, and its tooltip is the only one asked for, so
   the tooltip showing names the marker washed.
-- **When it hides.** The reading hides while a drag holds the graph: a pan, a select drag or a
-  value-axis drag. It comes back when the drag ends. An ease, a scroll and a zoom step read again
+- **When it hides.** The reading hides while a drag holds the graph: a pan, a select drag or a drag
+  on a value scale. It comes back when the drag ends. An ease, a scroll and a zoom step read again
   every frame instead. A drag, a move of the window by the reader, or a zoom step's ease ends a
   rest and cancels its measurement, so nothing lands from it.
 
@@ -257,11 +257,45 @@ no spot, no wash and no node. Nothing the probe does resizes the graph.
 
 ## Gestures
 
-Drag or scroll to move along time; ctrl-scroll or pinch to zoom it. Zooming out stops at the whole
-recording, and never narrows a window the host set wider than it. A vertical drag or scroll past 12
-points takes the value range off the fit and moves it; a drag along the value axis zooms it; a
-double click fits it again. A graph of lanes alone has no value range to move. With `select_mode`, a
-drag selects.
+The wheel over the plot zooms time about the pointer, as Ctrl or Cmd with the wheel and a pinch
+do. Shift with the wheel, a sideways swipe and a drag move along time. A decode's tracks under the
+graph (`Graph::decoded`) take the wheel as the plot does. Zooming out stops at the whole recording,
+and never narrows a window the host set wider than it. Over the names column, left of the plot and
+the tracks, the graph leaves the wheel in the `Ui`'s input, so a scroll area around the graph
+scrolls there; a value scale in it is the exception (below). With `select_mode`, a drag selects.
+
+The wheel zooms at once. For a graph inside a scrolling area, `Graph::wheel_after_press(true)` takes
+the web view's rule instead: the wheel zooms once the reader has pressed in the graph or its
+tracks, until the pointer leaves them, and stays in the input until then, over a value scale too.
+Ctrl or Cmd with the wheel zooms either way.
+
+A trace's value scale, beside it in the names column, zooms and moves its values on its own:
+
+- **Zoom.** The wheel over the scale, Ctrl or Cmd with it, or a pinch there zooms the values about
+  the pointer.
+- **Move.** A drag on the scale moves them. Once they are zoomed in from the channel's whole range,
+  a drag on the trace moves them up and down as well as along time; until then it moves time alone.
+- **Fit.** A double click on the scale fits it to the values in view again (`Y::Fit`). A double
+  click on the plot fits nothing.
+- **Keys.** Each scale is a Tab stop after the plot, and a press on it gives it the focus. With the
+  focus, ↑ and ↓ move it an eighth of its span, or half with Shift; + and − zoom it about its
+  middle; Enter fits it to the values in view; and Home shows the channel's whole range. A key held
+  with Alt, Ctrl or Cmd is left to the host.
+
+A channel's whole range is its least and greatest values over the recording, out to round steps, as
+the web view gives it. A scale keeps its middle inside that range, zooms out to four times it, and
+zooms in no further than four steps of the instrument's resolution. Until the graph's first answer
+gives the range, Home does nothing and the values in view stand in for it. A graph of lanes alone
+has no value scale.
+
+A focused scale takes its keys out of the input as the graph draws, so a host that answers Home
+itself reads it after the graph, as the native viewer does. The graph draws no focus ring on the
+plot or a scale: draw one as for your other widgets. A host that scrolls with the wheel over the
+names column leaves out where `Graph::shown` says the scales lay (`Shown::scales`), as the native
+viewer does.
+
+Following a recording as it is written, a zoom by the wheel keeps following at the new span, and a
+pan by a drag or the wheel stops following, as a selection does.
 
 A zoom step sets the host's window to where the view is going at once, so the response is
 `changed()` once for each step, and the graph eases the window it draws there over 150 ms, quick at

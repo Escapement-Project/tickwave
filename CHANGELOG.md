@@ -30,6 +30,18 @@ selects a decoded item by citation, and its side panel offers the host its List,
 item to save. Its `face` feature adds `Palette::from(&Face)`, the graph in the Escapement Project's
 desktop face.
 
+The native renderer's graph takes the web view's gestures. The wheel over the plot or a decode's
+tracks zooms time, and Shift with it or a sideways swipe moves along it. A trace's value scale
+zooms its values with the wheel, Ctrl or Cmd and the wheel, or a pinch, moves them when you drag
+it, and fits them on a double click. Tab to it or click it, and it takes the web view's keys, Home
+showing the channel's whole range. Once a trace's values are zoomed in, dragging the trace moves
+them too. A vertical drag or the wheel on the plot no longer moves a trace's values, a drag on its
+scale no longer zooms it, and a double click on the plot no longer fits it. Over the rest of the
+names column the graph leaves the wheel to the host, and `Shown::scales` says where the scales lay.
+`Graph::wheel_after_press` zooms only after a press in the graph, for a graph inside a scrolling
+area. In `tickwave-viewer`, the wheel over the lanes' and tracks' names scrolls rows that run past
+the window.
+
 `escapement-tickwave-desktop` is the Escapement Project's face for its desktop apps in egui: the
 design tokens and fonts, egui's widgets set in them, a focus ring, following the desktop's day or
 night and its reduced-motion setting, a face the user keeps, and work and file dialogs that leave
