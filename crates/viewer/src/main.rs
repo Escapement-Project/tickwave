@@ -367,7 +367,7 @@ impl eframe::App for App {
                             let _ = ui.button("Decoders");
                             let _ = ui.button("Annotations");
                             let _ = ui.button("Select");
-                            let _ = ui.button("Fit capture");
+                            let _ = ui.button("View");
                         });
                     }
 

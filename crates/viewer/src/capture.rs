@@ -11,7 +11,7 @@ use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::{Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
     Cursors, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Shown, Strip, TraceState,
-    UNDER, ViewState, Viewer, Window, Y,
+    UNDER, ViewState, Viewer, Window,
 };
 
 use crate::annotation_edit::Editor;
@@ -46,6 +46,8 @@ pub struct Capture {
     keep_window: bool,
     navigation_problem: Option<String>,
     length: i64,
+    /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
+    press: Option<egui::Key>,
 }
 
 fn analog(kind: ChannelKind) -> bool {
@@ -197,6 +199,7 @@ impl Capture {
             keep_window: false,
             navigation_problem: None,
             length,
+            press: None,
         };
         if !recipe.analyses.is_empty() {
             capture.start_decode(ctx, recipe);
@@ -425,26 +428,32 @@ impl Capture {
         if ui.add(select).clicked() {
             self.state.select_mode = !self.state.select_mode;
         }
-        if ui.button("Fit capture").on_hover_text("Home").clicked() {
-            self.fit();
-        }
+        ui.menu_button("View", |ui| {
+            // Each does what its key does on the focused plot, which the graph takes as it draws.
+            for (words, key, shows) in [
+                ("Fit the whole capture", egui::Key::Home, "Home"),
+                ("Zoom in", egui::Key::ArrowUp, "↑"),
+                ("Zoom out", egui::Key::ArrowDown, "↓"),
+            ] {
+                if ui
+                    .add(egui::Button::new(words).shortcut_text(shows))
+                    .clicked()
+                {
+                    self.press = Some(key);
+                }
+            }
+        });
     }
 
-    /// Home fits the capture where nothing drawn before took it: called after the capture is
-    /// drawn, so a focused value scale takes it for its channel's whole range. A text field with
-    /// the focus keeps it for its caret.
+    /// Home fits the capture and each trace's whole range where nothing drawn before took it:
+    /// called after the capture is drawn, so a focused value scale or plot takes it first, and the
+    /// graph takes it for the next frame. A text field with the focus keeps it for its caret.
     pub fn home(&mut self, ctx: &egui::Context) {
         if !ctx.text_edit_focused()
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Home))
         {
-            self.fit();
-        }
-    }
-
-    fn fit(&mut self) {
-        self.state.window = ViewState::default().window;
-        for trace in &mut self.traces {
-            trace.y = Y::Fit;
+            self.press = Some(egui::Key::Home);
+            ctx.request_repaint();
         }
     }
 
@@ -503,6 +512,8 @@ impl Capture {
             0.0
         };
         let readout_space = readout_height + ui.spacing().item_spacing.y + measurements_space;
+        // With no channel shown there is no graph to take it.
+        let press = self.press.take();
         if self.traces.is_empty() && self.lanes.is_empty() {
             self.cursors.poll();
             ui.allocate_ui_with_layout(
@@ -550,6 +561,7 @@ impl Capture {
                     Graph::traces(&self.viewer, &mut self.state, palette, &mut self.traces)
                         .lanes(&self.lanes)
                         .cursors(&mut self.cursors)
+                        .press(press)
                         .motion(escapement_tickwave_desktop::motion(ui.ctx()));
                 if has_trace {
                     graph = graph.height(height - tracks - under);
@@ -660,6 +672,7 @@ impl Capture {
 mod tests {
     use super::*;
     use escapement_tickwave_egui::Progress;
+    use escapement_tickwave_egui::Y;
     use std::fs;
     use std::time::{Duration, Instant};
 
@@ -706,27 +719,23 @@ end = 1920000
         );
     }
 
+    /// Home, with nothing in the graph focused, shows the whole capture and each trace's whole
+    /// range, as on the focused plot; a text field with the focus keeps it.
     #[test]
     fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
-        let recording = PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../web/fixtures/energy.tickwave"
-        ));
         let ctx = egui::Context::default();
-        let mut capture = Capture::open(&ctx, recording, None).unwrap();
-        let shown = Window::At(480000..1920000);
-        capture.state.window = shown.clone();
+        let size = egui::vec2(1000.0, 700.0);
+        let mut capture = energy(&ctx, size);
+        let shown = capture.state.window.clone();
+        let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
         let mut text = String::from("ready");
-        let mut frame = |capture: &mut Capture, home: bool, focus: bool| {
-            let mut input = egui::RawInput::default();
-            if home {
-                input.events.push(egui::Event::Key {
-                    key: egui::Key::Home,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::NONE,
-                });
+        let mut frame = |capture: &mut Capture, pressed: bool, focus: bool| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            if pressed {
+                input.events.push(home());
             }
             ctx.run_ui(input, |ui| {
                 capture.controls(ui);
@@ -736,20 +745,29 @@ end = 1920000
                 } else {
                     edit.surrender_focus();
                 }
+                capture.show(ui, &palette);
                 capture.home(ui.ctx());
             })
             .drop_without_applying_deltas();
         };
         frame(&mut capture, false, true);
         frame(&mut capture, true, true);
+        frame(&mut capture, false, true);
         assert_eq!(capture.state.window, shown, "Home in a text field");
+        assert!(capture.traces.iter().all(|t| t.y == Y::Fit));
         frame(&mut capture, false, false);
         frame(&mut capture, true, false);
+        frame(&mut capture, false, false);
         assert_eq!(capture.state.window, ViewState::default().window);
+        let ys: Vec<Y> = capture.traces.iter().map(|t| t.y).collect();
+        assert!(
+            ys.iter().all(|y| matches!(y, Y::Fixed { .. })),
+            "each trace's whole range: {ys:?}"
+        );
     }
 
     /// A frame as the app draws one, on a screen `size` points: the toolbar, the capture, then
-    /// Home. Returns the AccessKit nodes it gave whose labels start "Scale of", with their bounds.
+    /// Home. Returns the AccessKit nodes it gave with labels, and their bounds.
     fn drawn(
         capture: &mut Capture,
         ctx: &egui::Context,
@@ -768,10 +786,10 @@ end = 1920000
             capture.home(ui.ctx());
         });
         let nodes = output.platform_output.accesskit_update.as_ref();
-        let scales = nodes.map_or(vec![], |update| {
+        let labelled = nodes.map_or(vec![], |update| {
             (update.nodes.iter())
                 .filter_map(|(_, node)| {
-                    let label = node.label().filter(|l| l.starts_with("Scale of"))?;
+                    let label = node.label()?;
                     let b = node.bounds()?;
                     let rect = egui::Rect::from_min_max(
                         egui::pos2(b.x0 as f32, b.y0 as f32),
@@ -782,7 +800,52 @@ end = 1920000
                 .collect()
         });
         output.drop_without_applying_deltas();
-        scales
+        labelled
+    }
+
+    /// The View menu's items do what their keys do on the plot: Zoom in zooms the window by 1.6
+    /// about its middle, and Fit the whole capture shows it whole, each trace at its whole range.
+    #[test]
+    fn the_view_menus_items_do_what_their_keys_do() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1000.0, 700.0);
+        let mut capture = energy(&ctx, size);
+        let take = |capture: &mut Capture, item: &str| {
+            for label in ["View", item] {
+                let nodes = drawn(capture, &ctx, size, vec![]);
+                let (_, at) = (nodes.iter())
+                    .find(|(l, _)| l.starts_with(label))
+                    .unwrap_or_else(|| panic!("{label} in {nodes:?}"));
+                for events in click(at.center()) {
+                    drawn(capture, &ctx, size, events);
+                }
+            }
+            drawn(capture, &ctx, size, vec![]);
+        };
+        take(&mut capture, "Zoom in");
+        let Window::At(w) = capture.state.window.clone() else {
+            panic!("zoomed in: {:?}", capture.state.window);
+        };
+        let by = (1920000 - 480000) as f64 / (w.end - w.start) as f64;
+        assert!((by / 1.6 - 1.0).abs() < 1e-6, "in by {by}");
+        assert!(
+            (w.start + w.end - 480000 - 1920000).abs() <= 2,
+            "about the middle: {w:?}"
+        );
+        take(&mut capture, "Fit the whole capture");
+        assert_eq!(capture.state.window, ViewState::default().window);
+        assert!(
+            capture
+                .traces
+                .iter()
+                .all(|t| matches!(t.y, Y::Fixed { .. }))
+        );
+    }
+
+    /// The value scales among the nodes a frame gave.
+    fn scales(nodes: Vec<(String, egui::Rect)>) -> Vec<(String, egui::Rect)> {
+        let scale = |(label, _): &(String, egui::Rect)| label.starts_with("Scale of");
+        nodes.into_iter().filter(scale).collect()
     }
 
     /// The energy fixture opened over 0.48 s to 1.92 s and drawn until its answer has landed.
@@ -835,7 +898,7 @@ end = 1920000
         let size = egui::vec2(1000.0, 700.0);
         let mut capture = energy(&ctx, size);
         let shown = capture.state.window.clone();
-        let scales = drawn(&mut capture, &ctx, size, vec![]);
+        let scales = scales(drawn(&mut capture, &ctx, size, vec![]));
         let (_, first) = (scales.iter())
             .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
             .expect("a scale's node");
@@ -865,7 +928,7 @@ end = 1920000
         capture.traces.truncate(1);
         let shown = capture.state.window.clone();
         drawn(&mut capture, &ctx, size, vec![]);
-        let scales = drawn(&mut capture, &ctx, size, vec![]);
+        let scales = scales(drawn(&mut capture, &ctx, size, vec![]));
         let [(label, scale)] = &scales[..] else {
             panic!("one scale: {scales:?}");
         };
