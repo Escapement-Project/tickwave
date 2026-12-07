@@ -2046,3 +2046,26 @@ fn a_lane_keeps_the_chain_it_took_until_it_takes_a_newer_one() {
         );
     }
 }
+
+/// The line on the decode record, in the reader's words and the worker's, where a chain decodes by
+/// its pass; none where the record gives every analysis whole. Worked from present's wording: a
+/// recording with no record, its pass run to the end.
+#[test]
+fn a_decode_gives_its_record_line_where_the_record_does_not_give_every_analysis() {
+    let ctx = egui::Context::default();
+    let swd = fixture("identify-swd.tickwave");
+    let bytes = |file: &[u8]| -> Arc<dyn Bytes> { Arc::new(Arc::<[u8]>::from(file)) };
+    let none = decode_with(&ctx, bytes(&swd), None, SWD);
+    until("decoded", || finished(&none));
+    let line = none.record_line().expect("a pass decodes every analysis");
+    assert_eq!(
+        (line.said.as_str(), line.worker.as_str()),
+        (
+            "Decoded from the start, as the recording has no decode record",
+            "decode record: none; decoded"
+        )
+    );
+    let whole = decode_with(&ctx, bytes(&decoded(&swd, SWD, SPACING)), None, SWD);
+    until("bound", || matches!(whole.progress(), Progress::Running(_)));
+    assert_eq!(whole.record_line(), None);
+}

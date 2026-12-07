@@ -56,6 +56,16 @@ pub enum Progress {
     Released,
 }
 
+/// The line on the decode record, where it doesn't give every analysis whole: `said` in plain
+/// words, which analysis the pass decodes, how far it has come and why the record doesn't give it,
+/// for the reader; `worker` the same in the worker's own words, for a hover.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RecordLine {
+    pub said: String,
+    pub worker: String,
+}
+
 /// A recording's analyses, as a recipe names them, decoded on a worker thread. Send and Sync: a
 /// host keeps it beside its `Viewer`, and may call `release` and `reopen` from another thread.
 pub struct Decode {
@@ -226,6 +236,19 @@ impl Decode {
                 Progress::Running((0..r.lanes.len()).map(|k| r.reached(k)).collect())
             }
         }
+    }
+
+    /// The line on the decode record, where it doesn't give every analysis whole, with the
+    /// passes' progress. None where it gives every one, and while binding, refused or released.
+    pub fn record_line(&self) -> Option<RecordLine> {
+        let g = self.lock();
+        let Phase::Running(r) = &g.phase else {
+            return None;
+        };
+        Some(RecordLine {
+            said: r.record_line_plainly()?,
+            worker: r.record_line()?,
+        })
     }
 
     /// Why the worker refused the current recipe or a decoding step.

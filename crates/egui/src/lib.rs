@@ -35,7 +35,7 @@ pub use cursors::Cursors;
 #[cfg(feature = "decode")]
 pub use decode::{
     AHEAD_AT_MOST, Aliased, BindFailure, Decode, DecodeOptions, DecodeState, DecodedGraph, Look,
-    Place, Progress, Reached, UNDER, WINDOW_ITEMS_AT_MOST,
+    Place, Progress, Reached, RecordLine, UNDER, WINDOW_ITEMS_AT_MOST,
 };
 pub use escapement_tickwave_view as view;
 pub use graph::{DecodedPaint, Driven, Extras, Graph, Shown, TraceState};
