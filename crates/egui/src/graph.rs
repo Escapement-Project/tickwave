@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::time::Instant;
 
 use egui::{
     AsIdSalt, CursorIcon, IdSalt, Key, PointerButton, Pos2, Rect, Response, Sense, Stroke,
@@ -29,6 +30,16 @@ const MARKER_LIMIT: usize = 512;
 const SCALE_STEP: [f64; 2] = [0.125, 0.5];
 /// A focused scale's + and − zoom its values by this factor.
 const SCALE_ZOOM: f64 = 1.6;
+/// A focused plot's ← and → move the window this share of its span, or the second with Shift.
+const PAN_STEP: [f64; 2] = [0.125, 0.5];
+/// A focused plot's ↑ ↓ + − zoom the window by this factor.
+const STEP_ZOOM: f32 = 1.6;
+/// A frame at 60 Hz, in seconds: where the graph's last frames each took longer, a step jumps.
+const FRAME: f64 = 1.0 / 60.0;
+/// How long the keys hint shows, and a hint the decode view gives.
+const KEYS_SHOWN: f64 = 5.0;
+#[cfg(feature = "decode")]
+pub(crate) const HINT_SHOWN: f64 = 2.0;
 /// The closest zoom: this many points a tick.
 const MAX_POINTS_PER_TICK: f64 = 40.0;
 const MAX_TICKS: f64 = (1u64 << 62) as f64;
@@ -68,13 +79,16 @@ pub struct Extras {
 /// moves along it. Over a trace's value scale, the wheel, with Ctrl or Cmd or without, or a pinch
 /// zooms its values about the pointer, a drag moves them and a double click fits them; once they
 /// are zoomed in from the channel's whole range, a drag on the trace moves them too. A focused
-/// scale takes ↑ ↓, + −, Enter and Home. With `select_mode` a drag selects, and stops a followed
-/// window where it is drawn; a zoom keeps following. The response is `changed()` when the window
-/// or the selection moved.
+/// scale takes ↑ ↓, + −, Enter and Home. A focused plot takes ← → to move along time, ↑ ↓ + − to
+/// zoom, Home for the whole recording and each trace's whole range, and Enter for the cursors or
+/// a decoded item; `press` takes one for the reader. With `select_mode` a drag selects, and stops
+/// a followed window where it is drawn; a zoom keeps following. The response is `changed()` when
+/// the window or the selection moved.
 ///
-/// A zoom step sets the host's window to where it goes at once, and the graph eases the window it
-/// draws there over 150 ms, unless `motion` is off. A step during an ease starts again from the
-/// window drawn; a pan, or a window the host sets, jumps.
+/// A zoom step or an arrow's move sets the host's window to where it goes at once, and the graph
+/// eases the window it draws there over 150 ms, unless `motion` is off or its frames are slow. A
+/// step during an ease starts again from the window drawn; a drag's pan, or a window the host sets,
+/// jumps.
 ///
 /// The probe reads the row under the pointer from the answer the graph holds, beside the row:
 /// an analog value, or the range its pixel draws; a lane's pulse, its level and width, period,
@@ -98,6 +112,12 @@ pub struct Graph<'a> {
     motion: bool,
     /// A gesture this frame zoomed the window.
     zoomed: bool,
+    /// A key this frame moved the window along time: it glides there, as a zoom step eases.
+    glide: bool,
+    /// A key the host presses for the reader this frame (`press`).
+    press: Option<Key>,
+    /// Enter selects the decoded item under cursor A, for a decode view that wraps the graph.
+    items_on_enter: bool,
     decoded: Decoded<'a>,
     lit: Option<Range<i64>>,
     gutter: f32,
@@ -193,6 +213,9 @@ impl<'a> Graph<'a> {
             id_salt: IdSalt::new("tickwave graph"),
             motion: true,
             zoomed: false,
+            glide: false,
+            press: None,
+            items_on_enter: false,
             decoded: Decoded::default(),
             lit: None,
             gutter: 0.0,
@@ -229,9 +252,9 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// Place A/B cursors on clicks, snapping to a nearby transition on the clicked digital lane.
-    /// Escape clears the marks and selection when the graph has focus. A cursor change marks
-    /// the response as changed.
+    /// Place A/B cursors on clicks, snapping to a nearby transition on the clicked digital lane,
+    /// and by Enter at the window's middle, Shift and Enter placing B. Escape clears the marks and
+    /// selection when the graph has focus. A cursor change marks the response as changed.
     pub fn cursors(mut self, cursors: &'a mut Cursors) -> Self {
         self.cursors = Some(cursors);
         self
@@ -305,6 +328,20 @@ impl<'a> Graph<'a> {
     pub(crate) fn tracks_under(mut self, height: f32) -> Self {
         self.tracks = height;
         self
+    }
+
+    /// Enter on the plot selects the decoded item under cursor A, or under the window's middle
+    /// with no cursors: the graph places A where none is, and `Shown` says where it read.
+    #[cfg(feature = "decode")]
+    pub(crate) fn items_on_enter(mut self) -> Self {
+        self.items_on_enter = true;
+        self
+    }
+
+    /// Whether the host gave the graph cursors, for a widget that wraps it.
+    #[cfg(feature = "decode")]
+    pub(crate) fn has_cursors(&self) -> bool {
+        self.cursors.is_some()
     }
 
     /// The fitted value range reaches zero.
@@ -383,6 +420,14 @@ impl<'a> Graph<'a> {
         self.wheel_after_press = on;
         self
     }
+
+    /// A key the host presses for the reader this frame, taken as the focused plot takes it,
+    /// with no modifier: Home, the arrows, + −, Enter. For a menu item that does what its key
+    /// does; any other key does nothing.
+    pub fn press(mut self, key: Option<Key>) -> Self {
+        self.press = key;
+        self
+    }
 }
 
 /// Where the graph's parts sit, in points.
@@ -457,6 +502,13 @@ pub struct Shown {
     /// Where each trace's value scale lay, in the traces' order: the wheel over one zooms its
     /// values, so a host that scrolls with the wheel over the names column leaves these out.
     pub scales: Vec<Rect>,
+    /// Enter on the plot this frame, with `Graph::items_on_enter`: the tick a decode view selects
+    /// the item under.
+    #[cfg_attr(
+        not(feature = "decode"),
+        expect(dead_code, reason = "a decode view reads it")
+    )]
+    pub(crate) entered: Option<i64>,
     #[cfg(test)]
     pub(crate) layout: Layout,
     /// Where the reading was painted, before the clip.
@@ -477,6 +529,7 @@ impl Shown {
             reading: None,
             cursor_span: None,
             scales: Vec::new(),
+            entered: None,
             #[cfg(test)]
             layout: Layout {
                 rect: Rect::NOTHING,
@@ -512,10 +565,24 @@ struct Moving {
     from: ValueRange,
 }
 
+/// What the graph says over its rows for a while: the keys it takes, or why a key did nothing.
+#[derive(Clone, Debug)]
+struct Hint {
+    text: String,
+    /// The keys it takes, which the next key press on the plot takes away.
+    keys: bool,
+    since: f64,
+    until: f64,
+}
+
 #[derive(Clone, Debug, Default)]
 struct Memory {
     ease: Option<Ease>,
     moving: Option<Moving>,
+    /// What the graph's own frames cost, the last three, in seconds: where each took longer than a
+    /// frame at 60 Hz, an ease ends at once.
+    costs: [f64; 3],
+    hint: Option<Hint>,
     /// A press in the graph since the pointer came onto it: the plain wheel zooms where the host
     /// asked for `wheel_after_press`.
     armed: bool,
@@ -609,6 +676,43 @@ impl Scale {
     }
 }
 
+/// Whether the graph's last three frames each took longer than a frame at 60 Hz: one or two may be
+/// the machine's hiccup, not the graph's cost.
+fn slow(memory: &Memory) -> bool {
+    memory.costs.iter().all(|&c| c > FRAME)
+}
+
+/// What a frame of the graph that began at `started` cost, in seconds.
+#[cfg(not(test))]
+fn cost(started: Instant) -> f64 {
+    started.elapsed().as_secs_f64()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What each frame of a graph costs in this crate's tests: none, unless a test sets it, so a
+    /// debug build's frames don't end the tests' eases.
+    pub(crate) static FRAME_COST: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+#[cfg(test)]
+fn cost(_: Instant) -> f64 {
+    FRAME_COST.with(std::cell::Cell::get)
+}
+
+/// The keys the plot takes with the focus, as `scale_keys` takes a scale's.
+const PLOT_KEYS: [Key; 9] = [
+    Key::ArrowLeft,
+    Key::ArrowRight,
+    Key::ArrowUp,
+    Key::ArrowDown,
+    Key::Plus,
+    Key::Equals,
+    Key::Minus,
+    Key::Home,
+    Key::Enter,
+];
+
 /// The instrument's step of channel `channel`, where it has one.
 fn resolution(facts: &Facts, channel: usize) -> Option<f64> {
     (facts.channels.get(channel))
@@ -654,20 +758,24 @@ fn whole_range(held: &Held, channel: usize, resolution: Option<f64>) -> Option<(
     Some((low, ((hi / step).ceil() * step).max(low + step)))
 }
 
-/// The presses a focused scale answers this frame, in order, each with whether Shift was held:
-/// taken from the input, so nothing after the graph reads them. A key held with Alt, Ctrl or Cmd is
-/// left to the host.
-fn scale_keys(ui: &Ui) -> Vec<(Key, bool)> {
-    const KEYS: [Key; 7] = [
-        Key::ArrowUp,
-        Key::ArrowDown,
-        Key::Plus,
-        Key::Equals,
-        Key::Minus,
-        Key::Enter,
-        Key::Home,
-    ];
-    ui.input_mut(|i| {
+/// The keys a focused scale takes.
+const SCALE_KEYS: [Key; 7] = [
+    Key::ArrowUp,
+    Key::ArrowDown,
+    Key::Plus,
+    Key::Equals,
+    Key::Minus,
+    Key::Enter,
+    Key::Home,
+];
+
+/// The presses of `keys` this frame, in order, a key held down included as it repeats, each with
+/// whether Shift was held: taken from the input, so nothing after the graph reads them. A key held
+/// with Alt, Ctrl or Cmd is left to the host. An arrow taken stays the focused widget's: egui moves
+/// the focus on an arrow no lock filter claimed as the frame began, and a filter set now counts
+/// from the next frame.
+fn take_keys(ui: &Ui, keys: &[Key]) -> Vec<(Key, bool)> {
+    let taken = ui.input_mut(|i| {
         let mut taken = Vec::new();
         i.events.retain(|e| match e {
             egui::Event::Key {
@@ -675,14 +783,24 @@ fn scale_keys(ui: &Ui) -> Vec<(Key, bool)> {
                 pressed: true,
                 modifiers: m,
                 ..
-            } if KEYS.contains(key) && !(m.alt || m.ctrl || m.command || m.mac_cmd) => {
+            } if keys.contains(key) && !(m.alt || m.ctrl || m.command || m.mac_cmd) => {
                 taken.push((*key, m.shift));
                 false
             }
             _ => true,
         });
         taken
-    })
+    });
+    let arrows = [
+        Key::ArrowUp,
+        Key::ArrowDown,
+        Key::ArrowLeft,
+        Key::ArrowRight,
+    ];
+    if taken.iter().any(|(k, _)| arrows.contains(k)) {
+        ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
+    taken
 }
 
 impl Graph<'_> {
@@ -904,14 +1022,14 @@ impl Graph<'_> {
     }
 
     /// The window drawn: the ease's at time `now`, or the target where none is under way. An ease
-    /// that has run its time ends.
+    /// that has run its time ends, and so does one while the graph's frames are slow (`slow`).
     fn drawn(&self, memory: &mut Memory, extent: Option<&Range<i64>>, now: f64) -> Range<i64> {
         let target = self.state.window.resolve(extent, self.now);
         let Some(e) = &memory.ease else {
             return target;
         };
         let k = ((now - e.since) / EASE).clamp(0.0, 1.0);
-        if k >= 1.0 {
+        if k >= 1.0 || slow(memory) {
             memory.ease = None;
             return target;
         }
@@ -1052,7 +1170,7 @@ impl Graph<'_> {
     /// The value scales' gestures. On a trace's scale, the wheel turned up or down, as time's is
     /// held by `wheel_after_press`, Ctrl or Cmd with the wheel, or a pinch, zooms its values about
     /// the pointer, a drag moves them, and a double click fits them; while it has the focus, its
-    /// keys (`scale_keys`). A drag on the plot that starts on a trace whose values are zoomed in
+    /// keys (`SCALE_KEYS`). A drag on the plot that starts on a trace whose values are zoomed in
     /// from the channel's whole range moves them too.
     #[expect(
         clippy::too_many_arguments,
@@ -1121,13 +1239,7 @@ impl Graph<'_> {
                 }
             }
             if scale.has_focus() {
-                let keys = scale_keys(ui);
-                // egui moves the focus on an arrow no lock filter claimed as the frame began, and
-                // a filter set now counts from the next frame: an arrow taken here stays here.
-                if (keys.iter()).any(|(k, _)| matches!(k, Key::ArrowUp | Key::ArrowDown)) {
-                    ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-                }
-                for (key, shift) in keys {
+                for (key, shift) in take_keys(ui, &SCALE_KEYS) {
                     let s = scale_of(self, row);
                     let (r, span) = (s.now, s.now.hi - s.now.lo);
                     let step = SCALE_STEP[usize::from(shift)] * span;
@@ -1172,6 +1284,79 @@ impl Graph<'_> {
             _ => {}
         }
         memory.shown = shown;
+    }
+
+    /// The plot's keys, taken while it has the focus, or pressed by the host (`press`). ← and →
+    /// glide the window an eighth of its span, or half with Shift, held inside the recording; ↑ +
+    /// and ↓ − are zoom steps about its middle; Home shows the whole recording and each trace's
+    /// whole range. Enter, for the cursors, is returned with whether Shift was held.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a key reads the frame's window, rows and answer"
+    )]
+    fn plot_keys(
+        &mut self,
+        ui: &Ui,
+        response: &Response,
+        plot: Rect,
+        (live, extent): (bool, Option<&Range<i64>>),
+        traces: &[draw::TraceRow<'_>],
+        facts: &Facts,
+        held: Option<&Held>,
+        memory: &mut Memory,
+    ) -> Option<bool> {
+        let mut keys = match response.has_focus() {
+            true => take_keys(ui, &PLOT_KEYS),
+            false => Vec::new(),
+        };
+        keys.extend(self.press.take().map(|key| (key, false)));
+        if !keys.is_empty() && memory.hint.as_ref().is_some_and(|h| h.keys) {
+            memory.hint = None;
+        }
+        let mut enter = None;
+        for (key, shift) in keys {
+            let target = View::new(self.state.window.resolve(extent, self.now), plot);
+            let middle = plot.center().x;
+            match key {
+                Key::ArrowLeft | Key::ArrowRight => {
+                    let by = PAN_STEP[usize::from(shift)];
+                    let by = if key == Key::ArrowLeft { -by } else { by };
+                    self.step_along(&target.window, by, extent);
+                }
+                Key::ArrowUp | Key::Plus | Key::Equals => {
+                    self.zoom(&target, middle, STEP_ZOOM, live, extent);
+                }
+                Key::ArrowDown | Key::Minus => {
+                    self.zoom(&target, middle, 1.0 / STEP_ZOOM, live, extent);
+                }
+                Key::Home => self.fit(traces, facts, held),
+                Key::Enter => enter = Some(shift),
+                _ => {}
+            }
+        }
+        enter
+    }
+
+    /// Moves window `w` `by` its span along time, held inside `extent` where it fits there, as a
+    /// window the reader moved: it glides there.
+    fn step_along(&mut self, w: &Range<i64>, by: f64, extent: Option<&Range<i64>>) {
+        let span = w.end - w.start;
+        let mut start = w.start.saturating_add((span as f64 * by).round() as i64);
+        if let Some(e) = extent.filter(|e| span <= e.end - e.start) {
+            start = start.clamp(e.start, e.end - span);
+        }
+        self.moved(start..start.saturating_add(span));
+        self.glide = true;
+    }
+
+    /// The whole recording, followed, and each trace's channel's whole range where the answer held
+    /// gives it, else its fit.
+    fn fit(&mut self, traces: &[draw::TraceRow<'_>], facts: &Facts, held: Option<&Held>) {
+        self.state.window = Window::Follow { span: i64::MAX };
+        for (row, t) in traces.iter().enumerate() {
+            let whole = held.and_then(|h| whole_range(h, t.channel, resolution(facts, t.channel)));
+            *self.scale(row) = whole.map_or(Y::Fit, |(low, high)| Y::Fixed { low, high });
+        }
     }
 
     fn set_scale(&mut self, row: usize, r: ValueRange) {
@@ -1258,6 +1443,7 @@ impl Graph<'_> {
 
 impl Widget for Graph<'_> {
     fn ui(mut self, ui: &mut Ui) -> Response {
+        let started = Instant::now();
         let _span = tracing::debug_span!("graph").entered();
         let id = ui.make_persistent_id(self.id_salt);
         let facts = self.viewer.facts();
@@ -1331,8 +1517,22 @@ impl Widget for Graph<'_> {
             &mut memory,
         );
         let axis_drag = scales.iter().position(Response::dragged);
+        // A press takes the focus, as a browser gives it, so the keys work after a click.
+        if response.clicked() || response.drag_started() {
+            response.request_focus();
+        }
+        let enter = self.plot_keys(
+            ui,
+            &response,
+            layout.plot,
+            (facts.live, extent.as_ref()),
+            &traces,
+            &facts,
+            held.as_ref(),
+            &mut memory,
+        );
         if self.state.window != before.0 {
-            memory.ease = (self.zoomed && self.motion).then(|| Ease {
+            memory.ease = ((self.zoomed || self.glide) && self.motion).then(|| Ease {
                 from: view.window.clone(),
                 to: self.state.window.clone(),
                 since: time,
@@ -1340,6 +1540,9 @@ impl Widget for Graph<'_> {
         }
 
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
+        let middle = view.window.start + (view.window.end - view.window.start) / 2;
+        // Enter selecting a decoded item reads at cursor A, or the middle with no cursors.
+        let mut entered = (enter == Some(false) && self.items_on_enter).then_some(middle);
         if let Some(cursors) = &mut self.cursors {
             let before = (cursors.ticks(), cursors.span());
             cursors.poll();
@@ -1358,12 +1561,36 @@ impl Widget for Graph<'_> {
                     .position(|r| r.contains(p))
                     .map(|i| self.lanes[i]);
                 cursors.place(p.x, &view, lane, self.viewer);
-                response.request_focus();
+            }
+            match enter {
+                Some(true) => cursors.place_b_at(middle),
+                Some(false) if self.items_on_enter => {
+                    if cursors.ticks()[0].is_none() {
+                        cursors.place_at(middle);
+                    }
+                    entered = cursors.ticks()[0];
+                }
+                Some(false) => cursors.place_at(middle),
+                None => {}
             }
             if (cursors.ticks(), cursors.span()) != before {
                 response.mark_changed();
             }
         }
+        let said = self.keys_said();
+        // Taken by the keyboard: Tab, or a screen reader, and no pointer button at work.
+        let by_pointer = ui
+            .input(|i| i.pointer.any_down() || i.pointer.any_pressed() || i.pointer.any_released());
+        if response.gained_focus() && !by_pointer {
+            memory.hint = Some(Hint {
+                text: said.clone(),
+                keys: true,
+                since: time,
+                until: time + KEYS_SHOWN,
+            });
+        }
+        response
+            .widget_info(|| WidgetInfo::labeled(egui::Role::Group, true, format!("Plot. {said}")));
         for (i, trace) in traces.iter_mut().enumerate() {
             trace.y = self
                 .trace_range(i, trace, &view, &layout, &facts, memory.shown.as_ref())
@@ -1548,10 +1775,17 @@ impl Widget for Graph<'_> {
                 placed = Some(rect);
             }
         }
+        if memory.hint.as_ref().is_some_and(|h| time >= h.until) {
+            memory.hint = None;
+        }
+        if let Some(hint) = &memory.hint {
+            self.paint_hint(ui, &layout, hint, time);
+        }
         memory.shown = Some(Shown {
             reading: probed.map(|x| x.reading),
             cursor_span: self.cursors.as_ref().and_then(|c| c.span()),
             scales: scales.iter().map(|s| s.rect).collect(),
+            entered,
             y: traces.first().map_or_else(
                 || {
                     let y = match self.state.y {
@@ -1579,6 +1813,8 @@ impl Widget for Graph<'_> {
             placed,
         });
         let easing = memory.ease.is_some();
+        memory.costs.rotate_left(1);
+        memory.costs[2] = cost(started);
         ui.data_mut(|d| d.insert_temp(id, memory));
         // Following a recording as it is written, the window moves every frame; so does an ease.
         if easing || (facts.live && matches!(self.state.window, Window::Follow { .. })) {
@@ -1658,6 +1894,52 @@ impl Graph<'_> {
             r.ask = Some(self.viewer.measure(m));
         } else {
             ui.ctx().request_repaint_after_secs((REST - waited) as f32);
+        }
+    }
+
+    /// The keys the plot takes, as its hint and its accessible name say them: Enter and Escape only
+    /// where the host gave it cursors, or Enter where it selects a decoded item.
+    fn keys_said(&self) -> String {
+        let mut said = String::from("← → pan, ↑ ↓ zoom, Home fits");
+        if self.cursors.is_some() {
+            said.push_str(", Enter places a cursor, Esc clears");
+        } else if self.items_on_enter {
+            said.push_str(", Enter selects the item in the middle");
+        }
+        said
+    }
+
+    /// `hint` over the middle of the rows in ink, the page's ground in its words, as the web
+    /// view's: fading in and out over an ease unless `motion` is off.
+    fn paint_hint(&self, ui: &Ui, layout: &Layout, hint: &Hint, time: f64) {
+        let p = self.palette;
+        let foot = layout
+            .lanes
+            .last()
+            .map_or(layout.plot.bottom(), |r| r.bottom());
+        let rows = Rect::from_min_max(layout.plot.min, pos2(layout.plot.right(), foot));
+        let (alpha, fading) = match self.motion {
+            true => {
+                let k = ((time - hint.since).min(hint.until - time) / EASE).clamp(0.0, 1.0);
+                (k as f32, k < 1.0)
+            }
+            false => (1.0, false),
+        };
+        let pad = vec2(12.0, 6.0);
+        let wrap = (rows.width() - 24.0 - 2.0 * pad.x).max(1.0);
+        let painter = ui
+            .painter()
+            .with_clip_rect(layout.rect.intersect(ui.clip_rect()));
+        let galley = painter.layout(hint.text.clone(), p.labels.clone(), p.surface, wrap);
+        let rect = Rect::from_center_size(rows.center(), galley.size() + 2.0 * pad);
+        painter.rect_filled(rect, 6.0, p.ink.gamma_multiply(alpha));
+        let words = p.surface.gamma_multiply(alpha);
+        painter.galley_with_override_text_color(rect.min + pad, galley, words);
+        match fading {
+            true => ui.ctx().request_repaint(),
+            false => ui
+                .ctx()
+                .request_repaint_after_secs((hint.until - time) as f32),
         }
     }
 
@@ -1790,4 +2072,19 @@ impl Graph<'_> {
 /// What the graph with id `id` drew last.
 pub(crate) fn shown(ctx: &egui::Context, id: egui::Id) -> Option<Shown> {
     ctx.data(|d| d.get_temp::<Memory>(id)).and_then(|m| m.shown)
+}
+
+/// The graph with id `id` says `text` over its rows for `secs`, from its next frame.
+#[cfg(feature = "decode")]
+pub(crate) fn say(ctx: &egui::Context, id: egui::Id, text: &str, secs: f64) {
+    let time = ctx.input(|i| i.time);
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Memory>(id).hint = Some(Hint {
+            text: text.into(),
+            keys: false,
+            since: time,
+            until: time + secs,
+        });
+    });
+    ctx.request_repaint();
 }

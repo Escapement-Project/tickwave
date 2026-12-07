@@ -8,11 +8,11 @@
 //! chain of its own (`Running::list_span`).
 
 use crate::dialog::{Configured, Dialog, DialogState, Stack};
-use crate::graph::{CitedLook, CitedMarker, DecodedPaint, EASE, Graph, Shown};
+use crate::graph::{self as graphs, CitedLook, CitedMarker, DecodedPaint, EASE, Graph, Shown};
 use crate::palette::{Palette, mix};
 use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans, Tab};
 use crate::state::Window;
-use crate::track::{self, Track, decoder_roles, driver_paints, track_height};
+use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
 use egui::emath::TSTransform;
 use egui::layers::{GraphicLayers, ShapeIdx};
 use egui::{
@@ -426,6 +426,8 @@ pub struct DecodeState {
     jump: Option<Range<i64>>,
     /// A column a click on a crowded track asked to zoom in on, while it does.
     zoom: Option<Zoom>,
+    /// Enter on the plot, while it looks for the decoded item under its tick.
+    seek: Option<Seek>,
     /// The lanes each analysis's items took on its track last frame, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
     /// Where the tracks were laid out and drawn last frame, and a track the reader moves by its
@@ -646,6 +648,23 @@ struct Zoom {
 /// The most windows a click on a crowded column zooms through, as the web view's `CITE_ROUNDS`.
 const ZOOM_ROUNDS: u8 = 3;
 
+/// Enter on the plot looking for the decoded item under `tick`, once the window's decode has
+/// settled, and after zooming in on the column a crowded track counts there.
+#[derive(Clone, Debug)]
+struct Seek {
+    tick: i64,
+    /// No zoom has been started for it: one may be.
+    fresh: bool,
+    /// The window it last looked in: the reader moving it ends the seek.
+    seen: Range<i64>,
+}
+
+/// What the plot says where Enter finds no decoded item, without cursors and with them.
+const NO_ITEM: [&str; 2] = [
+    "No decoded item in the middle",
+    "No decoded item at cursor A",
+];
+
 impl DecodeState {
     /// Whether a panel control's window waits to be set.
     #[cfg(test)]
@@ -819,10 +838,12 @@ fn tracked(
     named: bool,
 ) -> Response {
     let (viewer, palette) = graph.borrows();
-    let motion = graph.eases();
+    let (motion, cursors) = (graph.eases(), graph.has_cursors());
     let (mut gutter, mut cited, mut sets) = (0.0f32, vec![], vec![]);
+    let mut tracked = false;
     let g = decode.lock();
     if let Phase::Running(r) = &g.phase {
+        tracked = !r.lanes.is_empty();
         for lane in &r.lanes {
             gutter = gutter.max(track::gutter(ui, palette, &lane.name, &lane.schema));
         }
@@ -869,12 +890,34 @@ fn tracked(
             provisional: *provisional,
         })
         .collect();
-    let graph = (graph.decoded_paint(&paints).cited(&cited).gutter(gutter))
+    let mut graph = (graph.decoded_paint(&paints).cited(&cited).gutter(gutter))
         .tracks_under(decode.tracks_height());
+    if tracked {
+        graph = graph.items_on_enter();
+    }
     let response = ui.add(graph);
     let Some(shown) = Graph::shown(&response) else {
         return response;
     };
+    if let Some(tick) = shown.entered {
+        let seen = shown.window.clone();
+        state.seek = Some(Seek {
+            tick,
+            fresh: true,
+            seen,
+        });
+    }
+    // The reader moving the window, other than by the seek's own zoom, ends it.
+    if (state.seek.as_ref()).is_some_and(|s| state.zoom.is_none() && s.seen != shown.window) {
+        state.seek = None;
+    }
+    let w = &shown.window;
+    let seek_x = state.seek.as_ref().map(|s| {
+        let per = (w.end - w.start) as f64 / f64::from(shown.plot.end - shown.plot.start);
+        shown.plot.start + ((s.tick - w.start) as f64 / per) as f32
+    });
+    // The topmost track's item under the seek's tick, and the first column counted there.
+    let (mut item, mut column) = (None, None);
     let tb = viewer.recording(|r| r.timebase());
     let per_second = tb.num() as f64 / tb.den() as f64;
     decode.show(
@@ -938,7 +981,8 @@ fn tracked(
             .selected(selected)
             .lit(state.panel.lit)
             .timebase(tb)
-            .kept(state.kept.entry(lane.id).or_default());
+            .kept(state.kept.entry(lane.id).or_default())
+            .under(seek_x);
             let top = ui.cursor().top() - origin;
             if let Some(s) = &mut tracks.slide
                 && reordered
@@ -965,6 +1009,11 @@ fn tracked(
             }
             if let Some(id) = Track::clicked(&t) {
                 state.panel.selected = Some((k, id));
+            }
+            match Track::found(&t) {
+                Some(Under::Item(id)) if item.is_none() => item = Some((k, id)),
+                Some(Under::Counted(at)) if column.is_none() => column = Some((k, at)),
+                _ => {}
             }
             if let Some(at) = Track::zoomed(&t) {
                 state.zoom = Some(Zoom {
@@ -1002,6 +1051,38 @@ fn tracked(
             ui.ctx().request_repaint();
         }
         state.tracks = tracks;
+        // Enter selects the topmost item under its tick; where a crowded track counts items
+        // there, it zooms in on them first, as a click on the column does, and selects once one
+        // is drawn there. Until the worker has decoded the window shown, an item may yet come.
+        let taken = g.shown.as_ref().is_some_and(|a| a.window == shown.window);
+        let settled = taken && (0..r.lanes.len()).all(|k| !r.deriving(k, &shown.window));
+        if let Some(mut seek) = state.seek.take() {
+            seek.seen = shown.window.clone();
+            match (item, column) {
+                (Some(found), _) => {
+                    state.panel.selected = Some(found);
+                    state.zoom = None;
+                }
+                (None, _) if state.zoom.is_some() || !settled => state.seek = Some(seek),
+                (None, Some((lane, at))) if seek.fresh => {
+                    let shown = Some(shown.window.clone());
+                    state.zoom = Some(Zoom {
+                        lane,
+                        at,
+                        left: ZOOM_ROUNDS,
+                        shown,
+                    });
+                    state.seek = Some(Seek {
+                        fresh: false,
+                        ..seek
+                    });
+                }
+                (None, _) => {
+                    let said = NO_ITEM[usize::from(cursors)];
+                    graphs::say(ui.ctx(), response.id, said, graphs::HINT_SHOWN);
+                }
+            }
+        }
         if let Some(z) = state.zoom.take() {
             let width = shown.plot.end - shown.plot.start;
             state.zoom = zoomed(r, z, &shown.window, width, per_second, &mut state.jump);

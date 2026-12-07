@@ -46,11 +46,36 @@ impl Cursors {
             .and_then(|(a, b)| (a != b).then(|| a.min(b)..a.max(b)))
     }
 
-    pub(crate) fn place(&mut self, x: f32, view: &View, lane: Option<usize>, viewer: &Viewer) {
+    /// Places the next mark at `tick`, as a click on the plot does but snapping to no edge: A, then
+    /// B, then a new A with B cleared.
+    pub fn place_at(&mut self, tick: i64) {
+        let i = self.next();
+        self.marks[i] = Some(Mark {
+            tick,
+            pending: None,
+        });
+    }
+
+    /// Places B at `tick`, keeping A, or A where none is placed.
+    pub(crate) fn place_b_at(&mut self, tick: i64) {
+        let i = usize::from(self.marks[0].is_some());
+        self.marks[i] = Some(Mark {
+            tick,
+            pending: None,
+        });
+    }
+
+    /// The mark a placement sets: B after a lone A, else A, the pair cleared.
+    fn next(&mut self) -> usize {
         let i = usize::from(self.marks[0].is_some() && self.marks[1].is_none());
         if i == 0 {
             self.clear();
         }
+        i
+    }
+
+    pub(crate) fn place(&mut self, x: f32, view: &View, lane: Option<usize>, viewer: &Viewer) {
+        let i = self.next();
         let offset = |x: f32| f64::from(x - view.left) * view.per;
         let origin = view.window.start;
         let at = offset(x);

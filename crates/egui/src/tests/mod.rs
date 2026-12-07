@@ -11,6 +11,7 @@ mod fallback;
 mod gestures;
 mod graph;
 mod host;
+mod keys;
 mod lanes;
 mod live;
 #[cfg(feature = "decode")]
@@ -481,6 +482,8 @@ pub struct Host {
     /// The wheel's movement the graph left in the input, for a scroll area around it, summed over
     /// the frames since a test last set it.
     pub scroll_left: Vec2,
+    /// A key the host presses for the reader in the next frame (`Graph::press`).
+    pub press: Option<egui::Key>,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -534,6 +537,7 @@ pub fn harness_sized(
         cursors: None,
         wheel_after_press: false,
         scroll_left: Vec2::ZERO,
+        press: None,
     };
     let builder = Harness::builder()
         .with_size(size)
@@ -574,6 +578,7 @@ pub fn harness_sized(
                 .probe(host.probe)
                 .id_salt(SALT);
             // Only where a test asks for it, so every other test draws the graph a host gets.
+            graph = graph.press(host.press.take());
             if host.wheel_after_press {
                 graph = graph.wheel_after_press(true);
             }

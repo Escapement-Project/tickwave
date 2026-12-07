@@ -95,7 +95,7 @@ pub(super) fn finished(d: &Decode) -> bool {
 }
 
 /// The same recipe's analyses, every item kept, run to the end.
-fn kept() -> Host {
+pub(super) fn kept() -> Host {
     let rec = open();
     let mut h = (Recipe::parse(SWD).unwrap())
         .bind(

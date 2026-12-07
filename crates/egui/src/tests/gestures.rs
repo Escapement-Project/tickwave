@@ -547,6 +547,7 @@ mod tracks {
         decoded: DecodeState,
         lanes: Vec<usize>,
         wheel_after_press: bool,
+        cursors: crate::Cursors,
         /// The graph's rect, its plot's span across it, and the foot of the tracks under it, as
         /// the last frame drew them.
         graph: Rect,
@@ -566,7 +567,8 @@ mod tracks {
             .build_ui_state(
                 |ui, v: &mut Tracked| {
                     let palette = palette();
-                    let mut graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette);
+                    let mut graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                        .cursors(&mut v.cursors);
                     if v.wheel_after_press {
                         graph = graph.wheel_after_press(true);
                     }
@@ -592,6 +594,7 @@ mod tracks {
                     decoded: DecodeState::default(),
                     lanes: lanes.into(),
                     wheel_after_press,
+                    cursors: crate::Cursors::default(),
                     graph: Rect::NOTHING,
                     plot: 0.0..0.0,
                     foot: 0.0,
@@ -711,5 +714,106 @@ mod tracks {
         h.step();
         wheel(&mut h, p, vec2(0.0, 40.0), Modifiers::NONE);
         assert_eq!(shown(&h), zoomed, "once the pointer has left");
+    }
+
+    /// The SWD analysis's item that a test reads around: the first a few microseconds long, every
+    /// item of both analyses kept, and the tick in its middle.
+    fn an_item() -> (escapement_tickwave_decode::Host, i64) {
+        let all = crate::tests::decode::kept();
+        let item = (all.store(all.index("swd").unwrap()).items().values())
+            .find(|i| i.end.is_some_and(|e| e - i.start > 2_000))
+            .expect("an item");
+        let middle = (item.start + item.end.unwrap()) / 2;
+        (all, middle)
+    }
+
+    /// Enter on the plot, given the focus through AccessKit, and the frames after.
+    fn enter(h: &mut Harness<'_, Tracked>, frames: usize) {
+        h.get_by_label_contains("Plot.").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(frames);
+    }
+
+    /// Whether the item `id` of analysis `k` in `all` spans `tick`, and the lane its kind's row
+    /// starts at on its track.
+    fn spans(
+        h: &Harness<'_, Tracked>,
+        all: &escapement_tickwave_decode::Host,
+        (k, id): (usize, escapement_tickwave_decode::Id),
+        tick: i64,
+    ) -> (bool, usize) {
+        let g = h.state().decode.lock();
+        let crate::decode::Phase::Running(r) = &g.phase else {
+            panic!("running");
+        };
+        let (_, rows) = r.lanes[k].schema.layout();
+        let store = all.store(all.index(r.host.name(r.lanes[k].id)).unwrap());
+        let item = &store.items()[&id];
+        let over = item.start <= tick && item.end.is_some_and(|e| tick < e);
+        (over, rows[usize::from(id.kind.0)].start)
+    }
+
+    /// Enter selects the decoded item whose box lies under cursor A, on the topmost track and the
+    /// topmost row of it holding one there.
+    #[test]
+    fn enter_selects_the_topmost_decoded_item_under_cursor_a() {
+        let (all, a) = an_item();
+        let mut h = tracked(Window::At(a - 50_000..a + 50_000), false);
+        h.state_mut().cursors.place_at(a);
+        h.step();
+        enter(&mut h, 3);
+        let picked = h.state().decoded.panel.selected.expect("an item selected");
+        assert_eq!(picked.0, 0, "the topmost track's");
+        let (over, row) = spans(&h, &all, picked, a);
+        assert!(over, "{picked:?} under {a}");
+        let swd = all.store(all.index("swd").unwrap());
+        let topmost = (swd.items().values())
+            .filter(|i| i.start <= a && i.end.is_some_and(|e| a < e))
+            .map(|i| spans(&h, &all, (0, i.id), a).1)
+            .min();
+        assert_eq!(Some(row), topmost, "the topmost row holding one");
+        assert_eq!(h.state().cursors.ticks(), [Some(a), None], "A kept");
+    }
+
+    /// Zoomed out, where the track counts items under cursor A, Enter zooms in on them as a click
+    /// on the column does, and selects the item under A once one is drawn there.
+    #[test]
+    fn enter_over_counted_items_zooms_in_and_then_selects() {
+        let (all, a) = an_item();
+        let mut h = tracked(Window::Follow { span: i64::MAX }, false);
+        h.state_mut().cursors.place_at(a);
+        h.step();
+        let before = h.state().state.window.clone();
+        enter(&mut h, 1);
+        // The zoom waits on the worker as it decodes each window it goes to.
+        let t = std::time::Instant::now();
+        while h.state().decoded.panel.selected.is_none() && t.elapsed().as_secs() < 10 {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let Window::At(w) = h.state().state.window.clone() else {
+            panic!("zoomed in from {before:?}");
+        };
+        assert!(w.start <= a && a < w.end, "{w:?}");
+        let picked = h.state().decoded.panel.selected.expect("an item selected");
+        assert!(spans(&h, &all, picked, a).0, "{picked:?} under {a}");
+    }
+
+    /// Where no item lies under cursor A, here off the window, Enter selects nothing, and the plot
+    /// says so.
+    #[test]
+    fn enter_with_no_item_under_cursor_a_says_so() {
+        let (_, a) = an_item();
+        let mut h = tracked(Window::At(a - 50_000..a + 50_000), false);
+        h.state_mut().cursors.place_at(a - 200_000);
+        h.step();
+        enter(&mut h, 3);
+        assert_eq!(h.state().decoded.panel.selected, None);
+        let said = (h.output().shapes.iter()).any(|s| match &s.shape {
+            egui::Shape::Text(t) => t.galley.text() == "No decoded item at cursor A",
+            _ => false,
+        });
+        assert!(said, "the plot says why");
     }
 }

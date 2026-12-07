@@ -149,6 +149,16 @@ pub struct Track<'a> {
     lanes: usize,
     rows: Vec<std::ops::Range<usize>>,
     kept: Option<&'a mut Kept>,
+    /// An x across the plot to say what lies under (`Track::found`).
+    under: Option<f32>,
+}
+
+/// What lies under the x a host asked a track about: the item whose box spans it, its topmost lane
+/// first, or the middle of the column a crowded track counts its items in there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Under {
+    Item(Id),
+    Counted(i64),
 }
 
 impl<'a> Track<'a> {
@@ -187,7 +197,22 @@ impl<'a> Track<'a> {
             lanes,
             rows,
             kept: None,
+            under: None,
         }
+    }
+
+    /// Says what lies under `x` across the plot, for `Track::found` to read after it draws.
+    pub(crate) fn under(mut self, x: Option<f32>) -> Self {
+        self.under = x;
+        self
+    }
+
+    /// What lay under the x the track with `response` was asked about this frame (`Track::under`).
+    pub(crate) fn found(response: &Response) -> Option<Under> {
+        response
+            .ctx
+            .data(|d| d.get_temp::<Option<Under>>(response.id.with("under")))
+            .flatten()
     }
 
     /// The lanes its items took when it was last drawn: an item still in the window keeps its
@@ -326,6 +351,10 @@ impl Widget for Track<'_> {
             .then(|| response.interact_pointer_pos())
             .flatten();
         let (mut clicked, mut pointed, mut zoomed) = (None, None, None);
+        let (mut found, mut counted) = (None, None);
+        if self.under.is_some() {
+            ui.data_mut(|d| d.insert_temp(response.id.with("under"), None::<Under>));
+        }
         let plot = Rect::from_min_max(
             pos2(self.shown.plot.start.max(rect.left()), rect.top()),
             pos2(self.shown.plot.end.min(rect.right()), rect.bottom()),
@@ -417,7 +446,7 @@ impl Widget for Track<'_> {
             self.density_bins(&s, grid, &lanes, parts, &summary.rows, &mut shapes);
             if let Some((items, _)) = self.summaries.filter(|_| !summary.rows.is_empty()) {
                 let meeting = summary.items.iter().copied();
-                (clicked, pointed) = self.items(
+                (clicked, pointed, found) = self.items(
                     ui,
                     &s,
                     &lanes,
@@ -446,9 +475,12 @@ impl Widget for Track<'_> {
             {
                 zoomed = Some(((a + b) / 2.0) as i64);
             }
+            counted = (self.under.filter(|_| found.is_none()))
+                .and_then(column)
+                .map(|(a, b)| ((a + b) / 2.0) as i64);
         } else {
             let meeting = self.density.meeting(self.items, &self.map, w, self.settled);
-            (clicked, pointed) = self.items(
+            (clicked, pointed, found) = self.items(
                 ui,
                 &s,
                 &lanes,
@@ -501,6 +533,10 @@ impl Widget for Track<'_> {
         ui.data_mut(|d| {
             d.insert_temp(response.id, clicked);
             d.insert_temp(response.id.with("zoomed"), zoomed);
+            if self.under.is_some() {
+                let under = found.map(Under::Item).or(counted.map(Under::Counted));
+                d.insert_temp(response.id.with("under"), under);
+            }
         });
         match pointed {
             Some((item, store)) => response.on_hover_text_at_pointer(self.hover(item, store)),
@@ -707,8 +743,8 @@ impl Track<'_> {
     /// The items of `meeting`, which meet the window, from `store`: boxes with the fullest label
     /// that fits, its linked fields read from `store`, conditions outlined in the attention ink,
     /// and in the parts row their spanned fields and elements, each on the lane `kept` lays it on.
-    /// The item drawn under `click`, a point clicked this frame, if any, and the one under the
-    /// pointer, with its store.
+    /// The item drawn under `click`, a point clicked this frame, if any; the one under the
+    /// pointer, with its store; and the topmost one whose box spans `self.under`.
     #[expect(clippy::too_many_arguments, reason = "each is the frame's own")]
     fn items<'s>(
         &self,
@@ -721,8 +757,9 @@ impl Track<'_> {
         store: &'s std::collections::BTreeMap<Id, Item>,
         kept: &mut Kept,
         shapes: &mut Vec<Shape>,
-    ) -> (Option<Id>, Option<Pointed<'s>>) {
+    ) -> (Option<Id>, Option<Pointed<'s>>, Option<Id>) {
         let (mut clicked, mut pointed) = (None, None);
+        let mut under: Option<(usize, Id)> = None;
         let p = self.palette;
         let axis = |t: Tick| self.map.axis_saturating(t) as f64;
         let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -771,6 +808,11 @@ impl Track<'_> {
             if click.is_some_and(|q| r.contains(q)) {
                 clicked = Some(item.id);
             }
+            if self.under.is_some_and(|x| r.x_range().contains(x))
+                && under.is_none_or(|(above, _)| lane < above)
+            {
+                under = Some((lane, item.id));
+            }
             let marked = condition(item);
             let stroke = match (self.selected == Some(item.id), marked) {
                 (true, _) => Stroke::new(2.0, p.ink),
@@ -794,7 +836,7 @@ impl Track<'_> {
                 self.parts_of(ui, s, item, prow, &least, shapes);
             }
         }
-        (clicked, pointed)
+        (clicked, pointed, under.map(|(_, id)| id))
     }
 
     /// An item's spanned fields, each its stretch with its value where it fits; where its
