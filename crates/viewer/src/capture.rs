@@ -7,7 +7,7 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::format::{mapping::axis_ratio, model::Ratio};
-use escapement_tickwave_egui::view::readouts::format_interval;
+use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
 use escapement_tickwave_egui::view::{Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
     Cursors, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Shown, Strip, TraceState,
@@ -637,6 +637,17 @@ impl Capture {
         self.cursor_readout(ui, palette, readout_height);
     }
 
+    /// Δt as the cursor line gives it: the time, and the rate a period that long makes.
+    fn delta(&self, ticks: i64) -> String {
+        let time = format_interval(ticks, self.timebase, self.cursor_step);
+        let rate = (ticks.checked_abs())
+            .and_then(|span| format_rate(1, span, self.timebase, 1, self.cursor_step));
+        match rate {
+            Some(rate) => format!("{time} ({rate})"),
+            None => time,
+        }
+    }
+
     fn cursor_readout(&mut self, ui: &mut egui::Ui, palette: &Palette, height: f32) {
         let [a, b] = self.cursors.ticks();
         let delta = a.zip(b).and_then(|(a, b)| b.checked_sub(a));
@@ -649,16 +660,22 @@ impl Capture {
         ui.horizontal(|ui| {
             let clear_width = 56.0;
             let toggle_width = 110.0;
+            // Δt takes twice as much as A or B, for its rate.
             let width = ((ui.available_width()
                 - clear_width
                 - toggle_width
                 - 4.0 * ui.spacing().item_spacing.x)
-                / 3.0)
+                / 4.0)
                 .clamp(0.0, 164.0);
-            for (name, ticks) in [("A", a), ("B", b), ("Δt", delta)] {
+            for (name, ticks, width) in
+                [("A", a, width), ("B", b, width), ("Δt", delta, 2.0 * width)]
+            {
                 let time = ticks.map_or_else(
                     || "—".into(),
-                    |ticks| format_interval(ticks, self.timebase, self.cursor_step),
+                    |ticks| match name {
+                        "Δt" => self.delta(ticks),
+                        _ => format_interval(ticks, self.timebase, self.cursor_step),
+                    },
                 );
                 let text =
                     egui::RichText::new(format!("{name}  {time}")).font(palette.figures.clone());
@@ -1154,6 +1171,37 @@ channels = ["I", "range", "under_range", "DIO0"]
         output.drop_without_applying_deltas();
         live.sort();
         assert_eq!(live, ["A  —", "B  —", "Δt  —"]);
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures")).join(name)
+    }
+
+    /// Δt gives the rate one period that long makes, B before A too: 14 ms is 71.428571 Hz.
+    #[test]
+    fn the_dt_reads_its_rate() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1400.0, 900.0);
+        let mut capture = Capture::open(&ctx, fixture("identify-swd.tickwave"), None).unwrap();
+        let dt = |capture: &mut Capture| {
+            let nodes = drawn(capture, &ctx, size, vec![]);
+            let label = nodes.into_iter().map(|(l, _)| l);
+            label.filter(|l| l.starts_with("Δt")).collect::<Vec<_>>()
+        };
+        capture.cursors.place_at(376_000_000);
+        capture.cursors.place_at(390_000_000);
+        assert_eq!(
+            dt(&mut capture),
+            ["Δt  14.000000\u{a0}ms (71.428571\u{a0}Hz)"]
+        );
+        capture.cursors.clear();
+        capture.cursors.place_at(390_000_000);
+        capture.cursors.place_at(376_000_000);
+        assert_eq!(
+            dt(&mut capture),
+            ["Δt  −14.000000\u{a0}ms (71.428571\u{a0}Hz)"]
+        );
     }
 
     fn tab() -> egui::Event {
