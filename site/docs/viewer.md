@@ -121,8 +121,9 @@ and the wheel move the view at once.
 A key held with Alt, Ctrl or Cmd is left to the browser, so Alt with an arrow still goes back or
 forward.
 
-The toolbar, with the Panel button, its ⋯ menu and the stepper, stays at the top of the window as
-long as any of the plot is on screen.
+The toolbar, with the Panel button, its ⋯ menu and the stepper, stays at the top of the window,
+under the page's header, as long as any of the plot is on screen. Where the header scrolls away with
+the page, as it does on a phone, the toolbar stays in its place in the page.
 
 ## Reading a channel
 

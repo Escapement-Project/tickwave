@@ -376,7 +376,7 @@ for (const [width, under] of [
   [1280, true],
   [390, false],
 ] as const) {
-  test(`on the Open page at ${width}, the toolbar sticks ${under ? "under the header" : "at the top, as the header scrolls away"}`, async ({ page }) => {
+  test(`on the Open page at ${width}, the toolbar ${under ? "sticks under the header" : "stays in its place, as the header scrolls away"}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
     await page.goto(`/dist/site/open.html?src=fixtures/identify-swd.tickwave`);
     const view = page.locator("tickwave-view");
@@ -384,12 +384,14 @@ for (const [width, under] of [
     await settled(view);
     await view.locator(".toolbar button.panel-open").click();
     await page.addStyleTag({ content: "body { padding-bottom: 1500px; }" });
-    // The toolbar 20 px past where it sticks: the plot, a short one, still under it.
+    // Scrolled 20 px past where the toolbar would stick under the header, or at 390 past the toolbar
+    // itself: the plot, a short one, still under it. The project's base sheet keeps the toolbar in
+    // its place where the header scrolls away, since the header comes back over the window's top.
     const header = await page.locator("header").evaluate((h) => h.getBoundingClientRect().height);
     const bar = await rectOf(view, ".toolbar");
     await page.evaluate((y) => window.scrollBy(0, y), bar.top - (under ? header : 0) + 20);
     const top = (await rectOf(view, ".toolbar")).top;
-    expect(top).toBeCloseTo(under ? await page.locator("header").evaluate((h) => h.getBoundingClientRect().bottom) : 0, 0);
+    expect(top).toBeCloseTo(under ? await page.locator("header").evaluate((h) => h.getBoundingClientRect().bottom) : -20, 0);
     expect((await rectOf(view, ".plot")).bottom).toBeGreaterThan((await rectOf(view, ".toolbar")).bottom);
   });
 }
