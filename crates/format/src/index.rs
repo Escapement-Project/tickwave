@@ -833,159 +833,182 @@ impl TableIndex {
             return Err(bad("its entries do not fill it"));
         }
         let chunks = body.chunks_exact(size);
-        let page = if depth > 0 {
-            let entries: Vec<Entry> = chunks.map(Entry::parse).collect();
-            if self.table.spans() {
-                if !entries.windows(2).all(|w| w[0].offset < w[1].offset) {
-                    return Err(bad("its entries are out of order"));
-                }
-                if entries.iter().any(|e| !span_in_range(e.first, e.number)) {
-                    return Err(bad("an entry's span lies outside 0 to 2^53"));
-                }
-            } else if !entries
-                .windows(2)
-                .all(|w| w[0].first <= w[1].first && w[0].number <= w[1].number)
-            {
+        if depth > 0 {
+            self.parse_directory(chunks, entry, &bad)
+        } else {
+            self.parse_rows(chunks, count, place, entry, &bad)
+        }
+    }
+
+    /// A directory page's entries, `chunks`: in order, each listing a page before it, and
+    /// starting where `entry` says.
+    fn parse_directory(
+        &self,
+        chunks: std::slice::ChunksExact<'_, u8>,
+        entry: &Entry,
+        bad: &dyn Fn(&str) -> crate::decode::DecodeError,
+    ) -> Result<Page, crate::decode::DecodeError> {
+        let entries: Vec<Entry> = chunks.map(Entry::parse).collect();
+        if self.table.spans() {
+            if !entries.windows(2).all(|w| w[0].offset < w[1].offset) {
                 return Err(bad("its entries are out of order"));
             }
-            if entries.iter().any(|e| e.offset >= entry.offset) {
-                return Err(bad("it lists a page that does not come before it"));
+            if entries.iter().any(|e| !span_in_range(e.first, e.number)) {
+                return Err(bad("an entry's span lies outside 0 to 2^53"));
             }
-            let e = entries[0];
-            let key = if self.table.spans() {
-                entries
-                    .iter()
-                    .fold((e.first, e.number), |k, e| span_key(k, (e.first, e.number)))
-            } else {
-                (e.first, e.number)
-            };
-            if key != (entry.first, entry.number) {
-                return Err(bad("it starts where its directory says it doesn't"));
-            }
-            Page::Directory(entries)
+        } else if !entries
+            .windows(2)
+            .all(|w| w[0].first <= w[1].first && w[0].number <= w[1].number)
+        {
+            return Err(bad("its entries are out of order"));
+        }
+        if entries.iter().any(|e| e.offset >= entry.offset) {
+            return Err(bad("it lists a page that does not come before it"));
+        }
+        let e = entries[0];
+        let key = if self.table.spans() {
+            entries
+                .iter()
+                .fold((e.first, e.number), |k, e| span_key(k, (e.first, e.number)))
         } else {
-            match self.table {
-                Table::Blocks => {
-                    let rows: Vec<BlockRow> = chunks.map(BlockRow::parse).collect();
-                    let ordered = rows
-                        .windows(2)
-                        .all(|w| w[0].start < w[1].start && w[0].offset < w[1].offset);
-                    if !ordered {
-                        return Err(bad("its blocks are out of order"));
-                    }
-                    if rows.iter().any(|r| {
-                        r.offset < crate::header::PREAMBLE_LEN as u64
-                            || r.offset.saturating_add(u64::from(r.length)) > entry.offset
-                    }) {
-                        return Err(bad("a block's frame does not lie before the page"));
-                    }
-                    if rows[0].start != entry.first {
-                        return Err(bad("it starts where its directory says it doesn't"));
-                    }
-                    Page::Blocks {
-                        number: entry.number,
-                        rows,
-                    }
-                }
-                Table::Level(_) => {
-                    let rows: Vec<OverviewRow> = chunks.map(OverviewRow::parse).collect();
-                    if rows.iter().any(|r| r.n == 0) {
-                        return Err(bad("a row stands for no block"));
-                    }
-                    if !rows.windows(2).all(|w| w[0].offset < w[1].offset) {
-                        return Err(bad("its rows are out of order"));
-                    }
-                    if rows.iter().any(|r| {
-                        r.offset < crate::header::PREAMBLE_LEN as u64
-                            || r.offset.saturating_add(u64::from(r.length)) > entry.offset
-                    }) {
-                        return Err(bad("a row's frame does not lie before the page"));
-                    }
-                    if entry.number != place {
-                        return Err(bad("it starts where its directory says it doesn't"));
-                    }
-                    Page::Level {
-                        k: u64::try_from(entry.first).map_err(|_| bad("a negative k"))?,
-                        rows,
-                    }
-                }
-                Table::Gaps => {
-                    let mut gaps = Vec::with_capacity(count as usize);
-                    for b in chunks {
-                        if b[16] > 1 {
-                            return Err(bad("a gap's level is not 0 or 1"));
-                        }
-                        gaps.push(Gap {
-                            from: i64::from_le_bytes(b[0..8].try_into().unwrap()),
-                            to: i64::from_le_bytes(b[8..16].try_into().unwrap()),
-                            level: b[16] == 1,
-                        });
-                    }
-                    if !gaps.iter().all(|g| g.from < g.to)
-                        || !gaps.windows(2).all(|w| w[0].to < w[1].from)
-                    {
-                        return Err(bad("its gaps are out of order"));
-                    }
-                    if gaps[0].from != entry.first || entry.number != place {
-                        return Err(bad("it starts where its directory says it doesn't"));
-                    }
-                    Page::Gaps(gaps)
-                }
-                Table::Breaks => {
-                    let breaks: Vec<Break> = chunks
-                        .map(|b| Break {
-                            index: u64::from_le_bytes(b[0..8].try_into().unwrap()),
-                            tick: i64::from_le_bytes(b[8..16].try_into().unwrap()),
-                            lost: u64::from_le_bytes(b[16..24].try_into().unwrap()),
-                            phase: u32::from_le_bytes(b[24..28].try_into().unwrap()),
-                        })
-                        .collect();
-                    if !breaks
-                        .windows(2)
-                        .all(|w| w[0].index < w[1].index && w[0].tick <= w[1].tick)
-                    {
-                        return Err(bad("its breaks are out of order"));
-                    }
-                    if (breaks[0].tick, breaks[0].index) != (entry.first, entry.number) {
-                        return Err(bad("it starts where its directory says it doesn't"));
-                    }
-                    Page::Breaks(breaks)
-                }
-                Table::Parts => {
-                    let rows: Vec<PartRow> = chunks.map(PartRow::parse).collect();
-                    if !rows.windows(2).all(|w| w[0].offset < w[1].offset) {
-                        return Err(bad("its parts are out of order"));
-                    }
-                    if rows.iter().any(|r| {
-                        r.offset < crate::header::PREAMBLE_LEN as u64
-                            || r.offset.saturating_add(u64::from(r.length)) > entry.offset
-                    }) {
-                        return Err(bad("a part's frame does not lie before the page"));
-                    }
-                    if rows
-                        .iter()
-                        .any(|r| r.start > r.end || !span_in_range(r.start, r.end as u64))
-                    {
-                        return Err(bad("a part's span lies outside 0 to 2^53"));
-                    }
-                    if rows.iter().any(|r| {
-                        r.decoded_length as usize > record::MAX_PART
-                            || r.length as usize > record::compress_bound(r.decoded_length as usize)
-                    }) {
-                        return Err(bad("a part is past the format's limits"));
-                    }
-                    let key = rows
-                        .iter()
-                        .fold(rows[0].key(0, 0), |k, r| span_key(k, r.key(0, 0)));
-                    if key != (entry.first, entry.number) {
-                        return Err(bad("its span differs from the one its directory states"));
-                    }
-                    Page::Parts(rows)
-                }
-            }
+            (e.first, e.number)
         };
-        Ok(page)
+        if key != (entry.first, entry.number) {
+            return Err(bad("it starts where its directory says it doesn't"));
+        }
+        Ok(Page::Directory(entries))
     }
+
+    /// A page of the table's `count` rows from place `place`, `chunks`: in order, each frame
+    /// before the page, and starting where `entry` says.
+    fn parse_rows(
+        &self,
+        chunks: std::slice::ChunksExact<'_, u8>,
+        count: u64,
+        place: u64,
+        entry: &Entry,
+        bad: &dyn Fn(&str) -> crate::decode::DecodeError,
+    ) -> Result<Page, crate::decode::DecodeError> {
+        match self.table {
+            Table::Blocks => {
+                let rows: Vec<BlockRow> = chunks.map(BlockRow::parse).collect();
+                let ordered = rows
+                    .windows(2)
+                    .all(|w| w[0].start < w[1].start && w[0].offset < w[1].offset);
+                if !ordered {
+                    return Err(bad("its blocks are out of order"));
+                }
+                if !frames_before(rows.iter().map(|r| (r.offset, r.length)), entry.offset) {
+                    return Err(bad("a block's frame does not lie before the page"));
+                }
+                if rows[0].start != entry.first {
+                    return Err(bad("it starts where its directory says it doesn't"));
+                }
+                Ok(Page::Blocks {
+                    number: entry.number,
+                    rows,
+                })
+            }
+            Table::Level(_) => {
+                let rows: Vec<OverviewRow> = chunks.map(OverviewRow::parse).collect();
+                if rows.iter().any(|r| r.n == 0) {
+                    return Err(bad("a row stands for no block"));
+                }
+                if !rows.windows(2).all(|w| w[0].offset < w[1].offset) {
+                    return Err(bad("its rows are out of order"));
+                }
+                if !frames_before(rows.iter().map(|r| (r.offset, r.length)), entry.offset) {
+                    return Err(bad("a row's frame does not lie before the page"));
+                }
+                if entry.number != place {
+                    return Err(bad("it starts where its directory says it doesn't"));
+                }
+                Ok(Page::Level {
+                    k: u64::try_from(entry.first).map_err(|_| bad("a negative k"))?,
+                    rows,
+                })
+            }
+            Table::Gaps => {
+                let mut gaps = Vec::with_capacity(count as usize);
+                for b in chunks {
+                    if b[16] > 1 {
+                        return Err(bad("a gap's level is not 0 or 1"));
+                    }
+                    gaps.push(Gap {
+                        from: i64::from_le_bytes(b[0..8].try_into().unwrap()),
+                        to: i64::from_le_bytes(b[8..16].try_into().unwrap()),
+                        level: b[16] == 1,
+                    });
+                }
+                if !gaps.iter().all(|g| g.from < g.to)
+                    || !gaps.windows(2).all(|w| w[0].to < w[1].from)
+                {
+                    return Err(bad("its gaps are out of order"));
+                }
+                if gaps[0].from != entry.first || entry.number != place {
+                    return Err(bad("it starts where its directory says it doesn't"));
+                }
+                Ok(Page::Gaps(gaps))
+            }
+            Table::Breaks => {
+                let breaks: Vec<Break> = chunks
+                    .map(|b| Break {
+                        index: u64::from_le_bytes(b[0..8].try_into().unwrap()),
+                        tick: i64::from_le_bytes(b[8..16].try_into().unwrap()),
+                        lost: u64::from_le_bytes(b[16..24].try_into().unwrap()),
+                        phase: u32::from_le_bytes(b[24..28].try_into().unwrap()),
+                    })
+                    .collect();
+                if !breaks
+                    .windows(2)
+                    .all(|w| w[0].index < w[1].index && w[0].tick <= w[1].tick)
+                {
+                    return Err(bad("its breaks are out of order"));
+                }
+                if (breaks[0].tick, breaks[0].index) != (entry.first, entry.number) {
+                    return Err(bad("it starts where its directory says it doesn't"));
+                }
+                Ok(Page::Breaks(breaks))
+            }
+            Table::Parts => {
+                let rows: Vec<PartRow> = chunks.map(PartRow::parse).collect();
+                if !rows.windows(2).all(|w| w[0].offset < w[1].offset) {
+                    return Err(bad("its parts are out of order"));
+                }
+                if !frames_before(rows.iter().map(|r| (r.offset, r.length)), entry.offset) {
+                    return Err(bad("a part's frame does not lie before the page"));
+                }
+                if rows
+                    .iter()
+                    .any(|r| r.start > r.end || !span_in_range(r.start, r.end as u64))
+                {
+                    return Err(bad("a part's span lies outside 0 to 2^53"));
+                }
+                if rows.iter().any(|r| {
+                    r.decoded_length as usize > record::MAX_PART
+                        || r.length as usize > record::compress_bound(r.decoded_length as usize)
+                }) {
+                    return Err(bad("a part is past the format's limits"));
+                }
+                let key = rows
+                    .iter()
+                    .fold(rows[0].key(0, 0), |k, r| span_key(k, r.key(0, 0)));
+                if key != (entry.first, entry.number) {
+                    return Err(bad("its span differs from the one its directory states"));
+                }
+                Ok(Page::Parts(rows))
+            }
+        }
+    }
+}
+
+/// Whether each frame, at its offset for its length, lies after the preamble and ends where the
+/// page at `page` starts or before.
+fn frames_before(frames: impl IntoIterator<Item = (u64, u32)>, page: u64) -> bool {
+    frames.into_iter().all(|(offset, length)| {
+        offset >= crate::header::PREAMBLE_LEN as u64
+            && offset.saturating_add(u64::from(length)) <= page
+    })
 }
 
 /// Whether a span's start and end, as a part row or a parts directory entry states them, lie in
