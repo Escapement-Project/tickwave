@@ -44,7 +44,9 @@ variables (`--ink`, `--series-verge`, ...) rather than shipping tickwave's own c
 recording's declared role looks and its stored trace colour are the fallback under the page's
 tokens. tickwave's own site keeps copies of the site's `static/tokens.css` and `static/fonts/`, and
 of the project's shared header, footer and base sheet, checked with
-`uv run design/build.py --check <copies>` run from the site repository. Interaction is hue-free:
+`uv run design/build.py --check <copies>` run from the site repository. `crates/desktop` keeps
+build.py's `tokens.rs` and fonts for the desktop apps the same way, and CI's `design` job runs that
+check on every copy, the site's and the crate's. Interaction is hue-free:
 an ink focus ring, an ink wash under the pointer.
 
 **Nothing moves under the reader.** A readout's words and figures hold their places as values
