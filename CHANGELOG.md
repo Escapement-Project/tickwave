@@ -84,6 +84,13 @@ measure's reading count them the same way. Past 2,097,152 distinct periods a spa
 least, most and mean, and has no median: `PeriodStats::median` is an `Option`, and a `PeriodStats`
 is built only by the crate.
 
+No period runs across a gap, where the instrument lost edges, in a span's periods or a measure's
+rate and period: after a gap, the clock counts from the level the gap ends at. Over a span holding
+gaps, the readout says how many beside each channel's edge count and periods. The view crate's
+`readouts::period_stats` and `readouts::measure_reading` take a span's gap ends, which
+`Recording::gap_ends` gives, and `PeriodCounter::gap` takes each in order with the edges.
+`Periods::gaps` holds the gaps a span meets.
+
 ## v0.2.0
 
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,

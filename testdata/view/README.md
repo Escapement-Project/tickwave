@@ -37,7 +37,9 @@ some numbers, so `"Infinity"`, `"-Infinity"` and `"NaN"` stand for them, and a c
 `"Infinity"` is a tile whose channel's count doesn't matter. A no-break space and the minus sign
 are written `\u00a0` and `\u2212`, since they look like a space and a hyphen. A pulse's edge is a
 tick, `null` where there is none, or `"unread"` where the edges in hand don't reach it. A periods
-row's `clock` stands for a clock's edges, as runs of periods, which the file's `about` describes.
+row's `clock` stands for a clock's edges, as runs of periods, which the file's `about` describes. A
+row's `gap_ends` are the ends of its span's gaps, each `[tick, level]`, in order; none where it
+gives none.
 
 Rows in one group that name the same `samples` read one tile in the web's tests, as two draws of
 one tile do: the web keeps a tile's runs between draws.

@@ -287,7 +287,8 @@ shows no more digits than its ticks carry. A span meant to measure from one edge
 at the first edge's tick and ends one tick past the last.
 
 - `rate` and `period`: the running clock. Its periods run from one rising edge to the next, so a
-  span needs at least two rising edges. Sort the span's n periods as p[0..n). Take
+  span needs at least two rising edges. A period that runs across a gap, where the level wasn't
+  known, isn't counted. Sort the span's n periods as p[0..n). Take
   Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], and IQR = Q3 − Q1, but at least one tick. Keep the
   periods within [Q1 − 1.5 IQR, Q3 + 1.5 IQR]: Tukey's fences. The measure is the mean of the
   kept periods, as a rate or a period, and the inset says how many it kept ("mean of 31 of 32

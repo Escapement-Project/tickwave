@@ -275,6 +275,10 @@ or a cursor moves nothing on the page.
 A span with more than 2,097,152 different periods, far more than a clock has, gets no median, and
 its running clock is the mean of every period, pauses included. The readout says so.
 
+A span can hold a gap, where the instrument lost edges. The readout then says so beside the
+channel's edge count and its periods, such as "1 gap in span", since neither counts the edges it
+lost. No period runs across a gap.
+
 ## Annotations
 
 A recording can come with annotations from its sidecar: named spans and points, shown above the
