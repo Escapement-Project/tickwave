@@ -23,7 +23,10 @@ round of measurement on full-size captures:
 - the same frame with AccessKit on, so each row's height handle and value scale gives its node;
   three traces, each on its own scale, with the pointer resting on one; and the traces and lanes
   interleaved, some with heights set;
-- the probe's reading with the pointer resting or moved.
+- the probe's reading with the pointer resting or moved;
+- a span's periods: a counter's two passes over a clock's edges and over many distinct periods, and
+  a span over many blocks, its blocks held for the second pass where they are few enough, and read
+  again where they aren't.
 
 All of them run in about seven minutes. From run to run a count moves by up to 0.2 % in egui's
 frames and 0.1 % in repair, and by a few hundredths of a percent or less in the rest, so a change of

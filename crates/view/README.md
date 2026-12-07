@@ -66,6 +66,14 @@ they take and give is on the recording's time axis. A channel's source keeps its
 states an analog channel's samples in them, its methods place them on the axis, and `mapping` gives
 the source's `m`, origin and the channel's offset, for a readout exact to the source's tick.
 
+`periods` gives a digital channel's periods over a span, as the web viewer's readout counts them:
+how many, the least, median and most, and the running clock. It reads the span's blocks a group at
+a time and never joins their edges, so a span of any length takes bounded memory, and it keeps a
+count of at most 2,097,152 distinct periods. Past that, a span keeps its count, least, most and
+mean, has no median and sets no pause aside. It says which span it read, the one asked for held to
+the recording as it was then. It blocks while it reads, so a host calls it from a worker.
+`readouts::PeriodCounter` counts the same from any edges handed to it in order, in two passes.
+
 `Recording::query` answers a `Query`: a window in ticks, its columns, the channels drawn, the
 statistics and the markers. Build it with `Query::new(window, columns)` and set the rest, the
 markers from `MarkerQuery::default()`. Neither can be built as a literal outside the crate, so a

@@ -7,6 +7,7 @@ implementations are held to one set of cases.
 | File | Module | Web test |
 | --- | --- | --- |
 | `readouts.json` | `web/src/readouts.ts`, `readouts` | `readouts.test.ts` |
+| `periods.json` | `web/src/readouts.ts`, `readouts` (`PeriodCounter`) | `periods.test.ts` |
 | `time.json` | `web/src/time.ts`, `time` | `time.test.ts` |
 | `scale.json` | `web/src/render/scale.ts`, `scale` | `scale.test.ts` |
 | `axis.json` | `web/src/render/axis.ts`, `axis` | `layout.test.ts` |
@@ -35,7 +36,8 @@ definition in exact integers, and holds the other rows as worked by hand. JSON h
 some numbers, so `"Infinity"`, `"-Infinity"` and `"NaN"` stand for them, and a count of
 `"Infinity"` is a tile whose channel's count doesn't matter. A no-break space and the minus sign
 are written `\u00a0` and `\u2212`, since they look like a space and a hyphen. A pulse's edge is a
-tick, `null` where there is none, or `"unread"` where the edges in hand don't reach it.
+tick, `null` where there is none, or `"unread"` where the edges in hand don't reach it. A periods
+row's `clock` stands for a clock's edges, as runs of periods, which the file's `about` describes.
 
 Rows in one group that name the same `samples` read one tile in the web's tests, as two draws of
 one tile do: the web keeps a tile's runs between draws.

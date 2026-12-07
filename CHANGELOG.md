@@ -77,6 +77,13 @@ night and its reduced-motion setting, a face the user keeps, and work and file d
 the window drawing. Its fonts draw ← → ↑ ↓ in every role, and its focus ring shows after a key press
 or a screen reader's action, not after a pointer press, though a text field a click focuses has it.
 
+The view crate's `Recording::periods` counts a digital channel's periods over a span as the web
+viewer's readouts do, a block at a time in bounded memory, and says which span it read.
+`readouts::PeriodCounter` counts them from edges handed to it, and `readouts::period_stats` and a
+measure's reading count them the same way. Past 2,097,152 distinct periods a span keeps its count,
+least, most and mean, and has no median: `PeriodStats::median` is an `Option`, and a `PeriodStats`
+is built only by the crate.
+
 ## v0.2.0
 
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
