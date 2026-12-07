@@ -6,6 +6,30 @@ several analog or derived rows, each with a `TraceState` for its own scale. Digi
 the same time axis, and `Graph::lanes_only` draws them on their own. A `Strip` draws the first
 trace over the whole recording. Both widgets draw what a `Viewer` answers.
 
+## Rows
+
+The traces come first, then the lanes, unless `Graph::order` gives the channels' order: then the
+rows follow it, analog and digital interleaved, and those it leaves out come after. A host may
+give its whole order of channels, since a channel without a row is passed over, as the native
+viewer passes the stored view's.
+
+Each row has a handle on its lower edge in the names column. Drag it to set the row's height. With
+the handle focused, ↑ and ↓ move the edge 4 points, or 16 with Shift; Home and End give the row its
+least and greatest height; and Enter or a double click gives it its default. A lane takes 24 to 400
+points and is 24 until set; a trace takes 40 to 600. The heights live in `ViewState::heights`, by
+channel, and one for a channel the graph has no row for is passed over.
+
+A graph whose height is fixed fills exactly that height: one given by `Graph::height`, or the space
+left, which its traces take up. There, the traces share what the lanes leave in proportion to their
+heights, an unset trace taking an equal share. A handle trades height with the row below it, so the
+total holds, and the last row has none. A graph with no trace and no height given is as tall as its
+rows, and a handle makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
+`Graph::least_height` gives the least the graph draws at: its rows, the time axis, the key, and the
+band of marker labels over a first lane.
+
+A channel this version can't read (FORMAT.md, "Unavailable channels") among the lanes keeps its
+row, with its name and "unavailable to this version", and draws nothing.
+
 ## Adding it
 
 The crate isn't on crates.io, so depend on it by git, at a release's tag:
@@ -106,7 +130,8 @@ What you do for a viewer of a recording that its writer is still writing:
 
 ## The view the host keeps
 
-A `ViewState` holds the window, the value range, the selection and whether a drag selects. The
+A `ViewState` holds the window, the value range, the selection, whether a drag selects, and the
+rows' heights the reader set. The
 window follows the recording's end, or stays where it was put. The value range fits what the window
 shows, or stays where it was moved. The graph and the strip change the state as the reader moves
 them, and you can change it too. A pan, a zoom or a selection gives the window a place of its own,
@@ -178,7 +203,8 @@ solid.
 A graph from `Graph::lanes_only` draws its lanes, a band above them for the markers' labels where
 the recording has markers, and the time axis: no trace, no value scale, and no flag. Its height is
 what those take unless the host gives one. It has no strip either: the strip is the trace's
-overview, so a view of digital channels alone has none.
+overview, so a view of digital channels alone has none. A graph whose first row is a lane has the
+band too, and marker lines cross the band and the traces, not the lanes.
 
 While a query runs, the graph draws the latest answer moved to the window on screen. An answer
 covers the window and a width either side, so a pan draws at once and a zoom stretches what is

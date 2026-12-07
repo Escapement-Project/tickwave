@@ -42,6 +42,13 @@ names column the graph leaves the wheel to the host, and `Shown::scales` says wh
 area. In `tickwave-viewer`, the wheel over the lanes' and tracks' names scrolls rows that run past
 the window.
 
+The native renderer's graph draws its analog and digital rows in the order `Graph::order` gives,
+interleaved, and `tickwave-viewer` keeps the stored view's order. Each row has a handle on its
+lower edge in the names column that sets its height, as in the web view, and `ViewState::heights`
+keeps the heights. A graph of a fixed height keeps it, a handle trading with the row below.
+`Graph::least_height` gives the least height a graph draws at. A channel this version can't read
+keeps its row and says so, and `tickwave-viewer` lists such channels in its Channels menu.
+
 The native renderer's graph selects a span as the web view does: drag along the time axis, or
 Shift-drag on the plot or a decode's tracks, where a plain drag pans as on the plot. Coming onto
 the axis or clicking it says so until you have selected once, and a click there places no cursor. A

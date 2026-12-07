@@ -135,6 +135,12 @@ Drag along the time axis, or Shift-drag on the plot or the decoded tracks, to se
 Select on in the toolbar, any drag on the plot selects. Until you've selected once, the time axis
 says how when you point at it.
 
+Drag a row's lower edge in the names column to make the row taller or shorter. With that edge
+focused, the up and down arrows do it too, with Shift for bigger steps. Home and End give the row
+its least and greatest height, and Enter or a double click gives it its default. The rows follow
+the order the recording's stored view gives. A channel this version can't read keeps its row and
+says so; the Channels menu lists it under Unavailable to this version.
+
 Click the waveform to place cursor A, then click again to place B. A third
 click starts a new pair. A click on a digital lane snaps to a nearby transition on that
 lane. With the plot focused, Enter places A, then B, at the middle of the window, and Shift and
