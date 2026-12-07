@@ -44,8 +44,9 @@ pub struct ViewState {
     /// A drag selects rather than pans.
     pub select_mode: bool,
     /// Row heights the reader set, in points, by channel; a row without one takes its kind's.
-    /// A height is held to its row's limits, a lane's 24 to 400 and a trace's 40 to 600, and one
-    /// for a channel the graph draws no row for is passed over.
+    /// A lane's is held to 24 to 400; a trace's, at least 40, is its share of what the traces
+    /// fill, in proportion to the others'. One for a channel the graph draws no row for is
+    /// passed over.
     pub heights: BTreeMap<usize, f32>,
 }
 

@@ -37,7 +37,8 @@ pub(crate) fn ordered(traces: &[usize], lanes: &[usize], order: &[usize]) -> Vec
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Sized {
     pub trace: bool,
-    /// The height the reader set, held to the row's limits.
+    /// The height the reader set: a lane's held to its limits, a trace's to its least limit
+    /// alone, since traces share what they fill in proportion to theirs.
     pub set: Option<f32>,
     /// The least an unset trace takes.
     pub least: f32,
@@ -46,9 +47,13 @@ pub(crate) struct Sized {
 impl Sized {
     pub(crate) fn new(trace: bool, set: Option<f32>, least: f32) -> Self {
         let limits = limits(trace);
+        let held = |h: f32| match trace {
+            true => h.max(*limits.start()),
+            false => h.clamp(*limits.start(), *limits.end()),
+        };
         Self {
             trace,
-            set: set.map(|h| h.clamp(*limits.start(), *limits.end())),
+            set: set.map(held),
             least,
         }
     }
@@ -118,20 +123,67 @@ pub(crate) fn heights(rows: &[Sized], room: Option<f32>) -> Vec<f32> {
     out
 }
 
-/// The heights after row `i` is given `to`. Where `fixed`, the row below gives or takes what row
-/// `i` gains or loses, so the total holds, each held to its limits; else row `i` alone changes,
-/// held to its limits. Row `i` must have a row below where `fixed`.
-pub(crate) fn resized(heights: &[f32], rows: &[Sized], i: usize, to: f32, fixed: bool) -> Vec<f32> {
-    let mut out = heights.to_vec();
-    let mine = limits(rows[i].trace);
-    let mut a = to.clamp(*mine.start(), *mine.end());
-    if fixed && let Some(below) = rows.get(i + 1) {
-        let theirs = limits(below.trace);
-        let b = (heights[i + 1] - (a - heights[i])).clamp(*theirs.start(), *theirs.end());
-        a = heights[i] + (heights[i + 1] - b);
-        out[i + 1] = b;
+/// The heights row `i`, now `heights[i]`, can take. With no room, its kind's limits. In a graph
+/// whose rows share `room`, a trace trades with the row below: from 40, or its height now where
+/// that is less, to as much as the row below can give within its own limits, a trace's with no
+/// upper one there. A lane there takes from 24 to what the traces can give down to their floors,
+/// with the room no row takes, up to 400.
+pub(crate) fn reach(heights: &[f32], rows: &[Sized], i: usize, room: Option<f32>) -> (f32, f32) {
+    let now = heights[i];
+    let kind = limits(rows[i].trace);
+    // A row's limits in a graph of a fixed height: a trace's take in its height now, and it has
+    // no upper one, since the traces fill what the lanes leave.
+    let held = |j: usize| match rows[j].trace {
+        true => (TRACE_LIMITS.start().min(heights[j]), f32::INFINITY),
+        false => (*LANE_LIMITS.start(), *LANE_LIMITS.end()),
+    };
+    match (room, rows[i].trace) {
+        (None, _) => (*kind.start(), *kind.end()),
+        (Some(_), true) => {
+            let Some(&below) = heights.get(i + 1) else {
+                return (now, now);
+            };
+            let ((lo, hi), (b_lo, b_hi)) = (held(i), held(i + 1));
+            (lo.max(now - (b_hi - below)), hi.min(now + (below - b_lo)))
+        }
+        (Some(room), false) => {
+            let traces: f32 = (0..rows.len())
+                .filter(|&j| rows[j].trace)
+                .map(|j| (heights[j] - rows[j].floor()).max(0.0))
+                .sum();
+            let free = (room - heights.iter().sum::<f32>()).max(0.0);
+            let top = (now + traces + free).min(*LANE_LIMITS.end()).max(now);
+            (*LANE_LIMITS.start(), top)
+        }
     }
-    out[i] = a;
+}
+
+/// The heights after row `i` is given `to`, held to its `reach`. In a graph whose rows share
+/// `room`, a trace trades with the row below, so the total holds, and a lane takes its height
+/// from the traces, which share what the lanes leave as `heights` shares it; with no room, row `i`
+/// alone changes.
+pub(crate) fn resized(
+    heights: &[f32],
+    rows: &[Sized],
+    i: usize,
+    to: f32,
+    room: Option<f32>,
+) -> Vec<f32> {
+    let (lo, hi) = reach(heights, rows, i, room);
+    let a = to.clamp(lo, hi);
+    let mut out = heights.to_vec();
+    match (room, rows[i].trace) {
+        (Some(_), true) => {
+            out[i + 1] = heights[i + 1] - (a - heights[i]);
+            out[i] = a;
+        }
+        (Some(room), false) => {
+            let mut set = rows.to_vec();
+            set[i].set = Some(a);
+            out = self::heights(&set, Some(room));
+        }
+        (None, _) => out[i] = a,
+    }
     out
 }
 
@@ -204,20 +256,76 @@ mod tests {
         assert_eq!(lane(Some(10.0)).set, Some(24.0));
         assert_eq!(lane(Some(900.0)).set, Some(400.0));
         assert_eq!(trace(Some(10.0)).set, Some(40.0));
-        assert_eq!(trace(Some(900.0)).set, Some(600.0));
+        // A trace's is a share of what the traces fill, so it has no upper limit there.
+        assert_eq!(trace(Some(900.0)).set, Some(900.0));
+    }
+
+    /// Verge's layout: one trace, as `Graph::new` draws it, over three lanes.
+    fn verge() -> [Sized; 4] {
+        [
+            Sized::new(true, None, 40.0),
+            lane(None),
+            lane(None),
+            lane(None),
+        ]
     }
 
     #[test]
-    fn a_fixed_total_trades_with_the_row_below_within_both_limits() {
+    fn a_tall_traces_handle_trades_with_the_lane_below_and_has_no_upper_limit() {
+        let rows = verge();
+        let now = heights(&rows, Some(900.0));
+        assert_eq!(now, [828.0, 24.0, 24.0, 24.0]);
+        // The lane below can give nothing, so the trace can't grow; nor does it snap to 600.
+        assert_eq!(reach(&now, &rows, 0, Some(900.0)), (452.0, 828.0));
+        assert_eq!(resized(&now, &rows, 0, 829.0, Some(900.0)), now);
+        let shorter = resized(&now, &rows, 0, 798.0, Some(900.0));
+        assert_eq!(shorter, [798.0, 54.0, 24.0, 24.0]);
+        // And back, past where it went down to.
+        assert_eq!(reach(&shorter, &rows, 0, Some(900.0)), (452.0, 828.0));
+        assert_eq!(resized(&shorter, &rows, 0, 900.0, Some(900.0)), now);
+    }
+
+    #[test]
+    fn a_lanes_handle_sets_its_height_and_the_traces_take_up_the_difference() {
+        let rows = verge();
+        let now = heights(&rows, Some(900.0));
+        assert_eq!(
+            resized(&now, &rows, 1, 44.0, Some(900.0)),
+            [808.0, 44.0, 24.0, 24.0]
+        );
+        // The last row, a lane.
+        assert_eq!(
+            resized(&now, &rows, 3, 44.0, Some(900.0)),
+            [808.0, 24.0, 24.0, 44.0]
+        );
+        // Up to 400, and in a short graph no further than the trace's floor allows.
+        assert_eq!(
+            resized(&now, &rows, 1, 900.0, Some(900.0)),
+            [452.0, 400.0, 24.0, 24.0]
+        );
+        let short = heights(&rows, Some(200.0));
+        assert_eq!(reach(&short, &rows, 1, Some(200.0)), (24.0, 112.0));
+        assert_eq!(
+            resized(&short, &rows, 1, 300.0, Some(200.0)),
+            [40.0, 112.0, 24.0, 24.0]
+        );
+    }
+
+    #[test]
+    fn a_traces_handle_trades_with_the_row_below_within_both_bounds() {
         let rows = [lane(None), trace(None), lane(None)];
         let now = [24.0, 200.0, 24.0];
-        assert_eq!(resized(&now, &rows, 0, 74.0, true), [74.0, 150.0, 24.0]);
-        // The trace can give no more than down to its limit.
-        assert_eq!(resized(&now, &rows, 0, 300.0, true), [184.0, 40.0, 24.0]);
-        // The lane below can take no less than its limit.
-        assert_eq!(resized(&now, &rows, 1, 300.0, true), [24.0, 200.0, 24.0]);
-        assert_eq!(resized(&now, &rows, 1, 150.0, true), [24.0, 150.0, 74.0]);
+        // The lane below can take no less than its 24, nor more than 400.
+        assert_eq!(resized(&now, &rows, 1, 300.0, Some(248.0)), now);
+        assert_eq!(
+            resized(&now, &rows, 1, 150.0, Some(248.0)),
+            [24.0, 150.0, 74.0]
+        );
+        assert_eq!(
+            resized(&now, &rows, 1, 0.0, Some(248.0)),
+            [24.0, 40.0, 184.0]
+        );
         // Alone, a row takes the height, held to its limits.
-        assert_eq!(resized(&now, &rows, 0, 500.0, false), [400.0, 200.0, 24.0]);
+        assert_eq!(resized(&now, &rows, 0, 500.0, None), [400.0, 200.0, 24.0]);
     }
 }

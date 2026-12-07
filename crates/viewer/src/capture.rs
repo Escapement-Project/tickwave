@@ -756,8 +756,7 @@ end = 1920000
     }
 
     /// The stored view's order holds in the graph: DIO0's row, then I's, then range's, each
-    /// row's height handle on its lower edge and I's scale between them. The last row, in a graph
-    /// the traces fill, has none.
+    /// row's height handle on its lower edge and I's scale between them.
     #[test]
     fn a_stored_order_interleaves_the_rows() {
         let recording = PathBuf::from(concat!(
@@ -798,7 +797,10 @@ channels = ["DIO0", "I", "range"]
             (i.center().y - scale.bottom()).abs() < 0.5,
             "{i:?} under {scale:?}"
         );
-        assert!(!nodes.iter().any(|(l, _)| l.starts_with("Height of range")));
+        assert!(
+            at("Height of range").center().y > i.center().y,
+            "a last lane's handle"
+        );
     }
 
     /// Channels this version can't read are lanes, shown with the rest, and the Channels menu

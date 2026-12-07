@@ -235,6 +235,7 @@ fn a_focused_handle_takes_the_arrows_home_end_and_enter() {
             .numeric_value(),
         Some(40.0)
     );
+    assert_eq!(range(&h, "DIO1"), (Some(24.0), Some(400.0)));
     key(&mut h, Modifiers::NONE, Key::End);
     assert!((height(&h) - 400.0).abs() < 0.01, "{}", height(&h));
     key(&mut h, Modifiers::NONE, Key::Home);
@@ -256,62 +257,98 @@ fn a_focused_handle_takes_the_arrows_home_end_and_enter() {
     assert_eq!(h.state().state.heights.get(&DIO[1]), None, "a double click");
 }
 
-/// In a graph of a fixed height, the trace taking what the lanes leave, a handle trades height
-/// with the row below, so the total holds; the last row has no handle. Enter gives a lane its
-/// default from the row below too.
-#[test]
-fn in_a_graph_of_a_fixed_height_a_handle_trades_with_the_row_below() {
-    let (mut h, _gate) = drawing();
-    let before = drawn(&h).layout;
-    assert!(h.query_by_label("Height of DIO3").is_none(), "the last row");
-    drag_handle(&mut h, "I", -30.0);
-    let l = drawn(&h).layout;
-    assert_eq!(l.rect, before.rect, "the total holds");
-    let trace = before.traces[0].height() - 30.0;
-    assert!(
-        (l.traces[0].height() - trace).abs() < 0.01,
-        "{:?}",
-        l.traces[0]
-    );
-    assert!(
-        (l.lanes[0].height() - 54.0).abs() < 0.01,
-        "{:?}",
-        l.lanes[0]
-    );
-    assert!((l.lanes[1].height() - 24.0).abs() < 0.01);
-    assert!(stacked(&rows(&h)));
-    // DIO0 can give no more than its 24.
-    drag_handle(&mut h, "I", 100.0);
-    let l = drawn(&h).layout;
-    assert!(
-        (l.lanes[0].height() - 24.0).abs() < 0.01,
-        "{:?}",
-        l.lanes[0]
-    );
-    assert!((l.traces[0].height() - before.traces[0].height()).abs() < 0.01);
+/// Verge's layout: the I trace over three lanes, in a graph `room` tall for its rows over the time
+/// axis, in a window that holds it; drawn once its answer is in.
+fn verge(room: f32) -> (Harness<'static, Host>, Arc<Gate>) {
+    let mut h = harness_sized(ViewState::default(), vec2(1080.0, room + 100.0), 1.0, false);
+    let gate = Arc::new(Gate::default());
+    let viewer = gated(&h.ctx, fixture().write(), &gate, true);
+    let host = h.state_mut();
+    host.viewer = Some(viewer);
+    host.lanes = DIO[..3].to_vec();
+    host.height = Some(room + crate::graph::AXIS_HEIGHT);
+    wait(&mut h);
+    h.run_steps(2);
+    (h, gate)
+}
 
-    drag_handle(&mut h, "DIO0", 30.0);
-    let l = drawn(&h).layout;
-    assert!(
-        (l.lanes[0].height() - 24.0).abs() < 0.01,
-        "DIO1 under it can't give"
-    );
+/// The trace's height, then the three lanes'.
+fn verges(h: &Harness<'_, Host>) -> [f32; 4] {
+    let l = drawn(h).layout;
+    [l.traces[0], l.lanes[0], l.lanes[1], l.lanes[2]].map(|r| r.height())
+}
+
+/// The least and greatest height a handle says AccessKit it can take.
+fn range(h: &Harness<'_, Host>, name: &str) -> (Option<f64>, Option<f64>) {
+    let label = format!("Height of {name}");
+    let node = h.get_by_label(&label);
+    let node = node.accesskit_node();
+    (node.min_numeric_value(), node.max_numeric_value())
+}
+
+/// In Verge's layout, 900 points of rows, the trace 828 tall trades with DIO0 under it: a drag
+/// that ends a point down, or End, leaves it, since DIO0 can give nothing, rather than snapping it
+/// to 600; up 30 points it gives DIO0 30, and back down it takes them again. The total holds.
+#[test]
+fn in_verges_layout_the_traces_handle_trades_with_the_lane_below_and_never_snaps() {
+    let (mut h, _gate) = verge(900.0);
+    let rect = drawn(&h).layout.rect;
+    assert_eq!(verges(&h), [828.0, 24.0, 24.0, 24.0]);
+    assert_eq!(range(&h, "I"), (Some(452.0), Some(828.0)));
+    // Down past egui's drag threshold, and back to a point down.
+    let at = handle(&h, "I").center();
+    button(&mut h, at, true);
+    for dy in [12.0, 6.0, 1.0] {
+        h.event(egui::Event::PointerMoved(at + vec2(0.0, dy)));
+        h.step();
+    }
+    button(&mut h, at + vec2(0.0, 1.0), false);
+    h.run_steps(2);
+    assert_eq!(verges(&h), [828.0, 24.0, 24.0, 24.0], "a point down");
+    h.get_by_label("Height of I").focus();
+    h.run_steps(2);
+    key(&mut h, Modifiers::NONE, Key::End);
+    assert_eq!(verges(&h), [828.0, 24.0, 24.0, 24.0], "End");
     drag_handle(&mut h, "I", -30.0);
+    assert_eq!(verges(&h), [798.0, 54.0, 24.0, 24.0]);
+    drag_handle(&mut h, "I", 30.0);
+    assert_eq!(verges(&h), [828.0, 24.0, 24.0, 24.0], "back");
+    assert_eq!(drawn(&h).layout.rect, rect);
+}
+
+/// In Verge's layout, a lane's handle sets that lane's height, the last lane's too, and the
+/// trace takes up the difference; End gives a lane 400, and Enter its 24 again. Only the lane's
+/// height is kept. The total holds.
+#[test]
+fn in_verges_layout_a_lanes_handle_sets_its_height_and_the_trace_takes_it_up() {
+    let (mut h, _gate) = verge(900.0);
+    let rect = drawn(&h).layout.rect;
+    drag_handle(&mut h, "DIO0", 20.0);
+    assert_eq!(verges(&h), [808.0, 44.0, 24.0, 24.0]);
+    assert_eq!(h.state().state.heights.get(&I), None);
+    drag_handle(&mut h, "DIO2", 20.0);
+    assert_eq!(verges(&h), [788.0, 44.0, 24.0, 44.0], "the last row");
+    assert_eq!(range(&h, "DIO1"), (Some(24.0), Some(400.0)));
+    h.get_by_label("Height of DIO1").focus();
+    h.run_steps(2);
+    key(&mut h, Modifiers::NONE, Key::End);
+    assert_eq!(verges(&h), [412.0, 44.0, 400.0, 44.0], "End");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(verges(&h), [788.0, 44.0, 24.0, 44.0], "Enter");
+    assert_eq!(drawn(&h).layout.rect, rect);
+}
+
+/// In a short graph of Verge's layout a lane grows only as far as the trace can give, down to its
+/// least, 40.
+#[test]
+fn in_a_short_graph_a_lane_grows_as_far_as_the_trace_can_give() {
+    let (mut h, _gate) = verge(200.0);
+    assert_eq!(verges(&h), [128.0, 24.0, 24.0, 24.0]);
+    assert_eq!(range(&h, "DIO0"), (Some(24.0), Some(112.0)));
     h.get_by_label("Height of DIO0").focus();
     h.run_steps(2);
-    key(&mut h, Modifiers::NONE, Key::Enter);
-    let l = drawn(&h).layout;
-    assert!(
-        (l.lanes[0].height() - 24.0).abs() < 0.01,
-        "{:?}",
-        l.lanes[0]
-    );
-    assert!(
-        (l.lanes[1].height() - 54.0).abs() < 0.01,
-        "{:?}",
-        l.lanes[1]
-    );
-    assert_eq!(l.rect, before.rect);
+    key(&mut h, Modifiers::NONE, Key::End);
+    assert_eq!(verges(&h), [40.0, 112.0, 24.0, 24.0]);
 }
 
 /// A height for a channel the graph draws no row for changes nothing; one past a row's limits

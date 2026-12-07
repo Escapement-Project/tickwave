@@ -215,7 +215,7 @@ fn a_selection_started_straight_after_a_zoom_keeps_the_zoom() {
 
 #[test]
 fn answers_arrive_while_the_plot_is_still_moving() {
-    let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
+    let (mut h, _gate) = showing(fixture().write(), at(5 * SECOND..10 * SECOND), true);
     wait(&mut h);
     let p = plot(&h).center();
     h.event(egui::Event::PointerMoved(p));

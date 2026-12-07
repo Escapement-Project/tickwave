@@ -83,8 +83,9 @@ pub struct Extras {
 ///
 /// The wheel over the plot, and over a decode's tracks under it, zooms time about the pointer, as
 /// Ctrl or Cmd with the wheel and a pinch do; Shift with the wheel, a sideways swipe or a drag
-/// moves along it. Over a trace's value scale, the wheel, with Ctrl or Cmd or without, or a pinch
-/// zooms its values about the pointer, a drag moves them and a double click fits them; once they
+/// moves along it, held inside the recording so far where the window fits there. Over a trace's
+/// value scale, the wheel, with Ctrl or Cmd or without, or a pinch zooms its values about the
+/// pointer, a drag moves them and a double click fits them; once they
 /// are zoomed in from the channel's whole range, a drag on the trace moves them too. A focused
 /// scale takes ↑ ↓, + −, Enter and Home. A focused plot takes ← → to move along time, ↑ ↓ + − to
 /// zoom, Home for the whole recording and each trace's whole range, and Enter for the cursors or
@@ -447,8 +448,9 @@ impl<'a> Graph<'a> {
 
     /// Whether each row has a handle on its lower edge, in the names column, that sets its height
     /// (`ViewState::heights`); on by default. In a graph of a fixed height, which `height` gives
-    /// or the traces take from the space left, a handle trades height with the row below it, so
-    /// the total holds, and the last row has none.
+    /// or the traces take from the space left, a trace's handle trades height with the row below
+    /// it, so the total holds, and a last trace has none; a lane's sets its own height, and the
+    /// traces take up the difference.
     pub fn row_handles(mut self, on: bool) -> Self {
         self.handles = on;
         self
@@ -844,6 +846,18 @@ fn cost(_: Instant) -> f64 {
     FRAME_COST.with(std::cell::Cell::get)
 }
 
+/// `w` moved inside `extent` where it fits there, its span kept; else as it is.
+fn inside(w: Range<i64>, extent: Option<&Range<i64>>) -> Range<i64> {
+    let span = w.end - w.start;
+    match extent.filter(|e| span <= e.end - e.start) {
+        Some(e) => {
+            let start = w.start.clamp(e.start, e.end - span);
+            start..start + span
+        }
+        None => w,
+    }
+}
+
 /// The keys a row's height handle takes with the focus.
 const HANDLE_KEYS: [Key; 5] = [
     Key::ArrowUp,
@@ -1158,14 +1172,30 @@ impl Graph<'_> {
         self.state.window = Window::At(window);
     }
 
-    fn pan(&mut self, view: &View, by: f32, memory: &mut Memory) {
+    /// The recording so far, which a pan holds the window inside: its extent, running on to the
+    /// host's now where that is later, as a followed window runs to it.
+    fn recorded(&self, extent: Option<&Range<i64>>) -> Option<Range<i64>> {
+        extent.map(|e| e.start..e.end.max(self.now.unwrap_or(e.end)))
+    }
+
+    /// Moves the window `view` shows `by` points along time, held inside the recording so far
+    /// where it fits there. A window held where it is stays as it was, followed or not.
+    fn pan(&mut self, view: &View, by: f32, extent: Option<&Range<i64>>, memory: &mut Memory) {
         let ticks = memory.pan - f64::from(by) * view.per;
         let whole = ticks.round();
         memory.pan = ticks - whole;
         if whole != 0.0 {
             let by = whole as i64;
             let w = &view.window;
-            self.moved(w.start.saturating_add(by)..w.end.saturating_add(by));
+            let held = self.recorded(extent);
+            let to = inside(
+                w.start.saturating_add(by)..w.end.saturating_add(by),
+                held.as_ref(),
+            );
+            match to == *w {
+                true => memory.pan = 0.0,
+                false => self.moved(to),
+            }
         }
     }
 
@@ -1347,7 +1377,7 @@ impl Graph<'_> {
         let by = if panning { drag.drag_delta().x } else { 0.0 };
         // A pan during an ease moves on from where the ease was going.
         if sideways + by != 0.0 {
-            self.pan(target, sideways + by, memory);
+            self.pan(target, sideways + by, extent, memory);
         }
     }
 
@@ -1570,15 +1600,13 @@ impl Graph<'_> {
         enter
     }
 
-    /// Moves window `w` `by` its span along time, held inside `extent` where it fits there, as a
-    /// window the reader moved: it glides there.
+    /// Moves window `w` `by` its span along time, held inside the recording so far where it fits
+    /// there, as a window the reader moved: it glides there.
     fn step_along(&mut self, w: &Range<i64>, by: f64, extent: Option<&Range<i64>>) {
         let span = w.end - w.start;
-        let mut start = w.start.saturating_add((span as f64 * by).round() as i64);
-        if let Some(e) = extent.filter(|e| span <= e.end - e.start) {
-            start = start.clamp(e.start, e.end - span);
-        }
-        self.moved(start..start.saturating_add(span));
+        let start = w.start.saturating_add((span as f64 * by).round() as i64);
+        let held = self.recorded(extent);
+        self.moved(inside(start..start.saturating_add(span), held.as_ref()));
         self.glide = true;
     }
 
@@ -1597,11 +1625,12 @@ impl Graph<'_> {
 
     /// Each row's handle on its lower edge, in the names column: a drag moves the edge, and with
     /// the focus ↑ and ↓ move it by `ROW_STEP`, the larger with Shift, Home and End give the row
-    /// its least and greatest height, and Enter its default, as a double click does. In a graph
-    /// of a fixed height the row below gives or takes what the row gains or loses, and the last
-    /// row has none; then every trace keeps the height it is drawn at, so that they share the
-    /// graph's height as drawn. Each handle's rect, and whether its line shows: while the pointer
-    /// is on it, a drag holds it, or the keys gave it the focus.
+    /// the least and greatest height it can take (`rows::reach`), and Enter its default, as a
+    /// double click does. In a graph of a fixed height a trace trades with the row below, and a
+    /// last trace has no handle; then every trace keeps the height it is drawn at, so that they
+    /// share the graph's height as drawn. A lane there takes its height from the traces. Each
+    /// handle's rect, and whether its line shows: while the pointer is on it, a drag holds it, or
+    /// the keys gave it the focus.
     fn handles(
         &mut self,
         ui: &Ui,
@@ -1611,7 +1640,7 @@ impl Graph<'_> {
         memory: &mut Memory,
     ) -> Vec<(Rect, bool)> {
         let plan = self.plan(layout.label_row, facts);
-        let fixed = self.fixed();
+        let room = self.fixed().then(|| layout.plot.height() - plan.band);
         let traces: Vec<usize> = self.trace_channels().collect();
         let channel = |r: Row| match r {
             Row::Trace(i) => traces[i],
@@ -1625,7 +1654,8 @@ impl Graph<'_> {
         let mut shown = Vec::new();
         let mut to: Option<(usize, Option<f32>)> = None;
         let mut held = false;
-        let count = layout.order.len() - usize::from(fixed && !layout.order.is_empty());
+        let last_trace = room.is_some() && matches!(layout.order.last(), Some(Row::Trace(_)));
+        let count = layout.order.len() - usize::from(last_trace);
         for (i, &r) in layout.order.iter().enumerate().take(count) {
             let edge = layout.row(r).bottom();
             let rect = Rect::from_min_max(
@@ -1651,7 +1681,11 @@ impl Graph<'_> {
                 info.value = Some(f64::from(now[i].round()));
                 info
             });
-            let limits = rows::limits(plan.sized[i].trace);
+            let (least, greatest) = rows::reach(&now, &plan.sized, i, room);
+            ui.ctx().accesskit_node_builder(h.id, |node| {
+                node.set_min_numeric_value(f64::from(least.round()));
+                node.set_max_numeric_value(f64::from(greatest.round()));
+            });
             if h.drag_started_by(PointerButton::Primary) {
                 memory.resize = Some(Resize {
                     row: i,
@@ -1660,7 +1694,9 @@ impl Graph<'_> {
             }
             if h.dragged_by(PointerButton::Primary) {
                 held = true;
-                if let Some(m) = memory.resize.as_ref().filter(|m| m.row == i)
+                // A drag over rows that have changed since it started moves nothing.
+                if let Some(m) =
+                    (memory.resize.as_ref()).filter(|m| m.row == i && m.from.len() == now.len())
                     && let (Some(p), Some(o)) = (pointer, origin)
                 {
                     to = Some((i, Some(m.from[i] + p.y - o.y)));
@@ -1675,8 +1711,8 @@ impl Graph<'_> {
                     to = match key {
                         Key::ArrowUp => Some((i, Some(now[i] - step))),
                         Key::ArrowDown => Some((i, Some(now[i] + step))),
-                        Key::Home => Some((i, Some(*limits.start()))),
-                        Key::End => Some((i, Some(*limits.end()))),
+                        Key::Home => Some((i, Some(least))),
+                        Key::End => Some((i, Some(greatest))),
                         Key::Enter => Some((i, None)),
                         _ => to,
                     };
@@ -1693,26 +1729,25 @@ impl Graph<'_> {
         let Some((i, to)) = to else {
             return shown;
         };
-        let from = memory.resize.as_ref().map_or(&now, |m| &m.from);
+        let from = (memory.resize.as_ref())
+            .filter(|m| m.row == i && m.from.len() == now.len())
+            .map_or(&now, |m| &m.from);
         let heights = &mut self.state.heights;
         let before = heights.clone();
-        match (fixed, to) {
-            (false, None) => _ = heights.remove(&channel(layout.order[i])),
-            (false, Some(to)) => {
-                let new = rows::resized(from, &plan.sized, i, to, false);
-                heights.insert(channel(layout.order[i]), new[i]);
+        let mine = channel(layout.order[i]);
+        match (room, plan.sized[i].trace, to) {
+            (_, false, None) | (None, true, None) => _ = heights.remove(&mine),
+            (_, false, Some(to)) | (None, true, Some(to)) => {
+                let new = rows::resized(from, &plan.sized, i, to, room);
+                heights.insert(mine, new[i]);
             }
-            (true, to) => {
+            (Some(_), true, to) => {
                 // A trace's default is an equal share of what the traces take.
                 let share = (layout.traces.iter().map(Rect::height).sum::<f32>())
                     / layout.traces.len().max(1) as f32;
-                let default = match plan.sized[i].trace {
-                    true => share,
-                    false => rows::LANE_HEIGHT,
-                };
-                let new = rows::resized(from, &plan.sized, i, to.unwrap_or(default), true);
+                let new = rows::resized(from, &plan.sized, i, to.unwrap_or(share), room);
                 for (j, &r) in layout.order.iter().enumerate() {
-                    if matches!(r, Row::Trace(_)) || j == i || j == i + 1 {
+                    if matches!(r, Row::Trace(_)) || j == i + 1 {
                         heights.insert(channel(r), new[j]);
                     }
                 }

@@ -235,6 +235,37 @@ fn a_drag_in_select_mode_ends_what_the_axis_says() {
     assert!(!says_how_to_select(&h));
 }
 
+/// A pan holds the window inside the recording where it fits: a drag over the whole recording
+/// moves nothing, keeps it followed, and says to Shift-drag; a drag or the wheel sideways past
+/// either end stops there.
+#[test]
+fn a_pan_holds_the_window_inside_the_recording() {
+    let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
+    let extent = wait(&mut h).extent.clone().unwrap();
+    h.step();
+    let row = drawn(&h).layout.traces[0];
+    drag(&mut h, across(row, 0.5), vec2(-200.0, 0.0), 4);
+    assert_eq!(h.state().state.window, ViewState::default().window);
+    assert!(says_to_shift_drag(&h));
+
+    // A window ending 3 s before the recording's end, dragged 4.6 s later.
+    h.state_mut().state.window = Window::At(extent.end - 8 * SECOND..extent.end - 3 * SECOND);
+    h.run_steps(2);
+    drag(&mut h, across(row, 0.95), vec2(-900.0, 0.0), 8);
+    assert_eq!(
+        h.state().state.window,
+        Window::At(extent.end - SPAN..extent.end)
+    );
+    // One starting 3 s after its start, swiped back past it.
+    h.state_mut().state.window = Window::At(3 * SECOND..8 * SECOND);
+    h.run_steps(2);
+    wheel(&mut h, across(row, 0.5), vec2(4000.0, 0.0), Modifiers::NONE);
+    assert_eq!(
+        h.state().state.window,
+        Window::At(extent.start..extent.start + SPAN)
+    );
+}
+
 /// A drag that moves neither the window nor a trace's values says to Shift-drag, as one straight
 /// down a trace whose values fit does. One that pans, one that selects, or one that moves only a
 /// zoomed-in trace's values says nothing.

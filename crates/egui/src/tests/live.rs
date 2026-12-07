@@ -544,7 +544,7 @@ fn a_notch_out_of_a_follow_wider_than_the_data_so_far_keeps_its_span() {
 }
 
 /// Following a recording as it is written, the wheel zooms and follows on at the new span; Shift
-/// and the wheel, or a drag, move along time and stop following.
+/// and the wheel, or a drag, move back along time and stop following.
 #[test]
 fn the_wheel_while_following_keeps_following_and_a_pan_stops() {
     let mut live = Live::new(Capture::new(1000, 10_000, noisy));
@@ -559,12 +559,46 @@ fn the_wheel_while_following_keeps_following_and_a_pan_stops() {
     };
     let by = SECOND as f64 / span as f64;
     assert!((by - 0.2f64.exp()).abs() < 1e-3, "in by {by}");
-    wheel(&mut h, p, egui::vec2(0.0, -40.0), egui::Modifiers::SHIFT);
+    wheel(&mut h, p, egui::vec2(0.0, 40.0), egui::Modifiers::SHIFT);
     assert!(matches!(h.state().state.window, Window::At(_)));
     h.state_mut().state.window = Window::Follow { span: SECOND };
     h.step();
-    drag(&mut h, p, egui::vec2(-100.0, 0.0), 4);
+    drag(&mut h, p, egui::vec2(100.0, 0.0), 4);
     assert!(matches!(h.state().state.window, Window::At(_)));
+}
+
+/// While the recording is being written, the recording so far runs to the host's now where that
+/// is past the data: a followed window ends there, so a drag toward later moves nothing and keeps
+/// following, → steps no earlier, and a drag toward earlier moves it.
+#[test]
+fn a_pan_from_a_followed_window_holds_it_inside_the_recording_so_far() {
+    let mut live = Live::new(Capture::new(1000, 10_000, noisy));
+    let snapshot = live.write(4000);
+    let mut h = harness(follow(SECOND));
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    followed(&mut h, 4 * SECOND);
+    let now = 4 * SECOND + 50 * MS;
+    h.state_mut().now = Some(now);
+    h.run_steps(2);
+    assert_eq!(drawn(&h).window, now - SECOND..now);
+    let p = plot(&h).center();
+    drag(&mut h, p, egui::vec2(-100.0, 0.0), 4);
+    assert_eq!(h.state().state.window, Window::Follow { span: SECOND });
+    {
+        use egui_kittest::kittest::Queryable as _;
+        h.get_by_label_contains("Plot.").focus();
+    }
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.step();
+    assert_eq!(h.state().state.window, Window::At(now - SECOND..now));
+    h.state_mut().state.window = Window::Follow { span: SECOND };
+    h.run_steps(2);
+    drag(&mut h, p, egui::vec2(100.0, 0.0), 4);
+    let Window::At(w) = h.state().state.window.clone() else {
+        panic!("moved: {:?}", h.state().state.window);
+    };
+    assert!(w.end < now && w.end - w.start == SECOND, "{w:?}");
 }
 
 #[test]
