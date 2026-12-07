@@ -20,6 +20,7 @@ mod probe;
 #[cfg(feature = "decode")]
 mod record;
 mod roles;
+mod select;
 mod strip;
 mod tail;
 mod viewer;

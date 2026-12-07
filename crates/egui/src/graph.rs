@@ -37,10 +37,11 @@ const PAN_STEP: [f64; 2] = [0.125, 0.5];
 const STEP_ZOOM: f32 = 1.6;
 /// A frame at 60 Hz, in seconds: where the graph's last frames each took longer, a step jumps.
 const FRAME: f64 = 1.0 / 60.0;
-/// How long the keys hint shows, and a hint the decode view gives.
+/// How long the keys hint shows, and any other hint.
 const KEYS_SHOWN: f64 = 5.0;
-#[cfg(feature = "decode")]
 pub(crate) const HINT_SHOWN: f64 = 2.0;
+/// What a click on the time axis says, as the web view's `AXIS_SELECTS`.
+const AXIS_SELECTS: &str = "Drag along the time axis, or Shift-drag on the plot, to select a span";
 /// The closest zoom: this many points a tick.
 const MAX_POINTS_PER_TICK: f64 = 40.0;
 const MAX_TICKS: f64 = (1u64 << 62) as f64;
@@ -82,9 +83,10 @@ pub struct Extras {
 /// are zoomed in from the channel's whole range, a drag on the trace moves them too. A focused
 /// scale takes ↑ ↓, + −, Enter and Home. A focused plot takes ← → to move along time, ↑ ↓ + − to
 /// zoom, Home for the whole recording and each trace's whole range, and Enter for the cursors or
-/// a decoded item; `press` takes one for the reader. With `select_mode` a drag selects, and stops
-/// a followed window where it is drawn; a zoom keeps following. The response is `changed()` when
-/// the window or the selection moved.
+/// a decoded item; `press` takes one for the reader. A drag along the time axis, a Shift-drag on
+/// the plot, or with `select_mode` any drag, selects, and stops a followed window where it is
+/// drawn; a click on the axis says so. A zoom keeps following. The response is `changed()` when the
+/// window or the selection moved.
 ///
 /// A zoom step or an arrow's move sets the host's window to where it goes at once, and the graph
 /// eases the window it draws there over 150 ms, unless `motion` is off or its frames are slow. A
@@ -253,9 +255,10 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// Place A/B cursors on clicks, snapping to a nearby transition on the clicked digital lane,
-    /// and by Enter at the window's middle, Shift and Enter placing B. Escape clears the marks and
-    /// selection when the graph has focus. A cursor change marks the response as changed.
+    /// Place A/B cursors on clicks on the plot's rows, not the time axis, snapping to a nearby
+    /// transition on the clicked digital lane, and by Enter at the window's middle, Shift and Enter
+    /// placing B. Escape clears the marks and selection when the graph has focus. A cursor change
+    /// marks the response as changed.
     pub fn cursors(mut self, cursors: &'a mut Cursors) -> Self {
         self.cursors = Some(cursors);
         self
@@ -448,6 +451,13 @@ pub(crate) struct Layout {
     pub key: Option<Rect>,
 }
 
+impl Layout {
+    /// The plot's rows, its traces and lanes, from the plot's top to the time axis.
+    fn rows(&self) -> Rect {
+        Rect::from_min_max(self.plot.min, pos2(self.plot.right(), self.axis.top()))
+    }
+}
+
 /// The window on screen, along the plot.
 #[derive(Clone, Debug)]
 pub(crate) struct View {
@@ -559,6 +569,17 @@ struct Ease {
     since: f64,
 }
 
+/// What a primary drag on the graph does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drag {
+    Pan,
+    /// Selects from this tick.
+    Select(i64),
+    /// Started on the Live toggle: the press stays the toggle's, and the graph takes nothing from
+    /// it.
+    Live,
+}
+
 /// A drag moving a trace's values: its channel, and its range where the drag started.
 #[derive(Clone, Debug)]
 struct Moving {
@@ -592,8 +613,8 @@ struct Memory {
     armed: bool,
     /// A pan's part of a tick not yet moved.
     pan: f64,
-    /// Where a selection drag started.
-    anchor: Option<i64>,
+    /// What the primary drag under way does, decided where it started.
+    drag: Option<Drag>,
     shown: Option<Shown>,
     /// The pulse under the pointer, waiting on the rest or on its measurement.
     rest: Option<Rest>,
@@ -1063,7 +1084,8 @@ impl Graph<'_> {
     /// or a pinch, zooms about the pointer anywhere but on a value scale. Right of the names
     /// column, the wheel turned up or down zooms, unless `wheel_after_press` holds it until a
     /// press, and turned sideways, or with Shift, pans; over the names column it is left to the
-    /// `Ui`. A drag pans, or selects in `select_mode`.
+    /// `Ui`. A drag pans, or selects as `selects_from` says. `toggle` is the Live toggle, there
+    /// while the recording is being written.
     #[expect(
         clippy::too_many_arguments,
         reason = "a frame's gestures read all of it"
@@ -1072,13 +1094,14 @@ impl Graph<'_> {
         &mut self,
         ui: &Ui,
         response: &Response,
-        plot: Rect,
+        layout: &Layout,
         (view, target): (&View, &View),
-        live: bool,
+        toggle: Option<Rect>,
         extent: Option<&Range<i64>>,
         on_scale: bool,
         memory: &mut Memory,
     ) {
+        let (plot, live) = (layout.plot, toggle.is_some());
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let r = response.rect;
         let area = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() + self.tracks));
@@ -1112,27 +1135,33 @@ impl Graph<'_> {
                 sideways = scroll.x;
             }
         }
-        let panning = response.dragged_by(PointerButton::Primary) && !self.state.select_mode;
-        if self.state.select_mode && response.dragged_by(PointerButton::Primary) {
-            let clamp = |x: f32| x.clamp(plot.left(), plot.right());
-            let tick = |x: f32| view.tick(clamp(x)).round() as i64;
-            if response.drag_started() || memory.anchor.is_none() {
-                memory.anchor = ui.input(|i| i.pointer.press_origin()).map(|p| tick(p.x));
-            }
-            if let (Some(a), Some(p)) = (memory.anchor, response.interact_pointer_pos()) {
-                let b = tick(p.x);
-                if a != b {
-                    self.state.selection = Some(a.min(b)..a.max(b));
-                    // The span marked stays where it was drawn: a followed window stops there.
-                    if let Window::Follow { .. } = self.state.window {
-                        self.moved(view.window.clone());
-                    }
+        let clamp = |x: f32| x.clamp(plot.left(), plot.right());
+        let tick = |x: f32| view.tick(clamp(x)).round() as i64;
+        if !response.dragged_by(PointerButton::Primary) {
+            memory.drag = None;
+        } else if response.drag_started() || memory.drag.is_none() {
+            let (origin, shift) = ui.input(|i| (i.pointer.press_origin(), i.modifiers.shift));
+            memory.drag = origin.map(|o| match toggle.is_some_and(|t| t.contains(o)) {
+                true => Drag::Live,
+                false => match self.selects_from(o, shift, layout) {
+                    true => Drag::Select(tick(o.x)),
+                    false => Drag::Pan,
+                },
+            });
+        }
+        if let Some(Drag::Select(a)) = memory.drag
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            let b = tick(p.x);
+            if a != b {
+                self.state.selection = Some(a.min(b)..a.max(b));
+                // The span marked stays where it was drawn: a followed window stops there.
+                if let Window::Follow { .. } = self.state.window {
+                    self.moved(view.window.clone());
                 }
             }
         }
-        if !response.dragged() {
-            memory.anchor = None;
-        }
+        let panning = memory.drag == Some(Drag::Pan);
         let drag = if panning {
             response.drag_delta().x
         } else {
@@ -1142,6 +1171,14 @@ impl Graph<'_> {
         if sideways + drag != 0.0 {
             self.pan(target, sideways + drag, memory);
         }
+    }
+
+    /// Whether a drag from `origin` selects: along the time axis, with Shift on the plot's rows,
+    /// or anywhere in `select_mode`.
+    fn selects_from(&self, origin: Pos2, shift: bool, layout: &Layout) -> bool {
+        self.state.select_mode
+            || layout.axis.contains(origin)
+            || (shift && layout.rows().contains(origin))
     }
 
     /// Row `row`'s scale as drawn over `view`: its range, and how far it may move and zoom, within
@@ -1206,7 +1243,8 @@ impl Graph<'_> {
         };
         let (pointer, origin) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.press_origin()));
         let row_at = |y: f32| traces.iter().position(|t| t.rect.y_range().contains(y));
-        let plot_drag = response.dragged_by(PointerButton::Primary) && !self.state.select_mode;
+        let plot_drag =
+            response.dragged_by(PointerButton::Primary) && memory.drag == Some(Drag::Pan);
         if response.drag_started()
             && plot_drag
             && let Some(row) = origin.and_then(|o| row_at(o.y))
@@ -1516,12 +1554,13 @@ impl Widget for Graph<'_> {
             self.state.window.resolve(extent.as_ref(), self.now),
             layout.plot,
         );
+        let live = facts.live.then(|| self.live_rect(ui, &layout));
         self.gestures(
             ui,
             &response,
-            layout.plot,
+            &layout,
             (&view, &target),
-            facts.live,
+            live,
             extent.as_ref(),
             scales.iter().any(|s| ui.rect_contains_pointer(s.rect)),
             &mut memory,
@@ -1574,7 +1613,7 @@ impl Widget for Graph<'_> {
                 self.state.selection = None;
             } else if response.clicked_by(PointerButton::Primary)
                 && let Some(p) = response.interact_pointer_pos()
-                && Rect::from_min_max(layout.plot.min, layout.axis.max).contains(p)
+                && layout.rows().contains(p)
             {
                 let lane = layout
                     .lanes
@@ -1597,6 +1636,17 @@ impl Widget for Graph<'_> {
             if (cursors.ticks(), cursors.span()) != before {
                 response.mark_changed();
             }
+        }
+        if response.clicked_by(PointerButton::Primary)
+            && let Some(p) = response.interact_pointer_pos()
+            && layout.axis.contains(p)
+        {
+            memory.hint = Some(Hint {
+                text: AXIS_SELECTS.into(),
+                keys: false,
+                since: time,
+                until: time + HINT_SHOWN,
+            });
         }
         // Called every frame, so the input is watched from the graph's first frame on.
         let keyboard = keyboard::keyboard_last(ui.ctx());
@@ -1642,7 +1692,6 @@ impl Widget for Graph<'_> {
                 )
             });
         }
-        let live = facts.live.then(|| self.live_rect(ui, &layout));
         if let Some(rect) = live {
             self.live_toggle(ui, id, rect, &view);
         }

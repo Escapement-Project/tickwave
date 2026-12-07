@@ -725,13 +725,14 @@ fn cursors_snap_on_the_clicked_lane_and_keep_the_drag_selection() {
     assert_eq!(ticks(&h), [None, None]);
     assert!(h.state().state.selection.is_none());
 
-    // A trace and the time axis use the shared x coordinate without snapping to a digital edge.
+    // A trace uses the shared x coordinate without snapping to a digital edge; a click on the
+    // time axis places no cursor.
     click(&mut h, pos2(near, layout.plot.center().y));
     click(&mut h, pos2(near, layout.axis.center().y));
+    assert_eq!(ticks(&h), [Some(unsnapped), None]);
+    click(&mut h, pos2(near, layout.plot.center().y));
     assert_eq!(ticks(&h), [Some(unsnapped), Some(unsnapped)]);
     assert_eq!(drawn(&h).cursor_span, None);
-    click(&mut h, pos2(near, layout.plot.center().y));
-    assert_eq!(ticks(&h), [Some(unsnapped), None]);
 }
 
 #[test]

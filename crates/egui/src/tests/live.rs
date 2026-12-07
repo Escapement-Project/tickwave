@@ -721,3 +721,61 @@ fn a_finished_recording_has_no_live_toggle() {
     assert!(h.query_by_label("Live").is_none());
     assert!(!texts(&h).iter().any(|(t, _)| t == "Live"));
 }
+
+/// A drag along the time axis, or a Shift-drag on the plot, while following stops at the window
+/// drawn, as a drag in `select_mode` does.
+#[test]
+fn an_axis_drag_or_a_shift_drag_while_following_stops_at_the_window_drawn() {
+    for shift in [false, true] {
+        let mut live = Live::new(Capture::new(1000, 10_000, noisy));
+        let snapshot = live.write(4000);
+        let mut h = harness(follow(SECOND));
+        h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+        followed(&mut h, 4 * SECOND);
+        let drawn_then = drawn(&h).window;
+        let layout = drawn(&h).layout;
+        let by = egui::vec2(-200.0, 0.0);
+        match shift {
+            false => drag(&mut h, layout.axis.center(), by, 4),
+            true => super::select::shift_drag(&mut h, layout.plot.center(), by),
+        }
+        assert_eq!(h.state().state.window, Window::At(drawn_then.clone()));
+        let marked = h.state().state.selection.clone().expect("a selection");
+        assert!(
+            marked.start >= drawn_then.start && marked.end <= drawn_then.end,
+            "{marked:?}"
+        );
+    }
+}
+
+/// A click on the Live toggle, at the time axis's right end, stays the toggle's: following stops,
+/// and the axis neither selects nor says how to.
+#[test]
+fn a_click_on_live_stops_following_and_neither_selects_nor_says_how() {
+    let mut live = Live::new(Capture::new(1000, 10_000, noisy));
+    let snapshot = live.write(4000);
+    let mut h = harness(follow(SECOND));
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    followed(&mut h, 4 * SECOND);
+    let drawn_then = drawn(&h).window;
+    press_live(&mut h);
+    assert_eq!(h.state().state.window, Window::At(drawn_then));
+    assert_eq!(h.state().state.selection, None);
+    assert!(!super::select::says_how_to_select(&h));
+}
+
+/// A drag that starts on the Live toggle is no click on it, and the graph takes nothing from it:
+/// no selection, no pan, and the window still follows.
+#[test]
+fn a_drag_from_live_selects_nothing_and_keeps_following() {
+    let mut live = Live::new(Capture::new(1000, 10_000, noisy));
+    let snapshot = live.write(4000);
+    let mut h = harness(follow(SECOND));
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    followed(&mut h, 4 * SECOND);
+    let place = toggle(&h).1;
+    drag(&mut h, place.center(), egui::vec2(-200.0, 0.0), 4);
+    assert_eq!(h.state().state.selection, None);
+    assert_eq!(h.state().state.window, Window::Follow { span: SECOND });
+    assert!(!super::select::says_how_to_select(&h));
+}
