@@ -9,51 +9,16 @@ use escapement_tickwave_format::annotations::{
     analyses_json, joined_label, joined_values, notes, recipe, resolve, resolve_apart,
     resolve_apart_json, resolve_json, resolve_lenient,
 };
-use escapement_tickwave_format::header::{
-    ChannelHeader, ChannelKind, Header, SourceFormat, SourceHeader,
-};
-use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::header::Header;
 use serde_json::json;
+
+mod common;
 
 const ID: &str = "blake3:00ff000000000000000000000000000000000000000000000000000000000000";
 
 /// A recording of 1 s at 1 ns a tick: SWCLK and SWDIO.
 fn header() -> Header {
-    let digital = |name: &str| ChannelHeader {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: ChannelKind::Digital {
-            initial: true,
-            end: 1_000_000_000,
-            edges: 10,
-            gaps: Vec::new(),
-            gap_count: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        blocks: 1,
-        overview_blocks: Vec::new(),
-        codec: None,
-        requires: Vec::new(),
-    };
-    Header {
-        timebase: Ratio::integer(1_000_000_000).unwrap(),
-        length: 1_000_000_000,
-        channels: vec![digital("SWCLK"), digital("SWDIO")],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
-            SourceFormat::Vcd,
-            Ratio::integer(1_000_000_000).unwrap(),
-        )],
-        title: None,
-        meta: Default::default(),
-        content_id: ID.parse().unwrap(),
-        overview_shift: 12,
-        annotation_parts: None,
-        auxiliary: None,
-        requires: Vec::new(),
-    }
+    common::header(1_000_000_000, ["SWCLK", "SWDIO"], ID)
 }
 
 /// A hand-written file of `format`'s minor version, including `rec.wire_swd.jsonl`, with `body`.

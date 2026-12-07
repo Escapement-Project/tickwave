@@ -3,7 +3,10 @@
 
 #![allow(dead_code)]
 
-use escapement_tickwave_format::header::BlockRow;
+use escapement_tickwave_format::header::{
+    BlockRow, ChannelHeader, ChannelKind, Header, SourceFormat, SourceHeader,
+};
+use escapement_tickwave_format::model::Ratio;
 
 /// `file` with its footer's payload edited in place, and the footer record's check made again.
 pub fn refooted(file: &[u8], edit: impl FnOnce(&mut [u8])) -> Vec<u8> {
@@ -164,4 +167,44 @@ pub fn with_declaration(file: &[u8], edit: impl FnOnce(&mut serde_json::Value)) 
         h["title"] = d["title"].clone();
         h.to_string()
     })
+}
+
+/// A header of two digital channels, `names`, ten edges each over `length` ticks at 1 ns a tick,
+/// and content id `id`: a recording for checking a sidecar against.
+pub fn header(length: i64, names: [&str; 2], id: &str) -> Header {
+    let digital = |name: &str| ChannelHeader {
+        name: name.into(),
+        source_name: name.to_lowercase(),
+        source: 0,
+        data: ChannelKind::Digital {
+            initial: true,
+            end: length,
+            edges: 10,
+            gaps: Vec::new(),
+            gap_count: None,
+        },
+        shaping: Default::default(),
+        overview_shift: None,
+        blocks: 1,
+        overview_blocks: Vec::new(),
+        codec: None,
+        requires: Vec::new(),
+    };
+    Header {
+        timebase: Ratio::integer(1_000_000_000).unwrap(),
+        length,
+        channels: names.map(digital).to_vec(),
+        derived: Vec::new(),
+        sources: vec![SourceHeader::new(
+            SourceFormat::Vcd,
+            Ratio::integer(1_000_000_000).unwrap(),
+        )],
+        title: None,
+        meta: Default::default(),
+        content_id: id.parse().unwrap(),
+        overview_shift: 12,
+        annotation_parts: None,
+        auxiliary: None,
+        requires: Vec::new(),
+    }
 }

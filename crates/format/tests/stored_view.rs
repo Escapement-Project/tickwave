@@ -7,51 +7,18 @@ use std::collections::BTreeMap;
 use escapement_tickwave_format::annotations::{Colour, Included, View, resolve, view};
 use escapement_tickwave_format::decode::{Footer, from_memory};
 use escapement_tickwave_format::header::{
-    AnalogCoding, ChannelHeader, ChannelKind, Declaration, DeclaredChannel, DeclaredKind, Header,
-    SourceFormat, SourceHeader,
+    AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Header, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteError, WriteOptions, Writer};
+
+mod common;
 
 const ID: &str = "blake3:00ff000000000000000000000000000000000000000000000000000000000000";
 
 /// A recording of 1 ms at 1 ns a tick: TCKC and TMSC.
 fn header() -> Header {
-    let digital = |name: &str| ChannelHeader {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: ChannelKind::Digital {
-            initial: true,
-            end: 1_000_000,
-            edges: 10,
-            gaps: Vec::new(),
-            gap_count: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        blocks: 1,
-        overview_blocks: Vec::new(),
-        codec: None,
-        requires: Vec::new(),
-    };
-    Header {
-        timebase: Ratio::integer(1_000_000_000).unwrap(),
-        length: 1_000_000,
-        channels: vec![digital("TCKC"), digital("TMSC")],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
-            SourceFormat::Vcd,
-            Ratio::integer(1_000_000_000).unwrap(),
-        )],
-        title: None,
-        meta: Default::default(),
-        content_id: ID.parse().unwrap(),
-        overview_shift: 12,
-        annotation_parts: None,
-        auxiliary: None,
-        requires: Vec::new(),
-    }
+    common::header(1_000_000, ["TCKC", "TMSC"], ID)
 }
 
 fn hand(view_table: &str) -> String {

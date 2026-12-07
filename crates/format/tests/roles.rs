@@ -5,6 +5,8 @@ use escapement_tickwave_format::annotations::{
     Colour, Included, Role, resolve, resolve_lenient, roles,
 };
 
+mod common;
+
 const ID: &str = "blake3:00ff000000000000000000000000000000000000000000000000000000000000";
 
 /// A hand-written file with these lines after its head, including `rec.swd.jsonl`.
@@ -312,7 +314,7 @@ fn a_name_twice_in_a_file_is_a_problem_and_twice_across_files_only_where_they_di
 fn a_role_problem_fails_the_check_and_a_paint_names_a_role() {
     // The generator's line paints probe, which its refused declaration still names: one problem,
     // not that one and an undeclared paint as well.
-    let header = common::header();
+    let header = common::header(1_000, ["SWCLK", "SWDIO"], ID);
     let g = generated(r#"[{"name": "probe", "weight": 9}]"#);
     let got = resolve(
         &hand(""),
@@ -347,7 +349,7 @@ fn a_role_problem_fails_the_check_and_a_paint_names_a_role() {
 
 #[test]
 fn a_paint_names_a_declared_role_and_the_check_says_so_once_a_name_where_it_doesnt() {
-    let header = common::header();
+    let header = common::header(1_000, ["SWCLK", "SWDIO"], ID);
     // The generator declares target; its lines paint target, late (twice) and early.
     let g = format!(
         "{{\"format\": \"tickwave-annotations/1\", \"source\": \"swd\", \"recording_id\": \"{ID}\", \"role\": [{{\"name\": \"target\"}}]}}\n\
@@ -422,51 +424,6 @@ fn two_generators_declaring_a_role_alike_keep_its_first_place() {
     assert_eq!(problems, Vec::<String>::new());
     let names: Vec<&str> = got.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["probe", "target", "neither"]);
-}
-
-mod common {
-    use escapement_tickwave_format::header::{
-        ChannelHeader, ChannelKind, Header, SourceFormat, SourceHeader,
-    };
-    use escapement_tickwave_format::model::Ratio;
-
-    pub fn header() -> Header {
-        let digital = |name: &str| ChannelHeader {
-            name: name.into(),
-            source_name: name.to_lowercase(),
-            source: 0,
-            data: ChannelKind::Digital {
-                initial: true,
-                end: 1_000,
-                edges: 10,
-                gaps: Vec::new(),
-                gap_count: None,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            blocks: 1,
-            overview_blocks: Vec::new(),
-            codec: None,
-            requires: Vec::new(),
-        };
-        Header {
-            timebase: Ratio::integer(1_000_000_000).unwrap(),
-            length: 1_000,
-            channels: vec![digital("SWCLK"), digital("SWDIO")],
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(
-                SourceFormat::Vcd,
-                Ratio::integer(1_000_000_000).unwrap(),
-            )],
-            title: None,
-            meta: Default::default(),
-            content_id: super::ID.parse().unwrap(),
-            overview_shift: 12,
-            annotation_parts: None,
-            auxiliary: None,
-            requires: Vec::new(),
-        }
-    }
 }
 
 /// ANNOTATIONS.md, "Roles": where decoders run, the sidecar's roles come first, in their order, a

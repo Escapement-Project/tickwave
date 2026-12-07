@@ -7,10 +7,9 @@ use std::collections::BTreeMap;
 use escapement_tickwave_format::annotations::{
     Included, analyses, generator_roles, generator_source, resolve, roles, view,
 };
-use escapement_tickwave_format::header::{
-    ChannelHeader, ChannelKind, Header, SourceFormat, SourceHeader,
-};
-use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::header::Header;
+
+mod common;
 
 const DOC: &str = include_str!("../../../ANNOTATIONS.md");
 
@@ -23,41 +22,7 @@ fn full_id() -> String {
 
 /// The examples' recording: SWCLK and SWDIO, 1 s at 1 ns a tick.
 fn header() -> Header {
-    let digital = |name: &str| ChannelHeader {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: ChannelKind::Digital {
-            initial: true,
-            end: 1_000_000_000,
-            edges: 10,
-            gaps: Vec::new(),
-            gap_count: None,
-        },
-        shaping: Default::default(),
-        overview_shift: None,
-        blocks: 1,
-        overview_blocks: Vec::new(),
-        codec: None,
-        requires: Vec::new(),
-    };
-    Header {
-        timebase: Ratio::integer(1_000_000_000).unwrap(),
-        length: 1_000_000_000,
-        channels: vec![digital("SWCLK"), digital("SWDIO")],
-        derived: Vec::new(),
-        sources: vec![SourceHeader::new(
-            SourceFormat::Vcd,
-            Ratio::integer(1_000_000_000).unwrap(),
-        )],
-        title: None,
-        meta: Default::default(),
-        content_id: full_id().parse().unwrap(),
-        overview_shift: 12,
-        annotation_parts: None,
-        auxiliary: None,
-        requires: Vec::new(),
-    }
+    common::header(1_000_000_000, ["SWCLK", "SWDIO"], &full_id())
 }
 
 /// Each fenced block: the heading it sits under, its language (empty for none) and its text, with
