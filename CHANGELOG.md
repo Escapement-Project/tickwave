@@ -16,13 +16,13 @@ refuse such a sidecar.
 
 `tickwave-viewer` is a desktop app that opens a finished recording. Its analog, derived and digital
 channels share one time axis, each trace on its own scale. A and B cursors snap to a digital lane's
-edges, and Measurements reads every shown channel at them. It reads the sidecar beside the
-recording, or one you open: its annotations, to search, step through, edit and save, or to bundle
-into a copy of the recording; and its decoders, with their tracks and the Selected, List and Text
-panel, whose contents it can save. `--at` opens it at an annotation or a decoded item, and
-`--window` at a span. `tickwave open --native` starts it from the command line. It wears day or
-night as the desktop is set, holds still when the desktop asks for reduced motion, and keeps
-drawing while a file dialog is open.
+edges, and Measurements reads every shown channel at them. A screen reader announces A, B and Δt as
+they change. It reads the sidecar beside the recording, or one you open: its annotations, to search,
+step through, edit and save, or to bundle into a copy of the recording; and its decoders, with their
+tracks and the Selected, List and Text panel, whose contents it can save. `--at` opens it at an
+annotation or a decoded item, and `--window` at a span. `tickwave open --native` starts it from the
+command line. It wears day or night as the desktop is set, holds still when the desktop asks for
+reduced motion, and keeps drawing while a file dialog is open.
 
 The native renderer draws several analog or derived traces on one time axis with `Graph::traces`,
 each keeping its own scale, and places A and B cursors with `Graph::cursors`. Its decode view
