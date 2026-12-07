@@ -672,6 +672,10 @@ impl Capture {
                         },
                     )
                     .inner;
+                // As the web view's readout: a screen reader reads it out as it changes.
+                ui.ctx().accesskit_node_builder(label.id, |node| {
+                    node.set_live(egui::accesskit::Live::Polite);
+                });
                 if a.is_none() {
                     label.on_hover_text("Click the plot to place A, then B");
                 }
@@ -1127,6 +1131,29 @@ channels = ["I", "range", "under_range", "DIO0"]
             ringed.dedup();
             assert_eq!(ringed.len(), handles, "{recording:?}: {ringed:?}");
         }
+    }
+
+    /// The cursor readout's A, B and Δt are polite live regions, as the web view's readout is.
+    #[test]
+    fn the_cursor_readout_is_a_live_region() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1000.0, 700.0);
+        let mut capture = energy(&ctx, size);
+        let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| capture.show(ui, &palette));
+        let update = output.platform_output.accesskit_update.as_ref().unwrap();
+        let mut live: Vec<String> = (update.nodes.iter())
+            .filter(|(_, n)| n.live() == Some(egui::accesskit::Live::Polite))
+            .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
+            .collect();
+        output.drop_without_applying_deltas();
+        live.sort();
+        assert_eq!(live, ["A  —", "B  —", "Δt  —"]);
     }
 
     fn tab() -> egui::Event {
