@@ -276,3 +276,27 @@ test("the channel chosen for periods stays chosen as the readout shows its perio
   await expect(readout).toContainText("median");
   await expect(readout.locator("select")).toHaveValue(await menu.locator("option", { hasText: "SWDIO" }).getAttribute("value") ?? "");
 });
+
+test("over a span holding a gap, the readout says so beside the channel's edges, its periods and its periods from A to B", async ({ page }) => {
+  // crates/format/examples/gaps.rs: middle-gap's A is not known from 600 to 700 µs; B is known
+  // throughout.
+  const view = await ready(page, "fixtures/middle-gap.tickwave");
+  const readout = view.locator(".readout");
+  await select(page, view, 0.1, 0.95);
+  await expect(readout.locator(".line", { hasText: "Selection" })).toContainText(/Selection \d+\.\d+\sµs to 9\d\d\.\d+\sµs/);
+  const counts = readout.locator(".line", { hasText: "edges" });
+  await expect(counts).toHaveText(/^A [\d,]+\sedges, 1 gap in span B [\d,]+\sedges?$/);
+  await expect(readout.locator(".line", { hasText: "Periods of" })).toHaveText(/ 1 gap in span$/);
+  // A span short of the gap says nothing of it.
+  await select(page, view, 0.1, 0.5);
+  await expect(readout.locator(".line", { hasText: "Selection" })).toContainText(/ to [1-5]\d\d\.\d+\sµs/);
+  await expect(counts).toHaveText(/^A [\d,]+\sedges? B [\d,]+\sedges?$/);
+  await expect(readout).not.toContainText("gap in span");
+  // Cursors either side of the gap: A's periods from A to B say so, B's don't.
+  const box = (await view.locator(".plot").boundingBox())!;
+  const row = box.y + box.height * 0.25;
+  await page.mouse.click(box.x + box.width * 0.1, row);
+  await page.mouse.click(box.x + box.width * 0.95, row);
+  await expect(readout.locator(".line", { hasText: "A from A to B" })).toHaveText(/ 1 gap in span$/);
+  await expect(readout.locator(".line", { hasText: "B from A to B" })).not.toContainText("gap in span");
+});

@@ -1,12 +1,12 @@
 // A view's readout under the plot: the cursors' times, each channel's value or pulse at them and
 // each digital channel's periods between them, and the selection's span, edge counts and the
-// periods of the channel it measures. Each line is read from the recording; one overtaken by the
-// next says nothing more.
+// periods of the channel it measures, and where a span holds gaps, how many. Each line is read
+// from the recording; one overtaken by the next says nothing more.
 
 import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatRate, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
 import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type Pulse } from "../probe.ts";
 import type { Plot } from "../render/plot.ts";
-import { channelSampleTick, edgesWithGaps, inChannel, isAbort, readingStep, sampleAtOrBefore, spanned, type Ratio } from "../source.ts";
+import { channelSampleTick, edgesWithGaps, gapsMeeting, inChannel, isAbort, readingStep, sampleAtOrBefore, spanned, type Ratio } from "../source.ts";
 import type { Loaded } from "./base.ts";
 
 /** An analog channel's line where the recording gives its values no unit. */
@@ -65,6 +65,24 @@ type Line = (...parts: (string | Node)[]) => HTMLElement;
 function periodsOf(l: Loaded, index: number, from: number, to: number): Promise<PeriodStats | null> {
   if (l.source.periods) return l.source.periods(index, from, to);
   return edgesWithGaps(l.source, index, l.info.channels[index], from, to).then((r) => periodStats(r.level, r.ticks, r.gapEnds));
+}
+
+/** How many of digital channel `index`'s gaps meet ticks [from, to): those its info states, or for
+ * a channel whose gaps are in pages, those an answer over the span carries: an overview's, which
+ * brings no edge, or where the source gives none, its edges'. */
+async function gapsIn(l: Loaded, index: number, from: number, to: number): Promise<number> {
+  const c = l.info.channels[index];
+  if (c.kind !== "digital") return 0;
+  if (!c.paged) return gapsMeeting(c.gaps, from, to);
+  const listed = (await l.source.overview(index, from, to, Number.MAX_SAFE_INTEGER))?.listed ?? (await l.source.edges(index, from, to)).listed;
+  const s = spanned(c, listed);
+  return s.kind === "digital" ? gapsMeeting(s.gaps, from, to) : 0;
+}
+
+/** A span's gaps as a readout says them, so neither its edge counts nor its periods read as
+ * whole: "1 gap in span". Nothing where there are none. */
+function gapNote(n: number): string[] {
+  return n > 0 ? [`${formatCount(n)} gap${n === 1 ? "" : "s"} in span`] : [];
 }
 
 /** Period figures as a readout gives them: their count, least, median and greatest, and the clock
@@ -274,8 +292,9 @@ export class Readout {
     const digital = this.#host.plot.tracks.filter((t) => t.channel.kind === "digital");
     const [from, to] = a <= b ? [a, b] : [b, a];
     let stats: (PeriodStats | null)[];
+    let gaps: number[];
     try {
-      stats = await Promise.all(digital.map((t) => periodsOf(l, t.index, from, to)));
+      [stats, gaps] = await Promise.all([Promise.all(digital.map((t) => periodsOf(l, t.index, from, to))), Promise.all(digital.map((t) => gapsIn(l, t.index, from, to)))]);
     } catch (e) {
       failed(e);
       return false;
@@ -284,7 +303,7 @@ export class Readout {
     digital.forEach((t, i) => {
       const s = stats[i];
       const step = readingStep(l.info, [t.index]);
-      line(`${this.#host.plot.shownName(t.channel)} from A to B`, ...(s ? periodItems(s, tb, step) : ["fewer than two rising edges"]));
+      line(`${this.#host.plot.shownName(t.channel)} from A to B`, ...(s ? periodItems(s, tb, step) : ["fewer than two rising edges"]), ...gapNote(gaps[i]));
     });
     return true;
   }
@@ -327,12 +346,13 @@ export class Readout {
       // the channel the readout measures worked out where its edges are read, where the source
       // can: no edge comes to the page then.
       const measured = digital[chosen]?.index;
-      const [ns, stats] = await Promise.all([
+      const [ns, gaps, stats] = await Promise.all([
         Promise.all(
           digital.map((t) =>
             l.source.edgeCount ? l.source.edgeCount(t.index, sel.start, sel.end) : l.source.edges(t.index, sel.start, sel.end).then((e) => countEdges(e.ticks, sel.start, sel.end)),
           ),
         ),
+        Promise.all(digital.map((t) => gapsIn(l, t.index, sel.start, sel.end))),
         measured === undefined ? Promise.resolve(null) : periodsOf(l, measured, sel.start, sel.end),
       ]);
       if (seq !== this.#seq) return false;
@@ -342,7 +362,7 @@ export class Readout {
         const n = ns[i];
         edgeCounts[t.channel.name] = n;
         if (i > 0) counts!.append(" ");
-        counts!.append(item(this.#host.plot.shownName(t.channel), `${formatCount(n)} edge${n === 1 ? "" : "s"}`));
+        counts!.append(item(this.#host.plot.shownName(t.channel), [`${formatCount(n)} edge${n === 1 ? "" : "s"}`, ...gapNote(gaps[i])].join(", ")));
       });
       waiting.remove();
       let periodDetail: Record<string, unknown> | null = null;
@@ -354,6 +374,7 @@ export class Readout {
         periods!.append(...periodItems(stats, tb, step).flatMap((p) => [" ", p]));
         periodDetail = { channel: digital[chosen].channel.name, ...stats, rate, period };
       } else periods?.append("fewer than two rising edges");
+      periods?.append(...gapNote(gaps[chosen] ?? 0).flatMap((p) => [" ", p]));
       return { start: sel.start, end: sel.end, duration: formatInterval(sel.end - sel.start, tb, free), edges: edgeCounts, periods: periodDetail };
     } catch (e) {
       failed(e);
