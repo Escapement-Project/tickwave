@@ -205,7 +205,7 @@ fn nothing_is_drawn_between_the_data_end_and_now() {
     h.state_mut().now = Some(now);
     followed(&mut h, now);
     let s = drawn(&h);
-    let plot = s.layout.plot;
+    let plot = s.layout.traced();
     let end = plot.left() + 0.5 * plot.width();
     let p = palette();
     let past =
@@ -737,7 +737,7 @@ fn an_axis_drag_or_a_shift_drag_while_following_stops_at_the_window_drawn() {
         let by = egui::vec2(-200.0, 0.0);
         match shift {
             false => drag(&mut h, layout.axis.center(), by, 4),
-            true => super::select::shift_drag(&mut h, layout.plot.center(), by),
+            true => super::select::shift_drag(&mut h, layout.traced().center(), by),
         }
         assert_eq!(h.state().state.window, Window::At(drawn_then.clone()));
         let marked = h.state().state.selection.clone().expect("a selection");

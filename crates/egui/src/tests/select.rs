@@ -138,12 +138,8 @@ fn a_shift_drag_on_the_plot_selects_and_a_plain_drag_pans() {
 fn a_shift_drag_on_a_zoomed_in_trace_leaves_its_values() {
     let (mut h, _gate) = shown();
     let layout = drawn(&h).layout;
-    wheel(
-        &mut h,
-        layout.gutter.center(),
-        vec2(0.0, 40.0),
-        Modifiers::COMMAND,
-    );
+    let scale = drawn(&h).scales[0];
+    wheel(&mut h, scale.center(), vec2(0.0, 40.0), Modifiers::COMMAND);
     let zoomed = h.state().state.y;
     assert!(matches!(zoomed, Y::Fixed { .. }), "{zoomed:?}");
     let row = layout.traces[0];
@@ -260,12 +256,8 @@ fn a_drag_that_moves_nothing_says_to_shift_drag() {
     assert!(h.state().state.selection.is_some());
     assert!(!says_to_shift_drag(&h), "a selection");
 
-    wheel(
-        &mut h,
-        layout.gutter.center(),
-        vec2(0.0, 40.0),
-        Modifiers::COMMAND,
-    );
+    let scale = drawn(&h).scales[0];
+    wheel(&mut h, scale.center(), vec2(0.0, 40.0), Modifiers::COMMAND);
     let (zoomed, window) = (h.state().state.y, h.state().state.window.clone());
     assert!(matches!(zoomed, Y::Fixed { .. }), "{zoomed:?}");
     drag(&mut h, across(row, 0.5), vec2(0.0, 40.0), 4);

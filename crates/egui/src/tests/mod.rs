@@ -20,6 +20,7 @@ mod probe;
 #[cfg(feature = "decode")]
 mod record;
 mod roles;
+mod rows;
 mod select;
 mod strip;
 mod tail;
@@ -485,6 +486,14 @@ pub struct Host {
     pub scroll_left: Vec2,
     /// A key the host presses for the reader in the next frame (`Graph::press`).
     pub press: Option<egui::Key>,
+    /// The rows' order, by channel (`Graph::order`).
+    pub order: Vec<usize>,
+    /// Whether the rows have height handles (`Graph::row_handles`).
+    pub handles: bool,
+    /// The graph's height, where the host gives one.
+    pub height: Option<f32>,
+    /// What `Graph::least_height` said in the last frame.
+    pub least: f32,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -539,6 +548,10 @@ pub fn harness_sized(
         wheel_after_press: false,
         scroll_left: Vec2::ZERO,
         press: None,
+        order: Vec::new(),
+        handles: true,
+        height: None,
+        least: 0.0,
     };
     let builder = Harness::builder()
         .with_size(size)
@@ -577,6 +590,7 @@ pub fn harness_sized(
                 .decoded_paint(&decoded)
                 .lit(host.lit.clone())
                 .probe(host.probe)
+                .order(&host.order)
                 .id_salt(SALT);
             // Only where a test asks for it, so every other test draws the graph a host gets.
             graph = graph.press(host.press.take());
@@ -592,6 +606,13 @@ pub fn harness_sized(
             if host.strip {
                 graph = graph.height(ui.available_height() - STRIP - 8.0);
             }
+            if !host.handles {
+                graph = graph.row_handles(false);
+            }
+            if let Some(height) = host.height {
+                graph = graph.height(height);
+            }
+            host.least = graph.least_height(ui.ctx());
             let response = ui.add(graph);
             host.scroll_left += ui.input(|i| i.smooth_scroll_delta);
             host.changed |= response.changed();
@@ -776,9 +797,9 @@ pub fn drag<S>(h: &mut Harness<'_, S>, from: Pos2, by: Vec2, steps: u32) {
     drag_with(h, from, by, steps, |_| {});
 }
 
-/// The middle of the plot.
+/// The traces and the band over them (`Layout::traced`).
 pub fn plot(h: &Harness<'_, Host>) -> Rect {
-    drawn(h).layout.plot
+    drawn(h).layout.traced()
 }
 
 /// Every shape the last frame painted, with its clip.

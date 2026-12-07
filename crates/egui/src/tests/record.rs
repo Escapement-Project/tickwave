@@ -277,7 +277,7 @@ pub(super) fn view_with(
                         .decoded(&v.decode, &mut v.decoded)
                         .panel(Place::Beside(360.0)),
                 );
-                v.plot = Graph::shown(&r).map(|s| s.layout.plot);
+                v.plot = Graph::shown(&r).map(|s| s.layout.traced());
                 super::host_menu(ui, &v.decode, &mut v.decoded);
             },
             View {

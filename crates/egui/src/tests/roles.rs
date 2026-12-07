@@ -171,7 +171,7 @@ fn strokes(h: &Harness<'_, Host>, colour: Color32, within: Rect) -> Vec<(Vec<Pos
 /// Where tick `t` sits across the plot as last drawn.
 fn x_of(h: &Harness<'_, Host>, t: i64) -> f32 {
     let s = drawn(h);
-    let (plot, w) = (s.layout.plot, s.window);
+    let (plot, w) = (s.layout.traced(), s.window);
     plot.left() + ((t - w.start) as f64 / (w.end - w.start) as f64) as f32 * plot.width()
 }
 
@@ -304,7 +304,7 @@ fn a_dash_starts_again_where_the_data_does_after_a_gap() {
 fn a_painted_stretch_of_the_trace_draws_its_band_and_lines_in_the_role() {
     let body = format!("{ROLES}{}", paint("t", 3.0, 3.5, "I", "probe"));
     let h = shown(&body, |_| {});
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let p = palette();
     let span = (x_of(&h, 3 * SECOND), x_of(&h, 3 * SECOND + SECOND / 2));
     let green = runs(&shows(&h, GREEN, plot), 0.0);
@@ -348,7 +348,7 @@ fn night_takes_a_declared_colour_s_night_face_and_the_traces_stored_one() {
         assert!(shows(&h, other, l.lanes[3]).is_empty(), "dark {dark}");
         // The trace and the lanes' unpainted levels in the stored colour on this face.
         assert!(!shows(&h, stored, l.lanes[3]).is_empty(), "dark {dark}");
-        assert!(!shows(&h, stored, l.plot).is_empty(), "dark {dark}");
+        assert!(!shows(&h, stored, l.traced()).is_empty(), "dark {dark}");
     }
 }
 
@@ -357,11 +357,11 @@ fn the_hosts_colour_is_the_traces_over_the_stored_one_and_ink_where_neither_is()
     let stored = "[view]\ncolour = \"#d9480f\"\n\n";
     let red = Color32::from_rgb(0xd9, 0x48, 0x0f);
     let h = shown(stored, |p| p.trace = Some(GREEN));
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     assert!(!shows(&h, GREEN, plot).is_empty());
     assert!(shows(&h, red, plot).is_empty());
     let h = shown("", |p| p.trace = None);
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     assert!(!shows(&h, palette().ink, plot).is_empty());
 }
 
@@ -504,20 +504,20 @@ fn the_key_lists_every_declared_role_in_order_right_aligned_and_keeps_its_room_a
         assert!(pieces.iter().all(|(_, w)| *w == width), "{pieces:?}");
     }
     // A pan moves nothing of the layout: the plot keeps its height, the key its place.
-    let plot = before.layout.plot;
+    let plot = before.layout.traced();
     drag(&mut h, plot.center(), egui::vec2(-200.0, 0.0), 4);
     for _ in 0..4 {
         h.step();
     }
     let after = drawn(&h);
     assert_ne!(after.window, before.window);
-    assert_eq!(after.layout.plot, plot);
+    assert_eq!(after.layout.traced(), plot);
     assert_eq!(after.layout.key, Some(key));
     // Without roles, no key and no room for one: the plot is taller by the key's height.
     let none = shown("", |_| {});
     let l = drawn(&none).layout;
     assert_eq!(l.key, None);
-    assert!((l.plot.height() - plot.height() - key.height()).abs() < 0.01);
+    assert!((l.traced().height() - plot.height() - key.height()).abs() < 0.01);
 }
 
 #[test]

@@ -21,7 +21,8 @@ use crate::cursors::Cursors;
 use crate::draw::{self, Trace};
 use crate::keyboard;
 use crate::palette::Palette;
-use crate::probe::{self, Probed, REST, Reading};
+use crate::probe::{self, Probed, REST, Reading, Row};
+use crate::rows::{self, Sized};
 use crate::state::{ViewState, Window, Y};
 use crate::viewer::{Facts, Held, Landed, Measured, Request, Viewer};
 
@@ -49,7 +50,6 @@ const SHIFT_SELECTS: &str = "Shift-drag to select a span";
 /// The closest zoom: this many points a tick.
 const MAX_POINTS_PER_TICK: f64 = 40.0;
 const MAX_TICKS: f64 = (1u64 << 62) as f64;
-pub(crate) const LANE_HEIGHT: f32 = 24.0;
 pub(crate) const AXIS_HEIGHT: f32 = 24.0;
 const LABEL_ROWS: usize = 3;
 pub(crate) const LABEL_TOP: f32 = 4.0;
@@ -76,9 +76,10 @@ pub struct Extras {
     pub successor_of: Option<MarkerCursor>,
 }
 
-/// One or more analog or derived traces, with digital lanes under them, on a shared time axis.
-/// A graph can also draw digital lanes alone. It draws its `Viewer`'s latest answer, mapped to
-/// the window on screen while a newer one is on the way.
+/// One or more analog or derived traces and digital lanes on a shared time axis, the traces first
+/// or in the host's `order`, each row as tall as the reader sets it by the handle on its lower
+/// edge. A graph can also draw digital lanes alone. It draws its `Viewer`'s latest answer, mapped
+/// to the window on screen while a newer one is on the way.
 ///
 /// The wheel over the plot, and over a decode's tracks under it, zooms time about the pointer, as
 /// Ctrl or Cmd with the wheel and a pinch do; Shift with the wheel, a sideways swipe or a drag
@@ -134,6 +135,10 @@ pub struct Graph<'a> {
     wheel_after_press: bool,
     /// The height of a decode's tracks drawn under the graph, which take its wheel as it does.
     tracks: f32,
+    /// The rows' order, by channel.
+    order: &'a [usize],
+    /// Each row has a handle on its lower edge that sets its height.
+    handles: bool,
 }
 
 /// An analog or derived row's channel index and value scale.
@@ -231,6 +236,8 @@ impl<'a> Graph<'a> {
             cursors: None,
             wheel_after_press: false,
             tracks: 0.0,
+            order: &[],
+            handles: true,
         }
     }
 
@@ -429,6 +436,32 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// The rows in this order of channels, analog and digital interleaved: each trace and lane
+    /// where `channels` names its channel, then those it leaves out, traces first. A channel it
+    /// names that has no row is passed over, so a host may give its whole order of channels.
+    /// Without it, the traces come first, then the lanes.
+    pub fn order(mut self, channels: &'a [usize]) -> Self {
+        self.order = channels;
+        self
+    }
+
+    /// Whether each row has a handle on its lower edge, in the names column, that sets its height
+    /// (`ViewState::heights`); on by default. In a graph of a fixed height, which `height` gives
+    /// or the traces take from the space left, a handle trades height with the row below it, so
+    /// the total holds, and the last row has none.
+    pub fn row_handles(mut self, on: bool) -> Self {
+        self.handles = on;
+        self
+    }
+
+    /// The least height the graph takes, in points: its rows' least, the time axis, the key of
+    /// the roles, and the band of marker labels where the first row is a lane. It draws this tall
+    /// where `height`, or the space left, is less.
+    pub fn least_height(&self, ctx: &egui::Context) -> f32 {
+        let label_row = (ctx.fonts_mut(|f| f.row_height(&self.palette.labels)) + 2.0).ceil();
+        self.plan(label_row, &self.viewer.facts()).least
+    }
+
     /// A key the host presses for the reader this frame, taken as the focused plot takes it,
     /// with no modifier: Home, the arrows, + −, Enter. For a menu item that does what its key
     /// does; any other key does nothing.
@@ -442,11 +475,16 @@ impl<'a> Graph<'a> {
 #[derive(Clone, Debug)]
 pub(crate) struct Layout {
     pub rect: Rect,
-    /// Left of the plot: the value scales beside the traces, the lane names beside the lanes.
+    /// The names column left of the plot, beside every row: the value scales beside the traces,
+    /// the lanes' names, and the rows' handles.
     pub gutter: Rect,
+    /// Right of the names column, from the graph's top to the time axis: every row, and above
+    /// them any band of marker labels.
     pub plot: Rect,
     pub traces: Vec<Rect>,
     pub lanes: Vec<Rect>,
+    /// The rows from the top.
+    pub order: Vec<Row>,
     pub axis: Rect,
     /// A marker label's row.
     pub label_row: f32,
@@ -456,10 +494,51 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    /// The plot's rows, its traces and lanes, from the plot's top to the time axis.
-    fn rows(&self) -> Rect {
-        Rect::from_min_max(self.plot.min, pos2(self.plot.right(), self.axis.top()))
+    pub(crate) fn row(&self, r: Row) -> Rect {
+        match r {
+            Row::Trace(i) => self.traces[i],
+            Row::Lane(k) => self.lanes[k],
+        }
     }
+
+    /// Where marker lines draw: the band over the rows, where it has room, and each trace.
+    pub(crate) fn marked(&self) -> impl Iterator<Item = Rect> + '_ {
+        let first = self
+            .order
+            .first()
+            .map_or(self.plot.bottom(), |&r| self.row(r).top());
+        let band = Rect::from_min_max(self.plot.min, pos2(self.plot.right(), first));
+        (band.height() > 0.0)
+            .then_some(band)
+            .into_iter()
+            .chain(self.traces.iter().copied())
+    }
+}
+
+#[cfg(test)]
+impl Layout {
+    /// From the plot's top to the last trace's bottom, or with no trace to the first row's top:
+    /// the traces and the band over them where the traces come first.
+    pub(crate) fn traced(&self) -> Rect {
+        let bottom = match self.traces.iter().map(|r| r.bottom()).reduce(f32::max) {
+            Some(b) => b,
+            None => self
+                .order
+                .first()
+                .map_or(self.plot.bottom(), |&r| self.row(r).top()),
+        };
+        Rect::from_min_max(self.plot.min, pos2(self.plot.right(), bottom))
+    }
+}
+
+/// The rows a graph lays out: in order, how each is sized, the band of marker labels over them,
+/// the key's height, and the least height the graph takes.
+struct Plan {
+    order: Vec<Row>,
+    sized: Vec<Sized>,
+    band: f32,
+    key: f32,
+    least: f32,
 }
 
 /// The window on screen, along the plot.
@@ -552,6 +631,7 @@ impl Shown {
                 plot: Rect::NOTHING,
                 traces: Vec::new(),
                 lanes: Vec::new(),
+                order: Vec::new(),
                 axis: Rect::NOTHING,
                 label_row: 0.0,
                 key: None,
@@ -583,6 +663,14 @@ enum Drag {
     /// Started on the Live toggle: the press stays the toggle's, and the graph takes nothing from
     /// it.
     Live,
+}
+
+/// A drag on row `row`'s height handle, by its place from the top, and every row's height as it
+/// started.
+#[derive(Clone, Debug)]
+struct Resize {
+    row: usize,
+    from: Vec<f32>,
 }
 
 /// A drag moving a trace's values: its channel, and its range where the drag started.
@@ -629,6 +717,7 @@ fn selected_by_drag_id() -> egui::Id {
 struct Memory {
     ease: Option<Ease>,
     moving: Option<Moving>,
+    resize: Option<Resize>,
     /// What the graph's own frames cost, the last three, in seconds: where each took longer than a
     /// frame at 60 Hz, an ease ends at once.
     costs: [f64; 3],
@@ -754,6 +843,15 @@ thread_local! {
 fn cost(_: Instant) -> f64 {
     FRAME_COST.with(std::cell::Cell::get)
 }
+
+/// The keys a row's height handle takes with the focus.
+const HANDLE_KEYS: [Key; 5] = [
+    Key::ArrowUp,
+    Key::ArrowDown,
+    Key::Home,
+    Key::End,
+    Key::Enter,
+];
 
 /// The keys the plot takes with the focus, as `scale_keys` takes a scale's.
 const PLOT_KEYS: [Key; 9] = [
@@ -895,71 +993,101 @@ impl Graph<'_> {
         }
         let gutter = (gutter + 12.0).ceil().max(40.0).max(self.gutter);
         let label_row = (ui.fonts_mut(|f| f.row_height(&p.labels)) + 2.0).ceil();
-        let lanes = self.lanes.len() as f32 * LANE_HEIGHT;
-        let key = match facts.roles.is_empty() {
-            true => 0.0,
-            false => label_row + 2.0 * KEY_PAD,
-        };
-        let count = self.trace_channels().count();
-        let marker_band = if facts.markers || !self.decoded.cited.is_empty() {
-            LABEL_TOP + LABEL_ROWS as f32 * label_row
-        } else {
-            0.0
-        };
-        let least = if self.trace.is_some() {
-            MIN_TRACE
-        } else if count > 0 {
-            MIN_NAMED_TRACE.max(2.0 * marker_band + label_row) * count as f32
-        } else {
-            marker_band
-        } + lanes
-            + AXIS_HEIGHT
-            + key;
-        let height = self
-            .height
-            .unwrap_or_else(|| {
-                if count > 0 {
-                    ui.available_height()
-                } else {
-                    least
-                }
-            })
-            .max(least);
+        let plan = self.plan(label_row, facts);
+        let height = match self.fixed() {
+            true => self.height.unwrap_or_else(|| ui.available_height()),
+            false => plan.least,
+        }
+        .max(plan.least);
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        let bottom = rect.bottom() - plan.key - AXIS_HEIGHT;
         let plot = Rect::from_min_max(
             pos2(rect.left() + gutter, rect.top()),
-            pos2(rect.right(), rect.bottom() - lanes - AXIS_HEIGHT - key),
+            pos2(rect.right(), bottom),
         );
-        let traces = (0..count)
-            .map(|i| {
-                let edge = |i| egui::lerp(plot.y_range(), i as f32 / count as f32);
-                Rect::from_min_max(pos2(plot.left(), edge(i)), pos2(plot.right(), edge(i + 1)))
-            })
-            .collect();
-        let lanes = (0..self.lanes.len())
-            .map(|i| {
-                let top = plot.bottom() + i as f32 * LANE_HEIGHT;
-                Rect::from_min_max(
-                    pos2(plot.left(), top),
-                    pos2(plot.right(), top + LANE_HEIGHT),
-                )
-            })
-            .collect();
+        let room = self.fixed().then(|| bottom - rect.top() - plan.band);
+        let heights = rows::heights(&plan.sized, room);
+        // A fixed height that no trace takes up is left over the rows.
+        let over = room.map_or(0.0, |r| (r - heights.iter().sum::<f32>()).max(0.0));
+        let mut traces = vec![Rect::NOTHING; self.trace_channels().count()];
+        let mut lanes = vec![Rect::NOTHING; self.lanes.len()];
+        let mut top = rect.top() + plan.band + over;
+        for (&r, &h) in plan.order.iter().zip(&heights) {
+            let row = Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + h));
+            match r {
+                Row::Trace(i) => traces[i] = row,
+                Row::Lane(k) => lanes[k] = row,
+            }
+            top += h;
+        }
         Layout {
-            gutter: Rect::from_min_max(rect.left_top(), pos2(plot.left(), plot.bottom())),
+            gutter: Rect::from_min_max(rect.left_top(), pos2(plot.left(), bottom)),
             axis: Rect::from_min_max(
-                pos2(plot.left(), rect.bottom() - key - AXIS_HEIGHT),
-                pos2(rect.right(), rect.bottom() - key),
+                pos2(plot.left(), bottom),
+                pos2(rect.right(), bottom + AXIS_HEIGHT),
             ),
-            key: (key > 0.0).then(|| {
-                Rect::from_min_max(pos2(plot.left(), rect.bottom() - key), rect.right_bottom())
+            key: (plan.key > 0.0).then(|| {
+                Rect::from_min_max(
+                    pos2(plot.left(), rect.bottom() - plan.key),
+                    rect.right_bottom(),
+                )
             }),
             rect,
             plot,
             traces,
             lanes,
+            order: plan.order,
             label_row,
+        }
+    }
+
+    /// Whether the graph's height is fixed: given, or the space left that its traces take up.
+    fn fixed(&self) -> bool {
+        self.height.is_some() || self.trace_channels().next().is_some()
+    }
+
+    /// The rows in order, each sized by the height the reader set for its channel, if any, and
+    /// the least height the graph takes: each row's least, the band of marker labels where the
+    /// first row is no trace, the time axis and the key.
+    fn plan(&self, label_row: f32, facts: &Facts) -> Plan {
+        let traces: Vec<usize> = self.trace_channels().collect();
+        let order = rows::ordered(&traces, self.lanes, self.order);
+        let key = match facts.roles.is_empty() {
+            true => 0.0,
+            false => label_row + 2.0 * KEY_PAD,
+        };
+        let marker_band = if facts.markers || !self.decoded.cited.is_empty() {
+            LABEL_TOP + LABEL_ROWS as f32 * label_row
+        } else {
+            0.0
+        };
+        let least = match self.trace {
+            Some(_) => MIN_TRACE,
+            None => MIN_NAMED_TRACE.max(2.0 * marker_band + label_row),
+        };
+        let sized: Vec<Sized> = (order.iter())
+            .map(|&r| {
+                let (trace, channel) = match r {
+                    Row::Trace(i) => (true, traces[i]),
+                    Row::Lane(k) => (false, self.lanes[k]),
+                };
+                Sized::new(trace, self.state.heights.get(&channel).copied(), least)
+            })
+            .collect();
+        // A first trace keeps room at its top for the marker labels; over a lane they take a
+        // band of their own.
+        let band = match order.first() {
+            Some(Row::Trace(_)) => 0.0,
+            _ => marker_band,
+        };
+        let rows: f32 = sized.iter().map(Sized::floor).sum();
+        Plan {
+            order,
+            sized,
+            band,
+            key,
+            least: band + rows + AXIS_HEIGHT + key,
         }
     }
 
@@ -972,7 +1100,8 @@ impl Graph<'_> {
         facts: &Facts,
         before: Option<&Shown>,
     ) -> ((f64, f64), Option<(f64, f64)>) {
-        let rows = if row == 0 && (facts.markers || !self.decoded.cited.is_empty()) {
+        let first = layout.order.first() == Some(&Row::Trace(row));
+        let rows = if first && (facts.markers || !self.decoded.cited.is_empty()) {
             LABEL_ROWS
         } else {
             0
@@ -1231,7 +1360,7 @@ impl Graph<'_> {
         layout: &Layout,
         tracks: Option<Rect>,
     ) -> bool {
-        let on_rows = layout.rows().contains(origin) || tracks.is_some_and(|t| t.contains(origin));
+        let on_rows = layout.plot.contains(origin) || tracks.is_some_and(|t| t.contains(origin));
         self.state.select_mode || layout.axis.contains(origin) || (shift && on_rows)
     }
 
@@ -1466,6 +1595,135 @@ impl Graph<'_> {
         }
     }
 
+    /// Each row's handle on its lower edge, in the names column: a drag moves the edge, and with
+    /// the focus ↑ and ↓ move it by `ROW_STEP`, the larger with Shift, Home and End give the row
+    /// its least and greatest height, and Enter its default, as a double click does. In a graph
+    /// of a fixed height the row below gives or takes what the row gains or loses, and the last
+    /// row has none; then every trace keeps the height it is drawn at, so that they share the
+    /// graph's height as drawn. Each handle's rect, and whether its line shows: while the pointer
+    /// is on it, a drag holds it, or the keys gave it the focus.
+    fn handles(
+        &mut self,
+        ui: &Ui,
+        id: egui::Id,
+        layout: &Layout,
+        facts: &Facts,
+        memory: &mut Memory,
+    ) -> Vec<(Rect, bool)> {
+        let plan = self.plan(layout.label_row, facts);
+        let fixed = self.fixed();
+        let traces: Vec<usize> = self.trace_channels().collect();
+        let channel = |r: Row| match r {
+            Row::Trace(i) => traces[i],
+            Row::Lane(k) => self.lanes[k],
+        };
+        let now: Vec<f32> = (layout.order.iter())
+            .map(|&r| layout.row(r).height())
+            .collect();
+        let (pointer, origin) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.press_origin()));
+        let keyboard = keyboard::keyboard_last(ui.ctx());
+        let mut shown = Vec::new();
+        let mut to: Option<(usize, Option<f32>)> = None;
+        let mut held = false;
+        let count = layout.order.len() - usize::from(fixed && !layout.order.is_empty());
+        for (i, &r) in layout.order.iter().enumerate().take(count) {
+            let edge = layout.row(r).bottom();
+            let rect = Rect::from_min_max(
+                pos2(layout.rect.left(), edge - 4.0),
+                pos2(layout.plot.left(), edge + 4.0),
+            );
+            let c = channel(r);
+            let place = match r {
+                Row::Trace(t) => (0, t),
+                Row::Lane(k) => (1, k),
+            };
+            let h = ui
+                .interact(
+                    rect,
+                    id.with(("row height", place)),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_and_drag_cursor(CursorIcon::ResizeVertical);
+            h.widget_info(|| {
+                let name = facts.channels.get(c).map_or("", |c| c.name.as_str());
+                let mut info =
+                    WidgetInfo::labeled(egui::Role::Splitter, true, format!("Height of {name}"));
+                info.value = Some(f64::from(now[i].round()));
+                info
+            });
+            let limits = rows::limits(plan.sized[i].trace);
+            if h.drag_started_by(PointerButton::Primary) {
+                memory.resize = Some(Resize {
+                    row: i,
+                    from: now.clone(),
+                });
+            }
+            if h.dragged_by(PointerButton::Primary) {
+                held = true;
+                if let Some(m) = memory.resize.as_ref().filter(|m| m.row == i)
+                    && let (Some(p), Some(o)) = (pointer, origin)
+                {
+                    to = Some((i, Some(m.from[i] + p.y - o.y)));
+                }
+            }
+            if h.double_clicked() {
+                to = Some((i, None));
+            }
+            if h.has_focus() {
+                for (key, shift) in take_keys(ui, &HANDLE_KEYS) {
+                    let step = rows::ROW_STEP[usize::from(shift)];
+                    to = match key {
+                        Key::ArrowUp => Some((i, Some(now[i] - step))),
+                        Key::ArrowDown => Some((i, Some(now[i] + step))),
+                        Key::Home => Some((i, Some(*limits.start()))),
+                        Key::End => Some((i, Some(*limits.end()))),
+                        Key::Enter => Some((i, None)),
+                        _ => to,
+                    };
+                }
+            }
+            shown.push((
+                rect,
+                h.hovered() || h.dragged() || (h.has_focus() && keyboard),
+            ));
+        }
+        if !held {
+            memory.resize = None;
+        }
+        let Some((i, to)) = to else {
+            return shown;
+        };
+        let from = memory.resize.as_ref().map_or(&now, |m| &m.from);
+        let heights = &mut self.state.heights;
+        let before = heights.clone();
+        match (fixed, to) {
+            (false, None) => _ = heights.remove(&channel(layout.order[i])),
+            (false, Some(to)) => {
+                let new = rows::resized(from, &plan.sized, i, to, false);
+                heights.insert(channel(layout.order[i]), new[i]);
+            }
+            (true, to) => {
+                // A trace's default is an equal share of what the traces take.
+                let share = (layout.traces.iter().map(Rect::height).sum::<f32>())
+                    / layout.traces.len().max(1) as f32;
+                let default = match plan.sized[i].trace {
+                    true => share,
+                    false => rows::LANE_HEIGHT,
+                };
+                let new = rows::resized(from, &plan.sized, i, to.unwrap_or(default), true);
+                for (j, &r) in layout.order.iter().enumerate() {
+                    if matches!(r, Row::Trace(_)) || j == i || j == i + 1 {
+                        heights.insert(channel(r), new[j]);
+                    }
+                }
+            }
+        }
+        if *heights != before {
+            ui.ctx().request_discard("a row's height changed");
+        }
+        shown
+    }
+
     /// Channel `channel`'s whole range from the answer held, reaching zero where the graph
     /// includes zero (`include_zero`).
     fn whole(&self, held: &Held, facts: &Facts, channel: usize) -> Option<(f64, f64)> {
@@ -1595,6 +1853,11 @@ impl Widget for Graph<'_> {
             })
             .collect();
         let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        // After the scales, so a handle takes the press over a scale's edge.
+        let handles = match self.handles {
+            true => self.handles(ui, id, &layout, &facts, &mut memory),
+            false => Vec::new(),
+        };
         let before = (self.state.window.clone(), self.state.selection.clone());
         let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
         let mut traces: Vec<_> = (self.trace_channels().zip(&layout.traces))
@@ -1680,7 +1943,7 @@ impl Widget for Graph<'_> {
                 self.state.selection = None;
             } else if response.clicked_by(PointerButton::Primary)
                 && let Some(p) = response.interact_pointer_pos()
-                && layout.rows().contains(p)
+                && layout.plot.contains(p)
             {
                 let lane = layout
                     .lanes
@@ -1862,6 +2125,14 @@ impl Widget for Graph<'_> {
         );
         if let Some(cursors) = &self.cursors {
             cursors.paint(ui, &view, &layout, self.palette);
+        }
+        let painter = ui
+            .painter()
+            .with_clip_rect(layout.rect.intersect(ui.clip_rect()));
+        for (rect, _) in handles.iter().filter(|(_, shown)| *shown) {
+            let y = rect.center().y;
+            let line = [pos2(rect.left() + 4.0, y), pos2(rect.right() - 4.0, y)];
+            painter.line_segment(line, Stroke::new(2.0, self.palette.ink));
         }
         if let Some(rect) = live {
             self.paint_live(ui, id.with("live"), rect);
@@ -2052,11 +2323,7 @@ impl Graph<'_> {
     /// view's: fading in and out over an ease unless `motion` is off.
     fn paint_hint(&self, ui: &Ui, layout: &Layout, hint: &Hint, time: f64) {
         let p = self.palette;
-        let foot = layout
-            .lanes
-            .last()
-            .map_or(layout.plot.bottom(), |r| r.bottom());
-        let rows = Rect::from_min_max(layout.plot.min, pos2(layout.plot.right(), foot));
+        let rows = layout.plot;
         let (alpha, fading) = match self.motion {
             true => {
                 let k = ((time - hint.since).min(hint.until - time) / EASE).clamp(0.0, 1.0);
@@ -2140,8 +2407,7 @@ impl Graph<'_> {
 /// Each cited marker in the window answers the pointer near its line, as a marker does, with what
 /// its decode says of it.
 fn hover_cited(ui: &Ui, id: egui::Id, cited: &[CitedMarker], view: &View, layout: &Layout) {
-    let plot = layout.plot;
-    let bottom = layout.lanes.last().map_or(plot.bottom(), |r| r.bottom());
+    let (plot, bottom) = (layout.plot, layout.plot.bottom());
     for (i, m) in cited.iter().enumerate() {
         let x = view.x(m.tick as f64);
         if x < plot.left() || x > plot.right() {
@@ -2160,8 +2426,7 @@ fn hover_cited(ui: &Ui, id: egui::Id, cited: &[CitedMarker], view: &View, layout
 /// for a tooltip, and the one lit.
 fn marker_at(p: Pos2, held: &Held, view: &View, layout: &Layout) -> Option<usize> {
     let plot = layout.plot;
-    let bottom = layout.lanes.last().map_or(plot.bottom(), |r| r.bottom());
-    if p.y < plot.top() || p.y > bottom {
+    if p.y < plot.top() || p.y > plot.bottom() {
         return None;
     }
     let page = &held.answer.markers.window.entries;
@@ -2187,10 +2452,9 @@ fn hover_marker(
         return;
     };
     let (plot, x) = (layout.plot, view.x(m.cursor.tick as f64));
-    let bottom = layout.lanes.last().map_or(plot.bottom(), |r| r.bottom());
     let near = Rect::from_min_max(
         pos2(x - MARKER_REACH, plot.top()),
-        pos2(x + MARKER_REACH, bottom),
+        pos2(x + MARKER_REACH, plot.bottom()),
     );
     let time = format_interval(m.cursor.tick, timebase, Ratio::ONE);
     let text = match draw::marker_text(m) {

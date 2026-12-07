@@ -203,7 +203,7 @@ fn the_strip_draws_the_graph_answer_across_its_own_width_and_asks_nothing() {
     let a = answered(&mut h, 2 * SECOND..4 * SECOND);
     let extent = a.extent.clone().unwrap();
     // The strip's columns are the graph's plot's, over the whole extent.
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let strip_answer = a.strip.as_ref().unwrap();
     assert_eq!(strip_answer.grid.count, plot.width().round() as usize);
     let rect = strip(&h);

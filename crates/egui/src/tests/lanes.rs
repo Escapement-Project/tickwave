@@ -8,7 +8,8 @@ use escapement_tickwave_format::snapshot::Snapshot;
 
 use super::*;
 use crate::Window;
-use crate::graph::{AXIS_HEIGHT, LABEL_TOP, LANE_HEIGHT};
+use crate::graph::{AXIS_HEIGHT, LABEL_TOP};
+use crate::rows::LANE_HEIGHT;
 
 /// DIO0 to DIO3 on a 1 MHz axis: DIO0 a 100 Hz square wave, DIO1 a 10 Hz one, DIO2 a 1 ms pulse
 /// each second, DIO3 quiet; a marker each second, and a flush at each second's end, as a
@@ -143,7 +144,11 @@ fn a_graph_of_lanes_alone_asks_for_its_lanes_and_draws_no_value_axis() {
     // Its height: the markers' label rows, the four lanes and the time axis.
     let l = drawn(&h).layout;
     let band = LABEL_TOP + 3.0 * l.label_row;
-    assert!((l.plot.height() - band).abs() < 0.01, "{:?}", l.plot);
+    assert!(
+        (l.traced().height() - band).abs() < 0.01,
+        "{:?}",
+        l.traced()
+    );
     assert!(
         (l.rect.height() - (band + 4.0 * LANE_HEIGHT + AXIS_HEIGHT)).abs() < 0.01,
         "{:?}",
@@ -152,7 +157,7 @@ fn a_graph_of_lanes_alone_asks_for_its_lanes_and_draws_no_value_axis() {
     // In the gutter, the lanes' names alone: no value axis.
     let gutter: Vec<String> = texts(&h)
         .into_iter()
-        .filter(|(_, r)| r.right() <= l.plot.left())
+        .filter(|(_, r)| r.right() <= l.traced().left())
         .map(|(t, _)| t)
         .collect();
     assert_eq!(gutter, ["DIO0", "DIO1", "DIO2", "DIO3"]);
@@ -197,7 +202,7 @@ fn a_live_recording_of_lanes_alone_is_followed_as_it_is_written() {
         assert!(!xs.is_empty(), "lane {k}");
         let right = xs.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
         assert!(
-            right <= l.plot.right() + 1.0,
+            right <= l.traced().right() + 1.0,
             "lane {k} past the plot: {right}"
         );
     }
@@ -205,5 +210,5 @@ fn a_live_recording_of_lanes_alone_is_followed_as_it_is_written() {
     // stand apart, each a stroke, so its lane's marks reach the plot's right end.
     let xs = marks(&h, 0);
     let right = xs.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
-    assert!(right > l.plot.right() - 12.0, "DIO0 ends at {right}");
+    assert!(right > l.traced().right() - 12.0, "DIO0 ends at {right}");
 }

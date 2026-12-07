@@ -55,7 +55,7 @@ fn shaded(h: &Harness<'_, Host>, clip: Rect, p: &Palette) -> Vec<Pos2> {
 /// Where tick `t` sits across the plot as last drawn.
 fn x_of(h: &Harness<'_, Host>, t: i64) -> f32 {
     let s = drawn(h);
-    let plot = s.layout.plot;
+    let plot = s.layout.traced();
     let w = s.window;
     plot.left() + ((t - w.start) as f64 / (w.end - w.start) as f64) as f32 * plot.width()
 }
@@ -63,7 +63,7 @@ fn x_of(h: &Harness<'_, Host>, t: i64) -> f32 {
 /// The plot's device pixel columns inside `extent` that no band of the trace covers.
 pub(super) fn blank(h: &Harness<'_, Host>, extent: &std::ops::Range<i64>) -> Vec<f32> {
     let s = drawn(h);
-    let plot = s.layout.plot;
+    let plot = s.layout.traced();
     let p = palette();
     let mut spans = spans_of(h, plot, fill(&p));
     spans.extend(spans_of(h, plot, pale_fill(&p)));
@@ -463,7 +463,7 @@ fn the_fit_follows_the_window_on_screen_while_its_answer_is_pending() {
     let _opens = Opens(Arc::clone(&gate));
     let a = answered(&mut h, window);
     let layout = drawn(&h).layout;
-    let fit = |raw: (f64, f64)| fitted(raw, true, 0, layout.label_row, layout.plot.height());
+    let fit = |raw: (f64, f64)| fitted(raw, true, 0, layout.label_row, layout.traced().height());
     let own = |a: &Answer| match &a.channels[0] {
         Drawn::Analog { fit: Some(f), .. } => *f,
         _ => panic!("a fit"),
@@ -695,7 +695,7 @@ fn cursors_snap_on_the_clicked_lane_and_keep_the_drag_selection() {
     let ticks = |h: &Harness<'_, Host>| h.state().cursors.as_ref().unwrap().ticks();
     let edge = 5 * SECOND;
     let near = x_of(&h, edge) + 4.0;
-    let view = crate::graph::View::new(range, layout.plot);
+    let view = crate::graph::View::new(range, layout.traced());
     let unsnapped = view.tick(near).round() as i64;
     assert_ne!(unsnapped, edge);
 
@@ -717,7 +717,7 @@ fn cursors_snap_on_the_clicked_lane_and_keep_the_drag_selection() {
     assert_eq!(drawn(&h).cursor_span, Some(edge..unsnapped));
 
     h.state_mut().state.select_mode = true;
-    drag(&mut h, layout.plot.center(), vec2(60.0, 0.0), 3);
+    drag(&mut h, layout.traced().center(), vec2(60.0, 0.0), 3);
     assert!(h.state().state.selection.is_some());
     assert_eq!(ticks(&h), [Some(edge), Some(unsnapped)]);
     h.key_press(egui::Key::Escape);
@@ -727,10 +727,10 @@ fn cursors_snap_on_the_clicked_lane_and_keep_the_drag_selection() {
 
     // A trace uses the shared x coordinate without snapping to a digital edge; a click on the
     // time axis places no cursor.
-    click(&mut h, pos2(near, layout.plot.center().y));
+    click(&mut h, pos2(near, layout.traced().center().y));
     click(&mut h, pos2(near, layout.axis.center().y));
     assert_eq!(ticks(&h), [Some(unsnapped), None]);
-    click(&mut h, pos2(near, layout.plot.center().y));
+    click(&mut h, pos2(near, layout.traced().center().y));
     assert_eq!(ticks(&h), [Some(unsnapped), Some(unsnapped)]);
     assert_eq!(drawn(&h).cursor_span, None);
 }
@@ -789,7 +789,7 @@ fn a_pulse_across_a_column_boundary_draws_as_one_full_ink_stroke_at_its_middle()
         answered(&mut h, window);
         let p = h.state().palette.clone();
         let lane = drawn(&h).layout.lanes[3];
-        let apart = 1000.0 * drawn(&h).layout.plot.width() / (2 * half_span) as f32;
+        let apart = 1000.0 * drawn(&h).layout.traced().width() / (2 * half_span) as f32;
         assert!((lo..hi).contains(&apart), "edges {apart} columns apart");
         assert!(shaded(&h, lane, &p).is_empty(), "weight {weight}");
         let mid = x_of(&h, 10_000_500);

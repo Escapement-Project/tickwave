@@ -1,9 +1,9 @@
 //! tickwave's native renderer: a recording drawn with egui through the view core.
 //!
 //! A `Viewer` opens a recording, finished or still being written, and answers queries on a thread
-//! of its own. A `Graph` draws analog traces with digital lanes under them, and a `Strip` the
-//! whole recording small; both turn the reader's gestures into changes of the host's
-//! `ViewState`. Every colour and font comes from the host's `Palette`.
+//! of its own. A `Graph` draws analog traces and digital lanes on one time axis, in the host's
+//! order, and a `Strip` the whole recording small; both turn the reader's gestures into changes
+//! of the host's `ViewState`. Every colour and font comes from the host's `Palette`.
 //!
 //! A frame's work is in `tracing` spans at debug level: `graph`, and in it `layout`,
 //! `build query`, `axes`, `trace`, `lane`, `markers` and `tessellate`, and `strip`. The query
@@ -21,6 +21,7 @@ mod palette;
 #[cfg(feature = "decode")]
 pub mod panel;
 mod probe;
+mod rows;
 mod state;
 mod strip;
 #[cfg(feature = "decode")]

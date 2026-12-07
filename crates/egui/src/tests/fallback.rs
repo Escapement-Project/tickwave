@@ -63,7 +63,7 @@ fn lane_blank(h: &Harness<'_, Host>, lane: Rect) -> Vec<f32> {
 /// Where tick `t` sits across the plot as last drawn.
 fn x_of(h: &Harness<'_, Host>, t: i64) -> f32 {
     let s = drawn(h);
-    let (plot, w) = (s.layout.plot, s.window);
+    let (plot, w) = (s.layout.traced(), s.window);
     plot.left() + ((t - w.start) as f64 / (w.end - w.start) as f64) as f32 * plot.width()
 }
 
@@ -157,7 +157,7 @@ fn a_strip_column_around_cuts_draws_the_levels_of_its_part_outside_around() {
         "{:?}",
         cut[0].span
     );
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let top = |from: i64, to: i64| {
         let (a, b) = (x_of(&h, from), x_of(&h, to));
         ink_in(&h, plot)

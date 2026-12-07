@@ -48,7 +48,7 @@ fn lanes_kept(name: &str, window: Range<i64>, keep: bool) -> (Harness<'static, H
 /// The x of a tick's middle across the plot drawn.
 fn x_of(h: &Harness<'_, Host>, tick: i64) -> f32 {
     let s = drawn(h);
-    let (w, plot) = (s.window, s.layout.plot);
+    let (w, plot) = (s.window, s.layout.traced());
     plot.left()
         + ((tick as f64 + 0.5 - w.start as f64) / (w.end - w.start) as f64) as f32 * plot.width()
 }
@@ -141,7 +141,7 @@ fn the_reading_sits_beside_the_row_on_the_side_toward_the_rows_middle() {
     );
     // Centred under the pulse, from its start to the edge closing its period, within the plot.
     let middle = (x_of(&h, 376_719_436) + x_of(&h, 376_720_710)) / 2.0;
-    let plot = layout.plot;
+    let plot = layout.traced();
     let want = middle.clamp(
         plot.left() + r.width() / 2.0,
         plot.right() - r.width() / 2.0,
@@ -279,7 +279,7 @@ fn energy(cap: Capture, window: Range<i64>) -> (Harness<'static, Host>, Arc<Gate
 
 /// The pointer at `tick` in the trace's row, `up` of its height from its bottom.
 fn trace_at(h: &mut Harness<'_, Host>, tick: i64, up: f32) -> Option<Reading> {
-    let plot = drawn(h).layout.plot;
+    let plot = drawn(h).layout.traced();
     let p = Pos2::new(x_of(h, tick), plot.bottom() - up * plot.height());
     point(h, p)
 }
@@ -340,7 +340,7 @@ fn a_flagged_sample_reads_the_hosts_word_under_its_value_and_a_range_over_any_fl
     h.state_mut().flag_word = None;
     assert_eq!(lines(&trace_at(&mut h, 4023 * MS, 0.5)).len(), 1);
     // Zoomed out to two pairs a column: a column holding a flagged sample reads the word.
-    let w = 4 * SECOND..4 * SECOND + 2 * drawn(&h).layout.plot.width() as i64 * MS;
+    let w = 4 * SECOND..4 * SECOND + 2 * drawn(&h).layout.traced().width() as i64 * MS;
     h.state_mut().flag_word = Some("under range");
     h.state_mut().state.window = Window::At(w.clone());
     answered(&mut h, w);
@@ -496,7 +496,7 @@ fn with_the_probe_off_nothing_is_read_drawn_or_named_and_the_graph_keeps_its_rec
     cap.markers = vec![(4_025 * MS, 7, "breakpoint".into())];
     let (mut h, _gate) = energy(cap, 4 * SECOND..4 * SECOND + 50 * MS);
     h.state_mut().probe = false;
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let p = Pos2::new(x_of(&h, 4_025 * MS) + 1.0, plot.center().y);
     point(&mut h, p);
     assert!(
@@ -545,8 +545,8 @@ fn an_ease_under_a_still_pointer_reads_the_tick_under_it_in_every_frame() {
         h.step();
         let s = drawn(&h);
         let tick = (s.window.start as f64
-            + f64::from(p.x - s.layout.plot.left()) * (s.window.end - s.window.start) as f64
-                / f64::from(s.layout.plot.width()))
+            + f64::from(p.x - s.layout.traced().left()) * (s.window.end - s.window.start) as f64
+                / f64::from(s.layout.traced().width()))
         .floor() as i64;
         if let Some(r) = &s.reading {
             assert_eq!(r.tick, tick, "frame {frames}: {:?}", s.window);
@@ -603,8 +603,9 @@ fn a_measurement_landing_mid_drag_mid_ease_or_after_the_pointer_left_draws_nothi
         let s = drawn(&h);
         if let Some(r) = &s.reading {
             let tick = (s.window.start as f64
-                + f64::from(p.x - s.layout.plot.left()) * (s.window.end - s.window.start) as f64
-                    / f64::from(s.layout.plot.width()))
+                + f64::from(p.x - s.layout.traced().left())
+                    * (s.window.end - s.window.start) as f64
+                    / f64::from(s.layout.traced().width()))
             .floor() as i64;
             assert_eq!(r.tick, tick);
             assert!(
@@ -673,8 +674,8 @@ fn live_at(
 fn tick_at(h: &Harness<'_, Host>, p: Pos2) -> i64 {
     let s = drawn(h);
     (s.window.start as f64
-        + f64::from(p.x - s.layout.plot.left()) * (s.window.end - s.window.start) as f64
-            / f64::from(s.layout.plot.width()))
+        + f64::from(p.x - s.layout.traced().left()) * (s.window.end - s.window.start) as f64
+            / f64::from(s.layout.traced().width()))
     .floor() as i64
 }
 
@@ -690,7 +691,7 @@ fn following_a_live_recording_under_a_still_pointer_reads_each_frame_and_measure
         Window::Follow { span: 100 * MS },
         10 * SECOND,
     );
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let p = Pos2::new(plot.center().x, lane_y(&h, 3));
     point(&mut h, p);
     // A snapshot of 10 pairs a frame: the window follows under the still pointer.
@@ -731,7 +732,7 @@ fn following_a_narrow_window_a_still_pointer_rests_though_the_tick_it_rested_on_
         Window::Follow { span: 20 * MS },
         10 * SECOND,
     );
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let p = Pos2::new(plot.center().x, lane_y(&h, 3));
     assert!(point(&mut h, p).is_some_and(|r| r.measuring));
     let mut pairs = 10_000;
@@ -814,7 +815,7 @@ fn written_as_verge_writes_a_pulse_whose_end_isnt_known_reads_at_least_and_a_cha
     // No flush after the last message: the last pair's time is a tick.
     let end = 9_999 * MS + 1;
     let mut h = live_at(&live, snapshot, Window::Follow { span: 100 * MS }, end);
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let p = Pos2::new(plot.center().x, lane_y(&h, 3));
     point(&mut h, p);
     let l = until_read(&mut h, "measured", |l| {
@@ -839,7 +840,7 @@ fn in_a_tall_row_the_reading_sits_beside_the_pointer_at_its_height_clear_of_the_
         Capture::new(1000, 20_000, noisy),
         4 * SECOND..4 * SECOND + 50 * MS,
     );
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let trace = palette().trace.unwrap();
     for (tick, up) in [
         (4025 * MS, 0.5),
@@ -881,7 +882,7 @@ fn the_marker_under_the_pointer_is_washed_the_one_its_tooltip_names() {
         (4_025 * MS + 100, 8, "next".into()),
     ];
     let (mut h, _gate) = energy(cap, 4 * SECOND..4 * SECOND + 50 * MS);
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let x = x_of(&h, 4_025 * MS);
     point(&mut h, Pos2::new(x + 1.0, plot.center().y));
     let bands: Vec<Rect> = rects_of(&h, plot, palette().wash)
@@ -915,7 +916,7 @@ fn in_a_graph_of_one_short_lane_the_reading_goes_over_the_time_axis_clear_of_liv
     });
     let layout = drawn(&h).layout;
     // Near the right end, where the reading would reach the toggle.
-    let p = Pos2::new(layout.plot.right() - 20.0, layout.lanes[0].center().y);
+    let p = Pos2::new(layout.traced().right() - 20.0, layout.lanes[0].center().y);
     let r = point(&mut h, p).expect("a reading");
     assert!(!r.lines.is_empty());
     let rect = reading_rect(&h, "DIO3");
@@ -1428,7 +1429,7 @@ fn the_marker_lit_is_the_one_whose_tooltip_shows_coming_from_another() {
         (4_025 * MS + 250, 8, "next".into()),
     ];
     let (mut h, _gate) = energy(cap, 4 * SECOND..4 * SECOND + 50 * MS);
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let (x7, x8) = (x_of(&h, 4_025 * MS), x_of(&h, 4_025 * MS + 250));
     assert!((4.0..6.0).contains(&(x8 - x7)), "{x7} {x8}");
     let shown = |h: &Harness<'_, Host>, label: &str| h.query_by_label_contains(label).is_some();
@@ -1524,7 +1525,7 @@ fn a_range_over_a_flag_column_with_several_edges_is_flagged() {
 /// The plot's width in points, once a frame has drawn.
 fn drawn_width(h: &mut Harness<'_, Host>) -> i64 {
     wait(h);
-    drawn(h).layout.plot.width() as i64
+    drawn(h).layout.traced().width() as i64
 }
 
 #[test]
@@ -1770,7 +1771,7 @@ fn circles_of(h: &Harness<'_, Host>, clip: Rect, colour: egui::Color32) -> Vec<(
 /// The y of value `v` in the trace's row as drawn.
 fn value_y(h: &Harness<'_, Host>, v: f64) -> f32 {
     let s = drawn(h);
-    let (plot, (lo, hi)) = (s.layout.plot, s.y);
+    let (plot, (lo, hi)) = (s.layout.traced(), s.y);
     plot.bottom() - ((v - lo) / (hi - lo)) as f32 * plot.height()
 }
 
@@ -1780,7 +1781,7 @@ fn a_tall_row_isnt_washed_while_it_is_read_and_a_lane_is() {
         Capture::new(1000, 20_000, noisy),
         4 * SECOND..4 * SECOND + 50 * MS,
     );
-    let (plot, rect) = (drawn(&h).layout.plot, drawn(&h).layout.rect);
+    let (plot, rect) = (drawn(&h).layout.traced(), drawn(&h).layout.rect);
     assert!(trace_at(&mut h, 4025 * MS, 0.5).is_some());
     let washed = |h: &Harness<'_, Host>, row: Rect| {
         (rects_of(h, rect, palette().wash).into_iter()).any(|r| r == row)
@@ -1800,7 +1801,7 @@ fn an_analog_reading_marks_its_spot_a_dot_on_one_value_a_bar_over_a_range_and_no
     let mut cap = Capture::new(1000, 20_000, noisy);
     cap.lost = std::iter::once(4040..4045).collect();
     let (mut h, _gate) = energy(cap, 4 * SECOND..4 * SECOND + 50 * MS);
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let ink = palette().ink;
     // Pair 4,025, one sample a column: a dot on its value at the pointer's x.
     let r = trace_at(&mut h, 4025 * MS, 0.5).expect("a reading");
@@ -1846,7 +1847,7 @@ fn spiky(i: u64) -> u64 {
 #[test]
 fn in_a_tall_row_with_no_place_clear_of_the_trace_the_reading_goes_beside_the_row() {
     let (mut h, _gate) = energy(Capture::new(1000, 20_000, spiky), 0..20 * SECOND);
-    let (plot, rect) = (drawn(&h).layout.plot, drawn(&h).layout.rect);
+    let (plot, rect) = (drawn(&h).layout.traced(), drawn(&h).layout.rect);
     trace_at(&mut h, 10 * SECOND, 0.5).expect("a reading");
     let r = reading_rect(&h, "I");
     assert!(
@@ -1875,16 +1876,16 @@ fn a_graph_of_one_tall_row_with_no_place_clear_of_the_trace_reads_over_the_time_
     });
     let layout = drawn(&h).layout;
     // Near the right end, where the reading would reach the toggle.
-    let p = Pos2::new(layout.plot.right() - 20.0, layout.plot.center().y);
+    let p = Pos2::new(layout.traced().right() - 20.0, layout.traced().center().y);
     let r = point(&mut h, p).expect("a reading");
     assert!(r.lines[0].contains(" to "), "{:?}", r.lines);
     let rect = reading_rect(&h, "I");
     use egui_kittest::kittest::Queryable;
     let toggle = h.get_by_label("Live").rect();
     assert!(
-        rect.top() >= layout.plot.bottom() && layout.rect.contains_rect(rect),
+        rect.top() >= layout.traced().bottom() && layout.rect.contains_rect(rect),
         "{rect:?} over the axis under {:?}",
-        layout.plot
+        layout.traced()
     );
     assert!(!rect.intersects(toggle), "{rect:?} clear of {toggle:?}");
 }
@@ -1991,7 +1992,7 @@ fn a_trace_between_its_readings_heights_keeps_its_wash_and_its_readings_side_as_
     // Its tallest reading, a value and the host's word, is 2 lines: a trace shorter than three of
     // those is short for every reading, the 1-line ones too.
     let mut h = short_trace(true);
-    let (plot, rect) = (drawn(&h).layout.plot, drawn(&h).layout.rect);
+    let (plot, rect) = (drawn(&h).layout.traced(), drawn(&h).layout.rect);
     let washed =
         |h: &Harness<'_, Host>| (rects_of(h, rect, palette().wash).into_iter()).any(|r| r == plot);
     // Pair 4,025, a value; pair 4,023, under range, a value and the word.
@@ -2026,7 +2027,7 @@ fn a_hosts_word_for_a_flag_without_the_flag_channel_leaves_the_trace_tall_for_on
     // No reading carries the word without the channel, so the tallest is a value alone: the trace,
     // three 1-line readings tall, is tall, unwashed and read inside.
     let mut h = short_trace(false);
-    let (plot, rect) = (drawn(&h).layout.plot, drawn(&h).layout.rect);
+    let (plot, rect) = (drawn(&h).layout.traced(), drawn(&h).layout.rect);
     let r = trace_at(&mut h, 4023 * MS, 0.5).expect("a reading");
     assert_eq!(r.lines.len(), 1, "{r:?}");
     let placed = drawn(&h).placed.unwrap();
@@ -2045,7 +2046,7 @@ fn a_hosts_word_for_a_flag_without_the_flag_channel_leaves_the_trace_tall_for_on
 fn a_range_whose_ends_read_alike_is_marked_with_a_dot() {
     // The whole 20 s, about twenty pairs a pixel, 340.000 and 340.010 µA: one value to four digits.
     let (mut h, _gate) = energy(Capture::new(1000, 20_000, alike), 0..20 * SECOND);
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     assert_eq!(lines(&trace_at(&mut h, 10 * SECOND, 0.5)), ["340.0 µA"]);
     assert_eq!(circles_of(&h, plot, palette().ink).len(), 1, "a dot");
     assert!(rects_of(&h, plot, palette().ink).is_empty(), "no bar");
@@ -2056,7 +2057,7 @@ fn under_a_short_trace_an_analog_reading_sits_beside_the_pointer_clear_of_the_la
     // The trace short, its reading under it over DIO0: beside the pointer's x, to its left, so
     // the lane's columns at that x stay uncovered.
     let mut h = short_trace(true);
-    let plot = drawn(&h).layout.plot;
+    let plot = drawn(&h).layout.traced();
     let p = Pos2::new(x_of(&h, 4025 * MS), plot.bottom() - 0.5 * plot.height());
     point(&mut h, p).expect("a reading");
     let r = drawn(&h).placed.unwrap();
@@ -2071,7 +2072,7 @@ fn a_reading_beside_the_pointer_takes_the_side_away_from_a_markers_tooltip() {
         4 * SECOND..4 * SECOND + 50 * MS,
     );
     let layout = drawn(&h).layout;
-    let (plot, lane) = (layout.plot, layout.lanes[0]);
+    let (plot, lane) = (layout.traced(), layout.lanes[0]);
     let p = Pos2::new(plot.center().x, lane.center().y);
     let mut probed = crate::probe::Probed {
         row: crate::probe::Row::Lane(0),
@@ -2155,6 +2156,11 @@ fn placing() -> crate::graph::Layout {
             r(100.0, 300.0, 1000.0, 330.0),
             r(100.0, 330.0, 1000.0, 360.0),
         ],
+        order: vec![
+            crate::probe::Row::Trace(0),
+            crate::probe::Row::Lane(0),
+            crate::probe::Row::Lane(1),
+        ],
         axis: r(100.0, 360.0, 1000.0, 384.0),
         label_row: 0.0,
         key: None,
@@ -2212,7 +2218,7 @@ fn placed_in(
 fn a_reading_beside_the_pointer_keeps_the_cursors_room_on_either_side() {
     use crate::probe::Row;
     let layout = placing();
-    let (plot, lane) = (layout.plot, layout.lanes[0]);
+    let (plot, lane) = (layout.traced(), layout.lanes[0]);
     for (row, rect, tall) in [(Row::Trace(0), plot, true), (Row::Lane(0), lane, false)] {
         let y = rect.center().y;
         // Mid-plot: to the left. By the plot's left edge, with no room there: to the right.
@@ -2253,7 +2259,7 @@ fn a_reading_beside_the_pointer_keeps_the_cursors_room_on_either_side() {
 fn a_tall_rows_reading_keeps_to_the_part_of_the_row_on_screen() {
     use crate::probe::Row;
     let layout = placing();
-    let plot = layout.plot;
+    let plot = layout.traced();
     let visible = Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(1000.0, 384.0));
     // The trace from 100 to 130 across the reading's width; the pointer just under it.
     let band = Rect::from_min_max(
@@ -2305,6 +2311,7 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
             Pos2::new(100.0, 0.0),
             Pos2::new(1000.0, 30.0),
         )],
+        order: vec![Row::Lane(0)],
         axis: Rect::from_min_max(Pos2::new(100.0, 30.0), Pos2::new(1000.0, 54.0)),
         label_row: 0.0,
         key: None,

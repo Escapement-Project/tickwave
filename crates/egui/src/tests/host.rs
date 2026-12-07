@@ -27,7 +27,7 @@ fn the_host_reads_the_window_and_value_range_drawn_and_fixes_y_where_it_is() {
     // The columns the lanes were drawn in: the window's width over the plot's pixels, from a
     // window's width before it.
     let grid = read.grid.expect("an answer drawn");
-    let columns = (own.layout.plot.width() * h.ctx.pixels_per_point()).round() as f64;
+    let columns = (own.layout.traced().width() * h.ctx.pixels_per_point()).round() as f64;
     assert!(
         (grid.per * columns - (2 * SECOND) as f64).abs() < 1.0,
         "{grid:?}"
@@ -98,22 +98,23 @@ fn a_marker_under_the_pointer_says_its_time_and_label() {
     h.step();
     let l = drawn(&h).layout;
     let s = drawn(&h).window;
-    let x = l.plot.left()
-        + ((5 * SECOND + 250 * MS - s.start) as f32 / (s.end - s.start) as f32) * l.plot.width();
+    let x = l.traced().left()
+        + ((5 * SECOND + 250 * MS - s.start) as f32 / (s.end - s.start) as f32)
+            * l.traced().width();
     // Over the plot, a point from its line: its time at the recording's tick, then its label.
-    hover(&mut h, pos2(x + 1.0, l.plot.center().y));
+    hover(&mut h, pos2(x + 1.0, l.traced().center().y));
     let reading = "5.250000\u{a0}s · 7 seven";
     assert_eq!(said(&h, " · "), [reading]);
     // Over a lane too.
     hover(&mut h, pos2(x - 2.0, l.lanes[1].center().y));
     assert_eq!(said(&h, " · "), [reading]);
     // Further off, nothing.
-    hover(&mut h, pos2(x + 10.0, l.plot.center().y));
+    hover(&mut h, pos2(x + 10.0, l.traced().center().y));
     assert!(said(&h, " · ").is_empty(), "{:?}", said(&h, " · "));
     // A drag from the line pans, as from anywhere on the plot.
     drag(
         &mut h,
-        pos2(x, l.plot.center().y),
+        pos2(x, l.traced().center().y),
         egui::vec2(-100.0, 0.0),
         4,
     );

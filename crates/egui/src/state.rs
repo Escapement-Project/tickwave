@@ -1,5 +1,6 @@
 //! What the host keeps between frames: the window on screen, the value range, the selection.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 /// The time on screen, in ticks.
@@ -42,6 +43,10 @@ pub struct ViewState {
     pub selection: Option<Range<i64>>,
     /// A drag selects rather than pans.
     pub select_mode: bool,
+    /// Row heights the reader set, in points, by channel; a row without one takes its kind's.
+    /// A height is held to its row's limits, a lane's 24 to 400 and a trace's 40 to 600, and one
+    /// for a channel the graph draws no row for is passed over.
+    pub heights: BTreeMap<usize, f32>,
 }
 
 impl Default for ViewState {
@@ -52,6 +57,7 @@ impl Default for ViewState {
             y: Y::Fit,
             selection: None,
             select_mode: false,
+            heights: BTreeMap::new(),
         }
     }
 }

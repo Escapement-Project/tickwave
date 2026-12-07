@@ -12,7 +12,9 @@ use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::roles::{self, Dash, LookColour, Stretch};
 use escapement_tickwave_view::scale::{ValueRange, range_marks};
 use escapement_tickwave_view::shade::{self, Look};
-use escapement_tickwave_view::{AnalogColumns, Cut, Drawn, Marker, Paint, Point, StripAnswer};
+use escapement_tickwave_view::{
+    AnalogColumns, ChannelKind, Cut, Drawn, Marker, Paint, Point, StripAnswer,
+};
 
 use crate::graph::{CitedLook, Decoded, LABEL_TOP, Layout, View, fitted};
 use crate::palette::Palette;
@@ -33,6 +35,8 @@ const DOT_RADIUS: f32 = 2.5;
 const DOT_SPACING: f32 = 6.0;
 const AXIS_GAP: f64 = 16.0;
 const NOTE: &str = "More markers: zoom in or use the list";
+/// What the row of a channel this version can't read says, as the web view's `UNAVAILABLE`.
+pub(crate) const UNAVAILABLE: &str = "unavailable to this version";
 /// A key's entry: its line this long, then this far to its label, and entries this far apart.
 const SWATCH: f32 = 18.0;
 const SWATCH_GAP: f32 = 5.0;
@@ -303,9 +307,7 @@ pub(crate) struct Frame<'a> {
 impl Frame<'_> {
     /// The part of the plot and the lanes the graph draws over.
     fn field(&self) -> Rect {
-        let l = self.layout;
-        let bottom = l.lanes.last().map_or(l.plot.bottom(), |r| r.bottom());
-        Rect::from_min_max(l.plot.left_top(), pos2(l.plot.right(), bottom))
+        self.layout.plot
     }
 
     fn across(&self, from: f64, to: f64, px: f32) -> Option<(f32, f32)> {
@@ -1054,7 +1056,6 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
         let _span = tracing::debug_span!("axes").entered();
         axes(ui, f, field)
     };
-    let plot = ui.painter().with_clip_rect(l.plot);
     let pens = Pens::of(f);
     for row in f
         .traces
@@ -1072,7 +1073,10 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     }
     for (&c, rect) in f.lanes.iter().zip(&l.lanes) {
         let _span = tracing::debug_span!("lane", channel = c).entered();
-        lane(ui, f, &pens, c, *rect, px);
+        match f.facts.channels.get(c).map(|c| &c.kind) {
+            Some(ChannelKind::Unavailable) => unavailable(ui, f, *rect),
+            _ => lane(ui, f, &pens, c, *rect, px),
+        }
     }
     if let Some(s) = f.selection
         && let Some((a, b)) = f.across(s.start as f64, s.end as f64, px)
@@ -1113,7 +1117,7 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     }
     {
         let _span = tracing::debug_span!("markers").entered();
-        markers(f, &plot);
+        markers(ui, f);
     }
     for (text, pos, align, font, ink) in axis {
         let galley = painter.layout_no_wrap(text, font, ink);
@@ -1207,7 +1211,7 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
         }
         let info = f.facts.channels.get(row.channel);
         let right = l.gutter.right() - 6.0;
-        if i > 0 {
+        if l.order.first() != Some(&crate::probe::Row::Trace(i)) {
             painter.line_segment([rect.left_top(), rect.right_top()], hair);
         }
         if f.named_traces
@@ -1344,6 +1348,16 @@ fn trace(f: &Frame, row: &TraceRow<'_>, px: f32, plot: &egui::Painter) -> Ink {
         }
     }
     ink
+}
+
+/// The row of a channel this version can't read holds its place, draws nothing of the channel,
+/// and says so (FORMAT.md, "Unavailable channels").
+fn unavailable(ui: &Ui, f: &Frame, rect: Rect) {
+    let p = f.palette;
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let galley = painter.layout_no_wrap(UNAVAILABLE.into(), p.labels.clone(), p.ink_2);
+    let at = pos2(rect.left() + 6.0, rect.center().y - galley.size().y / 2.0);
+    painter.galley(at, galley, p.ink_2);
 }
 
 /// Digital channel `c`'s lane: its gaps shaded, its levels as lines, and where edges crowd, the
@@ -1678,12 +1692,17 @@ fn lane_ink(f: &Frame, runs: &[Run], rect: Rect, px: f32, weight: f32) -> Ink {
 }
 
 /// The window's markers, the recording's and those a decode resolves, in order of tick and then
-/// of sidecar order: a line each with a halo, and labels in up to three rows across the plot's
-/// top, each in the first row with room for it, drawn once every line is. A cited marker pending
-/// draws pale and dashed, and one missing dashed in the attention ink, each keeping its label.
-fn markers(f: &Frame, plot: &egui::Painter) {
+/// of sidecar order: a line each with a halo over the band above the rows and over each trace,
+/// and labels in up to three rows across the plot's top, each in the first row with room for it,
+/// drawn once every line is. A cited marker pending draws pale and dashed, and one missing dashed
+/// in the attention ink, each keeping its label.
+fn markers(ui: &Ui, f: &Frame) {
     let p = f.palette;
     let rect = f.layout.plot;
+    let marked: Vec<Rect> = f.layout.marked().collect();
+    let plot = ui
+        .painter()
+        .with_clip_rect(marked.iter().copied().fold(Rect::NOTHING, Rect::union));
     let page = f.held.map(|h| &h.answer.markers.window);
     let own = page.into_iter().flat_map(|page| &page.entries);
     let mut all: Vec<(i64, u64, String, CitedLook, bool)> = (own.enumerate())
@@ -1711,26 +1730,29 @@ fn markers(f: &Frame, plot: &egui::Painter) {
         if x < rect.left() || x > rect.right() {
             continue;
         }
-        if lit {
-            let band = Rect::from_min_max(pos2(x - 3.0, rect.top()), pos2(x + 3.0, rect.bottom()));
-            plot.rect_filled(band, 0.0, p.wash);
-        }
         let ink = match look {
             CitedLook::Current => p.ink,
             CitedLook::Pending => p.ink_2.gamma_multiply(p.pale),
             CitedLook::Missing => p.attention_ink,
         };
-        let line = [pos2(x, rect.top()), pos2(x, rect.bottom())];
-        if !lit {
-            plot.line_segment(line, Stroke::new(3.0, p.surface));
-        }
-        match look {
-            CitedLook::Current => {
-                plot.line_segment(line, Stroke::new(1.0, ink));
+        for span in &marked {
+            if lit {
+                let band =
+                    Rect::from_min_max(pos2(x - 3.0, span.top()), pos2(x + 3.0, span.bottom()));
+                plot.rect_filled(band, 0.0, p.wash);
             }
-            _ => {
-                let [dash, gap] = PROVISIONAL_DASH;
-                plot.extend(Shape::dashed_line(&line, Stroke::new(1.0, ink), dash, gap));
+            let line = [pos2(x, span.top()), pos2(x, span.bottom())];
+            if !lit {
+                plot.line_segment(line, Stroke::new(3.0, p.surface));
+            }
+            match look {
+                CitedLook::Current => {
+                    plot.line_segment(line, Stroke::new(1.0, ink));
+                }
+                _ => {
+                    let [dash, gap] = PROVISIONAL_DASH;
+                    plot.extend(Shape::dashed_line(&line, Stroke::new(1.0, ink), dash, gap));
+                }
             }
         }
         if text.is_empty() {
@@ -1760,7 +1782,8 @@ fn markers(f: &Frame, plot: &egui::Painter) {
     }
     if page.is_some_and(|page| page.next.is_some()) {
         let galley = plot.layout_no_wrap(NOTE.into(), p.labels.clone(), p.ink_2);
-        let pos = pos2(rect.left() + 6.0, rect.bottom() - 6.0 - galley.size().y);
+        let foot = marked.iter().map(|r| r.bottom()).fold(rect.top(), f32::max);
+        let pos = pos2(rect.left() + 6.0, foot - 6.0 - galley.size().y);
         plot.rect_filled(Rect::from_min_size(pos, galley.size()), 0.0, p.surface);
         plot.galley(pos, galley, p.ink_2);
     }

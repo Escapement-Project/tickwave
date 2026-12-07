@@ -49,7 +49,7 @@ fn fixed(h: &Harness<'_, Host>) -> (f64, f64) {
 
 /// The trace's value scale, beside it in the gutter.
 fn scale(h: &Harness<'_, Host>) -> Rect {
-    drawn(h).layout.gutter
+    drawn(h).scales[0]
 }
 
 /// The value at `y` across a row from `rect`'s top to its bottom that shows `range`.
@@ -146,7 +146,7 @@ fn the_wheel_over_the_names_column_is_left_to_the_ui() {
     h.state_mut().scroll_left = Vec2::ZERO;
     wheel(
         &mut h,
-        layout.plot.center(),
+        layout.traced().center(),
         vec2(0.0, 40.0),
         Modifiers::NONE,
     );

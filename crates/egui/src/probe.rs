@@ -716,9 +716,9 @@ pub(crate) fn place(
             return (keep(Rect::from_min_size(pos2(x, y), size)), false);
         }
     }
-    let mut rows = layout.traces.iter().chain(&layout.lanes);
-    let top = rows.next().map_or(row.top(), |r| r.top());
-    let bottom = rows.next_back().map_or(row.bottom(), |r| r.bottom());
+    let rows = || layout.traces.iter().chain(&layout.lanes);
+    let top = rows().map(|r| r.top()).fold(row.top(), f32::min);
+    let bottom = rows().map(|r| r.bottom()).fold(row.bottom(), f32::max);
     let below = row.center().y <= (top + bottom) / 2.0;
     // Across, `w` wide, short of `right`.
     let across = |w: f32, right: f32| {
