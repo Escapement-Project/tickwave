@@ -183,81 +183,6 @@ fn zooming_the_plot_queries_the_range_it_shows() {
 }
 
 #[test]
-fn moving_the_plot_up_keeps_it_there() {
-    let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
-    wait(&mut h);
-    let before = drawn(&h).y;
-    assert_eq!(h.state().state.y, Y::Fit);
-    let p = plot(&h).center();
-    h.event(egui::Event::PointerMoved(p));
-    h.event(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: vec2(0.0, 80.0),
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Wheel,
-        modifiers: Default::default(),
-    });
-    for _ in 0..60 {
-        h.step();
-    }
-    let Y::Fixed { low, high } = h.state().state.y else {
-        panic!("Y off the fit");
-    };
-    assert!(low > before.0, "{low} from {before:?}");
-    let moved = drawn(&h).y;
-    assert_eq!(moved, (low, high));
-    // A new answer leaves the range where the wheel left it.
-    let earlier = viewer(&h).answer().unwrap();
-    h.state_mut().state.selection = Some(SECOND..2 * SECOND);
-    for _ in 0..400 {
-        h.step();
-        if !Arc::ptr_eq(&viewer(&h).answer().unwrap(), &earlier) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert!(!Arc::ptr_eq(&viewer(&h).answer().unwrap(), &earlier));
-    h.step();
-    assert_eq!(drawn(&h).y, moved);
-    // A double click fits it again.
-    h.event(egui::Event::PointerMoved(p));
-    for _ in 0..2 {
-        button(&mut h, p, true);
-        button(&mut h, p, false);
-    }
-    h.step();
-    assert_eq!(h.state().state.y, Y::Fit);
-    assert_eq!(drawn(&h).y, before);
-}
-
-#[test]
-fn a_drag_along_time_leaves_y_fitted_and_a_vertical_one_moves_it_from_its_start() {
-    let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
-    wait(&mut h);
-    let before = drawn(&h);
-    let p = plot(&h).center();
-    // A pan that wanders past the detent, but along time more than across it each frame.
-    drag(&mut h, p, vec2(-200.0, 30.0), 10);
-    assert_eq!(h.state().state.y, Y::Fit);
-    assert!(matches!(h.state().state.window, Window::At(_)));
-    let panned = drawn(&h);
-    // The window moves by the points dragged.
-    let per = (before.window.end - before.window.start) as f64 / f64::from(plot(&h).width());
-    let points = (panned.window.start - before.window.start) as f64 / per;
-    assert!((points - 200.0).abs() < 1.0, "{points}");
-    drag(&mut h, p, vec2(0.0, 60.0), 6);
-    h.step();
-    let Y::Fixed { low, .. } = h.state().state.y else {
-        panic!("Y off the fit");
-    };
-    assert_eq!(drawn(&h).window, panned.window);
-    // All 60 points, the detent's included.
-    let per = (panned.y.1 - panned.y.0) / f64::from(plot(&h).height());
-    let points = (low - panned.y.0) / per;
-    assert!((points - 60.0).abs() < 1.0, "{points}");
-}
-
-#[test]
 fn a_selection_started_straight_after_a_zoom_keeps_the_zoom() {
     let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
     wait(&mut h);
@@ -695,35 +620,6 @@ fn a_failed_query_is_asked_once() {
 }
 
 #[test]
-fn a_drag_on_the_value_axis_zooms_y_about_where_it_started() {
-    let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
-    wait(&mut h);
-    let before = drawn(&h);
-    let gutter = before.layout.gutter;
-    let from = Pos2::new(gutter.center().x, before.layout.plot.center().y + 50.0);
-    let plot = before.layout.plot;
-    let value = |y: (f64, f64), at: f32| {
-        y.0 + f64::from(plot.bottom() - at) / f64::from(plot.height()) * (y.1 - y.0)
-    };
-    drag(&mut h, from, vec2(0.0, 30.0), 3);
-    h.step();
-    assert!(matches!(h.state().state.y, Y::Fixed { .. }));
-    let after = drawn(&h).y;
-    assert!(
-        after.1 - after.0 < before.y.1 - before.y.0,
-        "{after:?} from {:?}",
-        before.y
-    );
-    // The value where the drag started holds its place.
-    let (a, b) = (value(before.y, from.y), value(after, from.y));
-    assert!(
-        (a - b).abs() < (before.y.1 - before.y.0) * 1e-6,
-        "{b} from {a}"
-    );
-    assert_eq!(drawn(&h).window, before.window);
-}
-
-#[test]
 fn trace_rows_keep_separate_value_scales_and_share_time() {
     let (mut h, _) = showing(fixture().write(), at(5 * SECOND..10 * SECOND), true);
     let power = viewer(&h).recording(|r| r.channel("P").unwrap());
@@ -1072,45 +968,6 @@ fn zoomed_out_from_inside_the_recording_the_window_stops_at_its_whole_extent() {
         width = w.end - w.start;
     }
     assert_eq!(h.state().state.window, Window::At(extent));
-}
-
-#[test]
-fn a_flick_up_the_value_axis_zooms_out_by_its_points_and_stays_finite() {
-    let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
-    wait(&mut h);
-    let before = drawn(&h);
-    let from = Pos2::new(
-        before.layout.gutter.center().x,
-        before.layout.plot.center().y,
-    );
-    // 60 points up in one frame.
-    drag(&mut h, from, vec2(0.0, -60.0), 1);
-    h.step();
-    let Y::Fixed { low, high } = h.state().state.y else {
-        panic!("Y off the fit");
-    };
-    assert!(low.is_finite() && high.is_finite(), "{low}..{high}");
-    // e^(0.02 × 60): no more, and no less, so all 60 points counted.
-    let wider = (high - low) / (before.y.1 - before.y.0);
-    assert!(
-        (wider / 1.2f64.exp() - 1.0).abs() < 1e-9,
-        "{wider} wider, for e^1.2 = {}",
-        1.2f64.exp()
-    );
-}
-
-#[test]
-fn the_value_axis_shows_a_vertical_resize_cursor() {
-    let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
-    wait(&mut h);
-    let layout = drawn(&h).layout;
-    let cursor = |h: &Harness<'_, Host>| h.output().platform_output.cursor_icon;
-    h.event(egui::Event::PointerMoved(layout.gutter.center()));
-    h.step();
-    assert_eq!(cursor(&h), egui::CursorIcon::ResizeVertical);
-    h.event(egui::Event::PointerMoved(layout.plot.center()));
-    h.step();
-    assert_eq!(cursor(&h), egui::CursorIcon::Default);
 }
 
 #[test]

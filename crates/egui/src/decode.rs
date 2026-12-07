@@ -869,7 +869,8 @@ fn tracked(
             provisional: *provisional,
         })
         .collect();
-    let graph = graph.decoded_paint(&paints).cited(&cited).gutter(gutter);
+    let graph = (graph.decoded_paint(&paints).cited(&cited).gutter(gutter))
+        .tracks_under(decode.tracks_height());
     let response = ui.add(graph);
     let Some(shown) = Graph::shown(&response) else {
         return response;

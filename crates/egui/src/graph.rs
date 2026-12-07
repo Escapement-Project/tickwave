@@ -4,15 +4,17 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use egui::{
-    AsIdSalt, CursorIcon, IdSalt, PointerButton, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
-    Ui, Vec2, Widget, WidgetInfo, pos2, vec2,
+    AsIdSalt, CursorIcon, IdSalt, Key, PointerButton, Pos2, Rect, Response, Sense, Stroke,
+    StrokeKind, Ui, Vec2, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::readouts::{MINUS, NBSP, format_interval};
-use escapement_tickwave_view::scale::{ValueRange, move_range, scale_limits, zoom_range};
-use escapement_tickwave_view::{MarkerCursor, MarkerQuery, Resolution};
+use escapement_tickwave_view::readouts::{MINUS, NBSP, format_interval, format_marks, nice_step};
+use escapement_tickwave_view::scale::{
+    ScaleLimits, ValueRange, move_range, range_marks, scale_limits, zoom_range,
+};
+use escapement_tickwave_view::{Drawn, MarkerCursor, MarkerQuery, Resolution};
 
 use crate::cursors::Cursors;
 use crate::draw::{self, Trace};
@@ -23,9 +25,10 @@ use crate::viewer::{Facts, Held, Landed, Measured, Request, Viewer};
 
 /// The window's markers drawn at most; past it the graph says there are more.
 const MARKER_LIMIT: usize = 512;
-/// Vertical travel, in points, before a drag or the wheel takes Y off the fit, so a pan along
-/// time that wanders a little leaves Y fitted.
-const DETENT: f32 = 12.0;
+/// A focused scale's ↑ and ↓ move its values this share of their span, or the second with Shift.
+const SCALE_STEP: [f64; 2] = [0.125, 0.5];
+/// A focused scale's + and − zoom its values by this factor.
+const SCALE_ZOOM: f64 = 1.6;
 /// The closest zoom: this many points a tick.
 const MAX_POINTS_PER_TICK: f64 = 40.0;
 const MAX_TICKS: f64 = (1u64 << 62) as f64;
@@ -60,11 +63,14 @@ pub struct Extras {
 /// A graph can also draw digital lanes alone. It draws its `Viewer`'s latest answer, mapped to
 /// the window on screen while a newer one is on the way.
 ///
-/// Drag or scroll to move along time, ctrl-scroll or pinch to zoom it. A vertical drag or
-/// scroll past a 12-point detent takes Y off the fit and moves it, a drag on the value axis
-/// zooms it, and a double click fits it again. With `select_mode` a drag selects, and stops a
-/// followed window where it is drawn; a zoom keeps following. The response is `changed()` when
-/// the window or the selection moved.
+/// The wheel over the plot, and over a decode's tracks under it, zooms time about the pointer, as
+/// Ctrl or Cmd with the wheel and a pinch do; Shift with the wheel, a sideways swipe or a drag
+/// moves along it. Over a trace's value scale, the wheel, with Ctrl or Cmd or without, or a pinch
+/// zooms its values about the pointer, a drag moves them and a double click fits them; once they
+/// are zoomed in from the channel's whole range, a drag on the trace moves them too. A focused
+/// scale takes ↑ ↓, + −, Enter and Home. With `select_mode` a drag selects, and stops a followed
+/// window where it is drawn; a zoom keeps following. The response is `changed()` when the window
+/// or the selection moved.
 ///
 /// A zoom step sets the host's window to where it goes at once, and the graph eases the window it
 /// draws there over 150 ms, unless `motion` is off. A step during an ease starts again from the
@@ -98,6 +104,9 @@ pub struct Graph<'a> {
     probe: bool,
     flag_word: Option<&'a str>,
     cursors: Option<&'a mut Cursors>,
+    wheel_after_press: bool,
+    /// The height of a decode's tracks drawn under the graph, which take its wheel as it does.
+    tracks: f32,
 }
 
 /// An analog or derived row's channel index and value scale.
@@ -190,13 +199,15 @@ impl<'a> Graph<'a> {
             probe: true,
             flag_word: None,
             cursors: None,
+            wheel_after_press: false,
+            tracks: 0.0,
         }
     }
 
     /// Digital channels alone, in the lanes `lanes` gives, with no trace: the graph is its lanes,
     /// a band over them for the markers' labels where the recording has markers, and the time
     /// axis, and its height is what those take unless `height` gives one. A flag, with no samples
-    /// to draw, does nothing; nor does a vertical drag or the value axis's, which it hasn't.
+    /// to draw, does nothing, and there is no value scale.
     pub fn lanes_only(viewer: &'a Viewer, state: &'a mut ViewState, palette: &'a Palette) -> Self {
         Self {
             trace: None,
@@ -288,6 +299,14 @@ impl<'a> Graph<'a> {
         self.state
     }
 
+    /// The tracks `height` points tall that a wrapping widget draws right under the graph: the
+    /// wheel over them moves time as over the plot, and their names column is the graph's.
+    #[cfg(feature = "decode")]
+    pub(crate) fn tracks_under(mut self, height: f32) -> Self {
+        self.tracks = height;
+        self
+    }
+
     /// The fitted value range reaches zero.
     pub fn include_zero(mut self, include: bool) -> Self {
         self.include_zero = include;
@@ -356,13 +375,21 @@ impl<'a> Graph<'a> {
         self.flag_word = Some(word);
         self
     }
+
+    /// Whether the plain wheel zooms time only after a press in the graph, until the pointer
+    /// leaves it; off by default, when it zooms at once. Until then the vertical wheel is left to
+    /// the `Ui`, for a host that puts the graph in a scrolling area.
+    pub fn wheel_after_press(mut self, on: bool) -> Self {
+        self.wheel_after_press = on;
+        self
+    }
 }
 
 /// Where the graph's parts sit, in points.
 #[derive(Clone, Debug)]
 pub(crate) struct Layout {
     pub rect: Rect,
-    /// Left of the plot: the value axis beside the trace, the lane names beside the lanes.
+    /// Left of the plot: the value scales beside the traces, the lane names beside the lanes.
     pub gutter: Rect,
     pub plot: Rect,
     pub traces: Vec<Rect>,
@@ -427,6 +454,9 @@ pub struct Shown {
     pub reading: Option<Reading>,
     /// The span between two distinct cursors once both placements are resolved.
     pub cursor_span: Option<Range<i64>>,
+    /// Where each trace's value scale lay, in the traces' order: the wheel over one zooms its
+    /// values, so a host that scrolls with the wheel over the names column leaves these out.
+    pub scales: Vec<Rect>,
     #[cfg(test)]
     pub(crate) layout: Layout,
     /// Where the reading was painted, before the clip.
@@ -446,6 +476,7 @@ impl Shown {
             grid: None,
             reading: None,
             cursor_span: None,
+            scales: Vec::new(),
             #[cfg(test)]
             layout: Layout {
                 rect: Rect::NOTHING,
@@ -474,12 +505,20 @@ struct Ease {
     since: f64,
 }
 
+/// A drag moving a trace's values: its channel, and its range where the drag started.
+#[derive(Clone, Debug)]
+struct Moving {
+    channel: usize,
+    from: ValueRange,
+}
+
 #[derive(Clone, Debug, Default)]
 struct Memory {
     ease: Option<Ease>,
-    /// Vertical travel while Y fits, toward the detent.
-    travel: f32,
-    scale_row: Option<usize>,
+    moving: Option<Moving>,
+    /// A press in the graph since the pointer came onto it: the plain wheel zooms where the host
+    /// asked for `wheel_after_press`.
+    armed: bool,
     /// A pan's part of a tick not yet moved.
     pan: f64,
     /// Where a selection drag started.
@@ -542,6 +581,108 @@ pub(crate) fn headroom((lo, hi): (f64, f64), rows: usize, row: f32, height: f32)
     }
     let share = band / height;
     (lo, (hi - lo * share) / (1.0 - share))
+}
+
+/// A trace row's value scale in a frame: where the row is, the range it shows, whether the reader
+/// or the host fixed that range, how far it may move and zoom, and the channel's whole range.
+struct Scale {
+    rect: Rect,
+    now: ValueRange,
+    fixed: bool,
+    limits: ScaleLimits,
+    whole: Option<(f64, f64)>,
+}
+
+impl Scale {
+    /// The value at `y` across the row.
+    fn value_at(&self, y: f32) -> f64 {
+        let r = self.now;
+        r.lo + f64::from(self.rect.bottom() - y) / f64::from(self.rect.height().max(1.0))
+            * (r.hi - r.lo)
+    }
+
+    /// A fixed range narrower than the channel's whole range: a drag on the trace moves it.
+    fn zoomed_in(&self) -> bool {
+        self.fixed
+            && (self.whole)
+                .is_some_and(|(lo, hi)| self.now.hi - self.now.lo < (hi - lo) * (1.0 - 1e-9))
+    }
+}
+
+/// The instrument's step of channel `channel`, where it has one.
+fn resolution(facts: &Facts, channel: usize) -> Option<f64> {
+    (facts.channels.get(channel))
+        .and_then(|c| c.resolution)
+        .map(Resolution::step)
+}
+
+/// Channel `channel`'s whole range, from its columns over the extent in the answer held, the
+/// strip's or a fallback's: their least and greatest values out to round steps, as the web view's
+/// `wholeRange` gives them. None until they hold a value.
+fn whole_range(held: &Held, channel: usize, resolution: Option<f64>) -> Option<(f64, f64)> {
+    let (request, answer) = (&held.request, &held.answer);
+    let over = match request.strip {
+        Some((c, _)) if c == channel => answer.strip.as_ref(),
+        _ => (request.fallbacks.iter())
+            .position(|&(c, _)| c == channel)
+            .and_then(|i| answer.fallbacks.get(i)),
+    }?;
+    let Drawn::Analog { columns, .. } = &over.channel else {
+        return None;
+    };
+    let finite = |v: &&f64| v.is_finite();
+    let lo = columns
+        .min
+        .iter()
+        .filter(finite)
+        .fold(f64::INFINITY, |a, &b| a.min(b));
+    let hi = columns
+        .max
+        .iter()
+        .filter(finite)
+        .fold(f64::NEG_INFINITY, |a, &b| a.max(b));
+    if lo > hi {
+        return None;
+    }
+    let spread = if hi > lo {
+        hi - lo
+    } else {
+        resolution.unwrap_or(0.0).max(hi.abs() * 1e-3).max(1e-12)
+    };
+    let step = nice_step(spread / 4.0)?.step;
+    let low = (lo / step).floor() * step;
+    Some((low, ((hi / step).ceil() * step).max(low + step)))
+}
+
+/// The presses a focused scale answers this frame, in order, each with whether Shift was held:
+/// taken from the input, so nothing after the graph reads them. A key held with Alt, Ctrl or Cmd is
+/// left to the host.
+fn scale_keys(ui: &Ui) -> Vec<(Key, bool)> {
+    const KEYS: [Key; 7] = [
+        Key::ArrowUp,
+        Key::ArrowDown,
+        Key::Plus,
+        Key::Equals,
+        Key::Minus,
+        Key::Enter,
+        Key::Home,
+    ];
+    ui.input_mut(|i| {
+        let mut taken = Vec::new();
+        i.events.retain(|e| match e {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers: m,
+                ..
+            } if KEYS.contains(key) && !(m.alt || m.ctrl || m.command || m.mac_cmd) => {
+                taken.push((*key, m.shift));
+                false
+            }
+            _ => true,
+        });
+        taken
+    })
 }
 
 impl Graph<'_> {
@@ -688,15 +829,17 @@ impl Graph<'_> {
         (ordered(y), fit)
     }
 
-    fn limits(
-        channel: usize,
-        facts: &Facts,
-        whole: (f64, f64),
-    ) -> escapement_tickwave_view::scale::ScaleLimits {
-        let channel = facts.channels.get(channel);
-        let resolution = channel.and_then(|c| c.resolution).map(Resolution::step);
+    fn limits(channel: usize, facts: &Facts, whole: (f64, f64)) -> ScaleLimits {
         let (lo, hi) = ordered(whole);
-        scale_limits(ValueRange { lo, hi }, resolution)
+        scale_limits(ValueRange { lo, hi }, resolution(facts, channel))
+    }
+
+    fn y_of(&self, row: usize) -> Y {
+        if self.trace.is_some() {
+            self.state.y
+        } else {
+            self.traces[row].y
+        }
     }
 
     /// The window `view` shows, as one the user has moved.
@@ -785,6 +928,11 @@ impl Graph<'_> {
         }
     }
 
+    /// Time's gestures. Over the graph and a decode's tracks under it, Ctrl or Cmd with the wheel,
+    /// or a pinch, zooms about the pointer anywhere but on a value scale. Right of the names
+    /// column, the wheel turned up or down zooms, unless `wheel_after_press` holds it until a
+    /// press, and turned sideways, or with Shift, pans; over the names column it is left to the
+    /// `Ui`. A drag pans, or selects in `select_mode`.
     #[expect(
         clippy::too_many_arguments,
         reason = "a frame's gestures read all of it"
@@ -797,21 +945,42 @@ impl Graph<'_> {
         (view, target): (&View, &View),
         live: bool,
         extent: Option<&Range<i64>>,
+        on_scale: bool,
         memory: &mut Memory,
-    ) -> Vec2 {
+    ) {
         let pointer = ui.input(|i| i.pointer.hover_pos());
-        let over = response.contains_pointer();
-        if over && let Some(p) = pointer {
+        let r = response.rect;
+        let area = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() + self.tracks));
+        // Read from the pointer: `contains_pointer` still holds in the frame it leaves the window.
+        let over = pointer.is_some() && ui.rect_contains_pointer(area);
+        if !over {
+            memory.armed = false;
+        } else if ui.input(|i| i.pointer.any_pressed()) {
+            memory.armed = true;
+        }
+        if over
+            && !on_scale
+            && let Some(p) = pointer
+        {
             let factor = ui.input(|i| i.zoom_delta_2d().x);
             if factor != 1.0 {
                 self.zoom(target, p.x, factor, live, extent);
             }
         }
-        let scroll = if over {
-            ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta))
-        } else {
-            Vec2::ZERO
-        };
+        let mut sideways = 0.0;
+        if over && let Some(p) = pointer.filter(|p| p.x >= plot.left()) {
+            let scroll = ui.input(|i| i.smooth_scroll_delta);
+            if scroll.y != 0.0 && scroll.y.abs() >= scroll.x.abs() {
+                if !self.wheel_after_press || memory.armed {
+                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+                    let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
+                    self.zoom(target, p.x, (scroll.y * speed).exp(), live, extent);
+                }
+            } else if scroll.x != 0.0 {
+                ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+                sideways = scroll.x;
+            }
+        }
         let panning = response.dragged_by(PointerButton::Primary) && !self.state.select_mode;
         if self.state.select_mode && response.dragged_by(PointerButton::Primary) {
             let clamp = |x: f32| x.clamp(plot.left(), plot.right());
@@ -834,82 +1003,182 @@ impl Graph<'_> {
             memory.anchor = None;
         }
         let drag = if panning {
-            response.drag_delta()
+            response.drag_delta().x
         } else {
-            Vec2::ZERO
+            0.0
         };
-        let delta = scroll + drag;
         // A pan during an ease moves on from where the ease was going.
-        if delta.x != 0.0 {
-            self.pan(target, delta.x, memory);
+        if sideways + drag != 0.0 {
+            self.pan(target, sideways + drag, memory);
         }
-        delta
     }
 
-    fn scale_gesture(
-        trace: &draw::TraceRow<'_>,
-        scale: &mut Y,
-        fit: Option<(f64, f64)>,
+    /// Row `row`'s scale as drawn over `view`: its range, and how far it may move and zoom, within
+    /// the channel's whole range where the answer held gives it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a row's range reads the frame's layout, answer and memory"
+    )]
+    fn scale_of(
+        &self,
+        row: usize,
+        traces: &[draw::TraceRow<'_>],
+        view: &View,
+        layout: &Layout,
         facts: &Facts,
-        travel: &mut f32,
-        delta: Vec2,
-        axis_drag: Option<(f32, f32)>,
+        held: Option<&Held>,
+        shown: Option<&Shown>,
+    ) -> Scale {
+        let trace = &traces[row];
+        let (drawn, fit) = self.trace_range(row, trace, view, layout, facts, shown);
+        let whole =
+            held.and_then(|h| whole_range(h, trace.channel, resolution(facts, trace.channel)));
+        let (now, fixed) = match self.y_of(row) {
+            Y::Fixed { low, high } => (ordered((low, high)), true),
+            Y::Fit => (drawn, false),
+        };
+        Scale {
+            rect: trace.rect,
+            now: ValueRange {
+                lo: now.0,
+                hi: now.1,
+            },
+            fixed,
+            limits: Self::limits(trace.channel, facts, whole.or(fit).unwrap_or(drawn)),
+            whole,
+        }
+    }
+
+    /// The value scales' gestures. On a trace's scale, the wheel turned up or down, as time's is
+    /// held by `wheel_after_press`, Ctrl or Cmd with the wheel, or a pinch, zooms its values about
+    /// the pointer, a drag moves them, and a double click fits them; while it has the focus, its
+    /// keys (`scale_keys`). A drag on the plot that starts on a trace whose values are zoomed in
+    /// from the channel's whole range moves them too.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a frame's scale gestures read all of it"
+    )]
+    fn scale_gestures(
+        &mut self,
+        ui: &Ui,
+        response: &Response,
+        scales: &[Response],
+        traces: &[draw::TraceRow<'_>],
+        view: &View,
+        layout: &Layout,
+        facts: &Facts,
+        held: Option<&Held>,
+        memory: &mut Memory,
     ) {
-        let y = trace.y;
-        let by = match *scale {
-            Y::Fit if delta.y.abs() > delta.x.abs() => {
-                *travel += delta.y;
-                if travel.abs() > DETENT {
-                    std::mem::take(travel)
-                } else {
-                    0.0
+        let shown = memory.shown.take();
+        let scale_of = |this: &Self, row| {
+            this.scale_of(row, traces, view, layout, facts, held, shown.as_ref())
+        };
+        let (pointer, origin) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.press_origin()));
+        let row_at = |y: f32| traces.iter().position(|t| t.rect.y_range().contains(y));
+        let plot_drag = response.dragged_by(PointerButton::Primary) && !self.state.select_mode;
+        if response.drag_started()
+            && plot_drag
+            && let Some(row) = origin.and_then(|o| row_at(o.y))
+        {
+            let s = scale_of(self, row);
+            memory.moving = s.zoomed_in().then(|| Moving {
+                channel: traces[row].channel,
+                from: s.now,
+            });
+        }
+        for (row, scale) in scales.iter().enumerate() {
+            let channel = traces[row].channel;
+            // A press takes the focus, as a browser gives it, so the keys work after a click.
+            if scale.clicked() || scale.drag_started() {
+                scale.request_focus();
+            }
+            if scale.double_clicked() {
+                *self.scale(row) = Y::Fit;
+            } else if scale.drag_started_by(PointerButton::Primary) {
+                memory.moving = Some(Moving {
+                    channel,
+                    from: scale_of(self, row).now,
+                });
+            }
+            if let Some(p) = ui.input(|i| i.pointer.hover_pos())
+                && ui.rect_contains_pointer(scale.rect)
+            {
+                let (pinch, scroll) = ui.input(|i| (i.zoom_delta_2d().y, i.smooth_scroll_delta));
+                let mut factor = pinch;
+                if scroll.y != 0.0
+                    && scroll.y.abs() >= scroll.x.abs()
+                    && (!self.wheel_after_press || memory.armed)
+                {
+                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+                    let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
+                    factor *= (scroll.y * speed).exp();
+                }
+                if factor != 1.0 {
+                    let s = scale_of(self, row);
+                    let r = zoom_range(s.now, s.value_at(p.y), 1.0 / f64::from(factor), &s.limits);
+                    self.set_scale(row, r);
                 }
             }
-            Y::Fit => 0.0,
-            Y::Fixed { .. } => {
-                *travel = 0.0;
-                delta.y
+            if scale.has_focus() {
+                let keys = scale_keys(ui);
+                // egui moves the focus on an arrow no lock filter claimed as the frame began, and
+                // a filter set now counts from the next frame: an arrow taken here stays here.
+                if (keys.iter()).any(|(k, _)| matches!(k, Key::ArrowUp | Key::ArrowDown)) {
+                    ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                }
+                for (key, shift) in keys {
+                    let s = scale_of(self, row);
+                    let (r, span) = (s.now, s.now.hi - s.now.lo);
+                    let step = SCALE_STEP[usize::from(shift)] * span;
+                    let mid = (r.lo + r.hi) / 2.0;
+                    let to = match key {
+                        // Up moves the trace up: the values shown move down.
+                        Key::ArrowUp => Some(move_range(r, -step, &s.limits)),
+                        Key::ArrowDown => Some(move_range(r, step, &s.limits)),
+                        Key::Plus | Key::Equals => {
+                            Some(zoom_range(r, mid, 1.0 / SCALE_ZOOM, &s.limits))
+                        }
+                        Key::Minus => Some(zoom_range(r, mid, SCALE_ZOOM, &s.limits)),
+                        Key::Home => s.whole.map(|(lo, hi)| ValueRange { lo, hi }),
+                        Key::Enter => {
+                            *self.scale(row) = Y::Fit;
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(r) = to {
+                        self.set_scale(row, r);
+                    }
+                }
             }
+        }
+        let held_by = scales
+            .iter()
+            .position(|s| s.dragged_by(PointerButton::Primary));
+        let row = match held_by {
+            Some(row) => Some(row),
+            None if plot_drag => origin.and_then(|o| row_at(o.y)),
+            None => None,
         };
-        if by != 0.0 {
-            let per = (y.1 - y.0) / f64::from(trace.rect.height().max(1.0));
-            let limits = Self::limits(trace.channel, facts, fit.unwrap_or(y));
-            let r = move_range(
-                ValueRange { lo: y.0, hi: y.1 },
-                f64::from(by) * per,
-                &limits,
-            );
-            *scale = Y::Fixed {
-                low: r.lo,
-                high: r.hi,
-            };
+        match (row, &memory.moving, pointer.zip(origin)) {
+            (Some(row), Some(m), Some((p, o))) if m.channel == traces[row].channel => {
+                let s = scale_of(self, row);
+                let per = (m.from.hi - m.from.lo) / f64::from(s.rect.height().max(1.0));
+                let r = move_range(m.from, f64::from(p.y - o.y) * per, &s.limits);
+                self.set_scale(row, r);
+            }
+            (None, ..) => memory.moving = None,
+            _ => {}
         }
-        if let Some((origin, dy)) = axis_drag
-            && dy != 0.0
-        {
-            let limits = Self::limits(trace.channel, facts, fit.unwrap_or(y));
-            let factor = (-0.02 * f64::from(dy)).exp();
-            let now = match *scale {
-                Y::Fixed { low, high } => (low, high),
-                Y::Fit => y,
-            };
-            let at = now.0
-                + f64::from(trace.rect.bottom() - origin) / f64::from(trace.rect.height())
-                    * (now.1 - now.0);
-            let r = zoom_range(
-                ValueRange {
-                    lo: now.0,
-                    hi: now.1,
-                },
-                at,
-                factor,
-                &limits,
-            );
-            *scale = Y::Fixed {
-                low: r.lo,
-                high: r.hi,
-            };
-        }
+        memory.shown = shown;
+    }
+
+    fn set_scale(&mut self, row: usize, r: ValueRange) {
+        *self.scale(row) = Y::Fixed {
+            low: r.lo,
+            high: r.hi,
+        };
     }
 
     fn request(&self, columns: u32, facts: &Facts) -> Request {
@@ -933,6 +1202,9 @@ impl Graph<'_> {
         // Every paint over the answer's span, however many markers the window holds, where the
         // recording declares a role to draw it in.
         markers.paints = !facts.roles.is_empty();
+        let mut fallbacks: Vec<(usize, u32)> = self.lanes.iter().map(|&l| (l, columns)).collect();
+        // The first trace's whole range is the strip's; each other's is one column over the extent.
+        fallbacks.extend(self.trace_channels().skip(1).map(|t| (t, 1)));
         Request {
             window: self.state.window.clone(),
             // A window of its own doesn't move with now, so a moving now asks nothing.
@@ -944,7 +1216,7 @@ impl Graph<'_> {
                 .filter_map(|t| self.flag.map(|f| (t, f)))
                 .collect(),
             strip: first.map(|t| (t, columns)),
-            fallbacks: self.lanes.iter().map(|&l| (l, columns)).collect(),
+            fallbacks,
             selection: self.state.selection.clone(),
             markers,
         }
@@ -992,14 +1264,23 @@ impl Widget for Graph<'_> {
         let (held, asking) = self.viewer.held_asking();
         let layout = self.layout(ui, &facts);
         let mut response = ui.interact(layout.rect, id, Sense::click_and_drag());
-        let value_axes: Vec<_> = (layout.traces.iter().zip(self.trace_channels()))
+        // Each trace's value scale, beside it in the gutter: a Tab stop of its own.
+        let scales: Vec<Response> = (layout.traces.iter().zip(self.trace_channels()))
             .map(|(rect, channel)| {
                 let gutter = Rect::from_min_max(
                     pos2(layout.gutter.left(), rect.top()),
                     pos2(layout.gutter.right(), rect.bottom()),
                 );
-                ui.interact(gutter, id.with(("value axis", channel)), Sense::drag())
-                    .on_hover_and_drag_cursor(CursorIcon::ResizeVertical)
+                let scale = ui.interact(
+                    gutter,
+                    id.with(("value axis", channel)),
+                    Sense::click_and_drag(),
+                );
+                let icon = match scale.dragged() {
+                    true => CursorIcon::Grabbing,
+                    false => CursorIcon::Grab,
+                };
+                scale.on_hover_and_drag_cursor(icon)
             })
             .collect();
         let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
@@ -1028,58 +1309,28 @@ impl Widget for Graph<'_> {
             self.state.window.resolve(extent.as_ref(), self.now),
             layout.plot,
         );
-        let delta = self.gestures(
+        self.gestures(
             ui,
             &response,
             layout.plot,
             (&view, &target),
             facts.live,
             extent.as_ref(),
+            scales.iter().any(|s| ui.rect_contains_pointer(s.rect)),
             &mut memory,
         );
-        let axis_drag = value_axes.iter().position(|axis| axis.dragged());
-        let origin = ui.input(|i| i.pointer.press_origin());
-        let pointer_row = || {
-            ui.input(|i| {
-                let pointer = if response.dragged() {
-                    origin
-                } else {
-                    i.pointer.hover_pos()
-                };
-                pointer.and_then(|p| layout.traces.iter().position(|r| r.contains(p)))
-            })
-        };
-        let active = axis_drag.or(self.trace.map(|_| 0)).or_else(pointer_row);
-        let active_channel = active.map(|i| traces[i].channel);
-        if memory.scale_row != active_channel {
-            memory.travel = 0.0;
-            memory.scale_row = active_channel;
-        }
-        if let Some(i) = active.filter(|_| response.double_clicked()) {
-            *self.scale(i) = Y::Fit;
-            memory.travel = 0.0;
-        } else if let Some(i) = active.filter(|_| axis_drag.is_some() || delta.y != 0.0) {
-            let trace = &mut traces[i];
-            let (y, fit) =
-                self.trace_range(i, trace, &view, &layout, &facts, memory.shown.as_ref());
-            trace.y = y;
-            let axis = axis_drag
-                .map(|j| &value_axes[j])
-                .filter(|axis| axis.dragged_by(PointerButton::Primary))
-                .zip(origin)
-                .map(|(axis, origin)| (origin.y, axis.drag_delta().y));
-            Self::scale_gesture(
-                trace,
-                self.scale(i),
-                fit,
-                &facts,
-                &mut memory.travel,
-                delta,
-                axis,
-            );
-        } else if !response.dragged() && delta == Vec2::ZERO {
-            memory.travel = 0.0;
-        }
+        self.scale_gestures(
+            ui,
+            &response,
+            &scales,
+            &traces,
+            &view,
+            &layout,
+            &facts,
+            held.as_ref(),
+            &mut memory,
+        );
+        let axis_drag = scales.iter().position(Response::dragged);
         if self.state.window != before.0 {
             memory.ease = (self.zoomed && self.motion).then(|| Ease {
                 from: view.window.clone(),
@@ -1117,6 +1368,29 @@ impl Widget for Graph<'_> {
             trace.y = self
                 .trace_range(i, trace, &view, &layout, &facts, memory.shown.as_ref())
                 .0;
+        }
+        for (scale, row) in scales.iter().zip(&traces) {
+            scale.widget_info(|| {
+                let info = facts.channels.get(row.channel);
+                let unit = info.map_or("", |c| c.unit.as_str());
+                let range = range_marks(ValueRange {
+                    lo: row.y.0,
+                    hi: row.y.1,
+                })
+                .and_then(|m| format_marks(m.top, m.bottom, m.place, unit))
+                .map_or(String::new(), |(top, bottom)| {
+                    format!(", {bottom} to {top}")
+                });
+                let name = info.map_or("", |c| c.name.as_str());
+                WidgetInfo::labeled(
+                    egui::Role::Group,
+                    true,
+                    format!(
+                        "Scale of {name}{range}. Up and down move it, plus and minus zoom it, \
+                         Enter fits it to the values in view, Home shows the whole range."
+                    ),
+                )
+            });
         }
         let live = facts.live.then(|| self.live_rect(ui, &layout));
         if let Some(rect) = live {
@@ -1277,6 +1551,7 @@ impl Widget for Graph<'_> {
         memory.shown = Some(Shown {
             reading: probed.map(|x| x.reading),
             cursor_span: self.cursors.as_ref().and_then(|c| c.span()),
+            scales: scales.iter().map(|s| s.rect).collect(),
             y: traces.first().map_or_else(
                 || {
                     let y = match self.state.y {

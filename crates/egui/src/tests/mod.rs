@@ -8,6 +8,7 @@ mod cite;
 mod decode;
 mod ease;
 mod fallback;
+mod gestures;
 mod graph;
 mod host;
 mod lanes;
@@ -475,6 +476,11 @@ pub struct Host {
     /// The probe's word for flagged samples.
     pub flag_word: Option<&'static str>,
     pub cursors: Option<crate::Cursors>,
+    /// The plain wheel zooms only after a press in the graph (`Graph::wheel_after_press`).
+    pub wheel_after_press: bool,
+    /// The wheel's movement the graph left in the input, for a scroll area around it, summed over
+    /// the frames since a test last set it.
+    pub scroll_left: Vec2,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -526,6 +532,8 @@ pub fn harness_sized(
         probe: true,
         flag_word: None,
         cursors: None,
+        wheel_after_press: false,
+        scroll_left: Vec2::ZERO,
     };
     let builder = Harness::builder()
         .with_size(size)
@@ -565,6 +573,10 @@ pub fn harness_sized(
                 .lit(host.lit.clone())
                 .probe(host.probe)
                 .id_salt(SALT);
+            // Only where a test asks for it, so every other test draws the graph a host gets.
+            if host.wheel_after_press {
+                graph = graph.wheel_after_press(true);
+            }
             if let Some(word) = host.flag_word {
                 graph = graph.flag_word(word);
             }
@@ -575,6 +587,7 @@ pub fn harness_sized(
                 graph = graph.height(ui.available_height() - STRIP - 8.0);
             }
             let response = ui.add(graph);
+            host.scroll_left += ui.input(|i| i.smooth_scroll_delta);
             host.changed |= response.changed();
             host.shown = Graph::shown(&response);
             if host.strip {
@@ -669,6 +682,26 @@ pub fn notch_out(h: &mut Harness<'_, Host>) {
             modifiers: egui::Modifiers::COMMAND,
         },
         egui::Modifiers::COMMAND,
+    );
+    for _ in 0..30 {
+        h.step();
+    }
+}
+
+/// The wheel turned by `delta` points with `modifiers` held, the pointer at `at`, and the frames
+/// egui takes to hand all of it over.
+pub fn wheel<S>(h: &mut Harness<'_, S>, at: Pos2, delta: Vec2, modifiers: egui::Modifiers) {
+    h.event(egui::Event::PointerMoved(at));
+    h.step();
+    h.event_modifiers(
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers,
+        },
+        modifiers,
     );
     for _ in 0..30 {
         h.step();

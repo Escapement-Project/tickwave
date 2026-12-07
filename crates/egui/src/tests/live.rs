@@ -543,6 +543,30 @@ fn a_notch_out_of_a_follow_wider_than_the_data_so_far_keeps_its_span() {
     assert_eq!(h.state().state.window, Window::Follow { span: 10 * SECOND });
 }
 
+/// Following a recording as it is written, the wheel zooms and follows on at the new span; Shift
+/// and the wheel, or a drag, move along time and stop following.
+#[test]
+fn the_wheel_while_following_keeps_following_and_a_pan_stops() {
+    let mut live = Live::new(Capture::new(1000, 10_000, noisy));
+    let snapshot = live.write(4000);
+    let mut h = harness(follow(SECOND));
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    followed(&mut h, 4 * SECOND);
+    let p = plot(&h).center();
+    wheel(&mut h, p, egui::vec2(0.0, 40.0), egui::Modifiers::NONE);
+    let Window::Follow { span } = h.state().state.window else {
+        panic!("following still: {:?}", h.state().state.window);
+    };
+    let by = SECOND as f64 / span as f64;
+    assert!((by - 0.2f64.exp()).abs() < 1e-3, "in by {by}");
+    wheel(&mut h, p, egui::vec2(0.0, -40.0), egui::Modifiers::SHIFT);
+    assert!(matches!(h.state().state.window, Window::At(_)));
+    h.state_mut().state.window = Window::Follow { span: SECOND };
+    h.step();
+    drag(&mut h, p, egui::vec2(-100.0, 0.0), 4);
+    assert!(matches!(h.state().state.window, Window::At(_)));
+}
+
 #[test]
 fn a_selection_drag_while_following_stops_at_the_window_drawn() {
     let mut live = Live::new(Capture::new(1000, 10_000, noisy));
