@@ -288,24 +288,50 @@ zooms in no further than four steps of the instrument's resolution. Until the gr
 gives the range, Home does nothing and the values in view stand in for it. A graph of lanes alone
 has no value scale.
 
-A focused scale takes its keys out of the input as the graph draws, so a host that answers Home
-itself reads it after the graph, as the native viewer does. The graph draws no focus ring on the
-plot or a scale: draw one as for your other widgets. A host that scrolls with the wheel over the
-names column leaves out where `Graph::shown` says the scales lay (`Shown::scales`), as the native
-viewer does.
+The plot is a Tab stop too, and a press on it gives it the focus. With the focus it takes the web
+view's keys:
 
-Following a recording as it is written, a zoom by the wheel keeps following at the new span, and a
-pan by a drag or the wheel stops following, as a selection does.
+- **Move.** ← and → move the window an eighth of its span, or half with Shift, kept inside the
+  recording where it fits there. Held down, the window glides on as the key repeats.
+- **Zoom.** ↑ and + zoom in by 1.6 about the window's middle, ↓ and − zoom out.
+- **Fit.** Home shows the whole recording, followed, and each trace at its channel's whole range.
+- **Cursors.** With `Graph::cursors`, Enter places A at the window's middle, then B, as a click
+  does but snapping to no edge; Shift and Enter places B there, keeping A, or A where none is.
+  Escape clears the cursors and the selection.
+- **Decoded items.** Under a decode's tracks (`Graph::decoded`), Enter selects the decoded item
+  under cursor A instead, placing A at the middle where none is, or under the middle without
+  cursors: the topmost track's, and on it the topmost row's. Where a crowded track counts items
+  there, it zooms in on them first, as a click on the column does, and selects once one is drawn.
+  Where there is none, the plot says so.
 
-A zoom step sets the host's window to where the view is going at once, so the response is
-`changed()` once for each step, and the graph eases the window it draws there over 150 ms, quick at
-first. The step's query goes out in that frame, by the usual rule, and until its answer lands the
-graph draws what it holds mapped onto the window drawn, as for any query. A step during an ease goes
-on from where the last one was going, from the window drawn. A pan during an ease moves on from
-where it was going, at once. The graph eases only toward the window it set itself: a window the host
-sets is drawn at once, and a host that states the same window every frame, as one following a
-recording might, stops nothing. If your reader asked for less motion, pass `Graph::motion(false)`
-and each step jumps. The graph doesn't read the platform's setting.
+A key held with Alt, Ctrl or Cmd is left to the host. When the keyboard brings the focus to the
+plot, by Tab or a screen reader rather than a click, a hint over the rows names the keys this graph
+takes for five seconds, or until a key is pressed there; a graph without cursors names no Enter or
+Esc.
+`Graph::press` takes a key for the reader as the focused plot takes it, for a menu item that does
+what its key does, as the native viewer's View menu does. `Cursors::place_at` places the next
+cursor at a tick, as Enter does.
+
+A focused scale or plot takes its keys out of the input as the graph draws, so a host that answers
+Home itself reads it after the graph and presses it for the next frame (`Graph::press`), as the
+native viewer does. The graph draws no focus ring on the plot or a scale: draw one as for your other
+widgets. A host that scrolls with the wheel over the names column leaves out where `Graph::shown`
+says the scales lay (`Shown::scales`), as the native viewer does.
+
+Following a recording as it is written, a zoom by the wheel or a key keeps following at the new
+span, and a pan by a drag, the wheel or a key stops following, as a selection does.
+
+A zoom step, by the wheel or a key, and an arrow's move set the host's window to where the view is
+going at once, so the response is `changed()` once for each, and the graph eases the window it
+draws there over 150 ms, quick at first. The step's query goes out in that frame, by the usual
+rule, and until its answer lands the graph draws what it holds mapped onto the window drawn, as for
+any query. A step during an ease goes on from where the last one was going, from the window drawn.
+A pan by a drag or the wheel during an ease moves on from where it was going, at once. The graph
+eases only toward the window it set itself: a window the host sets is drawn at once, and a host that
+states the same window every frame, as one following a recording might, stops nothing. If your
+reader asked for less motion, pass `Graph::motion(false)` and each step jumps. The graph doesn't
+read the platform's setting. A step jumps too while the graph's own last three frames each took
+longer than a frame at 60 Hz.
 
 The strip has a time axis along its foot. A click or a drag on it centres the window. A handle
 at each end of the window drags that end, at least one tick short of the other.

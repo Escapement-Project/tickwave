@@ -124,13 +124,19 @@ them. Each trace's value scale sits beside it. Turn the wheel over the scale to 
 values, drag it to move them, and double-click it to fit them to the visible values. Once you've
 zoomed a trace's values in, dragging the trace moves them up and down too. A scale you click or Tab
 to takes ↑ and ↓ to move it, + and − to zoom it, Enter to fit it, and Home to show the channel's
-whole range. The first visible trace supplies the overview. Press Home or choose Fit capture to see
-the whole recording and fit every visible scale.
+whole range. The first visible trace supplies the overview.
+
+Click the plot, or Tab to it, and it takes keys: ← and → move along time, an eighth of the window
+or half with Shift; ↑ and ↓, or + and −, zoom; Home shows the whole recording and each trace's whole
+range. Tab brings up a hint naming them. Home does the same with nothing in the plot focused, and
+the View menu holds Fit the whole capture, Zoom in and Zoom out.
 
 Click the waveform or time axis to place cursor A, then click again to place B. A third
 click starts a new pair. A click on a digital lane snaps to a nearby transition on that
-lane. Read A, B and their time delta below the plot. Use Clear or press Escape with the
-plot focused to remove the cursors and selection.
+lane. With the plot focused, Enter places A, then B, at the middle of the window, and Shift and
+Enter moves B there; with decoders, Enter selects the decoded item under A. Read A, B and their time
+delta below the plot. Use Clear or press Escape with the plot focused to remove the cursors and
+selection.
 
 Open Measurements below the plot to read the visible channels at the cursors. Analog
 and derived traces show the recorded values at A and B and the difference, B − A.

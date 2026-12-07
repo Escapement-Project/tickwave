@@ -42,6 +42,14 @@ names column the graph leaves the wheel to the host, and `Shown::scales` says wh
 area. In `tickwave-viewer`, the wheel over the lanes' and tracks' names scrolls rows that run past
 the window.
 
+A focused plot in the native renderer takes the web view's keys. ← and → glide along time, ↑ ↓ + −
+zoom, and Home shows the whole recording with each trace at its whole range; each step eases as
+`Graph::motion` says, and jumps where the graph's frames are slow. Enter places cursor A, then B, at
+the middle, and Shift and Enter places B; under decoded tracks Enter selects the item under A,
+zooming in first where a track counts its items there. Tab to the plot and a hint names its keys.
+`Cursors::place_at` places a cursor at a tick, and `Graph::press` takes a key for the reader, as
+`tickwave-viewer`'s new View menu does with Fit the whole capture, Zoom in and Zoom out.
+
 `escapement-tickwave-desktop` is the Escapement Project's face for its desktop apps in egui: the
 design tokens and fonts, egui's widgets set in them, a focus ring, following the desktop's day or
 night and its reduced-motion setting, a face the user keeps, and work and file dialogs that leave
