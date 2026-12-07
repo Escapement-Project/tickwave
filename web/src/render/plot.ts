@@ -4,7 +4,7 @@
 
 import { covers, laneAnnotations, type Annotation, type Resolved } from "../annotations.ts";
 import { rgba, type Palette } from "../palette.ts";
-import { formatMarks, niceStep } from "../readouts.ts";
+import { formatMarks, MINUS, NBSP, niceStep } from "../readouts.ts";
 import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
 import { rangeMarks, type ValueRange } from "./scale.ts";
 import {
@@ -424,6 +424,9 @@ export class Plot {
   heights = new Map<number, number>();
   /** Value ranges the reader set for analog rows, by channel index; the others show the whole. */
   ranges = new Map<number, ValueRange>();
+  /** Each analog row's labels take, in the names column, the room of the widest label their unit
+   * can take, so the column holds still as the labels change. */
+  widestLabels = false;
   /** The values each analog row drew last, by channel index. */
   readonly #shown = new Map<number, ValueRange>();
   /** The annotation the element is about, drawn emphasised. */
@@ -686,10 +689,10 @@ export class Plot {
       gutter = Math.max(gutter, this.measure(this.shownName(t.channel), font));
       const m = ranges[i]?.marks;
       const c = t.channel;
-      if (m && c.kind === "analog") {
+      if (c.kind === "analog" && (m || this.widestLabels)) {
         const axisFont = this.#font(AXIS_PX);
-        const [top, bottom] = formatMarks(m.top, m.bottom, m.place, c.unit);
-        gutter = Math.max(gutter, this.measure(top, axisFont), this.measure(bottom, axisFont));
+        const labels = this.widestLabels || !m ? [`${MINUS}888.888${NBSP}M${c.unit}`] : formatMarks(m.top, m.bottom, m.place, c.unit);
+        for (const label of labels) gutter = Math.max(gutter, this.measure(label, axisFont));
       }
     });
     for (const t of this.tracksShown) gutter = Math.max(gutter, trackGutter(t, (text) => this.measure(text, font)));

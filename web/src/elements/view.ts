@@ -113,6 +113,7 @@ canvas { display: block; }
 .scale { position: absolute; left: 0; cursor: grab; touch-action: none; }
 .scale.dragging { cursor: grabbing; }
 .scale:focus-visible { outline-offset: -2px; border-radius: 4px; }
+.scale.fitted { pointer-events: none; }
 .row-handle { position: absolute; left: 0; height: 8px; margin-top: -4px; cursor: row-resize; touch-action: none; }
 @media (pointer: coarse) { .row-handle { height: 24px; margin-top: -12px; } }
 .row-handle::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 2px; margin-top: -1px;
@@ -374,6 +375,8 @@ export class TickwaveView extends TickwaveElement {
    * until the pointer leaves it. Before that it scrolls the page, which a view embedded in it
    * mustn't trap. */
   #wheelZooms = false;
+  /** The `values` attribute is `"fit"`: each analog row's values follow what the view shows. */
+  #valuesFit = false;
   /** The pointer is on the time axis, as the last move found it. */
   #onAxis = false;
   /** The frame that looks at whether the toolbar is stuck, once asked for. */
@@ -597,6 +600,7 @@ export class TickwaveView extends TickwaveElement {
       fail: (e) => this.fail(e),
     });
     this.#plot.onDraw = () => {
+      this.#followFit();
       this.#followTrackNames();
       this.#drawn();
       this.#rehover();
@@ -681,6 +685,16 @@ export class TickwaveView extends TickwaveElement {
 
   set open(v: boolean) {
     this.toggleAttribute("open", v);
+  }
+
+  /** The `values` attribute: `"fit"` keeps each analog row's values fitted. Null removes it. */
+  get values(): string | null {
+    return this.getAttribute("values");
+  }
+
+  set values(v: string | null) {
+    if (v === null) this.removeAttribute("values");
+    else this.setAttribute("values", v);
   }
 
   /**
@@ -843,6 +857,8 @@ export class TickwaveView extends TickwaveElement {
 
   protected update(): void {
     if (this.shaping !== this.#editor.on) this.#editor.setShaping(this.shaping);
+    const fit = this.getAttribute("values") === "fit";
+    if (fit !== this.#valuesFit) this.#keepFitted(fit);
     const open = this.open;
     this.#viewer.hidden = !open;
     this.#renderSummary();
@@ -2324,12 +2340,12 @@ export class TickwaveView extends TickwaveElement {
       s.style.top = `${r.top}px`;
       s.style.height = `${r.height}px`;
       s.style.width = `${l.plotLeft}px`;
+      s.tabIndex = this.#valuesFit ? -1 : 0;
+      s.classList.toggle("fitted", this.#valuesFit);
       const m = r.range.marks;
       const [topLabel, bottomLabel] = formatMarks(m.top, m.bottom, m.place, c.unit);
-      s.setAttribute(
-        "aria-label",
-        `Scale of ${this.#plot.shownName(c)}, ${bottomLabel} to ${topLabel}. Up and down move it, plus and minus zoom it, Enter fits it to what the view shows, Home shows the whole range.`,
-      );
+      const keys = this.#valuesFit ? "" : " Up and down move it, plus and minus zoom it, Enter fits it to what the view shows, Home shows the whole range.";
+      s.setAttribute("aria-label", `Scale of ${this.#plot.shownName(c)}, ${bottomLabel} to ${topLabel}.${keys}`);
     });
     for (const s of this.#scales.splice(l.rows.length)) s?.remove();
   }
@@ -2417,6 +2433,12 @@ export class TickwaveView extends TickwaveElement {
       { passive: false },
     );
     s.addEventListener("keydown", (e) => {
+      // Under values="fit" no key does anything from a scale a script gave the focus, the plot's
+      // keys included, as no scale is a Tab stop.
+      if (this.#valuesFit) {
+        e.stopPropagation();
+        return;
+      }
       const r = rowOf();
       const lim = this.#limits(row);
       if (!r?.range || !lim || browserKey(e)) return;
@@ -2460,6 +2482,37 @@ export class TickwaveView extends TickwaveElement {
     else this.#plot.ranges.set(t.index, clampRange(range, lim));
     // A new range can widen its labels, and with them the names column.
     this.#layout(true);
+  }
+
+  /**
+   * Keeps each analog row's values fitted, `on`, as `values="fit"` asks: the scales take no gesture
+   * and are no Tab stops, and each row follows the values in view (`#followFit`). Off, each row
+   * keeps the range it shows.
+   */
+  #keepFitted(on: boolean): void {
+    this.#valuesFit = on;
+    this.#plot.widestLabels = on;
+    const focused = this.root.activeElement;
+    if (on && focused instanceof HTMLElement && focused.classList.contains("scale")) this.#plotBox.focus();
+    this.#layout(true);
+  }
+
+  /** Under `values="fit"`, each analog row's range fits the values it drew last, within its
+   * limits; where one moves, the plot is laid out and drawn again. */
+  #followFit(): void {
+    if (!this.#valuesFit) return;
+    let moved = false;
+    this.#plot.tracks.forEach((t, row) => {
+      const lim = this.#limits(row);
+      const shown = this.#plot.shownRange(t.index);
+      const to = lim && shown ? fitRange(shown.lo, shown.hi, lim) : null;
+      const now = this.#plot.ranges.get(t.index);
+      if (to && (now?.lo !== to.lo || now?.hi !== to.hi)) {
+        this.#plot.ranges.set(t.index, to);
+        moved = true;
+      }
+    });
+    if (moved) this.#layout(true);
   }
 
   /** Fits analog row `row`'s range to the least and greatest values it drew last. */
@@ -2635,10 +2688,10 @@ export class TickwaveView extends TickwaveElement {
     if (deepActiveElement() === from) this.#plotBox.focus({ preventScroll: true });
   }
 
-  /** The whole capture, and each analog row's whole range. */
+  /** The whole capture, and each analog row's whole range, unless `values="fit"` keeps it fitted. */
   #fit(): void {
     if (!this.#loaded) return;
-    if (this.#plot.ranges.size > 0) {
+    if (this.#plot.ranges.size > 0 && !this.#valuesFit) {
       this.#plot.ranges.clear();
       this.#layout(true);
     }
@@ -2830,7 +2883,7 @@ export class TickwaveView extends TickwaveElement {
       }
       const hit = this.#plot.hit(p.x, p.y);
       // A finger moving up or down scrolls the page, as the plot's touch-action leaves it to.
-      const values = hit.area === "row" && e.pointerType !== "touch" ? this.#zoomedIn(hit.row) : null;
+      const values = hit.area === "row" && e.pointerType !== "touch" && !this.#valuesFit ? this.#zoomedIn(hit.row) : null;
       const l = this.#plot.layout;
       const inPlot = p.x >= l.plotLeft && p.x <= l.plotRight;
       this.#drag = {
