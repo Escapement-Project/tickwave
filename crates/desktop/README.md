@@ -38,7 +38,8 @@ once a frame. While the desktop asks for reduced motion, egui's own animations f
 Call `focus_ring` last in each frame. It draws an ink ring just outside the widget with keyboard
 focus, over everything else on its layer. It follows the last input, as a page's `:focus-visible`
 does: a key press or an AccessKit action shows it, and a pointer press hides it, whichever frame the
-focus moved in. `install` registers the egui plugin that watches the input for it.
+focus moved in. A focused text edit has it whatever the last input was, as a page's text input
+does. `install` registers the egui plugin that watches the input for it.
 
 `Pending::spawn` runs a job on a named thread and asks for a frame when the job ends, so poll it
 once a frame. `Pending::cancellable` hands the job a flag that `cancel` sets, and so does dropping

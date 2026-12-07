@@ -108,7 +108,11 @@ fn the_ring_shows_for_the_keyboards_focus_not_a_clicks() {
 
 /// Whether the widget `label` names has the night's ink ring just outside it.
 fn ringed<S>(h: &Harness<'_, S>, label: &str) -> bool {
-    let around = h.get_by_label(label).rect();
+    ringed_at(h, h.get_by_label(label).rect())
+}
+
+/// Whether the night's ink ring lies just outside `around`.
+fn ringed_at<S>(h: &Harness<'_, S>, around: egui::Rect) -> bool {
     h.output().shapes.iter().any(|clipped| {
         matches!(&clipped.shape, egui::Shape::Rect(rect)
             if rect.stroke.width == FOCUS_WIDTH
@@ -148,6 +152,54 @@ fn the_ring_follows_the_last_input_whichever_frame_the_focus_moves_in() {
     h.get_by_label("First").focus();
     h.run_steps(2);
     assert!(ringed(&h, "First"), "after an AccessKit action");
+}
+
+/// A text edit a click focuses has the ring, as a page's text input does, and a button a click
+/// focuses doesn't; the ring leaves the text edit with the focus.
+#[test]
+fn a_clicked_text_edit_has_the_ring_and_a_clicked_button_not() {
+    let mut h = Harness::builder()
+        .with_size(vec2(400.0, 200.0))
+        .with_context_setup(still)
+        .build_ui_state(
+            |ui, text: &mut String| {
+                ui.horizontal(|ui| {
+                    let r = ui.button("Button");
+                    if r.clicked() {
+                        r.request_focus();
+                    }
+                    let name = ui.label("Name").id;
+                    ui.add(egui::TextEdit::singleline(text)).labelled_by(name);
+                });
+                focus_ring(ui.ctx());
+            },
+            String::new(),
+        );
+    h.run_steps(2);
+    h.get_by_label("Button").click();
+    h.run_steps(2);
+    assert!(h.get_by_label("Button").is_focused());
+    assert!(!ringed(&h, "Button"), "a clicked button");
+
+    let field = egui::Role::TextInput;
+    h.get_by_role(field).click();
+    h.run_steps(2);
+    assert!(h.get_by_role(field).is_focused());
+    assert!(
+        ringed_at(&h, h.get_by_role(field).rect()),
+        "a clicked text edit"
+    );
+    h.run_steps(3);
+    let around = h.get_by_role(field).rect();
+    assert!(ringed_at(&h, around), "frames after the click");
+
+    h.get_by_label("Button").click();
+    h.run_steps(2);
+    assert!(h.get_by_label("Button").is_focused());
+    assert!(
+        !ringed(&h, "Button"),
+        "a button clicked after the text edit"
+    );
 }
 
 #[test]

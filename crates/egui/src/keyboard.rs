@@ -7,6 +7,9 @@ pub(crate) const ARROWS: &str = "←→↑↓";
 
 /// Whether the last input was a pointer press rather than a key press or an AccessKit action, as
 /// a page's `:focus-visible` follows: read from each frame's input before any widget takes from it.
+///
+/// The desktop face's focus ring follows the same rule through its own copy, `LastInput` in
+/// crates/desktop/src/style.rs, as this crate doesn't depend on that one: change the two together.
 #[derive(Default)]
 struct LastInput {
     pointer: bool,

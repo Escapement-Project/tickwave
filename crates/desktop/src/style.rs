@@ -178,8 +178,7 @@ impl Family {
         self.source().0
     }
 
-    /// Whether the family's font draws every arrow in [`ARROWS`]: Hanken Grotesk has ← and → but
-    /// not ↑ or ↓.
+    /// Whether the family's font draws ← → ↑ ↓: Hanken Grotesk has ← and → but not ↑ or ↓.
     fn has_arrows(self) -> bool {
         match self {
             Family::Text | Family::TextMedium | Family::TextStrong => false,
@@ -338,6 +337,10 @@ fn visuals(theme: Theme, face: &Face) -> Visuals {
 
 /// Whether the last input was a pointer press rather than a key press or an AccessKit action:
 /// what the focus ring follows. Read from each frame's input before any widget takes from it.
+///
+/// The renderer's keys hint follows the same rule through its own copy, `LastInput` in
+/// crates/egui/src/keyboard.rs, as egui doesn't depend on this crate: change the two together.
+/// The text edit exception is the ring's alone, in [`focus_ring`].
 #[derive(Default)]
 struct LastInput {
     pointer: bool,
@@ -364,13 +367,19 @@ impl egui::plugin::Plugin for LastInput {
 /// The focus ring: [`FOCUS_WIDTH`] of ink just outside the widget with keyboard focus, drawn
 /// after everything on its layer so that no fill covers it, as a page's `:focus-visible` has it:
 /// shown after a key press or an AccessKit action, hidden after a pointer press, whichever frame
-/// the focus moved in. Call it once a frame, last.
+/// the focus moved in. A focused text edit has it whatever the last input was, as a page's text
+/// input does. Call it once a frame, last.
 pub fn focus_ring(ctx: &Context) {
-    match ctx.with_plugin(|last: &mut LastInput| last.pointer) {
-        Some(true) => return,
-        Some(false) => {}
+    let pointer = match ctx.with_plugin(|last: &mut LastInput| last.pointer) {
+        Some(pointer) => pointer,
         // A host that called no `install`: from the next frame on.
-        None => ctx.add_plugin(LastInput::default()),
+        None => {
+            ctx.add_plugin(LastInput::default());
+            false
+        }
+    };
+    if pointer && !ctx.text_edit_focused() {
+        return;
     }
     let Some(id) = ctx.memory(egui::Memory::focused) else {
         return;

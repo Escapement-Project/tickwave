@@ -57,7 +57,7 @@ reader, as `tickwave-viewer`'s new View menu does with Fit the whole capture, Zo
 design tokens and fonts, egui's widgets set in them, a focus ring, following the desktop's day or
 night and its reduced-motion setting, a face the user keeps, and work and file dialogs that leave
 the window drawing. Its fonts draw ← → ↑ ↓ in every role, and its focus ring shows after a key press
-or a screen reader's action, not after a pointer press.
+or a screen reader's action, not after a pointer press, though a text field a click focuses has it.
 
 ## v0.2.0
 
