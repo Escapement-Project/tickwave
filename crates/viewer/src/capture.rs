@@ -15,7 +15,7 @@ use escapement_tickwave_egui::{
 };
 
 use crate::annotation_edit::Editor;
-use crate::lines::{Line, figures, live, words};
+use crate::lines::{Line, NONE, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
 use crate::sidecar::Sidecar;
@@ -790,7 +790,7 @@ impl Capture {
                 [("A", a, width), ("B", b, width), ("Δt", delta, 2.0 * width)]
             {
                 let time = ticks.map_or_else(
-                    || "—".into(),
+                    || NONE.into(),
                     |ticks| match name {
                         "Δt" => self.delta(ticks),
                         _ => format_interval(ticks, self.timebase, self.cursor_step),
@@ -1343,7 +1343,32 @@ channels = ["I", "range", "under_range", "DIO0"]
             .collect();
         output.drop_without_applying_deltas();
         live.sort();
-        assert_eq!(live, ["A  —", "B  —", "Δt  —"]);
+        assert_eq!(live, ["A", "B", "Δt"].map(|name| format!("{name}  {NONE}")));
+    }
+
+    /// A measurement cell with no value reads "–", as every line does: an analog row's B and Δ
+    /// with B not placed, on energy, and a lane's pulse at A inside a gap, middle-gap's A at
+    /// 650 µs. No label says "—".
+    #[test]
+    fn a_cell_with_no_value_reads_none() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1400.0, 900.0);
+        let labels = |name: &str, a: i64| {
+            let mut capture = Capture::open(&ctx, fixture(name), None).unwrap();
+            capture.measurements.open = true;
+            capture.cursors.place_at(a);
+            settled(&mut capture, &ctx, size);
+            let nodes = drawn(&mut capture, &ctx, size, vec![]);
+            nodes.into_iter().map(|(l, _)| l).collect::<Vec<_>>()
+        };
+        let energy = labels("energy.tickwave", 48_000);
+        assert!(energy.contains(&format!("Δ  {NONE}")), "{energy:?}");
+        let gap = labels("middle-gap.tickwave", 650_000);
+        assert!(gap.contains(&format!("A  {NONE}")), "{gap:?}");
+        for label in energy.iter().chain(&gap) {
+            assert!(!label.contains('—'), "{label:?}");
+        }
     }
 
     fn fixture(name: &str) -> PathBuf {

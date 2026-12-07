@@ -399,7 +399,7 @@ impl Measurements {
         match self.cursor.answer.as_ref().and_then(|r| r.rows.get(i)) {
             Some(Ok(Reading::Analog(values))) => {
                 for (name, value) in ["A", "B", "Δ"].iter().zip(values) {
-                    let text = format!("{name}  {}", value.as_deref().unwrap_or("—"));
+                    let text = format!("{name}  {}", value.as_deref().unwrap_or(NONE));
                     cell(ui, RichText::new(text).font(palette.figures.clone()), 198.0);
                 }
                 if channel.unit.is_empty() {
@@ -597,7 +597,7 @@ fn cell(ui: &mut egui::Ui, text: RichText, width: f32) {
 fn pulse_cells(ui: &mut egui::Ui, palette: &Palette, pulse: Option<&PulseFigures>) {
     let figures = |text| RichText::new(text).font(palette.figures.clone());
     let width = pulse.map_or_else(
-        || "A  —".into(),
+        || format!("A  {NONE}"),
         |p| format!("A  {:4} {}", p.level, p.width),
     );
     cell(ui, figures(width), 270.0);
