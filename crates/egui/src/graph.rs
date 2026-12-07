@@ -140,6 +140,8 @@ pub struct Graph<'a> {
     order: &'a [usize],
     /// Each row has a handle on its lower edge that sets its height.
     handles: bool,
+    /// A decoded item's span on the axis, which the window zooms to this frame.
+    framing: Option<Range<i64>>,
 }
 
 /// An analog or derived row's channel index and value scale.
@@ -239,6 +241,7 @@ impl<'a> Graph<'a> {
             tracks: 0.0,
             order: &[],
             handles: true,
+            framing: None,
         }
     }
 
@@ -336,6 +339,16 @@ impl<'a> Graph<'a> {
     #[cfg(feature = "decode")]
     pub(crate) fn state_mut(&mut self) -> &mut ViewState {
         self.state
+    }
+
+    /// Zooms to `item`, a decoded item's span on the axis, as the web view's `#frame` does: the
+    /// item with a quarter of its length either side, no narrower than the closest zoom, or the
+    /// window's span about an item with no length; held inside the recording where it fits, and
+    /// eased as a zoom step is.
+    #[cfg(feature = "decode")]
+    pub(crate) fn frame(mut self, item: Range<i64>) -> Self {
+        self.framing = Some(item);
+        self
     }
 
     /// The tracks `height` points tall that a wrapping widget draws right under the graph: the
@@ -1914,6 +1927,20 @@ impl Widget for Graph<'_> {
         }
 
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
+        // After the window drawn is read, so the zoom eases from it.
+        if let Some(item) = self.framing.take() {
+            let length = item.end - item.start;
+            let least = (f64::from(layout.plot.width()) / MAX_POINTS_PER_TICK).ceil() as i64;
+            let now = self.state.window.resolve(extent.as_ref(), self.now);
+            let span = match length > 0 {
+                true => (length + length / 2).max(least.max(1)),
+                false => now.end - now.start,
+            };
+            let start = item.start + length / 2 - span / 2;
+            let held = self.recorded(extent.as_ref());
+            self.moved(inside(start..start.saturating_add(span), held.as_ref()));
+            self.zoomed = true;
+        }
         let target = View::new(
             self.state.window.resolve(extent.as_ref(), self.now),
             layout.plot,

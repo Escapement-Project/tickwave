@@ -425,6 +425,9 @@ pub struct DecodeState {
     /// The window a panel control asked for, to bring its item into view: set on the graph's view
     /// state before the graph draws again.
     jump: Option<Range<i64>>,
+    /// A decoded item's span on the axis, which the graph zooms to as it draws again: a double
+    /// click on its box, or the panel's Zoom to it.
+    framing: Option<Range<i64>>,
     /// A column a click on a crowded track asked to zoom in on, while it does.
     zoom: Option<Zoom>,
     /// Enter on the plot, while it looks for the decoded item under its tick.
@@ -715,7 +718,8 @@ impl<'a> Graph<'a> {
 /// An item chosen in the panel that the window does not show whole comes into view in the same
 /// frame, drawn in a second pass: the window keeps its span with the item in its middle, or fits
 /// an item longer than it with a quarter of the item's length either side. It jumps there,
-/// without easing. A click on a track selects what the plot already shows, and moves nothing.
+/// without easing. A click on a track selects what the plot already shows, and moves nothing; a
+/// double click zooms to the item, as the panel's Zoom to it does (`Graph::frame`).
 pub struct DecodedGraph<'a> {
     graph: Graph<'a>,
     decode: &'a Decode,
@@ -774,6 +778,9 @@ impl Widget for DecodedGraph<'_> {
         } = self;
         if let Some(window) = state.jump.take() {
             graph.state_mut().window = Window::At(window);
+        }
+        if let Some(item) = state.framing.take() {
+            graph = graph.frame(item);
         }
         // What the panel's List can list besides the window, as the graph had them last frame.
         let marks = Marks {
@@ -1011,6 +1018,18 @@ fn tracked(
             if let Some(id) = Track::clicked(&t) {
                 state.panel.selected = Some((k, id));
             }
+            // A double click zooms to the item it selected, as Zoom to it does.
+            let doubled = Track::double_clicked(&t).and_then(|id| {
+                let summaries = r.summaries_of(k).map(|s| s.items());
+                (src.items.get(&id)).or_else(|| summaries?.get(&id))
+            });
+            if let Some(item) = doubled {
+                let end = item.end.unwrap_or(item.start);
+                state.framing =
+                    Some(lane.map.axis_saturating(item.start)..lane.map.axis_saturating(end));
+                ui.ctx()
+                    .request_discard("a double click zoomed to a decoded item");
+            }
             match Track::found(&t) {
                 Some(Under::Item(id)) if item.is_none() => item = Some((k, id)),
                 Some(Under::Counted(at)) if column.is_none() => column = Some((k, at)),
@@ -1247,8 +1266,7 @@ fn panel(
         let end = item.end.unwrap_or(item.start);
         Some(map.axis_saturating(item.start)..map.axis_saturating(end))
     });
-    // Zoomed to the selected item: its span with a quarter of its length either side; an item
-    // with no length keeps the window's span about its start.
+    // Zoomed to the selected item, as the graph frames it (`Graph::frame`).
     let framed = std::mem::take(&mut state.panel.frame)
         .then_some(state.panel.selected)
         .flatten()
@@ -1256,18 +1274,14 @@ fn panel(
             let item = analyses.get(k)?.store.items().get(&id)?;
             let map = r.lanes[k].map;
             let end = item.end.unwrap_or(item.start);
-            let (start, end) = (map.axis_saturating(item.start), map.axis_saturating(end));
-            let length = end - start;
-            let span = if length > 0 {
-                length + length / 2
-            } else {
-                window.end - window.start
-            };
-            let at = start + length / 2 - span / 2;
-            Some(at..at + span)
+            Some(map.axis_saturating(item.start)..map.axis_saturating(end))
         });
-    if let Some(to) = framed.or_else(|| chosen.and_then(|item| bring(&window, item))) {
+    if let Some(item) = framed {
+        state.framing = Some(item);
+    } else if let Some(to) = chosen.and_then(|item| bring(&window, item)) {
         state.jump = Some(to);
+    }
+    if state.framing.is_some() || state.jump.is_some() {
         ui.ctx().request_discard("a panel control moved the window");
         ui.ctx().request_repaint();
     }

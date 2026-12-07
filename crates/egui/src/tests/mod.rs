@@ -494,6 +494,12 @@ pub struct Host {
     pub height: Option<f32>,
     /// What `Graph::least_height` said in the last frame.
     pub least: f32,
+    /// A decoded item's span the graph zooms to in the next frame (`Graph::frame`).
+    #[cfg_attr(
+        not(feature = "decode"),
+        expect(dead_code, reason = "a decode view frames")
+    )]
+    pub frame: Option<std::ops::Range<i64>>,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -552,6 +558,7 @@ pub fn harness_sized(
         handles: true,
         height: None,
         least: 0.0,
+        frame: None,
     };
     let builder = Harness::builder()
         .with_size(size)
@@ -611,6 +618,10 @@ pub fn harness_sized(
             }
             if let Some(height) = host.height {
                 graph = graph.height(height);
+            }
+            #[cfg(feature = "decode")]
+            if let Some(item) = host.frame.take() {
+                graph = graph.frame(item);
             }
             host.least = graph.least_height(ui.ctx());
             let response = ui.add(graph);

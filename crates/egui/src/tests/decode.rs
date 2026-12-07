@@ -1696,6 +1696,181 @@ fn stepping(rec: &Recording, window: Range<i64>) -> Harness<'static, Stepped> {
     h
 }
 
+/// A decoded graph that eases, its panel nowhere, and where it last drew: the graph's `Shown`,
+/// and the top of its first track.
+struct Framed {
+    viewer: Viewer,
+    state: ViewState,
+    traces: Vec<crate::TraceState>,
+    lanes: Vec<usize>,
+    decode: Decode,
+    decoded: DecodeState,
+    drawn: Option<(crate::Shown, f32)>,
+}
+
+/// SWDIO as a lane, and SWCLK as a trace where `traced`, else as a lane over it, over `window`,
+/// decoded as SWD; once the window's items are drawn and the pass is done.
+fn framed(window: Range<i64>, traced: bool) -> Harness<'static, Framed> {
+    let ctx = egui::Context::default();
+    let viewer = Viewer::open(&ctx, &fixture()).unwrap();
+    let [clock, data] = viewer.recording(|r| ["SWCLK", "SWDIO"].map(|c| r.channel(c).unwrap()));
+    let (traces, lanes) = match traced {
+        true => (vec![crate::TraceState::new(clock)], vec![data]),
+        false => (vec![], vec![clock, data]),
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1000.0, 700.0))
+        // A frame's time, so two clicks a few frames apart make a double click, and an ease runs.
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, v: &mut Framed| {
+                let palette = palette();
+                let graph = match v.traces.is_empty() {
+                    true => Graph::lanes_only(&v.viewer, &mut v.state, &palette),
+                    false => Graph::traces(&v.viewer, &mut v.state, &palette, &mut v.traces)
+                        .height(400.0),
+                };
+                let r = ui.add(graph.lanes(&v.lanes).decoded(&v.decode, &mut v.decoded));
+                let top = r.rect.bottom() + ui.spacing().item_spacing.y;
+                v.drawn = Graph::shown(&r).map(|s| (s, top));
+            },
+            Framed {
+                viewer,
+                state: ViewState {
+                    window: Window::At(window),
+                    ..ViewState::default()
+                },
+                traces,
+                lanes,
+                decode: decoding(&ctx, SWD),
+                decoded: DecodeState::default(),
+                drawn: None,
+            },
+        );
+    let t = Instant::now();
+    loop {
+        h.step();
+        let drawn = {
+            let g = h.state().decode.lock();
+            matches!(&g.phase, Phase::Running(r) if r.chains[0].drawn.is_some())
+        };
+        if drawn && finished(&h.state().decode) {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "drawn");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(2);
+    h
+}
+
+/// Two clicks at `p`, a frame apart, half a second after the last click anywhere: egui makes a
+/// click within 0.3 s of the one before it a double or triple click, wherever that was.
+fn double_click<S>(h: &mut Harness<'_, S>, p: egui::Pos2) {
+    h.event(egui::Event::PointerMoved(p));
+    h.run_steps(30);
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        h.step();
+    }
+}
+
+/// A double click on a decoded item's box zooms to it, as the web view's does and as Zoom to it
+/// does: the item in the middle with a quarter of its length either side, eased there. Its first
+/// click selected it.
+#[test]
+fn a_double_click_on_a_decoded_item_zooms_to_it() {
+    let all = kept();
+    let transfers: Vec<_> = (all.store(all.index("swd").unwrap()).items().values())
+        .filter(|i| i.id.kind == escapement_tickwave_decoders::swd::TRANSFER)
+        .filter_map(|i| Some((i.start, i.end?, i.id)))
+        .collect();
+    let (start, end, cut) = transfers[3];
+    // Ending halfway through the fourth transfer.
+    let window = (start + end) / 2 - 100_000..(start + end) / 2;
+    let mut h = framed(window.clone(), false);
+    let (shown, top) = h.state().drawn.clone().unwrap();
+    let per = (window.end - window.start) as f32 / (shown.plot.end - shown.plot.start);
+    let x = shown.plot.start + ((start + window.end) / 2 - window.start) as f32 / per;
+    double_click(&mut h, egui::pos2(x, top + 12.0));
+    assert_eq!(h.state().decoded.panel.selected, Some((0, cut)));
+    let Window::At(to) = h.state().state.window.clone() else {
+        panic!("zoomed: {:?}", h.state().state.window);
+    };
+    let (middle, quarter) = ((start + end) / 2, (end - start) * 3 / 4);
+    assert!(
+        (to.start - (middle - quarter)).abs() <= 1 && (to.end - (middle + quarter)).abs() <= 1,
+        "{to:?} about {start}..{end}"
+    );
+    h.step();
+    let eased = h.state().drawn.as_ref().unwrap().0.window.clone();
+    assert!(eased != to && eased != window, "eased: {eased:?}");
+    h.run_steps(20);
+    assert_eq!(h.state().drawn.as_ref().unwrap().0.window, to);
+}
+
+/// With a decoded item selected, a double click on a trace's scale fits its values, and on a row's
+/// height handle gives the row its default: neither zooms to the item nor moves the window.
+#[test]
+fn a_double_click_on_a_scale_or_a_handle_zooms_to_no_item() {
+    let all = kept();
+    let (start, end) = (all.store(all.index("swd").unwrap()).items().values())
+        .filter(|i| i.id.kind == escapement_tickwave_decoders::swd::TRANSFER)
+        .find_map(|i| Some((i.start, i.end?)))
+        .unwrap();
+    let window = start - 100_000..end + 100_000;
+    let mut h = framed(window.clone(), true);
+    let (shown, top) = h.state().drawn.clone().unwrap();
+    let per = (window.end - window.start) as f32 / (shown.plot.end - shown.plot.start);
+    let x = shown.plot.start + ((start + end) / 2 - window.start) as f32 / per;
+    let on = egui::pos2(x, top + 12.0);
+    h.event(egui::Event::PointerMoved(on));
+    h.step();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: on,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run_steps(2);
+    let selected = h.state().decoded.panel.selected;
+    assert!(selected.is_some(), "the first transfer");
+    let scale = h.state().drawn.as_ref().unwrap().0.scales[0];
+    super::wheel(
+        &mut h,
+        scale.center(),
+        egui::vec2(0.0, 40.0),
+        egui::Modifiers::NONE,
+    );
+    assert!(matches!(h.state().traces[0].y, crate::Y::Fixed { .. }));
+    double_click(&mut h, scale.center());
+    h.run_steps(2);
+    assert_eq!(h.state().traces[0].y, crate::Y::Fit, "the scale fits");
+    assert_eq!(h.state().state.window, Window::At(window.clone()));
+    assert_eq!(h.state().decoded.panel.selected, selected);
+
+    let handle = h.get_by_label("Height of SWDIO").rect();
+    super::drag(&mut h, handle.center(), egui::vec2(0.0, 30.0), 4);
+    h.run_steps(2);
+    let data = h.state().lanes[0];
+    assert_eq!(h.state().state.heights.get(&data), Some(&54.0));
+    let handle = h.get_by_label("Height of SWDIO").rect();
+    double_click(&mut h, handle.center());
+    h.run_steps(2);
+    assert_eq!(h.state().state.heights.get(&data), None, "the default");
+    assert_eq!(h.state().state.window, Window::At(window));
+    assert_eq!(h.state().decoded.panel.selected, selected);
+}
+
 /// A drag on the decoded tracks is the plot's, as in the web view, whose tracks are in its plot:
 /// with Shift it selects the span it crosses and leaves the window, and without it, it pans.
 #[test]

@@ -290,6 +290,15 @@ impl<'a> Track<'a> {
             .flatten()
     }
 
+    /// The item a double click on the track with `response` landed on this frame, if one did:
+    /// its second click, which `clicked` gives too.
+    pub fn double_clicked(response: &Response) -> Option<Id> {
+        response
+            .ctx
+            .data(|d| d.get_temp::<Option<Id>>(response.id.with("double")))
+            .flatten()
+    }
+
     /// Where a click on a column the crowded track with `response` counts landed this frame, if
     /// one did, on the axis: the middle of the column, which the host zooms in on until the track
     /// draws its items apart (`Running::window_apart`).
@@ -350,6 +359,7 @@ impl Widget for Track<'_> {
             .clicked()
             .then(|| response.interact_pointer_pos())
             .flatten();
+        let double = response.double_clicked();
         let (mut clicked, mut pointed, mut zoomed) = (None, None, None);
         let (mut found, mut counted) = (None, None);
         if self.under.is_some() {
@@ -532,6 +542,7 @@ impl Widget for Track<'_> {
         painter.extend(shapes);
         ui.data_mut(|d| {
             d.insert_temp(response.id, clicked);
+            d.insert_temp(response.id.with("double"), clicked.filter(|_| double));
             d.insert_temp(response.id.with("zoomed"), zoomed);
             if self.under.is_some() {
                 let under = found.map(Under::Item).or(counted.map(Under::Counted));

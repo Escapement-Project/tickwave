@@ -81,6 +81,32 @@ pub(super) fn blank(h: &Harness<'_, Host>, extent: &std::ops::Range<i64>) -> Vec
         .collect()
 }
 
+/// A zoom to a decoded item no longer than a tick takes the closest zoom about it, and one at
+/// the recording's start keeps the window inside the recording.
+#[cfg(feature = "decode")]
+#[test]
+fn a_zoom_to_an_item_is_no_closer_than_the_closest_zoom_and_stays_inside_the_recording() {
+    let (mut h, _gate) = showing(fixture().write(), at(5 * SECOND..10 * SECOND), true);
+    let extent = wait(&mut h).extent.clone().unwrap();
+    h.state_mut().frame = Some(6 * SECOND..6 * SECOND + 1);
+    h.run_steps(2);
+    let Window::At(w) = h.state().state.window.clone() else {
+        panic!("zoomed: {:?}", h.state().state.window);
+    };
+    // The closest zoom: forty points a tick.
+    let least = (f64::from(plot(&h).width()) / 40.0).ceil() as i64;
+    assert_eq!(w.end - w.start, least, "{w:?}");
+    assert!(w.start <= 6 * SECOND && 6 * SECOND < w.end, "{w:?}");
+
+    let first = extent.start..extent.start + 4 * MS;
+    h.state_mut().frame = Some(first);
+    h.run_steps(2);
+    assert_eq!(
+        h.state().state.window,
+        Window::At(extent.start..extent.start + 6 * MS)
+    );
+}
+
 #[test]
 fn fitted_range_leaves_the_label_rows_above_the_trace() {
     assert_eq!(headroom((0.0, 16.0), 0, 16.0, 200.0), (0.0, 16.0));
