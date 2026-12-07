@@ -282,11 +282,11 @@ A trace's value scale, beside it in the names column, zooms and moves its values
   middle; Enter fits it to the values in view; and Home shows the channel's whole range. A key held
   with Alt, Ctrl or Cmd is left to the host.
 
-A channel's whole range is its least and greatest values over the recording, out to round steps, as
-the web view gives it. A scale keeps its middle inside that range, zooms out to four times it, and
-zooms in no further than four steps of the instrument's resolution. Until the graph's first answer
-gives the range, Home does nothing and the values in view stand in for it. A graph of lanes alone
-has no value scale.
+A channel's whole range is its least and greatest values over the recording, reaching zero where the
+graph has `include_zero(true)`, out to round steps, as the web view gives it. A scale keeps its
+middle inside that range, zooms out to four times it, and zooms in no further than four steps of the
+instrument's resolution. Until the graph's first answer gives the range, Home does nothing and the
+values in view stand in for it. A graph of lanes alone has no value scale.
 
 The plot is a Tab stop too, and a press on it gives it the focus. With the focus it takes the web
 view's keys:
@@ -295,6 +295,8 @@ view's keys:
   recording where it fits there. Held down, the window glides on as the key repeats.
 - **Zoom.** ↑ and + zoom in by 1.6 about the window's middle, ↓ and − zoom out.
 - **Fit.** Home shows the whole recording, followed, and each trace at its channel's whole range.
+  While the recording is being written, each trace fits its values instead (`Y::Fit`), so it
+  grows with the recording; a focused scale's Home still fixes its whole range.
 - **Cursors.** With `Graph::cursors`, Enter places A at the window's middle, then B, as a click
   does but snapping to no edge; Shift and Enter places B there, keeping A, or A where none is.
   Escape clears the cursors and the selection.
@@ -304,10 +306,13 @@ view's keys:
   there, it zooms in on them first, as a click on the column does, and selects once one is drawn.
   Where there is none, the plot says so.
 
-A key held with Alt, Ctrl or Cmd is left to the host. When the keyboard brings the focus to the
-plot, by Tab or a screen reader rather than a click, a hint over the rows names the keys this graph
-takes for five seconds, or until a key is pressed there; a graph without cursors names no Enter or
-Esc.
+A key held with Alt, Ctrl or Cmd is left to the host. When the plot takes the focus after a key
+press or an AccessKit action, not a pointer press, as a page's `:focus-visible` has it, a hint over
+the rows names the keys this graph takes for five seconds, or until a key is pressed there. That
+holds whichever frame the focus moves in, the host's own `request_focus` included: the graph adds
+an egui plugin that watches the input. A graph without cursors names no Enter or Esc. The hint, and
+a track grip's tooltip, draw the arrows where their font has them, and say them in words where it
+doesn't, as egui's own proportional fonts don't; the desktop face's fonts have them.
 `Graph::press` takes a key for the reader as the focused plot takes it, for a menu item that does
 what its key does, as the native viewer's View menu does. `Cursors::place_at` places the next
 cursor at a tick, as Enter does.

@@ -46,14 +46,18 @@ A focused plot in the native renderer takes the web view's keys. ← and → gli
 zoom, and Home shows the whole recording with each trace at its whole range; each step eases as
 `Graph::motion` says, and jumps where the graph's frames are slow. Enter places cursor A, then B, at
 the middle, and Shift and Enter places B; under decoded tracks Enter selects the item under A,
-zooming in first where a track counts its items there. Tab to the plot and a hint names its keys.
-`Cursors::place_at` places a cursor at a tick, and `Graph::press` takes a key for the reader, as
-`tickwave-viewer`'s new View menu does with Fit the whole capture, Zoom in and Zoom out.
+zooming in first where a track counts its items there. Tab to the plot and a hint names its keys,
+as after any key press or screen reader's focus, though not after a click. Home's whole range
+reaches zero where the graph includes zero, and while a recording is being written Home leaves each
+trace fitting it. The hint and a track grip's tooltip say the arrows in words where their font
+lacks them. `Cursors::place_at` places a cursor at a tick, and `Graph::press` takes a key for the
+reader, as `tickwave-viewer`'s new View menu does with Fit the whole capture, Zoom in and Zoom out.
 
 `escapement-tickwave-desktop` is the Escapement Project's face for its desktop apps in egui: the
 design tokens and fonts, egui's widgets set in them, a focus ring, following the desktop's day or
 night and its reduced-motion setting, a face the user keeps, and work and file dialogs that leave
-the window drawing.
+the window drawing. Its fonts draw ← → ↑ ↓ in every role, and its focus ring shows after a key press
+or a screen reader's action, not after a pointer press.
 
 ## v0.2.0
 

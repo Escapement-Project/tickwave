@@ -36,7 +36,9 @@ once a frame. While the desktop asks for reduced motion, egui's own animations f
 `motion(ctx)` is false, for the app's own animations and the renderer's `Graph::motion`.
 
 Call `focus_ring` last in each frame. It draws an ink ring just outside the widget with keyboard
-focus, over everything else on its layer.
+focus, over everything else on its layer. It follows the last input, as a page's `:focus-visible`
+does: a key press or an AccessKit action shows it, and a pointer press hides it, whichever frame the
+focus moved in. `install` registers the egui plugin that watches the input for it.
 
 `Pending::spawn` runs a job on a named thread and asks for a frame when the job ends, so poll it
 once a frame. `Pending::cancellable` hands the job a flag that `cancel` sets, and so does dropping
@@ -61,6 +63,9 @@ no variable axes. Unlike the site's web fonts, these aren't subset.
 | `MartianMono-Medium.ttf` | Code, and egui's monospace text | width 100, weight 500 |
 
 `install` puts them in front of egui's own fonts, which stay as fallbacks for any glyph they lack.
+Hanken Grotesk has ← and → but not ↑ or ↓, and nor have egui's own proportional fonts, so each
+Hanken Grotesk family takes `MartianMono-Medium.ttf` next, ahead of egui's, for the arrows the
+apps name keys with.
 
 All three families are under the SIL Open Font License 1.1, with no Reserved Font Name. Each
 family's licence text sits beside its files, `saira-OFL.txt`, `hanken-grotesk-OFL.txt` and
