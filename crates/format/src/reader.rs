@@ -123,6 +123,18 @@ enum Phase {
     Stopped,
 }
 
+/// The most entries of `table` that can come behind a page due (FORMAT.md, "Index" and
+/// "Limits"). A writer writes a page right after the record of its last entry, but a block's gaps
+/// and breaks join their list together when it closes: at most the gaps a writer holds waiting,
+/// and a break for each sample a block holds.
+fn waiting(table: Table) -> usize {
+    match table {
+        Table::Gaps => record::MAX_WAITING_GAP_COUNT,
+        Table::Breaks => record::MAX_BLOCK,
+        Table::Blocks | Table::Level(_) | Table::Parts => 0,
+    }
+}
+
 /// A table as the reader follows it: the writer's state, and the page record due next, which
 /// must come before another entry does.
 struct Follow<R: Row> {
@@ -132,6 +144,8 @@ struct Follow<R: Row> {
     /// Entries behind the page due: a block's gaps or breaks, listed after it, can fill a page
     /// partway, and the rest follow the page.
     backlog: VecDeque<R>,
+    /// The most entries that can wait behind a page due.
+    waiting: usize,
     /// Its last pages have begun: no entry comes after.
     finishing: bool,
     /// The table of a channel of a kind this version doesn't know, whose entries it can't weigh:
@@ -147,6 +161,7 @@ impl<R: Row> Follow<R> {
             table: TableWriter::new(channel, table, digital),
             due: None,
             backlog: VecDeque::new(),
+            waiting: waiting(table),
             finishing: false,
             unweighed: false,
         }
@@ -160,10 +175,10 @@ impl<R: Row> Follow<R> {
         }
     }
 
-    /// The next entry, which waits behind a page due. Past what a page holds behind it, or after
+    /// The next entry, which waits behind a page due. Past what a writer lists behind one, or after
     /// the last pages have begun, it is refused.
     fn push(&mut self, row: R) -> Result<(), DecodeError> {
-        if self.finishing || self.backlog.len() >= crate::index::PAGE {
+        if self.finishing || (self.due.is_some() && self.backlog.len() >= self.waiting) {
             return Err(corrupt(format!(
                 "channel {}'s {}: an entry comes where a page is due",
                 self.channel(),
@@ -1651,4 +1666,64 @@ fn same_but_counts(a: &[u8], b: &[u8]) -> bool {
 fn top_of(t: &crate::index::TableIndex) -> (u8, Vec<crate::index::Entry>) {
     let depth = t.levels.len() - 1;
     (depth as u8, t.levels[depth].clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How many entries table `table` takes behind its first page due before it refuses one.
+    fn behind<R: Row>(table: Table, digital: bool, row: impl Fn(u64) -> R) -> u64 {
+        let mut f = Follow::new(0, table, digital);
+        let mut k = 0;
+        while f.due.is_none() {
+            f.push(row(k)).unwrap();
+            k += 1;
+        }
+        assert_eq!(k, crate::index::PAGE as u64);
+        let first = k;
+        while f.push(row(k)).is_ok() {
+            k += 1;
+        }
+        k - first
+    }
+
+    /// FORMAT.md, "Index" and "Limits": a block's gaps and breaks join their list together, so
+    /// as many as 4 MiB of gaps at 17 bytes each, or a break for each of a block's 2^22 samples,
+    /// can follow a page they fill. Any other table's page comes right after the record of its
+    /// last entry.
+    #[test]
+    fn a_table_takes_behind_a_page_due_what_a_block_can_list() {
+        let gap = |k: u64| Gap {
+            from: 10 * k as i64,
+            to: 10 * k as i64 + 5,
+            level: false,
+        };
+        assert_eq!(behind(Table::Gaps, true, gap), 246_723);
+        let brk = |k: u64| Break::new(k + 1, 10 * k as i64 + 10, 0);
+        assert_eq!(behind(Table::Breaks, false, brk), 1 << 22);
+        let block = |k: u64| BlockRow {
+            start: k as i64,
+            offset: 100 * k,
+            length: 10,
+            decoded_length: 1,
+            word: 1,
+        };
+        assert_eq!(behind(Table::Blocks, true, block), 0);
+        let level = |k: u64| OverviewRow {
+            offset: 100 * k,
+            length: 10,
+            decoded_length: 32,
+            n: 1,
+        };
+        assert_eq!(behind(Table::Level(4), false, level), 0);
+        let part = |k: u64| PartRow {
+            offset: 100 * k,
+            length: 10,
+            decoded_length: 10,
+            start: k as i64,
+            end: k as i64,
+        };
+        assert_eq!(behind(Table::Parts, false, part), 0);
+    }
 }

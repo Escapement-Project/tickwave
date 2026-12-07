@@ -118,6 +118,12 @@ pub const MAX_FOOTER: usize = 256 << 20;
 pub const MAX_CHANNELS: usize = 4096;
 /// The most generators a recording's annotations have.
 pub const MAX_GENERATORS: usize = 256;
+/// The most bytes of gaps a channel holds waiting for the blocks that hold their ends, at 17
+/// bytes each (FORMAT.md, "tickwave's writer").
+pub const MAX_WAITING_GAPS: usize = 4 << 20;
+/// The most gaps that fit in `MAX_WAITING_GAPS`, 246,723: the most a block lists when it closes,
+/// and the most a reader in order takes behind a page due (FORMAT.md, "Limits").
+pub const MAX_WAITING_GAP_COUNT: usize = MAX_WAITING_GAPS / 17;
 
 /// zstd's `ZSTD_COMPRESSBOUND`: the most bytes a frame of `n` decoded bytes needs.
 pub const fn compress_bound(n: usize) -> usize {

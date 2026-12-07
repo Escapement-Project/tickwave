@@ -46,12 +46,7 @@ fn main() {
         )],
     )
     .with_overview_shift(12);
-    // Blocks small enough that each lists its gaps within a page of them, as `verify` holds a
-    // file to.
-    let block_bytes = if which == "gaps" { 8 << 10 } else { 1 << 20 };
-    let options = WriteOptions::default()
-        .with_promise_with_items(true)
-        .with_block_bytes(block_bytes);
+    let options = WriteOptions::default().with_promise_with_items(true);
     let mut w = Writer::new(declaration, options).unwrap();
     let path = dir.join(format!("{name}.tickwave"));
     let mut out = BufWriter::new(File::create(&path).unwrap());

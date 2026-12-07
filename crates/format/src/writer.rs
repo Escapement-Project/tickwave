@@ -28,7 +28,9 @@ use crate::mapping::Mapping;
 use crate::model::{Break, Gap, Grid, Sample};
 use crate::overview::{self, Column, Ladder, Pair, Settled, Unpaired};
 use crate::parts::{Part, PartRow, placed_span};
-use crate::record::{self, BlockHead, Kind, MAX_BLOCK, MAX_GENERATORS, MAX_PART, OverviewHead};
+use crate::record::{
+    self, BlockHead, Kind, MAX_BLOCK, MAX_GENERATORS, MAX_PART, MAX_WAITING_GAP_COUNT, OverviewHead,
+};
 use crate::samples;
 use crate::snapshot::{
     Annotations, ChannelSnapshot, LevelSnapshot, ListSnapshot, OverviewSnapshot, Snapshot,
@@ -239,9 +241,7 @@ pub const OVERVIEW_BLOCK_LEVEL: i32 = 3;
 /// take the items that come before it can close (FORMAT.md, "tickwave's writer").
 pub const MAX_TARGET: usize = MAX_BLOCK / 2;
 
-/// The most bytes of gaps a channel holds waiting for the blocks that hold their ends, at 17
-/// bytes each.
-pub const MAX_WAITING_GAPS: usize = 4 << 20;
+pub use crate::record::MAX_WAITING_GAPS;
 
 /// Where frames are compressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1830,7 +1830,7 @@ impl Writer {
                 closed: settled,
             });
         }
-        if (d.pending.len() + 1) * 17 > MAX_WAITING_GAPS {
+        if d.pending.len() >= MAX_WAITING_GAP_COUNT {
             return Err(WriteError::GapsWaiting { channel: name });
         }
         let Data::Digital(d) = &mut self.chans[c].data else {

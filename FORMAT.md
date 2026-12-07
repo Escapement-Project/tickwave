@@ -1299,6 +1299,10 @@ A writer writes a table's page once it holds 4,096 entries, after the records it
 and a directory page once it holds 4,096 entries likewise. A page of gaps or breaks waits for the
 block that Gap and run records names. It writes every table's last pages at the finish.
 
+A block's gaps and breaks join their list together when it closes, so more of them can come behind
+the page they fill, up to the limit (see Limits). A reader in order refuses an entry past that
+limit, and an entry of any other table while that table's page is due.
+
 ## Footer
 
 | Offset | Type | Field |
@@ -1402,6 +1406,9 @@ any of them, as an error it reports, before it fetches or allocates for the part
 
 - A block decodes to at most 4 MiB, 2^22 bytes. So a block holds at most 2^22 edges, since each
   takes a byte at least, or 2^22 samples.
+- Behind a page of a channel's gap list that is due, at most 246,723 gaps come: 4 MiB of them at 17
+  bytes each. Behind a page of a break list, at most 2^22 breaks come, one for each sample a block
+  holds (see Index).
 - An overview block holds at most 4,096 buckets and a strip at most 1,024, at most 32 bytes for each
   bucket (see Overview).
 - An annotation bundle decodes to at most 64 MiB, and an annotation part to at most 4 MiB. An
@@ -1533,9 +1540,10 @@ toward that bound for a long while.
 **Gaps and runs.** It writes a run's record with the run's first sample, so it leaves out no run.
 It hashes a gap, and adds it to its list's open page, once the channel's block that holds the gap's
 `to` closes. It refuses a gap that would leave more than 4 MiB of gaps waiting, at 17 bytes each,
-as it refuses an item past its limit; the producer then promises or flushes. At the finish it
-hashes a gap still waiting unless the channel's end leaves it out, and refuses an end that would
-leave out a gap it has hashed.
+as it refuses an item past its limit; the producer then promises or flushes. So no block it closes
+lists more gaps than a reader takes behind a page (see Limits). At the finish it hashes a gap still
+waiting unless the channel's end leaves it out, and refuses an end that would leave out a gap it
+has hashed.
 
 **Annotations.** It writes a generator's annotation part once that generator's lines since its last
 part reach 64 KiB, after the record whose line takes them there. Before a line that would take them
