@@ -31,23 +31,24 @@ item to save. Its `face` feature adds `Palette::from(&Face)`, the graph in the E
 desktop face.
 
 The native renderer's graph takes the web view's gestures. The wheel over the plot or a decode's
-tracks zooms time, and Shift with it or a sideways swipe moves along it. A trace's value scale
-zooms its values with the wheel, Ctrl or Cmd and the wheel, or a pinch, moves them when you drag
-it, and fits them on a double click. Tab to it or click it, and it takes the web view's keys, Home
-showing the channel's whole range. Once a trace's values are zoomed in, dragging the trace moves
-them too. A vertical drag or the wheel on the plot no longer moves a trace's values, a drag on its
-scale no longer zooms it, and a double click on the plot no longer fits it. Over the rest of the
-names column the graph leaves the wheel to the host, and `Shown::scales` says where the scales lay.
-`Graph::wheel_after_press` zooms only after a press in the graph, for a graph inside a scrolling
-area. In `tickwave-viewer`, the wheel over the lanes' and tracks' names scrolls rows that run past
-the window.
+tracks zooms time, and Shift with it or a sideways swipe moves along it, as a drag does, held inside
+the recording. A trace's value scale zooms its values with the wheel, Ctrl or Cmd and the wheel, or
+a pinch, moves them when you drag it, and fits them on a double click. Tab to it or click it, and it
+takes the web view's keys, Home showing the channel's whole range. Once a trace's values are zoomed
+in, dragging the trace moves them too. A vertical drag or the wheel on the plot no longer moves a
+trace's values, a drag on its scale no longer zooms it, and a double click on the plot no longer
+fits it. Over the rest of the names column the graph leaves the wheel to the host, and
+`Shown::scales` says where the scales lay. `Graph::wheel_after_press` zooms only after a press in
+the graph, for a graph inside a scrolling area. In `tickwave-viewer`, the wheel over the lanes' and
+tracks' names scrolls rows that run past the window.
 
 The native renderer's graph draws its analog and digital rows in the order `Graph::order` gives,
-interleaved, and `tickwave-viewer` keeps the stored view's order. Each row has a handle on its
-lower edge in the names column that sets its height, as in the web view, and `ViewState::heights`
-keeps the heights. A graph of a fixed height keeps it, a handle trading with the row below.
-`Graph::least_height` gives the least height a graph draws at. A channel this version can't read
-keeps its row and says so, and `tickwave-viewer` lists such channels in its Channels menu.
+interleaved, and `tickwave-viewer` keeps the stored view's order. Each row has a handle on its lower
+edge in the names column that sets its height, as in the web view, and `ViewState::heights` keeps
+the heights. A graph of a fixed height keeps it: a trace's handle trades with the row below, and a
+lane's takes its height from the traces. `Graph::least_height` gives the least height a graph draws
+at. A channel this version can't read keeps its row and says so, and `tickwave-viewer` lists such
+channels in its Channels menu.
 
 The native renderer's graph selects a span as the web view does: drag along the time axis, or
 Shift-drag on the plot or a decode's tracks, where a plain drag pans as on the plot. Coming onto

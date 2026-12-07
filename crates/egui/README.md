@@ -14,16 +14,19 @@ give its whole order of channels, since a channel without a row is passed over, 
 viewer passes the stored view's.
 
 Each row has a handle on its lower edge in the names column. Drag it to set the row's height. With
-the handle focused, ↑ and ↓ move the edge 4 points, or 16 with Shift; Home and End give the row its
-least and greatest height; and Enter or a double click gives it its default. A lane takes 24 to 400
-points and is 24 until set; a trace takes 40 to 600. The heights live in `ViewState::heights`, by
-channel, and one for a channel the graph has no row for is passed over.
+the handle focused, ↑ and ↓ move the edge 4 points, or 16 with Shift; Home and End give the row the
+least and greatest height it can take; and Enter or a double click gives it its default. AccessKit
+reads the handle's height with those bounds. A lane takes 24 to 400 points and is 24 until set; a
+trace takes at least 40. The heights live in `ViewState::heights`, by channel, and one for a channel
+the graph has no row for is passed over.
 
 A graph whose height is fixed fills exactly that height: one given by `Graph::height`, or the space
 left, which its traces take up. There, the traces share what the lanes leave in proportion to their
-heights, an unset trace taking an equal share. A handle trades height with the row below it, so the
-total holds, and the last row has none. A graph with no trace and no height given is as tall as its
-rows, and a handle makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
+heights, an unset trace taking an equal share. A trace's handle trades height with the row below it,
+so the total holds, and a last trace has none; a trace's default is an equal share. A lane's handle
+sets that lane's height, as far as the traces can give down to their least heights, and the traces
+take up the difference. A graph with no trace and no height given is as tall as its rows, and a
+handle makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
 `Graph::least_height` gives the least the graph draws at: its rows, the time axis, the key, and the
 band of marker labels over a first lane.
 
@@ -283,12 +286,14 @@ no spot, no wash and no node. Nothing the probe does resizes the graph.
 
 ## Gestures
 
-The wheel over the plot zooms time about the pointer, as Ctrl or Cmd with the wheel and a pinch
-do. Shift with the wheel, a sideways swipe and a drag move along time. A decode's tracks under the
-graph (`Graph::decoded`) take the wheel as the plot does. Zooming out stops at the whole recording,
-and never narrows a window the host set wider than it. Over the names column, left of the plot and
-the tracks, the graph leaves the wheel in the `Ui`'s input, so a scroll area around the graph
-scrolls there; a value scale in it is the exception (below).
+The wheel over the plot zooms time about the pointer, as Ctrl or Cmd with the wheel and a pinch do.
+Shift with the wheel, a sideways swipe and a drag move along time, held inside the recording where
+the window fits there, as the arrows are; a drag over the whole recording moves nothing. While the
+recording is being written, the recording so far runs to the host's now where that is past the data.
+A decode's tracks under the graph (`Graph::decoded`) take the wheel as the plot does. Zooming out
+stops at the whole recording, and never narrows a window the host set wider than it. Over the names
+column, left of the plot and the tracks, the graph leaves the wheel in the `Ui`'s input, so a scroll
+area around the graph scrolls there; a value scale in it is the exception (below).
 
 A drag along the time axis, or a Shift-drag on the plot's traces and lanes or on a decode's
 tracks, selects the span it crosses, as the web view's do, and so does any drag with `select_mode`.
