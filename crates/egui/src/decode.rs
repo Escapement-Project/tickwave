@@ -1024,6 +1024,10 @@ fn tracked(
                 Some(slot) => *slot = (id.to_owned(), middle),
                 None => tracks.laid.push((id.to_owned(), middle)),
             }
+            // The tracks are the plot's, as in the web view: a click there gives it the keys.
+            if t.clicked() {
+                response.request_focus();
+            }
             if let Some(id) = Track::clicked(&t) {
                 state.panel.selected = Some((k, id));
             }

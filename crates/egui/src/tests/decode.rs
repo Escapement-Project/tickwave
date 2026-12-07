@@ -4440,6 +4440,46 @@ fn rebind_latency() {
     println!("to the pass's end:      {}", quantiles(&mut replayed));
 }
 
+/// A click or a drag on a decoded track gives the plot the keys, as one on the plot does: → then
+/// moves the window on.
+#[test]
+fn a_press_on_a_track_gives_the_plot_the_keys() {
+    for dragged in [false, true] {
+        let mut h = framed(2_000_000..2_100_000, false);
+        let (shown, top) = h.state().drawn.clone().unwrap();
+        let at = egui::pos2((shown.plot.start + shown.plot.end) / 2.0, top + 12.0);
+        match dragged {
+            true => super::drag(&mut h, at, egui::vec2(-40.0, 0.0), 4),
+            false => {
+                h.event(egui::Event::PointerMoved(at));
+                h.step();
+                for pressed in [true, false] {
+                    h.event(egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+            }
+        }
+        h.run_steps(30);
+        assert!(
+            h.get_by_label_contains("Plot.").is_focused(),
+            "dragged: {dragged}"
+        );
+        let Window::At(before) = h.state().state.window.clone() else {
+            panic!("a window of its own: {:?}", h.state().state.window);
+        };
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(30);
+        let Window::At(moved) = h.state().state.window.clone() else {
+            panic!("a window of its own: {:?}", h.state().state.window);
+        };
+        assert!(moved.start > before.start, "dragged: {dragged}, {moved:?}");
+    }
+}
+
 /// Once its decode has drawn the window and finished, the graph asks for no more frames: the
 /// worker, woken by each frame's window, finds the same window and nothing to do, and asks for
 /// none, even after a pause longer than the pass's repaints are apart. Another window the decoded

@@ -1980,9 +1980,10 @@ impl Widget for Graph<'_> {
             &mut memory,
         );
         let axis_drag = scales.iter().position(Response::dragged);
-        // A press takes the focus, as a browser gives it, so the keys work after a click.
+        // A press takes the focus, as a browser gives it, so the keys work after a click. A drag
+        // from the tracks is the plot's too; a click there is the track's (`decode::tracked`).
         let from_live = matches!(memory.drag, Some(Drag::Live));
-        if response.clicked() || (response.drag_started() && !from_live) {
+        if response.clicked() || (drag.drag_started() && !from_live) {
             response.request_focus();
         }
         let enter = self.plot_keys(
