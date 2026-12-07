@@ -488,7 +488,8 @@ plot, so a lane under its name reads as part of that row.
 Lost input is shaded as the graph shades lost time, input not decoded yet is hatched, and decoded
 input with nothing in it is left bare. An item closed incomplete, or holding a value the decoder
 couldn't know, is marked at every zoom. The pointer resting on a box shows its fullest label,
-start and length, and a click selects it, outlined in ink.
+start and length, and a click selects it, outlined in ink. A double click zooms to it, as Zoom to it
+does.
 
 Where the side panel is placed, a track's name is a button that opens its analysis's decoder dialog
 (below). While the pointer is over the name's row, or one of its controls has the focus, a grip and
@@ -514,7 +515,8 @@ The side panel holds the decode's results, in three tabs:
   item its track marks, why, in the ink it marks it with. Previous and next step through its kind,
   and an item off screen comes into view, keeping the window's span. Its ⋯ menu copies its citation,
   or the tab as text, to the clipboard, and Zoom to it fits the window to the item with a quarter of
-  its length either side.
+  its length either side, no closer than the closest zoom and inside the recording, eased as a
+  zoom step is.
 - **List**: an analysis's items as rows in time order, the analysis chosen from a dropdown where
   there are several: those the decode holds where the window is, the window's own decode zoomed in,
   and zoomed out, the summaries the decode record holds or the pass keeps. A second dropdown, Items

@@ -165,6 +165,7 @@ with the sidecar built in.
 
 Decoder settings from the active sidecar open with the capture. Use Decoders to add an
 analysis. Select a decoded item in its track to inspect it in the Selected, List and Text panel.
+Double-click it to zoom to it.
 Choose A to B in List to see decoded items between the cursors.
 Each tab's menu can save the same data it copies. List and Text save TSV files, and
 Selected saves the item's details and citation as text.
