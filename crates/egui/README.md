@@ -264,10 +264,14 @@ and never narrows a window the host set wider than it. Over the names column, le
 the tracks, the graph leaves the wheel in the `Ui`'s input, so a scroll area around the graph
 scrolls there; a value scale in it is the exception (below).
 
-A drag along the time axis, or a Shift-drag on the plot's traces and lanes, selects the span it
-crosses, as the web view's do, and so does any drag with `select_mode`. A click on the axis places
-no cursor: for two seconds the plot says how to select. A press on the Live toggle stays the
-toggle's, so a drag from it selects nothing and moves nothing.
+A drag along the time axis, or a Shift-drag on the plot's traces and lanes or on a decode's
+tracks, selects the span it crosses, as the web view's do, and so does any drag with `select_mode`.
+Without Shift, a drag on the tracks moves along time, as on the plot. A click on the axis places no
+cursor. As the pointer comes onto the axis, or clicks it, the plot says how to select for two
+seconds, until a drag has selected in any graph of the app. A drag that moves neither the window
+nor a trace's values says to Shift-drag. A press on the Live toggle stays the toggle's: a drag from
+it selects nothing, moves nothing and leaves the focus where it was, and the pointer coming onto the
+axis there says nothing.
 
 The wheel zooms at once. For a graph inside a scrolling area, `Graph::wheel_after_press(true)` takes
 the web view's rule instead: the wheel zooms once the reader has pressed in the graph or its

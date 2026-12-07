@@ -131,8 +131,9 @@ or half with Shift; ↑ and ↓, or + and −, zoom; Home shows the whole record
 range. Tab brings up a hint naming them. Home does the same with nothing in the plot focused, and
 the View menu holds Fit the whole capture, Zoom in and Zoom out.
 
-Drag along the time axis, or Shift-drag on the plot, to select a span. With Select on in the
-toolbar, any drag on the plot selects. A click on the time axis shows how.
+Drag along the time axis, or Shift-drag on the plot or the decoded tracks, to select a span. With
+Select on in the toolbar, any drag on the plot selects. Until you've selected once, the time axis
+says how when you point at it.
 
 Click the waveform to place cursor A, then click again to place B. A third
 click starts a new pair. A click on a digital lane snaps to a nearby transition on that

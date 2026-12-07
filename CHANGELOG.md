@@ -43,8 +43,9 @@ area. In `tickwave-viewer`, the wheel over the lanes' and tracks' names scrolls 
 the window.
 
 The native renderer's graph selects a span as the web view does: drag along the time axis, or
-Shift-drag on the plot. A click on the axis says so, and places no cursor. A drag that starts on the
-Live toggle does nothing.
+Shift-drag on the plot or a decode's tracks, where a plain drag pans as on the plot. Coming onto
+the axis or clicking it says so until you have selected once, and a click there places no cursor. A
+drag that moves nothing says to Shift-drag. A drag that starts on the Live toggle does nothing.
 
 A focused plot in the native renderer takes the web view's keys. ← and → glide along time, ↑ ↓ + −
 zoom, and Home shows the whole recording with each trace at its whole range; each step eases as
