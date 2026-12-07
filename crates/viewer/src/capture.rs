@@ -42,6 +42,9 @@ pub struct Capture {
     trace_order: Vec<usize>,
     lane_order: Vec<usize>,
     lanes: Vec<usize>,
+    /// Every channel, in the stored view's order and then the recording's: the graph's rows keep
+    /// it, analog and digital interleaved.
+    order: Vec<usize>,
     sidecar: Option<Arc<Sidecar>>,
     annotation_problem: Option<String>,
     decode_problem: Option<String>,
@@ -58,6 +61,12 @@ pub struct Capture {
 
 fn analog(kind: ChannelKind) -> bool {
     matches!(kind, ChannelKind::Analog | ChannelKind::Derived { .. })
+}
+
+/// A channel the graph draws as a lane: a digital one, or one this version can't read, whose row
+/// holds its place and says so.
+fn lane(kind: ChannelKind) -> bool {
+    matches!(kind, ChannelKind::Digital | ChannelKind::Unavailable)
 }
 
 /// The wheel over the names column, left of the plot, scrolls the rows of the scroll area `ui` is
@@ -112,7 +121,7 @@ impl Capture {
             Err(error) => (Viewer::open(ctx, &path), None, Some(error)),
         };
         let viewer = viewer.map_err(|error| error.to_string())?;
-        let (state, channels, traces, trace_order, lane_order, lanes) =
+        let (state, channels, traces, trace_order, lane_order, lanes, order) =
             viewer.recording(|recording| {
                 let channels = recording.channels().to_vec();
                 let stored = recording.stored_view().ok().flatten();
@@ -141,14 +150,18 @@ impl Capture {
                     .filter(|index| visible.contains(index))
                     .map(TraceState::new)
                     .collect();
+                let mut order = visible.clone();
+                order.extend(listed.iter().filter(|index| !visible.contains(index)));
                 let lanes: Vec<_> = visible
                     .into_iter()
-                    .filter(|&index| channels[index].kind == ChannelKind::Digital)
+                    .filter(|&index| lane(channels[index].kind))
                     .collect();
                 let mut lane_order = lanes.clone();
-                lane_order.extend(listed.into_iter().filter(|&index| {
-                    channels[index].kind == ChannelKind::Digital && !lanes.contains(&index)
-                }));
+                lane_order.extend(
+                    listed
+                        .into_iter()
+                        .filter(|&index| lane(channels[index].kind) && !lanes.contains(&index)),
+                );
 
                 let mut state = ViewState::default();
                 if let Some(view) = stored.filter(|view| view.start.is_some() || view.end.is_some())
@@ -156,7 +169,15 @@ impl Capture {
                     state.window =
                         Window::At(view.start.unwrap_or(0)..view.end.unwrap_or(recording.length()));
                 }
-                (state, channels, traces, trace_order, lane_order, lanes)
+                (
+                    state,
+                    channels,
+                    traces,
+                    trace_order,
+                    lane_order,
+                    lanes,
+                    order,
+                )
             });
 
         let (recipe, decode_problem) = viewer.recording(|r| match r.analyses() {
@@ -195,6 +216,7 @@ impl Capture {
             trace_order,
             lane_order,
             lanes,
+            order,
             sidecar,
             annotation_problem,
             decode_problem,
@@ -304,6 +326,7 @@ impl Capture {
         self.trace_order.clone_from(&previous.trace_order);
         self.lanes.clone_from(&previous.lanes);
         self.lane_order.clone_from(&previous.lane_order);
+        self.order.clone_from(&previous.order);
         if let Some((decoder, _)) = &previous.decode {
             let recipe = decoder.recipe();
             if self
@@ -388,22 +411,32 @@ impl Capture {
                             })
                             .collect();
                     }
-                    if !self.lane_order.is_empty() {
-                        if !self.trace_order.is_empty() {
+                    let mut shown: Vec<bool> = (self.lane_order.iter())
+                        .map(|index| self.lanes.contains(index))
+                        .collect();
+                    let mut listed = !self.trace_order.is_empty();
+                    for (title, kind) in [
+                        ("Digital lanes", ChannelKind::Digital),
+                        ("Unavailable to this version", ChannelKind::Unavailable),
+                    ] {
+                        let mut kept = (self.lane_order.iter().zip(&mut shown))
+                            .filter(|(index, _)| self.channels[**index].kind == kind)
+                            .peekable();
+                        if kept.peek().is_none() {
+                            continue;
+                        }
+                        if listed {
                             ui.separator();
                         }
-                        ui.label("Digital lanes");
-                        self.lanes = self
-                            .lane_order
-                            .iter()
-                            .copied()
-                            .filter(|&index| {
-                                let mut visible = self.lanes.contains(&index);
-                                ui.checkbox(&mut visible, &self.channels[index].name);
-                                visible
-                            })
-                            .collect();
+                        listed = true;
+                        ui.label(title);
+                        for (&index, visible) in kept {
+                            ui.checkbox(visible, &self.channels[index].name);
+                        }
                     }
+                    self.lanes = (self.lane_order.iter().zip(shown))
+                        .filter_map(|(&index, visible)| visible.then_some(index))
+                        .collect();
                 });
         });
         ui.menu_button("Decoders", |ui| {
@@ -562,6 +595,7 @@ impl Capture {
                 let mut graph =
                     Graph::traces(&self.viewer, &mut self.state, palette, &mut self.traces)
                         .lanes(&self.lanes)
+                        .order(&self.order)
                         .cursors(&mut self.cursors)
                         .press(press)
                         .motion(escapement_tickwave_desktop::motion(ui.ctx()));
@@ -721,6 +755,97 @@ end = 1920000
         );
     }
 
+    /// The stored view's order holds in the graph: DIO0's row, then I's, then range's, each
+    /// row's height handle on its lower edge and I's scale between them. The last row, in a graph
+    /// the traces fill, has none.
+    #[test]
+    fn a_stored_order_interleaves_the_rows() {
+        let recording = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/fixtures/energy.tickwave"
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = dir.path().join("view.toml");
+        fs::write(
+            &sidecar,
+            r#"format = "tickwave-annotations/1"
+recording_id = "blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326"
+
+[view]
+channels = ["DIO0", "I", "range"]
+"#,
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1000.0, 700.0);
+        let mut capture = Capture::open(&ctx, recording, Some(sidecar)).unwrap();
+        assert_eq!(capture.annotation_failure(), None);
+        drawn(&mut capture, &ctx, size, vec![]);
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        let at = |label: &str| {
+            (nodes.iter())
+                .find(|(l, _)| l.starts_with(label))
+                .map(|(_, r)| *r)
+                .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
+        };
+        let (dio0, scale, i) = (at("Height of DIO0"), at("Scale of I"), at("Height of I"));
+        assert!(
+            (dio0.center().y - scale.top()).abs() < 0.5,
+            "{dio0:?} over {scale:?}"
+        );
+        assert!(
+            (i.center().y - scale.bottom()).abs() < 0.5,
+            "{i:?} under {scale:?}"
+        );
+        assert!(!nodes.iter().any(|(l, _)| l.starts_with("Height of range")));
+    }
+
+    /// Channels this version can't read are lanes, shown with the rest, and the Channels menu
+    /// lists them apart.
+    #[test]
+    fn unavailable_channels_are_lanes_the_channels_menu_lists() {
+        let recording = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/fixtures/unavailable.tickwave"
+        ));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1000.0, 700.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        let names = |capture: &Capture, of: &[usize]| -> Vec<String> {
+            of.iter()
+                .map(|&c| capture.channels[c].name.clone())
+                .collect()
+        };
+        assert_eq!(names(&capture, &capture.lanes), ["V", "D", "E", "P", "Q"]);
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        let (_, menu) = (nodes.iter())
+            .find(|(l, _)| l == "Channels")
+            .expect("the Channels menu");
+        for events in click(menu.center()) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        let top = |label: &str| {
+            (nodes.iter())
+                .find(|(l, _)| l == label)
+                .map(|(_, r)| r.top())
+                .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
+        };
+        let from_top = [
+            "Digital lanes",
+            "D",
+            "Unavailable to this version",
+            "V",
+            "E",
+            "P",
+            "Q",
+        ];
+        let tops: Vec<f32> = from_top.iter().map(|l| top(l)).collect();
+        assert!(tops.is_sorted(), "{from_top:?} at {tops:?}");
+    }
+
     /// Home, with nothing in the graph focused, shows the whole capture and each trace's whole
     /// range, as on the focused plot; a text field with the focus keeps it.
     #[test]
@@ -791,7 +916,10 @@ end = 1920000
         let labelled = nodes.map_or(vec![], |update| {
             (update.nodes.iter())
                 .filter_map(|(_, node)| {
-                    let label = node.label()?;
+                    let text = (node.role() == egui::accesskit::Role::Label)
+                        .then(|| node.value())
+                        .flatten();
+                    let label = node.label().or(text)?;
                     let b = node.bounds()?;
                     let rect = egui::Rect::from_min_max(
                         egui::pos2(b.x0 as f32, b.y0 as f32),
