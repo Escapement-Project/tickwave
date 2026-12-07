@@ -10,6 +10,7 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use super::*;
 use crate::Window;
 use crate::draw::UNAVAILABLE;
+use crate::graph::AXIS_HEIGHT;
 
 /// The DIO lanes' channels, from DIO0.
 const DIO: [usize; 4] = LANES;
@@ -266,7 +267,7 @@ fn verge(room: f32) -> (Harness<'static, Host>, Arc<Gate>) {
     let host = h.state_mut();
     host.viewer = Some(viewer);
     host.lanes = DIO[..3].to_vec();
-    host.height = Some(room + crate::graph::AXIS_HEIGHT);
+    host.height = Some(room + AXIS_HEIGHT);
     wait(&mut h);
     h.run_steps(2);
     (h, gate)
@@ -349,6 +350,88 @@ fn in_a_short_graph_a_lane_grows_as_far_as_the_trace_can_give() {
     h.run_steps(2);
     key(&mut h, Modifiers::NONE, Key::End);
     assert_eq!(verges(&h), [40.0, 112.0, 24.0, 24.0]);
+}
+
+/// In Verge's layout, the three lanes grown to 400 in 1,400 points of rows give way as the graph
+/// shrinks to 900 and to 600, the trace at its least, 40: the rows fill the graph exactly, and its
+/// least height counts each lane at 24. Grown back, the lanes are 400 again, their heights kept
+/// throughout.
+#[test]
+fn in_verges_layout_lanes_give_way_as_the_graph_shrinks_and_come_back_as_it_grows() {
+    let (mut h, _gate) = grown(1400.0);
+    assert_eq!(verges(&h), [200.0, 400.0, 400.0, 400.0]);
+    for room in [900.0, 600.0] {
+        h.state_mut().height = Some(room + AXIS_HEIGHT);
+        h.run_steps(2);
+        let v = verges(&h);
+        assert!((v.iter().sum::<f32>() - room).abs() < 0.01, "{room}: {v:?}");
+        assert!((v[0] - 40.0).abs() < 0.01, "{room}: {v:?}");
+        let rect = drawn(&h).layout.rect;
+        assert!(
+            (rect.height() - room - AXIS_HEIGHT).abs() < 0.01,
+            "{room}: {rect:?}"
+        );
+        assert_eq!(h.state().least, 40.0 + 3.0 * 24.0 + AXIS_HEIGHT, "{room}");
+    }
+    h.state_mut().height = Some(1400.0 + AXIS_HEIGHT);
+    h.run_steps(2);
+    assert_eq!(verges(&h), [200.0, 400.0, 400.0, 400.0]);
+    for c in &DIO[..3] {
+        assert_eq!(h.state().state.heights.get(c), Some(&400.0));
+    }
+}
+
+/// Verge's layout in a graph `room` tall for its rows, its lanes set to 400.
+fn grown(room: f32) -> (Harness<'static, Host>, Arc<Gate>) {
+    let (mut h, gate) = verge(room);
+    for c in &DIO[..3] {
+        h.state_mut().state.heights.insert(*c, 400.0);
+    }
+    h.run_steps(2);
+    (h, gate)
+}
+
+/// Between `before` and `after` the trace grew 30 points, DIO0 gave them, and the other lanes
+/// held.
+fn traded_30(before: [f32; 4], after: [f32; 4]) {
+    let want = [30.0, -30.0, 0.0, 0.0];
+    assert!(
+        (0..4).all(|i| (after[i] - before[i] - want[i]).abs() < 0.01),
+        "{before:?} to {after:?}"
+    );
+}
+
+/// In Verge's layout with its lanes giving way, a drag on DIO0's handle moves it by the points
+/// dragged, the trace taking them, and ↑ by its step; the other lanes hold where they are drawn.
+#[test]
+fn in_verges_layout_with_the_lanes_giving_way_a_lanes_handle_moves_it_by_the_drag() {
+    let (mut h, _gate) = grown(900.0);
+    let before = verges(&h);
+    assert!((before[0] - 40.0).abs() < 0.01, "giving way: {before:?}");
+    drag_handle(&mut h, "DIO0", -30.0);
+    traded_30(before, verges(&h));
+
+    let (mut h, _gate) = grown(900.0);
+    h.get_by_label("Height of DIO0").focus();
+    h.run_steps(2);
+    key(&mut h, Modifiers::NONE, Key::ArrowUp);
+    let after = verges(&h);
+    let step = crate::rows::ROW_STEP[0];
+    let want = [step, -step, 0.0, 0.0];
+    assert!(
+        (0..4).all(|i| (after[i] - before[i] - want[i]).abs() < 0.01),
+        "{before:?} to {after:?}"
+    );
+}
+
+/// In Verge's layout with its lanes giving way, a drag on the trace's handle moves it by the
+/// points dragged, DIO0 giving them, and the other lanes hold where they are drawn.
+#[test]
+fn in_verges_layout_with_the_lanes_giving_way_the_traces_handle_moves_it_by_the_drag() {
+    let (mut h, _gate) = grown(900.0);
+    let before = verges(&h);
+    drag_handle(&mut h, "I", 30.0);
+    traded_30(before, verges(&h));
 }
 
 /// A height for a channel the graph draws no row for changes nothing; one past a row's limits

@@ -385,7 +385,8 @@ impl<'a> Graph<'a> {
     }
 
     /// The whole graph's height, lanes and time axis included; the space left in the `Ui` by
-    /// default.
+    /// default. Where the traces at their least leave the lanes less than their heights, the lanes
+    /// give way, down to 24 points each, and take their heights again as the graph grows.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
         self
@@ -463,15 +464,16 @@ impl<'a> Graph<'a> {
     /// (`ViewState::heights`); on by default. In a graph of a fixed height, which `height` gives
     /// or the traces take from the space left, a trace's handle trades height with the row below
     /// it, so the total holds, and a last trace has none; a lane's sets its own height, and the
-    /// traces take up the difference.
+    /// traces take up the difference. Where the lanes give way (`height`), a handle moved keeps
+    /// each lane at the height it is drawn.
     pub fn row_handles(mut self, on: bool) -> Self {
         self.handles = on;
         self
     }
 
-    /// The least height the graph takes, in points: its rows' least, the time axis, the key of
-    /// the roles, and the band of marker labels where the first row is a lane. It draws this tall
-    /// where `height`, or the space left, is less.
+    /// The least height the graph takes, in points: its rows' least, a lane's 24 in a graph of a
+    /// fixed height, the time axis, the key of the roles, and the band of marker labels where the
+    /// first row is a lane. It draws this tall where `height`, or the space left, is less.
     pub fn least_height(&self, ctx: &egui::Context) -> f32 {
         let label_row = (ctx.fonts_mut(|f| f.row_height(&self.palette.labels)) + 2.0).ceil();
         self.plan(label_row, &self.viewer.facts()).least
@@ -1108,7 +1110,7 @@ impl Graph<'_> {
             Some(Row::Trace(_)) => 0.0,
             _ => marker_band,
         };
-        let rows: f32 = sized.iter().map(Sized::floor).sum();
+        let rows = rows::least(&sized, self.fixed());
         Plan {
             order,
             sized,
@@ -1748,6 +1750,13 @@ impl Graph<'_> {
         let heights = &mut self.state.heights;
         let before = heights.clone();
         let mine = channel(layout.order[i]);
+        // A lane drawn shorter than its height, giving way to the traces' floors, is held where
+        // it is drawn, so that the edge a handle moves follows the pointer.
+        for (j, r) in plan.sized.iter().enumerate() {
+            if !r.trace && r.set.is_some_and(|set| set > from[j] + 0.01) {
+                heights.insert(channel(layout.order[j]), from[j]);
+            }
+        }
         match (room, plan.sized[i].trace, to) {
             (_, false, None) | (None, true, None) => _ = heights.remove(&mine),
             (_, false, Some(to)) | (None, true, Some(to)) => {

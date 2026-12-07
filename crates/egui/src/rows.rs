@@ -77,8 +77,9 @@ pub(crate) fn limits(trace: bool) -> RangeInclusive<f32> {
 
 /// Each row's height. A lane takes the height set, or `LANE_HEIGHT`. Within `room`, the traces
 /// share what the lanes leave, in proportion to the heights set, an unset trace as much as the
-/// unset ones share equally, and each at least its floor. With no room, a trace takes the height
-/// set or its least.
+/// unset ones share equally, and each at least its floor. Where the traces at their floors leave
+/// the lanes too little, the lanes give way, each in proportion to what it holds above 24, down
+/// to 24. With no room, a trace takes the height set or its least.
 pub(crate) fn heights(rows: &[Sized], room: Option<f32>) -> Vec<f32> {
     let mut out: Vec<f32> = rows.iter().map(Sized::floor).collect();
     let Some(room) = room else {
@@ -90,8 +91,18 @@ pub(crate) fn heights(rows: &[Sized], room: Option<f32>) -> Vec<f32> {
         return out;
     };
     let traces: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].trace).collect();
-    let lanes: f32 = (rows.iter().filter(|r| !r.trace)).map(Sized::floor).sum();
-    let space = room - lanes;
+    let lanes = || (0..rows.len()).filter(|&i| !rows[i].trace);
+    let floors: f32 = traces.iter().map(|&i| rows[i].floor()).sum();
+    let over = lanes().map(|i| out[i]).sum::<f32>() + floors - room;
+    if over > 0.0 {
+        let least = *LANE_LIMITS.start();
+        let above: f32 = lanes().map(|i| out[i] - least).sum();
+        let k = (over / above).min(1.0);
+        for i in lanes() {
+            out[i] -= (out[i] - least) * k;
+        }
+    }
+    let space = room - lanes().map(|i| out[i]).sum::<f32>();
     let set: f32 = traces.iter().filter_map(|&i| rows[i].set).sum();
     let unset = traces.iter().filter(|&&i| rows[i].set.is_none()).count();
     let share = (space - set) / unset.max(1) as f32;
@@ -121,6 +132,17 @@ pub(crate) fn heights(rows: &[Sized], room: Option<f32>) -> Vec<f32> {
         }
     }
     out
+}
+
+/// The least the rows take: each row's floor, but a lane's 24 where they share a fixed room,
+/// since the lanes give way to the traces' floors there.
+pub(crate) fn least(rows: &[Sized], fixed: bool) -> f32 {
+    (rows.iter())
+        .map(|r| match (fixed, r.trace) {
+            (true, false) => *LANE_LIMITS.start(),
+            _ => r.floor(),
+        })
+        .sum()
 }
 
 /// The heights row `i`, now `heights[i]`, can take. With no room, its kind's limits. In a graph
@@ -160,8 +182,8 @@ pub(crate) fn reach(heights: &[f32], rows: &[Sized], i: usize, room: Option<f32>
 
 /// The heights after row `i` is given `to`, held to its `reach`. In a graph whose rows share
 /// `room`, a trace trades with the row below, so the total holds, and a lane takes its height
-/// from the traces, which share what the lanes leave as `heights` shares it; with no room, row `i`
-/// alone changes.
+/// from the traces, which share what the lanes leave as `heights` shares it, the other lanes held
+/// at `heights` where they give way; with no room, row `i` alone changes.
 pub(crate) fn resized(
     heights: &[f32],
     rows: &[Sized],
@@ -179,6 +201,9 @@ pub(crate) fn resized(
         }
         (Some(room), false) => {
             let mut set = rows.to_vec();
+            for j in (0..rows.len()).filter(|&j| !rows[j].trace) {
+                set[j].set = Some(heights[j]);
+            }
             set[i].set = Some(a);
             out = self::heights(&set, Some(room));
         }
@@ -327,5 +352,51 @@ mod tests {
         );
         // Alone, a row takes the height, held to its limits.
         assert_eq!(resized(&now, &rows, 0, 500.0, None), [400.0, 200.0, 24.0]);
+    }
+
+    #[test]
+    fn lanes_give_way_to_the_traces_floors_in_proportion_to_what_they_hold_above_24() {
+        let [t, ..] = verge();
+        let rows = [t, lane(Some(400.0)), lane(Some(200.0)), lane(None)];
+        assert_eq!(heights(&rows, Some(1400.0)), [776.0, 400.0, 200.0, 24.0]);
+        // At 600 the trace's 40 leaves the lanes 560 of their 624: the 376 and 176 they hold
+        // above 24 give the 64 between them, in proportion.
+        let squeezed = heights(&rows, Some(600.0));
+        let given = [400.0 - squeezed[1], 200.0 - squeezed[2]];
+        assert_eq!((squeezed[0], squeezed[3]), (40.0, 24.0), "{squeezed:?}");
+        assert!((given[0] + given[1] - 64.0).abs() < 1e-3, "{squeezed:?}");
+        assert!(
+            (given[0] / given[1] - 376.0 / 176.0).abs() < 1e-3,
+            "{squeezed:?}"
+        );
+        // With no room even for every lane at 24, the lanes take 24 and the trace its floor.
+        assert_eq!(heights(&rows, Some(100.0)), [40.0, 24.0, 24.0, 24.0]);
+    }
+
+    #[test]
+    fn the_least_of_rows_sharing_a_fixed_room_counts_each_lane_at_24() {
+        let rows = [trace(None), lane(Some(400.0)), lane(None)];
+        assert_eq!(least(&rows, true), 112.0 + 24.0 + 24.0);
+        assert_eq!(least(&rows, false), 112.0 + 400.0 + 24.0);
+    }
+
+    #[test]
+    fn a_lane_giving_way_moves_by_what_its_handle_gives_it_and_the_others_hold() {
+        let [t, ..] = verge();
+        let rows = [t, lane(Some(400.0)), lane(Some(400.0)), lane(Some(400.0))];
+        let now = heights(&rows, Some(900.0));
+        assert!((now[1] - 860.0 / 3.0).abs() < 1e-3, "{now:?}");
+        // It can't grow: the trace is at its floor, and the others take the rest.
+        let (lo, hi) = reach(&now, &rows, 1, Some(900.0));
+        assert!(lo == 24.0 && (hi - now[1]).abs() < 1e-3, "{hi}");
+        let new = resized(&now, &rows, 1, now[1] - 30.0, Some(900.0));
+        let moved: Vec<f32> = new.iter().zip(&now).map(|(a, b)| a - b).collect();
+        assert!(
+            (moved[0] - 30.0).abs() < 1e-3
+                && (moved[1] + 30.0).abs() < 1e-3
+                && moved[2].abs() < 1e-3
+                && moved[3].abs() < 1e-3,
+            "{now:?} to {new:?}"
+        );
     }
 }
