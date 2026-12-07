@@ -385,6 +385,37 @@ fn kept_settings_leave_the_files_other_keys() {
     assert!(crate::kept::<Mine>(&path).is_err());
 }
 
+/// A settings file that is a link, as a dotfiles folder makes it, stays one: the file it leads to
+/// takes the keys, beside the keys it held.
+#[cfg(unix)]
+#[test]
+fn keeping_through_a_link_keeps_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("dotfiles").join("settings.json");
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, r#"{"face": "night"}"#).unwrap();
+    let link = dir.path().join("config").join("settings.json");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let mine = Mine {
+        width: 800,
+        fitted: true,
+    };
+    crate::keep(&link, &mine).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    let file: serde_json::Value = serde_json::from_slice(&std::fs::read(&target).unwrap()).unwrap();
+    assert_eq!(
+        file,
+        serde_json::json!({"face": "night", "width": 800, "fitted": true})
+    );
+    assert_eq!(crate::kept::<Mine>(&link).unwrap(), mine);
+}
+
 /// Held still, egui's own animations finish at once as well as the window's.
 #[test]
 fn reduced_motion_stops_egui_animating_too() {

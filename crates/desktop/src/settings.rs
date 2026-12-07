@@ -20,7 +20,8 @@ pub fn kept<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
 /// Sets the keys `keys` serialises to in the JSON object at `path` and keeps every other key,
 /// making the file and its folder where there are none. A file that isn't a JSON object is left
 /// as it is, and is an error. The new file is written whole beside `path` and renamed over it, so
-/// a crash or a full disk while it is written leaves the old one as it was.
+/// a crash or a full disk while it is written leaves the old one as it was. A link is followed: the
+/// file it leads to takes the keys, and the link stays.
 pub fn keep<T: Serialize>(path: &Path, keys: &T) -> io::Result<()> {
     let mut settings = match std::fs::read(path) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
@@ -41,12 +42,17 @@ pub fn keep<T: Serialize>(path: &Path, keys: &T) -> io::Result<()> {
         ));
     };
     settings.extend(keys);
+    let path = match std::fs::canonicalize(path) {
+        Ok(resolved) => resolved,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_owned(),
+        Err(error) => return Err(error),
+    };
     let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
     let folder = folder.unwrap_or(Path::new("."));
     std::fs::create_dir_all(folder)?;
     let mut file = tempfile::NamedTempFile::new_in(folder)?;
     file.write_all(&serde_json::to_vec_pretty(&settings)?)?;
     file.as_file().sync_all()?;
-    file.persist(path)?;
+    file.persist(&path)?;
     Ok(())
 }
