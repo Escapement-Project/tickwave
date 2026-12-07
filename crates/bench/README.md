@@ -20,6 +20,9 @@ round of measurement on full-size captures:
 - the rows of summary kinds a crowded track draws among 100,000 summaries;
 - a frame of egui's graph, a decode's tracks and the paint of who drives each wire included, that
   paint also in the host's colour for each driver, zoomed out and in;
+- the same frame with AccessKit on, so each row's height handle and value scale gives its node;
+  three traces, each on its own scale, with the pointer resting on one; and the traces and lanes
+  interleaved, some with heights set;
 - the probe's reading with the pointer resting or moved.
 
 All of them run in about six minutes. From run to run a count moves by up to 0.2 % in egui's frames
