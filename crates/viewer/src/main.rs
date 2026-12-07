@@ -8,6 +8,7 @@ mod figures;
 mod lines;
 mod measurements;
 mod navigation;
+mod settings;
 mod sidecar;
 
 use std::io::{self, Write};
@@ -25,6 +26,7 @@ use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::panel::Export;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use navigation::{OpenAt, parse_window};
+use settings::Settings;
 use std::ops::Range;
 
 const APP_ID: &str = "io.github.escapement_project.Tickwave";
@@ -81,6 +83,8 @@ struct App {
     /// The day's palette and the night's.
     palettes: [Palette; 2],
     face: KeptFace,
+    /// The viewer's own settings, kept beside the face.
+    settings: Settings,
     capture: Option<Capture>,
     opening: Option<Opening>,
     dialog: Option<Dialog>,
@@ -97,15 +101,25 @@ impl App {
         desktop::install(ctx);
         desktop::follow_desktop_face(ctx);
         desktop::follow_desktop_motion(ctx);
+        let path = settings_path();
+        let (settings, error) = match path.as_deref().map(|p| (p, desktop::kept(p))) {
+            Some((_, Ok(settings))) => (settings, None),
+            Some((p, Err(error))) => (
+                Settings::default(),
+                Some(settings_problem("read", p, &error)),
+            ),
+            None => (Settings::default(), None),
+        };
         let mut app = Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
-            face: KeptFace::load(settings_path()),
+            face: KeptFace::load(path),
+            settings,
             capture: None,
             opening: None,
             dialog: None,
             saving: None,
             editor: None,
-            error: None,
+            error,
             notice: None,
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
@@ -122,6 +136,15 @@ impl App {
             );
         }
         app
+    }
+
+    /// Keeps the settings in their file; where it can't, they last until the window closes.
+    fn keep_settings(&mut self) {
+        if let Some(path) = settings_path()
+            && let Err(error) = desktop::keep(&path, &self.settings)
+        {
+            self.error = Some(settings_problem("keep", &path, &error));
+        }
     }
 
     fn open(&mut self, ctx: &Context, path: PathBuf, annotations: Option<PathBuf>, target: OpenAt) {
@@ -287,6 +310,14 @@ fn settings_path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("tickwave").join("tickwave-viewer.json"))
 }
 
+/// Why the settings in `path` could not be read or kept: `what` is "read" or "keep".
+fn settings_problem(what: &str, path: &Path, error: &io::Error) -> String {
+    format!(
+        "Could not {what} the settings in {}: {error}",
+        path.display()
+    )
+}
+
 fn temporary_at(path: &Path) -> io::Result<tempfile::NamedTempFile> {
     let parent = path
         .parent()
@@ -316,6 +347,8 @@ impl eframe::App for App {
                 }
                 let name = filename(&capture.path);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{name} · {TITLE}")));
+                let mut capture = capture;
+                capture.keep_fitted(self.settings.keep_values_fitted);
                 self.capture = Some(capture);
             }
             Err(error) => {
@@ -370,6 +403,10 @@ impl eframe::App for App {
                     ui.separator();
                     if let Some(capture) = &mut self.capture {
                         ui.add_enabled_ui(editor_closed, |ui| capture.controls(ui));
+                        if capture.fitted() != self.settings.keep_values_fitted {
+                            self.settings.keep_values_fitted = capture.fitted();
+                            self.keep_settings();
+                        }
                     } else {
                         ui.add_enabled_ui(false, |ui| {
                             let _ = ui.button("Channels");

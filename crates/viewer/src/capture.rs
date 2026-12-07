@@ -11,7 +11,7 @@ use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
 use escapement_tickwave_egui::view::{Answer, Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
     Cursors, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Shown, Strip, TraceState,
-    UNDER, ViewState, Viewer, Window,
+    UNDER, ViewState, Viewer, Window, Y,
 };
 
 use crate::annotation_edit::Editor;
@@ -63,6 +63,9 @@ pub struct Capture {
     length: i64,
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     press: Option<egui::Key>,
+    /// View → Keep values fitted: every trace fits the values in view, and no scale takes a
+    /// gesture.
+    fitted: bool,
     /// What the graph drew last, for the timing log: the window, each trace's value range, and
     /// where the plot lies.
     #[cfg(feature = "figures")]
@@ -243,6 +246,7 @@ impl Capture {
             navigation_problem: None,
             length,
             press: None,
+            fitted: false,
             #[cfg(feature = "figures")]
             drawn: String::new(),
         };
@@ -340,6 +344,7 @@ impl Capture {
         self.cursors = std::mem::take(&mut previous.cursors);
         self.measurements.open = previous.measurements.open;
         self.measurements.keep_room(&previous.measurements);
+        self.fitted = previous.fitted;
         self.traces.clone_from(&previous.traces);
         self.trace_order.clone_from(&previous.trace_order);
         self.lanes.clone_from(&previous.lanes);
@@ -496,7 +501,28 @@ impl Capture {
                     self.press = Some(key);
                 }
             }
+            ui.separator();
+            let mut fitted = self.fitted;
+            if ui.checkbox(&mut fitted, "Keep values fitted").clicked() {
+                self.keep_fitted(fitted);
+            }
         });
+    }
+
+    /// Whether every trace keeps its values fitted (View → Keep values fitted).
+    pub fn fitted(&self) -> bool {
+        self.fitted
+    }
+
+    /// On, every trace fits the values in view, and no scale takes a gesture; off, the gestures
+    /// come back and each trace stays fitted until the reader moves it.
+    pub fn keep_fitted(&mut self, on: bool) {
+        self.fitted = on;
+        if on {
+            for trace in &mut self.traces {
+                trace.y = Y::Fit;
+            }
+        }
     }
 
     /// Home fits the capture and each trace's whole range where nothing drawn before took it:
@@ -620,7 +646,8 @@ impl Capture {
                         .order(&self.order)
                         .cursors(&mut self.cursors)
                         .press(press)
-                        .motion(escapement_tickwave_desktop::motion(ui.ctx()));
+                        .motion(escapement_tickwave_desktop::motion(ui.ctx()))
+                        .value_gestures(!self.fitted);
                 if has_trace {
                     graph = graph.height(height - tracks - under);
                 }
@@ -861,7 +888,6 @@ mod tests {
     use super::*;
     use crate::lines::WAITING;
     use escapement_tickwave_egui::Progress;
-    use escapement_tickwave_egui::Y;
     use escapement_tickwave_egui::view::readouts::format_value;
     use std::fs;
     use std::ops::Range;
@@ -1928,6 +1954,82 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
                 (", as the recording has no decode record".into(), false),
             ]
         );
+    }
+
+    /// View → Keep values fitted fits every trace to the values in view and keeps it so: Fit the
+    /// whole capture and Home show the whole capture and leave the traces fitted, and the wheel
+    /// over a scale scrolls the rows, as over a lane's name. Turned off, each trace stays fitted
+    /// until the reader moves it, and the wheel over a scale zooms its values again.
+    #[test]
+    fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1000.0, 260.0);
+        let mut capture = energy(&ctx, size);
+        // One trace, so the rows run past the window and the wheel has them to scroll.
+        capture.traces.truncate(1);
+        capture.traces[0].y = Y::Fixed {
+            low: 3.29,
+            high: 3.30,
+        };
+        let take = |capture: &mut Capture, item: &str| {
+            for label in ["View", item] {
+                let nodes = drawn(capture, &ctx, size, vec![]);
+                let (_, at) = (nodes.iter())
+                    .find(|(l, _)| l.starts_with(label))
+                    .unwrap_or_else(|| panic!("{label} in {nodes:?}"));
+                for events in click(at.center()) {
+                    drawn(capture, &ctx, size, events);
+                }
+            }
+            drawn(capture, &ctx, size, vec![]);
+        };
+        let fitted = |capture: &Capture| capture.traces.iter().all(|t| t.y == Y::Fit);
+        take(&mut capture, "Keep values fitted");
+        assert!(capture.fitted());
+        assert!(fitted(&capture), "{:?}", capture.traces);
+        let mut again = energy(&ctx, size);
+        again.restore_view(&ctx, &mut capture);
+        assert!(again.fitted(), "the same recording opened again");
+        take(&mut capture, "Fit the whole capture");
+        assert_eq!(capture.state.window, ViewState::default().window);
+        assert!(fitted(&capture), "Fit the whole capture");
+        capture.state.window = Window::At(480000..1920000);
+        drawn(&mut capture, &ctx, size, vec![home()]);
+        drawn(&mut capture, &ctx, size, vec![]);
+        assert_eq!(capture.state.window, ViewState::default().window);
+        assert!(fitted(&capture), "Home");
+        let wheel = |at: egui::Pos2| {
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -20.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let settle = |capture: &mut Capture, events| {
+            drawn(capture, &ctx, size, events);
+            let last = (0..30).map(|_| drawn(capture, &ctx, size, vec![])).last();
+            scales(last.unwrap())[0].1
+        };
+        let scale = settle(&mut capture, vec![]);
+        let on_scale = egui::pos2(scale.center().x, scale.top() + 20.0);
+        let scrolled = settle(&mut capture, wheel(on_scale));
+        assert!(
+            (scale.top() - scrolled.top() - 20.0).abs() < 0.5,
+            "{scale:?} to {scrolled:?}"
+        );
+        assert!(fitted(&capture), "the wheel over a scale");
+        take(&mut capture, "Keep values fitted");
+        assert!(!capture.fitted());
+        assert!(fitted(&capture), "turned off");
+        let on_scale = egui::pos2(scrolled.center().x, scrolled.top() + 20.0);
+        let still = settle(&mut capture, wheel(on_scale));
+        assert_eq!(still.top(), scrolled.top());
+        assert!(matches!(capture.traces[0].y, Y::Fixed { .. }));
     }
 
     fn tab() -> egui::Event {
