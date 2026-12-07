@@ -298,10 +298,7 @@ impl App {
 }
 
 fn write_export(path: &Path, text: &str) -> io::Result<()> {
-    let mut file = temporary_at(path)?;
-    file.write_all(text.as_bytes())?;
-    file.as_file().sync_all()?;
-    file.persist(path)?;
+    stage(path, text)?.persist(path)?;
     Ok(())
 }
 
@@ -323,6 +320,13 @@ fn temporary_at(path: &Path) -> io::Result<tempfile::NamedTempFile> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());
     tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))
+}
+
+fn stage(path: &Path, text: &str) -> io::Result<tempfile::NamedTempFile> {
+    let mut out = temporary_at(path)?;
+    out.write_all(text.as_bytes())?;
+    out.as_file().sync_all()?;
+    Ok(out)
 }
 
 impl eframe::App for App {

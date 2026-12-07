@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use escapement_tickwave_egui::view::format::{
@@ -92,7 +92,7 @@ impl Sidecar {
             if !metadata.is_file() {
                 return Err(io::Error::other("expected a regular sidecar file"));
             }
-            let out = stage(&self.path, hand)?;
+            let out = crate::stage(&self.path, hand)?;
             out.as_file().set_permissions(metadata.permissions())?;
             let current = Self::load(self.path.clone(), true).map_err(io::Error::other)?;
             if !current
@@ -129,10 +129,10 @@ impl Sidecar {
                     ));
                 }
                 if !same_or_missing(&include, text)? {
-                    includes.push((stage(&include, text)?, include, text));
+                    includes.push((crate::stage(&include, text)?, include, text));
                 }
             }
-            let out = stage(path, hand)?;
+            let out = crate::stage(path, hand)?;
             for (temp, include, text) in includes {
                 if let Err(error) = temp.persist_noclobber(&include)
                     && (error.error.kind() != io::ErrorKind::AlreadyExists
@@ -166,13 +166,6 @@ fn same_or_missing(path: &Path, text: &str) -> io::Result<bool> {
             path.display()
         ))),
     }
-}
-
-fn stage(path: &Path, text: &str) -> io::Result<tempfile::NamedTempFile> {
-    let mut out = crate::temporary_at(path)?;
-    out.write_all(text.as_bytes())?;
-    out.as_file().sync_all()?;
-    Ok(out)
 }
 
 fn read(path: &Path, remaining: usize) -> io::Result<String> {
