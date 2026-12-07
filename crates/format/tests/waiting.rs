@@ -582,3 +582,82 @@ fn a_cut_before_a_page_of_overview_blocks_due_is_repaired_with_the_page_first() 
     );
     repaired_before_its_first_page(&file, LEVEL);
 }
+
+/// E's first block, twice `block_bytes` edges closed by its promise past the rest, comes first;
+/// then `n` periods of `step` ticks of channel 0, `items` and then its promise each, in blocks of
+/// `block_bytes`; then the finish.
+fn ahead_of_e(
+    first: DeclaredChannel,
+    block_bytes: usize,
+    items: impl Fn(&mut Writer, i64),
+    n: i64,
+    step: i64,
+) -> Vec<u8> {
+    let far = n * step * 2;
+    let digital_first = matches!(first.data, DeclaredKind::Digital { .. });
+    let mut w = Writer::new(
+        declaration(vec![first, digital("E")]),
+        options().with_block_bytes(block_bytes),
+    )
+    .unwrap();
+    let edges = 2 * block_bytes as i64;
+    for e in 0..edges {
+        w.edge(1, far + e * 1_000 + (e * 7_919) % 997).unwrap();
+    }
+    w.promise_channel(1, far + edges * 1_000).unwrap();
+    let mut file = w.take_output();
+    for k in 0..n {
+        items(&mut w, k * step);
+        w.promise_channel(0, (k + 1) * step).unwrap();
+        file.extend(w.take_output());
+    }
+    let length = far + edges * 1_000 + 1_000_000;
+    let ends: Vec<i64> = match digital_first {
+        true => vec![length, length],
+        false => vec![length],
+    };
+    file.extend(w.finish(length, &ends, Finish::default()).unwrap().tail);
+    file
+}
+
+/// D's gaps, one a period, and V's breaks, one a sample, fill a list's first page when their
+/// first block closes; E's block runs past it. Cut before that page: repair closes the channel
+/// with a block to E's end and writes the page, and the file reads in order.
+#[test]
+fn a_cut_before_a_lists_page_due_is_repaired() {
+    let gaps = ahead_of_e(
+        digital("D"),
+        128 << 10,
+        |w, at| {
+            w.edge(0, at + 100).unwrap();
+            let gap = Gap {
+                from: at + 300,
+                to: at + 400,
+                level: true,
+            };
+            w.gap(0, gap).unwrap();
+            w.edge(0, at + 600).unwrap();
+        },
+        8_000,
+        1_000,
+    );
+    let breaks = ahead_of_e(
+        analog("V", 1),
+        8 << 10,
+        |w, at| {
+            w.run(0, at, 0).unwrap();
+            w.sample(0, (at / 10 % 256) as u64).unwrap();
+        },
+        10_000,
+        10,
+    );
+    // Each with the ticks channel 0's items span: E's block, kept, runs past them.
+    for (file, table, span) in [(gaps, GAPS, 8_000_000), (breaks, BREAKS, 100_000)] {
+        let r = repaired_before_its_first_page(&file, table);
+        assert_eq!(
+            r.header.channels[0].blocks, 2,
+            "the block kept, and the closing one"
+        );
+        assert!(r.header.length > span, "{}", r.header.length);
+    }
+}
