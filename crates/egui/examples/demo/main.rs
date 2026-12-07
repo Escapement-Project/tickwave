@@ -12,6 +12,10 @@
 //! them; a recording that stores no colour draws its trace in ink. The other colours and the fonts
 //! are the project's desktop face, from escapement-tickwave-desktop. The graph's probe reads the
 //! row under the pointer, and a sample its `under_range` flag is high at reads "under range".
+//! `--replay FILE` writes a finished recording again at its own pace, as its instrument wrote it,
+//! and shows it as it is written, as `--live` does. `--figures LOG` writes each frame's timing to
+//! LOG, and with `--replay` each batch's to LOG.batches, for the followed window's figures in
+//! crates/viewer/figures; `--pace` holds frames to 60 a second.
 //! `--trace FILE` writes every span as a Chrome trace, for Perfetto or chrome://tracing, and
 //! `--quit-after S` closes the window after S seconds. For measuring, `--window FROM..TO` opens at
 //! a window, in seconds, `--selection FROM..TO` selects a span, and `--repaint` draws every frame
@@ -32,6 +36,7 @@ mod live;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use clap::Parser;
 use escapement_tickwave_decode::recipe::Recipe;
@@ -51,8 +56,19 @@ use tracing_subscriber::util::SubscriberInitExt;
 #[derive(Parser)]
 struct Args {
     /// A finished recording to open.
-    #[arg(required_unless_present = "live")]
+    #[arg(required_unless_present_any = ["live", "replay"])]
     recording: Option<PathBuf>,
+    /// Write this finished recording again at its own pace and show it as it is written.
+    #[arg(long, conflicts_with_all = ["recording", "live"])]
+    replay: Option<PathBuf>,
+    /// Write each frame's timing here: when its `ui` began and ended, in microseconds from the
+    /// start, the frame before's CPU time as eframe measured it, less any `--pace` wait, in
+    /// microseconds, and the end of the extent of the answer the graph drew.
+    #[arg(long)]
+    figures: Option<PathBuf>,
+    /// Begin frames no sooner than a 60th of a second apart, as a display's refresh would.
+    #[arg(long)]
+    pace: bool,
     /// Record a synthetic capture at this many samples a second and show it as it is written.
     #[arg(long, conflicts_with = "recording")]
     live: Option<u64>,
@@ -132,6 +148,13 @@ struct Demo {
     first: Option<f64>,
     repaint: bool,
     live: Option<live::Live>,
+    figures: Option<std::io::BufWriter<std::fs::File>>,
+    /// When the demo started, which the figures count from, and how long `--pace` held the frame
+    /// before this one and this one, which eframe counts in its time.
+    epoch: Instant,
+    pace: bool,
+    held: [Duration; 2],
+    last: Option<Instant>,
 }
 
 impl Demo {
@@ -139,7 +162,16 @@ impl Demo {
         let ctx = &cc.egui_ctx;
         escapement_tickwave_desktop::install(ctx);
         let night = ctx.theme() == egui::Theme::Dark;
+        let epoch = Instant::now();
         let (viewer, live, follow) = match (&args.recording, args.live) {
+            _ if args.replay.is_some() => {
+                let path = args.replay.as_ref().expect("a replay");
+                let batches = (args.figures.as_ref()).map(|f| f.with_extension("batches"));
+                let (viewer, live) = live::replay(ctx, path, epoch, batches)?;
+                let timebase = viewer.recording(|r| r.timebase());
+                let span = LIVE_SPAN * (timebase.num() / timebase.den()) as i64;
+                (viewer, Some(live), Window::Follow { span })
+            }
             (_, Some(rate)) => {
                 let (viewer, live) = live::start(ctx, rate, args.seconds, args.from)?;
                 let timebase = viewer.recording(|r| r.timebase());
@@ -246,6 +278,16 @@ impl Demo {
             first: None,
             repaint: args.repaint,
             live,
+            figures: match &args.figures {
+                Some(p) => Some(std::io::BufWriter::new(
+                    std::fs::File::create(p).map_err(|e| format!("{}: {e}", p.display()))?,
+                )),
+                None => None,
+            },
+            epoch,
+            pace: args.pace,
+            held: [Duration::ZERO; 2],
+            last: None,
         })
     }
 
@@ -299,7 +341,22 @@ impl Demo {
 }
 
 impl eframe::App for Demo {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
+        let frame = Duration::from_secs_f64(1.0 / 60.0);
+        let held = match (self.pace, self.last) {
+            (true, Some(last)) => frame.saturating_sub(last.elapsed()),
+            _ => Duration::ZERO,
+        };
+        std::thread::sleep(held);
+        self.held = [self.held[1], held];
+        self.last = Some(Instant::now());
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let began = self.epoch.elapsed();
+        // The answer the graph is about to draw, read before it: one landing between is counted
+        // a frame late.
+        let extent = (self.viewer.answer()).and_then(|a| a.extent.clone());
         if self.repaint {
             ui.ctx().request_repaint();
         }
@@ -345,6 +402,16 @@ impl eframe::App for Demo {
                     .height(STRIP),
             );
         });
+        if let Some(out) = &mut self.figures {
+            use std::io::Write as _;
+            let cpu = (frame.info().cpu_usage).map_or(-1, |s| {
+                (f64::from(s) * 1e6) as i64 - self.held[0].as_micros() as i64
+            });
+            let end = extent.map_or(-1, |e| e.end);
+            let ended = self.epoch.elapsed();
+            let (began, ended) = (began.as_micros(), ended.as_micros());
+            let _ = writeln!(out, "{began} {ended} {cpu} {end}").and_then(|()| out.flush());
+        }
     }
 }
 
