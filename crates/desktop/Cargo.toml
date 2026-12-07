@@ -13,6 +13,7 @@ pollster = "1.0.3"
 rfd = "0.18"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.156"
+tempfile = "3.27.0"
 tracing = "0.1.44"
 
 # zbus and windows are the majors dark-light and eframe already build, so neither is built twice.
@@ -28,4 +29,3 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 
 [dev-dependencies]
 egui_kittest = "0.37"
-tempfile = "3.27.0"

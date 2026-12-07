@@ -337,6 +337,54 @@ fn keeping_a_face_leaves_the_files_other_settings() {
     );
 }
 
+/// An app's settings, two of its keys: `kept` and `keep` read and write them alone.
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Mine {
+    width: u32,
+    fitted: bool,
+}
+
+/// `keep` sets its keys in the settings file and leaves the file's other keys, making the file and
+/// its folder where there are none; `kept` reads them back, the defaults where there is no file or
+/// the file lacks a key. Neither takes a file that isn't JSON, and `keep` leaves a file that isn't a
+/// JSON object as it is.
+#[test]
+fn kept_settings_leave_the_files_other_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app").join("settings.json");
+    assert_eq!(crate::kept::<Mine>(&path).unwrap(), Mine::default());
+    let mine = Mine {
+        width: 800,
+        fitted: true,
+    };
+    crate::keep(&path, &mine).unwrap();
+    assert_eq!(crate::kept::<Mine>(&path).unwrap(), mine);
+
+    std::fs::write(&path, r#"{"face": "night", "width": 640}"#).unwrap();
+    assert_eq!(
+        crate::kept::<Mine>(&path).unwrap(),
+        Mine {
+            width: 640,
+            fitted: false
+        }
+    );
+    crate::keep(&path, &mine).unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        file,
+        serde_json::json!({"face": "night", "width": 800, "fitted": true})
+    );
+
+    for not in ["not json", "[1, 2]"] {
+        std::fs::write(&path, not).unwrap();
+        assert!(crate::keep(&path, &mine).is_err(), "{not}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), not);
+    }
+    std::fs::write(&path, "not json").unwrap();
+    assert!(crate::kept::<Mine>(&path).is_err());
+}
+
 /// Held still, egui's own animations finish at once as well as the window's.
 #[test]
 fn reduced_motion_stops_egui_animating_too() {

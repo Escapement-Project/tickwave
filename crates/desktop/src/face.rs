@@ -148,7 +148,7 @@ impl KeptFace {
     pub fn choose(&mut self, choice: FaceChoice) {
         self.kept.face = choice;
         if let Some(path) = &self.path
-            && let Err(error) = self.kept.save(path)
+            && let Err(error) = crate::keep(path, &self.kept)
         {
             tracing::warn!(
                 "cannot keep the face in {}: {error}. It lasts until the window closes.",
@@ -176,49 +176,12 @@ impl Default for KeptFace {
 
 impl Kept {
     fn load(path: &Path) -> Kept {
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Kept::default();
-            }
-            Err(error) => {
-                tracing::warn!(
-                    "cannot read {}: {error}. Using the defaults.",
-                    path.display()
-                );
-                return Kept::default();
-            }
-        };
-        serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+        crate::kept(path).unwrap_or_else(|error| {
             tracing::warn!(
                 "cannot read {}: {error}. Using the defaults.",
                 path.display()
             );
             Kept::default()
         })
-    }
-
-    /// Sets these keys in the file and keeps every other key, so the file can hold the app's other
-    /// settings too. A file that isn't a JSON object is left as it is.
-    fn save(&self, path: &Path) -> std::io::Result<()> {
-        let mut settings = match std::fs::read(path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(serde_json::Value::Object(settings)) => settings,
-                _ => {
-                    return Err(std::io::Error::other(
-                        "it holds something other than a JSON object, which is left as it is",
-                    ));
-                }
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
-            Err(error) => return Err(error),
-        };
-        if let serde_json::Value::Object(kept) = serde_json::to_value(self)? {
-            settings.extend(kept);
-        }
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(path, serde_json::to_vec_pretty(&settings)?)
     }
 }
