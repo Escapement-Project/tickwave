@@ -67,6 +67,10 @@ trace fitting it. The hint and a track grip's tooltip say the arrows in words wh
 lacks them. `Cursors::place_at` places a cursor at a tick, and `Graph::press` takes a key for the
 reader, as `tickwave-viewer`'s new View menu does with Fit the whole capture, Zoom in and Zoom out.
 
+A graph with decoded tracks stops drawing once its decoders have finished and nothing moves. Its
+tracks take clicks but not the focus: a click or a drag on them gives the plot the keys, and Tab
+passes over them.
+
 `escapement-tickwave-desktop` is the Escapement Project's face for its desktop apps in egui: the
 design tokens and fonts, egui's widgets set in them, a focus ring, following the desktop's day or
 night and its reduced-motion setting, a face the user keeps, and work and file dialogs that leave

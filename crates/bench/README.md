@@ -25,10 +25,10 @@ round of measurement on full-size captures:
   interleaved, some with heights set;
 - the probe's reading with the pointer resting or moved.
 
-All of them run in about six minutes. From run to run a count moves by up to 0.2 % in egui's frames
-and 0.1 % in repair, and by a few hundredths of a percent or less in the rest, so a change of a
-percent shows in every one. Confirm a change on full-size captures before you trust it: counts don't
-model the page cache, the other threads or the 2 ms bound on a writer's call.
+All of them run in about seven minutes. From run to run a count moves by up to 0.2 % in egui's
+frames and 0.1 % in repair, and by a few hundredths of a percent or less in the rest, so a change of
+a percent shows in every one. Confirm a change on full-size captures before you trust it: counts
+don't model the page cache, the other threads or the 2 ms bound on a writer's call.
 
 The browser's benchmark is a separate thing, in `bench/` at the repository's root.
 

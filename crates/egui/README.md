@@ -332,8 +332,8 @@ middle inside that range, zooms out to four times it, and zooms in no further th
 instrument's resolution. Until the graph's first answer gives the range, Home does nothing and the
 values in view stand in for it. A graph of lanes alone has no value scale.
 
-The plot is a Tab stop too, and a press on it gives it the focus. With the focus it takes the web
-view's keys:
+The plot is a Tab stop too, and a press on it or on a decode's tracks gives it the focus. The
+tracks aren't Tab stops themselves. With the focus it takes the web view's keys:
 
 - **Move.** ← and → move the window an eighth of its span, or half with Shift, kept inside the
   recording where it fits there. Held down, the window glides on as the key repeats.
@@ -363,9 +363,10 @@ cursor at a tick, as Enter does.
 
 A focused scale or plot takes its keys out of the input as the graph draws, so a host that answers
 Home itself reads it after the graph and presses it for the next frame (`Graph::press`), as the
-native viewer does. The graph draws no focus ring on the plot or a scale: draw one as for your other
-widgets. A host that scrolls with the wheel over the names column leaves out where `Graph::shown`
-says the scales lay (`Shown::scales`), as the native viewer does.
+native viewer does. The graph draws no focus ring on the plot, a scale or a row's height handle:
+draw one as for your other widgets. A handle's focus is its edge itself, a line, so a ring drawn
+round it hugs the edge. A host that scrolls with the wheel over the names column leaves out where
+`Graph::shown` says the scales lay (`Shown::scales`), as the native viewer does.
 
 Following a recording as it is written, a zoom by the wheel or a key keeps following at the new
 span, and a pan by a drag, the wheel or a key stops following, as a selection does.
