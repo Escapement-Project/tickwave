@@ -17,6 +17,12 @@
 //! host's own, as a host with role tokens draws them, so a row's stretches differ: over the 440
 //! reads (`coloured`), where the lanes draw solid, and over 40 of them (`zoomed_40`), where SWDIO
 //! draws its lines.
+//!
+//! And `rows_frame`, the plain frame with AccessKit on, as a screen reader or kittest turns it on,
+//! so each row's widgets give their nodes (`accesskit`); and the three traces V, I and P over the
+//! four lanes, each trace on its own value scale, with the pointer resting on I's scale
+//! (`scales`). Both draw as egui's graph has drawn since before it took rows' heights, so they run
+//! on a tree from before it too.
 use std::hint::black_box;
 use std::ops::Range;
 use std::sync::Arc;
@@ -28,7 +34,8 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::track::ROW;
 use escapement_tickwave_egui::{
-    Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Progress, ViewState, Viewer, Window,
+    Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Progress, TraceState, ViewState,
+    Viewer, Window,
 };
 use escapement_tickwave_view::{Cache, Recording};
 use gungraun::prelude::*;
@@ -46,6 +53,9 @@ struct Host {
     palette: Palette,
     rect: Rect,
     pointer: Option<Pos2>,
+    /// The traces V, I and P on scales of their own, where the host draws them, in place of I's
+    /// alone.
+    traces: Option<Vec<TraceState>>,
 }
 
 fn frame(host: &mut Host) -> egui::FullOutput {
@@ -56,6 +66,7 @@ fn frame(host: &mut Host) -> egui::FullOutput {
         palette,
         rect,
         pointer,
+        traces,
     } = host;
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 900.0))),
@@ -66,13 +77,11 @@ fn frame(host: &mut Host) -> egui::FullOutput {
         ..RawInput::default()
     };
     ctx.run_ui(input, |ui| {
-        *rect = ui
-            .add(
-                Graph::new(viewer, state, palette, 1)
-                    .lanes(&[4, 5, 6, 7])
-                    .motion(false),
-            )
-            .rect;
+        let graph = match traces {
+            Some(traces) => Graph::traces(viewer, state, palette, traces),
+            None => Graph::new(viewer, state, palette, 1),
+        };
+        *rect = ui.add(graph.lanes(&[4, 5, 6, 7]).motion(false)).rect;
     })
 }
 
@@ -107,6 +116,7 @@ fn landed(capture: Capture) -> Host {
         state,
         rect: Rect::NOTHING,
         pointer: None,
+        traces: None,
     };
     settle(&mut host);
     host
@@ -276,6 +286,7 @@ fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
             state,
             rect: Rect::NOTHING,
             pointer: None,
+            traces: None,
         },
         decode,
         state: DecodeState::default(),
@@ -376,9 +387,44 @@ fn decoded_roles(mut d: Decoded) -> Decoded {
     d
 }
 
+/// `landed`'s, with AccessKit on.
+fn accessible(capture: Capture) -> Host {
+    let mut host = landed(capture);
+    host.ctx.enable_accesskit();
+    for _ in 0..5 {
+        frame(&mut host);
+    }
+    host
+}
+
+/// The three traces over the four lanes, their answer landed, and the pointer resting on I's
+/// scale, in the names column halfway down the traces.
+fn scaled(capture: Capture) -> Host {
+    let mut host = landed(capture);
+    host.traces = Some([0, 1, 8].map(TraceState::new).to_vec());
+    settle(&mut host);
+    let r = host.rect;
+    host.pointer = Some(Pos2::new(
+        r.left() + 20.0,
+        r.top() + (r.height() - 120.0) / 2.0,
+    ));
+    for _ in 0..5 {
+        frame(&mut host);
+    }
+    host
+}
+
+#[library_benchmark]
+#[bench::accesskit(args = (Capture::Verge,), setup = accessible)]
+#[bench::scales(args = (Capture::Verge,), setup = scaled)]
+fn rows_frame(mut host: Host) -> Host {
+    black_box(frame(&mut host));
+    host
+}
+
 library_benchmark_group!(
     name = egui_graph,
-    benchmarks = [graph_frame, decoded_frame, decoded_roles]
+    benchmarks = [graph_frame, decoded_frame, decoded_roles, rows_frame]
 );
 
 main!(

@@ -36,6 +36,10 @@ name = "egui"
 harness = false
 
 [[bench]]
+name = "egui_rows"
+harness = false
+
+[[bench]]
 name = "decode"
 harness = false
 
