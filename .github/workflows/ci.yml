@@ -1,7 +1,8 @@
 # The test suites, on every push to main and every pull request: the Rust workspace, the browser
-# build with its unit and browser tests and the converter with its viewer, and each fuzz target over
-# its seeds. A release runs it first (release.yml). The tests that need web/fixtures-local or
-# web/dev/vendor skip here, and the fuzz targets only replay their seeds.
+# build with its unit and browser tests and the converter with its viewer, each fuzz target over its
+# seeds, and the copies of the design system's files. A release runs it first (release.yml). The
+# tests that need web/fixtures-local or web/dev/vendor skip here, and the fuzz targets only replay
+# their seeds.
 name: ci
 
 on:
@@ -125,6 +126,36 @@ jobs:
             web/playwright-report
             web/test-results
           if-no-files-found: ignore
+
+  # The copies of the design system's files, against a fresh build of the site repository's main:
+  # the desktop crate's tokens and fonts, and the site's tokens, fonts, marks and shared files.
+  design:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: tickwave
+
+      - uses: actions/checkout@v7
+        with:
+          repository: Escapement-Project/escapement-project.github.io
+          path: escapement-project.github.io
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - working-directory: escapement-project.github.io
+        run: |
+          uv run design/build.py --check \
+            ../tickwave/crates/desktop/src/tokens.rs ../tickwave/crates/desktop/fonts/*.ttf \
+            ../tickwave/crates/desktop/fonts/*-OFL.txt \
+            ../tickwave/site/tokens.css ../tickwave/site/fonts/* ../tickwave/site/favicon-tickwave.ico \
+            ../tickwave/site/dial.svg ../tickwave/site/tickwave.svg ../tickwave/site/tickwave-mark.json \
+            ../tickwave/site/base.css ../tickwave/site/header.html ../tickwave/site/footer.html \
+            ../tickwave/site/face.js ../tickwave/site/header.js ../tickwave/site/copy.js \
+            ../tickwave/site/mark.js ../tickwave/site/doc.css ../tickwave/site/doc.js \
+            ../tickwave/site/search.js
 
   # After the web job has uploaded the generated annotations, whether or not its tests then pass.
   fuzz:
