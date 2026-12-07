@@ -1,10 +1,10 @@
-use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui;
+use escapement_tickwave_desktop::rfd::AsyncFileDialog;
+use escapement_tickwave_desktop::{Pending, Role, Stopped, picker, text};
 use escapement_tickwave_egui::Viewer;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
 use escapement_tickwave_format::annotations::{self, Time};
@@ -15,7 +15,7 @@ use crate::capture::{Capture, filename};
 use crate::sidecar::Sidecar;
 
 pub enum Editor {
-    Loading(Receiver<Result<Document, String>>),
+    Loading(Pending<Result<Document, String>>),
     Ready(Box<Document>),
     Failed(String),
 }
@@ -35,7 +35,9 @@ pub struct Document {
     selected_id: Option<String>,
     problem: Option<String>,
     notice: Option<String>,
-    pending: Option<Receiver<Result<Outcome, String>>>,
+    pending: Option<Pending<Result<Outcome, String>>>,
+    /// A Save a copy dialog that is open, and what to write where it says.
+    dialog: Option<(Pending<Option<PathBuf>>, Output)>,
     confirm_discard: bool,
     confirm_remove: bool,
 }
@@ -66,10 +68,10 @@ impl Editor {
         channels: Vec<ChannelInfo>,
         selected_id: Option<String>,
     ) -> Self {
-        match background(ctx, "load annotations", move || {
+        match Pending::spawn(ctx, "load annotations", move || {
             Document::open(capture, viewer, sidecar, span, channels, selected_id)
         }) {
-            Ok(receiver) => Self::Loading(receiver),
+            Ok(pending) => Self::Loading(pending),
             Err(error) => Self::Failed(error.to_string()),
         }
     }
@@ -80,14 +82,14 @@ impl Editor {
         frame: &eframe::Frame,
         close: &mut bool,
     ) -> Option<Capture> {
-        if let Self::Loading(receiver) = self {
-            match receiver.try_recv() {
-                Ok(Ok(doc)) => *self = Self::Ready(Box::new(doc)),
-                Ok(Err(error)) => *self = Self::Failed(error),
-                Err(TryRecvError::Disconnected) => {
+        if let Self::Loading(pending) = self {
+            match pending.poll() {
+                Some(Ok(Ok(doc))) => *self = Self::Ready(Box::new(doc)),
+                Some(Ok(Err(error))) => *self = Self::Failed(error),
+                Some(Err(Stopped)) => {
                     *self = Self::Failed("The annotation reader stopped.".into());
                 }
-                Err(TryRecvError::Empty) => {}
+                None => {}
             }
         }
         let mut reloaded = None;
@@ -102,7 +104,7 @@ impl Editor {
             .show(ctx, |ui| {
                 ui.set_width(size.x);
                 ui.set_height(size.y);
-                ui.heading("Edit annotations");
+                ui.label(text(Role::Title, "Edit annotations"));
                 match self {
                     Self::Loading(_) => {
                         ui.label("Reading the sidecar…");
@@ -188,15 +190,18 @@ impl Document {
             problem: None,
             notice: None,
             pending: None,
+            dialog: None,
             confirm_discard: false,
             confirm_remove: false,
         })
     }
 
     fn show(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame, close: &mut bool) {
+        self.poll_dialog(ui.ctx());
         ui.add(egui::Label::new(self.baseline.path.display().to_string()).truncate());
         let dirty = self.draft.as_ref().is_some_and(Draft::changed);
-        ui.add_enabled_ui(self.pending.is_none(), |ui| {
+        let idle = self.pending.is_none() && self.dialog.is_none();
+        ui.add_enabled_ui(idle, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(!dirty, egui::Button::new("New annotation"))
@@ -238,7 +243,7 @@ impl Document {
                         ] {
                             if ui.button(label).clicked() {
                                 ui.close();
-                                let mut dialog = rfd::FileDialog::new()
+                                let mut dialog = AsyncFileDialog::new()
                                     .set_parent(frame)
                                     .set_title(label.trim_end_matches('…'))
                                     .set_file_name(match output {
@@ -255,8 +260,12 @@ impl Document {
                                 if let Some(parent) = source.parent() {
                                     dialog = dialog.set_directory(parent);
                                 }
-                                if let Some(path) = dialog.save_file() {
-                                    self.write(ui.ctx(), path, output);
+                                match picker::save_file(ui.ctx(), dialog) {
+                                    Ok(picked) => self.dialog = Some((picked, output)),
+                                    Err(error) => {
+                                        self.problem =
+                                            Some(format!("Could not show the file dialog: {error}"))
+                                    }
                                 }
                                 break;
                             }
@@ -330,6 +339,20 @@ impl Document {
         } else if let Some(notice) = &self.notice {
             ui.add(egui::Label::new(notice).truncate())
                 .on_hover_text(notice);
+        }
+    }
+
+    fn poll_dialog(&mut self, ctx: &egui::Context) {
+        let Some(picked) = self.dialog.as_ref().and_then(|(picked, _)| picked.poll()) else {
+            return;
+        };
+        let Some((_, output)) = self.dialog.take() else {
+            return;
+        };
+        match picked {
+            Ok(Some(path)) => self.write(ctx, path, output),
+            Ok(None) => {}
+            Err(Stopped) => self.problem = Some("The file dialog stopped.".into()),
         }
     }
 
@@ -441,7 +464,7 @@ impl Document {
         let hand = self.hand.clone();
         self.problem = None;
         self.notice = None;
-        match background(ctx, "validate annotations", move || {
+        match Pending::spawn(ctx, "validate annotations", move || {
             let hand = edit::edit(&hand, &op).map_err(message)?;
             baseline.check_size(&hand)?;
             viewer
@@ -459,7 +482,7 @@ impl Document {
                 selected,
             })
         }) {
-            Ok(receiver) => self.pending = Some(receiver),
+            Ok(pending) => self.pending = Some(pending),
             Err(error) => self.problem = Some(error.to_string()),
         }
     }
@@ -473,7 +496,7 @@ impl Document {
         let worker_ctx = ctx.clone();
         self.problem = None;
         self.notice = None;
-        match background(ctx, "write annotations", move || {
+        match Pending::spawn(ctx, "write annotations", move || {
             baseline.check_size(&hand)?;
             viewer
                 .recording(|r| r.check_sidecar(&hand, &baseline.included()))
@@ -518,13 +541,15 @@ impl Document {
                 }
             }
         }) {
-            Ok(receiver) => self.pending = Some(receiver),
+            Ok(pending) => self.pending = Some(pending),
             Err(error) => self.problem = Some(error.to_string()),
         }
     }
 
     fn poll(&mut self) -> Option<Capture> {
-        match self.pending.as_ref()?.try_recv() {
+        let outcome = self.pending.as_ref()?.poll()?;
+        self.pending = None;
+        match outcome {
             Ok(Ok(Outcome::Saved(capture))) => return Some(*capture),
             Ok(Ok(Outcome::Copied(path))) => {
                 self.notice = Some(format!("Saved {}", path.display()))
@@ -541,12 +566,8 @@ impl Document {
                 self.confirm_remove = false;
             }
             Ok(Err(problem)) => self.problem = Some(problem),
-            Err(TryRecvError::Disconnected) => {
-                self.problem = Some("The annotation writer stopped.".into())
-            }
-            Err(TryRecvError::Empty) => return None,
+            Err(Stopped) => self.problem = Some("The annotation writer stopped.".into()),
         }
-        self.pending = None;
         None
     }
 }
@@ -771,22 +792,6 @@ fn time_value(text: &str, original: Option<&Time>) -> Option<Time> {
 
 fn message(error: impl std::fmt::Display) -> String {
     error.to_string()
-}
-
-fn background<T: Send + 'static>(
-    ctx: &egui::Context,
-    name: &str,
-    run: impl FnOnce() -> T + Send + 'static,
-) -> io::Result<Receiver<T>> {
-    let (send, receive) = mpsc::channel();
-    let ctx = ctx.clone();
-    std::thread::Builder::new()
-        .name(name.into())
-        .spawn(move || {
-            let _ = send.send(run());
-            ctx.request_repaint();
-        })?;
-    Ok(receive)
 }
 
 #[cfg(test)]

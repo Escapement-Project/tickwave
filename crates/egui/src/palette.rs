@@ -92,6 +92,34 @@ impl Palette {
     }
 }
 
+/// The Escapement Project's desktop face, as its apps draw the graph: the face's colours, the
+/// figures in its figures role and the labels in its code role, and the rest as `from_visuals`
+/// gives it, the opacities and the line weight the web's. `dark` is a face whose page is darker
+/// than its ink. The trace takes the recording's stored colour. The fonts are the ones
+/// `escapement_tickwave_desktop::install` adds, which the host installs before drawing.
+#[cfg(feature = "face")]
+impl From<&escapement_tickwave_desktop::Face> for Palette {
+    fn from(face: &escapement_tickwave_desktop::Face) -> Self {
+        use escapement_tickwave_desktop::Role;
+        let light = |c: Color32| egui::Rgba::from(c).intensity();
+        let mut p = Self::from_visuals(&if light(face.page) < light(face.ink) {
+            Visuals::dark()
+        } else {
+            Visuals::light()
+        });
+        p.surface = face.surface;
+        p.hair = face.hair;
+        p.ink = face.ink;
+        p.ink_2 = face.ink_2;
+        p.attention_fill = face.attention_fill;
+        p.attention_ink = face.attention_ink;
+        p.wash = face.wash();
+        p.figures = Role::Figures.font();
+        p.labels = Role::Code.font();
+        p
+    }
+}
+
 /// `a` mixed into `b`, `a` making up `share` of it, as CSS's `color-mix(in srgb, ...)` does.
 pub(crate) fn mix(a: Color32, b: Color32, share: f32) -> Color32 {
     let channel =
@@ -102,4 +130,47 @@ pub(crate) fn mix(a: Color32, b: Color32, share: f32) -> Color32 {
         channel(a.b(), b.b()),
         channel(a.a(), b.a()),
     )
+}
+
+#[cfg(all(test, feature = "face"))]
+mod tests {
+    use egui::{Color32, FontFamily};
+    use escapement_tickwave_desktop::{DAY, NIGHT};
+
+    use super::Palette;
+
+    /// The faces as `site/tokens.css` states them, read by hand: the day's surface and ink, the
+    /// night's, and `--wash`, `color-mix(in srgb, var(--ink) 12%, transparent)`: the face's own ink
+    /// at 12 % alpha, premultiplied as egui keeps colours. The opacities and line weight are the
+    /// web's.
+    #[test]
+    fn a_face_gives_the_palette_its_colours_and_the_webs_opacities() {
+        let (day, night) = (Palette::from(&DAY), Palette::from(&NIGHT));
+        assert_eq!(day.surface, Color32::from_rgb(0xee, 0xf4, 0xf6));
+        assert_eq!(day.ink, Color32::from_rgb(0x11, 0x17, 0x1d));
+        assert_eq!(night.surface, Color32::from_rgb(0x15, 0x1b, 0x21));
+        assert_eq!(night.ink, Color32::from_rgb(0xe6, 0xeb, 0xee));
+        // The trace is left to a recording's stored colour, on the face's own.
+        assert_eq!((day.trace, day.dark), (None, false));
+        assert_eq!((night.trace, night.dark), (None, true));
+        let wash = |ink: [u8; 3]| {
+            let [r, g, b] = ink.map(|c| (f32::from(c) * 0.12).round() as u8);
+            Color32::from_rgba_premultiplied(r, g, b, (255.0f32 * 0.12).round() as u8)
+        };
+        assert_eq!(day.wash, wash([0x11, 0x17, 0x1d]));
+        assert_eq!(night.wash, wash([0xe6, 0xeb, 0xee]));
+        for p in [&day, &night] {
+            assert_eq!(
+                (p.pale, p.fill, p.shade, p.line_weight),
+                (0.35, 1.0, 0.12, 1.5)
+            );
+            assert_eq!(p.figures.size, 12.0);
+            assert_eq!(
+                p.figures.family,
+                FontFamily::Name("MartianMono-SemiExpanded-Medium.ttf".into())
+            );
+            assert_eq!(p.labels.size, 12.0);
+            assert_eq!(p.labels.family, FontFamily::Monospace);
+        }
+    }
 }

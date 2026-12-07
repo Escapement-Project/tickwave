@@ -6,16 +6,16 @@ mod capture;
 mod measurements;
 mod navigation;
 mod sidecar;
-mod style;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use annotation_edit::Editor;
 use capture::{Capture, filename};
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
+use escapement_tickwave_desktop::rfd::AsyncFileDialog;
+use escapement_tickwave_desktop::{self as desktop, KeptFace, Pending, Role, Stopped, picker};
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::panel::Export;
 use escapement_tickwave_egui::view::time::TimeSpec;
@@ -46,25 +46,56 @@ struct Args {
 struct Opening {
     path: PathBuf,
     replace_annotations: bool,
-    result: Receiver<Result<Capture, String>>,
+    result: Pending<Result<Capture, String>>,
+}
+
+/// A file dialog that is open, and what its answer is for.
+enum Dialog {
+    Open(Pending<Option<PathBuf>>),
+    Annotations {
+        capture: PathBuf,
+        picked: Pending<Option<PathBuf>>,
+    },
+    Export {
+        export: Export,
+        picked: Pending<Option<PathBuf>>,
+    },
+}
+
+impl Dialog {
+    fn picked(&self) -> &Pending<Option<PathBuf>> {
+        match self {
+            Dialog::Open(picked)
+            | Dialog::Annotations { picked, .. }
+            | Dialog::Export { picked, .. } => picked,
+        }
+    }
 }
 
 struct App {
+    /// The day's palette and the night's.
     palettes: [Palette; 2],
+    face: KeptFace,
     capture: Option<Capture>,
     opening: Option<Opening>,
-    saving: Option<Receiver<Result<(), String>>>,
+    dialog: Option<Dialog>,
+    saving: Option<Pending<Result<(), String>>>,
     editor: Option<Editor>,
     error: Option<String>,
     notice: Option<String>,
 }
 
 impl App {
-    fn new(ctx: &Context, args: Args) -> Result<Self, String> {
+    fn new(ctx: &Context, args: Args) -> Self {
+        desktop::install(ctx);
+        desktop::follow_desktop_face(ctx);
+        desktop::follow_desktop_motion(ctx);
         let mut app = Self {
-            palettes: style::install(ctx)?,
+            palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
+            face: KeptFace::default(),
             capture: None,
             opening: None,
+            dialog: None,
             saving: None,
             editor: None,
             error: None,
@@ -81,28 +112,22 @@ impl App {
                 },
             );
         }
-        Ok(app)
+        app
     }
 
     fn open(&mut self, ctx: &Context, path: PathBuf, annotations: Option<PathBuf>, target: OpenAt) {
         let replace_annotations = self.capture.is_some() && annotations.is_some();
-        let (send, result) = mpsc::channel();
         let worker_path = path.clone();
         let worker_ctx = ctx.clone();
         self.error = None;
         self.notice = None;
-        match std::thread::Builder::new()
-            .name("tickwave open".into())
-            .spawn(move || {
-                let result =
-                    Capture::open(&worker_ctx, worker_path, annotations).map(|mut capture| {
-                        capture.open_at(&worker_ctx, target);
-                        capture
-                    });
-                let _ = send.send(result);
-                worker_ctx.request_repaint();
-            }) {
-            Ok(_) => {
+        match Pending::spawn(ctx, "tickwave open", move || {
+            Capture::open(&worker_ctx, worker_path, annotations).map(|mut capture| {
+                capture.open_at(&worker_ctx, target);
+                capture
+            })
+        }) {
+            Ok(result) => {
                 self.opening = Some(Opening {
                     path,
                     replace_annotations,
@@ -113,40 +138,48 @@ impl App {
         }
     }
 
-    fn pick(&mut self, ui: &Ui, frame: &eframe::Frame) {
-        let mut dialog = rfd::FileDialog::new()
-            .set_parent(frame)
-            .set_title("Open a tickwave capture")
-            .add_filter("tickwave capture", &["tickwave"]);
-        if let Some(parent) = self
+    /// The folder a dialog starts in: the open capture's.
+    fn folder(&self, dialog: AsyncFileDialog) -> AsyncFileDialog {
+        match self
             .capture
             .as_ref()
             .and_then(|capture| capture.path.parent())
         {
-            dialog = dialog.set_directory(parent);
-        }
-        if let Some(path) = dialog.pick_file() {
-            self.open(ui.ctx(), path, None, OpenAt::default());
+            Some(parent) => dialog.set_directory(parent),
+            None => dialog,
         }
     }
 
-    fn pick_annotations(&mut self, ui: &Ui, frame: &eframe::Frame) {
-        let Some(capture) = &self.capture else { return };
-        let mut dialog = rfd::FileDialog::new()
+    fn ask(&mut self, dialog: io::Result<Dialog>) {
+        match dialog {
+            Ok(dialog) => self.dialog = Some(dialog),
+            Err(why) => self.error = Some(format!("Could not show the file dialog: {why}")),
+        }
+    }
+
+    fn pick(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        let dialog = AsyncFileDialog::new()
+            .set_parent(frame)
+            .set_title("Open a tickwave capture")
+            .add_filter("tickwave capture", &["tickwave"]);
+        let picked = picker::pick_file(ctx, self.folder(dialog));
+        self.ask(picked.map(Dialog::Open));
+    }
+
+    fn pick_annotations(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        let Some(capture) = self.capture.as_ref().map(|capture| capture.path.clone()) else {
+            return;
+        };
+        let dialog = AsyncFileDialog::new()
             .set_parent(frame)
             .set_title("Open annotations for this capture")
             .add_filter("Annotation sidecar", &["toml"]);
-        if let Some(parent) = capture.path.parent() {
-            dialog = dialog.set_directory(parent);
-        }
-        let path = capture.path.clone();
-        if let Some(sidecar) = dialog.pick_file() {
-            self.open(ui.ctx(), path, Some(sidecar), OpenAt::default());
-        }
+        let picked = picker::pick_file(ctx, self.folder(dialog));
+        self.ask(picked.map(|picked| Dialog::Annotations { capture, picked }));
     }
 
     fn save_export(&mut self, ctx: &Context, frame: &eframe::Frame, export: Export) {
-        let mut dialog = rfd::FileDialog::new()
+        let mut dialog = AsyncFileDialog::new()
             .set_parent(frame)
             .set_title("Save decoded data")
             .set_file_name(export.filename);
@@ -155,44 +188,55 @@ impl App {
         } else {
             dialog.add_filter("Text", &["txt"])
         };
-        if let Some(parent) = self
-            .capture
-            .as_ref()
-            .and_then(|capture| capture.path.parent())
-        {
-            dialog = dialog.set_directory(parent);
-        }
-        let Some(path) = dialog.save_file() else {
+        let picked = picker::save_file(ctx, self.folder(dialog));
+        self.ask(picked.map(|picked| Dialog::Export { export, picked }));
+    }
+
+    fn poll_dialog(&mut self, ctx: &Context) {
+        let Some(picked) = self.dialog.as_ref().and_then(|d| d.picked().poll()) else {
             return;
         };
-        let (send, receive) = mpsc::channel();
-        let ctx = ctx.clone();
-        let worker = std::thread::Builder::new()
-            .name("tickwave export".into())
-            .spawn(move || {
-                let result = write_export(&path, &export.text)
-                    .map_err(|why| format!("Could not save {}: {why}", filename(&path)));
-                let _ = send.send(result);
-                ctx.request_repaint();
-            });
-        match worker {
-            Ok(_) => {
+        let Some(dialog) = self.dialog.take() else {
+            return;
+        };
+        let path = match picked {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(Stopped) => {
+                self.error = Some("The file dialog stopped.".into());
+                return;
+            }
+        };
+        match dialog {
+            Dialog::Open(_) => self.open(ctx, path, None, OpenAt::default()),
+            Dialog::Annotations { capture, .. } => {
+                self.open(ctx, capture, Some(path), OpenAt::default())
+            }
+            Dialog::Export { export, .. } => self.export(ctx, path, export),
+        }
+    }
+
+    fn export(&mut self, ctx: &Context, path: PathBuf, export: Export) {
+        match Pending::spawn(ctx, "tickwave export", move || {
+            write_export(&path, &export.text)
+                .map_err(|why| format!("Could not save {}: {why}", filename(&path)))
+        }) {
+            Ok(saving) => {
                 self.error = None;
-                self.saving = Some(receive);
+                self.saving = Some(saving);
             }
             Err(why) => self.error = Some(format!("Could not start the export: {why}")),
         }
     }
 
     fn poll_export(&mut self) {
-        let Some(saving) = &self.saving else { return };
-        match saving.try_recv() {
+        let Some(saved) = self.saving.as_ref().and_then(Pending::poll) else {
+            return;
+        };
+        match saved {
             Ok(Ok(())) => {}
             Ok(Err(problem)) => self.error = Some(problem),
-            Err(TryRecvError::Disconnected) => {
-                self.error = Some("The export writer stopped.".into())
-            }
-            Err(TryRecvError::Empty) => return,
+            Err(Stopped) => self.error = Some("The export writer stopped.".into()),
         }
         self.saving = None;
     }
@@ -215,12 +259,14 @@ fn temporary_at(path: &Path) -> io::Result<tempfile::NamedTempFile> {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.face.wear(ctx);
         self.poll_export();
+        self.poll_dialog(ctx);
         let Some(opening) = &self.opening else { return };
-        let result = match opening.result.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("The file reader stopped".into()),
+        let result = match opening.result.poll() {
+            Some(Ok(result)) => result,
+            None => return,
+            Some(Err(Stopped)) => Err("The file reader stopped".into()),
         };
         match result {
             Ok(capture) => {
@@ -257,6 +303,8 @@ impl eframe::App for App {
                 .map(|file| file.path().to_owned())
         });
         let editor_closed = self.editor.is_none();
+        // No other file can open while one is opening or a dialog is open.
+        let idle = self.opening.is_none() && self.dialog.is_none();
         let shortcut = editor_closed && ui.input_mut(|input| input.consume_shortcut(&OPEN));
         let ctx = ui.ctx().clone();
         let mut pick = false;
@@ -271,12 +319,12 @@ impl eframe::App for App {
                 ui.horizontal_wrapped(|ui| {
                     let shortcut_text = ctx.format_shortcut(&OPEN);
                     pick = ui
-                        .add_enabled(self.opening.is_none(), egui::Button::new("Open…"))
+                        .add_enabled(idle, egui::Button::new("Open…"))
                         .on_hover_text(shortcut_text)
                         .clicked();
                     pick_annotations = ui
                         .add_enabled(
-                            self.capture.is_some() && self.opening.is_none(),
+                            self.capture.is_some() && idle,
                             egui::Button::new("Open annotations…"),
                         )
                         .clicked();
@@ -320,18 +368,19 @@ impl eframe::App for App {
                     }
                 });
             });
-        if self.opening.is_none() && self.editor.is_none() {
+        if idle && self.editor.is_none() {
             if let Some(path) = dropped {
                 self.open(&ctx, path, None, OpenAt::default());
             } else if pick || shortcut {
-                self.pick(ui, frame);
+                self.pick(&ctx, frame);
             } else if pick_annotations {
-                self.pick_annotations(ui, frame);
+                self.pick_annotations(&ctx, frame);
             }
         }
+        let idle = self.opening.is_none() && self.dialog.is_none();
 
         if let Some(capture) = &mut self.capture
-            && capture.annotation_panel(ui, self.opening.is_none() && self.editor.is_none())
+            && capture.annotation_panel(ui, idle && self.editor.is_none())
         {
             self.editor = Some(capture.edit_annotations(&ctx));
             self.notice = None;
@@ -341,15 +390,13 @@ impl eframe::App for App {
             .frame(egui::Frame::new().fill(palette.surface).inner_margin(16))
             .show(ui, |ui| {
                 if let Some(capture) = &mut self.capture {
-                    capture.enable_export(
-                        self.saving.is_none() && self.opening.is_none() && self.editor.is_none(),
-                    );
+                    capture.enable_export(self.saving.is_none() && idle && self.editor.is_none());
                     capture.show(ui, palette);
                 } else {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                         ui.add_space((ui.available_height() - 50.0).max(0.0) / 2.0);
                         if self.opening.is_none() {
-                            ui.heading("Open a capture");
+                            ui.label(desktop::text(Role::Title, "Open a capture"));
                             ui.label("Drop a .tickwave file here or choose Open.");
                         }
                     });
@@ -371,8 +418,9 @@ impl eframe::App for App {
                 self.editor = None;
             }
         }
-        style::focus_ring(&ctx, palette.ink);
+        desktop::focus_ring(&ctx);
         if self.saving.is_none()
+            && self.dialog.is_none()
             && let Some(export) = self.capture.as_mut().and_then(Capture::take_export)
         {
             self.save_export(&ctx, frame, export);
@@ -380,10 +428,15 @@ impl eframe::App for App {
     }
 }
 
+/// tickwave's app icon, the design tokens' 128 px rendering.
+fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../icons/tickwave-128.png"))
+        .expect("the icon is a PNG; tests::the_icon_decodes checks it")
+}
+
 fn main() -> eframe::Result {
     let args = Args::parse();
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../icons/tickwave-128.png"))
-        .expect("the bundled icon is a PNG");
+    let icon = icon();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id(APP_ID)
@@ -397,13 +450,20 @@ fn main() -> eframe::Result {
     eframe::run_native(
         TITLE,
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, args)?))),
+        Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, args)))),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_icon_decodes() {
+        let icon = icon();
+        assert_eq!((icon.width, icon.height), (128, 128));
+        assert_eq!(icon.rgba.len(), 128 * 128 * 4);
+    }
 
     #[test]
     fn export_replaces_a_file_and_cleans_up_if_the_rename_fails() {

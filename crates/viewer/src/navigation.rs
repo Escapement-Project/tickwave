@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui;
+use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::format::{annotations::Citation, model::Ratio};
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_time, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
@@ -251,7 +251,7 @@ pub enum Destination {
 enum List {
     #[default]
     Idle,
-    Loading(Receiver<Result<Catalog, String>>),
+    Loading(Pending<Result<Catalog, String>>),
     Ready(Catalog),
     Failed(String),
 }
@@ -279,27 +279,21 @@ impl Navigation {
         if !matches!(self.list, List::Idle) {
             return;
         }
-        let (send, receive) = mpsc::channel();
-        let ctx = ctx.clone();
-        self.list = match std::thread::Builder::new()
-            .name("tickwave annotations".into())
-            .spawn(move || {
-                let _ = send.send(Catalog::read(&viewer));
-                ctx.request_repaint();
-            }) {
-            Ok(_) => List::Loading(receive),
-            Err(error) => List::Failed(error.to_string()),
-        };
+        self.list =
+            match Pending::spawn(ctx, "tickwave annotations", move || Catalog::read(&viewer)) {
+                Ok(pending) => List::Loading(pending),
+                Err(error) => List::Failed(error.to_string()),
+            };
     }
 
     pub fn poll(&mut self) {
-        let List::Loading(receive) = &self.list else {
+        let List::Loading(pending) = &self.list else {
             return;
         };
-        let result = match receive.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("The annotation reader stopped.".into()),
+        let result = match pending.poll() {
+            Some(Ok(result)) => result,
+            None => return,
+            Some(Err(Stopped)) => Err("The annotation reader stopped.".into()),
         };
         self.list = match result {
             Ok(catalog) => List::Ready(catalog),

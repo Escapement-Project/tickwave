@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use egui::{self, RichText};
+use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::probe::{self, PulseFigures};
 use escapement_tickwave_egui::view::readouts::format_value;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording, Resolution};
@@ -14,7 +14,7 @@ pub const HEIGHT: f32 = 126.0;
 pub struct Measurements {
     pub open: bool,
     request: Option<Request>,
-    job: Option<Job>,
+    job: Option<Pending<Vec<Row>>>,
     rows: Vec<Row>,
     problem: Option<String>,
 }
@@ -31,17 +31,6 @@ type Row = Result<Reading, Error>;
 enum Reading {
     Analog([String; 3]),
     Digital(Option<PulseFigures>),
-}
-
-struct Job {
-    receive: Receiver<Vec<Row>>,
-    cancel: Arc<AtomicBool>,
-}
-
-impl Drop for Job {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
-    }
 }
 
 impl Measurements {
@@ -62,19 +51,19 @@ impl Measurements {
             self.rows.clear();
             self.problem = None;
             if let Some(job) = &self.job {
-                job.cancel.store(true, Ordering::Relaxed);
+                job.cancel();
             }
         }
 
         // Wait for cancellation before starting another reader. Rapid clicks and channel
         // changes can only leave one worker reading the file.
         if let Some(job) = &self.job {
-            match job.receive.try_recv() {
-                Ok(rows) if self.request.is_some() => self.rows = rows,
-                Err(TryRecvError::Disconnected) if self.request.is_some() => {
+            match job.poll() {
+                Some(Ok(rows)) if self.request.is_some() => self.rows = rows,
+                Some(Err(Stopped)) if self.request.is_some() => {
                     self.problem = Some("The measurement reader stopped.".into());
                 }
-                Err(TryRecvError::Empty) => return,
+                None => return,
                 _ => {}
             }
             self.job = None;
@@ -87,7 +76,7 @@ impl Measurements {
             b,
             channels: channels.collect(),
         };
-        match request.start(ctx.clone(), Arc::clone(viewer)) {
+        match request.start(ctx, Arc::clone(viewer)) {
             Ok(job) => self.job = Some(job),
             Err(error) => self.problem = Some(error.to_string()),
         }
@@ -159,29 +148,22 @@ impl Measurements {
 }
 
 impl Request {
-    fn start(&self, ctx: egui::Context, viewer: Arc<Viewer>) -> std::io::Result<Job> {
-        let (send, receive) = mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let running = Arc::clone(&cancel);
+    fn start(
+        &self,
+        ctx: &egui::Context,
+        viewer: Arc<Viewer>,
+    ) -> std::io::Result<Pending<Vec<Row>>> {
         let request = self.clone();
-        let worker = std::thread::Builder::new()
-            .name("tickwave cursor measurements".into())
-            .spawn(move || {
-                // A failed reader may disconnect the channel. Wake the UI in that case too.
-                let _wake = Repaint(ctx);
-                let send = send;
-                let rows = viewer.recording(|recording| {
-                    request
-                        .channels
-                        .iter()
-                        .take_while(|_| !running.load(Ordering::Relaxed))
-                        .map(|&channel| request.read(recording, channel, &running))
-                        .collect()
-                });
-                let _ = send.send(rows);
-            })?;
-        drop(worker);
-        Ok(Job { receive, cancel })
+        Pending::cancellable(ctx, "tickwave cursor measurements", move |cancel| {
+            viewer.recording(|recording| {
+                request
+                    .channels
+                    .iter()
+                    .take_while(|_| !cancel.load(Ordering::Relaxed))
+                    .map(|&channel| request.read(recording, channel, cancel))
+                    .collect()
+            })
+        })
     }
 
     fn read(&self, recording: &Recording, channel: usize, cancel: &AtomicBool) -> Row {
@@ -210,14 +192,6 @@ impl Request {
             format!("{name}  {}", display.as_deref().unwrap_or("—"))
         });
         Ok(Reading::Analog(values))
-    }
-}
-
-struct Repaint(egui::Context);
-
-impl Drop for Repaint {
-    fn drop(&mut self) {
-        self.0.request_repaint();
     }
 }
 

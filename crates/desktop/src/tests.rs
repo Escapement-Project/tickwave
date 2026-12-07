@@ -1,0 +1,210 @@
+use std::path::Path;
+
+use egui::{Context, Theme, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+
+use crate::style::contrast;
+use crate::{
+    DAY, FOCUS_WIDTH, FaceChoice, KeptFace, NIGHT, focus_ring, install, set_desktop_face,
+    set_motion,
+};
+
+/// The face installed and held still: what a test sees must not depend on the frame it looks.
+fn still(ctx: &Context) {
+    install(ctx);
+    set_motion(ctx, false);
+}
+
+/// Focus is a ring of ink just outside the widget, drawn over everything on its layer, so it shows
+/// on a chosen button's ink fill as well as on an outline.
+#[test]
+fn the_focused_widget_has_an_ink_ring_outside_it() {
+    let mut h = Harness::builder()
+        .with_size(vec2(400.0, 200.0))
+        .with_context_setup(still)
+        .build_ui(|ui| {
+            ui.horizontal(|ui| {
+                let _ = ui.add(egui::Button::selectable(true, "Chosen"));
+                let _ = ui.button("Outline");
+            });
+            focus_ring(ui.ctx());
+        });
+    h.run_steps(2);
+    assert_eq!(h.ctx.theme(), Theme::Dark, "the harness starts at night");
+    let ink = NIGHT.ink;
+    let rings = |h: &Harness<'_>, around: egui::Rect| {
+        h.output()
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(rect)
+                    if rect.stroke.width == FOCUS_WIDTH
+                        && rect.stroke.color == ink
+                        && rect.rect.contains_rect(around)
+                        && rect.rect != around)
+            })
+            .count()
+    };
+    for label in ["Chosen", "Outline"] {
+        let around = h.get_by_label(label).rect();
+        assert_eq!(
+            rings(&h, around),
+            0,
+            "{label} has a ring before it has focus"
+        );
+        h.get_by_label(label).focus();
+        h.step();
+        h.step();
+        assert_eq!(rings(&h, around), 1, "{label} has no ring with focus");
+    }
+}
+
+#[test]
+fn every_colour_reads_on_what_it_is_drawn_on() {
+    for (face_name, face) in [("day", &DAY), ("night", &NIGHT)] {
+        // Words on a fill: an identity, the two statuses, an action, and something not ours.
+        for (name, on, ground) in [
+            ("lume's", face.on_lume, face.lume),
+            ("attention's", face.on_status, face.attention_fill),
+            ("fault's", face.on_status, face.fault_fill),
+            ("an action's", face.page, face.ink),
+            ("other firmware's", face.page, face.ink_2),
+        ] {
+            let ratio = contrast(on, ground);
+            assert!(
+                ratio >= 4.5,
+                "{face_name}: words on {name} fill are {ratio:.2}:1"
+            );
+        }
+        let pairs = [
+            // Page text on an ink fill: a selected row or choice.
+            ("page on ink", face.page, face.ink, 4.5),
+            // Text on the grounds: the page, the panels, notices and fields.
+            ("ink on page", face.ink, face.page, 7.0),
+            ("ink on surface", face.ink, face.surface, 7.0),
+            ("ink on raised", face.ink, face.raised, 7.0),
+            ("ink on sunken", face.ink, face.sunken, 7.0),
+            ("ink_2 on page", face.ink_2, face.page, 4.5),
+            ("ink_2 on surface", face.ink_2, face.surface, 4.5),
+            ("ink_2 on raised", face.ink_2, face.raised, 4.5),
+            // Status words in the panels and the log.
+            (
+                "attention_ink on surface",
+                face.attention_ink,
+                face.surface,
+                4.5,
+            ),
+            ("fault_ink on surface", face.fault_ink, face.surface, 4.5),
+            // Control outlines and the trace, against the panels and the plot.
+            ("rule on surface", face.rule, face.surface, 3.0),
+            ("rule on raised", face.rule, face.raised, 3.0),
+            (
+                "series_verge on surface",
+                face.series_verge,
+                face.surface,
+                3.0,
+            ),
+        ];
+        for (name, fore, back, least) in pairs {
+            let ratio = contrast(fore, back);
+            assert!(
+                ratio >= least,
+                "{face_name}: {name} is {ratio:.2}:1, under {least}:1"
+            );
+        }
+    }
+}
+
+/// A window that wears the face kept at `path`.
+fn kept(path: &Path) -> Harness<'static, KeptFace> {
+    Harness::builder().with_context_setup(still).build_ui_state(
+        |ui, kept: &mut KeptFace| {
+            kept.wear(ui.ctx());
+            ui.label("A face");
+        },
+        KeptFace::load(Some(path.to_owned())),
+    )
+}
+
+/// A face the user picks is worn at once and is the next window's, whatever the desktop says.
+/// Desktop hands the face back to the desktop.
+#[test]
+fn a_chosen_face_is_worn_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app").join("face.json");
+    let mut h = kept(&path);
+    h.run_steps(2);
+    assert_eq!(h.ctx.theme(), Theme::Dark, "the harness starts at night");
+    h.state_mut().choose(FaceChoice::Day);
+    h.run_steps(2);
+    assert_eq!(h.ctx.theme(), Theme::Light);
+
+    let mut next = kept(&path);
+    set_desktop_face(&next.ctx, Some(Theme::Dark));
+    next.run_steps(2);
+    assert_eq!(next.ctx.theme(), Theme::Light);
+
+    next.state_mut().choose(FaceChoice::Desktop);
+    next.run_steps(2);
+    assert_eq!(next.ctx.theme(), Theme::Dark);
+    set_desktop_face(&next.ctx, Some(Theme::Light));
+    next.run_steps(2);
+    assert_eq!(next.ctx.theme(), Theme::Light);
+}
+
+/// A kept face is read from the file Verge's window has always written, and a file the window
+/// cannot read gives way to the desktop's face rather than keep the window from opening.
+#[test]
+fn a_kept_face_reads_back_and_an_unreadable_one_gives_the_desktops() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("face.json");
+    std::fs::write(&path, "{\n  \"face\": \"night\"\n}").unwrap();
+    assert_eq!(
+        KeptFace::load(Some(path.clone())).choice(),
+        FaceChoice::Night
+    );
+    std::fs::write(&path, r#"{"face": "dusk"}"#).unwrap();
+    assert_eq!(KeptFace::load(Some(path)).choice(), FaceChoice::Desktop);
+}
+
+/// The face is one key of the app's settings file: keeping it leaves the others, and a file that
+/// isn't a JSON object is not overwritten.
+#[test]
+fn keeping_a_face_leaves_the_files_other_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    std::fs::write(&path, r#"{"face": "night", "window": {"width": 800}}"#).unwrap();
+    let mut kept = KeptFace::load(Some(path.clone()));
+    kept.choose(FaceChoice::Day);
+    let settings: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        settings,
+        serde_json::json!({"face": "day", "window": {"width": 800}})
+    );
+
+    std::fs::write(&path, "[1, 2]").unwrap();
+    let mut kept = KeptFace::load(Some(path.clone()));
+    kept.choose(FaceChoice::Night);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[1, 2]");
+    assert_eq!(
+        kept.choice(),
+        FaceChoice::Night,
+        "worn until the window closes"
+    );
+}
+
+/// Held still, egui's own animations finish at once as well as the window's.
+#[test]
+fn reduced_motion_stops_egui_animating_too() {
+    let ctx = Context::default();
+    set_motion(&ctx, false);
+    for theme in [Theme::Dark, Theme::Light] {
+        assert_eq!(ctx.style_of(theme).animation_time, 0.0);
+    }
+    assert!(!crate::motion(&ctx));
+    set_motion(&ctx, true);
+    assert!(ctx.global_style().animation_time > 0.0);
+    assert!(crate::motion(&ctx));
+}

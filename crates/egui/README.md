@@ -19,7 +19,9 @@ It draws with egui 0.37, so you build against that egui too. The `decode` featur
 decoders' tracks and the side panel ([Decoding](#decoding)). The `live` feature, on by default,
 follows a recording a writer in the same process is still writing ([A recording being
 written](#a-recording-being-written)). If you only open finished files, leave it out with
-`default-features = false`.
+`default-features = false`. The `face` feature adds a palette in the Escapement Project's desktop
+face ([The palette](#the-palette)); without it the crate depends on none of the project's tokens
+or fonts.
 
 ## The viewer
 
@@ -279,11 +281,15 @@ at each end of the window drags that end, at least one tick short of the other.
 Every colour, font, opacity and line weight comes from your `Palette`, and the crate has none of its
 own. Start from `Palette::from_visuals`, which takes the colours from your egui theme, as the web's
 elements take the system's colours on a page without tokens, and the web's opacities and line
-weight. Then set what your own tokens give. A `Palette` can't be built any other way, because a
-later version may add a field. `line_weight`, in points, draws the trace's lines and the lanes'
-levels and edges, 1.5 from `from_visuals`. verge keeps that weight and fills the colours and fonts
-from its design tokens. The demo reads the project's tokens from `site/tokens.css`, in the day and
-the night face.
+weight. Then set what your own tokens give. A `Palette` can't be written out field by field,
+because a later version may add a field. `line_weight`, in points, draws the trace's lines and the
+lanes' levels and edges, 1.5 from `from_visuals`. verge keeps that weight and fills the colours and
+fonts from its design tokens.
+
+With the `face` feature, `Palette::from(&Face)` takes a face of escapement-tickwave-desktop, the
+project's day or night: its colours, its figures and code fonts for the figures and labels, and
+`from_visuals`' opacities and line weight. Its fonts are the ones that crate's `install` adds, so
+install them before drawing. The demo and the native viewer draw with it.
 
 `trace` is the trace's colour and the lanes'. None, as `from_visuals` leaves it, takes the colour
 the recording stores ([ANNOTATIONS.md, "The stored view"](../../ANNOTATIONS.md#the-stored-view)) on
@@ -469,8 +475,8 @@ differ from the recording's tables, their order included, and not where the reco
 ## The demo
 
 ```sh
-cargo run --release -p escapement-tickwave-egui --features decode --example demo -- web/fixtures/energy.tickwave
-cargo run --release -p escapement-tickwave-egui --features decode --example demo -- --live 100000
+cargo run --release -p escapement-tickwave-egui --features decode,face --example demo -- web/fixtures/energy.tickwave
+cargo run --release -p escapement-tickwave-egui --features decode,face --example demo -- --live 100000
 ```
 
 A recording opens as its stored view says (above), its trace in its stored colour, else ink. The
@@ -493,11 +499,13 @@ beside the plot and the decoders' menu items (`Decode::menu`) in the ⋯ menu of
 The decoders' recipes are in `crates/decoders/recipes/`:
 
 ```sh
-cargo run --release -p escapement-tickwave-egui --features decode --example demo -- capture.tickwave --recipe crates/decoders/recipes/swd.toml
+cargo run --release -p escapement-tickwave-egui --features decode,face --example demo -- capture.tickwave --recipe crates/decoders/recipes/swd.toml
 ```
 
 `tests/shots.rs` renders the graph and the strip to PNG files through egui_kittest's wgpu
-renderer, in both faces: set `TICKWAVE_SHOTS` to a folder and run it with `--ignored`.
+renderer, in both faces: set `TICKWAVE_SHOTS` to a folder and run it with `--features face` and
+`--ignored`. It and `tests/probe_shots.rs` build only with `face`, and `tests/track.rs` with
+`decode` and `face`.
 `tests/probe_shots.rs` renders the probe's readings the same way, at the window sizes verge's
 tests use, over the 600 s recording the view core's `synth` example writes at 100,000 samples a
 second, named by `TICKWAVE_SYNTH`. `tests/probe_frames.rs` prints the probe's frame times and

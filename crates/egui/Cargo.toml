@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 egui = { version = "0.37.0", default-features = false }
 escapement-tickwave-decode = { version = "0.2.0", path = "../decode", default-features = false, optional = true }
+escapement-tickwave-desktop = { version = "0.2.0", path = "../desktop", optional = true }
 escapement-tickwave-present = { version = "0.2.0", path = "../present", optional = true }
 escapement-tickwave-view = { version = "0.2.0", path = "../view", default-features = false }
 tracing = "0.1.44"
@@ -33,7 +34,9 @@ default = ["live"]
 live = ["escapement-tickwave-view/live"]
 # Decode tracks: an analysis's items drawn under a graph.
 decode = ["dep:escapement-tickwave-decode", "escapement-tickwave-decode/record", "dep:escapement-tickwave-present"]
+# `Palette::from(&Face)`: the Escapement Project's desktop face, with its tokens and fonts.
+face = ["dep:escapement-tickwave-desktop"]
 
 [[example]]
 name = "demo"
-required-features = ["decode"]
+required-features = ["decode", "face"]

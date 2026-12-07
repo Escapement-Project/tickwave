@@ -3,15 +3,12 @@
 //! The shots add JTAG on tickwave's own JTAG capture, and cJTAG with JTAG on it where
 //! `TICKWAVE_SHOTS_CJTAG` names a recording of TCKC and TMSC.
 //!
-//!     TICKWAVE_SHOTS=DIR cargo test -p escapement-tickwave-egui --features decode --test track \
+//!     TICKWAVE_SHOTS=DIR cargo test -p escapement-tickwave-egui --features decode,face --test track \
 //!         -- --ignored
 //!
 //! writes the pictures to DIR, in the day and the night face.
 
-#![cfg(feature = "decode")]
-
-#[path = "../host/tokens.rs"]
-mod tokens;
+#![cfg(all(feature = "decode", feature = "face"))]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,11 +19,12 @@ use escapement_tickwave_decode::{
     AnalysisId, Host, Id, InputSpec, Ref, Schema, Span, Store, Tick, Value, name, wire::WireSource,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
+use escapement_tickwave_desktop::{DAY, NIGHT};
 use escapement_tickwave_egui::panel::{Analysis, Panel, PanelState};
 use escapement_tickwave_egui::track::{
     self, Density, Labels, Track, condition, decoder_roles, driver_paints,
 };
-use escapement_tickwave_egui::{DecodedPaint, Graph, ViewState, Viewer, Window};
+use escapement_tickwave_egui::{DecodedPaint, Graph, Palette, ViewState, Viewer, Window};
 use escapement_tickwave_view::cursor::timeline_map;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -272,7 +270,7 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
 struct Host2 {
     viewer: Option<Viewer>,
     state: ViewState,
-    face: tokens::Face,
+    face: Face,
     lanes: Vec<usize>,
     decoded: Vec<Decoded>,
     map: Mapping,
@@ -302,11 +300,29 @@ fn analyses(decoded: &[Decoded], map: Mapping) -> Vec<Analysis<'_>> {
         .collect()
 }
 
-/// A face whose levels are in `--series-verge`, as a page naming the series draws them.
-fn series_face(night: bool) -> tokens::Face {
-    let mut face = tokens::face(night).unwrap();
-    face.palette.trace = Some(tokens::colours(night).unwrap()("--series-verge").unwrap());
-    face
+/// A face's page, and the palette drawn on it.
+struct Face {
+    page: egui::Color32,
+    palette: Palette,
+}
+
+/// The desktop face whose levels are in `--series-verge`, as a page naming the series draws them.
+fn series_face(night: bool) -> Face {
+    let face = if night { &NIGHT } else { &DAY };
+    let mut palette = Palette::from(face);
+    palette.trace = Some(face.series_verge);
+    Face {
+        page: face.page,
+        palette,
+    }
+}
+
+fn theme(night: bool) -> egui::Theme {
+    if night {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    }
 }
 
 const SIZE: egui::Vec2 = egui::vec2(1280.0, 360.0);
@@ -347,32 +363,37 @@ fn harness(window: Window, case: Case) -> Harness<'static, Host2> {
         },
         timebase,
     };
-    let mut h = Harness::builder().with_size(size).wgpu().build_ui_state(
-        |ui, host: &mut Host2| {
-            ui.painter()
-                .rect_filled(ui.ctx().content_rect(), 0.0, host.face.page);
-            if host.panel.selected.is_none() {
-                draw(ui, host);
-                return;
-            }
-            ui.horizontal_top(|ui| {
-                let reserved = Panel::reserved(&host.panel, PANEL);
-                ui.vertical(|ui| {
-                    ui.set_width(ui.available_width() - reserved - ui.spacing().item_spacing.x);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_context_setup(escapement_tickwave_desktop::install)
+        .with_theme(theme(false))
+        .wgpu()
+        .build_ui_state(
+            |ui, host: &mut Host2| {
+                ui.painter()
+                    .rect_filled(ui.ctx().content_rect(), 0.0, host.face.page);
+                if host.panel.selected.is_none() {
                     draw(ui, host);
+                    return;
+                }
+                ui.horizontal_top(|ui| {
+                    let reserved = Panel::reserved(&host.panel, PANEL);
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width() - reserved - ui.spacing().item_spacing.x);
+                        draw(ui, host);
+                    });
+                    let analyses = analyses(&host.decoded, host.map);
+                    ui.add(Panel::new(
+                        &host.face.palette,
+                        &mut host.panel,
+                        &analyses,
+                        PANEL,
+                        host.timebase,
+                    ));
                 });
-                let analyses = analyses(&host.decoded, host.map);
-                ui.add(Panel::new(
-                    &host.face.palette,
-                    &mut host.panel,
-                    &analyses,
-                    PANEL,
-                    host.timebase,
-                ));
-            });
-        },
-        host,
-    );
+            },
+            host,
+        );
     let viewer = Viewer::open(&h.ctx, &path).unwrap();
     h.state_mut().viewer = Some(viewer);
     h
@@ -652,7 +673,7 @@ fn shoot_opened(dir: &Path, make: impl Fn() -> Case, views: &[(&str, Window)], o
         h.event(egui::Event::PointerGone);
         for night in [false, true] {
             h.state_mut().face = series_face(night);
-            h.ctx.set_visuals(tokens::visuals(&h.state().face));
+            h.ctx.set_theme(theme(night));
             h.step();
             h.step();
             let face = if night { "night" } else { "day" };
@@ -768,6 +789,8 @@ fn graph_frame_times() {
     let roles = decoder_roles(&decoded[0].schema);
     for (name, window) in zooms {
         let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.set_theme(theme(false));
         let viewer = Viewer::open(&ctx, &fixture()).unwrap();
         let mut state = ViewState::default();
         state.window = Window::At(window.clone());

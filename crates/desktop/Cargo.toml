@@ -1,0 +1,31 @@
+[package]
+name = "escapement-tickwave-desktop"
+version = "0.2.0"
+edition.workspace = true
+# The fonts in fonts/ are under the SIL Open Font License, each family's text beside its files.
+license = "(MIT OR Apache-2.0) AND OFL-1.1"
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
+pollster = "1.0.3"
+rfd = "0.18"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.156"
+tracing = "0.1.44"
+
+# zbus and windows are the majors dark-light and eframe already build, so neither is built twice.
+[target.'cfg(target_os = "linux")'.dependencies]
+dark-light = "3.0.0"
+zbus = "5"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["UI_ViewManagement"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace"] }
+
+[dev-dependencies]
+egui_kittest = "0.37"
+tempfile = "3.27.0"

@@ -1,7 +1,7 @@
 //! The egui renderer's demo: a recording in a `Graph` with a `Strip` under it.
 //!
-//!     cargo run --release -p escapement-tickwave-egui --features decode --example demo -- web/fixtures/energy.tickwave
-//!     cargo run --release -p escapement-tickwave-egui --features decode --example demo -- --live 100000
+//!     cargo run --release -p escapement-tickwave-egui --features decode,face --example demo -- web/fixtures/energy.tickwave
+//!     cargo run --release -p escapement-tickwave-egui --features decode,face --example demo -- --live 100000
 //!
 //! With `--live N` it records a synthetic capture at N samples a second, with V and I samples, a
 //! range flag, `under_range` and DIO lanes, as verge's energy captures have when they record DIO
@@ -9,13 +9,13 @@
 //! seconds and the demo reopens the recording finished; with `--from S` it starts S seconds in,
 //! written as fast as they can be. A recording's stored view (ANNOTATIONS.md, "The stored view")
 //! gives the channels drawn, the window it opens at and the trace's colour, as a page's view takes
-//! them; a recording that stores no colour draws its trace in ink. The other colours are the
-//! project's design tokens, from `site/tokens.css`. The graph's probe reads the row under the
-//! pointer, and a sample its `under_range` flag is high at reads "under range". `--trace FILE`
-//! writes every span as a Chrome trace, for Perfetto or chrome://tracing, and `--quit-after S`
-//! closes the window after S seconds. For measuring, `--window FROM..TO` opens at a window, in
-//! seconds, `--selection FROM..TO` selects a span, and `--repaint` draws every frame though nothing
-//! changes. As it exits, the demo logs its peak resident set, as Linux gives it.
+//! them; a recording that stores no colour draws its trace in ink. The other colours and the fonts
+//! are the project's desktop face, from escapement-tickwave-desktop. The graph's probe reads the
+//! row under the pointer, and a sample its `under_range` flag is high at reads "under range".
+//! `--trace FILE` writes every span as a Chrome trace, for Perfetto or chrome://tracing, and
+//! `--quit-after S` closes the window after S seconds. For measuring, `--window FROM..TO` opens at
+//! a window, in seconds, `--selection FROM..TO` selects a span, and `--repaint` draws every frame
+//! though nothing changes. As it exits, the demo logs its peak resident set, as Linux gives it.
 //!
 //! `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, through the
 //! reference decoders, and draws the decoded tracks under the graph with the side panel beside it.
@@ -23,14 +23,12 @@
 //! the recording's settings back (`Decode::menu`). `--decode` starts with nothing decoded, to add
 //! decoders there:
 //!
-//!     cargo run --release -p escapement-tickwave-egui --features decode --example demo -- \
+//!     cargo run --release -p escapement-tickwave-egui --features decode,face --example demo -- \
 //!         web/fixtures/identify-swd.tickwave --recipe crates/decoders/recipes/swd.toml
 //!
 //! A recording with no analog channel then draws its digital ones as lanes alone.
 
 mod live;
-#[path = "../../host/tokens.rs"]
-mod tokens;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -38,10 +36,11 @@ use std::sync::Arc;
 use clap::Parser;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_desktop::{DAY, NIGHT};
 use escapement_tickwave_egui::view::{Cache, ChannelKind, Recording};
 use escapement_tickwave_egui::{
-    BindFailure, Decode, DecodeOptions, DecodeState, Graph, Place, Strip, ViewState, Viewer,
-    Window, Y,
+    BindFailure, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Strip, ViewState,
+    Viewer, Window, Y,
 };
 use tracing::{error, info};
 use tracing_subscriber::Layer;
@@ -116,7 +115,8 @@ fn opening(path: PathBuf) -> impl Fn() -> Result<Arc<Recording>, BindFailure> + 
 struct Demo {
     viewer: Arc<Viewer>,
     state: ViewState,
-    faces: [tokens::Face; 2],
+    /// The day's palette and the night's.
+    palettes: [Palette; 2],
     night: bool,
     /// None draws the lanes alone.
     trace: Option<usize>,
@@ -135,14 +135,10 @@ struct Demo {
 }
 
 impl Demo {
-    fn new(
-        cc: &eframe::CreationContext<'_>,
-        args: &Args,
-        faces: [tokens::Face; 2],
-    ) -> Result<Self, String> {
+    fn new(cc: &eframe::CreationContext<'_>, args: &Args) -> Result<Self, String> {
         let ctx = &cc.egui_ctx;
+        escapement_tickwave_desktop::install(ctx);
         let night = ctx.theme() == egui::Theme::Dark;
-        ctx.set_visuals(tokens::visuals(&faces[usize::from(night)]));
         let (viewer, live, follow) = match (&args.recording, args.live) {
             (_, Some(rate)) => {
                 let (viewer, live) = live::start(ctx, rate, args.seconds, args.from)?;
@@ -238,7 +234,7 @@ impl Demo {
                 state.selection = args.selection.map(|(a, b)| tick(a)..tick(b));
                 state
             },
-            faces,
+            palettes: [Palette::from(&DAY), Palette::from(&NIGHT)],
             night,
             trace,
             flag,
@@ -261,8 +257,11 @@ impl Demo {
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if ui.toggle_value(&mut self.night, "Night").clicked() {
-                ui.ctx()
-                    .set_visuals(tokens::visuals(&self.faces[usize::from(self.night)]));
+                ui.ctx().set_theme(if self.night {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
             }
             ui.toggle_value(&mut self.state.select_mode, "Select");
             let mut fit = matches!(self.state.y, Y::Fit);
@@ -291,7 +290,7 @@ impl Demo {
             }
             if let Some(failure) = self.viewer.failure() {
                 ui.colored_label(
-                    self.faces[usize::from(self.night)].palette.attention_ink,
+                    self.palettes[usize::from(self.night)].attention_ink,
                     failure,
                 );
             }
@@ -316,13 +315,13 @@ impl eframe::App for Demo {
         }
         egui::Panel::top("controls").show(ui, |ui| self.controls(ui));
         let now = self.now();
-        let face = &self.faces[usize::from(self.night)];
+        let palette = &self.palettes[usize::from(self.night)];
         egui::CentralPanel::default().show(ui, |ui| {
             let tracks = (self.decode.as_ref()).map_or(0.0, |(d, _)| d.tracks_height());
             let height = ui.available_height() - STRIP - SPACE - tracks;
             let graph = match self.trace {
-                Some(trace) => Graph::new(&self.viewer, &mut self.state, &face.palette, trace),
-                None => Graph::lanes_only(&self.viewer, &mut self.state, &face.palette),
+                Some(trace) => Graph::new(&self.viewer, &mut self.state, palette, trace),
+                None => Graph::lanes_only(&self.viewer, &mut self.state, palette),
             }
             .flag(self.flag)
             .flag_word("under range")
@@ -340,7 +339,7 @@ impl eframe::App for Demo {
             }
             ui.add_space(SPACE);
             ui.add(
-                Strip::new(&self.viewer, &mut self.state, &face.palette)
+                Strip::new(&self.viewer, &mut self.state, palette)
                     .include_zero(true)
                     .now(now)
                     .height(STRIP),
@@ -375,13 +374,6 @@ fn main() -> std::process::ExitCode {
         ))
         .with(chrome)
         .init();
-    let faces = match (tokens::face(false), tokens::face(true)) {
-        (Ok(day), Ok(night)) => [day, night],
-        (Err(e), _) | (_, Err(e)) => {
-            error!("site/tokens.css: {e}");
-            return std::process::ExitCode::FAILURE;
-        }
-    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("tickwave")
@@ -391,7 +383,7 @@ fn main() -> std::process::ExitCode {
     let result = eframe::run_native(
         "tickwave demo",
         options,
-        Box::new(move |cc| Ok(Box::new(Demo::new(cc, &args, faces)?))),
+        Box::new(move |cc| Ok(Box::new(Demo::new(cc, &args)?))),
     );
     if let Some(peak) = peak_rss() {
         info!(peak, "peak resident set");

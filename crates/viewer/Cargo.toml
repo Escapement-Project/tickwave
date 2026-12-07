@@ -16,7 +16,7 @@ eframe = "0.37"
 egui = { version = "0.37", default-features = false }
 escapement-tickwave-decode = { version = "0.2.0", path = "../decode", default-features = false, features = ["recipe"] }
 escapement-tickwave-decoders = { version = "0.2.0", path = "../decoders", features = ["recipe"] }
-escapement-tickwave-egui = { path = "../egui", default-features = false, version = "0.2.0", features = ["decode"] }
+escapement-tickwave-desktop = { version = "0.2.0", path = "../desktop" }
+escapement-tickwave-egui = { path = "../egui", default-features = false, version = "0.2.0", features = ["decode", "face"] }
 escapement-tickwave-format = { version = "0.2.0", path = "../format", default-features = false, features = ["edit", "encode"] }
-rfd = "0.18.0"
 tempfile = "3.27.0"

@@ -2,7 +2,7 @@
 //! and the night face, rendered through egui_kittest's wgpu renderer:
 //!
 //!     TICKWAVE_SHOTS=DIR TICKWAVE_SYNTH=synth-600.tickwave \
-//!         cargo test -p escapement-tickwave-egui --test probe_shots -- --ignored
+//!         cargo test -p escapement-tickwave-egui --features face --test probe_shots -- --ignored
 //!
 //! `TICKWAVE_SYNTH` is crates/view/examples/synth.rs's recording at 100,000 samples a second over
 //! 600 s, with V and I samples, a range flag, `under_range` and DIO lanes, as verge's energy
@@ -12,8 +12,7 @@
 //! trace zoomed out, its columns spanning the row: the reading beside the row, under it with the
 //! DIO lanes, over the time axis with the I row alone.
 
-#[path = "../host/tokens.rs"]
-mod tokens;
+#![cfg(feature = "face")]
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -21,7 +20,8 @@ use std::time::Duration;
 
 use egui::{Pos2, Rect};
 use egui_kittest::Harness;
-use escapement_tickwave_egui::{Graph, Shown, Strip, ViewState, Viewer, Window};
+use escapement_tickwave_desktop::{DAY, NIGHT};
+use escapement_tickwave_egui::{Graph, Palette, Shown, Strip, ViewState, Viewer, Window};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
     SourceHeader,
@@ -45,7 +45,7 @@ const SIZES: [(f32, f32); 4] = [
 struct Host {
     viewer: Option<Viewer>,
     state: ViewState,
-    face: tokens::Face,
+    face: Face,
     trace: Option<usize>,
     flag: Option<usize>,
     lanes: Vec<usize>,
@@ -54,10 +54,29 @@ struct Host {
     shown: Option<Shown>,
 }
 
-fn face(night: bool) -> tokens::Face {
-    let mut face = tokens::face(night).unwrap();
-    face.palette.trace = Some(tokens::colours(night).unwrap()("--series-verge").unwrap());
-    face
+/// A face's page, and the palette drawn on it.
+struct Face {
+    page: egui::Color32,
+    palette: Palette,
+}
+
+/// The desktop face whose trace is in `--series-verge`, as a page naming the series draws it.
+fn face(night: bool) -> Face {
+    let face = if night { &NIGHT } else { &DAY };
+    let mut palette = Palette::from(face);
+    palette.trace = Some(face.series_verge);
+    Face {
+        page: face.page,
+        palette,
+    }
+}
+
+fn theme(night: bool) -> egui::Theme {
+    if night {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    }
 }
 
 fn harness(path: &Path, size: (f32, f32), window: Window) -> Harness<'static, Host> {
@@ -77,6 +96,8 @@ fn harness(path: &Path, size: (f32, f32), window: Window) -> Harness<'static, Ho
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(size.0, size.1))
+        .with_context_setup(escapement_tickwave_desktop::install)
+        .with_theme(theme(false))
         .wgpu()
         .build_ui_state(
             |ui, host: &mut Host| {
@@ -233,7 +254,7 @@ fn shoot(h: &mut Harness<'_, Host>, dir: &Path, name: &str, p: Pos2) {
     let size = h.ctx.content_rect().size();
     for night in [false, true] {
         h.state_mut().face = face(night);
-        h.ctx.set_visuals(tokens::visuals(&h.state().face));
+        h.ctx.set_theme(theme(night));
         h.step();
         h.step();
         let face = if night { "night" } else { "day" };

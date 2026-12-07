@@ -1,0 +1,30 @@
+//! The Escapement Project's face for its desktop apps in egui, tickwave's native viewer and Verge:
+//! the design tokens, the fonts, egui's widgets set in them, and the focus ring; the window
+//! following the desktop's day or night face and its reduced-motion setting, and a face the user
+//! keeps; and two pieces of plumbing both apps share, work on a thread of its own that the window
+//! polls, and a file dialog the window keeps drawing behind.
+//!
+//! [`install`] sets the fonts, the text styles and both faces' visuals; the window's theme then
+//! picks the face, `Theme::Light` the day and `Theme::Dark` the night, and [`face`] gives its
+//! colours. The fonts go in front of egui's own families, so egui's fonts stay as fallbacks for
+//! any glyph they lack. Every font is OFL 1.1, a fixed instance the tokens' build cuts, with its
+//! licence in `fonts/` and in [`FONT_LICENCES`].
+
+// A copy of the design tokens' generated file, kept byte for byte so that the site's
+// `design/build.py --check` can compare it.
+pub mod tokens;
+
+mod face;
+mod motion;
+mod pending;
+pub mod picker;
+mod style;
+#[cfg(test)]
+mod tests;
+
+pub use face::{FaceChoice, KeptFace, desktop_face, follow_desktop_face, set_desktop_face};
+pub use motion::{follow_desktop_motion, motion, set_motion};
+pub use pending::{Pending, Stopped};
+pub use rfd;
+pub use style::{FONT_LICENCES, RADIUS, Role, face, focus_ring, install, space, text};
+pub use tokens::{DAY, FOCUS_WIDTH, Face, NIGHT, WASH};

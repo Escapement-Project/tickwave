@@ -522,7 +522,8 @@ impl Capture {
                 let mut graph =
                     Graph::traces(&self.viewer, &mut self.state, palette, &mut self.traces)
                         .lanes(&self.lanes)
-                        .cursors(&mut self.cursors);
+                        .cursors(&mut self.cursors)
+                        .motion(escapement_tickwave_desktop::motion(ui.ctx()));
                 if has_trace {
                     graph = graph.height(height - tracks - under);
                 }
