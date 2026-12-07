@@ -22,6 +22,12 @@ use crate::sidecar::Sidecar;
 const STRIP_HEIGHT: f32 = 64.0;
 const DECODE_PANEL_WIDTH: f32 = 360.0;
 const DECODE_CACHE_BYTES: usize = 64 << 20;
+/// The View menu's items: each with the key it presses for the plot, and how the menu shows it.
+const VIEW: [(&str, egui::Key, &str); 3] = [
+    ("Fit the whole capture", egui::Key::Home, "Home"),
+    ("Zoom in", egui::Key::ArrowUp, "↑"),
+    ("Zoom out", egui::Key::ArrowDown, "↓"),
+];
 
 pub struct Capture {
     pub path: PathBuf,
@@ -430,11 +436,7 @@ impl Capture {
         }
         ui.menu_button("View", |ui| {
             // Each does what its key does on the focused plot, which the graph takes as it draws.
-            for (words, key, shows) in [
-                ("Fit the whole capture", egui::Key::Home, "Home"),
-                ("Zoom in", egui::Key::ArrowUp, "↑"),
-                ("Zoom out", egui::Key::ArrowDown, "↓"),
-            ] {
+            for (words, key, shows) in VIEW {
                 if ui
                     .add(egui::Button::new(words).shortcut_text(shows))
                     .clicked()
@@ -840,6 +842,23 @@ end = 1920000
                 .iter()
                 .all(|t| matches!(t.y, Y::Fixed { .. }))
         );
+    }
+
+    /// In the desktop face the app wears, the View menu's shortcuts draw their arrows in the font
+    /// a button lays them out in; egui's own fonts don't.
+    #[test]
+    fn the_view_menus_shortcuts_draw_in_the_desktop_face() {
+        let drawn = |ctx: &egui::Context| {
+            ctx.run_ui(egui::RawInput::default(), |_| {})
+                .drop_without_applying_deltas();
+            let font = egui::TextStyle::Button.resolve(&ctx.global_style());
+            VIEW.iter()
+                .all(|(_, _, shows)| ctx.fonts_mut(|f| f.has_glyphs(&font, shows)))
+        };
+        let ctx = egui::Context::default();
+        assert!(!drawn(&ctx), "egui's own fonts draw ↑ and ↓");
+        escapement_tickwave_desktop::install(&ctx);
+        assert!(drawn(&ctx));
     }
 
     /// The value scales among the nodes a frame gave.
