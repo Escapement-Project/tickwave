@@ -1153,6 +1153,405 @@ mod tests {
         assert!(err.contains("its head differs"), "{err}");
     }
 
+    /// The bytes of `rows`, one after another, as a page holds them.
+    fn bytes_of<R: Row>(rows: &[R]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for r in rows {
+            r.write(&mut out);
+        }
+        out
+    }
+
+    /// Page 0 at `depth` of `table`, channel 3, its head saying `count` entries, then `body`.
+    fn page_record(table: Table, depth: u8, count: u32, body: &[u8]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        PageHead {
+            channel: 3,
+            table: table.code(),
+            shift: table.shift(),
+            depth,
+            place: 0,
+            count,
+        }
+        .write(&mut payload);
+        payload.extend_from_slice(body);
+        let mut out = Vec::new();
+        crate::record::write(&mut out, table.kind(depth), &[&payload]);
+        out
+    }
+
+    /// Where the pages below sit, and so where every frame and page they list must end.
+    const PAGE_AT: u64 = 100_000;
+
+    /// Page 0 at `depth` of channel 3's `table` of `rows` entries, read from `bytes` at `PAGE_AT`,
+    /// its directory's entry starting at `key`: what it is refused for.
+    fn refusal(table: Table, rows: u64, depth: u8, key: (i64, u64), bytes: &[u8]) -> String {
+        let index = TableIndex {
+            channel: 3,
+            table,
+            rows,
+            levels: Vec::new(),
+        };
+        let entry = Entry {
+            first: key.0,
+            number: key.1,
+            offset: PAGE_AT,
+            length: bytes.len() as u32,
+        };
+        match index.parse_page(depth, 0, &entry, bytes) {
+            Ok(_) => "read".into(),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    /// Each page `parse_page` refuses says which page and why, word for word: every message it
+    /// gives, each from a page of three entries, or a directory of 17, made wrong one way. Each
+    /// table's page as made right reads, its last frame ending where the page starts.
+    #[test]
+    fn each_refused_page_says_which_and_why() {
+        let pre = crate::header::PREAMBLE_LEN as u64;
+        let block = |start: i64, offset: u64| BlockRow {
+            start,
+            offset,
+            length: 10,
+            decoded_length: 0,
+            word: 2,
+        };
+        let row = |offset: u64, n: u32| OverviewRow {
+            offset,
+            length: 10,
+            decoded_length: 4,
+            n,
+        };
+        let gap = |from: i64, to: i64| Gap {
+            from,
+            to,
+            level: false,
+        };
+        let brk = |index: u64, tick: i64| Break {
+            index,
+            tick,
+            lost: 0,
+            phase: 0,
+        };
+        let part = |offset: u64, start: i64, end: i64| PartRow {
+            offset,
+            length: 10,
+            decoded_length: 20,
+            start,
+            end,
+        };
+        let entry = |j: u64, first: i64, number: u64| Entry {
+            first,
+            number,
+            offset: pre + 1000 * j,
+            length: 100,
+        };
+        let last = PAGE_AT - 10;
+        let blocks = [block(0, pre), block(10, pre + 100), block(20, last)];
+        let level = [row(pre, 1), row(pre + 100, 1), row(last, 1)];
+        let gaps = [gap(0, 5), gap(10, 15), gap(20, 25)];
+        let breaks = [brk(1, 10), brk(2, 20), brk(3, 30)];
+        let parts = [part(pre, 0, 5), part(pre + 100, 10, 15), part(last, 20, 25)];
+        let listed: Vec<Entry> = (0..17)
+            .map(|j| entry(j, 4096 * j as i64, 8192 * j))
+            .collect();
+        let spans: Vec<Entry> = (0..17)
+            .map(|j| entry(j, 10 * j as i64, 10 * j + 5))
+            .collect();
+        let swapped = |list: &[Entry], j: usize, e: Entry| {
+            let mut list = list.to_vec();
+            list[j] = e;
+            list
+        };
+        let level12 = Table::Level(12);
+        let rows = |table: Table, key, body: Vec<u8>| {
+            refusal(table, 3, 0, key, &page_record(table, 0, 3, &body))
+        };
+        let directory = |table: Table, key, entries: &[Entry]| {
+            let mut body = Vec::new();
+            for e in entries {
+                e.write(&mut body);
+            }
+            let page = page_record(table, 1, entries.len() as u32, &body);
+            refusal(table, 17 * 4096, 1, key, &page)
+        };
+        let b = |key, r: &[BlockRow]| rows(Table::Blocks, key, bytes_of(r));
+        let l = |key, r: &[OverviewRow]| rows(level12, key, bytes_of(r));
+        let g = |key, r: &[Gap]| rows(Table::Gaps, key, bytes_of(r));
+        let k = |key, r: &[Break]| rows(Table::Breaks, key, bytes_of(r));
+        let p = |key, r: &[PartRow]| rows(Table::Parts, key, bytes_of(r));
+        let d = |key, e: &[Entry]| directory(Table::Blocks, key, e);
+        let s = |key, e: &[Entry]| directory(Table::Parts, key, e);
+        let read = [
+            b((0, 0), &blocks),
+            l((7, 0), &level),
+            g((0, 0), &gaps),
+            k((10, 1), &breaks),
+            p((0, 25), &parts),
+            d((0, 0), &listed),
+            s((0, 165), &spans),
+        ];
+        assert_eq!(read, ["read"; 7]);
+
+        let mut whole = page_record(Table::Blocks, 0, 3, &bytes_of(&blocks));
+        whole.push(0);
+        let mut short = Vec::new();
+        crate::record::write(&mut short, Kind::IndexPage, &[&[0; 5]]);
+        let mut head = Vec::new();
+        let other = PageHead {
+            channel: 4,
+            table: 0,
+            shift: 0,
+            depth: 0,
+            place: 0,
+            count: 3,
+        };
+        other.write(&mut head);
+        head.extend_from_slice(&bytes_of(&blocks));
+        let mut elsewhere = Vec::new();
+        crate::record::write(&mut elsewhere, Kind::IndexPage, &[&head]);
+        let mut unfilled = bytes_of(&blocks);
+        unfilled.pop();
+        let mut level2 = bytes_of(&gaps);
+        level2[16] = 2;
+        let too_long = PartRow {
+            decoded_length: crate::record::MAX_PART as u32 + 1,
+            ..parts[0]
+        };
+        let none = page_record(Table::Blocks, 0, 0, &[]);
+        let wrong_kind = page_record(Table::Gaps, 0, 3, &bytes_of(&blocks));
+        let (bl, gp, pt) = (Table::Blocks, Table::Gaps, Table::Parts);
+        let cases = [
+            (
+                bl,
+                0,
+                "the record is not a whole page of its kind",
+                refusal(bl, 3, 0, (0, 0), &whole),
+            ),
+            (
+                bl,
+                0,
+                "the record is not a whole page of its kind",
+                refusal(bl, 3, 0, (0, 0), &wrong_kind),
+            ),
+            (
+                bl,
+                0,
+                "the record is too short",
+                refusal(bl, 3, 0, (0, 0), &short),
+            ),
+            (
+                bl,
+                0,
+                "its head differs from where the table's shape puts it",
+                refusal(bl, 3, 0, (0, 0), &elsewhere),
+            ),
+            (
+                bl,
+                0,
+                "its head differs from where the table's shape puts it",
+                refusal(bl, 0, 0, (0, 0), &none),
+            ),
+            (
+                bl,
+                0,
+                "its entries do not fill it",
+                rows(bl, (0, 0), unfilled),
+            ),
+            (
+                bl,
+                0,
+                "its blocks are out of order",
+                b((0, 0), &[blocks[0], blocks[2], blocks[1]]),
+            ),
+            (
+                bl,
+                0,
+                "a block's frame does not lie before the page",
+                b((0, 0), &[block(0, pre - 1), blocks[1], blocks[2]]),
+            ),
+            (
+                bl,
+                0,
+                "a block's frame does not lie before the page",
+                b((0, 0), &[blocks[0], blocks[1], block(20, last + 1)]),
+            ),
+            (
+                bl,
+                0,
+                "it starts where its directory says it doesn't",
+                b((1, 0), &blocks),
+            ),
+            (
+                level12,
+                0,
+                "a row stands for no block",
+                l((7, 0), &[level[0], row(pre + 100, 0), level[2]]),
+            ),
+            (
+                level12,
+                0,
+                "its rows are out of order",
+                l((7, 0), &[level[1], level[0], level[2]]),
+            ),
+            (
+                level12,
+                0,
+                "a row's frame does not lie before the page",
+                l((7, 0), &[level[0], level[1], row(last + 1, 1)]),
+            ),
+            (
+                level12,
+                0,
+                "it starts where its directory says it doesn't",
+                l((7, 1), &level),
+            ),
+            (level12, 0, "a negative k", l((-1, 0), &level)),
+            (
+                gp,
+                0,
+                "a gap's level is not 0 or 1",
+                rows(gp, (0, 0), level2),
+            ),
+            (
+                gp,
+                0,
+                "its gaps are out of order",
+                g((0, 0), &[gaps[0], gap(5, 15), gaps[2]]),
+            ),
+            (
+                gp,
+                0,
+                "its gaps are out of order",
+                g((0, 0), &[gaps[0], gap(15, 15), gaps[2]]),
+            ),
+            (
+                gp,
+                0,
+                "it starts where its directory says it doesn't",
+                g((1, 0), &gaps),
+            ),
+            (
+                gp,
+                0,
+                "it starts where its directory says it doesn't",
+                g((0, 1), &gaps),
+            ),
+            (
+                Table::Breaks,
+                0,
+                "its breaks are out of order",
+                k((10, 1), &[breaks[0], brk(2, 5), breaks[2]]),
+            ),
+            (
+                Table::Breaks,
+                0,
+                "it starts where its directory says it doesn't",
+                k((10, 2), &breaks),
+            ),
+            (
+                pt,
+                0,
+                "its parts are out of order",
+                p((0, 25), &[parts[1], parts[0], parts[2]]),
+            ),
+            (
+                pt,
+                0,
+                "a part's frame does not lie before the page",
+                p((0, 25), &[part(pre - 1, 0, 5), parts[1], parts[2]]),
+            ),
+            (
+                pt,
+                0,
+                "a part's frame does not lie before the page",
+                p((0, 25), &[parts[0], parts[1], part(last + 1, 20, 25)]),
+            ),
+            (
+                pt,
+                0,
+                "a part's span lies outside 0 to 2^53",
+                p((0, 25), &[part(pre, 6, 5), parts[1], parts[2]]),
+            ),
+            (
+                pt,
+                0,
+                "a part is past the format's limits",
+                p((0, 25), &[too_long, parts[1], parts[2]]),
+            ),
+            (
+                pt,
+                0,
+                "its span differs from the one its directory states",
+                p((0, 24), &parts),
+            ),
+            (
+                bl,
+                1,
+                "its entries are out of order",
+                d((0, 0), &swapped(&listed, 1, entry(1, 4096, 99_999))),
+            ),
+            (
+                bl,
+                1,
+                "it lists a page that does not come before it",
+                d(
+                    (0, 0),
+                    &swapped(
+                        &listed,
+                        16,
+                        Entry {
+                            offset: PAGE_AT,
+                            ..listed[16]
+                        },
+                    ),
+                ),
+            ),
+            (
+                bl,
+                1,
+                "it starts where its directory says it doesn't",
+                d((1, 0), &listed),
+            ),
+            (
+                pt,
+                1,
+                "its entries are out of order",
+                s(
+                    (0, 165),
+                    &swapped(
+                        &spans,
+                        1,
+                        Entry {
+                            offset: pre,
+                            ..spans[1]
+                        },
+                    ),
+                ),
+            ),
+            (
+                pt,
+                1,
+                "an entry's span lies outside 0 to 2^53",
+                s((0, 165), &swapped(&spans, 1, entry(1, 10, 5))),
+            ),
+            (
+                pt,
+                1,
+                "it starts where its directory says it doesn't",
+                s((0, 164), &spans),
+            ),
+        ];
+        for (table, depth, why, refused) in cases {
+            let said = format!(
+                "channel 3: page 0 at depth {depth} of its {}: {why}",
+                table_name(table)
+            );
+            assert_eq!(refused, said);
+        }
+    }
+
     /// The rows of block table pages, flattened.
     fn rows_of<'a>(pages: impl IntoIterator<Item = &'a Page>) -> Vec<BlockRow> {
         pages
