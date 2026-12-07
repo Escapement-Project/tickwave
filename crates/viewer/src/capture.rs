@@ -1785,8 +1785,29 @@ channels = ["I", "range", "under_range", "DIO0"]
         );
     }
 
+    /// Whether Copy is off in `output`.
+    fn copy_off(output: &egui::FullOutput) -> bool {
+        let update = output.platform_output.accesskit_update.as_ref().unwrap();
+        let (_, copy) = (update.nodes.iter())
+            .find(|(_, n)| n.label() == Some("Copy"))
+            .expect("Copy");
+        copy.is_disabled()
+    }
+
+    /// What `output` put on the clipboard.
+    fn copy_texts(output: &egui::FullOutput) -> Vec<String> {
+        (output.platform_output.commands.iter())
+            .filter_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Copy is off with nothing to copy, copies the cursor line alone with the panel shut, and
-    /// with it open, every line it shows, in the web view's words.
+    /// with it open, every line it shows, in the web view's words. A span alone has its line to
+    /// copy with the panel open, and none with it shut. At each step Copy is off exactly where the
+    /// frame left nothing to copy.
     #[test]
     fn copy_copies_every_line_shown() {
         let ctx = egui::Context::default();
@@ -1795,12 +1816,10 @@ channels = ["I", "range", "under_range", "DIO0"]
         let mut capture = Capture::open(&ctx, fixture("identify-swd.tickwave"), None).unwrap();
         let off = |capture: &mut Capture| {
             let output = frame(capture, &ctx, size, vec![]);
-            let update = output.platform_output.accesskit_update.as_ref().unwrap();
-            let (_, copy) = (update.nodes.iter())
-                .find(|(_, n)| n.label() == Some("Copy"))
-                .expect("Copy");
-            let off = copy.is_disabled();
+            let off = copy_off(&output);
             output.drop_without_applying_deltas();
+            let lines = copied(capture);
+            assert_eq!(off, lines.is_empty(), "{lines:?}");
             off
         };
         assert!(off(&mut capture));
@@ -1809,11 +1828,7 @@ channels = ["I", "range", "under_range", "DIO0"]
             let mut texts = vec![];
             for events in click(at(&nodes, "Copy").center()) {
                 let output = frame(capture, &ctx, size, events);
-                for command in &output.platform_output.commands {
-                    if let egui::OutputCommand::CopyText(text) = command {
-                        texts.push(text.clone());
-                    }
-                }
+                texts.extend(copy_texts(&output));
                 output.drop_without_applying_deltas();
             }
             texts
@@ -1827,7 +1842,12 @@ channels = ["I", "range", "under_range", "DIO0"]
         capture.state.selection = Some(376_000_000..390_000_000);
         let lines = settled(&mut capture, &ctx, size);
         assert_eq!(lines.len(), 8);
+        assert!(!off(&mut capture));
         assert_eq!(copy(&mut capture), [lines.join("\n")]);
+        capture.cursors.clear();
+        assert!(!off(&mut capture));
+        capture.measurements.open = false;
+        assert!(off(&mut capture));
     }
 
     /// Every line of the readout is a polite live region, as the web view's readout is: each
