@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use egui::{Modifiers, Pos2, Rect, Vec2, pos2, vec2};
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 use super::*;
 use crate::{Window, Y};
@@ -816,4 +816,151 @@ mod tracks {
         });
         assert!(said, "the plot says why");
     }
+}
+
+/// The trace's value scale where the graph lays it out, beside its row in the names column: with
+/// `value_gestures` off, `Shown::scales` lists none.
+fn scale_place(h: &Harness<'_, Host>) -> Rect {
+    let layout = drawn(h).layout;
+    let row = layout.traces[0];
+    Rect::from_min_max(
+        pos2(layout.gutter.left(), row.top()),
+        pos2(layout.gutter.right(), row.bottom()),
+    )
+}
+
+/// With `value_gestures` off, no gesture on a scale moves or zooms its values: the wheel, Ctrl or
+/// Cmd with it, a pinch, a drag and a double click each leave `Y::Fit`. The plain wheel over it is
+/// left to the `Ui`, as over the names column, and `Shown::scales` lists no scale. With it on, the
+/// wheel there zooms the values.
+#[test]
+fn with_value_gestures_off_a_scale_takes_no_gesture() {
+    let (mut h, _gate) = showing(fixture().write(), at(SHOWN), true);
+    h.state_mut().value_gestures = false;
+    wait(&mut h);
+    let s = scale_place(&h);
+    assert_eq!(drawn(&h).scales, []);
+    h.state_mut().scroll_left = Vec2::ZERO;
+    wheel(&mut h, s.center(), vec2(0.0, 40.0), Modifiers::NONE);
+    assert_eq!(h.state().state.y, Y::Fit, "the wheel");
+    assert_eq!(h.state().state.window, Window::At(SHOWN));
+    assert!(close(f64::from(h.state().scroll_left.y), 40.0, 1e-3));
+    wheel(&mut h, s.center(), vec2(0.0, 40.0), Modifiers::COMMAND);
+    assert_eq!(h.state().state.y, Y::Fit, "Ctrl or Cmd and the wheel");
+    // A pinch there zooms time, as beside a lane in the names column.
+    let before = window(&h);
+    h.event(egui::Event::PointerMoved(s.center()));
+    h.event(egui::Event::Zoom(2.0));
+    h.step();
+    assert_eq!(h.state().state.y, Y::Fit, "a pinch");
+    let after = window(&h);
+    let by = (before.end - before.start) as f64 / (after.end - after.start) as f64;
+    assert!(close(by, 2.0, 1e-3), "time in by {by}");
+    drag(&mut h, s.center(), vec2(0.0, 30.0), 3);
+    h.step();
+    assert_eq!(h.state().state.y, Y::Fit, "a drag");
+    double_click(&mut h, s.center());
+    assert_eq!(h.state().state.y, Y::Fit, "a double click");
+    h.state_mut().value_gestures = true;
+    h.step();
+    wheel(&mut h, s.center(), vec2(0.0, 40.0), Modifiers::NONE);
+    assert!(matches!(h.state().state.y, Y::Fixed { .. }), "turned on");
+}
+
+/// With `value_gestures` off, a drag on the plot moves time alone, even where the trace's values
+/// are zoomed in from its channel's whole range, as a drag with it on moves them: they stay where
+/// the host set them. A trace left to fit stays so.
+#[test]
+fn with_value_gestures_off_a_drag_on_the_plot_moves_time_alone() {
+    let (mut h, _gate) = showing(fixture().write(), at(SHOWN), true);
+    wait(&mut h);
+    // Narrower than I's whole range, 0 to 3 mA.
+    let narrow = Y::Fixed {
+        low: 1e-3,
+        high: 2e-3,
+    };
+    let p = plot(&h).center();
+    let per = (SHOWN.end - SHOWN.start) as f64 / f64::from(plot(&h).width());
+    h.state_mut().state.y = narrow;
+    drag(&mut h, p, vec2(-100.0, 30.0), 6);
+    h.step();
+    assert_ne!(h.state().state.y, narrow, "with the gestures on");
+    h.state_mut().value_gestures = false;
+    for y in [narrow, Y::Fit] {
+        h.state_mut().state.window = Window::At(SHOWN);
+        h.state_mut().state.y = y;
+        h.step();
+        drag(&mut h, p, vec2(-100.0, 30.0), 6);
+        h.step();
+        assert_eq!(h.state().state.y, y);
+        let along = (window(&h).start - SHOWN.start) as f64 / per;
+        assert!(close(along, 100.0, 1.0), "{along} points along time");
+    }
+}
+
+/// With `value_gestures` off, no scale is a Tab stop, its AccessKit node names its range and no
+/// keys, and a scale given the focus through AccessKit takes none. Home on the plot, and pressed by
+/// the host, shows the whole recording and leaves the trace's values as the host set them.
+#[test]
+fn with_value_gestures_off_no_scale_takes_keys_and_home_shows_the_whole_recording_alone() {
+    let (mut h, _gate) = showing(fixture().write(), at(SHOWN), true);
+    h.state_mut().traces = [0, I].map(TraceState::new).into();
+    h.state_mut().value_gestures = false;
+    wait(&mut h);
+    let node = h.get_by_label_contains("Scale of I");
+    let label = node.accesskit_node().label().unwrap_or_default().to_owned();
+    assert!(label.ends_with("mA."), "{label}");
+    assert!(!label.contains("Up and down"), "{label}");
+    let scale_focused = |h: &Harness<'_, Host>| {
+        ["Scale of V", "Scale of I"]
+            .iter()
+            .any(|l| h.get_by_label_contains(l).is_focused())
+    };
+    for _ in 0..8 {
+        h.key_press(egui::Key::Tab);
+        h.step();
+        assert!(!scale_focused(&h), "a scale took the focus by Tab");
+    }
+    h.get_by_label_contains("Scale of I").focus();
+    h.run_steps(2);
+    assert!(
+        !scale_focused(&h),
+        "a scale kept the focus AccessKit gave it"
+    );
+    for key in [
+        egui::Key::ArrowUp,
+        egui::Key::Plus,
+        egui::Key::Minus,
+        egui::Key::Home,
+        egui::Key::Enter,
+    ] {
+        h.key_press(key);
+        h.step();
+    }
+    assert!(
+        h.state().traces.iter().all(|t| t.y == Y::Fit),
+        "a focused scale's keys"
+    );
+    let fixed = Y::Fixed {
+        low: 1e-3,
+        high: 2e-3,
+    };
+    h.state_mut().traces[1].y = fixed;
+    h.get_by_label_contains("Plot.").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Home);
+    h.step();
+    assert_eq!(h.state().state.window, Window::Follow { span: i64::MAX });
+    assert_eq!(
+        [h.state().traces[0].y, h.state().traces[1].y],
+        [Y::Fit, fixed]
+    );
+    h.state_mut().state.window = Window::At(SHOWN);
+    h.state_mut().press = Some(egui::Key::Home);
+    h.step();
+    assert_eq!(h.state().state.window, Window::Follow { span: i64::MAX });
+    assert_eq!(
+        [h.state().traces[0].y, h.state().traces[1].y],
+        [Y::Fit, fixed]
+    );
 }

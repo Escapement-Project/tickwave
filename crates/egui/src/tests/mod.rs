@@ -490,6 +490,8 @@ pub struct Host {
     pub order: Vec<usize>,
     /// Whether the rows have height handles (`Graph::row_handles`).
     pub handles: bool,
+    /// Whether the value scales take their gestures (`Graph::value_gestures`).
+    pub value_gestures: bool,
     /// The graph's height, where the host gives one.
     pub height: Option<f32>,
     /// What `Graph::least_height` said in the last frame.
@@ -556,6 +558,7 @@ pub fn harness_sized(
         press: None,
         order: Vec::new(),
         handles: true,
+        value_gestures: true,
         height: None,
         least: 0.0,
         frame: None,
@@ -615,6 +618,9 @@ pub fn harness_sized(
             }
             if !host.handles {
                 graph = graph.row_handles(false);
+            }
+            if !host.value_gestures {
+                graph = graph.value_gestures(false);
             }
             if let Some(height) = host.height {
                 graph = graph.height(height);

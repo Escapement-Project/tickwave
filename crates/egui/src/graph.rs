@@ -138,6 +138,8 @@ pub struct Graph<'a> {
     tracks: f32,
     /// The rows' order, by channel.
     order: &'a [usize],
+    /// The traces' value scales take their gestures and keys (`value_gestures`).
+    values: bool,
     /// Each row has a handle on its lower edge that sets its height.
     handles: bool,
     /// A decoded item's span on the axis, which the window zooms to this frame.
@@ -240,6 +242,7 @@ impl<'a> Graph<'a> {
             wheel_after_press: false,
             tracks: 0.0,
             order: &[],
+            values: true,
             handles: true,
             framing: None,
         }
@@ -471,6 +474,19 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// Whether the traces' value scales take gestures and keys; on by default. Off, no scale takes
+    /// the wheel, a pinch, a drag, a double click or keys, and none is a Tab stop: the wheel over a
+    /// scale is left to the `Ui`, as over the names column, and `Shown::scales` lists none. A drag
+    /// on the plot moves time alone, and Home, on the plot or by `press`, shows the whole recording
+    /// and leaves each trace's `Y` as it is, so a trace's `Y` changes only as the host sets it.
+    /// Each scale keeps its labels, and its AccessKit node names its range. It holds for the frame
+    /// the graph is built in and nothing keeps it, so a host that turns it off once a gesture fits a
+    /// trace takes no gesture from the next frame.
+    pub fn value_gestures(mut self, on: bool) -> Self {
+        self.values = on;
+        self
+    }
+
     /// The least height the graph takes, in points: its rows' least, a lane's 24 in a graph of a
     /// fixed height, the time axis, the key of the roles, and the band of marker labels where the
     /// first row is a lane. It draws this tall where `height`, or the space left, is less.
@@ -611,7 +627,8 @@ pub struct Shown {
     /// The span between two distinct cursors once both placements are resolved.
     pub cursor_span: Option<Range<i64>>,
     /// Where each trace's value scale lay, in the traces' order: the wheel over one zooms its
-    /// values, so a host that scrolls with the wheel over the names column leaves these out.
+    /// values, so a host that scrolls with the wheel over the names column leaves these out. None
+    /// with `value_gestures` off, when the wheel over a scale is the host's.
     pub scales: Vec<Rect>,
     /// Enter on the plot this frame, with `Graph::items_on_enter`: the tick a decode view selects
     /// the item under.
@@ -1632,9 +1649,13 @@ impl Graph<'_> {
 
     /// The whole recording, followed, and each trace's channel's whole range where the answer held
     /// gives it, else its fit. While the recording is being written, each trace fits instead: the
-    /// window is the whole recording, so the fit covers it and grows with it.
+    /// window is the whole recording, so the fit covers it and grows with it. With
+    /// `value_gestures` off, the traces are left as they are.
     fn fit(&mut self, traces: &[draw::TraceRow<'_>], facts: &Facts, held: Option<&Held>) {
         self.state.window = Window::Follow { span: i64::MAX };
+        if !self.values {
+            return;
+        }
         for (row, t) in traces.iter().enumerate() {
             let whole = held
                 .filter(|_| !facts.live)
@@ -1929,14 +1950,19 @@ impl Widget for Graph<'_> {
             }
             None => response.clone(),
         };
-        // Each trace's value scale, beside it in the gutter: a Tab stop of its own.
+        // Each trace's value scale, beside it in the gutter: a Tab stop of its own, while it takes
+        // its gestures.
         let scales: Vec<Response> = (layout.traces.iter().zip(self.trace_channels()))
             .map(|(rect, channel)| {
                 let gutter = Rect::from_min_max(
                     pos2(layout.gutter.left(), rect.top()),
                     pos2(layout.gutter.right(), rect.bottom()),
                 );
-                let scale = ui.interact(gutter, scale_id(id, channel), Sense::click_and_drag());
+                let scale_id = scale_id(id, channel);
+                if !self.values {
+                    return ui.interact(gutter, scale_id, Sense::hover());
+                }
+                let scale = ui.interact(gutter, scale_id, Sense::click_and_drag());
                 let icon = match scale.dragged() {
                     true => CursorIcon::Grabbing,
                     false => CursorIcon::Grab,
@@ -1997,20 +2023,22 @@ impl Widget for Graph<'_> {
             (&view, &target),
             (live, tracks),
             extent.as_ref(),
-            scales.iter().any(|s| ui.rect_contains_pointer(s.rect)),
+            self.values && scales.iter().any(|s| ui.rect_contains_pointer(s.rect)),
             &mut memory,
         );
-        self.scale_gestures(
-            ui,
-            &response,
-            &scales,
-            &traces,
-            &view,
-            &layout,
-            &facts,
-            held.as_ref(),
-            &mut memory,
-        );
+        if self.values {
+            self.scale_gestures(
+                ui,
+                &response,
+                &scales,
+                &traces,
+                &view,
+                &layout,
+                &facts,
+                held.as_ref(),
+                &mut memory,
+            );
+        }
         let axis_drag = scales.iter().position(Response::dragged);
         // A press takes the focus, as a browser gives it, so the keys work after a click. A drag
         // from the tracks is the plot's too; a click there is the track's (`decode::tracked`).
@@ -2115,13 +2143,17 @@ impl Widget for Graph<'_> {
                     format!(", {bottom} to {top}")
                 });
                 let name = info.map_or("", |c| c.name.as_str());
+                let keys = match self.values {
+                    true => {
+                        " Up and down move it, plus and minus zoom it, Enter fits it to the \
+                         values in view, Home shows the whole range."
+                    }
+                    false => "",
+                };
                 WidgetInfo::labeled(
                     egui::Role::Group,
                     true,
-                    format!(
-                        "Scale of {name}{range}. Up and down move it, plus and minus zoom it, \
-                         Enter fits it to the values in view, Home shows the whole range."
-                    ),
+                    format!("Scale of {name}{range}.{keys}"),
                 )
             });
         }
@@ -2297,7 +2329,10 @@ impl Widget for Graph<'_> {
         memory.shown = Some(Shown {
             reading: probed.map(|x| x.reading),
             cursor_span: self.cursors.as_ref().and_then(|c| c.span()),
-            scales: scales.iter().map(|s| s.rect).collect(),
+            scales: (scales.iter())
+                .filter(|_| self.values)
+                .map(|s| s.rect)
+                .collect(),
             entered,
             y: traces.first().map_or_else(
                 || {
