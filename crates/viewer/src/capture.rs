@@ -52,6 +52,9 @@ pub struct Capture {
     annotation_problem: Option<String>,
     decode_problem: Option<String>,
     decode: Option<(Decode, DecodeState)>,
+    /// The decode's record line has been shown: its row stays until another decode starts, so
+    /// nothing moves under the reader as it comes and goes.
+    record_shown: bool,
     navigation: Navigation,
     target: Option<DestinationRequest>,
     citation: Option<String>,
@@ -232,6 +235,7 @@ impl Capture {
             annotation_problem,
             decode_problem,
             decode: None,
+            record_shown: false,
             navigation: Navigation::default(),
             target: None,
             citation: None,
@@ -403,6 +407,7 @@ impl Capture {
             },
         );
         self.decode = Some((decode, DecodeState::default()));
+        self.record_shown = false;
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui) {
@@ -578,6 +583,7 @@ impl Capture {
             self.cursor_readout(ui, palette, readout_height, most);
             return;
         }
+        self.record_line(ui, palette);
         let has_trace = !self.traces.is_empty();
         let strip_space = if has_trace {
             STRIP_HEIGHT + ui.spacing().item_spacing.y
@@ -645,6 +651,27 @@ impl Capture {
             ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
         }
         self.cursor_readout(ui, palette, readout_height, most);
+    }
+
+    /// The decode record line, as the web view's: why the decode record doesn't give every
+    /// analysis and how far the pass has come, in plain words, with the record's own words as its
+    /// hover text.
+    fn record_line(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        let line = self.decode.as_ref().and_then(|(d, _)| d.record_line());
+        self.record_shown |= line.is_some();
+        if !self.record_shown {
+            return;
+        }
+        let height = measurements::row_height(ui, palette);
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), layout, |ui| {
+            ui.set_min_size(egui::vec2(ui.available_width(), height));
+            if let Some(line) = line {
+                let job = record_job(&line.said, ui, palette);
+                ui.add(egui::Label::new(job).truncate())
+                    .on_hover_text(line.worker);
+            }
+        });
     }
 
     /// What the measurements panel reads of the capture this frame.
@@ -800,6 +827,33 @@ impl Capture {
         drop(shown);
         self.measurements = measurements;
     }
+}
+
+/// The record line's words, its share decoded in the figures font, as the web sets it in tabular
+/// figures.
+fn record_job(said: &str, ui: &egui::Ui, palette: &Palette) -> egui::text::LayoutJob {
+    let color = ui.visuals().weak_text_color();
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let format = |font| egui::TextFormat {
+        valign: egui::Align::Center,
+        ..egui::TextFormat::simple(font, color)
+    };
+    let mut job = egui::text::LayoutJob::default();
+    let share = said.find(" %").and_then(|at| {
+        let from = said[..at]
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .len();
+        (from < at).then_some((from, at + " %".len()))
+    });
+    match share {
+        Some((from, to)) => {
+            job.append(&said[..from], 0.0, format(body.clone()));
+            job.append(&said[from..to], 0.0, format(palette.figures.clone()));
+            job.append(&said[to..], 0.0, format(body));
+        }
+        None => job.append(said, 0.0, format(body)),
+    }
+    job
 }
 
 #[cfg(test)]
@@ -1774,6 +1828,106 @@ channels = ["I", "range", "under_range", "DIO0"]
         capture.state.selection = Some(13_500..16_000);
         let lines = settled(&mut capture, &ctx, size);
         assert_eq!(lines[lines.len() - 2], "A 1 edge B 0 edges");
+    }
+
+    /// identify-swd with its decoders and no decode record: the line above the plot says so in
+    /// plain words, the record's own as its hover text, and keeps its row once the decode lets go
+    /// of the file, so the graph doesn't move; with no decoder there is no row.
+    #[test]
+    fn the_record_line_says_why_the_decode_runs_from_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("capture.tickwave");
+        fs::copy(fixture("identify-swd.tickwave"), &recording).unwrap();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        ctx.global_style_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        let size = egui::vec2(1400.0, 900.0);
+        let mut bare = Capture::open(&ctx, recording.clone(), None).unwrap();
+        let unrecorded = foot(&drawn(&mut bare, &ctx, size, vec![]));
+        fs::write(
+            Sidecar::adjacent(&recording),
+            format!(
+                r#"format = "tickwave-annotations/1.1"
+recording_id = "{CONTENT}"
+
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+inputs = {{ SWCLK = "SWCLK", SWDIO = "SWDIO" }}
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = {{ transfers = {{ analysis = "wire" }} }}
+
+[[decode]]
+id = "mem"
+decoder = "mem-ap"
+version = 1
+inputs = {{ accesses = {{ analysis = "adi" }} }}
+"#
+            ),
+        )
+        .unwrap();
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        let said = "Decoded from the start, as the recording has no decode record";
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let nodes = loop {
+            let nodes = drawn(&mut capture, &ctx, size, vec![]);
+            if nodes.iter().any(|(l, _)| l == said) {
+                break nodes;
+            }
+            assert!(Instant::now() < deadline, "no record line in {nodes:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let recorded = foot(&nodes);
+        assert!(recorded > unrecorded, "{recorded} under {unrecorded}");
+        let line = *at(&nodes, said);
+        drawn(
+            &mut capture,
+            &ctx,
+            size,
+            vec![egui::Event::PointerMoved(line.center())],
+        );
+        let hovered = drawn(&mut capture, &ctx, size, vec![]);
+        at(&hovered, "decode record: none; decoded");
+        capture.decode.as_ref().unwrap().0.release();
+        let released = drawn(&mut capture, &ctx, size, vec![]);
+        assert!(!released.iter().any(|(l, _)| l == said));
+        assert_eq!(foot(&released), recorded);
+        // A decode with no analyses has no line, and the last decode's row goes with it.
+        capture.start_decode(&ctx, Recipe::default());
+        assert_eq!(foot(&drawn(&mut capture, &ctx, size, vec![])), unrecorded);
+    }
+
+    /// The record line's share decoded is set in the figures font, and the rest in words.
+    #[test]
+    fn the_record_lines_share_is_in_figures() {
+        let ctx = egui::Context::default();
+        let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
+        let said = "Decoding from the start, 37 %, as the recording has no decode record";
+        let mut sections = vec![];
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let job = record_job(said, ui, &palette);
+            sections = (job.sections.iter())
+                .map(|s| (s.byte_range.start.0..s.byte_range.end.0, &s.format.font_id))
+                .map(|(range, font)| (said[range].to_owned(), *font == palette.figures))
+                .collect();
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(
+            sections,
+            [
+                ("Decoding from the start, ".to_owned(), false),
+                ("37 %".into(), true),
+                (", as the recording has no decode record".into(), false),
+            ]
+        );
     }
 
     fn tab() -> egui::Event {
