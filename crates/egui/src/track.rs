@@ -353,8 +353,9 @@ impl Widget for Track<'_> {
         let kept = self.kept.take().unwrap_or(&mut own);
         let p = self.palette;
         let height = self.height();
+        // Clicks, not the focus: the plot is the Tab stop for its tracks.
         let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::CLICK);
         let click = response
             .clicked()
             .then(|| response.interact_pointer_pos())

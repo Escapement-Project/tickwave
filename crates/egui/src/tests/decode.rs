@@ -4498,3 +4498,49 @@ fn a_decoded_graph_at_rest_asks_for_no_frames() {
     h.state_mut().state.window = Window::At(2_001_000..2_101_000);
     assert_eq!(after(&mut h, frame, 1), 1, "another window");
 }
+
+/// Tab from the plot goes all the way round and back to it, and every node it focuses on the way
+/// has a name: the tracks take clicks, not the focus.
+#[test]
+fn tab_goes_round_the_decoded_graph_by_named_stops() {
+    use egui_kittest::kittest::{NodeT as _, by};
+    let mut h = configuring(SWD, 2_000_000..2_100_000);
+    stepped(&mut h, "finished", finished);
+    h.run_steps(2);
+    let plot = |label: &str| label.starts_with("Plot.");
+    let mut stops = vec![];
+    let mut round = false;
+    for _ in 0..40 {
+        h.key_press(egui::Key::Tab);
+        h.step();
+        let focused = h.query(by().predicate(|n| n.is_focused()));
+        let label = focused.and_then(|n| n.accesskit_node().label());
+        if label
+            .as_deref()
+            .is_some_and(|l| plot(l) && !stops.is_empty())
+        {
+            round = true;
+            break;
+        }
+        stops.push(label);
+    }
+    assert!(
+        stops
+            .first()
+            .is_some_and(|l| l.as_deref().is_some_and(plot)),
+        "{stops:?}"
+    );
+    assert!(round, "round: {stops:?}");
+    for name in ["Height of SWCLK", "SWD", "ADIv5", "Selected"] {
+        assert!(
+            stops.contains(&Some(name.to_owned())),
+            "{name} in {stops:?}"
+        );
+    }
+    assert!(
+        stops
+            .iter()
+            .all(|l| l.as_ref().is_some_and(|l| !l.is_empty())),
+        "{stops:?}"
+    );
+}
