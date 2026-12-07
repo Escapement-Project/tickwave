@@ -421,6 +421,10 @@ pub fn format_count(n: i64) -> String {
 /// few values, so this is far past any clock's.
 pub const DISTINCT_AT_MOST: usize = 1 << 21;
 
+/// The edges a span's periods take from a recording before they let a group of blocks go, so the
+/// memory they hold stays bounded however long the span.
+pub(crate) const PIECE_EDGES: usize = 1 << 20;
+
 /// The periods of a digital channel's running clock (ANNOTATIONS.md, "Measures").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

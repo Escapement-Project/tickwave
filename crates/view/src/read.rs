@@ -11,7 +11,7 @@ use escapement_tickwave_format::decode::{
 };
 use escapement_tickwave_format::header::ChannelKind as HeaderKind;
 use escapement_tickwave_format::index::{Located, Table, TableIndex};
-use escapement_tickwave_format::model::Sample;
+use escapement_tickwave_format::model::{Gap, Sample};
 use escapement_tickwave_format::overview::{
     AnalogOverview, BLOCK_BUCKETS, ChannelOverview, DigitalBucket, Level,
 };
@@ -442,19 +442,15 @@ impl Recording {
             };
             let lo = edges.partition_point(|&t| t < from);
             if k == 0 {
-                level = *initial ^ (lo % 2 == 1);
-                // A block's level bit carries the level from before a gap until the gap's end, which
-                // sets it: the last gap ending in the block, at or before `from`. A gap ending at
-                // the block's start is in the block. The gap from tick 0 comes before the others.
-                let start = block.start;
-                let last_ended = match gaps.partition_point(|g| g.to <= from) {
-                    0 => leading.as_ref().filter(|g| g.to <= from),
-                    n => Some(&gaps[n - 1]),
-                };
-                if let Some(g) = last_ended.filter(|g| start <= g.to) {
-                    let after = edges.partition_point(|&t| t < g.to);
-                    level = g.level ^ ((lo - after) % 2 == 1);
-                }
+                level = level_at(
+                    block.start,
+                    *initial,
+                    edges,
+                    lo,
+                    from,
+                    gaps,
+                    leading.as_ref(),
+                );
             }
             let hi = lo + edges[lo..].partition_point(|&t| t < to);
             out.extend_from_slice(&edges[lo..hi]);
@@ -790,6 +786,34 @@ impl Recording {
 
 /// A cancel flag nothing raises.
 static NEVER: AtomicBool = AtomicBool::new(false);
+
+/// A digital channel's level at `from`, from the first block a read from `from` takes: the block
+/// starts at `start` at level `initial` with `edges`, of which `lo` is the first at or past
+/// `from`. `gaps` and `leading` are the channel's place's.
+pub(crate) fn level_at(
+    start: i64,
+    initial: bool,
+    edges: &[i64],
+    lo: usize,
+    from: i64,
+    gaps: &[Gap],
+    leading: Option<&Gap>,
+) -> bool {
+    // A block's level bit carries the level from before a gap until the gap's end, which sets
+    // it: the last gap ending in the block, at or before `from`. A gap ending at the block's start
+    // is in the block. The gap from tick 0 comes before the others.
+    let last_ended = match gaps.partition_point(|g| g.to <= from) {
+        0 => leading.filter(|g| g.to <= from),
+        n => Some(&gaps[n - 1]),
+    };
+    match last_ended.filter(|g| start <= g.to) {
+        Some(g) => {
+            let after = edges.partition_point(|&t| t < g.to);
+            g.level ^ ((lo - after) % 2 == 1)
+        }
+        None => initial ^ (lo % 2 == 1),
+    }
+}
 
 /// The index of the first sample at or after `tick` of analog or derived channel `channel`,
 /// `place` its place, exact at `tick`.

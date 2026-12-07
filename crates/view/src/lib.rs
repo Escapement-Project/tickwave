@@ -11,6 +11,7 @@ pub mod columns;
 pub mod cursor;
 mod js;
 mod markers;
+mod periods;
 pub mod probe;
 mod query;
 mod read;
@@ -28,6 +29,7 @@ pub use bytes::Bytes;
 pub use cache::Cache;
 pub use escapement_tickwave_format as format;
 pub use markers::{Marker, MarkerCursor, Page, Paint};
+pub use periods::Periods;
 pub use query::{
     AnalogColumns, Answer, Crowded, Cut, Drawn, MarkerAnswer, MarkerQuery, Point, Query, SpanEdges,
     StripAnswer,
@@ -86,6 +88,10 @@ pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};
 /// ```compile_fail,E0639
 /// # use escapement_tickwave_view::*;
 /// fn again(a: &SpanEdges) -> SpanEdges { SpanEdges { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again(a: &Periods) -> Periods { Periods { ..a.clone() } }
 /// ```
 /// ```compile_fail,E0639
 /// # use escapement_tickwave_view::readouts::PeriodStats;
