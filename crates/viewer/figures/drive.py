@@ -4,14 +4,20 @@
 """Wall-clock figures for the native viewer, under an Xvfb of its own (README.md beside this).
 
     uv run crates/viewer/figures/drive.py viewer VIEWER RECORDING OUT [--annotations TOML]
-        [--gestures wheel,arrows,scale] [--name NAME] [--x SHARE]
+        [--gestures wheel,arrows,scale,select,cursors] [--name NAME] [--x SHARE] [--measured]
+        [--repeats N]
     uv run crates/viewer/figures/drive.py followed DEMO RECORDING OUT [--seconds S]
 
 `viewer` runs tickwave-viewer, built with the `figures` feature, on RECORDING: once it has drawn
 and gone quiet, each gesture sends 40 inputs with xdotool, 300 ms apart, and the timing log gives
 each input's latency, from just before xdotool runs to the end of the first frame that draws a
 change (the window for the wheel and the arrows, a trace's values for the scale), and each frame's
-CPU time while the gestures run.
+CPU time while the gestures run. `select` and `cursors` time a read of the Measurements panel,
+`--repeats` times each: from the end of a Shift-drag across the first row, or from B's
+click with A at the plot's other end, to the end of the first frame whose lines no longer wait,
+with each frame's CPU time while the read runs. `--measured` opens the panel and reads a selection,
+A and B before the other gestures; B's click leaves the plot the keys, so the wheel and the arrows
+then press nothing.
 
 `followed` runs the egui demo's `--replay` on RECORDING, writing it again at its own pace with the
 window following, frames held to 60 a second, for S seconds (30 by default), and gives each frame's
@@ -102,9 +108,12 @@ def quantiles(values) -> dict:
 def frames(log: pathlib.Path) -> list[dict]:
     out = []
     for line in log.read_text().splitlines():
-        head, _, layout = line.partition(" ; ")
+        head, _, rest = line.partition(" ; ")
+        layout, _, read = rest.partition(" ; ")
         began, ended, cpu, *drawn = head.split(" ")
         window = drawn[0] if drawn else ""
+        # With the Measurements panel open: its lines waiting for a read, and its lines.
+        waiting, lines = map(int, read.split(" ")) if read else (0, 0)
         out.append(
             {
                 "began": int(began),
@@ -113,6 +122,8 @@ def frames(log: pathlib.Path) -> list[dict]:
                 "window": window,
                 "ys": " ".join(drawn[1:]),
                 "layout": layout.split(" ") if layout else [],
+                "waiting": waiting,
+                "lines": lines,
             }
         )
     return out
@@ -159,6 +170,55 @@ def latencies(f: list[dict], inputs: list[tuple[int, str]], key: str) -> tuple[l
     return out, missed
 
 
+def read_done(
+    log: pathlib.Path, sent: int, within_s: float, pending: bool = False
+) -> tuple[list[dict], int | None]:
+    """The frames, and the index of the first frame after `sent` whose panel lines no longer wait,
+    after one that did; None where none did within `within_s`. With `pending`, lines waiting in
+    the last frame before `sent` count as ones that did, and where none waited then or in the
+    second after it, the lines shown having been read before `sent`, the index is -1."""
+    deadline = time.monotonic() + within_s
+    while time.monotonic() < deadline:
+        f = frames(log)
+        before = [fr for fr in f if fr["began"] <= sent]
+        waited = pending and bool(before) and before[-1]["waiting"] > 0
+        for i, fr in enumerate(f):
+            if fr["began"] <= sent:
+                continue
+            if fr["waiting"] > 0:
+                waited = True
+            elif waited and i + 1 < len(f):
+                return f, i
+        late = time.monotonic_ns() > sent + 1_000_000_000
+        if pending and not waited and late and f and f[-1]["lines"] > 0:
+            return f, -1
+        time.sleep(0.05)
+    return frames(log), None
+
+
+def drag_select(env, y: int, a: int, b: int) -> int:
+    """A Shift-drag at height `y` on the plot from x `a` to `b`, which selects the span it
+    crosses; the time just before its release."""
+    xdo(env, "mousemove", a, y)
+    time.sleep(GAP)
+    xdo(env, "keydown", "shift")
+    xdo(env, "mousedown", 1)
+    for k in range(1, 11):
+        xdo(env, "mousemove", a + (b - a) * k // 10, y)
+        time.sleep(0.03)
+    sent = time.monotonic_ns()
+    xdo(env, "mouseup", 1)
+    xdo(env, "keyup", "shift")
+    return sent
+
+
+def vm_hwm_kib(pid: int) -> int | None:
+    for line in pathlib.Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("VmHWM:"):
+            return int(line.split()[1])
+    return None
+
+
 def viewer(args):
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -168,6 +228,8 @@ def viewer(args):
     with Xvfb() as x:
         env = x.env(out)
         env["TICKWAVE_FIGURES"] = str(log)
+        if args.measured or {"select", "cursors"} & set(gestures):
+            env["TICKWAVE_FIGURES_MEASUREMENTS"] = "1"
         cmd = [args.viewer, args.recording]
         if args.annotations:
             cmd += ["--annotations", args.annotations]
@@ -186,14 +248,71 @@ def viewer(args):
             # The first row's scale, in the names column: a tree from before the graph gave its
             # scales says nowhere where they lie, so the same point serves both.
             scale = (int(x0 - 30), int(top + 40))
+            # The first row, under the graph's top.
+            row_y = int(top + min(14, (foot - top) / 4))
+
+            def across(share: float) -> int:
+                return int(x0 + (x1 - x0) * share)
+
             summary["layout"] = layout
             results = {}
+            if args.measured:
+                drag_select(env, row_y, across(0.2), across(0.8))
+                for share in (0.3, 0.7):
+                    xdo(env, "mousemove", across(share), row_y)
+                    xdo(env, "click", 1)
+                    time.sleep(GAP)
+                _, done = read_done(log, time.monotonic_ns() - 5_000_000_000, 120)
+                summary["measured_read"] = done is not None
+                time.sleep(1.0)
             for g in gestures:
+                if g in ("select", "cursors"):
+                    reads, cpu, unread, before = [], [], 0, 0
+                    for _ in range(args.repeats):
+                        xdo(env, "key", "Escape")
+                        time.sleep(1.0)
+                        if g == "select":
+                            sent = drag_select(env, row_y, across(0.01), across(0.99))
+                        else:
+                            xdo(env, "mousemove", across(0.01), row_y)
+                            xdo(env, "click", 1)
+                            read_done(log, time.monotonic_ns() - 500_000_000, 120)
+                            time.sleep(1.0)
+                            xdo(env, "mousemove", across(0.99), row_y)
+                            sent = time.monotonic_ns()
+                            xdo(env, "click", 1)
+                        # A drag's moves read each span they select, so the last one may be read,
+                        # or still waiting, when the button comes up.
+                        f, done = read_done(log, sent, 120, pending=g == "select")
+                        if done is None:
+                            unread += 1
+                            continue
+                        if done == -1:
+                            before += 1
+                            time.sleep(1.0)
+                            continue
+                        reads.append((f[done]["began"] + f[done + 1]["cpu"] * 1000 - sent) / 1e6)
+                        cpu += [
+                            fr["cpu"] / 1000
+                            for fr in f[: done + 1]
+                            if fr["began"] > sent and fr["cpu"] >= 0
+                        ]
+                        time.sleep(1.0)
+                    results[g] = {
+                        "read_ms": quantiles(reads),
+                        "reads": reads,
+                        "unread": unread,
+                        "read_before_release": before,
+                        "frame_cpu_ms": quantiles(cpu),
+                    }
+                    print(args.name, g, json.dumps(results[g]), flush=True)
+                    continue
                 xdo(env, "mousemove", *point)
                 time.sleep(GAP)
                 # A press gives the plot the keys; three notches in leave the arrows room to move
-                # in a short recording.
-                if g in ("wheel", "arrows"):
+                # in a short recording. With the panel's lines read, B's click has given them, and
+                # a press would move A.
+                if g in ("wheel", "arrows") and not args.measured:
                     xdo(env, "click", 1)
                     time.sleep(1.0)
                 if g == "arrows":
@@ -245,6 +364,7 @@ def viewer(args):
                 }
                 print(args.name, g, json.dumps(results[g]), flush=True)
             summary["gestures"] = results
+            summary["vm_hwm_kib"] = vm_hwm_kib(app.pid)
         finally:
             app.terminate()
             app.wait(timeout=20)
@@ -318,6 +438,8 @@ def main():
     v.add_argument("out")
     v.add_argument("--annotations")
     v.add_argument("--gestures", default="wheel,arrows,scale")
+    v.add_argument("--measured", action="store_true", help="read a selection, A and B first")
+    v.add_argument("--repeats", type=int, default=5, help="reads for select and cursors")
     v.add_argument("--name", default="run")
     v.add_argument(
         "--x", type=float, default=0.4, help="where across the plot the wheel and clicks go"

@@ -66,8 +66,9 @@ pub struct Capture {
     /// View → Keep values fitted: every trace fits the values in view, and no scale takes a
     /// gesture.
     fitted: bool,
-    /// What the graph drew last, for the timing log: the window, each trace's value range, and
-    /// where the plot lies.
+    /// What the graph drew last, for the timing log: the window, each trace's value range, where
+    /// the plot lies, and with the Measurements panel open, how many of its lines wait for a read
+    /// and how many it shows.
     #[cfg(feature = "figures")]
     pub drawn: String,
 }
@@ -252,6 +253,11 @@ impl Capture {
         };
         if !recipe.analyses.is_empty() {
             capture.start_decode(ctx, recipe);
+        }
+        // For the timing harness: the panel open from the first frame.
+        #[cfg(feature = "figures")]
+        if std::env::var_os("TICKWAVE_FIGURES_MEASUREMENTS").is_some() {
+            capture.measurements.open = true;
         }
         Ok(capture)
     }
@@ -851,7 +857,18 @@ impl Capture {
             panel.shrink_clip_rect(rect);
             measurements.show(&mut panel, palette, &shown, most);
         }
+        #[cfg(feature = "figures")]
+        let read = measurements.open.then(|| {
+            let lines = measurements.text(&shown);
+            let waiting = lines.iter().filter(|l| l.contains(crate::lines::WAITING));
+            (waiting.count(), lines.len())
+        });
         drop(shown);
+        #[cfg(feature = "figures")]
+        if let Some((waiting, lines)) = read {
+            use std::fmt::Write as _;
+            let _ = write!(self.drawn, " ; {waiting} {lines}");
+        }
         self.measurements = measurements;
     }
 }
