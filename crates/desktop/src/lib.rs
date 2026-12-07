@@ -7,8 +7,9 @@
 //! [`install`] sets the fonts, the text styles and both faces' visuals; the window's theme then
 //! picks the face, `Theme::Light` the day and `Theme::Dark` the night, and [`face`] gives its
 //! colours. The fonts go in front of egui's own families, so egui's fonts stay as fallbacks for
-//! any glyph they lack. Every font is OFL 1.1, a fixed instance the tokens' build cuts, with its
-//! licence in `fonts/` and in [`FONT_LICENCES`].
+//! any glyph they lack, with Martian Mono first behind Hanken Grotesk, for the arrows it lacks.
+//! Every font is OFL 1.1, a fixed instance the tokens' build cuts, with its licence in `fonts/` and
+//! in [`FONT_LICENCES`].
 
 // A copy of the design tokens' generated file, kept byte for byte so that the site's
 // `design/build.py --check` can compare it.

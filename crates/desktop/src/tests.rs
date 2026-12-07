@@ -60,6 +60,96 @@ fn the_focused_widget_has_an_ink_ring_outside_it() {
     }
 }
 
+/// Three widgets that take the focus on a press, and the host moving the focus to the one its
+/// state names, as Verge moves it to Confirm when a question opens.
+fn three() -> Harness<'static, Option<&'static str>> {
+    Harness::builder()
+        .with_size(vec2(400.0, 200.0))
+        .with_context_setup(still)
+        .build_ui_state(
+            |ui, host: &mut Option<&'static str>| {
+                ui.horizontal(|ui| {
+                    for name in ["First", "Second", "Third"] {
+                        let (_, r) = ui.allocate_exact_size(vec2(80.0, 40.0), egui::Sense::click());
+                        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+                        if r.clicked() || host.take_if(|n| *n == name).is_some() {
+                            r.request_focus();
+                        }
+                    }
+                });
+                focus_ring(ui.ctx());
+            },
+            None,
+        )
+}
+
+/// The ring follows the last input, as `:focus-visible` does: Tab rings the widget it reaches, a
+/// click on a widget that takes the focus on a press doesn't, and Tab on from there rings the
+/// next.
+#[test]
+fn the_ring_shows_for_the_keyboards_focus_not_a_clicks() {
+    let mut h = three();
+    h.run_steps(2);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert!(h.get_by_label("First").is_focused());
+    assert!(ringed(&h, "First"), "Tab");
+    h.get_by_label("Second").click();
+    h.run_steps(2);
+    assert!(h.get_by_label("Second").is_focused());
+    assert!(!ringed(&h, "Second"), "a click");
+    h.run_steps(3);
+    assert!(!ringed(&h, "Second"), "frames after a click");
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert!(h.get_by_label("Third").is_focused());
+    assert!(ringed(&h, "Third"), "Tab after a click");
+}
+
+/// Whether the widget `label` names has the night's ink ring just outside it.
+fn ringed<S>(h: &Harness<'_, S>, label: &str) -> bool {
+    let around = h.get_by_label(label).rect();
+    h.output().shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Rect(rect)
+            if rect.stroke.width == FOCUS_WIDTH
+                && rect.stroke.color == NIGHT.ink
+                && rect.rect.contains_rect(around)
+                && rect.rect != around)
+    })
+}
+
+/// Where the host moves the focus frames after the last input, the ring follows that input: shown
+/// after a key press or an AccessKit action, as a keyboard reader's Enter opening a question, and
+/// hidden after a pointer press, though the focus stays where it was.
+#[test]
+fn the_ring_follows_the_last_input_whichever_frame_the_focus_moves_in() {
+    let mut h = three();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    *h.state_mut() = Some("Second");
+    h.run_steps(2);
+    assert!(h.get_by_label("Second").is_focused());
+    assert!(ringed(&h, "Second"), "after a key press");
+
+    let p = h.get_by_label("First").rect().right_bottom() + vec2(20.0, 40.0);
+    h.event(egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(3);
+    *h.state_mut() = Some("Third");
+    h.run_steps(2);
+    assert!(h.get_by_label("Third").is_focused());
+    assert!(!ringed(&h, "Third"), "after a pointer press");
+
+    h.get_by_label("First").focus();
+    h.run_steps(2);
+    assert!(ringed(&h, "First"), "after an AccessKit action");
+}
+
 #[test]
 fn every_colour_reads_on_what_it_is_drawn_on() {
     for (face_name, face) in [("day", &DAY), ("night", &NIGHT)] {
@@ -207,4 +297,34 @@ fn reduced_motion_stops_egui_animating_too() {
     set_motion(&ctx, true);
     assert!(ctx.global_style().animation_time > 0.0);
     assert!(crate::motion(&ctx));
+}
+
+/// The face watches the input from `install` on: a pointer press in the window's very first frame
+/// already keeps the ring off the widget the host focuses there.
+#[test]
+fn the_ring_follows_the_input_from_the_first_frame() {
+    let ctx = Context::default();
+    still(&ctx);
+    let input = egui::RawInput {
+        events: vec![egui::Event::PointerButton {
+            pos: egui::pos2(390.0, 190.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..Default::default()
+    };
+    let mut around = egui::Rect::NOTHING;
+    let output = ctx.run_ui(input, |ui| {
+        let (rect, r) = ui.allocate_exact_size(vec2(80.0, 40.0), egui::Sense::click());
+        r.request_focus();
+        around = rect;
+        focus_ring(ui.ctx());
+    });
+    let ringed = (output.shapes.iter()).any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Rect(rect)
+            if rect.stroke.width == FOCUS_WIDTH && rect.rect.contains_rect(around))
+    });
+    output.drop_without_applying_deltas();
+    assert!(!ringed);
 }

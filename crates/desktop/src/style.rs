@@ -178,6 +178,15 @@ impl Family {
         self.source().0
     }
 
+    /// Whether the family's font draws every arrow in [`ARROWS`]: Hanken Grotesk has ← and → but
+    /// not ↑ or ↓.
+    fn has_arrows(self) -> bool {
+        match self {
+            Family::Text | Family::TextMedium | Family::TextStrong => false,
+            Family::Display | Family::Figures | Family::Code => true,
+        }
+    }
+
     fn family(self) -> FontFamily {
         match self {
             Family::Text => FontFamily::Proportional,
@@ -203,8 +212,14 @@ pub const FONT_LICENCES: &[(&str, &str)] = &[
     ),
 ];
 
+/// The arrows the apps name keys with, in their hints, tooltips and menus.
+#[cfg(test)]
+const ARROWS: &str = "←→↑↓";
+
 /// Every font in front of egui's own, which stay as fallbacks for any glyph they lack. Text egui
-/// draws on its own, in a tooltip, a text edit or `Monospace`, is in the design's fonts too.
+/// draws on its own, in a tooltip, a text edit or `Monospace`, is in the design's fonts too. A
+/// family whose font lacks an arrow takes Martian Mono's next, ahead of egui's fonts, which lack
+/// ↑ and ↓ too.
 fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let fallbacks = fonts
@@ -217,17 +232,19 @@ fn fonts() -> FontDefinitions {
             family.file().to_owned(),
             Arc::new(FontData::from_static(family.source().1)),
         );
+        let mut list = vec![family.file().to_owned()];
+        if !family.has_arrows() {
+            list.push(Family::Code.file().to_owned());
+        }
         match family.family() {
             named @ FontFamily::Name(_) => {
-                let mut list = vec![family.file().to_owned()];
                 list.extend(fallbacks.iter().cloned());
                 fonts.families.insert(named, list);
             }
-            builtin => fonts
-                .families
-                .entry(builtin)
-                .or_default()
-                .insert(0, family.file().to_owned()),
+            builtin => {
+                let builtins = fonts.families.entry(builtin).or_default();
+                builtins.splice(0..0, list);
+            }
         }
     }
     fonts
@@ -237,6 +254,7 @@ fn fonts() -> FontDefinitions {
 /// `Theme::Light` wears the day, `Theme::Dark` the night.
 pub fn install(ctx: &Context) {
     ctx.set_fonts(fonts());
+    ctx.add_plugin(LastInput::default());
     for (theme, face) in [(Theme::Light, &DAY), (Theme::Dark, &NIGHT)] {
         ctx.style_mut_of(theme, |style| {
             for role in Role::ALL {
@@ -318,9 +336,42 @@ fn visuals(theme: Theme, face: &Face) -> Visuals {
     visuals
 }
 
+/// Whether the last input was a pointer press rather than a key press or an AccessKit action:
+/// what the focus ring follows. Read from each frame's input before any widget takes from it.
+#[derive(Default)]
+struct LastInput {
+    pointer: bool,
+}
+
+impl egui::plugin::Plugin for LastInput {
+    fn debug_name(&self) -> &'static str {
+        "escapement last input"
+    }
+
+    fn input_hook(&mut self, _: &Context, input: &mut egui::RawInput) {
+        for event in &input.events {
+            match event {
+                egui::Event::Key { pressed: true, .. } | egui::Event::AccessKitActionRequest(_) => {
+                    self.pointer = false;
+                }
+                egui::Event::PointerButton { pressed: true, .. } => self.pointer = true,
+                _ => {}
+            }
+        }
+    }
+}
+
 /// The focus ring: [`FOCUS_WIDTH`] of ink just outside the widget with keyboard focus, drawn
-/// after everything on its layer so that no fill covers it. Call it once a frame, last.
+/// after everything on its layer so that no fill covers it, as a page's `:focus-visible` has it:
+/// shown after a key press or an AccessKit action, hidden after a pointer press, whichever frame
+/// the focus moved in. Call it once a frame, last.
 pub fn focus_ring(ctx: &Context) {
+    match ctx.with_plugin(|last: &mut LastInput| last.pointer) {
+        Some(true) => return,
+        Some(false) => {}
+        // A host that called no `install`: from the next frame on.
+        None => ctx.add_plugin(LastInput::default()),
+    }
     let Some(id) = ctx.memory(egui::Memory::focused) else {
         return;
     };
@@ -377,6 +428,69 @@ mod tests {
                     .any(|(_, file)| *file == family.file()),
                 "{} is not in tokens::FONTS",
                 family.file()
+            );
+        }
+    }
+
+    /// Each font draws the arrows as `has_arrows` says, read from the font alone; egui's own
+    /// proportional fonts lack them, so a family takes Martian Mono's after its own.
+    #[test]
+    fn each_font_has_the_arrows_it_is_said_to() {
+        use egui::epaint::text::{Fonts, TextOptions};
+        let alone = |name: &str, data: Arc<FontData>| {
+            let mut defs = FontDefinitions::empty();
+            defs.font_data.insert(name.to_owned(), data);
+            defs.families
+                .insert(FontFamily::Proportional, vec![name.to_owned()]);
+            let mut fonts = Fonts::new(TextOptions::default(), defs);
+            fonts.has_glyphs(&FontId::proportional(12.0), ARROWS)
+        };
+        for family in Family::ALL {
+            let data = Arc::new(FontData::from_static(family.source().1));
+            assert_eq!(
+                alone(family.file(), data),
+                family.has_arrows(),
+                "{}",
+                family.file()
+            );
+        }
+        let egui = FontDefinitions::default();
+        for name in &egui.families[&FontFamily::Proportional] {
+            let data = Arc::clone(&egui.font_data[name]);
+            assert!(!alone(name, data), "egui's {name} draws the arrows");
+        }
+    }
+
+    /// A family whose font lacks an arrow has Martian Mono Medium next, ahead of egui's own fonts,
+    /// so a glyph both have draws in the design's font; a family with the arrows keeps its own
+    /// fallbacks.
+    #[test]
+    fn martian_mono_comes_right_after_a_font_without_the_arrows() {
+        let fonts = fonts();
+        for family in Family::ALL {
+            let list = &fonts.families[&family.family()];
+            assert_eq!(list[0], family.file());
+            let next = list[1] == Family::Code.file();
+            assert_eq!(next, !family.has_arrows(), "{}: {list:?}", family.file());
+        }
+    }
+
+    /// Once the face is installed, every text style and role draws the four arrows.
+    #[test]
+    fn every_style_the_face_installs_draws_the_arrows() {
+        let ctx = Context::default();
+        install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .drop_without_applying_deltas();
+        let style = ctx.global_style();
+        for (name, font) in &style.text_styles {
+            let drawn = ctx.fonts_mut(|f| f.has_glyphs(font, ARROWS));
+            assert!(drawn, "{name:?}, in {font:?}, lacks an arrow");
+        }
+        for role in Role::ALL {
+            assert!(
+                ctx.fonts_mut(|f| f.has_glyphs(&role.font(), ARROWS)),
+                "{role:?}"
             );
         }
     }
