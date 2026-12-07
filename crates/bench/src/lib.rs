@@ -291,6 +291,9 @@ pub enum Capture {
     /// D0 to D7 of `stamps`, at `LINES_HZ`: about 4.5 million edges, D0's at every timestamp and
     /// most timestamps holding edges of several lines.
     Shared,
+    /// D0 alone at `LINES_HZ`, a clock with jitter: `jittered_edges`, in blocks of 32 KiB
+    /// decoded: 46 of them.
+    Jittered,
 }
 
 /// Irregular's and Shared's timebase: 1 GHz.
@@ -320,6 +323,22 @@ pub fn stamps() -> Vec<(i64, u8)> {
             let x = splitmix64(&mut state);
             t += 1 + ((x >> 8) % 127) as i64;
             (t, x as u8 | 1)
+        })
+        .collect()
+}
+
+/// How many edges `jittered_edges` gives: more than a span's periods hold at once.
+pub const JITTERED_EDGES: usize = 1_500_000;
+
+/// `JITTERED_EDGES` edges from a fixed seed, each 12 to 15 ticks after the one before (the first
+/// after tick 0), uniformly: periods of 24 to 30 ticks, seven of them.
+pub fn jittered_edges() -> Vec<i64> {
+    let mut state = 0x2026_1207;
+    let mut t = 0;
+    (0..JITTERED_EDGES)
+        .map(|_| {
+            t += 12 + (splitmix64(&mut state) >> 8) as i64 % 4;
+            t
         })
         .collect()
 }
@@ -365,7 +384,17 @@ pub fn digital_declaration(names: &[&str], hz: u64, source: &str, shift: u8) -> 
 /// The edges go in by tick, a lower channel's first at one tick, each new tick promised first so
 /// a block closes once it reaches its target.
 pub fn digital_file(declaration: Declaration, lines: &[Vec<i64>], end: i64) -> Vec<u8> {
-    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+    digital_file_with(declaration, lines, end, WriteOptions::default())
+}
+
+/// `digital_file`, written with `options`.
+pub fn digital_file_with(
+    declaration: Declaration,
+    lines: &[Vec<i64>],
+    end: i64,
+    options: WriteOptions,
+) -> Vec<u8> {
+    let mut w = Writer::new(declaration, options).unwrap();
     let mut file = w.take_output();
     let mut next = vec![0; lines.len()];
     let mut promised = i64::MIN;
@@ -619,6 +648,7 @@ impl Capture {
             Self::SwdLong => "swd-long",
             Self::Irregular => "irregular",
             Self::Shared => "shared",
+            Self::Jittered => "jittered",
         }
     }
 
@@ -670,6 +700,13 @@ impl Capture {
             Self::SwdLong => swd_long(),
             Self::Irregular => stamps_file(1),
             Self::Shared => stamps_file(SHARED_LINES),
+            Self::Jittered => {
+                let edges = jittered_edges();
+                let end = edges[edges.len() - 1] + 10;
+                let d = digital_declaration(&["D0"], LINES_HZ, "bench", 12);
+                let options = WriteOptions::default().with_block_bytes(32 << 10);
+                digital_file_with(d, &[edges], end, options)
+            }
         }
     }
 

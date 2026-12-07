@@ -1,16 +1,20 @@
 //! The view's queries on small recordings, as instructions and estimated cycles under Callgrind.
 //! Each set-up opens the recording and, for a warm query, asks it once first, so the bench counts
 //! the query alone. `merge_clocked` and `merge_shared` count the cursors a decoder's wire input
-//! reads instead.
+//! reads instead, and `period_counter` and `periods_over_blocks` a span's periods.
 use std::hint::black_box;
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_bench::{CLOCK_HZ, Capture, DIO0, RATE, SHARED_LINES, Synth, stamps};
+use escapement_tickwave_bench::{
+    CLOCK_HZ, Capture, DIO0, RATE, SHARED_LINES, Synth, clock_edges, jittered_edges, stamps,
+};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::snapshot::Snapshot;
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Seen, Until};
+use escapement_tickwave_view::readouts::period_stats;
 use escapement_tickwave_view::roles::length_at;
 use escapement_tickwave_view::{Answer, Bytes, Cache, MarkerQuery, Query, Recording};
 use gungraun::prelude::*;
@@ -465,6 +469,59 @@ fn merge_shared((rec, mut merge, expected): (Recording, Merge, (u64, u64))) -> (
     (rec, merge)
 }
 
+/// Edges low before the first: the clock's DIO0, 500,000 periods of 192 ticks; or a million
+/// periods, period k 20 + (k × 7919) mod 300,001 ticks, each high for a tick, so 300,001
+/// distinct periods.
+fn period_edges(distinct: bool) -> Vec<i64> {
+    if !distinct {
+        return clock_edges().collect();
+    }
+    let mut t = 100;
+    (0..1_000_000i64)
+        .flat_map(|k| {
+            let rising = t;
+            t += 20 + (k * 7919) % 300_001;
+            [rising, rising + 1]
+        })
+        .collect()
+}
+
+// A counter's two passes (`period_stats`): a clock's periods, all one, which it tallies as they
+// come, and 300,001 distinct ones, merged a batch at a time.
+#[library_benchmark]
+#[bench::clock(args = (false,), setup = period_edges)]
+#[bench::distinct(args = (true,), setup = period_edges)]
+fn period_counter(ticks: Vec<i64>) -> Vec<i64> {
+    let stats = period_stats(false, black_box(&ticks));
+    assert!(black_box(stats).is_some_and(|s| s.median.is_some()));
+    ticks
+}
+
+/// Jittered just opened, and a span of its first 900,000 edges, whose blocks hold fewer than a
+/// piece's edges, or of all 1.5 million.
+fn jittered(whole: bool) -> (Recording, Range<i64>) {
+    let rec = open(Capture::Jittered);
+    let blocks = rec.block_ranges(0, 0, rec.length()).unwrap().len();
+    assert!(blocks > 40, "{blocks} blocks");
+    let end = if whole {
+        rec.length()
+    } else {
+        jittered_edges()[900_000]
+    };
+    (rec, 0..end)
+}
+
+// A span's periods over many blocks: read once for both passes where one piece holds them, and
+// read again for the second where it doesn't.
+#[library_benchmark]
+#[bench::one_piece(args = (false,), setup = jittered)]
+#[bench::two_pieces(args = (true,), setup = jittered)]
+fn periods_over_blocks((rec, span): (Recording, Range<i64>)) -> Recording {
+    let periods = rec.periods(0, black_box(span), &AtomicBool::new(false));
+    assert!(black_box(periods).unwrap().stats.is_some());
+    rec
+}
+
 library_benchmark_group!(
     name = view,
     benchmarks = [
@@ -483,7 +540,9 @@ library_benchmark_group!(
         extend_followed,
         update_open,
         extend_open,
-        dash_phase
+        dash_phase,
+        period_counter,
+        periods_over_blocks
     ]
 );
 
