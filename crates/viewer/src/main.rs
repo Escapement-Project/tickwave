@@ -15,7 +15,9 @@ use capture::{Capture, filename};
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{self as desktop, KeptFace, Pending, Role, Stopped, picker};
+use escapement_tickwave_desktop::{
+    self as desktop, FaceChoice, KeptFace, Pending, Role, Stopped, picker,
+};
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::panel::Export;
 use escapement_tickwave_egui::view::time::TimeSpec;
@@ -92,7 +94,7 @@ impl App {
         desktop::follow_desktop_motion(ctx);
         let mut app = Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
-            face: KeptFace::default(),
+            face: KeptFace::load(settings_path()),
             capture: None,
             opening: None,
             dialog: None,
@@ -135,6 +137,29 @@ impl App {
                 });
             }
             Err(error) => self.error = Some(format!("Could not open {}: {error}", filename(&path))),
+        }
+    }
+
+    /// Day, night, or the desktop's: one dropdown, kept across launches.
+    fn face_choice(&mut self, ui: &mut Ui) {
+        let mut chosen = self.face.choice();
+        let words = |choice| {
+            FaceChoice::ALL
+                .iter()
+                .find(|(c, _)| *c == choice)
+                .map_or("", |(_, words)| *words)
+        };
+        egui::ComboBox::from_id_salt("face")
+            .selected_text(words(chosen))
+            .show_ui(ui, |ui| {
+                for (choice, words) in FaceChoice::ALL {
+                    ui.selectable_value(&mut chosen, choice, words);
+                }
+            })
+            .response
+            .on_hover_text("Day or night: as the desktop is set, or always one of them");
+        if chosen != self.face.choice() {
+            self.face.choose(chosen);
         }
     }
 
@@ -250,6 +275,11 @@ fn write_export(path: &Path, text: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// The viewer's settings, in the user's config directory: `~/.config/tickwave` on Linux.
+fn settings_path() -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| dir.join("tickwave").join("tickwave-viewer.json"))
+}
+
 fn temporary_at(path: &Path) -> io::Result<tempfile::NamedTempFile> {
     let parent = path
         .parent()
@@ -340,6 +370,9 @@ impl eframe::App for App {
                             let _ = ui.button("Fit capture");
                         });
                     }
+
+                    ui.separator();
+                    self.face_choice(ui);
 
                     if let Some(opening) = &self.opening {
                         ui.add(

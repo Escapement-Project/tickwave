@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
+dirs = "7.0.0"
 eframe = "0.37"
 egui = { version = "0.37", default-features = false }
 escapement-tickwave-decode = { version = "0.2.0", path = "../decode", default-features = false, features = ["recipe"] }

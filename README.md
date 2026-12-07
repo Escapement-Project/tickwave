@@ -114,13 +114,14 @@ cargo build --locked --release -p escapement-tickwave-viewer
 target/release/tickwave-viewer web/fixtures/energy.tickwave
 ```
 
-Start without a path to open a capture from the window. Drop a file onto the window or use
-Open (Ctrl+O). The window wears day or night as the desktop is set, and holds still when the
-desktop asks for reduced motion. Use Channels to show or hide analog traces, derived traces and
-digital lanes. The rows share a time axis. Ctrl-scroll over a waveform to zoom in time, or drag to pan.
-Drag a trace's value axis to zoom its scale. Double-click the trace to fit its scale to the
-visible values. The first visible trace supplies the overview. Press Home or choose Fit capture
-to see the whole recording and fit every visible scale.
+Start without a path to open a capture from the window. Drop a file onto the window or use Open
+(Ctrl+O). The window wears day or night as the desktop is set, or as you choose in the toolbar's
+last menu, which it keeps across launches. It holds still when the desktop asks for reduced motion.
+Use Channels to show or hide analog traces, derived traces and digital lanes. The rows share a time
+axis. Ctrl-scroll over a waveform to zoom in time, or drag to pan. Drag a trace's value axis to zoom
+its scale. Double-click the trace to fit its scale to the visible values. The first visible trace
+supplies the overview. Press Home or choose Fit capture to see the whole recording and fit every
+visible scale.
 
 Click the waveform or time axis to place cursor A, then click again to place B. A third
 click starts a new pair. A click on a digital lane snaps to a nearby transition on that
