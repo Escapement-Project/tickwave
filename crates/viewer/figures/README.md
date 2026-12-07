@@ -16,6 +16,11 @@ software GL, and stops the server by its PID.
   change in the frame after the one that takes it.
 - **New data to the screen, following a recording:** from a batch of samples written to the end of
   the first frame whose answer reaches the batch's last sample.
+- **A read of the Measurements panel:** from the end of a selection's drag, or from B's click, to
+  the end of the first frame whose lines no longer wait for it, with each frame's CPU time while
+  the read runs. The viewer's log says, each frame, how many of the panel's lines wait and how
+  many it shows. A finished recording brings no new data while a read runs.
+- **Peak memory:** the viewer's VmHWM once the gestures are done.
 
 The times are CLOCK_MONOTONIC's, the same clock in the driver and the programs.
 
@@ -42,11 +47,20 @@ inputs, 300 ms apart:
 - **Arrows:** → then ←, after three notches in, so a short recording leaves the window room to move.
 - **Scale:** a drag on the first row's scale, 40 points under the graph's top, 3 points down then
   up.
+- **Select:** a Shift-drag across the first row over the whole plot, the Measurements panel open,
+  five times (`--repeats`), Escape clearing the last. A drag reads each span it selects on the way,
+  so the last may be read before the release: such a read counts in `read_before_release`, not in
+  the times.
+- **Cursors:** a click on the first row at the plot's left end for A, then, once its read is in,
+  one at its right end for B, timed from B's click; five times, Escape clearing the last.
 
-A click on the plot comes before the wheel and the arrows. `--x` says where across the plot the
-wheel and the clicks go, 0.4 by default. `--annotations` opens a sidecar, one with `[[decode]]`
-tables to decode the recording. `followed` writes the recording again at its own pace for 30 s
-(`--seconds`) and leaves the first 5 s out.
+`--measured` opens the panel and reads a selection, A and B before the other gestures. B's click
+leaves the plot the keys, so the wheel and the arrows then press nothing, and A stays where it was.
+
+Without it, a click on the plot comes before the wheel and the arrows. `--x` says where across
+the plot the wheel and the clicks go, 0.4 by default. `--annotations` opens a sidecar, one with
+`[[decode]]` tables to decode the recording. `followed` writes the recording again at its own pace
+for 30 s (`--seconds`) and leaves the first 5 s out.
 
 Each run writes its frame log, the program's standard error and a summary, `NAME.json`, into OUT.
 Quantiles are the nearest rank.
