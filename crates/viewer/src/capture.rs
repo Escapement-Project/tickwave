@@ -731,10 +731,10 @@ impl Capture {
     }
 
     /// Every line the readout shows, one per line, in the web view's words: what Copy copies.
-    fn copied(&self, measurements: &Measurements, answer: Option<&Answer>) -> String {
+    fn copied(&self, measurements: &Measurements, shown: &measurements::Shown) -> String {
         let mut lines: Vec<String> = self.cursor_line().iter().map(Line::text).collect();
         if measurements.open {
-            lines.extend(measurements.text(&self.readout(answer)));
+            lines.extend(measurements.text(shown));
         }
         lines.join("\n")
     }
@@ -751,7 +751,10 @@ impl Capture {
         });
         let answer = self.viewer.answer();
         let mut measurements = std::mem::take(&mut self.measurements);
-        let copied = self.copied(&measurements, answer.as_deref());
+        // Whether `copied` will hold a line: the cursor line needs A, and with A unplaced the
+        // panel's only line is the selection's.
+        let copyable = a.is_some() || (open && self.state.selection.is_some());
+        let mut copy = false;
         ui.horizontal(|ui| {
             let button_width = 56.0;
             let toggle_width = 110.0;
@@ -801,16 +804,13 @@ impl Capture {
                 self.state.selection = None;
                 ui.request_repaint();
             }
-            if ui
+            copy = ui
                 .add_enabled(
-                    !copied.is_empty(),
+                    copyable,
                     egui::Button::new("Copy").min_size(egui::vec2(button_width, height)),
                 )
                 .on_hover_text("Copy the readout's lines")
-                .clicked()
-            {
-                ui.ctx().copy_text(copied);
-            }
+                .clicked();
             if ui
                 .add(
                     egui::Button::selectable(open, "Measurements")
@@ -823,6 +823,9 @@ impl Capture {
         });
         let shown = self.readout(answer.as_deref());
         measurements.update(ui.ctx(), &self.viewer, &shown);
+        if copy {
+            ui.ctx().copy_text(self.copied(&measurements, &shown));
+        }
         if let Some(rect) = panel.filter(|_| measurements.open) {
             let mut panel = ui.new_child(
                 egui::UiBuilder::new()
@@ -1424,7 +1427,8 @@ channels = ["I", "range", "under_range", "DIO0"]
     /// The text of what `frame` copies, one line each, as it stands after the last frame.
     fn copied(capture: &Capture) -> Vec<String> {
         let answer = capture.viewer.answer();
-        let text = capture.copied(&capture.measurements, answer.as_deref());
+        let shown = capture.readout(answer.as_deref());
+        let text = capture.copied(&capture.measurements, &shown);
         text.lines().map(str::to_owned).collect()
     }
 
@@ -1850,6 +1854,67 @@ channels = ["I", "range", "under_range", "DIO0"]
         assert!(off(&mut capture));
     }
 
+    /// Clicks the middle of the plot, which places A and gives the plot the keys, and draws until
+    /// every figure is read.
+    fn click_plot(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2) {
+        let nodes = drawn(capture, ctx, size, vec![]);
+        let (_, plot) = (nodes.iter())
+            .find(|(l, _)| l.starts_with("Plot."))
+            .expect("the plot");
+        for events in click(plot.center()) {
+            drawn(capture, ctx, size, events);
+        }
+        assert!(capture.cursors.ticks()[0].is_some(), "the click placed A");
+        settled(capture, ctx, size);
+    }
+
+    /// Copy is off in the frame Escape clears the cursors with the panel open, as that frame shows
+    /// nothing to copy: the cells it showed for A the frame before don't count.
+    #[test]
+    fn copy_is_off_in_the_frame_escape_clears_the_cursors() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 1200.0);
+        let mut capture = energy(&ctx, size);
+        capture.measurements.open = true;
+        click_plot(&mut capture, &ctx, size);
+        let output = frame(&mut capture, &ctx, size, vec![pressed(egui::Key::Escape)]);
+        let off = copy_off(&output);
+        output.drop_without_applying_deltas();
+        assert_eq!(capture.cursors.ticks(), [None, None], "Escape cleared them");
+        assert!(off);
+    }
+
+    /// A frame in which Enter places B on the focused plot and Copy is clicked copies what that
+    /// frame shows: A, B and Δt, and each cell waiting for the read of both, not the cells read for
+    /// A alone.
+    #[test]
+    fn copy_in_the_frame_a_key_places_b_copies_what_that_frame_shows() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 1200.0);
+        let mut capture = energy(&ctx, size);
+        capture.measurements.open = true;
+        click_plot(&mut capture, &ctx, size);
+        let to = at(&drawn(&mut capture, &ctx, size, vec![]), "Copy").center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let events = vec![
+            pressed(egui::Key::Enter),
+            egui::Event::PointerMoved(to),
+            button(true),
+            button(false),
+        ];
+        let output = frame(&mut capture, &ctx, size, events);
+        let texts = copy_texts(&output);
+        output.drop_without_applying_deltas();
+        assert!(capture.cursors.ticks()[1].is_some(), "Enter placed B");
+        assert!(copied(&capture).iter().any(|l| l.contains(WAITING)));
+        assert_eq!(texts, [copied(&capture).join("\n")]);
+    }
+
     /// Every line of the readout is a polite live region, as the web view's readout is: each
     /// line's own label, and each of a cursor row's cells.
     #[test]
@@ -2144,6 +2209,16 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
             vec![button(true)],
             vec![button(false)],
         ]
+    }
+
+    fn pressed(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
     }
 
     fn home() -> egui::Event {
