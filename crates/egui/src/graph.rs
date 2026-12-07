@@ -1886,8 +1886,11 @@ impl Widget for Graph<'_> {
                 pos2(layout.plot.right(), top + self.tracks),
             )
         });
+        // The plot's drags and clicks reach over the tracks, but the plot is the Tab stop.
         let drag = match tracks {
-            Some(r) => response.union(ui.interact(r, id.with("tracks"), Sense::click_and_drag())),
+            Some(r) => {
+                response.union(ui.interact(r, id.with("tracks"), Sense::CLICK | Sense::DRAG))
+            }
             None => response.clone(),
         };
         // Each trace's value scale, beside it in the gutter: a Tab stop of its own.

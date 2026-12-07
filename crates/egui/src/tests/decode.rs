@@ -1816,6 +1816,22 @@ fn a_double_click_on_a_decoded_item_zooms_to_it() {
     assert_eq!(h.state().drawn.as_ref().unwrap().0.window, to);
 }
 
+/// The tracks take the plot's drags and clicks, but Tab from the plot goes on past them to a
+/// control with a name, a row's height handle.
+#[test]
+fn the_tracks_are_no_tab_stop_of_their_own() {
+    use egui_kittest::kittest::{NodeT as _, by};
+    let mut h = framed(2_000_000..2_100_000, false);
+    h.key_press(egui::Key::Tab);
+    h.step();
+    assert!(h.get_by_label_contains("Plot.").is_focused());
+    h.key_press(egui::Key::Tab);
+    h.step();
+    let focused = h.query(by().predicate(|n| n.is_focused()));
+    let label = focused.map(|n| n.accesskit_node().label());
+    assert_eq!(label, Some(Some("Height of SWCLK".to_owned())));
+}
+
 /// With a decoded item selected, a double click on a trace's scale fits its values, and on a row's
 /// height handle gives the row its default: neither zooms to the item nor moves the window.
 #[test]
