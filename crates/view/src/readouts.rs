@@ -13,6 +13,7 @@
 //! by. A rounding's quotient, at most its scaled numerator, never passes it.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 
 use escapement_tickwave_format::model::{Exact, Ratio};
 
@@ -441,50 +442,310 @@ pub struct PeriodStats {
     pub span: i64,
 }
 
-/// Periods measured rising edge to rising edge. `level` is the level before `ticks[0]`. None
-/// when there are fewer than two rising edges. Every period is kept and sorted, so it always has
-/// a median.
-pub fn period_stats(level: bool, ticks: &[i64]) -> Option<PeriodStats> {
-    // Edge i is rising when the level before it is low; the level before edge i is
-    // level ^ (i & 1).
-    let first = usize::from(level);
-    let count = ticks.len().saturating_sub(first + 1) / 2;
-    if count == 0 {
-        return None;
-    }
-    let periods: Vec<i64> = (0..count)
-        .map(|k| ticks[first + 2 * k + 2] - ticks[first + 2 * k])
-        .collect();
-    let mut sorted = periods.clone();
-    sorted.sort_unstable();
-    let median = sorted[(count - 1) >> 1];
-    // Tukey's fences: Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], IQR at least one tick.
-    let q1 = sorted[(count - 1) / 4];
-    let q3 = sorted[(3 * (count - 1)).div_ceil(4)];
-    let iqr = (q3 - q1).max(1);
-    let (lo, hi) = (q1 as f64 - 1.5 * iqr as f64, q3 as f64 + 1.5 * iqr as f64);
-    let (mut used, mut runs, mut span, mut in_run) = (0, 0, 0, false);
-    for &p in &periods {
-        if p as f64 >= lo && p as f64 <= hi {
-            used += 1;
-            span += p;
-            if !in_run {
-                runs += 1;
+/// The distinct periods a counter tallies as they come, before any batch: a clock's few.
+const HOT: usize = 8;
+
+/// The periods a counter takes in a batch before its first merge.
+const BATCH: usize = 1 << 16;
+
+/// A sorted list of distinct periods and how many times each occurs.
+#[derive(Clone, Debug, Default)]
+struct Counts {
+    values: Vec<i64>,
+    counts: Vec<u64>,
+}
+
+impl Counts {
+    /// `periods`, sorted in place, as distinct values and their counts.
+    fn of(periods: &mut [i64]) -> Self {
+        periods.sort_unstable();
+        let mut out = Self::default();
+        for &p in periods.iter() {
+            match out.values.last() {
+                Some(&v) if v == p => *out.counts.last_mut().expect("a count per value") += 1,
+                _ => {
+                    out.values.push(p);
+                    out.counts.push(1);
+                }
             }
-            in_run = true;
-        } else {
-            in_run = false;
+        }
+        out
+    }
+
+    /// Two as one.
+    fn merged(a: &Self, b: &Self) -> Self {
+        let n = a.values.len() + b.values.len();
+        let mut out = Self {
+            values: Vec::with_capacity(n),
+            counts: Vec::with_capacity(n),
+        };
+        let (mut i, mut j) = (0, 0);
+        while i < a.values.len() && j < b.values.len() {
+            let (x, y) = (a.values[i], b.values[j]);
+            let (value, count) = match x.cmp(&y) {
+                Ordering::Less => {
+                    i += 1;
+                    (x, a.counts[i - 1])
+                }
+                Ordering::Greater => {
+                    j += 1;
+                    (y, b.counts[j - 1])
+                }
+                Ordering::Equal => {
+                    (i, j) = (i + 1, j + 1);
+                    (x, a.counts[i - 1] + b.counts[j - 1])
+                }
+            };
+            out.values.push(value);
+            out.counts.push(count);
+        }
+        for (rest, k) in [(a, i), (b, j)] {
+            out.values.extend_from_slice(&rest.values[k..]);
+            out.counts.extend_from_slice(&rest.counts[k..]);
+        }
+        out
+    }
+
+    /// The sorted period at index `i`.
+    fn at(&self, i: u64) -> i64 {
+        let mut seen = 0;
+        for (&value, &count) in self.values.iter().zip(&self.counts) {
+            seen += count;
+            if seen > i {
+                return value;
+            }
+        }
+        self.values.last().copied().unwrap_or_default()
+    }
+}
+
+/// The second pass's state, once `PeriodCounter::fences` set the fences.
+#[derive(Clone, Debug)]
+struct Fence {
+    lo: f64,
+    hi: f64,
+    rising: bool,
+    last: Option<i64>,
+    in_run: bool,
+    used: u64,
+    runs: u64,
+    span: i64,
+}
+
+/// A span's periods, rising edge to rising edge, in two passes over its edges in order, as a
+/// reader that walks a span's blocks without joining their edges takes them. The first pass
+/// (`edge`) counts each distinct period, a batch at a time, sorted and merged: from the counts
+/// come the median and Tukey's fences, at their indices among the periods sorted. The second
+/// (`again`), once `fences` has set them, finds the periods inside them in order: how many, in how
+/// many runs, and their sum. Past `distinct_at_most` distinct periods the counts are dropped, no
+/// second pass is wanted, and only the count, least, most and ends are kept.
+#[derive(Clone, Debug)]
+pub struct PeriodCounter {
+    level: bool,
+    distinct_at_most: usize,
+    rising: bool,
+    first: i64,
+    last: Option<i64>,
+    count: u64,
+    min: i64,
+    max: i64,
+    /// The periods since the last merge, merged once it holds `batch_size`.
+    batch: Vec<i64>,
+    batch_size: usize,
+    /// Up to `HOT` distinct periods since the last merge, each with its count, kept out of the
+    /// batch; `hit` the one the last period was.
+    hot: [(i64, u64); HOT],
+    hot_len: usize,
+    hit: usize,
+    /// The counts merged so far: None past the cap.
+    counts: Option<Counts>,
+    fence: Option<Fence>,
+}
+
+impl PeriodCounter {
+    /// A counter whose first edge leaves `level`, keeping each distinct period's count up to
+    /// `distinct_at_most` distinct periods (`DISTINCT_AT_MOST` for a readout's).
+    pub fn new(level: bool, distinct_at_most: usize) -> Self {
+        Self {
+            level,
+            distinct_at_most,
+            rising: !level,
+            first: 0,
+            last: None,
+            count: 0,
+            min: i64::MAX,
+            max: i64::MIN,
+            batch: Vec::new(),
+            batch_size: BATCH,
+            hot: [(0, 0); HOT],
+            hot_len: 0,
+            hit: 0,
+            counts: Some(Counts::default()),
+            fence: None,
         }
     }
-    Some(PeriodStats {
-        count: count as u64,
-        median: Some(median),
-        min: sorted[0],
-        max: sorted[count - 1],
-        used,
-        runs,
-        span,
-    })
+
+    /// The first pass's next edge.
+    pub fn edge(&mut self, tick: i64) {
+        if self.rising {
+            match self.last {
+                None => self.first = tick,
+                Some(last) => self.period(tick - last),
+            }
+            self.last = Some(tick);
+        }
+        self.rising = !self.rising;
+    }
+
+    fn period(&mut self, p: i64) {
+        self.count += 1;
+        self.min = self.min.min(p);
+        self.max = self.max.max(p);
+        if self.counts.is_none() {
+            return;
+        }
+        if self.hit < self.hot_len && self.hot[self.hit].0 == p {
+            self.hot[self.hit].1 += 1;
+            return;
+        }
+        if let Some(k) = self.hot[..self.hot_len].iter().position(|h| h.0 == p) {
+            self.hot[k].1 += 1;
+            self.hit = k;
+            return;
+        }
+        if self.hot_len < HOT {
+            self.hot[self.hot_len] = (p, 1);
+            self.hit = self.hot_len;
+            self.hot_len += 1;
+            return;
+        }
+        if self.batch.len() == self.batch_size {
+            self.merge();
+            if self.counts.is_none() {
+                return;
+            }
+        }
+        self.batch.push(p);
+    }
+
+    /// The batch and the hot periods merged into the counts; a batch at least as long as the
+    /// counts after.
+    fn merge(&mut self) {
+        let Some(counts) = &self.counts else {
+            return;
+        };
+        let mut hot = self.hot[..self.hot_len].to_vec();
+        hot.sort_unstable_by_key(|h| h.0);
+        let hot = Counts {
+            values: hot.iter().map(|h| h.0).collect(),
+            counts: hot.iter().map(|h| h.1).collect(),
+        };
+        let all = Counts::merged(&Counts::merged(counts, &hot), &Counts::of(&mut self.batch));
+        self.batch.clear();
+        (self.hot_len, self.hit) = (0, 0);
+        if all.values.len() > self.distinct_at_most {
+            (self.counts, self.batch) = (None, Vec::new());
+            return;
+        }
+        self.batch_size = self.batch_size.max(all.values.len().next_power_of_two());
+        self.counts = Some(all);
+    }
+
+    /// Ends the first pass. Whether a second pass over the same edges is wanted, with `again`:
+    /// not where the span has fewer than two rising edges, nor past `distinct_at_most` distinct
+    /// periods.
+    pub fn fences(&mut self) -> bool {
+        self.merge();
+        let n = self.count;
+        let Some(counts) = self.counts.as_ref().filter(|_| n > 0) else {
+            return false;
+        };
+        // Tukey's fences: Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], IQR at least one tick.
+        let q1 = counts.at((n - 1) / 4);
+        let q3 = counts.at((3 * u128::from(n - 1)).div_ceil(4) as u64);
+        let iqr = (q3 - q1).max(1);
+        self.fence = Some(Fence {
+            lo: q1 as f64 - 1.5 * iqr as f64,
+            hi: q3 as f64 + 1.5 * iqr as f64,
+            rising: !self.level,
+            last: None,
+            in_run: false,
+            used: 0,
+            runs: 0,
+            span: 0,
+        });
+        true
+    }
+
+    /// The second pass's next edge, once `fences` gave true; nothing before.
+    pub fn again(&mut self, tick: i64) {
+        let Some(f) = &mut self.fence else {
+            return;
+        };
+        if f.rising {
+            if let Some(last) = f.last {
+                let p = tick - last;
+                if p as f64 >= f.lo && p as f64 <= f.hi {
+                    f.used += 1;
+                    f.span += p;
+                    if !f.in_run {
+                        f.runs += 1;
+                    }
+                    f.in_run = true;
+                } else {
+                    f.in_run = false;
+                }
+            }
+            f.last = Some(tick);
+        }
+        f.rising = !f.rising;
+    }
+
+    /// The figures, once `fences` and any second pass are done. Past the cap, or before `fences`,
+    /// they have no median and no fence. None where the edges held fewer than two rising edges.
+    pub fn stats(&self) -> Option<PeriodStats> {
+        let count = self.count;
+        if count == 0 {
+            return None;
+        }
+        let (min, max) = (self.min, self.max);
+        let (Some(counts), Some(f)) = (&self.counts, &self.fence) else {
+            return Some(PeriodStats {
+                count,
+                median: None,
+                min,
+                max,
+                used: count,
+                runs: 1,
+                span: self.last.map_or(0, |last| last - self.first),
+            });
+        };
+        Some(PeriodStats {
+            count,
+            median: Some(counts.at((count - 1) / 2)),
+            min,
+            max,
+            used: f.used,
+            runs: f.runs,
+            span: f.span,
+        })
+    }
+}
+
+/// Periods measured rising edge to rising edge. `level` is the level before `ticks[0]`. None
+/// when there are fewer than two rising edges. Past `DISTINCT_AT_MOST` distinct periods
+/// (`PeriodCounter`) the median is None and no fence is set.
+pub fn period_stats(level: bool, ticks: &[i64]) -> Option<PeriodStats> {
+    let mut counter = PeriodCounter::new(level, DISTINCT_AT_MOST);
+    for &t in ticks {
+        counter.edge(t);
+    }
+    if counter.fences() {
+        for &t in ticks {
+            counter.again(t);
+        }
+    }
+    counter.stats()
 }
 
 /// The running clock's rate, with its digits. None where the periods it keeps span no time.
@@ -637,4 +898,39 @@ pub fn measure_reading(
         value: value.unwrap_or_else(|| "\u{2013}".into()),
         note: clock_note(&stats),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BATCH, PeriodCounter};
+
+    /// A counter holds a batch and the counts, neither longer than the distinct periods it keeps
+    /// call for, and past its cap neither, however many periods it takes.
+    #[test]
+    fn a_counters_batch_and_counts_stay_bounded_and_go_past_its_cap() {
+        let cap = 1 << 17;
+        let mut counter = PeriodCounter::new(false, cap);
+        let mut t = 0;
+        // 2^17 distinct periods, twice: the cap holds them; then 2^17 more, past it.
+        for k in 0..3 * cap as i64 {
+            counter.edge(t);
+            counter.edge(t + 1);
+            t += 10 + k % cap as i64 + (k / (2 * cap as i64)) * cap as i64;
+            let distinct = counter.counts.as_ref().map(|c| c.values.len());
+            assert!(
+                distinct.is_none_or(|n| n <= cap),
+                "{k}: {distinct:?} distinct"
+            );
+            assert!(counter.batch.len() <= counter.batch_size, "{k}");
+            assert!(
+                counter.batch_size <= cap.max(BATCH),
+                "{k}: {}",
+                counter.batch_size
+            );
+        }
+        assert!(!counter.fences());
+        assert!(counter.counts.is_none() && counter.batch.capacity() == 0);
+        let s = counter.stats().unwrap();
+        assert_eq!((s.count, s.median), (3 * cap as u64 - 1, None));
+    }
 }

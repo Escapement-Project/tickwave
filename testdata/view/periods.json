@@ -1,0 +1,19 @@
+{
+  "about": "A span's periods counted as PeriodCounter counts them: both passes over a clock's edges, low before the first. A `clock` is runs of periods, each `count` periods from `from` up by `step`, the run `times` over; its rising edges start at tick 100 and each is high for a tick. Expected values are worked by hand from the periods.",
+  "source": "web/src/readouts.ts",
+  "tests": [
+    {
+      "name": "a period met again just after the counts take in a full batch is counted",
+      "rows": [
+        {"fn":"period_counter","args":{"level":0,"clock":[{"from":10,"step":1,"count":8},{"from":1000,"step":1,"count":65536},{"from":10000000,"count":1},{"from":10,"count":100000}]},"expect":{"count":165545,"median":10,"min":10,"max":10000000,"used":161869,"runs":2,"span":1976221838},"note":"Eight periods the counter tallies at once, a batch of 65,536 distinct ones, one that has the batch merged, then the first of the eight again 100,000 times: those 100,001 tens are the median. Of the sorted periods p, Q1 = p[41,386] = 10 and Q3 = p[124,158] = 1,000 + 24,150 = 25,150, past the tens and 11 to 17. IQR 25,140, so the fences are -37,700 and 62,860: 10 to 17 and 1,000 to 62,860 run on, 61,869 periods; 62,861 to 66,535 and 10,000,000 fall out; the 100,000 tens are the second run. Sum 108 + 1,975,221,730 + 1,000,000."}
+      ]
+    },
+    {
+      "name": "past the distinct periods it counts, a span's count, least, most and mean stay exact, with no median and no pause set aside",
+      "rows": [
+        {"fn":"period_counter","args":{"level":0,"distinct_at_most":100,"clock":[{"from":20,"step":1,"count":100,"times":12},{"from":20,"step":1,"count":34},{"from":9000,"count":1},{"from":55,"step":1,"count":65},{"from":20,"step":1,"count":100,"times":37}]},"expect":{"count":5000,"median":null,"min":20,"max":9000,"used":5000,"runs":1,"span":356446},"then":[{"fn":"clock_note","args":{},"expect":"mean of 5,000 periods: no median, and pauses not set aside, past 2,097,152 distinct periods"}],"note":"Period k is 20 + k mod 100, but for a 9,000 tick pause at k = 1,234: 101 distinct periods against a count of 100. Every period is one run from the first rising edge to the last: 5,000 × 20 + 50 × 4,950 - 54 + 9,000. The note names the count a readout keeps, whatever this row's."},
+        {"fn":"period_counter","args":{"level":0,"distinct_at_most":101,"clock":[{"from":20,"step":1,"count":100,"times":12},{"from":20,"step":1,"count":34},{"from":9000,"count":1},{"from":55,"step":1,"count":65},{"from":20,"step":1,"count":100,"times":37}]},"expect":{"count":5000,"median":70,"min":20,"max":9000,"used":4999,"runs":2,"span":347446},"note":"The same against a count of 101: all counted. Each of 20 to 119 occurs 50 times but 54, 49 times. Of the sorted periods p, the median is p[2,499] = 70, Q1 = p[1,249] = 44 and Q3 = p[3,750] = 95. IQR 51, fences -32.5 and 171.5: the pause falls out and splits the rest in two runs, 356,446 - 9,000 ticks."}
+      ]
+    }
+  ]
+}

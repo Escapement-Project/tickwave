@@ -11,7 +11,7 @@ use escapement_tickwave_view::columns::{
     self, AnalogOverview, DigitalOverview, Edges, Grid, SampleRuns, Samples, State,
 };
 use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
-use escapement_tickwave_view::readouts::{self, Measure, PeriodStats};
+use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
 use escapement_tickwave_view::roles::{self, Dash, LookColour};
 use escapement_tickwave_view::runs::Runs;
 use escapement_tickwave_view::scale::{self, ScaleLimits, ValueRange};
@@ -286,6 +286,51 @@ fn readouts() {
             .map_or(Value::Null, |r| json!({"value": r.value, "note": r.note}))
         }
         other => panic!("readouts has no {other}"),
+    });
+}
+
+/// The edges of a periods row's `clock`: runs of periods, each `count` periods from `from` up by
+/// `step`, `times` over; rising edges from tick 100, each high for a tick.
+fn clock(runs: &Value) -> Vec<i64> {
+    let mut periods = Vec::new();
+    for run in runs.as_array().unwrap() {
+        let (from, step, count) = (
+            int(&run["from"]),
+            opt(&run["step"], int).unwrap_or(0),
+            int(&run["count"]),
+        );
+        for _ in 0..opt(&run["times"], int).unwrap_or(1) {
+            periods.extend((0..count).map(|k| from + step * k));
+        }
+    }
+    let mut ticks = vec![100, 101];
+    for p in periods {
+        let t = ticks[ticks.len() - 2] + p;
+        ticks.extend([t, t + 1]);
+    }
+    ticks
+}
+
+#[test]
+fn periods() {
+    run("periods", |name, a, before| match name {
+        "period_counter" => {
+            let ticks = clock(&a["clock"]);
+            let cap = opt(&a["distinct_at_most"], |v| uint(v) as usize);
+            let mut counter =
+                PeriodCounter::new(bit(&a["level"]), cap.unwrap_or(readouts::DISTINCT_AT_MOST));
+            for &t in &ticks {
+                counter.edge(t);
+            }
+            if counter.fences() {
+                for &t in &ticks {
+                    counter.again(t);
+                }
+            }
+            counter.stats().map_or(Value::Null, |s| stats_out(&s))
+        }
+        "clock_note" => json!(readouts::clock_note(&stats(a, before))),
+        other => panic!("periods has no {other}"),
     });
 }
 
