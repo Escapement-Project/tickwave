@@ -5,6 +5,7 @@ mod annotation_edit;
 mod capture;
 #[cfg(feature = "figures")]
 mod figures;
+mod lines;
 mod measurements;
 mod navigation;
 mod sidecar;

@@ -8,14 +8,15 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::format::{mapping::axis_ratio, model::Ratio};
 use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
-use escapement_tickwave_egui::view::{Cache, ChannelInfo, ChannelKind, Error, Recording};
+use escapement_tickwave_egui::view::{Answer, Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
     Cursors, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Shown, Strip, TraceState,
     UNDER, ViewState, Viewer, Window,
 };
 
 use crate::annotation_edit::Editor;
-use crate::measurements::{self, Measurements};
+use crate::lines::{Line, figures, live, words};
+use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
 use crate::sidecar::Sidecar;
 
@@ -37,6 +38,8 @@ pub struct Capture {
     measurements: Measurements,
     timebase: Ratio,
     cursor_step: Ratio,
+    /// Each channel's reading step: the ticks one tick of its source spans.
+    steps: Vec<Ratio>,
     channels: Vec<ChannelInfo>,
     traces: Vec<TraceState>,
     trace_order: Vec<usize>,
@@ -194,8 +197,11 @@ impl Capture {
             }
             Err(error) => (Recipe::default(), Some(error.to_string())),
         });
-        let (length, timebase, cursor_step) = viewer.recording(|r| {
+        let (length, timebase, cursor_step, steps) = viewer.recording(|r| {
             let timebase = r.timebase();
+            let steps = (0..r.channels().len())
+                .map(|c| r.mapping(c).map_or(Ratio::ONE, |m| m.m()))
+                .collect();
             let step = r
                 .sources()
                 .iter()
@@ -205,7 +211,7 @@ impl Capture {
                     cross(*a, *b).cmp(&cross(*b, *a))
                 })
                 .unwrap_or(Ratio::ONE);
-            (r.length(), timebase, step)
+            (r.length(), timebase, step, steps)
         });
         let mut capture = Self {
             path,
@@ -215,6 +221,7 @@ impl Capture {
             measurements: Measurements::default(),
             timebase,
             cursor_step,
+            steps,
             channels,
             traces,
             trace_order,
@@ -328,6 +335,7 @@ impl Capture {
         self.state = previous.state.clone();
         self.cursors = std::mem::take(&mut previous.cursors);
         self.measurements.open = previous.measurements.open;
+        self.measurements.keep_room(&previous.measurements);
         self.traces.clone_from(&previous.traces);
         self.trace_order.clone_from(&previous.trace_order);
         self.lanes.clone_from(&previous.lanes);
@@ -547,8 +555,10 @@ impl Capture {
         let readout_height = ui.spacing().interact_size.y.max(
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
         );
+        let most = MOST * ui.available_height();
         let measurements_space = if self.measurements.open {
-            measurements::HEIGHT + ui.spacing().item_spacing.y
+            let line = measurements::row_height(ui, palette);
+            self.measurements.height(line, most) + ui.spacing().item_spacing.y
         } else {
             0.0
         };
@@ -565,7 +575,7 @@ impl Capture {
                 egui::Layout::centered_and_justified(egui::Direction::TopDown),
                 |ui| ui.label("Choose a channel to display."),
             );
-            self.cursor_readout(ui, palette, readout_height);
+            self.cursor_readout(ui, palette, readout_height, most);
             return;
         }
         let has_trace = !self.traces.is_empty();
@@ -634,7 +644,28 @@ impl Capture {
         if has_trace {
             ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
         }
-        self.cursor_readout(ui, palette, readout_height);
+        self.cursor_readout(ui, palette, readout_height, most);
+    }
+
+    /// What the measurements panel reads of the capture this frame.
+    fn readout<'a>(&'a self, answer: Option<&'a Answer>) -> measurements::Shown<'a> {
+        let selection = self.state.selection.clone();
+        let statistics = (answer.into_iter())
+            .flat_map(|a| &a.statistics)
+            .find(|s| Some(&s.interval) == selection.as_ref())
+            .map(|s| &s.channels[..]);
+        measurements::Shown {
+            channels: &self.channels,
+            steps: &self.steps,
+            free: self.cursor_step,
+            timebase: self.timebase,
+            traces: self.traces.iter().map(|t| t.channel).collect(),
+            lanes: &self.lanes,
+            cursors: self.cursors.resolved_ticks(),
+            placed: self.cursors.ticks()[0].is_some(),
+            selection,
+            statistics,
+        }
     }
 
     /// Δt as the cursor line gives it: the time, and the rate a period that long makes.
@@ -648,23 +679,51 @@ impl Capture {
         }
     }
 
-    fn cursor_readout(&mut self, ui: &mut egui::Ui, palette: &Palette, height: f32) {
+    /// The cursor line in the web view's words: A, and B and Δt where B is placed.
+    fn cursor_line(&self) -> Option<Line> {
+        let [a, b] = self.cursors.ticks();
+        let at = |ticks| format_interval(ticks, self.timebase, self.cursor_step);
+        let a = a?;
+        let mut parts = vec![words("A"), figures(at(a))];
+        if let Some(b) = b {
+            parts.extend([words("B"), figures(at(b))]);
+            if let Some(dt) = b.checked_sub(a) {
+                parts.extend([words("Δt"), figures(self.delta(dt))]);
+            }
+        }
+        Some(Line(parts))
+    }
+
+    /// Every line the readout shows, one per line, in the web view's words: what Copy copies.
+    fn copied(&self, measurements: &Measurements, answer: Option<&Answer>) -> String {
+        let mut lines: Vec<String> = self.cursor_line().iter().map(Line::text).collect();
+        if measurements.open {
+            lines.extend(measurements.text(&self.readout(answer)));
+        }
+        lines.join("\n")
+    }
+
+    fn cursor_readout(&mut self, ui: &mut egui::Ui, palette: &Palette, height: f32, most: f32) {
         let [a, b] = self.cursors.ticks();
         let delta = a.zip(b).and_then(|(a, b)| b.checked_sub(a));
         let open = self.measurements.open;
         let panel = open.then(|| {
-            let (_, rect) =
-                ui.allocate_space(egui::vec2(ui.available_width(), measurements::HEIGHT));
+            let line = measurements::row_height(ui, palette);
+            let height = self.measurements.height(line, most);
+            let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), height));
             rect
         });
+        let answer = self.viewer.answer();
+        let mut measurements = std::mem::take(&mut self.measurements);
+        let copied = self.copied(&measurements, answer.as_deref());
         ui.horizontal(|ui| {
-            let clear_width = 56.0;
+            let button_width = 56.0;
             let toggle_width = 110.0;
             // Δt takes twice as much as A or B, for its rate.
             let width = ((ui.available_width()
-                - clear_width
+                - 2.0 * button_width
                 - toggle_width
-                - 4.0 * ui.spacing().item_spacing.x)
+                - 5.0 * ui.spacing().item_spacing.x)
                 / 4.0)
                 .clamp(0.0, 164.0);
             for (name, ticks, width) in
@@ -689,10 +748,7 @@ impl Capture {
                         },
                     )
                     .inner;
-                // As the web view's readout: a screen reader reads it out as it changes.
-                ui.ctx().accesskit_node_builder(label.id, |node| {
-                    node.set_live(egui::accesskit::Live::Polite);
-                });
+                live(ui, label.id);
                 if a.is_none() {
                     label.on_hover_text("Click the plot to place A, then B");
                 }
@@ -700,7 +756,7 @@ impl Capture {
             if ui
                 .add_enabled(
                     a.is_some() || self.state.selection.is_some(),
-                    egui::Button::new("Clear").min_size(egui::vec2(clear_width, height)),
+                    egui::Button::new("Clear").min_size(egui::vec2(button_width, height)),
                 )
                 .on_hover_text("Clear cursors and selection")
                 .clicked()
@@ -710,24 +766,28 @@ impl Capture {
                 ui.request_repaint();
             }
             if ui
+                .add_enabled(
+                    !copied.is_empty(),
+                    egui::Button::new("Copy").min_size(egui::vec2(button_width, height)),
+                )
+                .on_hover_text("Copy the readout's lines")
+                .clicked()
+            {
+                ui.ctx().copy_text(copied);
+            }
+            if ui
                 .add(
                     egui::Button::selectable(open, "Measurements")
                         .min_size(egui::vec2(toggle_width, height)),
                 )
                 .clicked()
             {
-                self.measurements.open = !open;
+                measurements.open = !open;
             }
         });
-        let ticks = self.cursors.resolved_ticks();
-        let channels = self
-            .traces
-            .iter()
-            .map(|trace| trace.channel)
-            .chain(self.lanes.iter().copied());
-        self.measurements
-            .update(ui.ctx(), &self.viewer, ticks, channels);
-        if let Some(rect) = panel.filter(|_| self.measurements.open) {
+        let shown = self.readout(answer.as_deref());
+        measurements.update(ui.ctx(), &self.viewer, &shown);
+        if let Some(rect) = panel.filter(|_| measurements.open) {
             let mut panel = ui.new_child(
                 egui::UiBuilder::new()
                     .id_salt("measurements")
@@ -735,22 +795,22 @@ impl Capture {
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             panel.shrink_clip_rect(rect);
-            self.measurements.show(
-                &mut panel,
-                palette,
-                &self.channels,
-                self.cursors.ticks()[0].is_some(),
-            );
+            measurements.show(&mut panel, palette, &shown, most);
         }
+        drop(shown);
+        self.measurements = measurements;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lines::WAITING;
     use escapement_tickwave_egui::Progress;
     use escapement_tickwave_egui::Y;
+    use escapement_tickwave_egui::view::readouts::format_value;
     use std::fs;
+    use std::ops::Range;
     use std::time::{Duration, Instant};
 
     const CONTENT: &str = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
@@ -937,26 +997,44 @@ channels = ["DIO0", "I", "range"]
     }
 
     /// A frame as the app draws one, on a screen `size` points: the toolbar, the capture, then
-    /// Home. Returns the AccessKit nodes it gave with labels, and their bounds.
-    fn drawn(
+    /// Home.
+    fn frame(
         capture: &mut Capture,
         ctx: &egui::Context,
         size: egui::Vec2,
         events: Vec<egui::Event>,
-    ) -> Vec<(String, egui::Rect)> {
+    ) -> egui::FullOutput {
         let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events,
             ..Default::default()
         };
-        let output = ctx.run_ui(input, |ui| {
+        ctx.run_ui(input, |ui| {
             ui.horizontal_wrapped(|ui| capture.controls(ui));
             capture.show(ui, &palette);
             capture.home(ui.ctx());
-        });
+        })
+    }
+
+    /// A frame as `frame` draws one. Returns the AccessKit nodes it gave with labels, and their
+    /// bounds.
+    fn drawn(
+        capture: &mut Capture,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Rect)> {
+        let output = frame(capture, ctx, size, events);
+        let labelled = labelled(&output);
+        output.drop_without_applying_deltas();
+        labelled
+    }
+
+    /// The AccessKit nodes `output` gave with labels, or a label's text, and their bounds.
+    fn labelled(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
         let nodes = output.platform_output.accesskit_update.as_ref();
-        let labelled = nodes.map_or(vec![], |update| {
+        nodes.map_or(vec![], |update| {
             (update.nodes.iter())
                 .filter_map(|(_, node)| {
                     let text = (node.role() == egui::accesskit::Role::Label)
@@ -971,9 +1049,7 @@ channels = ["DIO0", "I", "range"]
                     Some((label.to_owned(), rect))
                 })
                 .collect()
-        });
-        output.drop_without_applying_deltas();
-        labelled
+        })
     }
 
     /// The View menu's items do what their keys do on the plot: Zoom in zooms the window by 1.6
@@ -1177,6 +1253,104 @@ channels = ["I", "range", "under_range", "DIO0"]
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures")).join(name)
     }
 
+    /// Fixture `name` with the Measurements panel open, A and B placed at `cursors` and `selected`
+    /// selected.
+    fn measured(
+        ctx: &egui::Context,
+        name: &str,
+        cursors: [i64; 2],
+        selected: Range<i64>,
+    ) -> Capture {
+        ctx.enable_accesskit();
+        let mut capture = Capture::open(ctx, fixture(name), None).unwrap();
+        capture.measurements.open = true;
+        for tick in cursors {
+            capture.cursors.place_at(tick);
+        }
+        capture.state.selection = Some(selected);
+        capture
+    }
+
+    /// The text of what `frame` copies, one line each, as it stands after the last frame.
+    fn copied(capture: &Capture) -> Vec<String> {
+        let answer = capture.viewer.answer();
+        let text = capture.copied(&capture.measurements, answer.as_deref());
+        text.lines().map(str::to_owned).collect()
+    }
+
+    /// Draws frames until every figure of the readout is read: Copy's text holds no "…", and the
+    /// viewer has answered. Gives that text's lines.
+    fn settled(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            drawn(capture, ctx, size, vec![]);
+            let lines = copied(capture);
+            if !lines.iter().any(|l| l.contains(WAITING)) && !capture.viewer.busy() {
+                return lines;
+            }
+            assert!(Instant::now() < deadline, "still reading: {lines:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The lowest row's height handle: where the graph's foot is.
+    fn foot(nodes: &[(String, egui::Rect)]) -> f32 {
+        (nodes.iter())
+            .filter(|(l, _)| l.starts_with("Height of"))
+            .map(|(_, r)| r.center().y)
+            .fold(f32::NEG_INFINITY, f32::max)
+    }
+
+    fn at<'a>(nodes: &'a [(String, egui::Rect)], label: &str) -> &'a egui::Rect {
+        (nodes.iter())
+            .find(|(l, _)| l == label)
+            .map(|(_, r)| r)
+            .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
+    }
+
+    /// SWCLK's periods over identify-swd's every edge, as the readout gives them after a name.
+    const SWCLK: &str = "count 7,642 min 999\u{a0}ns median 1.000\u{a0}µs max 2.324735\u{a0}ms \
+        clock 999.95\u{a0}kHz mean of 7,315 of 7,642 periods";
+    const SWDIO: &str = "count 936 min 12\u{a0}ns median 5.000\u{a0}µs max 2.331217\u{a0}ms \
+        clock 169.767\u{a0}kHz mean of 815 of 936 periods";
+
+    /// identify-swd's readout over every edge, each figure read, in the web view's words: the
+    /// cursor line with Δt's rate, each lane's pulse at A and its periods from A to B, then the
+    /// selection's span, its edge counts and the first lane's periods. The counts are the export's
+    /// own, (122348 - 60) / 8 and (15052 - 60) / 8, and SWCLK's 7,643 rising edges make 7,642
+    /// periods, as the web's test has them; 14 ms is 71.428571 Hz. B before A gives the same
+    /// periods, and Δt's rate is its length's.
+    #[test]
+    fn the_readouts_lines_on_identify_swd() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 900.0);
+        let span = 376_000_000..390_000_000;
+        let mut capture = measured(&ctx, "identify-swd.tickwave", [span.start, span.end], span);
+        let lines = settled(&mut capture, &ctx, size);
+        assert_eq!(
+            lines,
+            [
+                "A 376.000000\u{a0}ms B 390.000000\u{a0}ms Δt 14.000000\u{a0}ms (71.428571\u{a0}Hz)",
+                "SWCLK high at least 376.719436\u{a0}ms",
+                "SWDIO high at least 376.845415\u{a0}ms",
+                &format!("SWCLK from A to B {SWCLK}"),
+                &format!("SWDIO from A to B {SWDIO}"),
+                "Selection 376.000000\u{a0}ms to 390.000000\u{a0}ms Δt 14.000000\u{a0}ms",
+                "SWCLK 15,286 edges SWDIO 1,874 edges",
+                &format!("Periods of SWCLK {SWCLK}"),
+            ]
+        );
+        capture.cursors.clear();
+        capture.cursors.place_at(390_000_000);
+        capture.cursors.place_at(376_000_000);
+        let back = settled(&mut capture, &ctx, size);
+        assert_eq!(
+            back[0],
+            "A 390.000000\u{a0}ms B 376.000000\u{a0}ms Δt −14.000000\u{a0}ms (71.428571\u{a0}Hz)"
+        );
+        assert_eq!(back[3..5], lines[3..5]);
+    }
+
     /// Δt gives the rate one period that long makes, B before A too: 14 ms is 71.428571 Hz.
     #[test]
     fn the_dt_reads_its_rate() {
@@ -1202,6 +1376,404 @@ channels = ["I", "range", "under_range", "DIO0"]
             dt(&mut capture),
             ["Δt  −14.000000\u{a0}ms (71.428571\u{a0}Hz)"]
         );
+    }
+
+    /// The energy example's V and I codes for sample `i`, in mV and nA: the `pair` of
+    /// crates/format/examples/energy.rs.
+    fn pair(i: u64) -> (u64, u64) {
+        let step = (i / 50) % 4;
+        (
+            3300 - 5 * step + i % 3,
+            1_000_000 + 250_000 * step + (i * 7919) % 1000,
+        )
+    }
+
+    /// Channel `c`'s statistics line worked from `codes`, a sample every 10 µs, each `scale` of
+    /// its unit, and the integral's name and unit.
+    fn worked(c: &ChannelInfo, codes: &[u128], scale: f64, integral: [&str; 2]) -> String {
+        let value = |v: f64, r: Option<f64>, unit: &str| {
+            format_value(v, r, unit, c.significant.map(u32::from)).unwrap()
+        };
+        let resolution = c.resolution.map(|r| r.step());
+        let (min, max) = (codes.iter().min().unwrap(), codes.iter().max().unwrap());
+        let sum: u128 = codes.iter().sum();
+        let mean = sum as f64 / codes.len() as f64 * scale;
+        format!(
+            "{} samples {} min {} mean {} max {} {} {}",
+            c.name,
+            codes.len(),
+            value(*min as f64 * scale, resolution, &c.unit),
+            value(mean, resolution, &c.unit),
+            value(*max as f64 * scale, resolution, &c.unit),
+            integral[0],
+            value(sum as f64 * scale * 1e-5, None, integral[1]),
+        )
+    }
+
+    /// The energy fixture's readout: each analog row's values at A and B worked from the
+    /// example's codes, its lanes' pulses, and over the selection, the first 100 samples, each
+    /// analog or derived row's statistics worked from the codes, power as V times I; 500 µs is
+    /// 2 kHz. Then with no channel shown, the selection's line alone.
+    #[test]
+    fn the_readouts_lines_on_energy() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 1200.0);
+        let mut capture = energy(&ctx, size);
+        capture.measurements.open = true;
+        // Samples 50 and 100.
+        capture.cursors.place_at(48_000);
+        capture.cursors.place_at(96_000);
+        capture.state.selection = Some(0..96_000);
+        let lines = settled(&mut capture, &ctx, size);
+        let channel = |name: &str| {
+            let c = capture.viewer.recording(|r| r.channel(name)).unwrap();
+            capture.channels[c].clone()
+        };
+        let (v, i, p) = (channel("V"), channel("I"), channel("P"));
+        let codes = |f: fn((u64, u64)) -> u128| (0..100).map(|k| f(pair(k))).collect::<Vec<_>>();
+        let stats = [
+            worked(&v, &codes(|(v, _)| v.into()), 1e-3, ["integral", "V·s"]),
+            worked(&i, &codes(|(_, i)| i.into()), 1e-9, ["charge", "C"]),
+            worked(
+                &p,
+                &codes(|(v, i)| u128::from(v * i)),
+                1e-12,
+                ["energy", "J"],
+            ),
+        ];
+        let (a, b) = (pair(50), pair(100));
+        let figure = |v: f64, c: &ChannelInfo| {
+            format_value(
+                v,
+                c.resolution.map(|r| r.step()),
+                &c.unit,
+                c.significant.map(u32::from),
+            )
+            .unwrap()
+        };
+        let analog = |c: &ChannelInfo, at: f64, to: f64| {
+            let (fa, fb, fd) = (figure(at, c), figure(to, c), figure(to - at, c));
+            format!("{} A {fa} B {fb} Δ {fd}", c.name)
+        };
+        let power = |(v, i): (u64, u64)| (v * i) as f64 * 1e-12;
+        let mut want = vec![
+            "A 500.00\u{a0}µs B 1.00000\u{a0}ms Δt 500.00\u{a0}µs (2.00000\u{a0}kHz)".to_owned(),
+            analog(&v, a.0 as f64 * 1e-3, b.0 as f64 * 1e-3),
+            analog(&i, a.1 as f64 * 1e-9, b.1 as f64 * 1e-9),
+            analog(&p, power(a), power(b)),
+            "range low at least 5.00000\u{a0}ms".into(),
+            "under_range low at least 3.12500\u{a0}ms".into(),
+            "DIO0 low at least 1.04167\u{a0}ms".into(),
+            "range from A to B fewer than two rising edges".into(),
+            "under_range from A to B fewer than two rising edges".into(),
+            "DIO0 from A to B fewer than two rising edges".into(),
+            "Selection 0\u{a0}ns to 1.00000\u{a0}ms Δt 1.00000\u{a0}ms".into(),
+            "range 0 edges under_range 0 edges DIO0 2 edges".into(),
+            "Periods of range fewer than two rising edges".into(),
+        ];
+        want.extend(stats);
+        assert_eq!(lines, want);
+        capture.traces.clear();
+        capture.lanes.clear();
+        assert_eq!(
+            settled(&mut capture, &ctx, size),
+            [want[0].as_str(), want[10].as_str()]
+        );
+    }
+
+    /// A readout overtaken waits again, each figure a "…" in the figures font where it will go,
+    /// in a panel that keeps the room the first one took: identify-swd's cursors and selection
+    /// moved from every edge to the first read's.
+    #[test]
+    fn each_figure_waits_in_the_figures_font_until_read() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 900.0);
+        let span = 376_000_000..390_000_000;
+        let mut capture = measured(&ctx, "identify-swd.tickwave", [span.start, span.end], span);
+        settled(&mut capture, &ctx, size);
+        let room = capture.measurements.height(0.0, f32::INFINITY);
+        capture.cursors.clear();
+        capture.cursors.place_at(377_090_000);
+        capture.cursors.place_at(377_145_000);
+        capture.state.selection = Some(377_090_000..377_145_000);
+        let output = frame(&mut capture, &ctx, size, vec![]);
+        let lines = copied(&capture);
+        let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
+        // Each "…" a figure waits as, and whether it is in the figures font.
+        let mut waiting = vec![];
+        for shape in &output.shapes {
+            let egui::Shape::Text(t) = &shape.shape else {
+                continue;
+            };
+            let job = &t.galley.job;
+            for section in &job.sections {
+                let range = section.byte_range.start.0..section.byte_range.end.0;
+                if job.text[range] == *WAITING {
+                    waiting.push(section.format.font_id == palette.figures);
+                }
+            }
+        }
+        output.drop_without_applying_deltas();
+        assert_eq!(
+            lines[1..],
+            [
+                "SWCLK …",
+                "SWDIO …",
+                "SWCLK from A to B …",
+                "SWDIO from A to B …",
+                "Selection 377.090000\u{a0}ms to 377.145000\u{a0}ms Δt 55.000\u{a0}µs",
+                "SWCLK … SWDIO …",
+                "Periods of SWCLK …",
+            ]
+        );
+        // The two lanes' periods from A to B, their counts, and the selection's periods.
+        assert_eq!(waiting, [true; 5]);
+        assert_eq!(capture.measurements.height(0.0, f32::INFINITY), room);
+    }
+
+    /// The Measurements panel keeps the room its lines have taken as they go, so nothing above it
+    /// moves: Clear leaves one line of energy's fifteen, and the graph's foot stays. The same
+    /// recording opened again keeps it too.
+    #[test]
+    fn the_panel_keeps_its_room_as_lines_go() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 1200.0);
+        let mut capture = energy(&ctx, size);
+        let unmeasured = foot(&drawn(&mut capture, &ctx, size, vec![]));
+        capture.measurements.open = true;
+        capture.cursors.place_at(48_000);
+        capture.cursors.place_at(96_000);
+        capture.state.selection = Some(0..96_000);
+        assert_eq!(settled(&mut capture, &ctx, size).len(), 16);
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        let measured = foot(&nodes);
+        assert!(
+            measured < unmeasured - 100.0,
+            "{measured} under {unmeasured}"
+        );
+        for events in click(at(&nodes, "Clear").center()) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        assert_eq!(settled(&mut capture, &ctx, size), Vec::<String>::new());
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        at(&nodes, "Place cursor A to measure channels.");
+        assert_eq!(foot(&nodes), measured);
+        let mut again = energy(&ctx, size);
+        again.restore_view(&ctx, &mut capture);
+        assert_eq!(foot(&drawn(&mut again, &ctx, size, vec![])), measured);
+    }
+
+    /// The panel's lines take no more than `MOST` of the room under the toolbar, and scroll past
+    /// it: energy's fifteen lines in a short window.
+    #[test]
+    fn the_panel_takes_at_most_its_share_of_the_window() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 500.0);
+        let mut capture = energy(&ctx, size);
+        capture.measurements.open = true;
+        capture.cursors.place_at(48_000);
+        capture.cursors.place_at(96_000);
+        capture.state.selection = Some(0..96_000);
+        assert_eq!(settled(&mut capture, &ctx, size).len(), 16);
+        drawn(&mut capture, &ctx, size, vec![]);
+        let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
+        let mut line = 0.0;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            line = measurements::row_height(ui, &palette);
+        })
+        .drop_without_applying_deltas();
+        let room = capture.measurements.height(0.0, f32::INFINITY);
+        assert!(15.0 * line > size.y * MOST, "the lines fit: {line}");
+        assert!(room <= size.y * MOST, "{room}");
+        assert!(room > size.y * MOST - 2.0 * line, "{room}");
+        // In a shorter window it takes no more than its share of that: from its first line, V's
+        // cells, to the cursor row's Clear.
+        let size = egui::vec2(1400.0, 380.0);
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        let first = (nodes.iter())
+            .filter(|(l, _)| l == "V")
+            .map(|(_, r)| r.top())
+            .fold(f32::NEG_INFINITY, f32::max);
+        let panel = at(&nodes, "Clear").top() - first;
+        assert!(panel <= size.y * MOST, "{panel}");
+    }
+
+    /// The periods menu starts on the first lane, and choosing another gives its periods: SWDIO's
+    /// over the selection are its periods from A to B over the same span.
+    #[test]
+    fn the_periods_menu_changes_the_periods_line() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 900.0);
+        let span = 376_000_000..390_000_000;
+        let mut capture = measured(&ctx, "identify-swd.tickwave", [span.start, span.end], span);
+        let last = |lines: Vec<String>| lines.last().unwrap().clone();
+        assert_eq!(
+            last(settled(&mut capture, &ctx, size)),
+            format!("Periods of SWCLK {SWCLK}")
+        );
+        let shut = drawn(&mut capture, &ctx, size, vec![]);
+        for events in click(at(&shut, "Channel for periods").center()) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        let open = drawn(&mut capture, &ctx, size, vec![]);
+        let (_, item) = (open.iter())
+            .find(|node| node.0 == "SWDIO" && !shut.contains(node))
+            .expect("SWDIO in the menu");
+        for events in click(item.center()) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        assert_eq!(
+            last(settled(&mut capture, &ctx, size)),
+            format!("Periods of SWDIO {SWDIO}")
+        );
+        // With SWDIO hidden, the first lane's again.
+        let swdio = capture.viewer.recording(|r| r.channel("SWDIO")).unwrap();
+        capture.lanes.retain(|&c| c != swdio);
+        assert_eq!(
+            last(settled(&mut capture, &ctx, size)),
+            format!("Periods of SWCLK {SWCLK}")
+        );
+    }
+
+    /// Copy is off with nothing to copy, copies the cursor line alone with the panel shut, and
+    /// with it open, every line it shows, in the web view's words.
+    #[test]
+    fn copy_copies_every_line_shown() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1400.0, 900.0);
+        let mut capture = Capture::open(&ctx, fixture("identify-swd.tickwave"), None).unwrap();
+        let off = |capture: &mut Capture| {
+            let output = frame(capture, &ctx, size, vec![]);
+            let update = output.platform_output.accesskit_update.as_ref().unwrap();
+            let (_, copy) = (update.nodes.iter())
+                .find(|(_, n)| n.label() == Some("Copy"))
+                .expect("Copy");
+            let off = copy.is_disabled();
+            output.drop_without_applying_deltas();
+            off
+        };
+        assert!(off(&mut capture));
+        let copy = |capture: &mut Capture| {
+            let nodes = drawn(capture, &ctx, size, vec![]);
+            let mut texts = vec![];
+            for events in click(at(&nodes, "Copy").center()) {
+                let output = frame(capture, &ctx, size, events);
+                for command in &output.platform_output.commands {
+                    if let egui::OutputCommand::CopyText(text) = command {
+                        texts.push(text.clone());
+                    }
+                }
+                output.drop_without_applying_deltas();
+            }
+            texts
+        };
+        capture.cursors.place_at(376_000_000);
+        drawn(&mut capture, &ctx, size, vec![]);
+        assert!(!off(&mut capture));
+        assert_eq!(copy(&mut capture), ["A 376.000000\u{a0}ms"]);
+        capture.measurements.open = true;
+        capture.cursors.place_at(390_000_000);
+        capture.state.selection = Some(376_000_000..390_000_000);
+        let lines = settled(&mut capture, &ctx, size);
+        assert_eq!(lines.len(), 8);
+        assert_eq!(copy(&mut capture), [lines.join("\n")]);
+    }
+
+    /// Every line of the readout is a polite live region, as the web view's readout is: each
+    /// line's own label, and each of a cursor row's cells.
+    #[test]
+    fn each_readout_line_is_a_live_region() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 1200.0);
+        let mut capture = energy(&ctx, size);
+        capture.measurements.open = true;
+        capture.cursors.place_at(48_000);
+        capture.cursors.place_at(96_000);
+        capture.state.selection = Some(0..96_000);
+        let lines = settled(&mut capture, &ctx, size);
+        let output = frame(&mut capture, &ctx, size, vec![]);
+        let update = output.platform_output.accesskit_update.as_ref().unwrap();
+        let live: Vec<String> = (update.nodes.iter())
+            .filter(|(_, n)| n.live() == Some(egui::accesskit::Live::Polite))
+            .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
+            .collect();
+        output.drop_without_applying_deltas();
+        let names: Vec<&str> = capture.channels.iter().map(|c| c.name.as_str()).collect();
+        for line in &lines[1..] {
+            let first = line.split(' ').next().unwrap();
+            let periods = line.strip_prefix("Periods of range ");
+            let cells = names.contains(&first) && line.split(' ').nth(1) != Some("from");
+            match periods {
+                Some(figures) => assert!(live.iter().any(|l| l == figures), "{line} in {live:?}"),
+                // A row's cells, its name the first, each live.
+                None if cells && !line.contains("samples") && !line.contains(" edges") => {
+                    assert!(live.iter().any(|l| l == first), "{first} in {live:?}");
+                }
+                None => assert!(live.iter().any(|l| l == line), "{line} in {live:?}"),
+            }
+        }
+    }
+
+    /// Over a span holding a gap, the readout says so beside the lane's edges, its periods and its
+    /// periods from A to B: middle-gap's A, a 10 µs clock from 400 µs not known from 600 to
+    /// 700 µs, holds 20 edges from 500 µs to the gap and 39 from 705 µs to 900 µs, and 9 periods
+    /// before the gap and 18 after.
+    #[test]
+    fn a_gap_in_the_span_is_said() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 900.0);
+        let mut capture = measured(
+            &ctx,
+            "middle-gap.tickwave",
+            [500_000, 900_000],
+            500_000..900_000,
+        );
+        let a = "count 27 min 10.000\u{a0}µs median 10.000\u{a0}µs max 10.000\u{a0}µs clock \
+            100.0000\u{a0}kHz mean of 27 periods 1 gap in span";
+        let lines = settled(&mut capture, &ctx, size);
+        assert_eq!(
+            lines[3..],
+            [
+                format!("A from A to B {a}"),
+                "B from A to B fewer than two rising edges".into(),
+                "Selection 500.000\u{a0}µs to 900.000\u{a0}µs Δt 400.000\u{a0}µs".into(),
+                "A 59 edges, 1 gap in span B 0 edges".into(),
+                format!("Periods of A {a}"),
+            ]
+        );
+    }
+
+    /// paged-gaps' A has 100 gaps, its list in pages: from 10 µs to 50 µs it rises at 12 µs to
+    /// 48 µs and falls at 10 µs to 46 µs, 20 edges, and has a gap in each odd cycle, 3 to 11,
+    /// so 4 periods of the 9 between those rising edges. From 13.5 µs, where cycle 3's gap ends,
+    /// to 16 µs it falls once and meets no gap.
+    #[test]
+    fn a_paged_gap_list_is_counted() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 900.0);
+        let mut capture = measured(
+            &ctx,
+            "paged-gaps.tickwave",
+            [10_000, 50_000],
+            10_000..50_000,
+        );
+        let a = "count 4 min 4.000\u{a0}µs median 4.000\u{a0}µs max 4.000\u{a0}µs clock \
+            250.00\u{a0}kHz mean of 4 periods 5 gaps in span";
+        let lines = settled(&mut capture, &ctx, size);
+        assert_eq!(
+            lines[3..],
+            [
+                format!("A from A to B {a}"),
+                "B from A to B fewer than two rising edges".into(),
+                "Selection 10.000\u{a0}µs to 50.000\u{a0}µs Δt 40.000\u{a0}µs".into(),
+                "A 20 edges, 5 gaps in span B 0 edges".into(),
+                format!("Periods of A {a}"),
+            ]
+        );
+        capture.state.selection = Some(13_500..16_000);
+        let lines = settled(&mut capture, &ctx, size);
+        assert_eq!(lines[lines.len() - 2], "A 1 edge B 0 edges");
     }
 
     fn tab() -> egui::Event {
