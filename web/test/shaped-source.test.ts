@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { MemorySource } from "../src/memory-source.ts";
 import { periodStats } from "../src/readouts.ts";
 import { ShapedSource, shaped } from "../src/shaped-source.ts";
-import { channelStart, type RecordingInfo } from "../src/source.ts";
+import { channelStart, type DigitalChannel, type RecordingInfo, type Source } from "../src/source.ts";
 
 const rec = {
   title: "",
@@ -86,4 +86,22 @@ test("a digital channel moved takes its gaps with it: the ticks it lost are its 
   const out = shaped(info, [-150, 0]);
   const gaps = out.channels.map((c) => (c.kind === "digital" ? c.gaps : null));
   assert.deepEqual(gaps, [[{ from: 150, to: 250, level: 1 }], [{ from: 300, to: 400, level: 0 }]]);
+});
+
+test("a moved channel's periods, where its source works out none, end their run at its gaps", async () => {
+  // Rising every 10 ticks from 0 to 190, then not known from 200 to 300 and high after, so 305
+  // falls and 310 to 400 rise: 19 periods before the gap and 9 after, each 10 ticks, in two runs,
+  // moved 50 later. Joined, 305 would rise.
+  const before = Array.from({ length: 20 }, (_, k) => [10 * k, 10 * k + 5]).flat();
+  const after = Array.from({ length: 10 }, (_, j) => [305 + 10 * j, 310 + 10 * j]).flat();
+  const length = 500;
+  const inner = new MemorySource({ title: "", timebase: { num: 1e9, den: 1 }, length, channels: [{ kind: "digital", name: "A", end: length, initial: 0, ticks: Float64Array.from([...before, ...after]) }] });
+  assert.equal((inner as Source).periods, undefined);
+  const info = await inner.info();
+  const gaps = [{ from: 200, to: 300, level: 1 as const }];
+  const s = new ShapedSource(inner, { ...info, channels: [{ ...(info.channels[0] as DigitalChannel), gaps }] });
+  s.setOffset(0, 50);
+  assert.deepEqual(await s.periods(0, 0, length + 50), { count: 28, median: 10, min: 10, max: 10, used: 28, runs: 2, span: 280 });
+  // From inside the gap: the 9 after it alone.
+  assert.deepEqual(await s.periods(0, 300, length + 50), { count: 9, median: 10, min: 10, max: 10, used: 9, runs: 1, span: 90 });
 });

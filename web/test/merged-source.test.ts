@@ -228,6 +228,31 @@ test("a merged channel's periods end their run at its input's gaps, the level fr
   assert.deepEqual(await s.periods(0, 0, length * q), periodStats(own.level, own.ticks, gapEnds(mc.kind === "digital" ? mc.gaps : undefined, 0, length * q)));
 });
 
+test("a merged channel's periods, where its input can't count, end their run at its gaps", async () => {
+  // As above, with an input that counts no edges: the merge reads its own edges whole.
+  const before = Array.from({ length: 20 }, (_, k) => [10 * k, 10 * k + 5]).flat();
+  const after = Array.from({ length: 10 }, (_, j) => [305 + 10 * j, 310 + 10 * j]).flat();
+  const length = 500;
+  const memory = new MemorySource({ title: "A", timebase: { num: 500e6, den: 1 }, length, channels: [{ kind: "digital", name: "A", end: length, initial: 0, ticks: Float64Array.from([...before, ...after]) }] });
+  const plain: Source = {
+    info: () => memory.info(),
+    edges: (c, s, e, signal) => memory.edges(c, s, e, signal),
+    overview: (c, s, e, b, signal) => memory.overview(c, s, e, b, signal),
+    samples: (c, s, e, signal) => memory.samples(c, s, e, signal),
+    prefetch: async () => {},
+  };
+  const info = await memory.info();
+  const gaps = [{ from: 200, to: 300, level: 1 as const }];
+  const withGap: RecordingInfo = { ...info, channels: [{ ...(info.channels[0] as DigitalChannel), gaps }] };
+  const other = new MemorySource({ title: "B", timebase: { num: 96e6, den: 1 }, length: 10, channels: [{ kind: "digital", name: "B", end: 10, initial: 0, ticks: Float64Array.from([1, 2]) }] });
+  const s = new MergedSource([
+    { source: plain, info: withGap, stem: "A" },
+    { source: other, info: await other.info(), stem: "B" },
+  ]);
+  const q = 24;
+  assert.deepEqual(await s.periods(0, 0, length * q), { count: 28, median: 240, min: 240, max: 240, used: 28, runs: 2, span: 28 * 240 });
+});
+
 test("a merged channel's periods start where its input channel's level is first known", async () => {
   // leading-gap.tickwave's A, merged alone: unknown until 300 µs and high there, falling at 400,
   // 410 and 420 µs and rising at 405 and 415 µs. From the start, one period by 422 µs: read from

@@ -70,7 +70,7 @@ function periodsOf(l: Loaded, index: number, from: number, to: number): Promise<
 /** How many of digital channel `index`'s gaps meet ticks [from, to): those its info states, or for
  * a channel whose gaps are in pages, those an answer over the span carries: an overview's, which
  * brings no edge, or where the source gives none, its edges'. */
-async function gapsIn(l: Loaded, index: number, from: number, to: number): Promise<number> {
+export async function gapsIn(l: Pick<Loaded, "info" | "source">, index: number, from: number, to: number): Promise<number> {
   const c = l.info.channels[index];
   if (c.kind !== "digital") return 0;
   if (!c.paged) return gapsMeeting(c.gaps, from, to);
