@@ -434,6 +434,44 @@ fn in_verges_layout_with_the_lanes_giving_way_the_traces_handle_moves_it_by_the_
     traded_30(before, verges(&h));
 }
 
+/// A press on `name`'s handle with the first move `by` points away in the same frame, as a
+/// flick lands, then on to `to` points and released there.
+fn flick(h: &mut Harness<'_, Host>, name: &str, by: f32, to: f32) {
+    let at = handle(h, name).center();
+    h.event(egui::Event::PointerMoved(at));
+    h.step();
+    // In one frame: kittest's own queue gives each event a frame of its own.
+    h.input_mut().events.extend([
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+        egui::Event::PointerMoved(at + vec2(0.0, by)),
+    ]);
+    h.step();
+    h.event(egui::Event::PointerMoved(at + vec2(0.0, to)));
+    h.step();
+    button(h, at + vec2(0.0, to), false);
+    h.run_steps(2);
+}
+
+/// Flicks in Verge's layout, the first move landing past the handle, where egui gives the drag
+/// to what lies under it: from DIO0's handle down onto DIO1's row, the plot's, and from the
+/// trace's up onto its value scale. The handle takes the drag each time and moves its edge by the
+/// points dragged, and the trace's values stay.
+#[test]
+fn a_flick_from_a_handle_moves_its_edge() {
+    let (mut h, _gate) = verge(900.0);
+    flick(&mut h, "DIO0", 12.0, 30.0);
+    assert_eq!(verges(&h), [798.0, 54.0, 24.0, 24.0], "DIO0");
+    let y = h.state().state.y;
+    flick(&mut h, "I", -12.0, -30.0);
+    assert_eq!(h.state().state.y, y, "I's values");
+    assert_eq!(verges(&h), [768.0, 84.0, 24.0, 24.0], "I");
+}
+
 /// A height for a channel the graph draws no row for changes nothing; one past a row's limits
 /// draws at the limit; and without handles the rows have none.
 #[test]

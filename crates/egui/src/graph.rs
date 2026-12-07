@@ -726,6 +726,11 @@ fn selected_by_drag(ctx: &egui::Context) -> bool {
         .unwrap_or(false)
 }
 
+/// The id of the value scale of a trace on `channel`, in the graph whose id is `graph`.
+fn scale_id(graph: egui::Id, channel: usize) -> egui::Id {
+    graph.with(("value axis", channel))
+}
+
 fn selected_by_drag_id() -> egui::Id {
     egui::Id::unique("tickwave selected by a drag")
 }
@@ -1638,6 +1643,22 @@ impl Graph<'_> {
         }
     }
 
+    /// Gives a drag that started on a handle's band to its grip. Where the press and the first
+    /// move land in one frame, egui hands the drag to the widget under the moved point: the plot
+    /// or a value scale. Called before those widgets read the drag; egui then reports the drag it
+    /// took from them as stopped this frame, one they never saw start.
+    fn flicked(&self, ui: &Ui, id: egui::Id, layout: &Layout) {
+        let ctx = ui.ctx();
+        let ours = |w: egui::Id| w == id || self.trace_channels().any(|c| w == scale_id(id, c));
+        if ctx.drag_started_id().is_some_and(ours)
+            && let Some(o) = ui.input(|i| i.pointer.press_origin())
+            && let Some((_, grip, _)) =
+                (self.handle_bands(id, layout).into_iter()).find(|(_, _, band)| band.contains(o))
+        {
+            ctx.set_dragged_id(grip);
+        }
+    }
+
     /// Each row's height handle: its row's place in the order, the id of its grip, and the band
     /// on the row's lower edge in the names column that grip takes the pointer over. In a graph of
     /// a fixed height a last trace has none.
@@ -1889,6 +1910,9 @@ impl Widget for Graph<'_> {
         let facts = self.viewer.facts();
         let (held, asking) = self.viewer.held_asking();
         let layout = self.layout(ui, &facts);
+        if self.handles {
+            self.flicked(ui, id, &layout);
+        }
         let mut response = ui.interact(layout.rect, id, Sense::click_and_drag());
         // A decode's tracks across the plot: a drag there is the plot's, a click the track's.
         let tracks = (self.tracks > 0.0).then(|| {
@@ -1912,11 +1936,7 @@ impl Widget for Graph<'_> {
                     pos2(layout.gutter.left(), rect.top()),
                     pos2(layout.gutter.right(), rect.bottom()),
                 );
-                let scale = ui.interact(
-                    gutter,
-                    id.with(("value axis", channel)),
-                    Sense::click_and_drag(),
-                );
+                let scale = ui.interact(gutter, scale_id(id, channel), Sense::click_and_drag());
                 let icon = match scale.dragged() {
                     true => CursorIcon::Grabbing,
                     false => CursorIcon::Grab,
