@@ -597,6 +597,7 @@ impl PeriodCounter {
     }
 
     /// The first pass's next edge.
+    #[inline]
     pub fn edge(&mut self, tick: i64) {
         if self.rising {
             if let Some(last) = self.last {
@@ -634,6 +635,13 @@ impl PeriodCounter {
             self.hot[self.hit].1 += 1;
             return;
         }
+        self.tally(p);
+    }
+
+    /// Period `p` counted where it isn't the hot period the last one was: another hot one, a new
+    /// hot one, or the batch's.
+    #[inline(never)]
+    fn tally(&mut self, p: i64) {
         if let Some(k) = self.hot[..self.hot_len].iter().position(|h| h.0 == p) {
             self.hot[k].1 += 1;
             self.hit = k;
@@ -780,18 +788,21 @@ pub(crate) fn feed<'a>(
     counter: &mut PeriodCounter,
     ticks: &[i64],
     gap_ends: &'a [(i64, bool)],
-    pass: fn(&mut PeriodCounter, i64),
+    mut pass: impl FnMut(&mut PeriodCounter, i64),
 ) -> std::slice::Iter<'a, (i64, bool)> {
-    let mut next = 0;
-    for &t in ticks {
-        while let Some(&(at, level)) = gap_ends.get(next)
-            && at <= t
-        {
-            counter.gap(level);
-            next += 1;
+    let (mut rest, mut next) = (ticks, 0);
+    // The edges up to each gap end, then the gap end where an edge comes after it.
+    while let Some(&(at, level)) = gap_ends.get(next) {
+        let (before, after) = rest.split_at(rest.partition_point(|&t| t < at));
+        before.iter().for_each(|&t| pass(counter, t));
+        rest = after;
+        if rest.is_empty() {
+            break;
         }
-        pass(counter, t);
+        counter.gap(level);
+        next += 1;
     }
+    rest.iter().for_each(|&t| pass(counter, t));
     gap_ends[next..].iter()
 }
 
