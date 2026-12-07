@@ -189,16 +189,18 @@ fn run(name: &str, call: impl Fn(&str, &Value, Option<&Value>) -> Value) {
     assert!(failures.is_empty(), "{name}:\n{}", failures.join("\n"));
 }
 
+/// A row's stats, each field written over those of one period: `PeriodStats` is built only in
+/// the view core.
 fn stats_in(v: &Value) -> PeriodStats {
-    PeriodStats {
-        count: uint(&v["count"]),
-        median: int(&v["median"]),
-        min: int(&v["min"]),
-        max: int(&v["max"]),
-        used: uint(&v["used"]),
-        runs: uint(&v["runs"]),
-        span: int(&v["span"]),
-    }
+    let mut s = readouts::period_stats(false, &[0, 1, 2]).expect("one period");
+    s.count = uint(&v["count"]);
+    s.median = opt(&v["median"], int);
+    s.min = int(&v["min"]);
+    s.max = int(&v["max"]);
+    s.used = uint(&v["used"]);
+    s.runs = uint(&v["runs"]);
+    s.span = int(&v["span"]);
+    s
 }
 
 fn stats_out(s: &PeriodStats) -> Value {

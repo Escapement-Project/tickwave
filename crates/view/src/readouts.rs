@@ -415,27 +415,35 @@ pub fn format_count(n: i64) -> String {
     out
 }
 
+/// The most distinct periods a span's figures count, each value with how many times it occurs:
+/// past it they keep a few numbers, however many periods the span holds. A clock's periods take
+/// few values, so this is far past any clock's.
+pub const DISTINCT_AT_MOST: usize = 1 << 21;
+
 /// The periods of a digital channel's running clock (ANNOTATIONS.md, "Measures").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PeriodStats {
     /// Periods between consecutive rising edges.
     pub count: u64,
     /// In ticks. The median of an even count is the lower middle, so it is a period that
-    /// occurred.
-    pub median: i64,
+    /// occurred. None past `DISTINCT_AT_MOST` distinct periods (`PeriodCounter`).
+    pub median: Option<i64>,
     pub min: i64,
     pub max: i64,
     /// The running clock: the periods inside Tukey's fences. The fences keep a clock's jitter
     /// and quantisation, and drop pauses and stretched cycles that occur in fewer than a quarter
     /// of the periods. `used` periods, in `runs` runs of consecutive periods, summing to `span`
-    /// ticks.
+    /// ticks. Past `DISTINCT_AT_MOST` distinct periods no fence is set: every period, one run,
+    /// from the first rising edge to the last.
     pub used: u64,
     pub runs: u64,
     pub span: i64,
 }
 
 /// Periods measured rising edge to rising edge. `level` is the level before `ticks[0]`. None
-/// when there are fewer than two rising edges.
+/// when there are fewer than two rising edges. Every period is kept and sorted, so it always has
+/// a median.
 pub fn period_stats(level: bool, ticks: &[i64]) -> Option<PeriodStats> {
     // Edge i is rising when the level before it is low; the level before edge i is
     // level ^ (i & 1).
@@ -470,7 +478,7 @@ pub fn period_stats(level: bool, ticks: &[i64]) -> Option<PeriodStats> {
     }
     Some(PeriodStats {
         count: count as u64,
-        median,
+        median: Some(median),
         min: sorted[0],
         max: sorted[count - 1],
         used,
@@ -490,9 +498,17 @@ pub fn format_clock_period(s: &PeriodStats, timebase: Ratio, step: Ratio) -> Opt
 }
 
 /// "mean of 31 of 32 periods", "mean of 7 periods" when it kept them all, "one of 7 periods",
-/// "one period".
+/// "one period"; past `DISTINCT_AT_MOST` distinct periods, "mean of 3,000,000 periods: no median,
+/// and pauses not set aside, past 2,097,152 distinct periods".
 pub fn clock_note(s: &PeriodStats) -> String {
     let count = |n: u64| format_count(n as i64);
+    if s.median.is_none() {
+        return format!(
+            "mean of {} periods: no median, and pauses not set aside, past {} distinct periods",
+            count(s.count),
+            count(DISTINCT_AT_MOST as u64)
+        );
+    }
     if s.used == 1 {
         return if s.count == 1 {
             "one period".into()

@@ -87,6 +87,10 @@ pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};
 /// # use escapement_tickwave_view::*;
 /// fn again(a: &SpanEdges) -> SpanEdges { SpanEdges { ..a.clone() } }
 /// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::readouts::PeriodStats;
+/// fn again(a: &PeriodStats) -> PeriodStats { PeriodStats { ..*a } }
+/// ```
 /// ```compile_fail,E0638
 /// # use escapement_tickwave_view::*;
 /// fn read(d: &Drawn) {
