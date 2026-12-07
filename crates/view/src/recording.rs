@@ -395,6 +395,443 @@ pub(crate) struct Live {
     promises: Vec<i64>,
 }
 
+#[cfg(feature = "live")]
+impl Live {
+    /// The gaps and runs since the last snapshot, each channel's count, and the length. A
+    /// channel's items since then are at or after its promise then, and it was known only to
+    /// the length, so it changes from the earlier of the two, and from each new gap's start:
+    /// a gap can be reported after the time it starts. A channel behind the others has its
+    /// promise before the length. Gives, by channel, the first axis tick whose data can differ.
+    fn place_since(
+        &mut self,
+        places: &mut [Place],
+        length: &mut i64,
+        opens: &[Open],
+        new_gaps: &[Vec<Gap>],
+        new_runs: &[Vec<Break>],
+    ) -> Vec<i64> {
+        let Self {
+            snapshot,
+            seen,
+            promises,
+            ..
+        } = self;
+        let stored = snapshot.declaration().channels.len();
+        let settled = (*length).saturating_sub(1);
+        let mut changed = vec![settled; places.len()];
+        for (c, promise) in promises.iter_mut().enumerate() {
+            changed[c] = settled.min(*promise);
+            *promise = snapshot.channel(c).map_or(0, |ch| ch.promise);
+        }
+        let mut new_length = 0i64;
+        for (c, place) in places[..stored].iter_mut().enumerate() {
+            let open = &opens[c];
+            let mut last = open.start() - 1;
+            match (place, open.data()) {
+                (
+                    Place::Digital {
+                        start,
+                        leading,
+                        gaps,
+                        gap_count,
+                        source_start,
+                        map,
+                        ..
+                    },
+                    BlockChannel::Digital { edges, .. },
+                ) => {
+                    last = last.max(edges.last().copied().unwrap_or(i64::MIN));
+                    for g in &new_gaps[c] {
+                        // A gap from the channel's start says where its level is first known;
+                        // the others are gaps in it.
+                        let on_axis = gap_on_axis(map, g);
+                        changed[c] = changed[c].min(on_axis.from);
+                        if *gap_count == 0 && g.from == *source_start {
+                            *start = on_axis.to;
+                            *leading = Some(on_axis);
+                        } else {
+                            gaps.push(on_axis);
+                        }
+                        *gap_count += 1;
+                    }
+                    seen.gaps[c] = *gap_count;
+                }
+                (
+                    Place::Analog {
+                        first,
+                        grid,
+                        count,
+                        breaks,
+                        lost,
+                        lost_before,
+                        map,
+                        ..
+                    },
+                    BlockChannel::Analog {
+                        first_index,
+                        values,
+                    },
+                ) => {
+                    for r in &new_runs[c] {
+                        if seen.runs[c] == 0 {
+                            *first = r.tick;
+                            *lost_before = r.lost;
+                        } else {
+                            breaks.push(*r);
+                            *lost += r.lost;
+                        }
+                        seen.runs[c] += 1;
+                    }
+                    let n = values.len() + open.gained();
+                    *count = first_index + n as u64;
+                    if n > 0 {
+                        let place = grid.sample_place(*first, breaks, *count - 1);
+                        last = last.max(map.axis_place(place, grid.d()).unwrap_or(i64::MAX));
+                    }
+                }
+                _ => unreachable!("a block's channel follows the declaration"),
+            }
+            new_length = new_length.max(open.start()).max(last + 1);
+        }
+        // Every item before the promise is in the snapshot, so the recording is known to it
+        // past its data, as a file cut after a known-through record there is.
+        *length = new_length.max(snapshot.promise()).max(0);
+        changed
+    }
+
+    /// Each channel's written blocks, then those not yet written, the open one to the length.
+    /// A channel's table starts with an entry for each of its refs.
+    fn blocks_since(
+        &mut self,
+        blocks: &mut [Vec<BlockAt>],
+        fresh_refs: Vec<(usize, Vec<BlockRef>)>,
+        mut fresh: Vec<Vec<Arc<Block>>>,
+        opens: Vec<Open>,
+        length: i64,
+    ) {
+        let Self {
+            refs, unwritten, ..
+        } = self;
+        for (c, ((keep, after), open)) in fresh_refs.into_iter().zip(opens).enumerate() {
+            let mut open = match open {
+                Open::Whole(block) => block,
+                // The tables' own hold on it goes first, so it is grown where it lies.
+                Open::Grown { held, gained } => {
+                    unwritten[c].pop();
+                    let mut block = Arc::try_unwrap(held).unwrap_or_else(|b| match &b.data {
+                        BlockChannel::Analog {
+                            first_index,
+                            values,
+                        } => Block {
+                            channel: b.channel,
+                            start: b.start,
+                            end: b.end,
+                            data: BlockChannel::Analog {
+                                first_index: *first_index,
+                                values: values.clone(),
+                            },
+                        },
+                        BlockChannel::Digital { .. } => unreachable!("only an analog block grows"),
+                    });
+                    if let BlockChannel::Analog { values, .. } = &mut block.data {
+                        let joined = values.append(gained);
+                        debug_assert!(joined, "a channel's blocks store its samples alike");
+                    }
+                    block
+                }
+            };
+            let at = |start: i64, end: i64, j: usize| {
+                (end > start).then_some(BlockAt {
+                    start,
+                    end,
+                    from: BlockFrom::Unwritten(j),
+                })
+            };
+            blocks[c].truncate(keep);
+            blocks[c].extend(
+                after
+                    .iter()
+                    .map(|b| BlockAt {
+                        start: b.start,
+                        end: b.end,
+                        from: BlockFrom::Frame(*b),
+                    })
+                    .chain(
+                        fresh[c]
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(j, u)| at(u.start, u.end, j)),
+                    )
+                    .chain(at(open.start, length, fresh[c].len())),
+            );
+            refs[c].truncate(keep);
+            refs[c].extend(after);
+            open.end = length.max(open.start);
+            fresh[c].push(Arc::new(open));
+        }
+        *unwritten = fresh;
+    }
+
+    /// Each channel's levels a file finished at this length would keep, so a live view
+    /// chooses as that file's would. A few a channel, built again. Gives, by channel, each level
+    /// whose settled buckets moved, by shift, and the first tick read from a different one.
+    fn levels_since(
+        &mut self,
+        levels: &mut [Vec<LevelAt>],
+        fresh_rows: Vec<Vec<Vec<LevelRef>>>,
+        fresh_overview: Vec<Vec<Vec<Arc<OverviewBlock>>>>,
+        length: i64,
+    ) -> Vec<Vec<(u8, i64)>> {
+        let Self {
+            snapshot,
+            rows,
+            unwritten_overview,
+            ..
+        } = self;
+        let d = snapshot.declaration();
+        let before: Vec<Vec<(u8, i64)>> = levels
+            .iter()
+            .map(|ls| ls.iter().map(|l| (l.shift, l.end())).collect())
+            .collect();
+        for (o, channel_levels) in levels.iter_mut().enumerate() {
+            channel_levels.clear();
+            let finest = d.shift(o).expect("a shift for every channel");
+            let kept = format_overview::ladder(length.max(1), finest);
+            let ladder = snapshot.overview(o).expect("an overview for every channel");
+            for (li, level) in ladder.levels.iter().enumerate() {
+                let covered = level.held.first + level.held.buckets();
+                if covered == 0 || !kept.contains(&level.shift) {
+                    continue;
+                }
+                let mut parts = Vec::new();
+                if level.in_blocks {
+                    parts.push(Part::LiveBlocks(li));
+                }
+                parts.push(Part::Held(li));
+                channel_levels.push(LevelAt {
+                    shift: level.shift,
+                    parts,
+                    covered,
+                });
+            }
+        }
+        *rows = fresh_rows;
+        *unwritten_overview = fresh_overview;
+        // A tick is read from the coarsest level a column fits whose buckets reach it, so where
+        // a level's settled buckets end moves the source of the ticks between its old end and
+        // its new one. A level not kept ends at 0.
+        let end_of =
+            |ls: &[(u8, i64)], shift: u8| ls.iter().find(|l| l.0 == shift).map_or(0, |l| l.1);
+        let mut moved = Vec::with_capacity(levels.len());
+        for (o, channel_levels) in levels.iter().enumerate() {
+            let before = &before[o];
+            let after: Vec<(u8, i64)> = channel_levels.iter().map(|l| (l.shift, l.end())).collect();
+            let mut channel_moved: Vec<(u8, i64)> = Vec::new();
+            for &(shift, _) in before.iter().chain(&after) {
+                let (old, new) = (end_of(before, shift), end_of(&after, shift));
+                if old != new && !channel_moved.iter().any(|m| m.0 == shift) {
+                    channel_moved.push((shift, old.min(new)));
+                }
+            }
+            moved.push(channel_moved);
+        }
+        moved
+    }
+
+    /// What this snapshot changed, kept with the latest `CHANGES`.
+    fn record_change(
+        &mut self,
+        revision: &mut Revision,
+        changed: Vec<i64>,
+        moved: Vec<Vec<(u8, i64)>>,
+    ) {
+        let changes = &mut self.changes;
+        revision.snapshots += 1;
+        if changes.len() == CHANGES {
+            changes.pop_front();
+        }
+        changes.push_back(Change {
+            snapshots: revision.snapshots,
+            channels: changed,
+            levels: moved,
+        });
+    }
+
+    /// The markers of the parts written since the last snapshot, and of those not yet written.
+    /// Each line's arrival is the one it has in the finished file, but for a part not yet
+    /// written, whose row comes after the written ones'. A recorder's come in order of their
+    /// ticks, so each goes in at the end, as a rule.
+    fn markers_since(
+        &mut self,
+        markers: &mut Markers,
+        written_parts: &[escapement_tickwave_format::parts::Part],
+        unwritten_parts: &[escapement_tickwave_format::parts::Part],
+    ) {
+        let Self { snapshot, seen, .. } = self;
+        let Markers {
+            list: markers,
+            span: marker_span,
+            ..
+        } = markers;
+        // A part not yet written keeps the markers read of it while its generator and row stay
+        // the same: the snapshot gives parts cut from a generator's lines before every
+        // generator's lines since its last part, so a part cut from them moves those after it to
+        // a later row, and lines at one row only grow. Only the lines past those read are read.
+        // The markers of a part read before that keeps no place go.
+        let first = seen.parts;
+        let unwritten_from = first + written_parts.len() as u64;
+        let mut before = std::mem::take(&mut seen.unwritten);
+        let mut pending = Vec::with_capacity(unwritten_parts.len());
+        for (j, part) in unwritten_parts.iter().enumerate() {
+            let row = unwritten_from + j as u64;
+            let kept = before.iter().position(|p| {
+                p.row == row && p.source == part.source && part.lines.get(p.read..).is_some()
+            });
+            pending.push(match kept {
+                Some(i) => before.swap_remove(i),
+                None => Pending {
+                    source: part.source.clone(),
+                    row,
+                    read: 0,
+                    cursors: Vec::new(),
+                },
+            });
+        }
+        let gone: std::collections::HashSet<MarkerCursor> = before
+            .iter()
+            .flat_map(|p| p.cursors.iter().copied())
+            .collect();
+        if let Some(&earliest) = gone.iter().min() {
+            let from = markers.partition_point(|m| m.cursor < earliest);
+            let tail = markers.split_off(from);
+            markers.extend(tail.into_iter().filter(|m| !gone.contains(&m.cursor)));
+        }
+        let ranks: BTreeMap<&str, usize> = snapshot
+            .generators()
+            .enumerate()
+            .map(|(i, s)| (s, i + 1))
+            .collect();
+        let mut take = |source: &str, lines: &str, row: u64, from: usize| {
+            let rank = ranks.get(source).copied().unwrap_or(0);
+            let mut cursors = Vec::new();
+            for (n, line) in (from..).zip(lines.split_terminator('\n')) {
+                // A writer's line is a JSON object.
+                let fields = serde_json::from_str(line).unwrap_or_default();
+                let annotation = crate::markers::generated(source, &fields, n);
+                let cursor = MarkerCursor {
+                    tick: annotation.start,
+                    arrival: crate::markers::arrival(rank, row, n),
+                };
+                cursors.push(cursor);
+                widen(marker_span, marked(&annotation));
+                let at = markers.partition_point(|m| m.cursor <= cursor);
+                markers.insert(at, Marker { cursor, annotation });
+            }
+            cursors
+        };
+        for (k, part) in written_parts.iter().enumerate() {
+            take(&part.source, &part.lines, first + k as u64, 0);
+        }
+        for (part, p) in unwritten_parts.iter().zip(&mut pending) {
+            let read = &part.lines[p.read..];
+            let mut cursors = take(&part.source, read, p.row, p.cursors.len());
+            p.cursors.append(&mut cursors);
+            p.read = part.lines.len();
+        }
+        seen.unwritten = pending;
+        seen.parts = snapshot.part_count();
+    }
+}
+
+/// Each channel's end once the recording is `length` long: a digital channel's the length, an
+/// analog one's after its last sample, at most the length.
+#[cfg(feature = "live")]
+fn end_places(places: &mut [Place], length: i64) {
+    for place in places {
+        match place {
+            // A writer writes no channel this version can't read.
+            Place::Unavailable(_) => {}
+            Place::Digital { end, .. } => *end = length,
+            Place::Analog {
+                first,
+                grid,
+                count,
+                breaks,
+                end,
+                map,
+                ..
+            } => {
+                let runs = Runs {
+                    first: *first,
+                    grid: *grid,
+                    count: *count,
+                    breaks,
+                    map: *map,
+                };
+                *end = match *count {
+                    0 => runs.start(),
+                    n => length.min(place_after(&runs, n - 1)),
+                };
+            }
+        }
+    }
+}
+
+/// A derived channel's samples sit where its operands' do, as many as both hold.
+#[cfg(feature = "live")]
+fn derive_places(
+    places: &mut [Place],
+    products: &[Option<(usize, usize, Product)>],
+    stored: usize,
+    changed: &mut [i64],
+    length: i64,
+) {
+    for (k, &(a, b, _)) in products.iter().flatten().enumerate() {
+        changed[stored + k] = changed[a].min(changed[b]);
+        let (operands, derived) = places.split_at_mut(stored);
+        let (
+            Place::Analog {
+                first,
+                grid,
+                count,
+                breaks,
+                lost,
+                lost_before,
+                map,
+                ..
+            },
+            Place::Analog { count: other, .. },
+            Place::Analog {
+                first: d_first,
+                count: d_count,
+                breaks: d_breaks,
+                lost: d_lost,
+                lost_before: d_lost_before,
+                end: d_end,
+                ..
+            },
+        ) = (&operands[a], &operands[b], &mut derived[k])
+        else {
+            unreachable!("a checked declaration's operands are analog");
+        };
+        let n = (*count).min(*other);
+        let runs = Runs {
+            first: *first,
+            grid: *grid,
+            count: n,
+            breaks,
+            map: *map,
+        };
+        let end = match n {
+            0 => runs.start(),
+            n => length.min(place_after(&runs, n - 1)),
+        };
+        (*d_first, *d_count, *d_lost, *d_lost_before, *d_end) =
+            (*first, n, *lost, *lost_before, end);
+        d_breaks.extend_from_slice(&breaks[d_breaks.len()..]);
+    }
+}
+
 /// The snapshots whose changes a live recording keeps: an answer older than these is not
 /// extended.
 #[cfg(feature = "live")]
@@ -1463,14 +1900,14 @@ impl Recording {
     #[cfg(feature = "live")]
     fn apply(&mut self, read: Fresh) {
         let Fresh {
-            snapshot: taken,
-            refs: fresh_refs,
-            unwritten: mut fresh,
+            snapshot,
+            refs,
+            unwritten,
             opens,
-            gaps: new_gaps,
-            runs: new_runs,
-            rows: fresh_rows,
-            overview: fresh_overview,
+            gaps,
+            runs,
+            rows,
+            overview,
             written_parts,
             unwritten_parts,
         } = read;
@@ -1488,375 +1925,18 @@ impl Recording {
         let Store::Live(live) = store else {
             unreachable!("an update is for a live recording");
         };
-        let Live {
-            snapshot,
-            refs,
-            unwritten,
-            rows,
-            unwritten_overview,
-            seen,
-            changes,
-            promises,
-        } = &mut **live;
-        *snapshot = taken;
-        let d = snapshot.declaration();
-        let stored = d.channels.len();
-        // The gaps and runs since the last snapshot, each channel's count, and the length. A
-        // channel's items since then are at or after its promise then, and it was known only to
-        // the length, so it changes from the earlier of the two, and from each new gap's start:
-        // a gap can be reported after the time it starts. A channel behind the others has its
-        // promise before the length.
-        let settled = (*length).saturating_sub(1);
-        let mut changed = vec![settled; places.len()];
-        for (c, promise) in promises.iter_mut().enumerate() {
-            changed[c] = settled.min(*promise);
-            *promise = snapshot.channel(c).map_or(0, |ch| ch.promise);
-        }
-        let mut new_length = 0i64;
-        for (c, place) in places[..stored].iter_mut().enumerate() {
-            let open = &opens[c];
-            let mut last = open.start() - 1;
-            match (place, open.data()) {
-                (
-                    Place::Digital {
-                        start,
-                        leading,
-                        gaps,
-                        gap_count,
-                        source_start,
-                        map,
-                        ..
-                    },
-                    BlockChannel::Digital { edges, .. },
-                ) => {
-                    last = last.max(edges.last().copied().unwrap_or(i64::MIN));
-                    for g in &new_gaps[c] {
-                        // A gap from the channel's start says where its level is first known;
-                        // the others are gaps in it.
-                        let on_axis = gap_on_axis(map, g);
-                        changed[c] = changed[c].min(on_axis.from);
-                        if *gap_count == 0 && g.from == *source_start {
-                            *start = on_axis.to;
-                            *leading = Some(on_axis);
-                        } else {
-                            gaps.push(on_axis);
-                        }
-                        *gap_count += 1;
-                    }
-                    seen.gaps[c] = *gap_count;
-                }
-                (
-                    Place::Analog {
-                        first,
-                        grid,
-                        count,
-                        breaks,
-                        lost,
-                        lost_before,
-                        map,
-                        ..
-                    },
-                    BlockChannel::Analog {
-                        first_index,
-                        values,
-                    },
-                ) => {
-                    for r in &new_runs[c] {
-                        if seen.runs[c] == 0 {
-                            *first = r.tick;
-                            *lost_before = r.lost;
-                        } else {
-                            breaks.push(*r);
-                            *lost += r.lost;
-                        }
-                        seen.runs[c] += 1;
-                    }
-                    let n = values.len() + open.gained();
-                    *count = first_index + n as u64;
-                    if n > 0 {
-                        let place = grid.sample_place(*first, breaks, *count - 1);
-                        last = last.max(map.axis_place(place, grid.d()).unwrap_or(i64::MAX));
-                    }
-                }
-                _ => unreachable!("a block's channel follows the declaration"),
-            }
-            new_length = new_length.max(open.start()).max(last + 1);
-        }
-        // Every item before the promise is in the snapshot, so the recording is known to it
-        // past its data, as a file cut after a known-through record there is.
-        *length = new_length.max(snapshot.promise()).max(0);
-        for place in &mut places[..stored] {
-            match place {
-                // A writer writes no channel this version can't read.
-                Place::Unavailable(_) => {}
-                Place::Digital { end, .. } => *end = *length,
-                Place::Analog {
-                    first,
-                    grid,
-                    count,
-                    breaks,
-                    end,
-                    map,
-                    ..
-                } => {
-                    let runs = Runs {
-                        first: *first,
-                        grid: *grid,
-                        count: *count,
-                        breaks,
-                        map: *map,
-                    };
-                    *end = match *count {
-                        0 => runs.start(),
-                        n => (*length).min(place_after(&runs, n - 1)),
-                    };
-                }
-            }
-        }
-        // A derived channel's samples sit where its operands' do, as many as both hold.
-        for (k, &(a, b, _)) in products.iter().flatten().enumerate() {
-            changed[stored + k] = changed[a].min(changed[b]);
-            let (operands, derived) = places.split_at_mut(stored);
-            let (
-                Place::Analog {
-                    first,
-                    grid,
-                    count,
-                    breaks,
-                    lost,
-                    lost_before,
-                    map,
-                    ..
-                },
-                Place::Analog { count: other, .. },
-                Place::Analog {
-                    first: d_first,
-                    count: d_count,
-                    breaks: d_breaks,
-                    lost: d_lost,
-                    lost_before: d_lost_before,
-                    end: d_end,
-                    ..
-                },
-            ) = (&operands[a], &operands[b], &mut derived[k])
-            else {
-                unreachable!("a checked declaration's operands are analog");
-            };
-            let n = (*count).min(*other);
-            let runs = Runs {
-                first: *first,
-                grid: *grid,
-                count: n,
-                breaks,
-                map: *map,
-            };
-            let end = match n {
-                0 => runs.start(),
-                n => (*length).min(place_after(&runs, n - 1)),
-            };
-            (*d_first, *d_count, *d_lost, *d_lost_before, *d_end) =
-                (*first, n, *lost, *lost_before, end);
-            d_breaks.extend_from_slice(&breaks[d_breaks.len()..]);
-        }
-
-        // Each channel's written blocks, then those not yet written, the open one to the length.
-        // A channel's table starts with an entry for each of its refs.
-        for (c, ((keep, after), open)) in fresh_refs.into_iter().zip(opens).enumerate() {
-            let mut open = match open {
-                Open::Whole(block) => block,
-                // The tables' own hold on it goes first, so it is grown where it lies.
-                Open::Grown { held, gained } => {
-                    unwritten[c].pop();
-                    let mut block = Arc::try_unwrap(held).unwrap_or_else(|b| match &b.data {
-                        BlockChannel::Analog {
-                            first_index,
-                            values,
-                        } => Block {
-                            channel: b.channel,
-                            start: b.start,
-                            end: b.end,
-                            data: BlockChannel::Analog {
-                                first_index: *first_index,
-                                values: values.clone(),
-                            },
-                        },
-                        BlockChannel::Digital { .. } => unreachable!("only an analog block grows"),
-                    });
-                    if let BlockChannel::Analog { values, .. } = &mut block.data {
-                        let joined = values.append(gained);
-                        debug_assert!(joined, "a channel's blocks store its samples alike");
-                    }
-                    block
-                }
-            };
-            let at = |start: i64, end: i64, j: usize| {
-                (end > start).then_some(BlockAt {
-                    start,
-                    end,
-                    from: BlockFrom::Unwritten(j),
-                })
-            };
-            blocks[c].truncate(keep);
-            blocks[c].extend(
-                after
-                    .iter()
-                    .map(|b| BlockAt {
-                        start: b.start,
-                        end: b.end,
-                        from: BlockFrom::Frame(*b),
-                    })
-                    .chain(
-                        fresh[c]
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(j, u)| at(u.start, u.end, j)),
-                    )
-                    .chain(at(open.start, *length, fresh[c].len())),
-            );
-            refs[c].truncate(keep);
-            refs[c].extend(after);
-            open.end = (*length).max(open.start);
-            fresh[c].push(Arc::new(open));
-        }
-        *unwritten = fresh;
-
-        // Each channel's levels a file finished at this length would keep, so a live view
-        // chooses as that file's would. A few a channel, built again.
-        let before: Vec<Vec<(u8, i64)>> = levels
-            .iter()
-            .map(|ls| ls.iter().map(|l| (l.shift, l.end())).collect())
-            .collect();
-        for (o, channel_levels) in levels.iter_mut().enumerate() {
-            channel_levels.clear();
-            let finest = d.shift(o).expect("a shift for every channel");
-            let kept = format_overview::ladder((*length).max(1), finest);
-            let ladder = snapshot.overview(o).expect("an overview for every channel");
-            for (li, level) in ladder.levels.iter().enumerate() {
-                let covered = level.held.first + level.held.buckets();
-                if covered == 0 || !kept.contains(&level.shift) {
-                    continue;
-                }
-                let mut parts = Vec::new();
-                if level.in_blocks {
-                    parts.push(Part::LiveBlocks(li));
-                }
-                parts.push(Part::Held(li));
-                channel_levels.push(LevelAt {
-                    shift: level.shift,
-                    parts,
-                    covered,
-                });
-            }
-        }
-        *rows = fresh_rows;
-        *unwritten_overview = fresh_overview;
-        // A tick is read from the coarsest level a column fits whose buckets reach it, so where
-        // a level's settled buckets end moves the source of the ticks between its old end and
-        // its new one. A level not kept ends at 0.
-        let end_of =
-            |ls: &[(u8, i64)], shift: u8| ls.iter().find(|l| l.0 == shift).map_or(0, |l| l.1);
-        let mut moved = Vec::with_capacity(levels.len());
-        for (o, channel_levels) in levels.iter().enumerate() {
-            let before = &before[o];
-            let after: Vec<(u8, i64)> = channel_levels.iter().map(|l| (l.shift, l.end())).collect();
-            let mut channel_moved: Vec<(u8, i64)> = Vec::new();
-            for &(shift, _) in before.iter().chain(&after) {
-                let (old, new) = (end_of(before, shift), end_of(&after, shift));
-                if old != new && !channel_moved.iter().any(|m| m.0 == shift) {
-                    channel_moved.push((shift, old.min(new)));
-                }
-            }
-            moved.push(channel_moved);
-        }
-        revision.snapshots += 1;
-        if changes.len() == CHANGES {
-            changes.pop_front();
-        }
-        changes.push_back(Change {
-            snapshots: revision.snapshots,
-            channels: changed,
-            levels: moved,
-        });
-
-        // The markers of the parts written since the last snapshot, and of those not yet written.
-        // Each line's arrival is the one it has in the finished file, but for a part not yet
-        // written, whose row comes after the written ones'. A recorder's come in order of their
-        // ticks, so each goes in at the end, as a rule.
-        let Some(Ok(Markers {
-            list: markers,
-            span: marker_span,
-            ..
-        })) = markers.get_mut()
-        else {
+        live.snapshot = snapshot;
+        let stored = live.snapshot.declaration().channels.len();
+        let mut changed = live.place_since(places, length, &opens, &gaps, &runs);
+        end_places(&mut places[..stored], *length);
+        derive_places(places, products, stored, &mut changed, *length);
+        live.blocks_since(blocks, refs, unwritten, opens, *length);
+        let moved = live.levels_since(levels, rows, overview, *length);
+        live.record_change(revision, changed, moved);
+        let Some(Ok(markers)) = markers.get_mut() else {
             unreachable!("a live recording's markers are its writer's")
         };
-        // A part not yet written keeps the markers read of it while its generator and row stay
-        // the same: the snapshot gives parts cut from a generator's lines before every
-        // generator's lines since its last part, so a part cut from them moves those after it to
-        // a later row, and lines at one row only grow. Only the lines past those read are read.
-        // The markers of a part read before that keeps no place go.
-        let first = seen.parts;
-        let unwritten_from = first + written_parts.len() as u64;
-        let mut before = std::mem::take(&mut seen.unwritten);
-        let mut pending = Vec::with_capacity(unwritten_parts.len());
-        for (j, part) in unwritten_parts.iter().enumerate() {
-            let row = unwritten_from + j as u64;
-            let kept = before.iter().position(|p| {
-                p.row == row && p.source == part.source && part.lines.get(p.read..).is_some()
-            });
-            pending.push(match kept {
-                Some(i) => before.swap_remove(i),
-                None => Pending {
-                    source: part.source.clone(),
-                    row,
-                    read: 0,
-                    cursors: Vec::new(),
-                },
-            });
-        }
-        let gone: std::collections::HashSet<MarkerCursor> = before
-            .iter()
-            .flat_map(|p| p.cursors.iter().copied())
-            .collect();
-        if let Some(&earliest) = gone.iter().min() {
-            let from = markers.partition_point(|m| m.cursor < earliest);
-            let tail = markers.split_off(from);
-            markers.extend(tail.into_iter().filter(|m| !gone.contains(&m.cursor)));
-        }
-        let ranks: BTreeMap<&str, usize> = snapshot
-            .generators()
-            .enumerate()
-            .map(|(i, s)| (s, i + 1))
-            .collect();
-        let mut take = |source: &str, lines: &str, row: u64, from: usize| {
-            let rank = ranks.get(source).copied().unwrap_or(0);
-            let mut cursors = Vec::new();
-            for (n, line) in (from..).zip(lines.split_terminator('\n')) {
-                // A writer's line is a JSON object.
-                let fields = serde_json::from_str(line).unwrap_or_default();
-                let annotation = crate::markers::generated(source, &fields, n);
-                let cursor = MarkerCursor {
-                    tick: annotation.start,
-                    arrival: crate::markers::arrival(rank, row, n),
-                };
-                cursors.push(cursor);
-                widen(marker_span, marked(&annotation));
-                let at = markers.partition_point(|m| m.cursor <= cursor);
-                markers.insert(at, Marker { cursor, annotation });
-            }
-            cursors
-        };
-        for (k, part) in written_parts.iter().enumerate() {
-            take(&part.source, &part.lines, first + k as u64, 0);
-        }
-        for (part, p) in unwritten_parts.iter().zip(&mut pending) {
-            let read = &part.lines[p.read..];
-            let mut cursors = take(&part.source, read, p.row, p.cursors.len());
-            p.cursors.append(&mut cursors);
-            p.read = part.lines.len();
-        }
-        seen.unwritten = pending;
-        seen.parts = snapshot.part_count();
+        live.markers_since(markers, &written_parts, &unwritten_parts);
         self.extent = OnceLock::new();
         self.sketch_extent = OnceLock::new();
     }
