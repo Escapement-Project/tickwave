@@ -778,4 +778,36 @@ fn a_drag_from_live_selects_nothing_and_keeps_following() {
     assert_eq!(h.state().state.selection, None);
     assert_eq!(h.state().state.window, Window::Follow { span: SECOND });
     assert!(!super::select::says_how_to_select(&h));
+    let plot_focused = |h: &Harness<'_, Host>| {
+        use egui_kittest::kittest::Queryable as _;
+        h.get_by_label_contains("Plot.").is_focused()
+    };
+    assert!(
+        !plot_focused(&h),
+        "a drag from Live gives the plot no focus"
+    );
+    let middle = plot(&h).center();
+    drag(&mut h, middle, egui::vec2(-200.0, 0.0), 4);
+    assert!(plot_focused(&h), "a drag on the plot does");
+}
+
+/// Coming onto the time axis over Live says nothing, and nor does moving from Live along the axis,
+/// which the pointer has been on all along; coming onto the axis elsewhere says how to select.
+#[test]
+fn coming_onto_the_axis_over_live_says_nothing() {
+    use super::select::{says_how_to_select, to};
+    let mut live = Live::new(Capture::new(1000, 10_000, noisy));
+    let snapshot = live.write(4000);
+    let mut h = harness(follow(SECOND));
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    followed(&mut h, 4 * SECOND);
+    let (place, axis, middle) = (toggle(&h).1, drawn(&h).layout.axis, plot(&h).center());
+    to(&mut h, middle);
+    to(&mut h, place.center());
+    assert!(!says_how_to_select(&h), "onto Live");
+    to(&mut h, egui::pos2(axis.center().x, place.center().y));
+    assert!(!says_how_to_select(&h), "from Live along the axis");
+    to(&mut h, middle);
+    to(&mut h, axis.center());
+    assert!(says_how_to_select(&h), "onto the axis off Live");
 }

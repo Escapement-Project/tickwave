@@ -1,5 +1,6 @@
 //! Selecting a span as the web view does, with no `select_mode`: a drag along the time axis, or a
-//! Shift-drag on the plot's rows. A click on the axis says how, and places no cursor.
+//! Shift-drag on the plot's rows. Coming onto the axis or a click on it says how, until a drag has
+//! selected, and a click there places no cursor. A drag that moves nothing says to Shift-drag.
 
 use std::ops::Range;
 
@@ -10,9 +11,13 @@ use crate::{Cursors, Window, Y};
 
 const SHOWN: Range<i64> = 5 * SECOND..10 * SECOND;
 const SPAN: i64 = SHOWN.end - SHOWN.start;
-/// What a click on the time axis says: the web view's `AXIS_SELECTS`.
+/// What the time axis says: the web view's `AXIS_SELECTS`.
 pub(super) const AXIS_SELECTS: &str =
     "Drag along the time axis, or Shift-drag on the plot, to select a span";
+/// What a drag that moved nothing says: the web view's `SHIFT_SELECTS`.
+const SHIFT_SELECTS: &str = "Shift-drag to select a span";
+/// Frames past the two seconds a hint shows, at the harness's 60 a second.
+const HINT_OVER: usize = 125;
 
 /// The fixture's I trace and lanes over `SHOWN`, drawn once its answer is in.
 fn shown() -> (Harness<'static, Host>, Arc<Gate>) {
@@ -38,6 +43,23 @@ pub(super) fn says_how_to_select(h: &Harness<'_, Host>) -> bool {
     texts(h).iter().any(|(t, _)| t == AXIS_SELECTS)
 }
 
+fn says_to_shift_drag(h: &Harness<'_, Host>) -> bool {
+    texts(h).iter().any(|(t, _)| t == SHIFT_SELECTS)
+}
+
+/// The pointer moved to `p`, and the frames after.
+pub(super) fn to(h: &mut Harness<'_, Host>, p: Pos2) {
+    h.event(egui::Event::PointerMoved(p));
+    h.run_steps(2);
+}
+
+fn click(h: &mut Harness<'_, Host>, p: Pos2) {
+    to(h, p);
+    button(h, p, true);
+    button(h, p, false);
+    h.step();
+}
+
 /// The point a share `at` across `row`, at its middle.
 fn across(row: egui::Rect, at: f32) -> Pos2 {
     pos2(row.left() + row.width() * at, row.center().y)
@@ -58,6 +80,9 @@ fn a_drag_along_the_time_axis_selects_the_span_it_crosses() {
     let (mut h, _gate) = shown();
     let axis = drawn(&h).layout.axis;
     assert!(!h.state().state.select_mode);
+    // What the axis says as the pointer comes onto it, run out.
+    to(&mut h, across(axis, 0.25));
+    h.run_steps(HINT_OVER);
     h.state_mut().changed = false;
     drag(&mut h, across(axis, 0.25), vec2(axis.width() * 0.5, 0.0), 4);
     assert_eq!(h.state().state.window, Window::At(SHOWN), "panned");
@@ -153,13 +178,10 @@ fn a_click_on_the_time_axis_says_how_to_select_and_places_no_cursor() {
     h.step();
     let layout = drawn(&h).layout;
     let ticks = |h: &Harness<'_, Host>| h.state().cursors.as_ref().unwrap().ticks();
-    let click = |h: &mut Harness<'_, Host>, p: Pos2| {
-        h.event(egui::Event::PointerMoved(p));
-        h.step();
-        button(h, p, true);
-        button(h, p, false);
-        h.step();
-    };
+    // What the axis says as the pointer comes onto it, run out.
+    to(&mut h, across(layout.axis, 0.5));
+    h.run_steps(HINT_OVER);
+    assert!(!says_how_to_select(&h));
     click(&mut h, across(layout.axis, 0.5));
     assert!(says_how_to_select(&h));
     assert_eq!(ticks(&h), [None, None]);
@@ -173,4 +195,84 @@ fn a_click_on_the_time_axis_says_how_to_select_and_places_no_cursor() {
     click(&mut h, across(layout.traces[0], 0.5));
     assert!(ticks(&h)[0].is_some());
     assert!(!says_how_to_select(&h));
+}
+
+/// Coming onto the time axis says how to select, once each time and not along it, until a drag
+/// has selected, a Shift-drag on the plot as well as one along the axis; from then on, neither
+/// coming onto the axis nor a click on it says so.
+#[test]
+fn coming_onto_the_time_axis_says_how_to_select_until_a_drag_has_selected() {
+    let (mut h, _gate) = shown();
+    let layout = drawn(&h).layout;
+    let (row, axis) = (layout.traces[0], layout.axis);
+    to(&mut h, across(row, 0.5));
+    assert!(!says_how_to_select(&h), "over the plot");
+    to(&mut h, across(axis, 0.5));
+    assert!(says_how_to_select(&h), "onto the axis");
+    h.run_steps(HINT_OVER);
+    assert!(!says_how_to_select(&h), "two seconds on");
+    to(&mut h, across(axis, 0.3));
+    assert!(!says_how_to_select(&h), "along the axis");
+    to(&mut h, across(row, 0.5));
+    to(&mut h, across(axis, 0.5));
+    assert!(says_how_to_select(&h), "onto it again");
+    h.run_steps(HINT_OVER);
+
+    shift_drag(&mut h, across(row, 0.25), vec2(row.width() * 0.5, 0.0));
+    assert!(h.state().state.selection.is_some());
+    to(&mut h, across(axis, 0.5));
+    assert!(!says_how_to_select(&h), "onto the axis after a selection");
+    click(&mut h, across(axis, 0.5));
+    assert!(!says_how_to_select(&h), "a click after a selection");
+}
+
+/// A drag in `select_mode` ends what the axis says too.
+#[test]
+fn a_drag_in_select_mode_ends_what_the_axis_says() {
+    let (mut h, _gate) = shown();
+    h.state_mut().state.select_mode = true;
+    let layout = drawn(&h).layout;
+    let row = layout.traces[0];
+    drag(&mut h, across(row, 0.25), vec2(row.width() * 0.5, 0.0), 4);
+    assert!(h.state().state.selection.is_some());
+    to(&mut h, across(layout.axis, 0.5));
+    assert!(!says_how_to_select(&h));
+}
+
+/// A drag that moves neither the window nor a trace's values says to Shift-drag, as one straight
+/// down a trace whose values fit does. One that pans, one that selects, or one that moves only a
+/// zoomed-in trace's values says nothing.
+#[test]
+fn a_drag_that_moves_nothing_says_to_shift_drag() {
+    let (mut h, _gate) = shown();
+    let layout = drawn(&h).layout;
+    let row = layout.traces[0];
+    drag(&mut h, across(row, 0.5), vec2(0.0, 40.0), 4);
+    assert_eq!(h.state().state.window, Window::At(SHOWN));
+    assert!(says_to_shift_drag(&h), "a drag that moved nothing");
+    h.run_steps(HINT_OVER);
+    assert!(!says_to_shift_drag(&h), "two seconds on");
+
+    drag(&mut h, across(row, 0.5), vec2(-100.0, 0.0), 4);
+    assert_ne!(h.state().state.window, Window::At(SHOWN));
+    assert!(!says_to_shift_drag(&h), "a pan");
+    shift_drag(&mut h, across(row, 0.25), vec2(row.width() * 0.5, 0.0));
+    assert!(h.state().state.selection.is_some());
+    assert!(!says_to_shift_drag(&h), "a selection");
+
+    wheel(
+        &mut h,
+        layout.gutter.center(),
+        vec2(0.0, 40.0),
+        Modifiers::COMMAND,
+    );
+    let (zoomed, window) = (h.state().state.y, h.state().state.window.clone());
+    assert!(matches!(zoomed, Y::Fixed { .. }), "{zoomed:?}");
+    drag(&mut h, across(row, 0.5), vec2(0.0, 40.0), 4);
+    assert_ne!(h.state().state.y, zoomed, "the values moved");
+    assert_eq!(h.state().state.window, window);
+    assert!(
+        !says_to_shift_drag(&h),
+        "a drag that moved the values alone"
+    );
 }

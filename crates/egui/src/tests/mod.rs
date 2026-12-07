@@ -739,7 +739,7 @@ pub fn answered(h: &mut Harness<'_, Host>, window: Range<i64>) -> Arc<Answer> {
     panic!("no answer for {window:?}");
 }
 
-pub fn button(h: &mut Harness<'_, Host>, pos: Pos2, pressed: bool) {
+pub fn button<S>(h: &mut Harness<'_, S>, pos: Pos2, pressed: bool) {
     h.event(egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -751,12 +751,12 @@ pub fn button(h: &mut Harness<'_, Host>, pos: Pos2, pressed: bool) {
 
 /// Drags from `from` by `by` in `steps` frames, letting queries run between them, calling
 /// `during` before the button is released.
-pub fn drag_with(
-    h: &mut Harness<'_, Host>,
+pub fn drag_with<'a, S>(
+    h: &mut Harness<'a, S>,
     from: Pos2,
     by: Vec2,
     steps: u32,
-    during: impl FnOnce(&mut Harness<'_, Host>),
+    during: impl FnOnce(&mut Harness<'a, S>),
 ) {
     h.event(egui::Event::PointerMoved(from));
     h.step();
@@ -772,7 +772,7 @@ pub fn drag_with(
     button(h, from + by, false);
 }
 
-pub fn drag(h: &mut Harness<'_, Host>, from: Pos2, by: Vec2, steps: u32) {
+pub fn drag<S>(h: &mut Harness<'_, S>, from: Pos2, by: Vec2, steps: u32) {
     drag_with(h, from, by, steps, |_| {});
 }
 

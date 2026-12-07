@@ -1645,22 +1645,10 @@ struct Stepped {
     ready: bool,
 }
 
-/// Previous and next in the panel move the window to an item it does not show whole, keeping its
-/// span; a click on the track selects an item the window cuts off without moving it; zoom to it
-/// fits the window to the item. (The fixture's timeline is the axis.)
-#[test]
-fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
-    use egui_kittest::kittest::Queryable;
-    let rec = open();
+/// SWCLK and SWDIO over `window`, decoded as SWD with the panel beside, once the window's items
+/// are drawn and the pass is done.
+fn stepping(rec: &Recording, window: Range<i64>) -> Harness<'static, Stepped> {
     let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
-    let all = kept();
-    let transfers: Vec<_> = (all.store(all.index("swd").unwrap()).items().values())
-        .filter(|i| i.id.kind == escapement_tickwave_decoders::swd::TRANSFER)
-        .filter_map(|i| Some((i.start, i.end?, i.id)))
-        .collect();
-    let (start, end, cut) = transfers[3];
-    // Ending halfway through the fourth transfer.
-    let window = (start + end) / 2 - 100_000..(start + end) / 2;
     let mut h = Harness::builder()
         .with_size(egui::vec2(1400.0, 700.0))
         .build_ui_state(
@@ -1681,7 +1669,7 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
                 Stepped {
                     viewer: Viewer::open(&ctx, &fixture()).unwrap(),
                     state: ViewState {
-                        window: Window::At(window.clone()),
+                        window: Window::At(window),
                         ..ViewState::default()
                     },
                     decode: decoding(&ctx, SWD),
@@ -1705,6 +1693,62 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
         assert!(t.elapsed() < Duration::from_secs(20), "drawn");
         std::thread::sleep(Duration::from_millis(2));
     }
+    h
+}
+
+/// A drag on the decoded tracks is the plot's, as in the web view, whose tracks are in its plot:
+/// with Shift it selects the span it crosses and leaves the window, and without it, it pans.
+#[test]
+fn a_shift_drag_on_the_tracks_selects_and_a_plain_drag_pans() {
+    let rec = open();
+    let window = 2_000_000..2_100_000;
+    let mut h = stepping(&rec, window.clone());
+    let (shown, top) = h.state().drawn.clone().unwrap();
+    let width = shown.plot.end - shown.plot.start;
+    let from = egui::pos2(shown.plot.start + width / 4.0, top + 12.0);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    super::drag(&mut h, from, egui::vec2(width / 2.0, 0.0), 4);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.step();
+    assert_eq!(h.state().state.window, Window::At(window.clone()), "panned");
+    let span = window.end - window.start;
+    let selection = h.state().state.selection.clone();
+    assert!(
+        selection.as_ref().is_some_and(|s| {
+            (s.start - (window.start + span / 4)).abs() <= 1
+                && (s.end - (window.start + span * 3 / 4)).abs() <= 1
+        }),
+        "{selection:?}"
+    );
+    super::drag(&mut h, from, egui::vec2(width / 2.0, 0.0), 4);
+    let Window::At(panned) = h.state().state.window.clone() else {
+        panic!("a window of its own");
+    };
+    assert!(panned.start < window.start, "{panned:?}");
+    assert_eq!(panned.end - panned.start, span);
+    assert_eq!(
+        h.state().state.selection,
+        selection,
+        "a plain drag selects nothing"
+    );
+}
+
+/// Previous and next in the panel move the window to an item it does not show whole, keeping its
+/// span; a click on the track selects an item the window cuts off without moving it; zoom to it
+/// fits the window to the item. (The fixture's timeline is the axis.)
+#[test]
+fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
+    use egui_kittest::kittest::Queryable;
+    let rec = open();
+    let all = kept();
+    let transfers: Vec<_> = (all.store(all.index("swd").unwrap()).items().values())
+        .filter(|i| i.id.kind == escapement_tickwave_decoders::swd::TRANSFER)
+        .filter_map(|i| Some((i.start, i.end?, i.id)))
+        .collect();
+    let (start, end, cut) = transfers[3];
+    // Ending halfway through the fourth transfer.
+    let window = (start + end) / 2 - 100_000..(start + end) / 2;
+    let mut h = stepping(&rec, window.clone());
     // A click on the cut-off transfer's box, between its start and the plot's edge.
     let (shown, top) = h.state().drawn.clone().unwrap();
     let per = (window.end - window.start) as f32 / (shown.plot.end - shown.plot.start);
