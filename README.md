@@ -25,6 +25,7 @@ reader's computer.
 | `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, and the web's readouts, times, value scale, time axis and point probes |
 | `crates/egui` | the native renderer: draws analog traces and digital lanes through `crates/view`, with an overview strip. The `decode` feature adds protocol tracks and a panel for inspecting decoded items. |
 | `crates/viewer` | `tickwave-viewer`, the native desktop app for opening captures |
+| `crates/desktop` | the Escapement Project's face for its desktop apps, the native viewer and Verge: the design tokens, the fonts, egui's widgets set in them, following the desktop's day or night and reduced motion, and work and file dialogs that leave the window drawing |
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
 | `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them, SWD's sessions stacked on SWD, and a clock's sessions and bursts on any channel |
 | `crates/present` | what a view shows of decoded items, apart from the drawing: an item's labels and heading, its fields' values, conditions, the density a zoomed-out track draws, the side panel's List rows, text lines and the items that read an item, and a decode's analyses as a view runs them: the decode record, the window chains, the sidecar's cited items and a reader's changes. `crates/egui` draws from it, and it builds for wasm32 |
@@ -114,8 +115,9 @@ target/release/tickwave-viewer web/fixtures/energy.tickwave
 ```
 
 Start without a path to open a capture from the window. Drop a file onto the window or use
-Open (Ctrl+O). Use Channels to show or hide analog traces, derived traces and digital lanes.
-The rows share a time axis. Ctrl-scroll over a waveform to zoom in time, or drag to pan.
+Open (Ctrl+O). The window wears day or night as the desktop is set, and holds still when the
+desktop asks for reduced motion. Use Channels to show or hide analog traces, derived traces and
+digital lanes. The rows share a time axis. Ctrl-scroll over a waveform to zoom in time, or drag to pan.
 Drag a trace's value axis to zoom its scale. Double-click the trace to fit its scale to the
 visible values. The first visible trace supplies the overview. Press Home or choose Fit capture
 to see the whole recording and fit every visible scale.
@@ -186,8 +188,8 @@ xdg-mime default "$app_id.desktop" application/x-tickwave
 The native renderer's demo opens a recording, or records a synthetic one live:
 
 ```sh
-cargo run --release -p escapement-tickwave-egui --features decode --example demo -- web/fixtures/energy.tickwave
-cargo run --release -p escapement-tickwave-egui --features decode --example demo -- --live 100000
+cargo run --release -p escapement-tickwave-egui --features decode,face --example demo -- web/fixtures/energy.tickwave
+cargo run --release -p escapement-tickwave-egui --features decode,face --example demo -- --live 100000
 ```
 
 The browser's decoder, converter and protocol decoders also need `wasm-bindgen` and `wasm-opt`:
@@ -271,5 +273,6 @@ tools. Don't use them, changed or not, as another project's mark, or to suggest 
 made or endorses something it didn't. The fonts in `site/fonts/` are under the SIL Open Font
 License, each beside its text. The `tickwave` binary built with the `viewer` feature carries the
 marks and those fonts, so its crate's licence is `(MIT OR Apache-2.0) AND CC-BY-4.0 AND OFL-1.1`.
-The native viewer carries the tickwave icon and fixed instances of the same fonts, in
-`crates/viewer/fonts/` beside their texts, under the same licence.
+The native viewer carries the tickwave icon and fixed instances of the same fonts, under the same
+licence. The fonts are in `crates/desktop/fonts/` beside their texts, and that crate's licence is
+`(MIT OR Apache-2.0) AND OFL-1.1`.

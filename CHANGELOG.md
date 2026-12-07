@@ -20,12 +20,20 @@ edges, and Measurements reads every shown channel at them. It reads the sidecar 
 recording, or one you open: its annotations, to search, step through, edit and save, or to bundle
 into a copy of the recording; and its decoders, with their tracks and the Selected, List and Text
 panel, whose contents it can save. `--at` opens it at an annotation or a decoded item, and
-`--window` at a span. `tickwave open --native` starts it from the command line.
+`--window` at a span. `tickwave open --native` starts it from the command line. It wears day or
+night as the desktop is set, holds still when the desktop asks for reduced motion, and keeps
+drawing while a file dialog is open.
 
 The native renderer draws several analog or derived traces on one time axis with `Graph::traces`,
 each keeping its own scale, and places A and B cursors with `Graph::cursors`. Its decode view
 selects a decoded item by citation, and its side panel offers the host its List, Text and selected
-item to save.
+item to save. Its `face` feature adds `Palette::from(&Face)`, the graph in the Escapement Project's
+desktop face.
+
+`escapement-tickwave-desktop` is the Escapement Project's face for its desktop apps in egui: the
+design tokens and fonts, egui's widgets set in them, a focus ring, following the desktop's day or
+night and its reduced-motion setting, a face the user keeps, and work and file dialogs that leave
+the window drawing.
 
 ## v0.2.0
 
