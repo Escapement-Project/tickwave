@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_format::decode::BlockChannel;
+use escapement_tickwave_format::model::Gap;
 
 use crate::cache::Reading;
 use crate::read::level_at;
@@ -36,6 +37,14 @@ impl Default for Limits {
             piece_edges: PIECE_EDGES,
         }
     }
+}
+
+/// The ends in `span` of a digital place's gaps, the one from its start first.
+fn ends_in(leading: Option<&Gap>, gaps: &[Gap], span: &Range<i64>) -> Vec<(i64, bool)> {
+    (leading.into_iter().chain(gaps))
+        .filter(|g| span.contains(&g.to))
+        .map(|g| (g.to, g.level))
+        .collect()
 }
 
 /// A block as a pass reads it: where it starts, its level there, its edges, and which of them
@@ -77,16 +86,7 @@ impl Recording {
         limits: Limits,
         between: impl FnOnce(),
     ) -> Result<Periods, Error> {
-        match self.places.get(channel) {
-            Some(Place::Digital { .. }) => {}
-            Some(Place::Unavailable(why)) => {
-                return Err(Error::Unavailable {
-                    channel,
-                    why: why.clone(),
-                });
-            }
-            _ => return Err(Error::NoChannel(channel)),
-        }
+        self.digital(channel)?;
         let start = span.start.clamp(0, self.length);
         let covered = start..span.end.clamp(start, self.length);
         let none = |covered| -> Result<Periods, Error> {
@@ -145,6 +145,40 @@ impl Recording {
             covered,
             stats: counter.stats(),
         })
+    }
+
+    /// The ends of digital channel `channel`'s gaps in `span`, in order: each the tick where its
+    /// level is known again, and that level, as `readouts::period_stats` and `PeriodCounter::gap`
+    /// take them. The gap from the channel's start is among them. Where the channel's list is in
+    /// pages, only the pages the span needs are read. No edge lies at a gap's end (FORMAT.md,
+    /// "Gaps"), so a gap end and an edge never share a tick.
+    pub fn gap_ends(
+        &self,
+        channel: usize,
+        span: Range<i64>,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<(i64, bool)>, Error> {
+        self.digital(channel)?;
+        if span.is_empty() {
+            return Ok(Vec::new());
+        }
+        let place = self.place_over(&Reading::new(cancel), channel, span.clone())?;
+        let Place::Digital { gaps, leading, .. } = &*place else {
+            return Err(Error::NoChannel(channel));
+        };
+        Ok(ends_in(leading.as_ref(), gaps, &span))
+    }
+
+    /// Whether channel `channel` is digital, or why not.
+    fn digital(&self, channel: usize) -> Result<(), Error> {
+        match self.places.get(channel) {
+            Some(Place::Digital { .. }) => Ok(()),
+            Some(Place::Unavailable(why)) => Err(Error::Unavailable {
+                channel,
+                why: why.clone(),
+            }),
+            _ => Err(Error::NoChannel(channel)),
+        }
     }
 
     /// One pass over the edges of `blocks` in `covered`, in order, each block given to `each`.
@@ -218,6 +252,14 @@ mod tests {
     fn joined(rec: &Recording, c: usize, span: Range<i64>) -> Option<PeriodStats> {
         let (level, ticks) = rec.edges(c, span.start, span.end, &NEVER).unwrap();
         period_stats(level, &ticks)
+    }
+
+    /// The ends of `gaps` in `span`, worked out from the gaps a test wrote.
+    fn ends(gaps: &[Gap], span: &Range<i64>) -> Vec<(i64, bool)> {
+        let inside = gaps
+            .iter()
+            .filter(|g| span.start <= g.to && g.to < span.end);
+        inside.map(|g| (g.to, g.level)).collect()
     }
 
     fn pieces_of(piece_edges: usize) -> Limits {
@@ -487,6 +529,29 @@ mod tests {
             let got = periods(&rec, 0, t..t + 21, Limits::default()).stats;
             let got = got.map(|s| (s.count, s.min, s.max));
             assert_eq!(got, Some((count, 10, 10)), "after {g:?}");
+        }
+    }
+
+    #[test]
+    fn a_channels_gap_ends_are_those_of_its_gaps_in_the_span_paged_or_not() {
+        // In the header, in one list page, and in two: a page holds 4,096 gaps, so spans about
+        // the 4,096th reach into the second.
+        for (n, near) in [(3, 0), (70, 0), (4_200, 4_094)] {
+            let (file, gaps) = gapped(n);
+            let rec = open(file);
+            assert_eq!(rec.paged(0), n > 64);
+            let length = rec.length();
+            let mut ticks = vec![0, length];
+            for g in &gaps[near..(near + 3).min(n)] {
+                ticks.extend([g.from - 1, g.from, g.from + 1, g.to - 1, g.to, g.to + 1]);
+            }
+            for &s in &ticks {
+                for &e in ticks.iter().filter(|&&e| e > s) {
+                    let got = rec.gap_ends(0, s..e, &NEVER).unwrap();
+                    assert_eq!(got, ends(&gaps, &(s..e)), "{n} gaps, [{s}, {e})");
+                }
+            }
+            assert_eq!(rec.gap_ends(0, 0..length, &NEVER).unwrap().len(), n);
         }
     }
 
