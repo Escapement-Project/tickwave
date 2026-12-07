@@ -204,7 +204,8 @@ mod decoded {
 
     use crate::decode::{Decode, DecodeState, Phase, Place};
     use crate::graph::Shown;
-    use crate::tests::decode::{SWD, decoding, finished, fixture};
+    use crate::tests::decode::{SWD, decoding, fixture};
+    use crate::tests::finished;
     use crate::tests::palette;
     use crate::{Graph, ViewState, Viewer, Window};
 

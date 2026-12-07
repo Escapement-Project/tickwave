@@ -752,6 +752,22 @@ pub fn wheel<S>(h: &mut Harness<'_, S>, at: Pos2, delta: Vec2, modifiers: egui::
     }
 }
 
+/// Waits until `done`, 30 seconds at most; past that, fails saying what it waited for.
+fn until(what: &str, done: impl Fn() -> bool) {
+    let t = Instant::now();
+    while !done() {
+        assert!(t.elapsed() < Duration::from_secs(30), "{what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Whether every analysis of `d` has finished its pass.
+#[cfg(feature = "decode")]
+fn finished(d: &crate::decode::Decode) -> bool {
+    use crate::decode::Progress;
+    matches!(d.progress(), Progress::Running(r) if r.iter().all(|x| x.finished.is_some()))
+}
+
 /// Steps, ten seconds at most, until `done`.
 pub fn stepped(h: &mut Harness<'_, Host>, what: &str, done: impl Fn(&Harness<'_, Host>) -> bool) {
     let t = Instant::now();

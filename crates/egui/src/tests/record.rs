@@ -3,7 +3,7 @@
 //! derived from its checkpoints, no forward pass over a chain it gives whole, and each chain it
 //! doesn't give, stale, broken or missing, decoded as without it.
 
-use super::palette;
+use super::{finished, palette, until};
 use crate::decode::{Decode, DecodeOptions, DecodeState, Phase, Place, Progress, Record, Running};
 use crate::{Graph, ViewState, Viewer, Window};
 use egui_kittest::Harness;
@@ -184,18 +184,6 @@ fn decode_with(
     let recipe = Recipe::parse(recipe).unwrap();
     let open = opening_with(bytes, sidecar);
     Decode::start(ctx, DecodeOptions::default(), registry(), recipe, open)
-}
-
-pub(super) fn until(what: &str, done: impl Fn() -> bool) {
-    let t = Instant::now();
-    while !done() {
-        assert!(t.elapsed() < Duration::from_secs(30), "{what}");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-pub(super) fn finished(d: &Decode) -> bool {
-    matches!(d.progress(), Progress::Running(r) if r.iter().all(|x| x.finished.is_some()))
 }
 
 /// The same recipe's analyses over `file`, every item kept, run to the end.

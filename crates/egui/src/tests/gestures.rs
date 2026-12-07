@@ -538,7 +538,8 @@ fn a_scale_shows_a_hand_to_grab_it_by() {
 mod tracks {
     use super::*;
     use crate::decode::{Decode, DecodeState, Place};
-    use crate::tests::decode::{SWD, decoding, finished};
+    use crate::tests::decode::{SWD, decoding};
+    use crate::tests::finished;
 
     struct Tracked {
         viewer: Viewer,

@@ -497,7 +497,7 @@ fn jump_frames() {
         let mut h = t.view(record, first.clone());
         let mut next = Instant::now();
         let start = Instant::now();
-        while !(whole(h.state(), true) && super::record::finished(&h.state().decode)) {
+        while !(whole(h.state(), true) && super::finished(&h.state().decode)) {
             h.step();
             assert!(start.elapsed() < Duration::from_secs(900), "decoded");
             pace(&mut next);
@@ -887,7 +887,7 @@ fn set_back_view() {
             vm("VmRSS:"),
             vm("VmHWM:"),
             heap_now(),
-            if super::record::finished(&h.state().decode) {
+            if super::finished(&h.state().decode) {
                 "finished"
             } else {
                 "under way"

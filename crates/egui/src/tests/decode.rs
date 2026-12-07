@@ -2,7 +2,7 @@
 //! a zoomed-in one draws, letting go of the file and taking it again, and the widget over a
 //! graph, on tickwave's own SWD capture.
 
-use super::palette;
+use super::{finished, palette, until};
 use crate::decode::{Asked, Decode, DecodeOptions, DecodeState, Phase, Place, Progress, Running};
 use crate::{Graph, ViewState, Viewer, Window};
 use egui_kittest::Harness;
@@ -80,18 +80,6 @@ pub(super) fn decoding(ctx: &egui::Context, recipe: &str) -> Decode {
         recipe,
         opening(fixture()),
     )
-}
-
-fn until(what: &str, done: impl Fn() -> bool) {
-    let t = Instant::now();
-    while !done() {
-        assert!(t.elapsed() < Duration::from_secs(20), "{what}");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-pub(super) fn finished(d: &Decode) -> bool {
-    matches!(d.progress(), Progress::Running(r) if r.iter().all(|x| x.finished.is_some()))
 }
 
 /// The same recipe's analyses, every item kept, run to the end.

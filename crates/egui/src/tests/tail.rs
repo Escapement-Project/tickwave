@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egui::{Pos2, vec2};
 use escapement_tickwave_view::format::snapshot::Snapshot;
@@ -32,15 +32,6 @@ fn request(window: Window) -> Request {
 
 fn follow(span: i64) -> Request {
     request(Window::Follow { span })
-}
-
-/// Waits, ten seconds at most, until `done`.
-fn until(what: &str, done: impl Fn() -> bool) {
-    let t = Instant::now();
-    while !done() {
-        assert!(t.elapsed() < Duration::from_secs(10), "{what}");
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }
 
 fn span(v: &Viewer) -> Option<i64> {
