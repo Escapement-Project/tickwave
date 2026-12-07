@@ -137,9 +137,12 @@ says how when you point at it.
 
 Drag a row's lower edge in the names column to make the row taller or shorter. With that edge
 focused, the up and down arrows do it too, with Shift for bigger steps. Home and End give the row
-its least and greatest height, and Enter or a double click gives it its default. The rows follow
-the order the recording's stored view gives. A channel this version can't read keeps its row and
-says so; the Channels menu lists it under Unavailable to this version.
+its least and greatest height, and Enter or a double click gives it its default. With an analog row
+shown, a window too short for the rows shrinks the digital ones to fit, down to their least height,
+and they grow back as the window grows. Resize a row while they're shrunk, and they keep the height
+they're drawn at. The rows follow the order the recording's stored view gives. A channel this
+version can't read keeps its row and says so; the Channels menu lists it under Unavailable to this
+version.
 
 Click the waveform to place cursor A, then click again to place B. A third
 click starts a new pair. A click on a digital lane snaps to a nearby transition on that

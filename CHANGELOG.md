@@ -46,9 +46,10 @@ The native renderer's graph draws its analog and digital rows in the order `Grap
 interleaved, and `tickwave-viewer` keeps the stored view's order. Each row has a handle on its lower
 edge in the names column that sets its height, as in the web view, and `ViewState::heights` keeps
 the heights. A graph of a fixed height keeps it: a trace's handle trades with the row below, and a
-lane's takes its height from the traces. `Graph::least_height` gives the least height a graph draws
-at. A channel this version can't read keeps its row and says so, and `tickwave-viewer` lists such
-channels in its Channels menu.
+lane's takes its height from the traces. Where the traces at their least leave the lanes too little,
+the lanes give way, down to 24 points each. `Graph::least_height` gives the least height a graph
+draws at. A channel this version can't read keeps its row and says so, and `tickwave-viewer` lists
+such channels in its Channels menu.
 
 The native renderer's graph selects a span as the web view does: drag along the time axis, or
 Shift-drag on the plot or a decode's tracks, where a plain drag pans as on the plot. Coming onto

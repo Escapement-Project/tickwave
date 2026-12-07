@@ -25,10 +25,14 @@ left, which its traces take up. There, the traces share what the lanes leave in 
 heights, an unset trace taking an equal share. A trace's handle trades height with the row below it,
 so the total holds, and a last trace has none; a trace's default is an equal share. A lane's handle
 sets that lane's height, as far as the traces can give down to their least heights, and the traces
-take up the difference. A graph with no trace and no height given is as tall as its rows, and a
-handle makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
-`Graph::least_height` gives the least the graph draws at: its rows, the time axis, the key, and the
-band of marker labels over a first lane.
+take up the difference. Where the traces at their least leave the lanes less than their heights,
+the lanes give way, each in proportion to what it holds above 24, down to 24 points. They take
+their heights again as the graph grows. A handle moved while they give way keeps each lane at the
+height it is drawn. A graph with no trace and no height given is as tall as its rows, and a handle
+makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
+`Graph::least_height` gives the least the graph draws at: its rows, each lane at 24 points where
+the graph's height is fixed, the time axis, the key, and the band of marker labels over a first
+lane.
 
 A channel this version can't read (FORMAT.md, "Unavailable channels") among the lanes keeps its
 row, with its name and "unavailable to this version", and draws nothing.
