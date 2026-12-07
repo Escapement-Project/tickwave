@@ -15,7 +15,9 @@ use escapement_tickwave_format::repair::repair;
 use escapement_tickwave_format::verify::verify;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 
-/// The table codes of a gap list and a break list.
+/// The table codes of a channel's blocks, an overview level, a gap list and a break list.
+const BLOCKS: u8 = 0;
+const LEVEL: u8 = 1;
 const GAPS: u8 = 2;
 const BREAKS: u8 = 3;
 
@@ -458,4 +460,79 @@ fn a_block_after_a_blocks_page_due_is_refused() {
         "{e}"
     );
     assert_eq!(at, next_block as u64);
+}
+
+/// `file` cut right before its first page of channel 0's `table`, and repaired: the bytes kept
+/// end with the record that made that page due, and the repaired file reads in order.
+fn repaired_before_its_first_page(
+    file: &[u8],
+    table: u8,
+) -> escapement_tickwave_format::repair::Repaired {
+    let rs = records(file);
+    let page = rs
+        .iter()
+        .position(|r| page_of(r, 0, table))
+        .expect("a page of the table");
+    let cut = &file[..rs[page].1];
+    let r = repair(cut, 3).unwrap();
+    assert_eq!(r.keep, rs[page].1 as u64);
+    let fixed = [cut, &r.tail[..]].concat();
+    let (_, ending) = read_in_order(&fixed).unwrap_or_else(|(e, at)| panic!("{e} at byte {at}"));
+    assert_eq!(ending, Ending::Complete);
+    r
+}
+
+/// D, a block an edge, each closed by D's own promise; E's one block, closed by its promise
+/// first, ends at 9.5 ms, past every block of D's. Cut before D's first page of blocks, which its
+/// 4,096th block made due: repair writes that page before the block that closes D to the length,
+/// as a reader in order wants it.
+#[test]
+fn a_cut_before_a_page_of_blocks_due_is_repaired_with_the_page_first() {
+    let mut w = Writer::new(
+        declaration(vec![digital("D"), digital("E")]),
+        options().with_block_bytes(1),
+    )
+    .unwrap();
+    w.edge(1, 9_000_000).unwrap();
+    w.promise_channel(1, 9_500_000).unwrap();
+    for k in 0..4100 {
+        w.edge(0, 1_000 * k).unwrap();
+        w.promise_channel(0, 1_000 * k + 1).unwrap();
+    }
+    let mut file = w.take_output();
+    file.extend(
+        w.finish(10_000_000, &[10_000_000, 10_000_000], Finish::default())
+            .unwrap()
+            .tail,
+    );
+    let r = repaired_before_its_first_page(&file, BLOCKS);
+    assert_eq!(r.header.length, 9_500_000);
+    assert_eq!(
+        r.header.channels[0].blocks, 4097,
+        "D's blocks kept, and its closing one"
+    );
+}
+
+/// D's edges 2^24 ticks apart, so each settles an overview block of its finest level, and E's
+/// block far past them: cut before the first page of D's finest level, which its 4,096th overview
+/// block made due. Repair writes that page before the level's next overview block.
+#[test]
+fn a_cut_before_a_page_of_overview_blocks_due_is_repaired_with_the_page_first() {
+    let far = 4100 * (1 << 24);
+    let mut w = Writer::new(declaration(vec![digital("D"), digital("E")]), options()).unwrap();
+    w.edge(1, 10).unwrap();
+    w.promise_channel(1, far + 1_000_000).unwrap();
+    w.edge(0, 10).unwrap();
+    for k in 1..4100 {
+        w.edge(0, k << 24).unwrap();
+        w.promise_channel(0, (k << 24) + 1).unwrap();
+    }
+    let mut file = w.take_output();
+    let length = far + 2_000_000;
+    file.extend(
+        w.finish(length, &[length, length], Finish::default())
+            .unwrap()
+            .tail,
+    );
+    repaired_before_its_first_page(&file, LEVEL);
 }

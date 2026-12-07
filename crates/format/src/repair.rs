@@ -541,6 +541,14 @@ impl State {
             let Some((o, s)) = self.expected.pop_front() else {
                 return Ok(());
             };
+            let levels = &mut self.ochans[o].levels;
+            if levels.len() <= s.li {
+                levels.resize_with(s.li + 1, || None);
+            }
+            let follow = levels[s.li]
+                .get_or_insert_with(|| Follow::new(o as u32, Table::Level(s.shift), false));
+            // A page the bytes kept made due comes before the level's next overview block.
+            follow.finish_due(tail, keep);
             let at = keep + tail.len() as u64;
             let frame = compress(&s.raw, OVERVIEW_BLOCK_LEVEL).map_err(WriteError::from)?;
             let head = OverviewHead {
@@ -550,13 +558,7 @@ impl State {
                 n: s.n,
             };
             record::write(tail, Kind::OverviewBlock, &[&head.to_bytes(), &frame]);
-            let levels = &mut self.ochans[o].levels;
-            if levels.len() <= s.li {
-                levels.resize_with(s.li + 1, || None);
-            }
-            let follow = levels[s.li]
-                .get_or_insert_with(|| Follow::new(o as u32, Table::Level(s.shift), false));
-            follow.due = follow.table.push(OverviewRow {
+            follow.push(OverviewRow {
                 offset: at + (record::PAYLOAD_AT + OverviewHead::LEN) as u64,
                 length: frame.len() as u32,
                 decoded_length: s.raw.len() as u32,
@@ -1264,6 +1266,8 @@ impl Repairer {
             if ch.next_start >= length {
                 continue;
             }
+            // A page the bytes kept made due comes before the block that closes the channel.
+            ch.blocks.finish_due(&mut tail.bytes, tail.keep);
             let word = match &ch.data {
                 Data::Digital { level: true, .. } => LEVEL_BIT,
                 _ => 0,
@@ -1278,7 +1282,7 @@ impl Repairer {
             };
             let at = tail.at();
             record::write(&mut tail.bytes, Kind::Block, &[&head.to_bytes(), &frame]);
-            ch.blocks.due = ch.blocks.table.push(BlockRow {
+            ch.blocks.push(BlockRow {
                 start: head.start,
                 offset: at + (record::PAYLOAD_AT + BlockHead::LEN) as u64,
                 length: frame.len() as u32,
