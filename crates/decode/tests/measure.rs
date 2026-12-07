@@ -101,3 +101,26 @@ fn a_measure_reads_the_span_on_the_axis_to_the_sources_tick() {
         "a rise and a fall"
     );
 }
+
+#[test]
+fn a_measure_counts_no_period_across_a_gap() {
+    // web/fixtures/middle-gap.tickwave's A: a 10 µs clock from 400 µs, unknown from 600 to 700 µs
+    // and high after: rises at 580 and 590 µs, then falls at 705 and rises at 710 and 720 µs. Two
+    // periods in two runs, 20 µs, so to the ns. Joined, 705, 715 and 725 µs would rise and a
+    // 115 µs period would span the gap: a mean of 4 periods.
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../web/fixtures/middle-gap.tickwave"
+    );
+    let bytes = std::fs::read(path).unwrap();
+    let rec = Recording::open(Arc::new(bytes), Cache::new(1 << 20)).unwrap();
+    let map = timeline_map(&rec, 0).unwrap();
+    let span = Span {
+        start: 580_000,
+        end: 730_000,
+    };
+    let never = AtomicBool::new(false);
+    let r = recipe::reading(&rec, 0, &map, span, Measure::Period, &never).unwrap();
+    let r = r.map(|r| format!("{} {}", r.value, r.note).replace('\u{a0}', " "));
+    assert_eq!(r.as_deref(), Some("10.000 µs mean of 2 periods"));
+}

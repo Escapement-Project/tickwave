@@ -63,7 +63,7 @@ test("a moved channel's periods are its source's over the span moved back, asked
     async periods(channel: number, start: number, end: number) {
       this.asked.push([channel, start, end]);
       const e = await this.edges(channel, start, end);
-      return periodStats(e.level, e.ticks);
+      return periodStats(e.level, e.ticks, []);
     }
   }
   const inner = new Measuring(rec, { levels: [16, 64] });

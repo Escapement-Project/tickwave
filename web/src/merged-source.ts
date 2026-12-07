@@ -6,7 +6,7 @@
 // alignment. Nothing is resampled: every edge and sample keeps its tick, mapped.
 
 import { PIECE_EDGES, PeriodCounter, periodStats, type PeriodStats } from "./readouts.ts";
-import { channelStart, listedOnAxis, mapOf, mulDivFloor, type Channel, type Edges, type Overview, type Ratio, type RecordingInfo, type Samples, type Source } from "./source.ts";
+import { channelStart, edgesWithGaps, listedOnAxis, mapOf, mulDivFloor, type Channel, type Edges, type Overview, type Ratio, type RecordingInfo, type Samples, type Source } from "./source.ts";
 
 export interface MergeInput {
   readonly source: Source;
@@ -233,8 +233,8 @@ export class MergedSource implements Source {
     const { input, c, s, e, q } = this.#span(channel, Math.ceil(start), Math.ceil(end));
     const source = input.source;
     if (!source.edgeCount) {
-      const got = await this.edges(channel, Math.ceil(start), Math.ceil(end), signal);
-      return periodStats(got.level, got.ticks);
+      const got = await edgesWithGaps(this, channel, this.#info.channels[channel], Math.ceil(start), Math.ceil(end), signal);
+      return periodStats(got.level, got.ticks, got.gapEnds);
     }
     const pieces: [number, number][] = [];
     const split = async (a: number, b: number): Promise<void> => {

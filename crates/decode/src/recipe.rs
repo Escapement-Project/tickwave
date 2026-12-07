@@ -707,8 +707,9 @@ impl Analysis {
 }
 
 /// What a kind's measure reads over an item's span on `channel`, as an inset reads an
-/// annotation's `measure` (ANNOTATIONS.md, "Measures"): the channel's edges in the span and its
-/// level before them, the figure to the digit of the channel's source's tick. `map` places the
+/// annotation's `measure` (ANNOTATIONS.md, "Measures"): the channel's edges in the span, its
+/// level before them and its gaps' ends there, the figure to the digit of the channel's source's
+/// tick. `map` places the
 /// item's timeline on the recording's axis, as its analysis's `Bound::map`. None where the span
 /// has too few edges to say anything.
 pub fn reading(
@@ -724,6 +725,7 @@ pub fn reading(
         map.axis_saturating(span.end),
     );
     let (level, ticks) = recording.edges(channel, from, to, cancel)?;
+    let gap_ends = recording.gap_ends(channel, from..to, cancel)?;
     let step = recording.mapping(channel)?.m();
     let what = match what {
         Measure::Rate => readouts::Measure::Rate,
@@ -734,6 +736,7 @@ pub fn reading(
         what,
         level,
         &ticks,
+        &gap_ends,
         recording.timebase(),
         step,
     ))

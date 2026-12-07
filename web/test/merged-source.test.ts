@@ -183,11 +183,11 @@ test("a merge counts a span's edges from its input's count, and works out its pe
         const to = from + Math.floor(next() * (end - from));
         const own = await s.edges(c, from, to);
         assert.equal(await s.edgeCount(c, from, to), own.ticks.length, `${rates} channel ${c} [${from}, ${to})`);
-        assert.deepEqual(await s.periods(c, from, to), periodStats(own.level, own.ticks), `${rates} channel ${c} [${from}, ${to})`);
+        assert.deepEqual(await s.periods(c, from, to), periodStats(own.level, own.ticks, []), `${rates} channel ${c} [${from}, ${to})`);
         // A span between whole ticks holds the edges of the whole ticks inside it.
         const inner = await s.edges(c, from + 1, to + 1);
         assert.equal(await s.edgeCount(c, from + 0.5, to + 0.5), inner.ticks.length, `[${from + 0.5}, ${to + 0.5})`);
-        assert.deepEqual(await s.periods(c, from + 0.5, to + 0.5), periodStats(inner.level, inner.ticks), `[${from + 0.5}, ${to + 0.5})`);
+        assert.deepEqual(await s.periods(c, from + 0.5, to + 0.5), periodStats(inner.level, inner.ticks, []), `[${from + 0.5}, ${to + 0.5})`);
       }
     }
   }
@@ -197,6 +197,6 @@ test("a merge counts a span's edges from its input's count, and works out its pe
   const end = s.mergedInfo.channels[0].end;
   const own = await s.edges(0, 0, end);
   big.pieces.length = 0;
-  assert.deepEqual(await s.periods(0, 0, end), periodStats(own.level, own.ticks));
+  assert.deepEqual(await s.periods(0, 0, end), periodStats(own.level, own.ticks, []));
   assert.ok(big.pieces.length >= 3 && Math.max(...big.pieces) <= PIECE_EDGES, `${big.pieces}`);
 });

@@ -8,6 +8,8 @@ import {
   channelIndexAtOrAfter,
   channelSampleTick,
   endLosses,
+  gapEnds,
+  gapsMeeting,
   inChannel,
   knownSpans,
   listedOnAxis,
@@ -136,4 +138,28 @@ test("a channel whose list is in pages takes an answer's, which holds for the an
     end: 95,
     breaks: [{ index: 1, tick: 7, lost: 0 }],
   });
+});
+
+test("a span's gap ends are those in [start, end), and the gaps it meets those it shares a tick with", () => {
+  // Unknown from 10 to 20 and from 40 to 50, high after the first and low after the second.
+  const gaps = [
+    { from: 10, to: 20, level: 1 as const },
+    { from: 40, to: 50, level: 0 as const },
+  ];
+  assert.deepEqual(gapEnds(gaps, 0, 100), [
+    [20, 1],
+    [50, 0],
+  ]);
+  // An end at the span's start is in it; one at its end isn't.
+  assert.deepEqual(gapEnds(gaps, 20, 50), [[20, 1]]);
+  // A span that starts inside a gap holds its end; one that ends inside a gap doesn't.
+  assert.deepEqual(gapEnds(gaps, 15, 30), [[20, 1]]);
+  assert.deepEqual(gapEnds(gaps, 30, 45), []);
+  assert.deepEqual(gapEnds(undefined, 0, 100), []);
+  // A gap meets a span that starts or ends inside it, or holds it; one that ends where the span
+  // starts, or starts where it ends, doesn't.
+  assert.equal(gapsMeeting(gaps, 0, 100), 2);
+  assert.equal(gapsMeeting(gaps, 15, 45), 2);
+  assert.equal(gapsMeeting(gaps, 20, 40), 0);
+  assert.equal(gapsMeeting(gaps, 19, 41), 2);
 });

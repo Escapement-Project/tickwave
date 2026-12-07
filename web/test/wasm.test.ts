@@ -237,7 +237,7 @@ test("a span's periods are worked out beside its edges, as periodStats gives the
       if (e <= s) continue;
       for (const c of [0, 1]) {
         const want = await m.edges(c, s, e);
-        assert.deepEqual(await r.periods(c, s, e), periodStats(want.level, want.ticks), `channel ${c}, [${s}, ${e})`);
+        assert.deepEqual(await r.periods(c, s, e), periodStats(want.level, want.ticks, []), `channel ${c}, [${s}, ${e})`);
       }
       spans++;
     }
@@ -259,7 +259,7 @@ test("a span's periods, a group of blocks at a time, are the sorted figures of i
     const e = s + Math.floor(next() * next() * 300_000_000);
     for (const c of [0, 1]) {
       const joined = await r.edges(c, s, e);
-      assert.deepEqual(await r.periods(c, s, e), sortedStats(joined.level, joined.ticks), `channel ${c}, [${s}, ${e})`);
+      assert.deepEqual(await r.periods(c, s, e), sortedStats(joined.level, joined.ticks, []), `channel ${c}, [${s}, ${e})`);
     }
     blocks += Number(e - s > 40_000_000);
   }
@@ -274,7 +274,7 @@ test("a span's periods read its blocks a group at a time, each group's in one re
   setCacheBytes(1);
   t.after(() => setCacheBytes(192 << 20));
   const joined = await (await openTickwave("fixtures/identify-swd.4k.tickwave")).edges(0, 0, 523583100);
-  const want = sortedStats(joined.level, joined.ticks);
+  const want = sortedStats(joined.level, joined.ticks, []);
   const footer = tables(NINE).footer;
   const reads = async (groupEdges?: number) => {
     const bytes = new MemoryBytes(NINE, "identify-swd.4k.tickwave");
@@ -312,7 +312,7 @@ test("the burst's 10 million periods, a few distinct values, are counted exactly
   let n = before;
   for (let i = 0; i < burst; i++) all[n++] = at + 2 * i;
   for (let t = Math.ceil((at + 2 * burst) / (10 * hz)) * 10 * hz; t < length; t += 10 * hz) all[n++] = t;
-  const want = sortedStats(0, all.subarray(0, n))!;
+  const want = sortedStats(0, all.subarray(0, n), [])!;
   const r = await openTickwave("fixtures/burst.tickwave");
   assert.deepEqual(await r.periods(0, 0, length), want);
   // Not vacuous: more periods than the distinct ones counted at most, and the burst's period the
@@ -323,7 +323,7 @@ test("the burst's 10 million periods, a few distinct values, are counted exactly
 test("past the distinct periods a span counts, here 8, its count, least, most and mean stay exact, and it has no median", async () => {
   const r = await openTickwave("fixtures/identify-swd.4k.tickwave");
   const joined = await r.edges(0, 0, 523583100);
-  const want = sortedStats(joined.level, joined.ticks)!;
+  const want = sortedStats(joined.level, joined.ticks, [])!;
   const got = await r.periods(0, 0, 523583100, undefined, { distinctAtMost: 8 });
   // SWCLK's periods are rising edge to rising edge: their ends, the first and the last.
   const rising = Array.from(joined.ticks).filter((_, i) => (joined.level ^ (i & 1)) === 0);
@@ -1034,7 +1034,7 @@ test("duration: first edge to last, of either polarity, of the edges in [start, 
   const tb = r.info.timebase;
   const duration = async (ch: number, s: number, e: number) => {
     const edges = await r.edges(ch, s, e);
-    return { edges, reading: measureReading("duration", edges.level, edges.ticks, tb, STEP_ONE) };
+    return { edges, reading: measureReading("duration", edges.level, edges.ticks, [], tb, STEP_ONE) };
   };
   // The DPIDR read on SWCLK: its first edge falls at 377094557, its span's start; its last rises
   // at 377140060 (the independent decode). 45,503 ticks.

@@ -492,7 +492,7 @@ fn period_edges(distinct: bool) -> Vec<i64> {
 #[bench::clock(args = (false,), setup = period_edges)]
 #[bench::distinct(args = (true,), setup = period_edges)]
 fn period_counter(ticks: Vec<i64>) -> Vec<i64> {
-    let stats = period_stats(false, black_box(&ticks));
+    let stats = period_stats(false, black_box(&ticks), &[]);
     assert!(black_box(stats).is_some_and(|s| s.median.is_some()));
     ticks
 }

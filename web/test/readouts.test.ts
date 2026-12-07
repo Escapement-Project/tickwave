@@ -33,7 +33,7 @@ runTable("readouts", {
   format_interval: (a) => formatInterval(a.ticks, ratio(a.timebase), step(a)),
   format_brief: (a) => formatBrief(a.ticks, ratio(a.timebase), step(a)),
   format_rate: (a) => formatRate(a.periods, a.span, ratio(a.timebase), a.runs, step(a)),
-  period_stats: (a) => periodStats(a.level, a.ticks),
+  period_stats: (a) => periodStats(a.level, a.ticks, a.gap_ends ?? []),
   format_clock_rate: (a, { before }) => formatClockRate(stats(a, before), ratio(a.timebase), step(a)),
   format_clock_period: (a, { before }) => formatClockPeriod(stats(a, before), ratio(a.timebase), step(a)),
   clock_note: (a, { before }) => clockNote(stats(a, before)),
@@ -41,5 +41,5 @@ runTable("readouts", {
   count_edges: (a) => countEdges(a.ticks, a.start, a.end),
   format_count: (a) => formatCount(a.n),
   format_marks: (a) => formatMarks(a.top, a.bottom, a.place, a.unit),
-  measure_reading: (a) => measureReading(a.what, a.level, a.ticks, ratio(a.timebase), step(a) ?? ONE),
+  measure_reading: (a) => measureReading(a.what, a.level, a.ticks, a.gap_ends ?? [], ratio(a.timebase), step(a) ?? ONE),
 });

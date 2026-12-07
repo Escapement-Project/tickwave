@@ -251,7 +251,7 @@ mod tests {
     /// `period_stats` of channel `c`'s edges over `span`, as `edges` joins them.
     fn joined(rec: &Recording, c: usize, span: Range<i64>) -> Option<PeriodStats> {
         let (level, ticks) = rec.edges(c, span.start, span.end, &NEVER).unwrap();
-        period_stats(level, &ticks)
+        period_stats(level, &ticks, &[])
     }
 
     /// The ends of `gaps` in `span`, worked out from the gaps a test wrote.
@@ -398,7 +398,7 @@ mod tests {
         let rec = open(fixture("identify-swd.4k.tickwave"));
         let length = rec.length();
         let (level, ticks) = rec.edges(0, 0, length, &NEVER).unwrap();
-        let want = period_stats(level, &ticks).unwrap();
+        let want = period_stats(level, &ticks, &[]).unwrap();
         // SWCLK's periods are rising edge to rising edge: their ends, the first and the last.
         let rising: Vec<i64> = (ticks.iter().enumerate())
             .filter(|&(i, _)| !(level ^ (i % 2 == 1)))

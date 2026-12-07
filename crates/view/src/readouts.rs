@@ -439,8 +439,8 @@ pub struct PeriodStats {
     /// The running clock: the periods inside Tukey's fences. The fences keep a clock's jitter
     /// and quantisation, and drop pauses and stretched cycles that occur in fewer than a quarter
     /// of the periods. `used` periods, in `runs` runs of consecutive periods, summing to `span`
-    /// ticks. Past `DISTINCT_AT_MOST` distinct periods no fence is set: every period, one run,
-    /// from the first rising edge to the last.
+    /// ticks; a gap ends a run. Past `DISTINCT_AT_MOST` distinct periods no fence is set: every
+    /// period, in a run between each two gaps.
     pub used: u64,
     pub runs: u64,
     pub span: i64,
@@ -542,17 +542,22 @@ struct Fence {
 /// come the median and Tukey's fences, at their indices among the periods sorted. The second
 /// (`again`), once `fences` has set them, finds the periods inside them in order: how many, in how
 /// many runs, and their sum. Past `distinct_at_most` distinct periods the counts are dropped, no
-/// second pass is wanted, and only the count, least, most and ends are kept.
+/// second pass is wanted, and only the count, least, most, sum and runs are kept. Each gap's end
+/// in the span goes to `gap`, in order with the edges, in both passes: no period spans a gap.
 #[derive(Clone, Debug)]
 pub struct PeriodCounter {
     level: bool,
     distinct_at_most: usize,
     rising: bool,
-    first: i64,
     last: Option<i64>,
     count: u64,
     min: i64,
     max: i64,
+    /// The periods' sum, and how many runs between gaps they came in: a period since the last
+    /// gap when `in_run`.
+    sum: i64,
+    runs: u64,
+    in_run: bool,
     /// The periods since the last merge, merged once it holds `batch_size`.
     batch: Vec<i64>,
     batch_size: usize,
@@ -574,11 +579,13 @@ impl PeriodCounter {
             level,
             distinct_at_most,
             rising: !level,
-            first: 0,
             last: None,
             count: 0,
             min: i64::MAX,
             max: i64::MIN,
+            sum: 0,
+            runs: 0,
+            in_run: false,
             batch: Vec::new(),
             batch_size: BATCH,
             hot: [(0, 0); HOT],
@@ -592,19 +599,34 @@ impl PeriodCounter {
     /// The first pass's next edge.
     pub fn edge(&mut self, tick: i64) {
         if self.rising {
-            match self.last {
-                None => self.first = tick,
-                Some(last) => self.period(tick - last),
+            if let Some(last) = self.last {
+                self.period(tick - last);
             }
             self.last = Some(tick);
         }
         self.rising = !self.rising;
     }
 
+    /// A gap's end, in order with the edges, at the same place in both passes: the level is
+    /// `level` from there, and the last rising edge before the gap starts no period. A gap end and
+    /// an edge never share a tick: no edge lies at a gap's end (FORMAT.md, "Gaps").
+    pub fn gap(&mut self, level: bool) {
+        let (last, rising, in_run) = match &mut self.fence {
+            Some(f) => (&mut f.last, &mut f.rising, &mut f.in_run),
+            None => (&mut self.last, &mut self.rising, &mut self.in_run),
+        };
+        (*last, *rising, *in_run) = (None, !level, false);
+    }
+
     fn period(&mut self, p: i64) {
         self.count += 1;
         self.min = self.min.min(p);
         self.max = self.max.max(p);
+        self.sum += p;
+        if !self.in_run {
+            self.runs += 1;
+        }
+        self.in_run = true;
         if self.counts.is_none() {
             return;
         }
@@ -720,8 +742,8 @@ impl PeriodCounter {
                 min,
                 max,
                 used: count,
-                runs: 1,
-                span: self.last.map_or(0, |last| last - self.first),
+                runs: self.runs,
+                span: self.sum,
             });
         };
         Some(PeriodStats {
@@ -736,20 +758,41 @@ impl PeriodCounter {
     }
 }
 
-/// Periods measured rising edge to rising edge. `level` is the level before `ticks[0]`. None
-/// when there are fewer than two rising edges. Past `DISTINCT_AT_MOST` distinct periods
-/// (`PeriodCounter`) the median is None and no fence is set.
-pub fn period_stats(level: bool, ticks: &[i64]) -> Option<PeriodStats> {
+/// Periods measured rising edge to rising edge. `level` is the level before `ticks[0]`, and
+/// `gap_ends` the ends of the span's gaps, each its tick and the level from there, in order
+/// (`Recording::gap_ends`): no period spans a gap. None when there are fewer than two rising edges
+/// with no gap between them. Past `DISTINCT_AT_MOST` distinct periods (`PeriodCounter`) the median
+/// is None and no fence is set.
+pub fn period_stats(level: bool, ticks: &[i64], gap_ends: &[(i64, bool)]) -> Option<PeriodStats> {
     let mut counter = PeriodCounter::new(level, DISTINCT_AT_MOST);
-    for &t in ticks {
-        counter.edge(t);
-    }
+    let rest = feed(&mut counter, ticks, gap_ends, PeriodCounter::edge);
+    rest.for_each(|&(_, level)| counter.gap(level));
     if counter.fences() {
-        for &t in ticks {
-            counter.again(t);
-        }
+        let rest = feed(&mut counter, ticks, gap_ends, PeriodCounter::again);
+        rest.for_each(|&(_, level)| counter.gap(level));
     }
     counter.stats()
+}
+
+/// `ticks` to `counter` through `pass`, and each of `gap_ends` before the first edge past it.
+/// Gives the gap ends after the last edge.
+pub(crate) fn feed<'a>(
+    counter: &mut PeriodCounter,
+    ticks: &[i64],
+    gap_ends: &'a [(i64, bool)],
+    pass: fn(&mut PeriodCounter, i64),
+) -> std::slice::Iter<'a, (i64, bool)> {
+    let mut next = 0;
+    for &t in ticks {
+        while let Some(&(at, level)) = gap_ends.get(next)
+            && at <= t
+        {
+            counter.gap(level);
+            next += 1;
+        }
+        pass(counter, t);
+    }
+    gap_ends[next..].iter()
 }
 
 /// The running clock's rate, with its digits. None where the periods it keeps span no time.
@@ -867,15 +910,16 @@ pub struct Reading {
     pub note: String,
 }
 
-/// A `measure` reading over a span's edges: `ticks` are the edges at ticks in [start, end), and
-/// `level` the level before the first. `Rate` and `Period` read the running clock; `Duration`
-/// the time from the first edge to the last, of either polarity, to the tick of the channel's
-/// source: `step` is that tick in axis ticks, its `m`. None when the span has too few edges to say
-/// anything.
+/// A `measure` reading over a span's edges: `ticks` are the edges at ticks in [start, end),
+/// `level` the level before the first, and `gap_ends` the ends of the span's gaps, as
+/// `period_stats` takes them. `Rate` and `Period` read the running clock; `Duration` the time from
+/// the first edge to the last, of either polarity, to the tick of the channel's source: `step` is
+/// that tick in axis ticks, its `m`. None when the span has too few edges to say anything.
 pub fn measure_reading(
     what: Measure,
     level: bool,
     ticks: &[i64],
+    gap_ends: &[(i64, bool)],
     timebase: Ratio,
     step: Ratio,
 ) -> Option<Reading> {
@@ -888,7 +932,7 @@ pub fn measure_reading(
             note: "first edge to last".into(),
         });
     }
-    let Some(stats) = period_stats(level, ticks) else {
+    let Some(stats) = period_stats(level, ticks, gap_ends) else {
         return Some(Reading {
             value: "\u{2013}".into(),
             note: "no full period".into(),

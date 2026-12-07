@@ -729,3 +729,25 @@ test("the lane tests the channels shown again when they change, and a failed sid
   expect((await laneInk(failed)).ink).toBeNull();
   await expect(plotGroup(failed)).toHaveAccessibleDescription("");
 });
+
+test("an inset's measure across a gap counts no period across it", async ({ page }) => {
+  // middle-gap.tickwave's A: a 10 µs clock, unknown from 600 to 700 µs and high after. From 580
+  // to 730 µs it rises at 580 and 590 µs, then falls at 705 and rises at 710 and 720 µs: two
+  // periods in two runs. Joined, a 115 µs period would span the gap, and the mean be of 4.
+  const sidecar = [
+    'format = "tickwave-annotations/1"',
+    'recording = "middle-gap.tickwave"',
+    'recording_id = "blake3:c043f9a31f4718829df1ad844fb546ca4a5a365edc136bd80b4aa1f5e10ec3b8"',
+    "",
+    "[[annotation]]",
+    'id = "across"',
+    "start = 580000",
+    "end = 730000",
+    'channels = ["A"]',
+    'label = "Across the gap"',
+    'measure = { channel = "A", what = "period" }',
+  ].join("\n");
+  await page.route("**/fixtures/middle-gap.annotations.toml", (r) => r.fulfill({ body: sidecar, contentType: "text/plain" }));
+  await page.goto("/e2e/pages/inset.html?src=fixtures/middle-gap.tickwave&annotations=fixtures/middle-gap.annotations.toml&annotation=across");
+  await expect(page.locator("#i .measure")).toHaveText("A 10.000 µs mean of 2 periods", { timeout: 10_000 });
+});

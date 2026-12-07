@@ -82,6 +82,13 @@ fn ticks(v: &Value) -> Vec<i64> {
     v.as_array().unwrap().iter().map(int).collect()
 }
 
+/// A row's `gap_ends`, each `[tick, level]`; none where it gives none.
+fn gap_ends(args: &Value) -> Vec<(i64, bool)> {
+    let ends = opt(&args["gap_ends"], |v| v.as_array().unwrap().clone());
+    let end = |e: &Value| (int(&e[0]), bit(&e[1]));
+    ends.unwrap_or_default().iter().map(end).collect()
+}
+
 fn floats(v: &Value) -> Vec<f64> {
     v.as_array().unwrap().iter().map(f).collect()
 }
@@ -192,7 +199,7 @@ fn run(name: &str, call: impl Fn(&str, &Value, Option<&Value>) -> Value) {
 /// A row's stats, each field written over those of one period: `PeriodStats` is built only in
 /// the view core.
 fn stats_in(v: &Value) -> PeriodStats {
-    let mut s = readouts::period_stats(false, &[0, 1, 2]).expect("one period");
+    let mut s = readouts::period_stats(false, &[0, 1, 2], &[]).expect("one period");
     s.count = uint(&v["count"]);
     s.median = opt(&v["median"], int);
     s.min = int(&v["min"]);
@@ -237,8 +244,10 @@ fn readouts() {
             opt(&a["runs"], uint).unwrap_or(1),
             step(a)
         )),
-        "period_stats" => readouts::period_stats(bit(&a["level"]), &ticks(&a["ticks"]))
-            .map_or(Value::Null, |s| stats_out(&s)),
+        "period_stats" => {
+            readouts::period_stats(bit(&a["level"]), &ticks(&a["ticks"]), &gap_ends(a))
+                .map_or(Value::Null, |s| stats_out(&s))
+        }
         "format_clock_rate" => json!(readouts::format_clock_rate(
             &stats(a, before),
             ratio(&a["timebase"]),
@@ -280,6 +289,7 @@ fn readouts() {
                 what,
                 bit(&a["level"]),
                 &ticks(&a["ticks"]),
+                &gap_ends(a),
                 ratio(&a["timebase"]),
                 step(a),
             )
@@ -311,21 +321,41 @@ fn clock(runs: &Value) -> Vec<i64> {
     ticks
 }
 
+/// One of a counter's passes over `ticks`, each of `gap_ends` before the first edge past it.
+fn pass(
+    c: &mut PeriodCounter,
+    ticks: &[i64],
+    ends: &[(i64, bool)],
+    each: fn(&mut PeriodCounter, i64),
+) {
+    let mut ends = ends.iter().peekable();
+    for &t in ticks {
+        while let Some(&&(at, level)) = ends.peek()
+            && at <= t
+        {
+            c.gap(level);
+            ends.next();
+        }
+        each(c, t);
+    }
+    ends.for_each(|&(_, level)| c.gap(level));
+}
+
 #[test]
 fn periods() {
     run("periods", |name, a, before| match name {
         "period_counter" => {
-            let ticks = clock(&a["clock"]);
+            let ticks = match opt(&a["clock"], clock) {
+                Some(ticks) => ticks,
+                None => ticks(&a["ticks"]),
+            };
+            let ends = gap_ends(a);
             let cap = opt(&a["distinct_at_most"], |v| uint(v) as usize);
             let mut counter =
                 PeriodCounter::new(bit(&a["level"]), cap.unwrap_or(readouts::DISTINCT_AT_MOST));
-            for &t in &ticks {
-                counter.edge(t);
-            }
+            pass(&mut counter, &ticks, &ends, PeriodCounter::edge);
             if counter.fences() {
-                for &t in &ticks {
-                    counter.again(t);
-                }
+                pass(&mut counter, &ticks, &ends, PeriodCounter::again);
             }
             counter.stats().map_or(Value::Null, |s| stats_out(&s))
         }

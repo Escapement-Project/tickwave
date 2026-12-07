@@ -4,7 +4,7 @@
 // else moves with it. Nothing is resampled: every edge and sample keeps its tick, plus the offset.
 
 import { periodStats, type PeriodStats } from "./readouts.ts";
-import { listedOnAxis, mapOf, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source } from "./source.ts";
+import { edgesWithGaps, listedOnAxis, mapOf, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source } from "./source.ts";
 
 export class ShapedSource implements Source {
   readonly #inner: Source;
@@ -75,8 +75,8 @@ export class ShapedSource implements Source {
   async periods(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null> {
     const [s, e] = this.#span(channel, start, end);
     if (this.#inner.periods) return this.#inner.periods(channel, s, e, signal);
-    const got = await this.#inner.edges(channel, s, e, signal);
-    return periodStats(got.level, got.ticks);
+    const got = await edgesWithGaps(this.#inner, channel, this.#base.channels[channel], s, e, signal);
+    return periodStats(got.level, got.ticks, got.gapEnds);
   }
 
   async overview(channel: number, start: number, end: number, maxBucket: number, signal?: AbortSignal): Promise<Overview | null> {

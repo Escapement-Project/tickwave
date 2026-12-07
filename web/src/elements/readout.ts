@@ -6,7 +6,7 @@
 import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatRate, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
 import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type Pulse } from "../probe.ts";
 import type { Plot } from "../render/plot.ts";
-import { channelSampleTick, inChannel, isAbort, readingStep, sampleAtOrBefore, spanned, type Ratio } from "../source.ts";
+import { channelSampleTick, edgesWithGaps, inChannel, isAbort, readingStep, sampleAtOrBefore, spanned, type Ratio } from "../source.ts";
 import type { Loaded } from "./base.ts";
 
 /** An analog channel's line where the recording gives its values no unit. */
@@ -63,7 +63,8 @@ type Line = (...parts: (string | Node)[]) => HTMLElement;
 /** The periods of digital channel `index` in ticks [from, to), worked out where its edges are read
  * where the source can: no edge comes to the page then. */
 function periodsOf(l: Loaded, index: number, from: number, to: number): Promise<PeriodStats | null> {
-  return l.source.periods ? l.source.periods(index, from, to) : l.source.edges(index, from, to).then((r) => periodStats(r.level, r.ticks));
+  if (l.source.periods) return l.source.periods(index, from, to);
+  return edgesWithGaps(l.source, index, l.info.channels[index], from, to).then((r) => periodStats(r.level, r.ticks, r.gapEnds));
 }
 
 /** Period figures as a readout gives them: their count, least, median and greatest, and the clock

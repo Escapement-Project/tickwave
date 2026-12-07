@@ -173,6 +173,16 @@
       ]
     },
     {
+      "name": "the running clock across a gap: no period spans it, and the level from its end is the gap's",
+      "rows": [
+        {"fn":"period_stats","args":{"level":0,"ticks":[400000,405000,410000,415000,420000,425000,505000,510000,515000,520000,525000,530000],"gap_ends":[[500000,1]]},"expect":{"count":4,"median":10000,"min":10000,"max":10000,"used":4,"runs":2,"span":40000},"note":"middle-gap.tickwave's A: a 10 µs clock, unknown to 500 µs here and high from there, so 505 µs falls. Two periods either side; joined, an 85 µs period would span the gap."},
+        {"fn":"measure_reading","args":{"what":"rate","level":0,"ticks":[400000,405000,410000,415000,420000,425000,505000,510000,515000,520000,525000,530000],"gap_ends":[[500000,1]],"timebase":[1000000000,1]},"expect":{"value":"100.000\u00a0kHz","note":"mean of 4 periods"},"note":"4 periods in 40 µs, wrong by less than 2 ticks in 2 runs: 100 kHz give or take 5 Hz, so to the Hz. Joined, the 85 µs period would be fenced out and the note read \"mean of 4 of 5 periods\"."},
+        {"fn":"measure_reading","args":{"what":"period","level":0,"ticks":[400000,405000,410000,415000,505000,510000,515000],"gap_ends":[[500000,0]],"timebase":[1000000000,1]},"expect":{"value":"10.000\u00a0µs","note":"mean of 2 periods"},"note":"A gap that keeps the phase: one period either side, 20 µs over 2 periods in 2 runs, so the mean is uncertain by 2 / 2 ticks, 1 ns: to the ns. Joined, a 95 µs period would be kept in the fences and the mean would be 38.3 µs."},
+        {"fn":"measure_reading","args":{"what":"rate","level":0,"ticks":[400000,405000,410000,415000,420000],"gap_ends":[[300000,1]],"timebase":[1000000000,1]},"expect":{"value":"100.00\u00a0kHz","note":"one period"},"note":"A span that starts inside a gap, high from its end at 300 µs: 400 µs falls, and 405 to 415 µs is the one period. 1 in 10 µs, wrong by less than a tick: 100 kHz give or take 10 Hz."},
+        {"fn":"measure_reading","args":{"what":"rate","level":0,"ticks":[100,105,205,210],"gap_ends":[[200,0]],"timebase":[1000000000,1]},"expect":{"value":"\u2013","note":"no full period"},"note":"Rising edges at 100 and 205, either side of a gap: no period. Joined, one of 105 ns."}
+      ]
+    },
+    {
       "name": "past i128: a figure whose arithmetic would pass 2^127 \u2212 1 reads \u2013, at each step it can, beside the last value that doesn't",
       "rows": [
         {"fn":"format_value","args":{"value":1.7014118346046923e38,"resolution":null,"unit":"V"},"expect":"170100000000000000000000000000\u00a0GV","note":"1.7014118346046923e38 is 17014118346046923 × 10^22 = 170141183460469230000000000000000000000, under 2^127 \u2212 1 = 170141183460469231731687303715884105727. Four figures: 1701 × 10^35."},

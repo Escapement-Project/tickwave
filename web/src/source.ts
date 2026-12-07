@@ -6,7 +6,7 @@
 // or gives is on the recording's axis. An analog channel states its samples' places in its
 // source's own ticks, which its `map` places on the axis (FORMAT.md, "Times").
 
-import type { PeriodStats } from "./readouts.ts";
+import type { GapEnd, PeriodStats } from "./readouts.ts";
 
 /** A positive rational number, num / den. */
 export interface Ratio {
@@ -207,6 +207,35 @@ export function gapAt(c: DigitalChannel, tick: number): Gap | null {
     if (tick < g.to) return g;
   }
   return null;
+}
+
+/** The ends of `gaps` in [start, end), in order, as `PeriodCounter.gap` takes them. No edge lies
+ * at a gap's end (FORMAT.md, "Gaps"), so a gap end and an edge never share a tick. */
+export function gapEnds(gaps: readonly Gap[] | undefined, start: number, end: number): GapEnd[] {
+  return (gaps ?? []).filter((g) => g.to >= start && g.to < end).map((g) => [g.to, g.level] as const);
+}
+
+/** How many of `gaps` meet [start, end). */
+export function gapsMeeting(gaps: readonly Gap[] | undefined, start: number, end: number): number {
+  return (gaps ?? []).filter((g) => g.from < end && g.to > start).length;
+}
+
+/** A digital channel's edges in [start, end) as the period figures take them (`periodStats`): read
+ * from where its level is first known, since inside a gap from the channel's start an answer's
+ * level isn't, with the level there and the ends of its gaps in the span. `c` is channel `index`
+ * of `source`. */
+export async function edgesWithGaps(
+  source: Source,
+  index: number,
+  c: Channel,
+  start: number,
+  end: number,
+  signal?: AbortSignal,
+): Promise<{ level: 0 | 1; ticks: Float64Array; gapEnds: GapEnd[] }> {
+  const from = Math.max(start, channelStart(c));
+  const e = await source.edges(index, from, Math.max(from, end), signal);
+  const s = spanned(c, e.listed);
+  return { level: e.level, ticks: e.ticks, gapEnds: gapEnds(s.kind === "digital" ? s.gaps : undefined, from, end) };
 }
 
 /**
@@ -793,8 +822,8 @@ export interface Source {
   edgeCount?(channel: number, start: number, end: number, signal?: AbortSignal): Promise<number>;
 
   /** A digital channel's periods in [start, end), rising edge to rising edge, as `periodStats`
-   * gives them, worked out where the edges are read, so none of them comes back to the caller.
-   * A source without it is measured from `edges`. */
+   * gives them from its edges and gap ends, worked out where the edges are read, so none of them
+   * comes back to the caller. A source without it is measured from `edges` (`edgesWithGaps`). */
   periods?(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null>;
 
   /**

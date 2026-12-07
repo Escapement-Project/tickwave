@@ -290,13 +290,16 @@ export interface PeriodStats {
    * The running clock: the periods inside Tukey's fences (ANNOTATIONS.md, "Measures"). The fences
    * keep a clock's jitter and quantisation, and drop pauses and stretched cycles that occur in
    * fewer than a quarter of the periods. `used` periods, in `runs` runs of consecutive periods,
-   * summing to `span` ticks. Past `DISTINCT_AT_MOST` distinct periods no fence is set: every
-   * period, one run, from the first rising edge to the last.
+   * summing to `span` ticks; a gap ends a run. Past `DISTINCT_AT_MOST` distinct periods no fence is
+   * set: every period, in a run between each two gaps.
    */
   readonly used: number;
   readonly runs: number;
   readonly span: number;
 }
+
+/** A gap's end: the tick where the level is known again, and the level from there. */
+export type GapEnd = readonly [tick: number, level: 0 | 1];
 
 /** A sorted list of distinct periods and how many times each occurs. */
 interface Counts {
@@ -348,20 +351,25 @@ function merged(a: Counts, b: Counts): Counts {
  * A span's periods, rising edge to rising edge, in two passes over its edges in order, as a
  * reader that walks a span's blocks without joining their edges takes them. The first counts each
  * distinct period, a batch at a time, sorted and merged: from the counts come the median and
- * Tukey's fences at `periodStats`' indices. The second, given the fences (`fences`), finds the
- * periods inside them in order: how many, in how many runs, and their sum, as `periodStats` sums
- * them. Past `distinctAtMost` distinct periods the counts are dropped, no second pass is wanted,
- * and only the count, least, most and ends are kept.
+ * Tukey's fences, at their indices among the periods sorted. The second, given the fences
+ * (`fences`), finds the periods inside them in order: how many, in how many runs, and their sum.
+ * Past `distinctAtMost` distinct periods the counts are dropped, no second pass is wanted, and only
+ * the count, least, most, sum and runs are kept. Each gap's end in the span goes to `gap`, in order
+ * with the edges, in both passes: no period spans a gap.
  */
 export class PeriodCounter {
   readonly #level: 0 | 1;
   readonly #distinctAtMost: number;
   #rising: boolean;
-  #first = NaN;
   #last = NaN;
   #count = 0;
   #min = Infinity;
   #max = -Infinity;
+  /** The periods' sum, and how many runs between gaps they came in: a period since the last gap
+   * when `#inRun`. */
+  #sum = 0;
+  #runs = 0;
+  #inRun = false;
   /** The periods since the last merge, and the counts merged so far: null past the cap. */
   #batch = new Float64Array(1 << 16);
   #held = 0;
@@ -385,17 +393,28 @@ export class PeriodCounter {
   /** The first pass's next edge. */
   edge(tick: number): void {
     if (this.#rising) {
-      if (Number.isNaN(this.#last)) this.#first = tick;
-      else this.#period(tick - this.#last);
+      if (!Number.isNaN(this.#last)) this.#period(tick - this.#last);
       this.#last = tick;
     }
     this.#rising = !this.#rising;
+  }
+
+  /** A gap's end, in order with the edges, at the same place in both passes: the level is `level`
+   * from there, and the last rising edge before the gap starts no period. A gap end and an edge
+   * never share a tick: no edge lies at a gap's end (FORMAT.md, "Gaps"). */
+  gap(level: 0 | 1): void {
+    const f = this.#fence;
+    if (f) [f.last, f.rising, f.inRun] = [NaN, level === 0, false];
+    else [this.#last, this.#rising, this.#inRun] = [NaN, level === 0, false];
   }
 
   #period(p: number): void {
     this.#count++;
     if (p < this.#min) this.#min = p;
     if (p > this.#max) this.#max = p;
+    this.#sum += p;
+    if (!this.#inRun) this.#runs++;
+    this.#inRun = true;
     if (!this.#counts) return;
     const hot = this.#hot;
     if (this.#hit < this.#hotLength && hot[this.#hit] === p) {
@@ -484,22 +503,34 @@ export class PeriodCounter {
     const count = this.#count;
     if (count === 0) return null;
     const [min, max] = [this.#min, this.#max];
-    if (!this.#counts || !this.#fence) return { count, median: null, min, max, used: count, runs: 1, span: this.#last - this.#first };
+    if (!this.#counts || !this.#fence) return { count, median: null, min, max, used: count, runs: this.#runs, span: this.#sum };
     const { used, runs, span } = this.#fence;
     return { count, median: this.#at((count - 1) >> 1), min, max, used, runs, span };
   }
 }
 
 /**
- * Periods measured rising edge to rising edge. `level` is the level before `ticks[0]`. Null when
- * there are fewer than two rising edges. Past `distinctAtMost` distinct periods (`PeriodCounter`)
- * the median is null and no fence is set.
+ * Periods measured rising edge to rising edge. `level` is the level before `ticks[0]`, and
+ * `gapEnds` the ends of the span's gaps, in order (`gapEnds` in source.ts): no period spans a gap.
+ * Null when there are fewer than two rising edges with no gap between them. Past `distinctAtMost`
+ * distinct periods (`PeriodCounter`) the median is null and no fence is set.
  */
-export function periodStats(level: 0 | 1, ticks: ArrayLike<number>, distinctAtMost = DISTINCT_AT_MOST): PeriodStats | null {
+export function periodStats(level: 0 | 1, ticks: ArrayLike<number>, gapEnds: readonly GapEnd[], distinctAtMost = DISTINCT_AT_MOST): PeriodStats | null {
   const counter = new PeriodCounter(level, distinctAtMost);
-  for (let i = 0; i < ticks.length; i++) counter.edge(ticks[i]);
-  if (counter.fences()) for (let i = 0; i < ticks.length; i++) counter.again(ticks[i]);
+  feed(counter, ticks, gapEnds, (t) => counter.edge(t));
+  if (counter.fences()) feed(counter, ticks, gapEnds, (t) => counter.again(t));
   return counter.stats();
+}
+
+/** `ticks` to `counter` through `pass`, each of `gapEnds` to its `gap` before the first edge past
+ * it, and those after the last edge after it. */
+export function feed(counter: PeriodCounter, ticks: ArrayLike<number>, gapEnds: readonly GapEnd[], pass: (tick: number) => void): void {
+  let next = 0;
+  for (let i = 0; i < ticks.length; i++) {
+    for (; next < gapEnds.length && gapEnds[next][0] <= ticks[i]; next++) counter.gap(gapEnds[next][1]);
+    pass(ticks[i]);
+  }
+  for (; next < gapEnds.length; next++) counter.gap(gapEnds[next][1]);
 }
 
 /** The running clock's rate, with its digits. */
@@ -575,17 +606,18 @@ export interface Reading {
 
 /**
  * A `measure` reading (ANNOTATIONS.md, "Measures") over a span's edges: `ticks` are the edges at
- * ticks in [start, end), as `Source.edges` returns them, and `level` the level before the first.
- * `rate` and `period` read the running clock; `duration` the time from the first edge to the
- * last, of either polarity, to the tick of the channel's source: `step` is that tick in axis
- * ticks, its `m` (`readingStep`). Null when the span has too few edges to say anything.
+ * ticks in [start, end), as `Source.edges` returns them, `level` the level before the first, and
+ * `gapEnds` the ends of the span's gaps, as `periodStats` takes them. `rate` and `period` read the
+ * running clock; `duration` the time from the first edge to the last, of either polarity, to the
+ * tick of the channel's source: `step` is that tick in axis ticks, its `m` (`readingStep`). Null
+ * when the span has too few edges to say anything.
  */
-export function measureReading(what: MeasureKind, level: 0 | 1, ticks: ArrayLike<number>, timebase: Ratio, step: Ratio): Reading | null {
+export function measureReading(what: MeasureKind, level: 0 | 1, ticks: ArrayLike<number>, gapEnds: readonly GapEnd[], timebase: Ratio, step: Ratio): Reading | null {
   if (what === "duration") {
     if (ticks.length < 2) return null;
     return { value: formatInterval(ticks[ticks.length - 1] - ticks[0], timebase, step), note: "first edge to last" };
   }
-  const stats = periodStats(level, ticks);
+  const stats = periodStats(level, ticks, gapEnds);
   if (!stats) return { value: "\u2013", note: "no full period" };
   return { value: what === "rate" ? formatClockRate(stats, timebase, step) : formatClockPeriod(stats, timebase, step), note: clockNote(stats) };
 }
