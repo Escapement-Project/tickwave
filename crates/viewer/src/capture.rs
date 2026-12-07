@@ -57,6 +57,10 @@ pub struct Capture {
     length: i64,
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     press: Option<egui::Key>,
+    /// What the graph drew last, for the timing log: the window, each trace's value range, and
+    /// where the plot lies.
+    #[cfg(feature = "figures")]
+    pub drawn: String,
 }
 
 fn analog(kind: ChannelKind) -> bool {
@@ -228,6 +232,8 @@ impl Capture {
             navigation_problem: None,
             length,
             press: None,
+            #[cfg(feature = "figures")]
+            drawn: String::new(),
         };
         if !recipe.analyses.is_empty() {
             capture.start_decode(ctx, recipe);
@@ -609,6 +615,20 @@ impl Capture {
                 };
                 if let Some(shown) = Graph::shown(&response) {
                     scroll_names(ui, &shown);
+                    #[cfg(feature = "figures")]
+                    {
+                        use std::fmt::Write as _;
+                        let w = &shown.window;
+                        self.drawn = format!("{}..{}", w.start, w.end);
+                        for (_, (lo, hi)) in &shown.traces {
+                            let _ = write!(self.drawn, " {lo}..{hi}");
+                        }
+                        // Where a driver points: the plot's span across, and the graph's top
+                        // and foot.
+                        let r = response.rect;
+                        let (p, top, foot) = (&shown.plot, r.top(), r.bottom());
+                        let _ = write!(self.drawn, " ; {} {} {top} {foot}", p.start, p.end);
+                    }
                 }
             });
         if has_trace {

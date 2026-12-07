@@ -3,6 +3,8 @@
 mod annotation_bundle;
 mod annotation_edit;
 mod capture;
+#[cfg(feature = "figures")]
+mod figures;
 mod measurements;
 mod navigation;
 mod sidecar;
@@ -85,6 +87,8 @@ struct App {
     editor: Option<Editor>,
     error: Option<String>,
     notice: Option<String>,
+    #[cfg(feature = "figures")]
+    figures: Option<figures::Figures>,
 }
 
 impl App {
@@ -102,6 +106,8 @@ impl App {
             editor: None,
             error: None,
             notice: None,
+            #[cfg(feature = "figures")]
+            figures: figures::Figures::from_env(),
         };
         if let Some(path) = args.capture {
             app.open(
@@ -322,6 +328,8 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        #[cfg(feature = "figures")]
+        let began = figures::now();
         if let Some(capture) = &mut self.capture {
             capture.poll_navigation();
         }
@@ -460,6 +468,11 @@ impl eframe::App for App {
             && let Some(export) = self.capture.as_mut().and_then(Capture::take_export)
         {
             self.save_export(&ctx, frame, export);
+        }
+        #[cfg(feature = "figures")]
+        if let Some(figures) = &mut self.figures {
+            let drawn = self.capture.as_ref().map_or("", |c| c.drawn.as_str());
+            figures.frame(began, frame.info().cpu_usage, drawn);
         }
     }
 }
