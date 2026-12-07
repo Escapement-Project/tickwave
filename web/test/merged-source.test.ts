@@ -6,7 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemorySource } from "../src/memory-source.ts";
 import { mergeAxis, MergedSource, mergedTimebase } from "../src/merged-source.ts";
-import { channelSampleTick, channelStart, readingStep, type RecordingInfo, type SourceHeader } from "../src/source.ts";
+import { channelSampleTick, channelStart, gapEnds, readingStep, type DigitalChannel, type RecordingInfo, type Source, type SourceHeader } from "../src/source.ts";
+import { openTickwave } from "../scripts/node-wasm.ts";
 import { formatInterval, periodStats, PIECE_EDGES } from "../src/readouts.ts";
 
 /** An analyser at 500 MHz: CLK rises at 100 and falls at 200, its ticks. */
@@ -199,4 +200,49 @@ test("a merge counts a span's edges from its input's count, and works out its pe
   big.pieces.length = 0;
   assert.deepEqual(await s.periods(0, 0, end), periodStats(own.level, own.ticks, []));
   assert.ok(big.pieces.length >= 3 && Math.max(...big.pieces) <= PIECE_EDGES, `${big.pieces}`);
+});
+
+test("a merged channel's periods end their run at its input's gaps, the level from a gap's end", async () => {
+  // A at 500 MHz, so 24 merged ticks a tick at 12 GHz: rising every 10 ticks from 0 to 190, then
+  // not known from 200 to 300 and high after, so 305 falls and 310 to 400 rise. 19 periods before
+  // the gap and 9 after, each 240 merged ticks, in two runs. Joined, 305 would rise.
+  const before = Array.from({ length: 20 }, (_, k) => [10 * k, 10 * k + 5]).flat();
+  const after = Array.from({ length: 10 }, (_, j) => [305 + 10 * j, 310 + 10 * j]).flat();
+  const ticks = Float64Array.from([...before, ...after]);
+  const length = 500;
+  const memory = new MemorySource({ title: "A", timebase: { num: 500e6, den: 1 }, length, channels: [{ kind: "digital", name: "A", end: length, initial: 0, ticks }] });
+  const info = await memory.info();
+  const gaps = [{ from: 200, to: 300, level: 1 as const }];
+  const withGap: RecordingInfo = { ...info, channels: [{ ...(info.channels[0] as DigitalChannel), gaps }] };
+  const other = new MemorySource({ title: "B", timebase: { num: 96e6, den: 1 }, length: 10, channels: [{ kind: "digital", name: "B", end: 10, initial: 0, ticks: Float64Array.from([1, 2]) }] });
+  const s = new MergedSource([
+    { source: memory, info: withGap, stem: "A" },
+    { source: other, info: await other.info(), stem: "B" },
+  ]);
+  const q = 24;
+  assert.deepEqual(await s.periods(0, 0, length * q), { count: 28, median: 240, min: 240, max: 240, used: 28, runs: 2, span: 28 * 240 });
+  // The merged channel states the gap, scaled, and its edges with that gap's end give the same.
+  const mc = s.mergedInfo.channels[0];
+  assert.deepEqual(mc.kind === "digital" && mc.gaps, [{ from: 200 * q, to: 300 * q, level: 1 }]);
+  const own = await s.edges(0, 0, length * q);
+  assert.deepEqual(await s.periods(0, 0, length * q), periodStats(own.level, own.ticks, gapEnds(mc.kind === "digital" ? mc.gaps : undefined, 0, length * q)));
+});
+
+test("a merged channel's periods start where its input channel's level is first known", async () => {
+  // leading-gap.tickwave's A, merged alone: unknown until 300 µs and high there, falling at 400,
+  // 410 and 420 µs and rising at 405 and 415 µs. From the start, one period by 422 µs: read from
+  // 0, the level there would be the one before the gap, and 400 µs would rise.
+  const l = await openTickwave("fixtures/leading-gap.tickwave");
+  const source: Source = {
+    info: async () => l.info,
+    edges: (c, s, e, signal) => l.edges(c, s, e, signal),
+    edgeCount: (c, s, e, signal) => l.edgeCount(c, s, e, signal),
+    overview: (c, s, e, b, signal) => l.overview(c, s, e, b, signal),
+    samples: (c, s, e, signal) => l.samples(c, s, e, signal),
+    prefetch: async () => {},
+  };
+  const s = new MergedSource([{ source, info: l.info, stem: "leading-gap" }]);
+  assert.deepEqual(s.ratios, [{ num: 1, den: 1 }]);
+  assert.equal(await s.periods(0, 0, 412_000), null);
+  assert.equal((await s.periods(0, 0, 422_000))?.count, 1);
 });

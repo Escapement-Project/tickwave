@@ -17,7 +17,7 @@ import type { Analysis, Waiting } from "../src/annotations.ts";
 import { FIRST_READ } from "../src/wasm/protocol.ts";
 import { readFixture } from "../src/fixture-file.ts";
 import { formatLevels, MemorySource } from "../src/memory-source.ts";
-import { isAbort } from "../src/source.ts";
+import { edgesWithGaps, gapEnds, isAbort, type Source } from "../src/source.ts";
 import { formatInterval, measureReading, ONE as STEP_ONE, periodStats } from "../src/readouts.ts";
 import { openTickwave, wasm } from "../scripts/node-wasm.ts";
 import { blockRows, layout as tables, leaves, levelRows, range } from "./layout.ts";
@@ -1138,6 +1138,40 @@ test("a channel known only from a gap's end starts there, at the gap's level, an
   // Before the gap the clock runs as before: 40 edges from 400 µs leave it low at 600 µs.
   const before = await m.edges(0, 590_000, 600_000);
   assert.deepEqual([before.level, [...before.ticks]], [0, [590_000, 595_000]]);
+});
+
+test("a span's periods end their run at a gap, its end setting the level, the gap from a channel's start's included", async () => {
+  // middle-gap.tickwave's A: a 10 µs clock from 400 µs, unknown from 600 to 700 µs and high after:
+  // rising at 580 and 590 µs, then falling at 705 and rising at 710 and 720 µs. Joined, 705 and
+  // 715 µs would rise and a 115 µs period would span the gap.
+  const m = await openTickwave("fixtures/middle-gap.tickwave");
+  assert.deepEqual(await m.periods(0, 580_000, 730_000), { count: 2, median: 10_000, min: 10_000, max: 10_000, used: 2, runs: 2, span: 20_000 });
+  // Over spans either side of the gap's ends, the sorted figures of the edges with the gap's end.
+  const ma = m.info.channels[0];
+  const gaps = ma.kind === "digital" ? ma.gaps : undefined;
+  const ticks = [0, 580_000, 599_000, 601_000, 699_000, 700_000, 701_000, 720_000, m.info.length];
+  for (const s of ticks) {
+    for (const e of ticks.filter((e) => e > s)) {
+      const joined = await m.edges(0, s, e);
+      assert.deepEqual(await m.periods(0, s, e), sortedStats(joined.level, joined.ticks, gapEnds(gaps, s, e)), `[${s}, ${e})`);
+    }
+  }
+  // As the inset and a readout read them, through a source's edges: the same.
+  const source = { edges: (c: number, s: number, e: number) => m.edges(c, s, e) } as Source;
+  const read = await edgesWithGaps(source, 0, ma, 580_000, 730_000);
+  assert.deepEqual(read.gapEnds, [[700_000, 1]]);
+  assert.equal(measureReading("period", read.level, read.ticks, read.gapEnds, m.info.timebase, STEP_ONE)?.note, "mean of 2 periods");
+  // leading-gap.tickwave's A: unknown until 300 µs and high there, falling at 400, 410 and 420 µs
+  // and rising at 405 and 415 µs. From the recording's start, one rising edge by 412 µs, one
+  // period by 422 µs.
+  const l = await openTickwave("fixtures/leading-gap.tickwave");
+  assert.equal(await l.periods(0, 0, 412_000), null);
+  assert.equal((await l.periods(0, 0, 422_000))?.count, 1);
+  // A source's edges give no level inside that gap, so a reader starts where the level is known.
+  const fromStart = { edges: (c: number, s: number, e: number) => l.edges(c, s, e) } as Source;
+  const got = await edgesWithGaps(fromStart, 0, l.info.channels[0], 0, 422_000);
+  assert.deepEqual([got.level, [...got.ticks], got.gapEnds], [1, [400_000, 405_000, 410_000, 415_000, 420_000], []]);
+  assert.equal(periodStats(got.level, got.ticks, got.gapEnds)?.count, 1);
 });
 
 test("a gap that ends where a block starts sets the level there, read from inside that block", async (t) => {

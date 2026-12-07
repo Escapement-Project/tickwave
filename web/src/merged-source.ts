@@ -5,8 +5,8 @@
 // multiple. Every input starts at tick 0; a view shaping the preview moves each one by its
 // alignment. Nothing is resampled: every edge and sample keeps its tick, mapped.
 
-import { PIECE_EDGES, PeriodCounter, periodStats, type PeriodStats } from "./readouts.ts";
-import { channelStart, edgesWithGaps, listedOnAxis, mapOf, mulDivFloor, type Channel, type Edges, type Overview, type Ratio, type RecordingInfo, type Samples, type Source } from "./source.ts";
+import { feed, PIECE_EDGES, PeriodCounter, periodStats, type PeriodStats } from "./readouts.ts";
+import { channelStart, edgesWithGaps, gapEnds, listedOnAxis, mapOf, mulDivFloor, spanned, type Channel, type Edges, type Overview, type Ratio, type RecordingInfo, type Samples, type Source } from "./source.ts";
 
 export interface MergeInput {
   readonly source: Source;
@@ -225,17 +225,20 @@ export class MergedSource implements Source {
 
   /**
    * The span's periods, from the input's edges read a piece of at most `PIECE_EDGES` at a time,
-   * each mapped as `edges` maps it, in order, twice over for `PeriodCounter`'s two passes. Not the
+   * each mapped as `edges` maps it, in order, with its gaps' ends, twice over for `PeriodCounter`'s
+   * two passes, from where the input channel's level is first known (`edgesWithGaps`). Not the
    * input's own periods scaled: their fences' one-tick floor would be the input's tick, not the
    * merge's. Where the input can't count, the edges are read whole.
    */
   async periods(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null> {
-    const { input, c, s, e, q } = this.#span(channel, Math.ceil(start), Math.ceil(end));
+    const { input, c, s: from, e, q } = this.#span(channel, Math.ceil(start), Math.ceil(end));
     const source = input.source;
     if (!source.edgeCount) {
       const got = await edgesWithGaps(this, channel, this.#info.channels[channel], Math.ceil(start), Math.ceil(end), signal);
       return periodStats(got.level, got.ticks, got.gapEnds);
     }
+    const ic = input.info.channels[c];
+    const s = Math.min(e, Math.max(from, channelStart(ic)));
     const pieces: [number, number][] = [];
     const split = async (a: number, b: number): Promise<void> => {
       if (b <= a) return;
@@ -248,12 +251,15 @@ export class MergedSource implements Source {
     };
     await split(s, e);
     let counter = null as PeriodCounter | null;
-    // `PeriodCounter`'s two passes, each over the pieces in order.
+    // `PeriodCounter`'s two passes, each over the pieces in order, with the gap ends each piece's
+    // answer gives.
     const pass = async (each: (tick: number) => void): Promise<void> => {
       for (const [a, b] of pieces) {
         const got = await source.edges(c, a, b, signal);
         counter ??= new PeriodCounter(got.level);
-        for (const t of got.ticks) each(scaled(t, q));
+        const g = spanned(ic, got.listed);
+        const ends = gapEnds(g.kind === "digital" ? g.gaps : undefined, a, b).map(([t, level]) => [scaled(t, q), level] as const);
+        feed(counter, got.ticks.map((t) => scaled(t, q)), ends, each);
       }
     };
     await pass((t) => counter!.edge(t));

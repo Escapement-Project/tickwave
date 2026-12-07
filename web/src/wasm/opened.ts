@@ -14,6 +14,7 @@ import {
   channelSampleTick,
   fillRuns,
   firstAt,
+  gapEnds,
   IDENTITY,
   isAbort,
   named,
@@ -922,9 +923,11 @@ export class Opened {
   /**
    * `periodStats` of digital channel `channel`'s edges in `[start, end)`, read as `edges` reads
    * them, every block the span meets, but never joined: `PeriodCounter`'s first pass, then its
-   * second, over the same blocks again, where the fences are wanted. The blocks go in groups of at
-   * most `groupEdges` edges by their first edges' places (a block alone may hold more), a group's
-   * reads out together, as `edges` sends a span's; the next group's go out while one is counted.
+   * second, over the same blocks again, where the fences are wanted. Each gap's end in the span
+   * goes to the counter in order with the edges, that of a gap from the channel's start among them.
+   * The blocks go in groups of at most `groupEdges` edges by their first edges' places (a block
+   * alone may hold more), a group's reads out together, as `edges` sends a span's; the next
+   * group's go out while one is counted.
    * `limits` are for a test.
    */
   async periods(
@@ -952,8 +955,10 @@ export class Opened {
       groups.push(refs.slice(i, j));
       i = j;
     }
+    const ends = gapEnds(gaps ?? undefined, start, end);
     let counter = null as PeriodCounter | null;
     const pass = async (each: (tick: number) => void) => {
+      let at = 0;
       let next = this.#blocks(channel, groups[0], slice, signal);
       for (let g = 0; g < groups.length; g++) {
         const blocks = await next;
@@ -966,9 +971,13 @@ export class Opened {
           if (b.kind !== "digital") throw new RangeError(`channel ${channel} is not digital`);
           const lo = lowerBound(b.edges, start);
           counter ??= new PeriodCounter(levelBefore(b, lo, start, gaps), distinctAtMost);
-          for (let i = lo, hi = lowerBound(b.edges, end, lo); i < hi; i++) each(b.edges[i]);
+          for (let i = lo, hi = lowerBound(b.edges, end, lo); i < hi; i++) {
+            for (; at < ends.length && ends[at][0] <= b.edges[i]; at++) counter.gap(ends[at][1]);
+            each(b.edges[i]);
+          }
         }
       }
+      for (; at < ends.length; at++) counter?.gap(ends[at][1]);
     };
     await pass((t) => counter!.edge(t));
     if (counter!.fences()) await pass((t) => counter!.again(t));
