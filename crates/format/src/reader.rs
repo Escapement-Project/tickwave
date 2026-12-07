@@ -135,12 +135,13 @@ fn waiting(table: Table) -> usize {
     }
 }
 
-/// A table as the reader follows it: the writer's state, and the page record due next, which
-/// must come before another entry does.
-struct Follow<R: Row> {
+/// A table followed through a file in order: the writer's state, and the page record due next,
+/// which must come before another entry does. The reader holds a file's entries and pages to it
+/// (`admit`, `page`, `top`); repair follows those of the records that stand and writes the rest.
+pub(crate) struct Follow<R: Row> {
     channel: u32,
-    table: TableWriter<R>,
-    due: Option<Due>,
+    pub(crate) table: TableWriter<R>,
+    pub(crate) due: Option<Due>,
     /// Entries behind the page due: a block's gaps or breaks, listed after it, can fill a page
     /// partway, and the rest follow the page.
     backlog: VecDeque<R>,
@@ -155,7 +156,7 @@ struct Follow<R: Row> {
 }
 
 impl<R: Row> Follow<R> {
-    fn new(channel: u32, table: Table, digital: bool) -> Self {
+    pub(crate) fn new(channel: u32, table: Table, digital: bool) -> Self {
         Self {
             channel,
             table: TableWriter::new(channel, table, digital),
@@ -175,9 +176,9 @@ impl<R: Row> Follow<R> {
         }
     }
 
-    /// The next entry, which waits behind a page due. Past what a writer lists behind one, or after
-    /// the last pages have begun, it is refused.
-    fn push(&mut self, row: R) -> Result<(), DecodeError> {
+    /// The next entry of a file, which waits behind a page due. Past what a writer lists behind
+    /// one, or after the last pages have begun, it is refused.
+    fn admit(&mut self, row: R) -> Result<(), DecodeError> {
         if self.finishing || (self.due.is_some() && self.backlog.len() >= self.waiting) {
             return Err(corrupt(format!(
                 "channel {}'s {}: an entry comes where a page is due",
@@ -185,16 +186,22 @@ impl<R: Row> Follow<R> {
                 crate::index::table_name(self.table.table())
             )));
         }
+        self.push(row);
+        Ok(())
+    }
+
+    /// The next entry, behind the page due where one is, with no limit: repair takes the entries
+    /// a reader has admitted.
+    pub(crate) fn push(&mut self, row: R) {
         if self.due.is_some() {
             self.backlog.push_back(row);
         } else {
             self.due = self.table.push(row);
         }
-        Ok(())
     }
 
     /// The entries behind a page once it is placed, until the next page falls due.
-    fn drain(&mut self) {
+    pub(crate) fn drain(&mut self) {
         while self.due.is_none()
             && let Some(row) = self.backlog.pop_front()
         {
@@ -1257,7 +1264,7 @@ impl Reader {
                 *level = level_after(*initial, source, &ending);
                 pending.drain(..ending.len());
                 for &g in &ending {
-                    list.push(g)?;
+                    list.admit(g)?;
                 }
                 if let Some(&t) = source.last() {
                     *last_edge = t;
@@ -1338,7 +1345,7 @@ impl Reader {
             Channel::Digital { pending, list, .. } => {
                 while let Some(&(g, _)) = pending.front().filter(|&&(_, t)| t < head.end) {
                     pending.pop_front();
-                    list.push(g)?;
+                    list.admit(g)?;
                 }
             }
             Channel::Analog {
@@ -1393,7 +1400,7 @@ impl Reader {
             .flatten()
             .and_then(|n| u32::try_from(n).ok())
             .ok_or_else(|| corrupt("an overview block's frame does not state its size"))?;
-        follow.push(OverviewRow {
+        follow.admit(OverviewRow {
             offset: frame_offset,
             length: frame_len as u32,
             decoded_length: decoded,
@@ -1466,7 +1473,7 @@ impl Reader {
         self.next_start[c] = head.end;
         self.blocks_end = self.blocks_end.max(head.end);
         let frame_offset = record_at + (record::PAYLOAD_AT + BlockHead::LEN) as u64;
-        self.blocks[c].push(BlockRow {
+        self.blocks[c].admit(BlockRow {
             start: head.start,
             offset: frame_offset,
             length: frame_len as u32,
@@ -1543,7 +1550,7 @@ impl Reader {
             start: span.0,
             end: span.1,
         };
-        self.parts.push(row)?;
+        self.parts.admit(row)?;
         self.part_sources.insert(source);
         Ok(Event::Part {
             part,
@@ -1633,7 +1640,7 @@ fn list_runs(
 ) -> Result<(), DecodeError> {
     let start = runs.partition_point(|r| r.index < from.max(1));
     for r in runs[start..].iter().take_while(|r| r.index < to) {
-        list.push(*r)?;
+        list.admit(*r)?;
     }
     Ok(())
 }
@@ -1677,12 +1684,12 @@ mod tests {
         let mut f = Follow::new(0, table, digital);
         let mut k = 0;
         while f.due.is_none() {
-            f.push(row(k)).unwrap();
+            f.admit(row(k)).unwrap();
             k += 1;
         }
         assert_eq!(k, crate::index::PAGE as u64);
         let first = k;
-        while f.push(row(k)).is_ok() {
+        while f.admit(row(k)).is_ok() {
             k += 1;
         }
         k - first

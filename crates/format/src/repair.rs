@@ -17,12 +17,12 @@ use crate::header::{
     BlockRow, Declaration, DeclaredKind, DerivedHeader, Header, INLINE_LIST, LEVEL_BIT, MAJOR,
     OverviewLevel, OverviewRow, TRAILER_LEN, Trailer,
 };
-use crate::index::{Due, Row, Table, TableWriter};
+use crate::index::{Row, Table};
 use crate::mapping::Mapping;
 use crate::model::{Break, Gap};
 use crate::overview::{self, Column, Ladder, Level, Pair, Settled};
 use crate::parts::{Part, PartRow, placed_span};
-use crate::reader::{Ending, Event, Reader};
+use crate::reader::{Ending, Event, Follow, Reader};
 use crate::record::{self, BlockHead, Kind, OverviewHead, Rewrite};
 use crate::writer::{
     Bundle, Bundling, ChannelTops, Ended, OVERVIEW_BLOCK_LEVEL, Pending, WriteError,
@@ -267,43 +267,11 @@ impl Hold {
     }
 }
 
-/// A table as repair keeps it, with the page its entries make due until the file shows it.
-struct Follow<R: Row> {
-    table: TableWriter<R>,
-    due: Option<Due>,
-    /// Entries behind the page due, as a block's gaps or breaks fill a page partway.
-    backlog: VecDeque<R>,
-}
-
+/// A table as repair keeps it: the page its entries make due waits until the file shows it.
 impl<R: Row> Follow<R> {
-    fn new(channel: usize, table: Table, digital: bool) -> Self {
-        Self {
-            table: TableWriter::new(channel as u32, table, digital),
-            due: None,
-            backlog: VecDeque::new(),
-        }
-    }
-
-    fn push(&mut self, row: R) {
-        if self.due.is_some() {
-            self.backlog.push_back(row);
-        } else {
-            self.due = self.table.push(row);
-        }
-    }
-
-    /// The entries behind a page once it is placed, until the next page falls due.
-    fn drain(&mut self) {
-        while self.due.is_none()
-            && let Some(row) = self.backlog.pop_front()
-        {
-            self.due = self.table.push(row);
-        }
-    }
-
     /// The file's page record at `at`, `len` bytes, which the reader has held to the one due. A
     /// table's last pages are a finish's, which repair writes again.
-    fn page(&mut self, at: u64, len: u32) -> Result<(), RepairError> {
+    fn page_at(&mut self, at: u64, len: u32) -> Result<(), RepairError> {
         let due = self.due.take().ok_or(RepairError::Overview)?;
         if due.record.len() != len as usize {
             return Err(RepairError::Overview);
@@ -405,7 +373,7 @@ impl State {
                 map,
                 start,
                 next_start: 0,
-                blocks: Follow::new(c, Table::Blocks, digital),
+                blocks: Follow::new(c as u32, Table::Blocks, digital),
                 blocks_count: 0,
                 data: match &channel.data {
                     DeclaredKind::Digital { initial } => Data::Digital {
@@ -415,12 +383,12 @@ impl State {
                         gap_ends: Vec::new(),
                         listed: 0,
                         level: *initial,
-                        list: Follow::new(c, Table::Gaps, true),
+                        list: Follow::new(c as u32, Table::Gaps, true),
                     },
                     DeclaredKind::Analog { .. } => Data::Analog {
                         count: 0,
                         runs: Vec::new(),
-                        list: Follow::new(c, Table::Breaks, false),
+                        list: Follow::new(c as u32, Table::Breaks, false),
                     },
                     // Unavailable, which was refused above.
                     DeclaredKind::Other { .. } => {
@@ -586,8 +554,8 @@ impl State {
             if levels.len() <= s.li {
                 levels.resize_with(s.li + 1, || None);
             }
-            let follow =
-                levels[s.li].get_or_insert_with(|| Follow::new(o, Table::Level(s.shift), false));
+            let follow = levels[s.li]
+                .get_or_insert_with(|| Follow::new(o as u32, Table::Level(s.shift), false));
             follow.due = follow.table.push(OverviewRow {
                 offset: at + (record::PAYLOAD_AT + OverviewHead::LEN) as u64,
                 length: frame.len() as u32,
@@ -787,7 +755,7 @@ impl Repairer {
                 return Ok(());
             }
             Event::Page { head, len } if head.table == Table::Parts.code() => {
-                return self.parts.page(at, len);
+                return self.parts.page_at(at, len);
             }
             _ => {}
         }
@@ -936,7 +904,7 @@ impl Repairer {
                     levels.resize_with(want.li + 1, || None);
                 }
                 levels[want.li]
-                    .get_or_insert_with(|| Follow::new(o, Table::Level(head.shift), false))
+                    .get_or_insert_with(|| Follow::new(o as u32, Table::Level(head.shift), false))
                     .push(OverviewRow {
                         offset: at + (record::PAYLOAD_AT + OverviewHead::LEN) as u64,
                         length: frame.len() as u32,
@@ -947,7 +915,7 @@ impl Repairer {
             Event::Page { head, len } => {
                 let c = head.channel as usize;
                 match head.table {
-                    0 => s.chans[c].blocks.page(at, len)?,
+                    0 => s.chans[c].blocks.page_at(at, len)?,
                     1 => {
                         let oc = &mut s.ochans[c];
                         let li = oc
@@ -958,11 +926,11 @@ impl Repairer {
                                     .is_some_and(|l| l.table.table() == Table::Level(head.shift))
                             })
                             .ok_or(RepairError::Overview)?;
-                        oc.levels[li].as_mut().expect("found").page(at, len)?;
+                        oc.levels[li].as_mut().expect("found").page_at(at, len)?;
                     }
                     _ => match &mut s.chans[c].data {
-                        Data::Digital { list, .. } => list.page(at, len)?,
-                        Data::Analog { list, .. } => list.page(at, len)?,
+                        Data::Digital { list, .. } => list.page_at(at, len)?,
+                        Data::Analog { list, .. } => list.page_at(at, len)?,
                     },
                 }
             }
