@@ -1638,6 +1638,28 @@ impl Graph<'_> {
         }
     }
 
+    /// Each row's height handle: its row's place in the order, the id of its grip, and the band
+    /// on the row's lower edge in the names column that grip takes the pointer over. In a graph of
+    /// a fixed height a last trace has none.
+    fn handle_bands(&self, id: egui::Id, layout: &Layout) -> Vec<(usize, egui::Id, Rect)> {
+        let last_trace = self.fixed() && matches!(layout.order.last(), Some(Row::Trace(_)));
+        let count = layout.order.len() - usize::from(last_trace);
+        (layout.order.iter().enumerate().take(count))
+            .map(|(i, &r)| {
+                let edge = layout.row(r).bottom();
+                let place = match r {
+                    Row::Trace(t) => (0, t),
+                    Row::Lane(k) => (1, k),
+                };
+                let rect = Rect::from_min_max(
+                    pos2(layout.rect.left(), edge - 4.0),
+                    pos2(layout.plot.left(), edge + 4.0),
+                );
+                (i, id.with(("row height", place)), rect)
+            })
+            .collect()
+    }
+
     /// Each row's handle on its lower edge, in the names column: a drag moves the edge, and with
     /// the focus ↑ and ↓ move it by `ROW_STEP`, the larger with Shift, Home and End give the row
     /// the least and greatest height it can take (`rows::reach`), and Enter its default, as a
@@ -1669,26 +1691,16 @@ impl Graph<'_> {
         let mut shown = Vec::new();
         let mut to: Option<(usize, Option<f32>)> = None;
         let mut held = false;
-        let last_trace = room.is_some() && matches!(layout.order.last(), Some(Row::Trace(_)));
-        let count = layout.order.len() - usize::from(last_trace);
-        for (i, &r) in layout.order.iter().enumerate().take(count) {
-            let edge = layout.row(r).bottom();
-            let rect = Rect::from_min_max(
-                pos2(layout.rect.left(), edge - 4.0),
-                pos2(layout.plot.left(), edge + 4.0),
-            );
+        for (i, grip, rect) in self.handle_bands(id, layout) {
+            let r = layout.order[i];
             let c = channel(r);
-            let place = match r {
-                Row::Trace(t) => (0, t),
-                Row::Lane(k) => (1, k),
-            };
-            let h = ui
-                .interact(
-                    rect,
-                    id.with(("row height", place)),
-                    Sense::click_and_drag(),
-                )
+            let g = ui
+                .interact(rect, grip, Sense::CLICK | Sense::DRAG)
                 .on_hover_and_drag_cursor(CursorIcon::ResizeVertical);
+            // The Tab stop, its keys and its AccessKit node: the edge itself, so a focus ring the
+            // host draws round it hugs the edge rather than the band, clear of the rows' names.
+            let edge = Rect::from_x_y_ranges(rect.x_range(), rect.center().y..=rect.center().y);
+            let h = ui.interact(edge, grip.with("focus"), Sense::FOCUSABLE);
             h.widget_info(|| {
                 let name = facts.channels.get(c).map_or("", |c| c.name.as_str());
                 let mut info =
@@ -1701,13 +1713,13 @@ impl Graph<'_> {
                 node.set_min_numeric_value(f64::from(least.round()));
                 node.set_max_numeric_value(f64::from(greatest.round()));
             });
-            if h.drag_started_by(PointerButton::Primary) {
+            if g.drag_started_by(PointerButton::Primary) {
                 memory.resize = Some(Resize {
                     row: i,
                     from: now.clone(),
                 });
             }
-            if h.dragged_by(PointerButton::Primary) {
+            if g.dragged_by(PointerButton::Primary) {
                 held = true;
                 // A drag over rows that have changed since it started moves nothing.
                 if let Some(m) =
@@ -1717,7 +1729,7 @@ impl Graph<'_> {
                     to = Some((i, Some(m.from[i] + p.y - o.y)));
                 }
             }
-            if h.double_clicked() {
+            if g.double_clicked() {
                 to = Some((i, None));
             }
             if h.has_focus() {
@@ -1735,7 +1747,7 @@ impl Graph<'_> {
             }
             shown.push((
                 rect,
-                h.hovered() || h.dragged() || (h.has_focus() && keyboard),
+                g.hovered() || g.dragged() || (h.has_focus() && keyboard),
             ));
         }
         if !held {

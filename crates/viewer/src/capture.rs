@@ -1035,6 +1035,110 @@ channels = ["DIO0", "I", "range"]
         capture
     }
 
+    /// In the desktop face the app wears, the focus ring round each row's height handle, which
+    /// Tab brings, covers no name or value in the names column: on identify-swd's two lanes, and
+    /// on Verge's layout, one trace over three lanes.
+    #[test]
+    fn a_handles_focus_ring_covers_no_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let verge = dir.path().join("verge.toml");
+        fs::write(
+            &verge,
+            r#"format = "tickwave-annotations/1"
+recording_id = "blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326"
+
+[view]
+channels = ["I", "range", "under_range", "DIO0"]
+"#,
+        )
+        .unwrap();
+        let fixture = |name: &str| {
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures")).join(name)
+        };
+        let opened = [
+            (fixture("identify-swd.tickwave"), None, 2),
+            (fixture("energy.tickwave"), Some(verge), 4),
+        ];
+        for (recording, sidecar, handles) in opened {
+            let ctx = egui::Context::default();
+            escapement_tickwave_desktop::install(&ctx);
+            ctx.enable_accesskit();
+            let palette = Palette::from(&escapement_tickwave_desktop::DAY);
+            let size = egui::vec2(1440.0, 800.0);
+            let mut capture = Capture::open(&ctx, recording.clone(), sidecar).unwrap();
+            let frame = |capture: &mut Capture, events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events,
+                    ..Default::default()
+                };
+                ctx.run_ui(input, |ui| {
+                    ui.horizontal_wrapped(|ui| capture.controls(ui));
+                    capture.show(ui, &palette);
+                    capture.home(ui.ctx());
+                    escapement_tickwave_desktop::focus_ring(ui.ctx());
+                })
+            };
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while capture.viewer.answer().is_none() || capture.viewer.busy() {
+                assert!(Instant::now() < deadline, "no answer");
+                frame(&mut capture, vec![]).drop_without_applying_deltas();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let mut ringed = vec![];
+            for _ in 0..30 {
+                frame(&mut capture, vec![tab()]).drop_without_applying_deltas();
+                let out = frame(&mut capture, vec![]);
+                let update = out.platform_output.accesskit_update.as_ref().unwrap();
+                let focused = (update.nodes.iter())
+                    .find(|(id, _)| *id == update.focus)
+                    .and_then(|(_, n)| n.label().map(str::to_owned));
+                if let Some(label) = focused.filter(|l| l.starts_with("Height of")) {
+                    let shapes = || out.shapes.iter().map(|s| &s.shape);
+                    let rings: Vec<egui::Rect> = (shapes())
+                        .filter_map(|s| match s {
+                            egui::Shape::Rect(r)
+                                if r.stroke.width == escapement_tickwave_desktop::FOCUS_WIDTH =>
+                            {
+                                Some(r.rect.expand(r.stroke.width))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(rings.len(), 1, "{label}");
+                    for t in shapes().filter_map(|s| match s {
+                        egui::Shape::Text(t) => Some(t),
+                        _ => None,
+                    }) {
+                        let text = t.visual_bounding_rect();
+                        // Bounds that only touch share no ink.
+                        assert!(
+                            !rings[0].intersect(text).is_positive(),
+                            "{recording:?}: {label}'s ring {:?} over {:?} at {text:?}",
+                            rings[0],
+                            t.galley.text()
+                        );
+                    }
+                    ringed.push(label);
+                }
+                out.drop_without_applying_deltas();
+            }
+            ringed.sort();
+            ringed.dedup();
+            assert_eq!(ringed.len(), handles, "{recording:?}: {ringed:?}");
+        }
+    }
+
+    fn tab() -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
     fn click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
