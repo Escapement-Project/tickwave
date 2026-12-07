@@ -9,7 +9,7 @@ use escapement_tickwave_format::model::Gap;
 
 use crate::cache::Reading;
 use crate::read::level_at;
-use crate::readouts::{DISTINCT_AT_MOST, PIECE_EDGES, PeriodCounter, PeriodStats};
+use crate::readouts::{DISTINCT_AT_MOST, PIECE_EDGES, PeriodCounter, PeriodStats, feed};
 use crate::recording::{BlockAt, Error, Place, Recording};
 
 /// A span's periods, as `Recording::periods` reads them.
@@ -18,8 +18,12 @@ use crate::recording::{BlockAt, Error, Place, Recording};
 pub struct Periods {
     /// The span read: the one asked for, held to the recording as it was at the call.
     pub covered: Range<i64>,
-    /// None where `covered` holds fewer than two rising edges.
+    /// None where `covered` holds fewer than two rising edges with no gap between them.
     pub stats: Option<PeriodStats>,
+    /// The channel's gaps that meet `covered`, where nothing is known: over them, neither its edge
+    /// count nor its periods are whole. A gap from the channel's start is where its data starts,
+    /// not one of these.
+    pub gaps: Vec<Gap>,
 }
 
 /// The most a read of a span's periods holds: distinct periods, and the edges of the blocks one
@@ -59,8 +63,8 @@ struct BlockEdges<'a> {
 
 impl Recording {
     /// Digital channel `channel`'s periods over `span`, as `readouts::period_stats` gives them
-    /// from its edges there (`edges`). `covered` is `span` held to the recording's length at the
-    /// call, and both passes read within it.
+    /// from its edges and gap ends there (`edges`, `gap_ends`). `covered` is `span` held to the
+    /// recording's length at the call, and both passes read within it.
     ///
     /// It blocks while it reads and decodes the span's blocks, so call it from a worker or a
     /// query thread, never a frame. The blocks are read a group at a time, a group held until its
@@ -89,18 +93,16 @@ impl Recording {
         self.digital(channel)?;
         let start = span.start.clamp(0, self.length);
         let covered = start..span.end.clamp(start, self.length);
-        let none = |covered| -> Result<Periods, Error> {
-            Ok(Periods {
+        if covered.is_empty() {
+            return Ok(Periods {
                 covered,
                 stats: None,
-            })
-        };
-        if covered.is_empty() {
-            return none(covered);
+                gaps: Vec::new(),
+            });
         }
         let (place, blocks) = {
             let r = Reading::new(cancel);
-            let place = self.place_over(&r, channel, start..start + 1)?;
+            let place = self.place_over(&r, channel, covered.clone())?;
             (
                 place,
                 self.blocks_covering(&r, channel, start, covered.end)?,
@@ -109,9 +111,14 @@ impl Recording {
         let Place::Digital { gaps, leading, .. } = &*place else {
             return Err(Error::NoChannel(channel));
         };
+        let ends = ends_in(leading.as_ref(), gaps, &covered);
+        let meeting = (gaps.iter())
+            .filter(|g| g.from < covered.end && covered.start < g.to)
+            .copied()
+            .collect();
         let fresh = || Reading::new(cancel).keeping(false);
         let piece = limits.piece_edges;
-        let mut counter = None;
+        let (mut counter, mut rest) = (None, &ends[..]);
         let held = self.pass(channel, &blocks, &covered, piece, fresh(), |b| {
             let c = counter.get_or_insert_with(|| {
                 let level = level_at(
@@ -125,25 +132,35 @@ impl Recording {
                 );
                 PeriodCounter::new(level, limits.distinct_at_most)
             });
-            for &t in &b.edges[b.lo..b.hi] {
-                c.edge(t);
-            }
+            rest = feed(c, &b.edges[b.lo..b.hi], rest, PeriodCounter::edge).as_slice();
         })?;
         between();
         let Some(mut counter) = counter else {
-            return none(covered);
+            return Ok(Periods {
+                covered,
+                stats: None,
+                gaps: meeting,
+            });
         };
+        rest.iter().for_each(|&(_, level)| counter.gap(level));
         if counter.fences() {
             let first = held.unwrap_or_else(fresh);
+            rest = &ends[..];
             self.pass(channel, &blocks, &covered, piece, first, |b| {
-                for &t in &b.edges[b.lo..b.hi] {
-                    counter.again(t);
-                }
+                rest = feed(
+                    &mut counter,
+                    &b.edges[b.lo..b.hi],
+                    rest,
+                    PeriodCounter::again,
+                )
+                .as_slice();
             })?;
+            rest.iter().for_each(|&(_, level)| counter.gap(level));
         }
         Ok(Periods {
             covered,
             stats: counter.stats(),
+            gaps: meeting,
         })
     }
 
@@ -248,10 +265,11 @@ mod tests {
         Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap()
     }
 
-    /// `period_stats` of channel `c`'s edges over `span`, as `edges` joins them.
-    fn joined(rec: &Recording, c: usize, span: Range<i64>) -> Option<PeriodStats> {
+    /// `period_stats` of channel `c`'s edges over `span`, as `edges` joins them, with the ends
+    /// there of `written`, the gaps the test wrote.
+    fn joined(rec: &Recording, c: usize, span: Range<i64>, written: &[Gap]) -> Option<PeriodStats> {
         let (level, ticks) = rec.edges(c, span.start, span.end, &NEVER).unwrap();
-        period_stats(level, &ticks, &[])
+        period_stats(level, &ticks, &ends(written, &span))
     }
 
     /// The ends of `gaps` in `span`, worked out from the gaps a test wrote.
@@ -323,7 +341,7 @@ mod tests {
             for &e in ticks.iter().filter(|&&e| e > s) {
                 spans += 1;
                 for c in [0, 1] {
-                    let want = joined(&rec, c, s..e);
+                    let want = joined(&rec, c, s..e, &[]);
                     // Blocks of about 2,040 edges: all of them one group, groups of two or three,
                     // and each block alone.
                     for piece in [PIECE_EDGES, 4_100, 1] {
@@ -357,7 +375,7 @@ mod tests {
         let length = rec.length();
         let frames = rec.block_ranges(0, 0, length).unwrap();
         assert_eq!(frames.len(), 8, "SWCLK's eight blocks");
-        let want = joined(&open(file), 0, 0..length);
+        let want = joined(&open(file), 0, 0..length, &[]);
         let reads = |piece| {
             counted.of(&frames);
             let got = periods(&rec, 0, 0..length, pieces_of(piece));
@@ -505,7 +523,7 @@ mod tests {
         let mut crossed = 0;
         for &s in &ticks {
             for &e in ticks.iter().filter(|&&e| e > s) {
-                let want = joined(&rec, 0, s..e);
+                let want = joined(&rec, 0, s..e, &gaps);
                 for piece in [PIECE_EDGES, 1] {
                     let got = periods(&rec, 0, s..e, pieces_of(piece));
                     assert_eq!(got.stats, want, "[{s}, {e}), pieces of {piece} edges");
@@ -514,21 +532,60 @@ mod tests {
                     usize::from(gaps.iter().any(|g| s < g.from && g.to < e) && want.is_some());
             }
         }
-        // Not vacuous: spans over a gap with periods either side; the whole recording's.
+        // Not vacuous: spans over a gap with periods either side; the whole recording's, 19
+        // periods a clock and none across a gap. A clock's 13-tick periods, its 7th and 14th, fall
+        // outside the fences and split it in three runs.
         assert!(crossed > 50, "{crossed}");
-        let whole = periods(&rec, 0, 0..length, Limits::default())
-            .stats
-            .unwrap();
-        assert_eq!(whole.count, 71 * 20 - 1);
-        // A gap sets the level at its end, which `edges` takes from the same rule, so by hand:
-        // edges 1, 5, 11, 15 and 21 ticks past a gap's end. After a high gap the first falls,
-        // leaving one period; after a low one it rises, leaving two.
-        for (g, count) in [(gaps[30], 1), (gaps[31], 2)] {
-            assert_eq!(g.level, count == 1);
-            let t = g.to + 1;
-            let got = periods(&rec, 0, t..t + 21, Limits::default()).stats;
-            let got = got.map(|s| (s.count, s.min, s.max));
-            assert_eq!(got, Some((count, 10, 10)), "after {g:?}");
+        let whole = periods(&rec, 0, 0..length, Limits::default());
+        assert_eq!(
+            whole.stats.map(|s| (s.count, s.runs)),
+            Some((71 * 19, 71 * 3))
+        );
+        assert_eq!(whole.gaps, gaps);
+    }
+
+    /// By hand, from `gapped`'s clock: before a gap, rising edges 20 and 10 ticks before it
+    /// starts, each falling 4 ticks later; after it, edges 1, 5, 11, 15, 21 and 25 ticks past its
+    /// end. A high gap's end makes the first of those fall, a low one's makes it rise.
+    #[test]
+    fn a_gap_ends_the_run_of_periods_and_its_end_sets_the_level() {
+        let (file, gaps) = gapped(3);
+        let rec = open(file);
+        assert!(!rec.paged(0));
+        let figures = |span: Range<i64>| {
+            let got = periods(&rec, 0, span, Limits::default());
+            let stats = got.stats.map(|s| (s.count, s.min, s.max, s.runs));
+            (stats, got.gaps)
+        };
+        for (g, high) in [(gaps[0], true), (gaps[1], false)] {
+            assert_eq!(g.level, high);
+            // Across the gap: the period either side of it alone, two runs. After a high gap,
+            // 5 and 15 rise; after a low one, 1, 11 and 21.
+            let across = if high { (2, 10, 10, 2) } else { (3, 10, 10, 2) };
+            assert_eq!(
+                figures(g.from - 20..g.to + 22),
+                (Some(across), vec![g]),
+                "{g:?}"
+            );
+            // From inside the gap: its end sets the level, whatever the level read there.
+            let inside = if high { (1, 10, 10, 1) } else { (2, 10, 10, 1) };
+            assert_eq!(
+                figures(g.from + 10..g.to + 22),
+                (Some(inside), vec![g]),
+                "{g:?}"
+            );
+            // From just past its end, as `edges` gives the level there.
+            let after = if high { (1, 10, 10, 1) } else { (2, 10, 10, 1) };
+            assert_eq!(figures(g.to + 1..g.to + 22), (Some(after), vec![]), "{g:?}");
+            // A gap that starts inside the span and runs past its end: no end in it, no edge after
+            // its start, so the one period before it.
+            assert_eq!(
+                figures(g.from - 20..g.from + 30),
+                (Some((1, 10, 10, 1)), vec![g])
+            );
+            // Spans that end where a gap starts and start where it ends meet none of it.
+            assert_eq!(figures(g.from - 20..g.from).1, vec![]);
+            assert_eq!(figures(g.to..g.to + 22).1, vec![]);
         }
     }
 
@@ -549,10 +606,53 @@ mod tests {
                 for &e in ticks.iter().filter(|&&e| e > s) {
                     let got = rec.gap_ends(0, s..e, &NEVER).unwrap();
                     assert_eq!(got, ends(&gaps, &(s..e)), "{n} gaps, [{s}, {e})");
+                    // A span's periods take the same ends, and say which gaps it meets.
+                    let got = periods(&rec, 0, s..e, Limits::default());
+                    let meeting = gaps.iter().filter(|g| g.from < e && s < g.to);
+                    assert_eq!(got.gaps, meeting.copied().collect::<Vec<_>>(), "[{s}, {e})");
+                    assert_eq!(got.stats, joined(&rec, 0, s..e, &gaps), "[{s}, {e})");
                 }
             }
             assert_eq!(rec.gap_ends(0, 0..length, &NEVER).unwrap().len(), n);
         }
+    }
+
+    #[test]
+    fn the_gap_fixtures_periods_by_hand() {
+        // web/fixtures/middle-gap.tickwave's A: a 10 µs clock from 400 µs, unknown from 600 to
+        // 700 µs and high after: rises at 580 and 590 µs, then falls at 705 and rises at 710 and
+        // 720 µs. Joined, 705 and 715 µs would rise and a 115 µs period would span the gap.
+        let rec = open(fixture("middle-gap.tickwave"));
+        let gap = Gap {
+            from: 600_000,
+            to: 700_000,
+            level: true,
+        };
+        assert_eq!(
+            rec.gap_ends(0, 0..rec.length(), &NEVER).unwrap(),
+            [(700_000, true)]
+        );
+        let got = rec.periods(0, 580_000..730_000, &NEVER).unwrap();
+        let stats = got
+            .stats
+            .map(|s| (s.count, s.min, s.max, s.used, s.runs, s.span));
+        assert_eq!(
+            (stats, got.gaps),
+            (Some((2, 10_000, 10_000, 2, 2, 20_000)), vec![gap])
+        );
+        // web/fixtures/leading-gap.tickwave's A: unknown until 300 µs and high there, falling at
+        // 400 µs and rising at 405 and 415 µs. From the recording's start, the gap's end sets the
+        // level: by 412 µs one rising edge, by 422 µs one period. A gap from the channel's start
+        // is where its data starts, not a gap in the span.
+        let rec = open(fixture("leading-gap.tickwave"));
+        assert_eq!(
+            rec.gap_ends(0, 0..rec.length(), &NEVER).unwrap(),
+            [(300_000, true)]
+        );
+        assert_eq!(rec.periods(0, 0..412_000, &NEVER).unwrap().stats, None);
+        let got = rec.periods(0, 0..422_000, &NEVER).unwrap();
+        assert_eq!(got.stats.map(|s| (s.count, s.min)), Some((1, 10_000)));
+        assert_eq!(got.gaps, vec![]);
     }
 
     #[test]
@@ -568,17 +668,18 @@ mod tests {
         ] {
             let got = periods(&rec, 0, span.clone(), Limits::default());
             assert_eq!(got.stats.map(|s| s.count), count, "{span:?}");
-            assert_eq!(got.stats, joined(&rec, 0, span.clone()), "{span:?}");
+            assert_eq!(got.stats, joined(&rec, 0, span.clone(), &[]), "{span:?}");
         }
     }
 
     #[test]
     fn a_span_past_the_recording_is_covered_to_its_end_and_an_empty_one_reads_nothing() {
-        let rec = open(gapped(3).0);
+        let (file, gaps) = gapped(3);
+        let rec = open(file);
         let length = rec.length();
         let past = periods(&rec, 0, -50..length + 1_000, Limits::default());
         assert_eq!(past.covered, 0..length);
-        assert_eq!(past.stats, joined(&rec, 0, 0..length));
+        assert_eq!(past.stats, joined(&rec, 0, 0..length, &gaps));
         for span in [length + 10..length + 20, length / 2..length / 4] {
             let got = periods(&rec, 0, span.clone(), Limits::default());
             assert!(
@@ -657,7 +758,7 @@ mod tests {
         let asked = 0..end + 100_000;
         let alone = rec.periods(0, asked.clone(), &NEVER).unwrap();
         assert_eq!(alone.covered, 0..end);
-        assert_eq!(alone.stats, joined(&rec, 0, 0..end));
+        assert_eq!(alone.stats, joined(&rec, 0, 0..end, &[]));
         // The writer writes on between the passes, into the file the recording reads.
         let mut next = None;
         let grown = rec
