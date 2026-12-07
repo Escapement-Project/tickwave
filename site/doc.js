@@ -100,7 +100,7 @@
   };
   bar.addEventListener("click", () => set(!open()));
   rail.addEventListener("click", (e) => { if (open() && e.target.closest("a")) set(false); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && open()) set(false, true); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && open()) set(false, true); });
   const inside = (el) => el instanceof Node && (bar.contains(el) || rail.contains(el));
   document.addEventListener("pointerdown", (e) => { if (open() && !inside(e.target)) set(false); });
   document.addEventListener("focusin", (e) => { if (open() && !inside(e.target)) set(false); });

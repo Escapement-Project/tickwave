@@ -35,6 +35,10 @@ html { scroll-padding-top: var(--header); }
 .header-away header { position: fixed; top: 0; left: 0; right: 0; transform: translateY(-100%); }
 .header-away.header-back header { transform: none; }
 @media (prefers-reduced-motion: no-preference) { .header-moves header { transition: transform .2s ease-out; } }
+/* An opened recording's toolbar sticks under the header while its plot is in sight. Where the header
+   scrolls away, the toolbar stays in its place, since the header comes back over the window's top. */
+tickwave-view { --tickwave-toolbar-top: var(--header); }
+.header-away tickwave-view { --tickwave-toolbar-top: none; }
 header .wrap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "brand nav face"; align-items: center; gap: 12px 26px; min-height: 60px; }
 .brand { grid-area: brand; display: flex; align-items: center; gap: 10px; text-decoration: none; font: 400 14px/1 var(--font-display); letter-spacing: .04em; white-space: nowrap; }
 .brand svg { width: 28px; height: 28px; }
