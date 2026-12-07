@@ -64,11 +64,14 @@ pub struct Capture {
     /// View → Keep values fitted: every trace fits the values in view, and no scale takes a
     /// gesture.
     fitted: bool,
-    /// What the graph drew last, for the timing log: the window, each trace's value range, where
-    /// the plot lies, and with the Measurements panel open, how many of its lines wait for a read
-    /// and how many it shows.
+    /// What the graph drew last, for the timing log: the window, each trace's value range and
+    /// where the plot lies.
     #[cfg(feature = "figures")]
-    pub drawn: String,
+    drawn: String,
+    /// With the Measurements panel open this frame, how many of its lines wait for a read and how
+    /// many it shows, for the timing log.
+    #[cfg(feature = "figures")]
+    reads: Option<(usize, usize)>,
 }
 
 fn analog(kind: ChannelKind) -> bool {
@@ -221,6 +224,8 @@ impl Capture {
             fitted: false,
             #[cfg(feature = "figures")]
             drawn: String::new(),
+            #[cfg(feature = "figures")]
+            reads: None,
         };
         if !recipe.analyses.is_empty() {
             capture.start_decode(ctx, recipe);
@@ -489,6 +494,15 @@ impl Capture {
         (self.order.iter().copied())
             .filter(|&index| kind(self.channels[index].kind))
             .collect()
+    }
+
+    /// This frame's line of the timing log: what the graph drew last, then the panel's reads.
+    #[cfg(feature = "figures")]
+    pub fn figures_line(&self) -> String {
+        match self.reads {
+            Some((waiting, lines)) => format!("{} ; {waiting} {lines}", self.drawn),
+            None => self.drawn.clone(),
+        }
     }
 
     /// Whether every trace keeps its values fitted (View → Keep values fitted).
@@ -844,9 +858,8 @@ impl Capture {
         });
         drop(shown);
         #[cfg(feature = "figures")]
-        if let Some((waiting, lines)) = read {
-            use std::fmt::Write as _;
-            let _ = write!(self.drawn, " ; {waiting} {lines}");
+        {
+            self.reads = read;
         }
         self.measurements = measurements;
     }
@@ -1913,6 +1926,36 @@ channels = ["I", "range", "under_range", "DIO0"]
         assert!(capture.cursors.ticks()[1].is_some(), "Enter placed B");
         assert!(copied(&capture).iter().any(|l| l.contains(WAITING)));
         assert_eq!(texts, [copied(&capture).join("\n")]);
+    }
+
+    /// The timing log's line gives the panel's reads once, after what the graph drew last, and
+    /// none with the panel shut. Frames that draw no graph, every channel hidden, keep the graph's
+    /// part and give their own reads.
+    #[cfg(feature = "figures")]
+    #[test]
+    fn the_figures_line_gives_the_panels_reads_once() {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1400.0, 1200.0);
+        let mut capture = energy(&ctx, size);
+        capture.measurements.open = true;
+        capture.state.selection = Some(0..96_000);
+        settled(&mut capture, &ctx, size);
+        let shown = capture.figures_line();
+        let parts: Vec<&str> = shown.split(" ; ").collect();
+        assert_eq!(parts.len(), 3, "{shown}");
+        capture.traces.clear();
+        capture.lanes.clear();
+        for _ in 0..3 {
+            drawn(&mut capture, &ctx, size, vec![]);
+        }
+        let hidden = capture.figures_line();
+        assert_eq!(
+            hidden.split(" ; ").collect::<Vec<_>>(),
+            [parts[0], parts[1], "0 1"]
+        );
+        capture.measurements.open = false;
+        drawn(&mut capture, &ctx, size, vec![]);
+        assert_eq!(capture.figures_line(), [parts[0], parts[1]].join(" ; "));
     }
 
     /// Every line of the readout is a polite live region, as the web view's readout is: each

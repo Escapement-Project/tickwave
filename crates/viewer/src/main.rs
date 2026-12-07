@@ -509,8 +509,12 @@ impl eframe::App for App {
         }
         #[cfg(feature = "figures")]
         if let Some(figures) = &mut self.figures {
-            let drawn = self.capture.as_ref().map_or("", |c| c.drawn.as_str());
-            figures.frame(began, frame.info().cpu_usage, drawn);
+            let drawn = self.capture.as_ref().map(Capture::figures_line);
+            figures.frame(
+                began,
+                frame.info().cpu_usage,
+                drawn.as_deref().unwrap_or(""),
+            );
         }
     }
 }
