@@ -1046,6 +1046,58 @@ channels = ["DIO0", "I", "range"]
         assert!(tops.is_sorted(), "{from_top:?} at {tops:?}");
     }
 
+    /// The Channels menu lists a stored view's traces in its order, then those it hides by index,
+    /// and its lanes the same way: energy viewed as P, DIO0, I and under_range, hiding V and
+    /// range.
+    #[test]
+    fn the_channels_menu_lists_a_stored_views_order_then_the_channels_it_hides() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = dir.path().join("view.toml");
+        fs::write(
+            &sidecar,
+            r#"format = "tickwave-annotations/1"
+recording_id = "blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326"
+
+[view]
+channels = ["P", "DIO0", "I", "under_range"]
+"#,
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1000.0, 700.0);
+        let mut capture = Capture::open(&ctx, fixture("energy.tickwave"), Some(sidecar)).unwrap();
+        assert_eq!(capture.annotation_failure(), None);
+        let names = |capture: &Capture, of: Vec<usize>| -> Vec<String> {
+            of.iter()
+                .map(|&c| capture.channels[c].name.clone())
+                .collect()
+        };
+        let traces = capture.traces.iter().map(|t| t.channel).collect();
+        assert_eq!(names(&capture, traces), ["P", "I"]);
+        assert_eq!(
+            names(&capture, capture.lanes.clone()),
+            ["DIO0", "under_range"]
+        );
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        for events in click(at(&nodes, "Channels").center()) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        let from_top = [
+            "Analog and derived traces",
+            "P",
+            "I",
+            "V",
+            "Digital lanes",
+            "DIO0",
+            "under_range",
+            "range",
+        ];
+        let tops: Vec<f32> = from_top.iter().map(|l| at(&nodes, l).top()).collect();
+        assert!(tops.is_sorted(), "{from_top:?} at {tops:?}");
+    }
+
     /// Home, with nothing in the graph focused, shows the whole capture and each trace's whole
     /// range, as on the focused plot; a text field with the focus keeps it.
     #[test]
