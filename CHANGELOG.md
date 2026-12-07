@@ -105,6 +105,10 @@ gaps, the readout says how many beside each channel's edge count and periods. Th
 `Recording::gap_ends` gives, and `PeriodCounter::gap` takes each in order with the edges.
 `Periods::gaps` holds the gaps a span meets.
 
+`tickwave verify`, `repair`, `recut` and `bundle` take a recording with thousands of gaps or breaks
+in one block, as the default block size gives a channel with many short losses, where they refused
+it.
+
 ## v0.2.0
 
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
