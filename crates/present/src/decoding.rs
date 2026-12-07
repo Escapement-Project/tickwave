@@ -155,7 +155,7 @@ struct ListChain {
 
 /// The window a view shows, on the axis, over a plot `width` points wide, its ticks
 /// `per_second` a second.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
     pub window: Range<i64>,
     pub width: f32,

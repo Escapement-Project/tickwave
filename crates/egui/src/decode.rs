@@ -364,6 +364,8 @@ fn work(
     }
     ctx.request_repaint();
     let mut repainted = Instant::now();
+    // Parked, the view repainted for where the worker left off, and nothing done since.
+    let mut idle = false;
     loop {
         while shared.wants.load(Ordering::Acquire) {
             std::thread::yield_now();
@@ -373,6 +375,8 @@ fn work(
         }
         let asked = (shared.asked.lock().unwrap_or_else(|e| e.into_inner())).take();
         let mut g = lock(shared);
+        // The view asks for its window every frame; only another window can need a new frame.
+        let moved = asked.as_ref().is_some_and(|a| g.shown.as_ref() != Some(a));
         if let Some(a) = &asked {
             g.shown = Some(a.clone());
         }
@@ -398,14 +402,19 @@ fn work(
         drop(g);
         if drawn {
             ctx.request_repaint();
-        } else if repainted.elapsed() >= options.repaint_every {
+        } else if ran && repainted.elapsed() >= options.repaint_every {
             ctx.request_repaint();
             repainted = Instant::now();
         }
         // Resolving a citation can enqueue a derive after the last runnable turn.
         if !ran && !drawn {
-            ctx.request_repaint();
+            if !idle || moved {
+                ctx.request_repaint();
+            }
+            idle = true;
             std::thread::park();
+        } else {
+            idle = false;
         }
     }
 }

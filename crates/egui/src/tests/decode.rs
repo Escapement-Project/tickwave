@@ -4439,3 +4439,62 @@ fn rebind_latency() {
     println!("to the window exact:    {}", quantiles(&mut settled));
     println!("to the pass's end:      {}", quantiles(&mut replayed));
 }
+
+/// Once its decode has drawn the window and finished, the graph asks for no more frames: the
+/// worker, woken by each frame's window, finds the same window and nothing to do, and asks for
+/// none, even after a pause longer than the pass's repaints are apart. Another window the decoded
+/// chain covers, which the worker has nothing more to run for, still gets one frame from it, to
+/// draw what the worker made of it.
+#[test]
+fn a_decoded_graph_at_rest_asks_for_no_frames() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut h = framed(2_000_000..2_100_000, false);
+    // On the harness's own context, so the worker's repaints reach it, counted by the thread
+    // that asks.
+    let ctx = h.ctx.clone();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let by_worker = Arc::clone(&asked);
+    ctx.set_repaint_observer(move |_| {
+        if std::thread::current().name() == Some("tickwave decode") {
+            by_worker.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    h.state_mut().viewer = Viewer::open(&ctx, &fixture()).unwrap();
+    h.state_mut().decode = decoding(&ctx, SWD);
+    let t = Instant::now();
+    loop {
+        h.step();
+        let drawn = {
+            let g = h.state().decode.lock();
+            matches!(&g.phase, Phase::Running(r) if r.chains[0].drawn.is_some())
+        };
+        if drawn && finished(&h.state().decode) {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "drawn");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // A frame apart, so a repaint the worker asks for lands before the next frame.
+    if let Err(e) = h.try_run_realtime() {
+        panic!("{e}");
+    }
+    let frame = Duration::from_secs_f32(1.0 / 60.0);
+    // The repaints the worker asks for after a frame `pause` after the last, waiting up to five
+    // seconds for `want` of them, then a frame more for any beyond.
+    let after = |h: &mut Harness<'_, Framed>, pause: Duration, want: usize| {
+        std::thread::sleep(pause);
+        asked.store(0, Ordering::Relaxed);
+        h.step();
+        let t = Instant::now();
+        while asked.load(Ordering::Relaxed) < want && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(frame);
+        asked.load(Ordering::Relaxed)
+    };
+    assert_eq!(after(&mut h, frame, 0), 0, "a frame at rest");
+    let pause = DecodeOptions::default().repaint_every + frame;
+    assert_eq!(after(&mut h, pause, 0), 0, "after a pause");
+    h.state_mut().state.window = Window::At(2_001_000..2_101_000);
+    assert_eq!(after(&mut h, frame, 1), 1, "another window");
+}
