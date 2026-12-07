@@ -42,11 +42,9 @@ pub struct Capture {
     steps: Vec<Ratio>,
     channels: Vec<ChannelInfo>,
     traces: Vec<TraceState>,
-    trace_order: Vec<usize>,
-    lane_order: Vec<usize>,
     lanes: Vec<usize>,
     /// Every channel, in the stored view's order and then the recording's: the graph's rows keep
-    /// it, analog and digital interleaved.
+    /// it, analog and digital interleaved, and the Channels menu lists each kind in it.
     order: Vec<usize>,
     sidecar: Option<Arc<Sidecar>>,
     annotation_problem: Option<String>,
@@ -135,64 +133,39 @@ impl Capture {
             Err(error) => (Viewer::open(ctx, &path), None, Some(error)),
         };
         let viewer = viewer.map_err(|error| error.to_string())?;
-        let (state, channels, traces, trace_order, lane_order, lanes, order) =
-            viewer.recording(|recording| {
-                let channels = recording.channels().to_vec();
-                let stored = recording.stored_view().ok().flatten();
-                let listed: Vec<_> = (0..channels.len()).collect();
-                let visible = stored
-                    .as_ref()
-                    .and_then(|view| view.channels.as_ref())
-                    .map_or_else(
-                        || listed.clone(),
-                        |names| {
-                            names
-                                .iter()
-                                .filter_map(|name| recording.channel(name))
-                                .collect()
-                        },
-                    );
-                let mut trace_order = Vec::new();
-                for index in visible.iter().copied().chain(0..channels.len()) {
-                    if analog(channels[index].kind) && !trace_order.contains(&index) {
-                        trace_order.push(index);
-                    }
-                }
-                let traces = trace_order
-                    .iter()
-                    .copied()
-                    .filter(|index| visible.contains(index))
-                    .map(TraceState::new)
-                    .collect();
-                let mut order = visible.clone();
-                order.extend(listed.iter().filter(|index| !visible.contains(index)));
-                let lanes: Vec<_> = visible
-                    .into_iter()
-                    .filter(|&index| lane(channels[index].kind))
-                    .collect();
-                let mut lane_order = lanes.clone();
-                lane_order.extend(
-                    listed
-                        .into_iter()
-                        .filter(|&index| lane(channels[index].kind) && !lanes.contains(&index)),
+        let (state, channels, traces, lanes, order) = viewer.recording(|recording| {
+            let channels = recording.channels().to_vec();
+            let stored = recording.stored_view().ok().flatten();
+            let listed: Vec<_> = (0..channels.len()).collect();
+            let visible = stored
+                .as_ref()
+                .and_then(|view| view.channels.as_ref())
+                .map_or_else(
+                    || listed.clone(),
+                    |names| {
+                        names
+                            .iter()
+                            .filter_map(|name| recording.channel(name))
+                            .collect()
+                    },
                 );
+            let mut order = visible.clone();
+            order.extend(listed.iter().filter(|index| !visible.contains(index)));
+            let traces = (visible.iter().copied())
+                .filter(|&index| analog(channels[index].kind))
+                .map(TraceState::new)
+                .collect();
+            let lanes = (visible.into_iter())
+                .filter(|&index| lane(channels[index].kind))
+                .collect();
 
-                let mut state = ViewState::default();
-                if let Some(view) = stored.filter(|view| view.start.is_some() || view.end.is_some())
-                {
-                    state.window =
-                        Window::At(view.start.unwrap_or(0)..view.end.unwrap_or(recording.length()));
-                }
-                (
-                    state,
-                    channels,
-                    traces,
-                    trace_order,
-                    lane_order,
-                    lanes,
-                    order,
-                )
-            });
+            let mut state = ViewState::default();
+            if let Some(view) = stored.filter(|view| view.start.is_some() || view.end.is_some()) {
+                state.window =
+                    Window::At(view.start.unwrap_or(0)..view.end.unwrap_or(recording.length()));
+            }
+            (state, channels, traces, lanes, order)
+        });
 
         let (recipe, decode_problem) = viewer.recording(|r| match r.analyses() {
             Ok((tables, mut problems)) => {
@@ -231,8 +204,6 @@ impl Capture {
             steps,
             channels,
             traces,
-            trace_order,
-            lane_order,
             lanes,
             order,
             sidecar,
@@ -352,9 +323,7 @@ impl Capture {
         self.measurements.keep_room(&previous.measurements);
         self.fitted = previous.fitted;
         self.traces.clone_from(&previous.traces);
-        self.trace_order.clone_from(&previous.trace_order);
         self.lanes.clone_from(&previous.lanes);
-        self.lane_order.clone_from(&previous.lane_order);
         self.order.clone_from(&previous.order);
         if let Some((decoder, _)) = &previous.decode {
             let recipe = decoder.recipe();
@@ -426,10 +395,10 @@ impl Capture {
             egui::ScrollArea::vertical()
                 .max_height(280.0)
                 .show(ui, |ui| {
-                    if !self.trace_order.is_empty() {
+                    let (trace_order, lane_order) = (self.ordered(analog), self.ordered(lane));
+                    if !trace_order.is_empty() {
                         ui.label("Analog and derived traces");
-                        self.traces = self
-                            .trace_order
+                        self.traces = trace_order
                             .iter()
                             .filter_map(|&index| {
                                 let shown = self.traces.iter().find(|row| row.channel == index);
@@ -441,15 +410,15 @@ impl Capture {
                             })
                             .collect();
                     }
-                    let mut shown: Vec<bool> = (self.lane_order.iter())
+                    let mut shown: Vec<bool> = (lane_order.iter())
                         .map(|index| self.lanes.contains(index))
                         .collect();
-                    let mut listed = !self.trace_order.is_empty();
+                    let mut listed = !trace_order.is_empty();
                     for (title, kind) in [
                         ("Digital lanes", ChannelKind::Digital),
                         ("Unavailable to this version", ChannelKind::Unavailable),
                     ] {
-                        let mut kept = (self.lane_order.iter().zip(&mut shown))
+                        let mut kept = (lane_order.iter().zip(&mut shown))
                             .filter(|(index, _)| self.channels[**index].kind == kind)
                             .peekable();
                         if kept.peek().is_none() {
@@ -464,7 +433,7 @@ impl Capture {
                             ui.checkbox(visible, &self.channels[index].name);
                         }
                     }
-                    self.lanes = (self.lane_order.iter().zip(shown))
+                    self.lanes = (lane_order.iter().zip(shown))
                         .filter_map(|(&index, visible)| visible.then_some(index))
                         .collect();
                 });
@@ -513,6 +482,13 @@ impl Capture {
                 self.keep_fitted(fitted);
             }
         });
+    }
+
+    /// The channels `kind` takes, in the rows' order.
+    fn ordered(&self, kind: fn(ChannelKind) -> bool) -> Vec<usize> {
+        (self.order.iter().copied())
+            .filter(|&index| kind(self.channels[index].kind))
+            .collect()
     }
 
     /// Whether every trace keeps its values fitted (View → Keep values fitted).
