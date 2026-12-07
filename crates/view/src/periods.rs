@@ -70,8 +70,9 @@ impl Recording {
     /// query thread, never a frame. The blocks are read a group at a time, a group held until its
     /// blocks hold `PIECE_EDGES` edges or more, so a span's edges are never joined. A span read
     /// as one group is counted twice from it; a longer one has its blocks read again for the
-    /// second pass. Blocks the cache holds are taken from it, and those decoded are not kept, so
-    /// a long span crowds out no view's blocks. Cancel is checked between blocks.
+    /// second pass, all but its last group's, which is held from the first: at most two groups at
+    /// once. Blocks the cache holds are taken from it, and those decoded are not kept, so a long
+    /// span crowds out no view's blocks. Cancel is checked between blocks.
     pub fn periods(
         &self,
         channel: usize,
@@ -116,10 +117,9 @@ impl Recording {
             .filter(|g| g.from < covered.end && covered.start < g.to)
             .copied()
             .collect();
-        let fresh = || Reading::new(cancel).keeping(false);
         let piece = limits.piece_edges;
         let (mut counter, mut rest) = (None, &ends[..]);
-        let held = self.pass(channel, &blocks, &covered, piece, fresh(), |b| {
+        let last = self.pass(channel, &blocks, &covered, piece, cancel, |b| {
             let c = counter.get_or_insert_with(|| {
                 let level = level_at(
                     b.start,
@@ -144,9 +144,10 @@ impl Recording {
         };
         rest.iter().for_each(|&(_, level)| counter.gap(level));
         if counter.fences() {
-            let first = held.unwrap_or_else(fresh);
             rest = &ends[..];
-            self.pass(channel, &blocks, &covered, piece, first, |b| {
+            // While `last` holds the first pass's last group, the second finds its blocks
+            // passing through the cache rather than decoding them again.
+            self.pass(channel, &blocks, &covered, piece, cancel, |b| {
                 rest = feed(
                     &mut counter,
                     &b.edges[b.lo..b.hi],
@@ -155,6 +156,7 @@ impl Recording {
                 )
                 .as_slice();
             })?;
+            drop(last);
             rest.iter().for_each(|&(_, level)| counter.gap(level));
         }
         Ok(Periods {
@@ -199,21 +201,23 @@ impl Recording {
     }
 
     /// One pass over the edges of `blocks` in `covered`, in order, each block given to `each`.
-    /// A group of blocks is read through one reading, `first` the first group's, which holds them
-    /// until they hold `piece` edges or more, then lets them go. Where the pass read one group
-    /// alone, it gives back its reading, holding every block.
+    /// A group of blocks is read through one reading, which holds them until they hold `piece`
+    /// edges or more, then lets them go. Gives back the last group's reading, holding its blocks.
     fn pass<'c>(
         &self,
         channel: usize,
         blocks: &[BlockAt],
         covered: &Range<i64>,
         piece: usize,
-        first: Reading<'c>,
+        cancel: &'c AtomicBool,
         mut each: impl FnMut(BlockEdges<'_>),
-    ) -> Result<Option<Reading<'c>>, Error> {
-        let cancel = first.cancel;
-        let (mut reading, mut holds, mut alone) = (first, 0, true);
+    ) -> Result<Reading<'c>, Error> {
+        let fresh = || Reading::new(cancel).keeping(false);
+        let (mut reading, mut holds) = (fresh(), 0);
         for at in blocks {
+            if holds >= piece {
+                (reading, holds) = (fresh(), 0);
+            }
             let block = self.block(&reading, channel, at)?;
             let BlockChannel::Digital { initial, edges, .. } = &block.data else {
                 return Err(Error::NoChannel(channel));
@@ -228,11 +232,8 @@ impl Recording {
                 hi,
             });
             holds += edges.len();
-            if holds >= piece {
-                (reading, holds, alone) = (Reading::new(cancel).keeping(false), 0, false);
-            }
         }
-        Ok(alone.then_some(reading))
+        Ok(reading)
     }
 }
 
@@ -363,8 +364,12 @@ mod tests {
         assert_eq!(periods(&rec, 0, 0..1, Limits::default()).stats, None);
     }
 
+    /// SWCLK's eight blocks hold 2,039, 2,040, 2,043, 2,046, 2,046, 2,046, 2,044 and 982 edges.
+    /// In pieces of 4,100 edges they make groups of blocks 0 to 2, 3 to 5, and 6 and 7, so the
+    /// second pass reads the six before the last group again; in pieces of one edge, a group a
+    /// block, the seven before the last.
     #[test]
-    fn a_span_read_as_one_group_is_read_once_and_a_longer_one_again_for_the_second_pass() {
+    fn a_span_read_as_one_group_is_read_once_and_a_longer_one_again_but_its_last_group() {
         let file = fixture("identify-swd.4k.tickwave");
         let counted = Arc::new(Counted {
             bytes: file.clone(),
@@ -383,8 +388,8 @@ mod tests {
             counted.of(&frames)
         };
         assert_eq!(reads(PIECE_EDGES), 8);
-        assert_eq!(reads(4_100), 16);
-        assert_eq!(reads(1), 16);
+        assert_eq!(reads(4_100), 8 + 6);
+        assert_eq!(reads(1), 8 + 7);
     }
 
     #[test]
