@@ -16,19 +16,26 @@ refuse such a sidecar.
 
 `tickwave-viewer` is a desktop app that opens a finished recording. Its analog, derived and digital
 channels share one time axis, each trace on its own scale. A and B cursors snap to a digital lane's
-edges, and Measurements reads every shown channel at them. A screen reader announces A, B and Δt as
-they change. It reads the sidecar beside the recording, or one you open: its annotations, to search,
-step through, edit and save, or to bundle into a copy of the recording; and its decoders, with their
-tracks and the Selected, List and Text panel, whose contents it can save. `--at` opens it at an
-annotation or a decoded item, and `--window` at a span. `tickwave open --native` starts it from the
-command line. It wears day or night as the desktop is set, holds still when the desktop asks for
-reduced motion, and keeps drawing while a file dialog is open.
+edges, and Δt gives the rate a period that long makes. Measurements reads every shown channel at the
+cursors and each digital lane's periods between them. Over a selected span it gives each digital
+lane's edges, the periods of the lane you choose, and each trace's samples, least, mean, greatest
+and integral, charge or energy where the unit makes one. A span holding a gap in a lane says so.
+Copy copies the readout's lines. A screen reader announces A, B, Δt and each measurement as they
+change. It reads the sidecar beside the recording, or one you open: its annotations, to search, step
+through, edit and save, or to bundle into a copy of the recording; and its decoders, with their
+tracks and the Selected, List and Text panel, whose contents it can save. Where the recording's
+decode record doesn't give a decoder's results, a line above the plot says why and how far decoding
+has come. `--at` opens it at an annotation or a decoded item, and `--window` at a span.
+`tickwave open --native` starts it from the command line. It wears day or night as the desktop is
+set, holds still when the desktop asks for reduced motion, and keeps drawing while a file dialog is
+open.
 
 The native renderer draws several analog or derived traces on one time axis with `Graph::traces`,
 each keeping its own scale, and places A and B cursors with `Graph::cursors`. Its decode view
 selects a decoded item by citation, and its side panel offers the host its List, Text and selected
-item to save. Its `face` feature adds `Palette::from(&Face)`, the graph in the Escapement Project's
-desktop face.
+item to save. `Decode::record_line` gives the line on the decode record that a view shows above its
+plot. Its `face` feature adds `Palette::from(&Face)`, the graph in the Escapement Project's desktop
+face.
 
 The native renderer's graph takes the web view's gestures. The wheel over the plot or a decode's
 tracks zooms time, and Shift with it or a sideways swipe moves along it, as a drag does, held inside

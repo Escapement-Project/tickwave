@@ -148,12 +148,23 @@ Click the waveform to place cursor A, then click again to place B. A third
 click starts a new pair. A click on a digital lane snaps to a nearby transition on that
 lane. With the plot focused, Enter places A, then B, at the middle of the window, and Shift and
 Enter moves B there; with decoders, Enter selects the decoded item under A. Read A, B and their time
-delta below the plot. Use Clear or press Escape with the plot focused to remove the cursors and
-selection.
+delta below the plot, with the rate one period that long makes. Use Clear or press Escape with the
+plot focused to remove the cursors and selection.
 
 Open Measurements below the plot to read the visible channels at the cursors. Analog
 and derived traces show the recorded values at A and B and the difference, B − A.
-Digital lanes show the pulse at A. A dash means there is no value at that position.
+Digital lanes show the pulse at A. A dash means there is no value at that position. With B placed
+too, each digital lane gets a line of its periods from A to B: how many, the shortest, the median
+and the longest, and the clock they make.
+
+Select a span and Measurements gives its start, end and length, each digital lane's edges in it,
+and the periods of the lane chosen beside Periods of, the first lane until you choose another. Each
+analog or derived trace gets its samples in the span, their least, mean and greatest value, and
+their integral over time: charge from a current, energy from a power. A lane whose level isn't known
+somewhere in the span, in a gap, says how many gaps the span holds, since its counts and periods
+leave them out. A figure still being read shows "…". The panel stays as tall as its lines have
+made it until you close the capture, up to almost half the window, and scrolls past that. Copy,
+beside Clear, copies every line the readout shows.
 
 The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the
 capture, including its JSONL files and stored starting view. Use Open annotations or
@@ -167,7 +178,9 @@ Save a copy can write the sidecar with its included files or make a new `.tickwa
 with the sidecar built in.
 
 Decoder settings from the active sidecar open with the capture. Use Decoders to add an
-analysis. Select a decoded item in its track to inspect it in the Selected, List and Text panel.
+analysis. Where the capture's decode record doesn't give an analysis, a line above the plot says
+which one decodes from the start, how far it has come and why; point at it for the record's own
+words. Select a decoded item in its track to inspect it in the Selected, List and Text panel.
 Double-click it to zoom to it.
 Choose A to B in List to see decoded items between the cursors.
 Each tab's menu can save the same data it copies. List and Text save TSV files, and

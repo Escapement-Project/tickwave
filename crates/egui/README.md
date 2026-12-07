@@ -467,7 +467,10 @@ from it at once: zoomed out each row's density overview, and its summaries, such
 and groups. A chain the record gives whole runs no forward pass, and `Decode::progress` says it has
 finished. Its windows are decoded from the record's checkpoints, each fetched from the file as a
 window needs it, and are never provisional. A chain the record doesn't give, stale or broken,
-decodes as it would without one.
+decodes as it would without one. `Decode::record_line` gives the line a view shows above its plot
+while that happens: `said` in plain words, which analysis decodes from the start, how far it has
+come and why the record doesn't give it, and `worker` in the record's own terms, for a tooltip.
+None where the record gives every analysis.
 
 The sidecar's aliases of decoded items are markers, drawn with the recording's own and their labels
 in the same rows. The decode reads them from the recording its open function returns: a sidecar
