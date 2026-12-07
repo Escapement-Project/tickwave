@@ -166,7 +166,7 @@ and now: the trace and the lanes stop where the data does. A finished recording 
   declares none has no key and no room for one.
 - At the time axis's right end, while the recording is being written, a Live toggle: filled in
   ink while the window follows, outlined while it doesn't, in one place and one size either way.
-  A press, or Space or Enter while it has the focus, stops following at the window drawn, or
+  A click, or Space or Enter while it has the focus, stops following at the window drawn, or
   follows again at its span. It shows a followed window the host sets from the next frame, and
   makes the response `changed()` when it toggles. AccessKit reads it as a toggled button.
 - Near a marker's line, over the plot and the lanes, the pointer reads the marker: its time at
@@ -262,7 +262,12 @@ do. Shift with the wheel, a sideways swipe and a drag move along time. A decode'
 graph (`Graph::decoded`) take the wheel as the plot does. Zooming out stops at the whole recording,
 and never narrows a window the host set wider than it. Over the names column, left of the plot and
 the tracks, the graph leaves the wheel in the `Ui`'s input, so a scroll area around the graph
-scrolls there; a value scale in it is the exception (below). With `select_mode`, a drag selects.
+scrolls there; a value scale in it is the exception (below).
+
+A drag along the time axis, or a Shift-drag on the plot's traces and lanes, selects the span it
+crosses, as the web view's do, and so does any drag with `select_mode`. A click on the axis places
+no cursor: for two seconds the plot says how to select. A press on the Live toggle stays the
+toggle's, so a drag from it selects nothing and moves nothing.
 
 The wheel zooms at once. For a graph inside a scrolling area, `Graph::wheel_after_press(true)` takes
 the web view's rule instead: the wheel zooms once the reader has pressed in the graph or its

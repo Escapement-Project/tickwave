@@ -42,6 +42,10 @@ names column the graph leaves the wheel to the host, and `Shown::scales` says wh
 area. In `tickwave-viewer`, the wheel over the lanes' and tracks' names scrolls rows that run past
 the window.
 
+The native renderer's graph selects a span as the web view does: drag along the time axis, or
+Shift-drag on the plot. A click on the axis says so, and places no cursor. A drag that starts on the
+Live toggle does nothing.
+
 A focused plot in the native renderer takes the web view's keys. ← and → glide along time, ↑ ↓ + −
 zoom, and Home shows the whole recording with each trace at its whole range; each step eases as
 `Graph::motion` says, and jumps where the graph's frames are slow. Enter places cursor A, then B, at

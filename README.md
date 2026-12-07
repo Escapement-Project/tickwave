@@ -131,7 +131,10 @@ or half with Shift; ↑ and ↓, or + and −, zoom; Home shows the whole record
 range. Tab brings up a hint naming them. Home does the same with nothing in the plot focused, and
 the View menu holds Fit the whole capture, Zoom in and Zoom out.
 
-Click the waveform or time axis to place cursor A, then click again to place B. A third
+Drag along the time axis, or Shift-drag on the plot, to select a span. With Select on in the
+toolbar, any drag on the plot selects. A click on the time axis shows how.
+
+Click the waveform to place cursor A, then click again to place B. A third
 click starts a new pair. A click on a digital lane snaps to a nearby transition on that
 lane. With the plot focused, Enter places A, then B, at the middle of the window, and Shift and
 Enter moves B there; with decoders, Enter selects the decoded item under A. Read A, B and their time
