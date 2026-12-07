@@ -9,6 +9,7 @@
 
 use crate::dialog::{Configured, Dialog, DialogState, Stack};
 use crate::graph::{self as graphs, CitedLook, CitedMarker, DecodedPaint, EASE, Graph, Shown};
+use crate::keyboard;
 use crate::palette::{Palette, mix};
 use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans, Tab};
 use crate::state::Window;
@@ -1607,12 +1608,21 @@ fn name_controls(
     } else if g.hovered() && !alone {
         ctx.set_cursor_icon(CursorIcon::Grab);
     }
-    g.on_hover_text(match alone {
-        true => format!(
-            "Nothing to move {label} among: no other decoder reads {}",
-            among.reads
-        ),
-        false => format!("Move {label}: drag it up or down, or press ↑ or ↓"),
+    g.on_hover_ui(|ui| {
+        // As `on_hover_text` lays a tooltip out, in the font its words take.
+        ui.set_max_width(ui.spacing().tooltip_width);
+        let font = egui::FontSelection::Default.resolve(ui.style());
+        let said = match (alone, keyboard::draws_arrows(ui, &font)) {
+            (true, _) => format!(
+                "Nothing to move {label} among: no other decoder reads {}",
+                among.reads
+            ),
+            (false, true) => format!("Move {label}: drag it up or down, or press ↑ or ↓"),
+            (false, false) => {
+                format!("Move {label}: drag it up or down, or press the up or down arrow")
+            }
+        };
+        ui.label(said);
     });
     let more_rect = inset(Rect::from_min_max(
         pos2(more_left, row.top()),

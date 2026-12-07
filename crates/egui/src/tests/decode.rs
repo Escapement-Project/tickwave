@@ -3166,6 +3166,42 @@ fn let_go(h: &mut Harness<'_, Configuring>, at: egui::Pos2) {
     h.step();
 }
 
+/// The clock's grip, which moves among the wire analyses, hovered: what its tooltip says.
+fn grip_said(face: bool) -> Harness<'static, Configuring> {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
+    #[cfg(feature = "face")]
+    if face {
+        escapement_tickwave_desktop::install(&h.ctx);
+    }
+    #[cfg(not(feature = "face"))]
+    let _ = face;
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    h.get(by().label("Clock").role(Role::Button)).focus();
+    h.run_steps(2);
+    let grip = h.get_by_label("Move Clock").rect();
+    h.hover_at(grip.center());
+    h.run_steps(4);
+    h
+}
+
+/// On egui's own fonts, which lack the arrows, a grip's tooltip names its keys in words.
+#[test]
+fn a_grips_tooltip_names_its_keys_in_words_where_the_font_lacks_arrows() {
+    let h = grip_said(false);
+    h.get_by_label("Move Clock: drag it up or down, or press the up or down arrow");
+}
+
+/// In the desktop face, whose fonts draw the arrows, a grip's tooltip names its keys by them.
+#[cfg(feature = "face")]
+#[test]
+fn in_the_desktop_face_a_grips_tooltip_names_its_keys_by_arrows() {
+    let h = grip_said(true);
+    h.get_by_label("Move Clock: drag it up or down, or press ↑ or ↓");
+}
+
 /// A track alone among those reading what it reads, SWD among the wire analyses or its sessions
 /// among SWD's readers, has its grip disabled, saying why on hover, with no grab cursor; a drag of
 /// it moves and fades nothing.

@@ -19,6 +19,7 @@ use escapement_tickwave_view::{Drawn, MarkerCursor, MarkerQuery, Resolution};
 
 use crate::cursors::Cursors;
 use crate::draw::{self, Trace};
+use crate::keyboard;
 use crate::palette::Palette;
 use crate::probe::{self, Probed, REST, Reading};
 use crate::state::{ViewState, Window, Y};
@@ -583,6 +584,9 @@ struct Memory {
     /// frame at 60 Hz, an ease ends at once.
     costs: [f64; 3],
     hint: Option<Hint>,
+    /// The plot had the focus at the end of the last frame: a host may give it the focus between
+    /// frames, or after drawing the graph, where egui reports no gain.
+    focused: bool,
     /// A press in the graph since the pointer came onto it: the plain wheel zooms where the host
     /// asked for `wheel_after_press`.
     armed: bool,
@@ -721,9 +725,14 @@ fn resolution(facts: &Facts, channel: usize) -> Option<f64> {
 }
 
 /// Channel `channel`'s whole range, from its columns over the extent in the answer held, the
-/// strip's or a fallback's: their least and greatest values out to round steps, as the web view's
-/// `wholeRange` gives them. None until they hold a value.
-fn whole_range(held: &Held, channel: usize, resolution: Option<f64>) -> Option<(f64, f64)> {
+/// strip's or a fallback's: their least and greatest values, reaching zero with `include_zero`,
+/// out to round steps, as the web view's `wholeRange` gives them. None until they hold a value.
+fn whole_range(
+    held: &Held,
+    channel: usize,
+    resolution: Option<f64>,
+    include_zero: bool,
+) -> Option<(f64, f64)> {
     let (request, answer) = (&held.request, &held.answer);
     let over = match request.strip {
         Some((c, _)) if c == channel => answer.strip.as_ref(),
@@ -748,6 +757,10 @@ fn whole_range(held: &Held, channel: usize, resolution: Option<f64>) -> Option<(
     if lo > hi {
         return None;
     }
+    let (lo, hi) = match include_zero {
+        true => (lo.min(0.0), hi.max(0.0)),
+        false => (lo, hi),
+    };
     let spread = if hi > lo {
         hi - lo
     } else {
@@ -1149,8 +1162,7 @@ impl Graph<'_> {
     ) -> Scale {
         let trace = &traces[row];
         let (drawn, fit) = self.trace_range(row, trace, view, layout, facts, shown);
-        let whole =
-            held.and_then(|h| whole_range(h, trace.channel, resolution(facts, trace.channel)));
+        let whole = held.and_then(|h| self.whole(h, facts, trace.channel));
         let (now, fixed) = match self.y_of(row) {
             Y::Fixed { low, high } => (ordered((low, high)), true),
             Y::Fit => (drawn, false),
@@ -1350,13 +1362,22 @@ impl Graph<'_> {
     }
 
     /// The whole recording, followed, and each trace's channel's whole range where the answer held
-    /// gives it, else its fit.
+    /// gives it, else its fit. While the recording is being written, each trace fits instead: the
+    /// window is the whole recording, so the fit covers it and grows with it.
     fn fit(&mut self, traces: &[draw::TraceRow<'_>], facts: &Facts, held: Option<&Held>) {
         self.state.window = Window::Follow { span: i64::MAX };
         for (row, t) in traces.iter().enumerate() {
-            let whole = held.and_then(|h| whole_range(h, t.channel, resolution(facts, t.channel)));
+            let whole = held
+                .filter(|_| !facts.live)
+                .and_then(|h| self.whole(h, facts, t.channel));
             *self.scale(row) = whole.map_or(Y::Fit, |(low, high)| Y::Fixed { low, high });
         }
+    }
+
+    /// Channel `channel`'s whole range from the answer held, reaching zero where the graph
+    /// includes zero (`include_zero`).
+    fn whole(&self, held: &Held, facts: &Facts, channel: usize) -> Option<(f64, f64)> {
+        whole_range(held, channel, resolution(facts, channel), self.include_zero)
     }
 
     fn set_scale(&mut self, row: usize, r: ValueRange) {
@@ -1577,20 +1598,22 @@ impl Widget for Graph<'_> {
                 response.mark_changed();
             }
         }
-        let said = self.keys_said();
-        // Taken by the keyboard: Tab, or a screen reader, and no pointer button at work.
-        let by_pointer = ui
-            .input(|i| i.pointer.any_down() || i.pointer.any_pressed() || i.pointer.any_released());
-        if response.gained_focus() && !by_pointer {
+        // Called every frame, so the input is watched from the graph's first frame on.
+        let keyboard = keyboard::keyboard_last(ui.ctx());
+        let gained = response.has_focus() && !memory.focused;
+        memory.focused = response.has_focus();
+        if gained && keyboard {
             memory.hint = Some(Hint {
-                text: said.clone(),
+                text: self.keys_said(keyboard::draws_arrows(ui, &self.palette.labels)),
                 keys: true,
                 since: time,
                 until: time + KEYS_SHOWN,
             });
         }
-        response
-            .widget_info(|| WidgetInfo::labeled(egui::Role::Group, true, format!("Plot. {said}")));
+        response.widget_info(|| {
+            let said = self.keys_said(true);
+            WidgetInfo::labeled(egui::Role::Group, true, format!("Plot. {said}"))
+        });
         for (i, trace) in traces.iter_mut().enumerate() {
             trace.y = self
                 .trace_range(i, trace, &view, &layout, &facts, memory.shown.as_ref())
@@ -1898,9 +1921,13 @@ impl Graph<'_> {
     }
 
     /// The keys the plot takes, as its hint and its accessible name say them: Enter and Escape only
-    /// where the host gave it cursors, or Enter where it selects a decoded item.
-    fn keys_said(&self) -> String {
-        let mut said = String::from("← → pan, ↑ ↓ zoom, Home fits");
+    /// where the host gave it cursors, or Enter where it selects a decoded item; the arrows drawn
+    /// as arrows where `arrows`, else in words.
+    fn keys_said(&self, arrows: bool) -> String {
+        let mut said = String::from(match arrows {
+            true => "← → pan, ↑ ↓ zoom, Home fits",
+            false => "left and right arrows pan, up and down zoom, Home fits",
+        });
         if self.cursors.is_some() {
             said.push_str(", Enter places a cursor, Esc clears");
         } else if self.items_on_enter {

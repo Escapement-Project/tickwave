@@ -8,7 +8,7 @@ use egui::{Key, Modifiers, Pos2, vec2};
 use egui_kittest::kittest::Queryable as _;
 
 use super::*;
-use crate::{Cursors, Window, Y};
+use crate::{Cursors, TraceState, Window, Y};
 
 const SHOWN: Range<i64> = 5 * SECOND..10 * SECOND;
 const SPAN: i64 = SHOWN.end - SHOWN.start;
@@ -187,6 +187,72 @@ fn home_on_the_focused_plot_shows_the_whole_recording_and_each_traces_whole_rang
     );
 }
 
+/// Home's whole range, the plot's and a scale's, reaches zero where the graph includes zero: the
+/// fixture's V, a steady 3.3 V, from 0 out to round steps, 0 to 4 V. Without zero it stays by
+/// 3.3 V.
+#[test]
+fn homes_whole_range_reaches_zero_where_the_graph_includes_it() {
+    let v = |h: &Harness<'_, Host>| match h.state().traces[0].y {
+        Y::Fixed { low, high } => (low, high),
+        Y::Fit => panic!("the whole range"),
+    };
+    for (include_zero, via_scale) in [(true, false), (true, true), (false, false)] {
+        let (mut h, _gate) = showing(fixture().write(), at(SHOWN), true);
+        h.state_mut().traces = [0, I].map(TraceState::new).into();
+        h.state_mut().include_zero = include_zero;
+        wait(&mut h);
+        match via_scale {
+            true => h.get_by_label_contains("Scale of V").focus(),
+            false => h.get_by_label_contains("Plot.").focus(),
+        }
+        h.run_steps(2);
+        key(&mut h, Modifiers::NONE, Key::Home);
+        let (low, high) = v(&h);
+        let row = (include_zero, via_scale);
+        if include_zero {
+            assert!(
+                low.abs() < 1e-12 && (high - 4.0).abs() < 1e-12,
+                "{row:?}: {low}..{high}"
+            );
+        } else {
+            assert!(
+                low > 3.0 && (high - 3.3).abs() < 1e-9,
+                "{row:?}: {low}..{high}"
+            );
+        }
+    }
+}
+
+/// While the recording is being written, Home on the plot shows the whole recording and leaves
+/// each trace to fit it, so the trace grows with it; a focused scale's Home still fixes its range.
+#[test]
+fn home_while_recording_leaves_each_trace_to_fit_and_a_scales_home_fixes_it() {
+    let mut live = super::live::Live::new(Capture::new(1000, 10_000, noisy));
+    let snapshot = live.write(4000);
+    let mut h = harness(ViewState {
+        window: Window::Follow { span: SECOND },
+        y: Y::Fixed {
+            low: 0.0,
+            high: 1.0,
+        },
+        ..ViewState::default()
+    });
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    followed(&mut h, 4 * SECOND);
+    focus_plot(&mut h);
+    key(&mut h, Modifiers::NONE, Key::Home);
+    assert_eq!(h.state().state.window, Window::Follow { span: i64::MAX });
+    assert_eq!(h.state().state.y, Y::Fit);
+    h.get_by_label_contains("Scale of I").focus();
+    h.run_steps(2);
+    key(&mut h, Modifiers::NONE, Key::Home);
+    assert!(
+        matches!(h.state().state.y, Y::Fixed { .. }),
+        "{:?}",
+        h.state().state.y
+    );
+}
+
 /// The host presses a key for the reader, as a menu item does: the plot takes it without the
 /// focus.
 #[test]
@@ -304,6 +370,83 @@ fn the_keys_hint_shows_on_the_keyboards_focus_not_a_clicks() {
     assert_eq!(hint(&h), None, "a click");
 
     let (mut h, _gate) = shown(false);
+    key(&mut h, Modifiers::NONE, Key::Tab);
+    assert_eq!(hint(&h).as_deref(), Some("← → pan, ↑ ↓ zoom, Home fits"));
+}
+
+/// Where the host moves the focus to the plot frames after the last input, the hint follows that
+/// input: it shows after a key press, and not after a pointer press.
+#[test]
+fn the_keys_hint_follows_the_last_input_whichever_frame_the_focus_moves_in() {
+    let (mut h, _gate) = shown(false);
+    let focus = |h: &mut Harness<'_, Host>| {
+        let id = h.state().id.expect("a graph");
+        h.ctx.memory_mut(|m| m.request_focus(id));
+        h.run_steps(2);
+    };
+    key(&mut h, Modifiers::NONE, Key::Space);
+    h.run_steps(3);
+    focus(&mut h);
+    assert!(hint(&h).is_some(), "after a key press");
+    h.ctx
+        .memory_mut(|m| m.surrender_focus(h.state().id.unwrap()));
+    h.run_steps(60 * 6);
+    assert_eq!(hint(&h), None);
+    let off = plot(&h).center();
+    h.event(egui::Event::PointerButton {
+        pos: off,
+        button: egui::PointerButton::Secondary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(3);
+    focus(&mut h);
+    assert_eq!(hint(&h), None, "after a pointer press");
+}
+
+/// A graph whose first focus comes from a click shows no hint: it watches the input from its first
+/// frame on.
+#[test]
+fn a_first_focus_by_a_click_shows_no_hint() {
+    let (mut h, _gate) = shown(false);
+    let p = plot(&h).center();
+    h.event(egui::Event::PointerMoved(p));
+    h.step();
+    button(&mut h, p, true);
+    button(&mut h, p, false);
+    h.step();
+    assert!(h.get_by_label_contains("Plot.").is_focused());
+    assert_eq!(hint(&h), None);
+}
+
+/// Where the hint's font lacks the arrows, as egui's own proportional fonts do, it names them in
+/// words.
+#[test]
+fn the_keys_hint_says_the_arrows_in_words_where_its_font_lacks_them() {
+    let (mut h, _gate) = shown(false);
+    h.state_mut().palette.labels = egui::FontId::proportional(11.0);
+    let lacks = |h: &Harness<'_, Host>| {
+        !h.ctx
+            .fonts_mut(|f| f.has_glyphs(&egui::FontId::proportional(11.0), "←→↑↓"))
+    };
+    assert!(lacks(&h), "egui's proportional fonts draw the arrows");
+    key(&mut h, Modifiers::NONE, Key::Tab);
+    let said = texts(&h).into_iter().map(|(t, _)| t);
+    let said: Vec<String> = said.filter(|t| t.ends_with("Home fits")).collect();
+    assert_eq!(
+        said,
+        ["left and right arrows pan, up and down zoom, Home fits"]
+    );
+}
+
+/// In the desktop face, whose fonts draw the arrows, the hint names the keys by them.
+#[cfg(feature = "face")]
+#[test]
+fn in_the_desktop_face_the_keys_hint_draws_its_arrows() {
+    let (mut h, _gate) = shown(false);
+    escapement_tickwave_desktop::install(&h.ctx);
+    h.state_mut().palette = Palette::from(&escapement_tickwave_desktop::NIGHT);
+    h.run_steps(2);
     key(&mut h, Modifiers::NONE, Key::Tab);
     assert_eq!(hint(&h).as_deref(), Some("← → pan, ↑ ↓ zoom, Home fits"));
 }

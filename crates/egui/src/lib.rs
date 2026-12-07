@@ -16,6 +16,7 @@ mod decode;
 mod dialog;
 mod draw;
 mod graph;
+mod keyboard;
 mod palette;
 #[cfg(feature = "decode")]
 pub mod panel;
