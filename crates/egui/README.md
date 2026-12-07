@@ -326,6 +326,15 @@ A trace's value scale, beside it in the names column, zooms and moves its values
   middle; Enter fits it to the values in view; and Home shows the channel's whole range. A key held
   with Alt, Ctrl or Cmd is left to the host.
 
+`Graph::value_gestures(false)` turns all of that off, for a host whose values stay fitted. No scale
+then takes the wheel, a pinch, a drag, a double click or a key, and none is a Tab stop: the wheel
+over a scale is left in the `Ui`'s input, as over the rest of the names column, and `Shown::scales`
+lists none. A drag on the plot moves time alone, and Home, on the plot or pressed by the host, shows
+the whole recording and leaves each trace's `Y` as it is. A trace's values change only as the host
+sets them. Each scale keeps its labels, and its AccessKit node names its range and no keys. The
+switch holds for the frame the graph is built in and nothing keeps it, so a host that turns it off
+once a gesture fits a trace takes no gesture from the next frame.
+
 A channel's whole range is its least and greatest values over the recording, reaching zero where the
 graph has `include_zero(true)`, out to round steps, as the web view gives it. A scale keeps its
 middle inside that range, zooms out to four times it, and zooms in no further than four steps of the

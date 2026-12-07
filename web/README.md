@@ -328,6 +328,7 @@ check can tell a match from a view whose footer never came.
 | `open` | open the view |
 | `series` | a series name, such as `verge`: the traces take `--series-verge`. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
 | `download` | a Download control in the summary: a link to the recording, or, with `annotations`, a button that lists the recording and its sidecar's files to download (below) |
+| `values` | `fit`: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Each scale's labels take the room of the widest label their unit can take, so the names column holds still. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows |
 | `shaping` | shape the recording, as the Open page's converter does: a grip at each row's name moves its channel in time (sideways) or among the rows (up or down), and bars at its data's ends trim it. A move up or down rewrites `channels`. A group's head has a grip that moves the whole group in time (see `groups`): an edge of it lands on another group's within 6 pixels as it moves and within 24 when it is let go, unless Alt is held; it says the group's alignment beside the pointer; and held at the plot's edge, or past it, it scrolls the window that way at a plot's width a second. A derived channel has no grip or bars: it moves and trims with its first operand. An annotation on one channel is drawn moved with it. Without it, there are no grips or bars, and no room kept for them |
 
 Times in attributes are a decimal with a unit (`s`, `ms`, `us`, `ns`, `ps`), or a whole number of
@@ -387,7 +388,7 @@ Over an analog row's scale, Ctrl or Cmd with the wheel, or two fingers, zoom its
 pointer instead. A drag moves them, and a double click fits them to the values in view. A scale
 takes the focus, and then up and down move it, plus and minus zoom it, Enter fits it and Home shows
 its whole range. Once a row's values are zoomed in, a drag over its traces with a mouse or a pen
-moves them too, as well as along the capture.
+moves them too, as well as along the capture. With `values="fit"`, a scale takes none of these.
 
 An analog row's whole range is the least and greatest value in its channel's coarsest overview,
 which are those of all its samples, so the row reads that overview first. The plot draws nothing
@@ -722,6 +723,7 @@ them all, and it goes back beside the buttons as the room does.
 | `cursors` | cursors A and B, `{a, b}` in ticks; null where one is not placed |
 | `selection` | the selected span, `{start, end}` in ticks, or null |
 | `shaping` | the attribute, as a boolean |
+| `values` | the attribute, or null; setting null removes it |
 | `shape` | each channel's shape, by its name: `offset`, the ticks it is moved by, and `keep`, the part of its own data kept (`{from, to}` in its ticks before the move), or null for all of it. A group's alignment is not in the offset. Setting it moves and trims the channels it names. Nothing changes the recording |
 | `groups` | channels that belong together, such as the recordings of a merge: `[{name, channels}]`, the channels by name. Each group's rows sit under a head row with its name. While the view shapes, a channel's grip moves its row only among its own group's rows |
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |

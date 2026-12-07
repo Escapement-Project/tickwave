@@ -230,6 +230,10 @@ An analog row's scale, the values at its left, zooms and moves on its own.
 - **Keys.** With the scale focused, the up and down arrows move it, with Shift for bigger steps,
   and plus and minus zoom it. Enter fits it to the values in view, and Home shows its whole range.
 
+A page can keep its values fitted instead. Then each scale fits the values in view and follows them
+as you move along the capture, and none of the above moves it. A drag over the traces moves along
+the capture only, and Fit shows the whole capture with the values still fitted.
+
 ### How the scale starts
 
 A scale zooms in no further than four steps of the instrument's resolution.

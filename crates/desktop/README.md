@@ -31,9 +31,13 @@ role.
 window runs. winit reports no system theme on Linux, so there the first reads the XDG portal's
 colour scheme; elsewhere egui follows the system's theme itself. A `KeptFace` wears what the user
 chose, Desktop, Day or Night, and keeps the choice as the `face` key of a JSON file the app names,
-leaving the file's other keys, so the file can hold the app's other settings too. Call its `wear`
-once a frame. While the desktop asks for reduced motion, egui's own animations finish at once, and
-`motion(ctx)` is false, for the app's own animations and the renderer's `Graph::motion`.
+leaving the file's other keys, so the file can hold the app's other settings too. The app keeps its
+own settings there with `kept` and `keep`, which read and write the keys a serde type names. `keep`
+makes the file and its folder where there are none, leaves a file that isn't a JSON object as it is,
+and writes a new file beside the old one and renames it into place, so a crash while it writes
+leaves the old file whole. Call `KeptFace`'s `wear` once a frame. While the desktop asks for reduced
+motion, egui's own animations finish at once, and `motion(ctx)` is false, for the app's own
+animations and the renderer's `Graph::motion`.
 
 Call `focus_ring` last in each frame. It draws an ink ring just outside the widget with keyboard
 focus, over everything else on its layer. It follows the last input, as a page's `:focus-visible`

@@ -131,6 +131,12 @@ or half with Shift; ↑ and ↓, or + and −, zoom; Home shows the whole record
 range. Tab brings up a hint naming them. Home does the same with nothing in the plot focused, and
 the View menu holds Fit the whole capture, Zoom in and Zoom out.
 
+Turn on Keep values fitted in the View menu, and every trace fits the values in view and follows
+them as you move. The scales then take no wheel, drag or key, a drag on a trace moves along time
+only, and Home and Fit the whole capture show the whole capture and leave the values fitted. The
+viewer keeps the choice across launches. Turned off, each trace stays fitted until you move its
+values.
+
 Drag along the time axis, or Shift-drag on the plot or the decoded tracks, to select a span. With
 Select on in the toolbar, any drag on the plot selects. Until you've selected once, the time axis
 says how when you point at it.

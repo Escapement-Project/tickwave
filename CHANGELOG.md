@@ -11,6 +11,13 @@ decoders change, where the item is still there; on a slow machine it was sometim
 focused grip's or ⋯'s ring stays clear of the track's name, and a row label the grip and ⋯ reach is
 hidden while they show, rather than left half covered.
 
+`tickwave-viewer` has Keep values fitted in its View menu: every trace fits the values in view and
+follows them, and its scale takes no gesture. It keeps the choice across launches. A web view with
+`values="fit"` keeps its analog rows fitted the same way, its `values` property reflecting the
+attribute. The native renderer's `Graph::value_gestures(false)` turns a graph's value gestures off.
+The desktop crate's `kept` and `keep` read and write an app's own keys in its settings file and
+leave its other keys alone. A crash while `keep` writes leaves the old file whole.
+
 A sidecar's `[view]` may name a derived channel among its `channels`. tickwave 0.2.0 and earlier
 refuse such a sidecar.
 
