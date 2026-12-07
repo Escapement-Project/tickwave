@@ -2,6 +2,7 @@
 //! together after its record, so a page they fill can have more of them behind it. A reader in
 //! order, verify and repair take as many as a writer can list at once, and refuse more.
 
+use escapement_tickwave_format::compress::compress;
 use escapement_tickwave_format::decode::{DecodeError, Footer};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, IntCoding, SourceFormat, SourceHeader,
@@ -10,7 +11,7 @@ use escapement_tickwave_format::model::{
     Analog, Break, Channel, ChannelData, Digital, Gap, Ratio, Recording, Samples, Source,
 };
 use escapement_tickwave_format::reader::{Ending, Event, Reader};
-use escapement_tickwave_format::record::{self, Kind, Next};
+use escapement_tickwave_format::record::{self, BlockHead, Kind, Next};
 use escapement_tickwave_format::repair::repair;
 use escapement_tickwave_format::verify::verify;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
@@ -460,6 +461,51 @@ fn a_block_after_a_blocks_page_due_is_refused() {
         "{e}"
     );
     assert_eq!(at, next_block as u64);
+}
+
+/// The finish's last page of D's blocks closes the table: a block of D after it, from the length
+/// on with no edge, is refused there rather than taken into a table already finished.
+#[test]
+fn a_block_after_its_tables_last_page_is_refused() {
+    let mut w = Writer::new(
+        declaration(vec![digital("D")]),
+        options().with_block_bytes(1).with_promise_with_items(true),
+    )
+    .unwrap();
+    for k in 0..10 {
+        w.edge(0, 1_000 * k).unwrap();
+    }
+    let mut file = w.take_output();
+    let length = 20_000;
+    file.extend(w.finish(length, &[length], Finish::default()).unwrap().tail);
+    let rs = records(&file);
+    let page = rs
+        .iter()
+        .position(|r| page_of(r, 0, BLOCKS))
+        .expect("D's last page of blocks");
+    assert!(
+        rs[page + 1..].iter().all(|r| r.0 != Kind::Block as u8),
+        "the finish's page, after every block"
+    );
+    let head = BlockHead {
+        channel: 0,
+        start: length,
+        end: length + 1_000,
+        word: 0,
+        decoded_length: 0,
+    };
+    let mut block = Vec::new();
+    let frame = compress(&[], 3).unwrap();
+    record::write(&mut block, Kind::Block, &[&head.to_bytes(), &frame]);
+    let at = rs[page].1 + rs[page].2;
+    let spliced = [&file[..at], &block[..], &file[at..]].concat();
+    let (e, refused_at) = read_in_order(&spliced).unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("channel 0's blocks: an entry comes where a page is due"),
+        "{e}"
+    );
+    assert_eq!(refused_at, at as u64);
 }
 
 /// `file` cut right before its first page of channel 0's `table`, and repaired: the bytes kept
