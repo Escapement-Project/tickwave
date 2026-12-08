@@ -2,9 +2,9 @@
 //! is still writing, through the writer's snapshot.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 #[cfg(feature = "live")]
 use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard};
@@ -1033,15 +1033,21 @@ pub(crate) struct Markers {
     /// The sidecar's aliases of decoded items, each with its place in sidecar order: no marker
     /// until a decode resolves it.
     pub decoded: Vec<(usize, annotations::Pending)>,
+    /// The ids of the generated annotations a hand-written alias among them names.
+    pub named: HashSet<String>,
 }
 
 impl Markers {
     pub(crate) fn of(list: Vec<Marker>) -> Self {
+        let named = (list.iter())
+            .filter_map(|m| m.annotation.target.clone())
+            .collect();
         Self {
             span: span_of(&list),
             list,
             left_out: Vec::new(),
             decoded: Vec::new(),
+            named,
         }
     }
 }

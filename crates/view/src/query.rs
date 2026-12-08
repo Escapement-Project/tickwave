@@ -82,18 +82,29 @@ pub struct MarkerQuery {
     /// Every annotation that paints over the answer's `around` with a declared role, however
     /// many (`Recording::paints`).
     pub paints: bool,
+    /// The window's page as an annotation lane takes it, for the channels shown, by name: the
+    /// markers that meet the window, starting before its end and ending at or after its start (a
+    /// point ends where it starts), a span reaching in from before it included; each on one of
+    /// these channels or on every channel, with a label or no paint, and not a generated one a
+    /// hand-written alias names (`notes::takes`). None: the markers that start in the window.
+    pub notes: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct MarkerAnswer {
-    /// The markers that start in the window.
+    /// The markers that start in the window, or with `MarkerQuery::notes` those the lane takes
+    /// there, at most the query's `limit` of them, in order; `total` counts them all.
     pub window: Page,
     pub list: Option<Page>,
     /// The cursor asked about, and the marker after it.
     pub successor: Option<(MarkerCursor, Option<Marker>)>,
     /// What `MarkerQuery::paints` asks for: the paints over `around`, in sidecar order.
     pub paints: Vec<Paint>,
+    /// With `MarkerQuery::notes`: whether any annotation, painting or not, lies on one of its
+    /// channels or on every channel anywhere in the recording. None without `notes`, and until
+    /// every marker is read (`Recording::load_markers`).
+    pub notes_anywhere: Option<bool>,
 }
 
 /// Each column's range of an analog channel, and how it draws.
@@ -720,9 +731,10 @@ impl Recording {
         }
         let m = &q.markers;
         // The window's markers are read by range; a list or a successor reads them all.
-        let window_markers = match m.limit {
-            0 => Page::default(),
-            limit => self.try_markers(window.clone(), None, limit)?,
+        let window_markers = match (m.limit, &m.notes) {
+            (0, _) => Page::default(),
+            (limit, None) => self.try_markers(window.clone(), None, limit)?,
+            (limit, Some(channels)) => self.try_notes(window.clone(), channels, limit)?,
         };
         if m.list.is_some() || m.successor_of.is_some() {
             self.read_markers()?;
@@ -745,6 +757,7 @@ impl Recording {
                 .map(|(after, limit)| self.markers(i64::MIN..i64::MAX, after, limit)),
             successor: q.markers.successor_of.map(|c| (c, self.marker_after(c))),
             paints,
+            notes_anywhere: (m.notes.as_ref()).and_then(|c| self.notes_anywhere(c)),
         };
         Ok(Answer {
             window,

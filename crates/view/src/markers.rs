@@ -14,6 +14,7 @@ use escapement_tickwave_format::parts::{self, Part, PartRow};
 
 use crate::bytes::read;
 use crate::cache::{Entry, Key, list_size};
+use crate::notes;
 use crate::recording::{Error, Markers, Recording, annotations_cause, bundled, marked, widen};
 
 /// Where a marker sits in the order markers are listed: its start tick, then its arrival. A
@@ -202,6 +203,22 @@ struct Parts<'a> {
     noted: BTreeMap<&'a str, BTreeSet<String>>,
 }
 
+/// The first `limit` of `list`, markers held by reference and sorted, each cloned only where the
+/// page takes it; the cursor to ask from for more, and how many `list` holds.
+fn first_of(list: &[(MarkerCursor, &Annotation)], limit: usize) -> Page {
+    let to = list.len().min(limit);
+    Page {
+        entries: (list[..to].iter())
+            .map(|&(cursor, a)| Marker {
+                cursor,
+                annotation: a.clone(),
+            })
+            .collect(),
+        next: (to < list.len() && to > 0).then(|| list[to - 1].0),
+        total: list.len(),
+    }
+}
+
 /// The markers of `m`, sorted, that start in `interval`, after `after` where it is given, at most
 /// `limit` of them.
 fn page(m: &[Marker], interval: Range<i64>, after: Option<MarkerCursor>, limit: usize) -> Page {
@@ -363,6 +380,68 @@ impl Recording {
         }));
         list.sort_unstable_by_key(|m| m.0);
         Ok(page_of_refs(&list, interval, after, limit))
+    }
+
+    /// The markers an annotation lane takes over `window` with `channels` shown, in order, at most
+    /// `limit` of them (`MarkerQuery::notes`). A finished file's come from the annotation parts
+    /// the window meets until every marker is read, as `try_markers`' do: a part's row spans
+    /// every line in it, so the parts that meet the window hold every line that does. Until then
+    /// a `ref` shows nothing, and the generated annotation it names shows as itself.
+    pub(crate) fn try_notes(
+        &self,
+        window: Range<i64>,
+        channels: &[String],
+        limit: usize,
+    ) -> Result<Page, Error> {
+        let meets =
+            |a: &Annotation| a.start < window.end && a.end.unwrap_or(a.start) >= window.start;
+        if let Some(m) = self.markers.get() {
+            let m = m.as_ref().map_err(|e| Error::Annotations(e.clone()))?;
+            let named: HashSet<&str> = m.named.iter().map(String::as_str).collect();
+            let before = m.list.partition_point(|x| x.cursor.tick < window.end);
+            let list: Vec<(MarkerCursor, &Annotation)> = m.list[..before]
+                .iter()
+                .filter(|x| meets(&x.annotation) && notes::takes(&x.annotation, channels, &named))
+                .map(|x| (x.cursor, &x.annotation))
+                .collect();
+            return Ok(first_of(&list, limit));
+        }
+        let file = self.file_annotations()?;
+        let Some(f) = self.finished() else {
+            return Ok(Page::default());
+        };
+        if window.start >= window.end {
+            return Ok(Page::default());
+        }
+        let _span = tracing::debug_span!("read notes in range").entered();
+        let footer = f.footer();
+        let rows =
+            footer.parts_meeting_at(window.clone(), |offset, len| self.parts_page(offset, len))?;
+        let parts = self.read_parts(file, &footer, &rows)?;
+        let read = kept_lines(file, &parts)?;
+        let none = HashSet::new();
+        let takes = |a: &Annotation| meets(a) && notes::takes(a, channels, &none);
+        let mut list: Vec<(MarkerCursor, &Annotation)> = (file.plain.iter())
+            .filter(|m| takes(&m.annotation))
+            .map(|m| (m.cursor, &m.annotation))
+            .collect();
+        list.extend(
+            (read.markers.into_iter())
+                .filter(|&(_, a)| takes(a) && self.unavailable_in(a).is_none()),
+        );
+        list.sort_unstable_by_key(|m| m.0);
+        Ok(first_of(&list, limit))
+    }
+
+    /// Whether any marker, painting or not, lies on one of `channels` or on every channel
+    /// (`MarkerAnswer::notes_anywhere`); None until every marker is read, or where they don't
+    /// read.
+    pub(crate) fn notes_anywhere(&self, channels: &[String]) -> Option<bool> {
+        let m = self.markers.get()?.as_ref().ok()?;
+        Some(m.list.iter().any(|x| {
+            let c = &x.annotation.channels;
+            c.is_empty() || c.iter().any(|c| channels.contains(c))
+        }))
     }
 
     /// A finished file's markers whole: every part's lines, and the hand-written file's

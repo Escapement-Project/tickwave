@@ -527,6 +527,11 @@ fn a_channel_this_version_cant_read_keeps_its_place_and_its_markers_are_left_out
         .map(|m| m.annotation.id.as_str())
         .collect();
     assert_eq!(ids, ["verge/c", "verge/d"]);
+    // A lane with I shown, before every marker is read, leaves out the same two.
+    assert_eq!(
+        lane(&rec, 0..100, &["I"], 10),
+        (vec!["verge/c".to_owned(), "verge/d".to_owned()], 2, None)
+    );
     assert_eq!(rec.marker_count(), 2);
     let left = rec.markers_left_out();
     assert_eq!(left.len(), 2, "{left:?}");
@@ -635,4 +640,236 @@ fn a_bundle_holding_two_toml_files_says_so_and_gives_neither_ones_markers() {
     assert_eq!(err, says);
     assert!(within(&rec, 0..100_000).is_empty());
     assert!(rec.roles().is_err());
+}
+
+/// V's samples from 100 to 190, every 10 ticks, and the lanes D and E, finished at `length`
+/// with `bundle`'s annotations; `marks` a writer's, of the generator `verge`.
+fn three_channels(length: i64, marks: &[serde_json::Value], bundle: Option<Bundle>) -> Vec<u8> {
+    let d = declaration(vec![analog("V"), digital("D"), digital("E")], vec![]);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    w.run(0, 100, 0).unwrap();
+    for i in 0..10u64 {
+        w.sample(0, i).unwrap();
+    }
+    for m in marks {
+        w.annotation("verge", object(m.clone())).unwrap();
+    }
+    let finish = Finish::default().with_bundle(bundle);
+    let mut file = w.take_output();
+    file.extend(w.finish(length, &[length; 2], finish).unwrap().tail);
+    file
+}
+
+/// What a lane over `window` with `channels` shown takes, by id, at most `limit` of it; and the
+/// page's `total`, and `notes_anywhere`.
+fn lane(
+    rec: &Recording,
+    window: Range<i64>,
+    channels: &[&str],
+    limit: usize,
+) -> (Vec<String>, usize, Option<bool>) {
+    let mut q = Query::new(window, 10);
+    q.markers = {
+        let mut m = MarkerQuery::default();
+        m.limit = limit;
+        m.notes = Some(channels.iter().map(|c| c.to_string()).collect());
+        m
+    };
+    let a = rec.query(&q, &AtomicBool::new(false)).unwrap();
+    let page = &a.markers.window;
+    let ids = page.entries.iter().map(|m| m.annotation.id.clone());
+    (ids.collect(), page.total, a.markers.notes_anywhere)
+}
+
+fn ids(markers: &[Marker]) -> Vec<String> {
+    markers.iter().map(|m| m.annotation.id.clone()).collect()
+}
+
+/// A lane over a window takes the markers that meet it, a span from before it and one ending at
+/// its start included, on the channels shown or every channel, labelled or unpainted; an alias
+/// stands for the generated annotation it names. A host's sidecar gives every marker at once, so
+/// whether any lies on the channels shown is known.
+#[test]
+fn a_lane_takes_the_markers_that_meet_the_window_from_a_sidecar() {
+    let plain = three_channels(100_000, &[], None);
+    let id = Footer::parse_file(&plain).unwrap().header.content_id;
+    let hand = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\ninclude = [\"rec.b.jsonl\"]\n\
+         [[role]]\nname = \"probe\"\nlabel = \"probe drives\"\n\
+         [[annotation]]\nid = \"edge-end\"\nstart = 0\nend = 1000\nlabel = \"Ends where it starts\"\n\
+         [[annotation]]\nid = \"before\"\nstart = 100\nend = 2000\nlabel = \"Before\"\nchannels = [\"D\"]\n\
+         [[annotation]]\nid = \"point-in\"\nstart = 1200\n\
+         [[annotation]]\nid = \"at-end\"\nstart = 1500\nlabel = \"At the end\"\n\
+         [[annotation]]\nid = \"after\"\nstart = 1600\nend = 1700\nlabel = \"After\"\n\
+         [[annotation]]\nid = \"on-e\"\nstart = 1100\nend = 1300\nlabel = \"On E\"\nchannels = [\"E\"]\n\
+         [[annotation]]\nid = \"painted\"\nstart = 1100\nend = 1300\npaint = \"probe\"\n\
+         [[annotation]]\nid = \"alias\"\nref = \"beta/g\"\nlabel = \"Alias\"\n"
+    );
+    let beta = generator_file(
+        "beta",
+        None,
+        id,
+        &[r#"{"id":"g","start":1250,"label":"Generated"}"#.to_owned()],
+    );
+    let included = [Included {
+        name: "rec.b.jsonl",
+        text: &beta,
+    }];
+    let rec = Recording::open(Arc::new(plain), Cache::new(1 << 20))
+        .unwrap()
+        .with_sidecar(&hand, &included)
+        .unwrap();
+    let window = 1000..1500;
+    let (got, total, anywhere) = lane(&rec, window.clone(), &["D"], 100);
+    assert_eq!(got, ["edge-end", "before", "point-in", "alias"]);
+    assert_eq!(total, 4);
+    assert_eq!(anywhere, Some(true));
+    // E shown in place of D: the span on D goes, the one on E comes.
+    let (got, ..) = lane(&rec, window.clone(), &["E"], 100);
+    assert_eq!(got, ["edge-end", "on-e", "point-in", "alias"]);
+    // A page of two: the first two in order, and the page says how many there are.
+    let (got, total, _) = lane(&rec, window.clone(), &["D"], 2);
+    assert_eq!(
+        (got, total),
+        (vec!["edge-end".to_owned(), "before".to_owned()], 4)
+    );
+    // Without `notes`, the window's page is the markers that start in it, as before.
+    let mut q = Query::new(window, 10);
+    q.markers.limit = 100;
+    let a = rec.query(&q, &AtomicBool::new(false)).unwrap();
+    assert_eq!(
+        ids(&a.markers.window.entries),
+        ["on-e", "painted", "point-in", "alias", "beta/g"]
+    );
+    assert_eq!(a.markers.notes_anywhere, None);
+}
+
+/// Whether any annotation lies on the channels shown, painting or not, anywhere in the
+/// recording: none on E here, wherever the window is.
+#[test]
+fn a_lane_says_whether_any_annotation_lies_on_the_channels_shown() {
+    let plain = three_channels(100_000, &[], None);
+    let id = Footer::parse_file(&plain).unwrap().header.content_id;
+    let hand = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\
+         [[role]]\nname = \"probe\"\nlabel = \"probe drives\"\n\
+         [[annotation]]\nid = \"on-d\"\nstart = 50_000\nchannels = [\"D\"]\npaint = \"probe\"\nend = 60_000\n"
+    );
+    let rec = Recording::open(Arc::new(plain), Cache::new(1 << 20))
+        .unwrap()
+        .with_sidecar(&hand, &[])
+        .unwrap();
+    assert_eq!(lane(&rec, 0..100, &["E"], 100), (vec![], 0, Some(false)));
+    assert_eq!(
+        lane(&rec, 0..100, &["V", "D"], 100),
+        (vec![], 0, Some(true))
+    );
+}
+
+/// A finished file's lane, before every marker is read, reads the parts the window meets: one
+/// that starts long before it holds a span that reaches into it. Read whole, the page is the
+/// same, and whether any lies on the channels shown is known only then.
+#[test]
+fn a_lane_reads_a_part_that_meets_the_window_from_before_it() {
+    let plain = written(100_000, &[], Some(BTreeMap::new()));
+    let footer = Footer::parse_file(&plain).unwrap();
+    let id = footer.header.content_id;
+    let mut beta = vec![format!(
+        r#"{{"id":"long","start":5,"end":7550,"label":"Long","text":"{}"}}"#,
+        "x".repeat(100)
+    )];
+    beta.extend((1..800).map(|i| line(&format!("x/{i}"), 10 * i)));
+    let files = BTreeMap::from([
+        (
+            "rec.annotations.toml".to_owned(),
+            format!(
+                "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\ninclude = [\"rec.b.jsonl\"]\n"
+            ),
+        ),
+        (
+            "rec.b.jsonl".to_owned(),
+            generator_file("beta", None, id, &beta),
+        ),
+    ]);
+    let file = escapement_tickwave_format::bundle::bundle(&plain, &footer, files, 3).unwrap();
+    let rows = rows(&file);
+    assert!(rows.len() >= 2, "{rows:?}");
+    let window = 7500..7600;
+    assert!(
+        rows[0].start < window.start && rows[0].end >= window.start,
+        "the first part reaches the window from before it: {rows:?}"
+    );
+    let bytes = Counted::new(file);
+    let rec = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
+    let mut want = vec!["beta/long".to_owned()];
+    want.extend((750..760).map(|i| format!("beta/x/{i}")));
+    let (got, total, anywhere) = lane(&rec, window.clone(), &[], 100);
+    assert_eq!(got, want);
+    assert_eq!(total, 11);
+    assert_eq!(anywhere, None);
+    let read = bytes.parts_read(&rows);
+    assert!(read.contains(&0), "the first part read: {read:?}");
+    // The markers that start in the window leave the span out.
+    assert_eq!(ids(&within(&rec, window.clone()))[..], want[1..]);
+    rec.load_markers().unwrap();
+    assert_eq!(lane(&rec, window, &[], 100), (want, 11, Some(true)));
+}
+
+/// Before every marker is read, a hand-written alias shows nothing and the generated annotation it
+/// names shows as itself; read whole, the alias stands for it.
+#[test]
+fn a_lane_takes_an_alias_for_what_it_names_once_every_marker_is_read() {
+    let hand = "[[annotation]]\nid = \"r\"\nref = \"beta/x/3\"\nlabel = \"Named\"\n";
+    let s = sidecar(hand, 10, &[], &[]);
+    let rec = Recording::open(Arc::new(s.file), Cache::new(64 << 20)).unwrap();
+    let (got, ..) = lane(&rec, 25..35, &[], 100);
+    assert_eq!(got, ["beta/x/3"]);
+    rec.load_markers().unwrap();
+    let (got, ..) = lane(&rec, 25..35, &[], 100);
+    assert_eq!(got, ["r"]);
+}
+
+/// A recording being written gives its writer's markers whole: a span that started before the
+/// window reaches into it, and whether any lies on the channels shown is known.
+#[test]
+fn a_live_lane_takes_a_span_from_before_the_window() {
+    use serde_json::json;
+    let marks = [
+        json!({"id": "s", "start": 100, "end": 900, "label": "Span"}),
+        json!({"id": "p", "start": 500, "label": "Point"}),
+        json!({"id": "q", "start": 950, "label": "Later", "channels": ["E"]}),
+    ];
+    let d = declaration(vec![analog("V"), digital("D"), digital("E")], vec![]);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    let mut file = w.take_output();
+    w.run(0, 100, 0).unwrap();
+    for i in 0..10u64 {
+        w.sample(0, i).unwrap();
+    }
+    for m in &marks {
+        w.annotation("verge", object(m.clone())).unwrap();
+    }
+    let snapshot = w.snapshot();
+    file.extend(w.take_output());
+    let rec = Recording::live(snapshot, Arc::new(file), Cache::new(1 << 20)).unwrap();
+    assert_eq!(
+        lane(&rec, 400..960, &["D"], 100),
+        (
+            vec!["verge/s".to_owned(), "verge/p".to_owned()],
+            2,
+            Some(true)
+        )
+    );
+    assert_eq!(
+        lane(&rec, 400..960, &["E"], 100),
+        (
+            vec![
+                "verge/s".to_owned(),
+                "verge/p".to_owned(),
+                "verge/q".to_owned()
+            ],
+            3,
+            Some(true)
+        )
+    );
 }
