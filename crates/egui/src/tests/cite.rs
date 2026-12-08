@@ -932,6 +932,59 @@ fn a_cited_note_and_a_marker_after_it_take_sub_lanes_in_time_order() {
     );
 }
 
+/// A click on a cited note's label says which by the alias's id, with no cursor, over the item's
+/// span, and shows it: the window a quarter of the span either side, the note focused.
+#[test]
+fn a_click_on_a_cited_note_says_which_with_no_cursor() {
+    let swd = fixture("identify-swd.tickwave");
+    let with = decoded(&swd, TABLES, SPACING);
+    let cited = cited(&swd);
+    let hand = sidecar(&swd, TABLES, &aliases(&cited[..1]));
+    let bytes: Arc<dyn escapement_tickwave_view::Bytes> = Arc::new(Arc::<[u8]>::from(&with[..]));
+    let mut h = view_with(
+        bytes,
+        Some(hand),
+        TABLES,
+        &["SWCLK", "SWDIO"],
+        388 * MS..390 * MS,
+        1400.0,
+    );
+    let current = |v: &View| {
+        let g = v.decode.lock();
+        matches!(&g.phase, Phase::Running(r) if matches!(r.cites[0].state, Cited::Current { .. }))
+    };
+    stepped(&mut h, "the cited item current", current);
+    h.run_steps(2);
+    let label = (h.output().shapes.iter())
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with("an SWD transfer") => {
+                Some(egui::Rect::from_min_size(t.pos, t.galley.size()))
+            }
+            _ => None,
+        })
+        .expect("its label");
+    h.event(egui::Event::PointerMoved(label.center()));
+    h.step();
+    super::button(&mut h, label.center(), true);
+    super::button(&mut h, label.center(), false);
+    let c = h.state().clicked_note.clone().expect("a note clicked");
+    assert_eq!((c.id.as_str(), c.cursor), ("transfer", None));
+    let span = c.span;
+    assert!(
+        span.start >= 388 * MS && span.end > span.start && span.end <= 390 * MS,
+        "{span:?}"
+    );
+    assert_eq!(h.state().state.note.as_deref(), Some("transfer"));
+    let quarter = (span.end - span.start) / 4;
+    let Window::At(w) = h.state().state.window.clone() else {
+        panic!("a window of its own");
+    };
+    assert!(
+        (w.start - (span.start - quarter)).abs() <= 1 && (w.end - (span.end + quarter)).abs() <= 1,
+        "{w:?} about {span:?}"
+    );
+}
+
 /// The cited note draws its label from the first frame its alias resolves, in the lane of notes
 /// over the rows, and keeps it in its sub-lane while it is pending after a setting changes: the
 /// alias's own label, at the same height. Its bracket is solid while current and dashed while

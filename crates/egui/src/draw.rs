@@ -296,8 +296,8 @@ pub(crate) struct Frame<'a> {
     pub spot: Option<(f32, crate::probe::Spot)>,
     /// The pulse the probe measures, marked in the lane it is in.
     pub mark: Option<(Rect, crate::probe::Mark)>,
-    /// The lane of notes laid out, and the note under the pointer, by its place in it.
-    pub notes: Option<(&'a crate::notes::Laid<'a>, Option<usize>)>,
+    /// The lane of notes as the frame draws it, the rules for its notes under the rows.
+    pub notes: Option<crate::notes::Drawing<'a>>,
 }
 
 impl Frame<'_> {
@@ -1041,6 +1041,10 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
         let _span = tracing::debug_span!("axes").entered();
         axes(ui, f, field)
     };
+    if let Some(notes) = &f.notes {
+        let foot = (l.traces.iter().chain(&l.lanes)).map(|r| r.bottom());
+        notes.under_rows(ui, p, f.view, foot.fold(f32::MIN, f32::max));
+    }
     let pens = Pens::of(f);
     for row in f
         .traces
@@ -1100,9 +1104,9 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
         let row = &f.traces[i];
         crate::probe::paint_spot(ui, spot, x, |v| row.y_at(v), row.rect, p);
     }
-    if let Some((laid, lit)) = f.notes {
+    if let Some(notes) = &f.notes {
         let _span = tracing::debug_span!("notes").entered();
-        laid.paint(ui, p, lit);
+        notes.lane(ui, p);
     }
     for (text, pos, align, font, ink) in axis {
         let galley = painter.layout_no_wrap(text, font, ink);

@@ -159,6 +159,8 @@ pub struct Graph<'a> {
     notes: Notes,
     /// What the lane of notes says where it takes nothing.
     empty_notes: Option<&'a str>,
+    /// Every note's bounds ruled across the rows, not only the focused and the hovered note's.
+    note_rules: bool,
 }
 
 /// An analog or derived row's channel index and value scale.
@@ -263,6 +265,7 @@ impl<'a> Graph<'a> {
             framing: None,
             notes: Notes::Annotated,
             empty_notes: None,
+            note_rules: false,
         }
     }
 
@@ -520,6 +523,14 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// Rules every note's bounds across the rows, as the web's inset does, and washes the hovered
+    /// span across them. Without it only the focused note's (`ViewState::note`) and the hovered
+    /// note's are ruled.
+    pub fn note_rules(mut self, every: bool) -> Self {
+        self.note_rules = every;
+        self
+    }
+
     /// The least height the graph takes, in points: its rows' least, a lane's 24 in a graph of a
     /// fixed height, the time axis, the key of the roles, and the lane of notes where it shows.
     /// For `Notes::Annotated`, before the graph's first frame and after, that is where the
@@ -671,6 +682,8 @@ pub struct Shown {
     /// values, so a host that scrolls with the wheel over the names column leaves these out. None
     /// with `value_gestures` off, when the wheel over a scale is the host's.
     pub scales: Vec<Rect>,
+    /// The note clicked in the lane of notes in that frame, which the graph shows.
+    pub clicked_note: Option<ClickedNote>,
     /// Enter on the plot this frame, with `Graph::items_on_enter`: the tick a decode view selects
     /// the item under.
     #[cfg_attr(
@@ -698,6 +711,7 @@ impl Shown {
             reading: None,
             cursor_span: None,
             scales: Vec::new(),
+            clicked_note: None,
             entered: None,
             #[cfg(test)]
             layout: Layout {
@@ -716,6 +730,19 @@ impl Shown {
             placed: None,
         }
     }
+}
+
+/// The note the reader clicked in the lane of notes in a frame. The graph shows it, as the web
+/// view's label click does: the window `notes::around` it, eased, and `ViewState::note`.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ClickedNote {
+    /// A marker's annotation id, or an alias's a decode resolves.
+    pub id: String,
+    /// The marker's cursor; None for an alias a decode resolves, which has none.
+    pub cursor: Option<MarkerCursor>,
+    /// On the axis; a point's is `start..start`.
+    pub span: Range<i64>,
 }
 
 /// A zoom step under way: the window drawn eases from `from` to the window the graph set.
@@ -2044,18 +2071,6 @@ impl Widget for Graph<'_> {
         }
 
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
-        let entered = self.cursor_input(ui, &mut response, &layout, &view, enter);
-        self.hint_and_name(ui, &response, &layout, &mut memory, time);
-        for (i, trace) in traces.iter_mut().enumerate() {
-            trace.y = self.trace_range(i, trace, &view, memory.shown.as_ref()).0;
-        }
-        self.name_scales(&scales, &traces, &facts);
-        if let Some(rect) = live {
-            self.live_toggle(ui, id, rect, &view);
-        }
-        let hover = ui
-            .input(|i| i.pointer.hover_pos())
-            .filter(|p| layout.rect.intersect(ui.clip_rect()).contains(*p));
         // The channels shown, by name, which the lane of notes takes annotations on.
         let names: Vec<String> = (self.trace_channels().chain(self.lanes.iter().copied()))
             .filter_map(|c| facts.channels.get(c).map(|c| c.name.clone()))
@@ -2074,6 +2089,25 @@ impl Widget for Graph<'_> {
             };
             lane.lay_out(ui, self.palette, &view)
         });
+        let clicked_note = (notes.as_ref().zip(response.interact_pointer_pos()))
+            .filter(|_| response.clicked_by(PointerButton::Primary))
+            .and_then(|(lane, p)| lane.at(p).and_then(|i| lane.clicked(i)));
+        if let Some(c) = &clicked_note {
+            self.show_note(c, &view, extent.as_ref(), &mut memory, time);
+        }
+        let on_note = clicked_note.is_some();
+        let entered = self.cursor_input(ui, &mut response, &layout, &view, enter, on_note);
+        self.hint_and_name(ui, &response, &layout, &mut memory, time);
+        for (i, trace) in traces.iter_mut().enumerate() {
+            trace.y = self.trace_range(i, trace, &view, memory.shown.as_ref()).0;
+        }
+        self.name_scales(&scales, &traces, &facts);
+        if let Some(rect) = live {
+            self.live_toggle(ui, id, rect, &view);
+        }
+        let hover = ui
+            .input(|i| i.pointer.hover_pos())
+            .filter(|p| layout.rect.intersect(ui.clip_rect()).contains(*p));
         // The note under the pointer, while no drag holds the graph: washed, and its words shown.
         let lit = (notes.as_ref().zip(hover))
             .filter(|_| !drag.dragged())
@@ -2171,7 +2205,12 @@ impl Widget for Graph<'_> {
                     .filter(|_| {
                         matches!(probed.as_ref().map(|x| x.row), Some(probe::Row::Lane(_)))
                     }),
-                notes: notes.as_ref().map(|l| (l, lit)),
+                notes: notes.as_ref().map(|laid| notes::Drawing {
+                    laid,
+                    lit,
+                    focus: self.state.note.as_deref(),
+                    every: self.note_rules,
+                }),
             },
         );
         if let Some(cursors) = &self.cursors {
@@ -2237,6 +2276,7 @@ impl Widget for Graph<'_> {
                 .filter(|_| self.values)
                 .map(|s| s.rect)
                 .collect(),
+            clicked_note,
             entered,
             y: traces.first().map_or_else(
                 || {
@@ -2327,6 +2367,36 @@ impl Graph<'_> {
         (response, drag, tracks, scales)
     }
 
+    /// Shows the note `c` the reader clicked, as the web view's label click does: the window
+    /// `notes::around` it, held inside the recording so far, eased there from `view`'s; and the
+    /// note focused.
+    fn show_note(
+        &mut self,
+        c: &ClickedNote,
+        view: &View,
+        extent: Option<&Range<i64>>,
+        memory: &mut Memory,
+        time: f64,
+    ) {
+        let length = extent.map_or(0, |e| e.end - e.start);
+        // The narrowest span the view shows, as the web's `minSpan`.
+        let closest = ((f64::from(view.width) / MAX_POINTS_PER_TICK).ceil() as i64).max(2);
+        let to = escapement_tickwave_view::notes::around(
+            c.span.start,
+            Some(c.span.end),
+            length,
+            closest,
+        );
+        let held = self.recorded(extent);
+        self.moved(inside(to, held.as_ref()));
+        self.state.note = Some(c.id.clone());
+        memory.ease = self.motion.then(|| Ease {
+            from: view.window.clone(),
+            to: self.state.window.clone(),
+            since: time,
+        });
+    }
+
     /// Zooms to a decoded item's span `item` on the axis, as a double click or Zoom to it asks: the
     /// window half as wide again as the span and centred on it, at least as wide as `plot` shows at
     /// the closest zoom, held inside the recording so far. A point keeps the window's width.
@@ -2355,6 +2425,7 @@ impl Graph<'_> {
         layout: &Layout,
         view: &View,
         enter: Option<bool>,
+        on_note: bool,
     ) -> Option<i64> {
         let middle = view.window.start + (view.window.end - view.window.start) / 2;
         // Enter selecting a decoded item reads at cursor A, or the middle with no cursors.
@@ -2368,6 +2439,7 @@ impl Graph<'_> {
                 cursors.clear();
                 self.state.selection = None;
             } else if response.clicked_by(PointerButton::Primary)
+                && !on_note
                 && let Some(p) = response.interact_pointer_pos()
                 && layout.plot.contains(p)
             {

@@ -215,6 +215,8 @@ pub(super) struct View {
     pub(super) plot: Option<egui::Rect>,
     /// What the lane of notes says where it takes nothing (`Graph::empty_notes`).
     pub(super) empty_notes: Option<&'static str>,
+    /// The note the last frame said was clicked (`Shown::clicked_note`).
+    pub(super) clicked_note: Option<crate::ClickedNote>,
 }
 
 /// A view of `file` at `window`, `width` points wide, its tracks decoding `recipe`, under
@@ -276,7 +278,9 @@ pub(super) fn view_with(
                         .decoded(&v.decode, &mut v.decoded)
                         .panel(Place::Beside(360.0)),
                 );
-                v.plot = Graph::shown(&r).map(|s| s.layout.traced());
+                let shown = Graph::shown(&r);
+                v.plot = shown.as_ref().map(|s| s.layout.traced());
+                v.clicked_note = shown.and_then(|s| s.clicked_note);
                 super::host_menu(ui, &v.decode, &mut v.decoded);
             },
             View {
@@ -290,6 +294,7 @@ pub(super) fn view_with(
                 lanes,
                 plot: None,
                 empty_notes: None,
+                clicked_note: None,
             },
         )
 }
@@ -1777,6 +1782,7 @@ fn shots() {
                     lanes,
                     plot: None,
                     empty_notes: None,
+                    clicked_note: None,
                 },
             )
     };

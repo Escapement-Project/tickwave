@@ -47,6 +47,9 @@ pub struct ViewState {
     /// fill, in proportion to the others'. One for a channel the graph draws no row for is
     /// passed over.
     pub heights: BTreeMap<usize, f32>,
+    /// The focused note in the lane of notes, by annotation id: drawn in ink and its bounds ruled
+    /// across the rows. A click on a note sets it; a host may too.
+    pub note: Option<String>,
 }
 
 impl Default for ViewState {
@@ -58,6 +61,7 @@ impl Default for ViewState {
             selection: None,
             select_mode: false,
             heights: BTreeMap::new(),
+            note: None,
         }
     }
 }

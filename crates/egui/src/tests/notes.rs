@@ -5,7 +5,7 @@ use escapement_tickwave_format::decode::Footer;
 
 use super::live::Live;
 use super::*;
-use crate::{Notes, Window};
+use crate::{ClickedNote, Cursors, Notes, Window};
 
 fn showing_with(cap: &Capture, notes: Option<Notes>) -> (Harness<'static, Host>, Arc<Gate>) {
     let (mut h, gate) = showing(cap.write(), ViewState::default(), true);
@@ -342,4 +342,264 @@ fn the_lane_says_nothing_before_an_answer_says_it_has_nothing() {
     assert!(!said(&h));
     gate.open();
     stepped(&mut h, "the words", said);
+}
+
+/// Notes off the grid's lines, which cross the rows as rules do.
+const FOCUS: &str = r#"
+[[annotation]]
+id = "span"
+start = 4_630_000
+end = 4_910_000
+label = "a span"
+
+[[annotation]]
+id = "point"
+start = 5_270_000
+label = "a point"
+
+[[annotation]]
+id = "later"
+start = 5_530_000
+end = 5_770_000
+label = "later"
+"#;
+
+/// Where the label `words` was drawn in the last frame.
+fn label_at(h: &Harness<'_, Host>, words: &str) -> Rect {
+    (texts(h).into_iter())
+        .find(|(t, _)| t == words)
+        .unwrap_or_else(|| panic!("{words} drawn"))
+        .1
+}
+
+/// A click at `p`: the frame of the release is the last drawn.
+fn click_at(h: &mut Harness<'_, Host>, p: Pos2) {
+    h.event(egui::Event::PointerMoved(p));
+    h.step();
+    button(h, p, true);
+    button(h, p, false);
+}
+
+/// What the last frame said was clicked in the lane.
+fn clicked(h: &Harness<'_, Host>) -> Option<ClickedNote> {
+    h.state()
+        .shown
+        .as_ref()
+        .and_then(|s| s.clicked_note.clone())
+}
+
+/// A click on a note's label shows it, as the web view's does: the window a quarter of a span's
+/// length either side of it, or for a point the larger of ten of the closest span the view shows
+/// and a two-thousandth of the recording either side, eased there; the note focused; and the
+/// frame of the click says which, by id, cursor and span, and the next says nothing.
+#[test]
+fn a_click_on_a_note_shows_it_focused_and_says_which() {
+    let mut h = annotated(&fixture(), FOCUS, 4 * SECOND..6 * SECOND);
+    h.state_mut().motion = true;
+    let at = label_at(&h, "a span").center();
+    click_at(&mut h, at);
+    let c = clicked(&h).expect("a note clicked");
+    assert_eq!(
+        (c.id.as_str(), c.span.clone(), c.cursor.map(|c| c.tick)),
+        ("span", 4_630_000..4_910_000, Some(4_630_000))
+    );
+    assert_eq!(h.state().state.note.as_deref(), Some("span"));
+    // 280 ms long: 70 ms either side.
+    let to = 4_560_000..4_980_000;
+    assert_eq!(h.state().state.window, Window::At(to.clone()));
+    // The frame of the click draws where the view was; the next eases on towards the note.
+    assert_eq!(drawn(&h).window, 4 * SECOND..6 * SECOND);
+    h.step();
+    let w = drawn(&h).window;
+    assert!(
+        w.start > 4 * SECOND && w.end < 6 * SECOND && w != to,
+        "{w:?}"
+    );
+    assert_eq!(clicked(&h), None);
+    // A point, in a 20 s recording: 10 ms either side.
+    h.state_mut().state.window = Window::At(4 * SECOND..6 * SECOND);
+    answered(&mut h, 4 * SECOND..6 * SECOND);
+    h.run_steps(20);
+    let at = label_at(&h, "a point").center();
+    click_at(&mut h, at);
+    let c = clicked(&h).expect("a note clicked");
+    assert_eq!((c.id.as_str(), c.span), ("point", 5_270_000..5_270_000));
+    assert_eq!(h.state().state.note.as_deref(), Some("point"));
+    assert_eq!(h.state().state.window, Window::At(5_260_000..5_280_000));
+}
+
+/// Without cursors, a click in the lane between its notes does nothing at all, in select mode
+/// too: the window still follows, nothing is selected and no note is shown. With cursors it
+/// places one, as a click on the rows does; a click on a note places none.
+#[test]
+fn a_click_between_notes_places_a_cursor_or_does_nothing() {
+    let follow = Window::Follow { span: i64::MAX };
+    for select_mode in [false, true] {
+        let mut h = annotated(&fixture(), FOCUS, 4 * SECOND..6 * SECOND);
+        h.state_mut().state.window = follow.clone();
+        h.state_mut().state.select_mode = select_mode;
+        stepped(&mut h, "the whole recording", |h| {
+            drawn(h).window == (0..20 * SECOND)
+        });
+        h.run_steps(5);
+        let between = pos2(x_at(&h, 12 * SECOND), lane(&h).top() + 6.0);
+        click_at(&mut h, between);
+        h.run_steps(2);
+        let s = &h.state().state;
+        assert_eq!(s.window, follow, "select mode {select_mode}");
+        assert_eq!(s.selection, None);
+        assert_eq!(s.note, None);
+        assert_eq!(clicked(&h), None);
+        if select_mode {
+            continue;
+        }
+        h.state_mut().cursors = Some(Cursors::default());
+        click_at(&mut h, between);
+        let ticks = h.state().cursors.as_ref().unwrap().ticks();
+        let off = ticks[0].map(|t| (t - 12 * SECOND).abs());
+        assert!(off.is_some_and(|d| d < 100 * MS), "{ticks:?}");
+        h.state_mut().cursors = Some(Cursors::default());
+        let at = label_at(&h, "a span").center();
+        click_at(&mut h, at);
+        assert_eq!(clicked(&h).map(|c| c.id), Some("span".to_owned()));
+        assert_eq!(h.state().cursors.as_ref().unwrap().ticks(), [None, None]);
+    }
+}
+
+/// The x of each hair rule drawn from the lane's foot to the rows' foot, left to right.
+fn rules(h: &Harness<'_, Host>) -> Vec<f32> {
+    let (l, hair) = (drawn(h).layout, palette().hair);
+    let top = l.notes.expect("the lane").bottom();
+    let foot = (l.traces.iter().chain(&l.lanes))
+        .map(|r| r.bottom())
+        .fold(f32::MIN, f32::max);
+    let mut xs: Vec<f32> = (shapes(h).into_iter())
+        .filter_map(|s| match s.shape {
+            Shape::LineSegment {
+                points: [a, b],
+                stroke,
+            } if stroke.color == hair
+                && a.x == b.x
+                && (a.y.min(b.y) - top).abs() < 0.5
+                && (a.y.max(b.y) - foot).abs() < 0.5 =>
+            {
+                Some(a.x)
+            }
+            _ => None,
+        })
+        .collect();
+    xs.sort_by(f32::total_cmp);
+    xs
+}
+
+/// The colour the label `words` was drawn in.
+fn ink_of(h: &Harness<'_, Host>, words: &str) -> Color32 {
+    (shapes(h).into_iter())
+        .find_map(|s| match s.shape {
+            Shape::Text(t) if t.galley.text() == words => {
+                Some(t.galley.job.sections[0].format.color)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{words} drawn"))
+}
+
+/// The focused note, which a host sets, is drawn in ink, the others in ink-2, and its bounds are
+/// ruled across the rows; so are the hovered note's. With `note_rules`, every note's bounds are,
+/// and the hovered span is washed across the rows.
+#[test]
+fn the_focused_and_the_hovered_notes_have_their_bounds_ruled_across_the_rows() {
+    let mut h = annotated(&fixture(), FOCUS, 4 * SECOND..6 * SECOND);
+    let near = |got: Vec<f32>, want: &[i64], h: &Harness<'_, Host>| {
+        let want: Vec<f32> = want.iter().map(|&t| x_at(h, t)).collect();
+        assert!(
+            got.len() == want.len() && got.iter().zip(&want).all(|(g, w)| (g - w).abs() < 1.0),
+            "{got:?} against {want:?}"
+        );
+    };
+    assert!(rules(&h).is_empty(), "{:?}", rules(&h));
+    assert_eq!(ink_of(&h, "a span"), palette().ink_2);
+    h.state_mut().state.note = Some("span".into());
+    h.run_steps(2);
+    near(rules(&h), &[4_630_000, 4_910_000], &h);
+    assert_eq!(ink_of(&h, "a span"), palette().ink);
+    assert_eq!(ink_of(&h, "a point"), palette().ink_2);
+    // The point hovered: its tick ruled too.
+    h.event(egui::Event::PointerMoved(label_at(&h, "a point").center()));
+    h.run_steps(2);
+    near(rules(&h), &[4_630_000, 4_910_000, 5_270_000], &h);
+    // Off the lane, every note's with `note_rules`.
+    h.state_mut().note_rules = true;
+    h.event(egui::Event::PointerMoved(pos2(
+        x_at(&h, 5 * SECOND),
+        lane(&h).bottom() + 40.0,
+    )));
+    h.run_steps(2);
+    let every = [4_630_000, 4_910_000, 5_270_000, 5_530_000, 5_770_000];
+    near(rules(&h), &every, &h);
+    // A span hovered, washed from the first row's top to the last's foot.
+    h.event(egui::Event::PointerMoved(label_at(&h, "later").center()));
+    h.run_steps(2);
+    let l = drawn(&h).layout;
+    let (x0, x1) = (x_at(&h, 5_530_000), x_at(&h, 5_770_000));
+    let rows = l.order.len();
+    assert!(rows > 1);
+    let foot = (l.traces.iter().chain(&l.lanes))
+        .map(|r| r.bottom())
+        .fold(f32::MIN, f32::max);
+    let washed = (shapes(&h).into_iter()).any(|s| match s.shape {
+        Shape::Rect(r) if r.fill == palette().wash => {
+            (r.rect.left() - x0).abs() < 1.0
+                && (r.rect.right() - x1).abs() < 1.0
+                && (r.rect.top() - l.notes.unwrap().bottom()).abs() < 0.5
+                && (r.rect.bottom() - foot).abs() < 0.5
+        }
+        _ => false,
+    });
+    assert!(washed, "no wash over {x0}..{x1} across the rows");
+    // Without `note_rules`, no wash across the rows.
+    h.state_mut().note_rules = false;
+    h.run_steps(2);
+    let across = (shapes(&h).into_iter()).any(|s| match s.shape {
+        Shape::Rect(r) if r.fill == palette().wash => {
+            r.rect.bottom() > l.notes.unwrap().bottom() + 1.0
+        }
+        _ => false,
+    });
+    assert!(!across, "a wash across the rows without note_rules");
+    // The focused span from before the window: its end ruled, its start, off the plot, not.
+    h.state_mut().state.window = Window::At(4_700_000..6 * SECOND);
+    answered(&mut h, 4_700_000..6 * SECOND);
+    h.event(egui::Event::PointerMoved(pos2(
+        x_at(&h, 5 * SECOND),
+        lane(&h).bottom() + 40.0,
+    )));
+    h.run_steps(2);
+    near(rules(&h), &[4_910_000], &h);
+}
+
+/// A point near the recording's start is shown with the window held inside the recording; in a
+/// recording short enough, a point's window is ten of the closest span the view shows either
+/// side, the zoom's least: a point per 40 of the plot's points.
+#[test]
+fn a_point_is_shown_inside_the_recording_and_at_least_ten_closest_spans_wide() {
+    let early = "[[annotation]]\nid = \"early\"\nstart = 1_000\nlabel = \"early\"\n";
+    let mut h = annotated(&fixture(), early, 0..2 * SECOND);
+    let at = label_at(&h, "early").center();
+    click_at(&mut h, at);
+    // 10 ms either side of 1 ms, moved inside the recording.
+    assert_eq!(h.state().state.window, Window::At(0..20 * MS));
+    // 100 ms long: a two-thousandth is 50 ticks, less than ten of the closest span.
+    let short = Capture::new(1000, 100, |_| 350_000);
+    let mid = "[[annotation]]\nid = \"mid\"\nstart = 50_000\nlabel = \"mid\"\n";
+    let mut h = annotated(&short, mid, 0..100 * MS);
+    let at = label_at(&h, "mid").center();
+    click_at(&mut h, at);
+    let closest = (drawn(&h).layout.plot.width() / 40.0).ceil() as i64;
+    assert!(closest * 10 > 50, "{closest}");
+    let pad = 10 * closest;
+    assert_eq!(
+        h.state().state.window,
+        Window::At(50_000 - pad..50_000 + pad)
+    );
 }

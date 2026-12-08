@@ -1,17 +1,18 @@
 //! The lane of notes over a graph's rows: the annotations that meet the window on the channels
 //! shown, and the aliases a decode resolves, as brackets for spans and ticks for points, each with
 //! its label where it fits (`view::notes::layout`), in sub-lanes; how many it leaves out, said
-//! beside it; and the note the pointer is over, washed, with what it says on hover.
+//! beside it; the note the pointer is over, washed, with what it says on hover; the focused note
+//! in ink; and the bounds of those two, or of every note, ruled across the rows.
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2};
-use escapement_tickwave_view::Page;
 use escapement_tickwave_view::format::annotations::Annotation;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::notes::{self, NoteIn, NoteOut};
 use escapement_tickwave_view::readouts::{format_count, format_interval};
+use escapement_tickwave_view::{MarkerCursor, Page};
 
 use crate::draw::PROVISIONAL_DASH;
-use crate::graph::{CitedLook, CitedMarker, NOTE_LANES, View};
+use crate::graph::{CitedLook, CitedMarker, ClickedNote, NOTE_LANES, View};
 use crate::palette::Palette;
 
 /// Room kept between two labels in a sub-lane.
@@ -24,6 +25,8 @@ pub(crate) const LEFT_OUT: &str = "Zoom in or use the list";
 /// An annotation the lane takes: a marker of the recording's, or an alias a decode resolves.
 pub(crate) struct Note<'a> {
     pub annotation: &'a Annotation,
+    /// A marker's cursor; an alias a decode resolves has none.
+    pub cursor: Option<MarkerCursor>,
     /// Where an alias takes its sub-lane and its label, whatever its span.
     pub anchor: Option<i64>,
     /// Its place in sidecar order, which keeps notes that tie in the lane's order in it.
@@ -75,6 +78,7 @@ impl<'a> Lane<'a> {
         let window = &view.window;
         let own = (self.page.into_iter().flat_map(|p| &p.entries)).map(|m| Note {
             annotation: &m.annotation,
+            cursor: Some(m.cursor),
             anchor: None,
             arrival: m.cursor.arrival,
             look: CitedLook::Current,
@@ -86,6 +90,7 @@ impl<'a> Lane<'a> {
             .filter(|c| notes::takes(&c.annotation, self.channels, &none))
             .map(|c| Note {
                 annotation: &c.annotation,
+                cursor: None,
                 anchor: Some(c.anchor),
                 arrival: c.arrival,
                 look: c.look,
@@ -158,6 +163,17 @@ impl Laid<'_> {
         self.out.iter().position(|o| self.extent(o).contains(p))
     }
 
+    /// Note `i` of `out` as a click on it reports it.
+    pub(crate) fn clicked(&self, i: usize) -> Option<ClickedNote> {
+        let n = &self.notes[self.out.get(i)?.note];
+        let a = n.annotation;
+        Some(ClickedNote {
+            id: a.id.clone(),
+            cursor: n.cursor,
+            span: a.start..a.end.unwrap_or(a.start).max(a.start),
+        })
+    }
+
     /// Note `i` of `out` answers the pointer resting on it with its time and its words, or an
     /// alias with what its decode says of it.
     pub(crate) fn hover(&self, ui: &Ui, id: egui::Id, i: usize, timebase: Ratio) {
@@ -184,10 +200,10 @@ impl Laid<'_> {
             .on_hover_text(text);
     }
 
-    /// Draws the lane, the note `lit` washed: each note's bracket or tick and its label, an alias's
-    /// look as a provisional window's items have it where it is pending or missing; the host's
-    /// words where it takes nothing.
-    pub(crate) fn paint(&self, ui: &Ui, palette: &Palette, lit: Option<usize>) {
+    /// Draws the lane, the note `lit` washed and the note `focus` names in ink: each note's
+    /// bracket or tick and its label, an alias's look as a provisional window's items have it
+    /// where it is pending or missing; the host's words where it takes nothing.
+    fn paint(&self, ui: &Ui, palette: &Palette, lit: Option<usize>, focus: Option<&str>) {
         let p = palette;
         let painter = ui.painter().with_clip_rect(self.rect);
         if let Some(o) = lit.and_then(|i| self.out.get(i)) {
@@ -197,6 +213,7 @@ impl Laid<'_> {
             let n = &self.notes[o.note];
             let ink = match n.look {
                 CitedLook::Missing => p.attention_ink,
+                _ if focus == Some(n.annotation.id.as_str()) => p.ink,
                 _ => p.ink_2,
             };
             let ink = match n.look {
@@ -247,6 +264,62 @@ impl Laid<'_> {
             Sense::hover(),
         )
         .on_hover_text(LEFT_OUT);
+    }
+}
+
+/// The lane as a frame draws it: laid out, the note lit by its place in `out`, the focused note by
+/// id, and whether every note's bounds are ruled.
+pub(crate) struct Drawing<'a> {
+    pub laid: &'a Laid<'a>,
+    pub lit: Option<usize>,
+    pub focus: Option<&'a str>,
+    pub every: bool,
+}
+
+impl Drawing<'_> {
+    /// Under the rows, from the lane's foot to `foot`: hair rules at the bounds of the focused and
+    /// the lit note, or of every note; with every note's, the lit span washed across.
+    pub(crate) fn under_rows(&self, ui: &Ui, palette: &Palette, view: &View, foot: f32) {
+        let Laid { rect, notes, .. } = self.laid;
+        let top = rect.bottom();
+        if foot <= top {
+            return;
+        }
+        let painter = ui.painter();
+        let lit = (self.lit.and_then(|i| self.laid.out.get(i))).map(|o| &notes[o.note]);
+        let x = |t: i64| view.x(t as f64);
+        if self.every
+            && let Some(a) = lit.map(|n| n.annotation)
+            && let Some(end) = a.end
+        {
+            let (x0, x1) = (x(a.start).max(rect.left()), x(end).min(rect.right()));
+            if x1 > x0 {
+                let wash = Rect::from_min_max(pos2(x0, top), pos2(x1, foot));
+                painter.rect_filled(wash, 0.0, palette.wash);
+            }
+        }
+        let focused = |n: &&Note<'_>| self.focus == Some(n.annotation.id.as_str());
+        let ruled: Vec<&Note<'_>> = match self.every {
+            true => notes.iter().collect(),
+            false => (notes.iter().filter(focused)).chain(lit).collect(),
+        };
+        let stroke = Stroke::new(1.0, palette.hair);
+        let mut xs: Vec<f32> = (ruled.iter())
+            .flat_map(|n| [Some(n.annotation.start), n.annotation.end])
+            .flatten()
+            .map(x)
+            .filter(|x| (rect.left()..=rect.right()).contains(x))
+            .collect();
+        xs.sort_by(f32::total_cmp);
+        xs.dedup();
+        for x in xs {
+            painter.line_segment([pos2(x, top), pos2(x, foot)], stroke);
+        }
+    }
+
+    /// The lane itself (`Laid::paint`).
+    pub(crate) fn lane(&self, ui: &Ui, palette: &Palette) {
+        self.laid.paint(ui, palette, self.lit, self.focus);
     }
 }
 
