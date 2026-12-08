@@ -943,7 +943,9 @@ impl Drop for Viewer {
 
 /// The query thread: a new recording or snapshot first, then the newest request. After each
 /// snapshot it answers the newest request again at once, whatever its window, with no frame's
-/// asking, extending the answer held for it.
+/// asking, extending the answer held for it. Each job but the query is handed the slot's guard,
+/// its work taken out of the slot, and hands it back held. It lets go of the guard while it holds
+/// the recording's lock, so a frame taking the slot never waits on a job's work.
 fn answer(shared: &Shared) {
     loop {
         let (job, live) = {
@@ -957,92 +959,23 @@ fn answer(shared: &Shared) {
                     continue;
                 }
                 if let Some(recording) = slot.replace.take() {
-                    drop(slot);
-                    let facts = Facts::of(&recording, false);
-                    *shared.write() = recording;
-                    slot = shared.slot();
-                    slot.facts = facts;
-                    slot.update_failure = None;
+                    slot = replace_job(shared, slot, recording);
                     continue;
                 }
                 if let Some(snap) = slot.snaps.pending.iter_mut().find_map(Option::take) {
-                    if snap.cancel.load(Ordering::Relaxed) {
-                        continue;
-                    }
-                    slot.snaps.running = Some(Arc::clone(&snap.cancel));
-                    drop(slot);
-                    let edge = catch_unwind(AssertUnwindSafe(|| {
-                        snap.query.find(&shared.read(), &snap.cancel)
-                    }))
-                    .ok()
-                    .and_then(Result::ok)
-                    .flatten();
-                    slot = shared.slot();
-                    slot.snaps.running = None;
-                    let edge = edge.filter(|_| !snap.cancel.load(Ordering::Relaxed));
-                    if snap.answer.send(edge).is_ok() {
-                        shared.ctx.request_repaint();
-                    }
+                    slot = snap_job(shared, slot, snap);
                     continue;
                 }
                 if let Some((ask, m)) = slot.measure.take() {
-                    let cancel = Arc::new(AtomicBool::new(false));
-                    slot.measuring = Some((ask, Arc::clone(&cancel)));
-                    drop(slot);
-                    let done = {
-                        let _span = tracing::debug_span!("measure", channel = m.channel).entered();
-                        let recording = shared.read();
-                        catch_unwind(AssertUnwindSafe(|| measure(&recording, &m, &cancel)))
-                    };
-                    slot = shared.slot();
-                    slot.measuring = None;
-                    #[cfg(test)]
-                    {
-                        slot.measure_runs += 1;
-                    }
-                    // A cancelled measurement lands nothing; one that fails lands as failed, so the
-                    // graph stops waiting on it, and the row's own query reports why.
-                    if !cancel.load(Ordering::Relaxed) {
-                        let landed = match done {
-                            Ok(Ok(found)) => Landed::Measured(found),
-                            _ => Landed::Failed,
-                        };
-                        slot.measured = Some((ask, landed));
-                        shared.ctx.request_repaint();
-                    }
+                    slot = measure_job(shared, slot, ask, m);
                     continue;
                 }
                 #[cfg(feature = "live")]
                 if let Some(snapshot) = slot.snapshot.take() {
-                    slot.applying = true;
-                    drop(slot);
-                    let updated = {
-                        let _span = tracing::debug_span!("snapshot").entered();
-                        let mut recording = shared.write();
-                        recording
-                            .update(snapshot)
-                            .map(|()| Facts::of(&recording, true))
-                    };
-                    slot = shared.slot();
-                    slot.applying = false;
-                    match updated {
-                        Ok(facts) => {
-                            slot.facts = facts;
-                            #[cfg(test)]
-                            {
-                                slot.snapshots += 1;
-                            }
-                            slot.update_failure = None;
-                            // A request waiting runs next, of the new snapshot.
-                            if slot.pending.is_none()
-                                && let Some(job) = slot.again()
-                            {
-                                slot.running = Some(Arc::clone(&job.cancel));
-                                slot.following = true;
-                                break (job, true);
-                            }
-                        }
-                        Err(e) => slot.update_failure = Some(e.to_string()),
+                    let follow_up;
+                    (slot, follow_up) = snapshot_job(shared, slot, snapshot);
+                    if let Some(job) = follow_up {
+                        break (job, true);
                     }
                     continue;
                 }
@@ -1061,48 +994,172 @@ fn answer(shared: &Shared) {
                 }
             }
         };
-        // Nothing held yet for this recording: a sketch from its coarsest levels first, which a
-        // finished file's footer holds, so a frame draws while the query reads what it needs.
-        let unsketched = {
-            let slot = shared.slot();
-            slot.held.is_none() && !slot.no_sketch
+        query_job(shared, job, live);
+    }
+}
+
+/// Puts `recording`, the slot's `replace`, in place of the recording the viewer reads, with its
+/// facts.
+fn replace_job<'s>(
+    shared: &'s Shared,
+    mut slot: MutexGuard<'s, Slot>,
+    recording: Recording,
+) -> MutexGuard<'s, Slot> {
+    drop(slot);
+    let facts = Facts::of(&recording, false);
+    *shared.write() = recording;
+    slot = shared.slot();
+    slot.facts = facts;
+    slot.update_failure = None;
+    slot
+}
+
+/// Finds the edge a cursor snaps to for `snap`, unless it is cancelled, and sends it to the graph
+/// that asked.
+fn snap_job<'s>(
+    shared: &'s Shared,
+    mut slot: MutexGuard<'s, Slot>,
+    snap: SnapJob,
+) -> MutexGuard<'s, Slot> {
+    if snap.cancel.load(Ordering::Relaxed) {
+        return slot;
+    }
+    slot.snaps.running = Some(Arc::clone(&snap.cancel));
+    drop(slot);
+    let edge = catch_unwind(AssertUnwindSafe(|| {
+        snap.query.find(&shared.read(), &snap.cancel)
+    }))
+    .ok()
+    .and_then(Result::ok)
+    .flatten();
+    slot = shared.slot();
+    slot.snaps.running = None;
+    let edge = edge.filter(|_| !snap.cancel.load(Ordering::Relaxed));
+    if snap.answer.send(edge).is_ok() {
+        shared.ctx.request_repaint();
+    }
+    slot
+}
+
+/// Measures the pulse `m` that ask `ask` wants measured, and lands it unless it is cancelled.
+fn measure_job<'s>(
+    shared: &'s Shared,
+    mut slot: MutexGuard<'s, Slot>,
+    ask: u64,
+    m: Measure,
+) -> MutexGuard<'s, Slot> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    slot.measuring = Some((ask, Arc::clone(&cancel)));
+    drop(slot);
+    let done = {
+        let _span = tracing::debug_span!("measure", channel = m.channel).entered();
+        let recording = shared.read();
+        catch_unwind(AssertUnwindSafe(|| measure(&recording, &m, &cancel)))
+    };
+    slot = shared.slot();
+    slot.measuring = None;
+    #[cfg(test)]
+    {
+        slot.measure_runs += 1;
+    }
+    // A cancelled measurement lands nothing; one that fails lands as failed, so the graph stops
+    // waiting on it, and the row's own query reports why.
+    if !cancel.load(Ordering::Relaxed) {
+        let landed = match done {
+            Ok(Ok(found)) => Landed::Measured(found),
+            _ => Landed::Failed,
         };
-        if unsketched {
-            sketch(shared, &job, live);
+        slot.measured = Some((ask, landed));
+        shared.ctx.request_repaint();
+    }
+    slot
+}
+
+/// Applies `snapshot` to the recording the viewer reads. Where it applies and no request waits,
+/// the newest request again, of the new snapshot, to run next (`Slot::again`).
+#[cfg(feature = "live")]
+fn snapshot_job<'s>(
+    shared: &'s Shared,
+    mut slot: MutexGuard<'s, Slot>,
+    snapshot: Snapshot,
+) -> (MutexGuard<'s, Slot>, Option<Job>) {
+    slot.applying = true;
+    drop(slot);
+    let updated = {
+        let _span = tracing::debug_span!("snapshot").entered();
+        let mut recording = shared.write();
+        recording
+            .update(snapshot)
+            .map(|()| Facts::of(&recording, true))
+    };
+    slot = shared.slot();
+    slot.applying = false;
+    match updated {
+        Ok(facts) => {
+            slot.facts = facts;
+            #[cfg(test)]
+            {
+                slot.snapshots += 1;
+            }
+            slot.update_failure = None;
+            // A request waiting runs next, of the new snapshot.
+            if slot.pending.is_none()
+                && let Some(job) = slot.again()
+            {
+                slot.running = Some(Arc::clone(&job.cancel));
+                slot.following = true;
+                return (slot, Some(job));
+            }
         }
-        let answered = {
-            let _span = tracing::debug_span!("query job", generation = job.generation).entered();
-            let recording = shared.read();
-            let query = job.request.query(recording.extent().as_ref(), live);
-            catch_unwind(AssertUnwindSafe(|| {
-                let extended = match &job.held {
-                    Some(h) => recording.extend(&h.answer, &h.query, &query, &job.cancel)?,
-                    None => None,
-                };
-                let from_held = extended.is_some();
-                let steps = (job.request.channels.iter())
-                    .map(|&c| recording.mapping(c).map_or(Ratio::ONE, |m| m.m()))
-                    .collect();
-                match extended {
-                    Some(answer) => Ok(answer),
-                    None => recording.query(&query, &job.cancel),
-                }
-                .map(|answer| (answer, query, steps, from_held))
-            }))
-        };
-        let mut slot = shared.slot();
-        slot.running = None;
-        slot.following = false;
-        #[cfg(test)]
-        {
-            slot.runs += 1;
-            slot.extends += u64::from(matches!(answered, Ok(Ok((_, _, _, true)))));
-        }
-        let answered = answered.map(|a| a.map(|(answer, query, steps, _)| (answer, query, steps)));
-        if slot.land(job, answered) {
-            drop(slot);
-            shared.ctx.request_repaint();
-        }
+        Err(e) => slot.update_failure = Some(e.to_string()),
+    }
+    (slot, None)
+}
+
+/// Answers `job`: a sketch first where nothing is held yet, then its query, extended from the
+/// answer held where it can be; landed unless it was cancelled or a newer request issued meanwhile.
+fn query_job(shared: &Shared, job: Job, live: bool) {
+    // Nothing held yet for this recording: a sketch from its coarsest levels first, which a
+    // finished file's footer holds, so a frame draws while the query reads what it needs.
+    let unsketched = {
+        let slot = shared.slot();
+        slot.held.is_none() && !slot.no_sketch
+    };
+    if unsketched {
+        sketch(shared, &job, live);
+    }
+    let answered = {
+        let _span = tracing::debug_span!("query job", generation = job.generation).entered();
+        let recording = shared.read();
+        let query = job.request.query(recording.extent().as_ref(), live);
+        catch_unwind(AssertUnwindSafe(|| {
+            let extended = match &job.held {
+                Some(h) => recording.extend(&h.answer, &h.query, &query, &job.cancel)?,
+                None => None,
+            };
+            let from_held = extended.is_some();
+            let steps = (job.request.channels.iter())
+                .map(|&c| recording.mapping(c).map_or(Ratio::ONE, |m| m.m()))
+                .collect();
+            match extended {
+                Some(answer) => Ok(answer),
+                None => recording.query(&query, &job.cancel),
+            }
+            .map(|answer| (answer, query, steps, from_held))
+        }))
+    };
+    let mut slot = shared.slot();
+    slot.running = None;
+    slot.following = false;
+    #[cfg(test)]
+    {
+        slot.runs += 1;
+        slot.extends += u64::from(matches!(answered, Ok(Ok((_, _, _, true)))));
+    }
+    let answered = answered.map(|a| a.map(|(answer, query, steps, _)| (answer, query, steps)));
+    if slot.land(job, answered) {
+        drop(slot);
+        shared.ctx.request_repaint();
     }
 }
 
