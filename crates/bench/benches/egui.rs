@@ -122,6 +122,14 @@ fn landed(capture: Capture) -> Host {
     host
 }
 
+/// `capture` over 10 s to 11 s, its answer landed: of `Markers`'s 36,000, the 1,000 in that second.
+fn crowded(capture: Capture) -> Host {
+    let mut host = landed(capture);
+    host.state.window = Window::At(10 * SECOND..11 * SECOND);
+    settle(&mut host);
+    host
+}
+
 /// `landed`'s, the pointer resting `(across, up)` of the graph's width from its left, and points
 /// up from its foot: in the trace's row, or on a lane, the time axis 24 points and each lane 24.
 fn pointed((capture, across, up): (Capture, f32, f32)) -> Host {
@@ -157,6 +165,7 @@ fn past_around(capture: Capture) -> Host {
 #[library_benchmark]
 #[bench::plain(args = (Capture::Verge,), setup = landed)]
 #[bench::painted(args = (Capture::Painted,), setup = landed)]
+#[bench::markers(args = (Capture::Markers,), setup = crowded)]
 #[bench::past_around(args = (Capture::Verge,), setup = past_around)]
 #[bench::pointed_trace(args = ((Capture::Verge, 0.5, 400.0),), setup = pointed)]
 #[bench::pointed_lane(args = ((Capture::Verge, 0.5, 108.0),), setup = pointed)]
