@@ -15,6 +15,7 @@ implementations are held to one set of cases.
 | `probe.json` | `web/src/probe.ts`, `probe` | `probe.test.ts` |
 | `shade.json` | `web/src/render/shade.ts`, `shade` | `shade.test.ts` |
 | `roles.json` | `web/src/roles.ts`, `roles` | `roles.test.ts` |
+| `notes.json` | `web/src/render/notes.ts`, `web/src/render/fit.ts` (`elide`), `web/src/annotations.ts`; `notes` | `notes.test.ts` |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:
 
@@ -43,3 +44,8 @@ gives none.
 
 Rows in one group that name the same `samples` read one tile in the web's tests, as two draws of
 one tile do: the web keeps a tile's runs between draws.
+
+A notes row's text is measured a fixed width a character. The web counts a string's UTF-16 units
+and the Rust core its characters, and they cut a label at those, so the rows keep to characters of
+the Basic Multilingual Plane. `around`'s window is in whole ticks: the web's fractional one is
+rounded outward to compare.

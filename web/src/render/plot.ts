@@ -2,7 +2,7 @@
 // time axis, drawn at the device pixel ratio. It draws whatever data has arrived and asks for more;
 // a fetch that completes schedules another frame.
 
-import { covers, laneAnnotations, type Annotation, type Resolved } from "../annotations.ts";
+import { covers, laneAnnotations, noteText, type Annotation, type Resolved } from "../annotations.ts";
 import { rgba, type Palette } from "../palette.ts";
 import { formatMarks, MINUS, NBSP, niceStep } from "../readouts.ts";
 import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
@@ -586,6 +586,12 @@ export class Plot {
     return laneAnnotations(r, new Set(this.tracks.map((t) => t.channel.name)), this.laneFilter);
   }
 
+  /** The lane's notes as it lays them out: each annotation's text (`noteText`), an alias of a
+   * decoded item at its anchor. */
+  noteIns(lane: readonly Annotation[]): NoteIn[] {
+    return lane.map((a) => ({ id: a.id, start: a.start, end: a.end, label: noteText(a) || null, at: this.aliasNotes.get(a.id)?.anchor }));
+  }
+
   /** What the lane says for itself: `emptyLane` where no annotation, drawn in the lane or painting
    * a row, falls on a shown channel; else nothing. */
   laneSays(): string | null {
@@ -1010,7 +1016,7 @@ export class Plot {
 
     const revealX = this.reveal ?? Infinity;
     const lane = this.laneNotes();
-    const noteIns: NoteIn[] = lane.map((a) => ({ id: a.id, start: a.start, end: a.end, label: a.label, at: this.aliasNotes.get(a.id)?.anchor }));
+    const noteIns = this.noteIns(lane);
     const noteFont = this.#font(this.config.labelPx);
     this.notes = this.config.lanes > 0 && l.laneHeight > 0
       ? layoutNotes(noteIns, (t) => this.xAt(t), l.plotLeft, l.plotRight, this.config.lanes, (s) => this.measure(s, noteFont))

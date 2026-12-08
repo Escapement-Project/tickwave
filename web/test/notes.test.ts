@@ -1,0 +1,57 @@
+// The annotation lane, from testdata/view/notes.json, which the Rust view core's tests read too:
+// where its notes lie, labels cut to their room, which annotations it takes, their order and
+// text, and the ticks a view shows an annotation over.
+
+import { around, byTime, laneTakes, noteText, type Annotation } from "../src/annotations.ts";
+import { elide } from "../src/render/fit.ts";
+import { layoutNotes, type NoteIn } from "../src/render/notes.ts";
+import { runTable } from "./tables.ts";
+
+/** An annotation as a row gives it: the fields it names, the rest none. */
+const annotation = (a: Record<string, any>): Annotation => ({
+  id: a.id,
+  source: null,
+  start: a.start ?? 0,
+  end: a.end ?? null,
+  channels: a.channels?.length ? a.channels : null,
+  label: a.label ?? null,
+  kind: null,
+  text: null,
+  measure: null,
+  paint: a.paint ?? null,
+  values: a.values ?? null,
+  ref: null,
+});
+
+runTable("notes", {
+  layout: (a) => {
+    const notes: NoteIn[] = a.notes.map((n: Record<string, any>, i: number) => ({
+      id: String(i),
+      start: n.start,
+      end: n.end ?? null,
+      label: n.text || null,
+      ...(n.at === undefined ? {} : { at: n.at }),
+    }));
+    const measure = (s: string) => s.length * a.measure_per_char;
+    return layoutNotes(notes, (t) => t, a.left, a.right, a.lanes, measure, a.gap).map((o) => ({
+      note: Number(o.id),
+      lane: o.lane,
+      x0: o.x0,
+      x1: o.x1,
+      point: o.point,
+      label: o.label,
+      label_x: o.labelX,
+      left: o.left,
+      right: o.right,
+    }));
+  },
+  elide: (a) => elide(a.text, a.room, (s) => s.length * a.measure_per_char),
+  takes: (a) => laneTakes(annotation(a.annotation), new Set(a.channels), new Set(a.named)),
+  by_time: (a) => a.annotations.map(annotation).sort(byTime).map((x: Annotation) => x.id),
+  text: (a) => noteText(annotation(a.annotation)),
+  // The web's window is in fractional ticks; the Rust core's, out to whole ones.
+  around: (a) => {
+    const r = around(a.start, a.end ?? null, a.length, a.closest);
+    return [Math.floor(r.start), Math.ceil(r.end)];
+  },
+});

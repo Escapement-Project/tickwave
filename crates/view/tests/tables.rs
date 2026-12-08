@@ -2,14 +2,17 @@
 //! both implementations are held to one set of cases. testdata/view/README.md gives a row's
 //! layout and how a result is matched.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
+use escapement_tickwave_format::annotations::Annotation;
 use escapement_tickwave_format::annotations::roles::dash_fits;
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Break, Gap, Ratio};
 use escapement_tickwave_view::columns::{
     self, AnalogOverview, DigitalOverview, Edges, Grid, SampleRuns, Samples, State,
 };
+use escapement_tickwave_view::notes::{self, NoteIn};
 use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
 use escapement_tickwave_view::roles::{self, Dash, LookColour};
@@ -929,5 +932,111 @@ fn roles() {
         }
         "dash_fits" => json!(dash_fits(&floats(&a["numbers"]))),
         other => panic!("no function {other}"),
+    });
+}
+
+/// An annotation as a notes row gives it: the fields it names, the rest none.
+fn annotation(v: &Value) -> Annotation {
+    let text = |k: &str| v[k].as_str().map(str::to_owned);
+    Annotation {
+        id: text("id").unwrap(),
+        source: None,
+        target: None,
+        start: v["start"].as_i64().unwrap_or(0),
+        end: v["end"].as_i64(),
+        channels: (v["channels"].as_array().into_iter().flatten())
+            .map(|c| c.as_str().unwrap().to_owned())
+            .collect(),
+        label: text("label"),
+        kind: None,
+        text: None,
+        paint: text("paint"),
+        measure: None,
+        values: v["values"].as_object().map(|m| {
+            m.iter()
+                .map(|(k, x)| (k.clone(), x.as_str().unwrap().to_owned()))
+                .collect()
+        }),
+    }
+}
+
+fn names(v: &Value) -> Vec<String> {
+    (v.as_array().unwrap().iter())
+        .map(|x| x.as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn notes() {
+    run("notes", |name, a, _| match name {
+        "layout" => {
+            let given: Vec<(i64, Option<i64>, String, Option<i64>)> = (a["notes"].as_array())
+                .unwrap()
+                .iter()
+                .map(|n| {
+                    let text = n["text"].as_str().unwrap().to_owned();
+                    (int(&n["start"]), n["end"].as_i64(), text, n["at"].as_i64())
+                })
+                .collect();
+            let notes: Vec<NoteIn<'_>> = (given.iter())
+                .map(|(start, end, text, at)| NoteIn {
+                    start: *start,
+                    end: *end,
+                    text,
+                    at: *at,
+                })
+                .collect();
+            let per_char = f(&a["measure_per_char"]);
+            let out = notes::layout(
+                &notes,
+                |t| t as f64,
+                f(&a["left"])..f(&a["right"]),
+                uint(&a["lanes"]) as usize,
+                |s: &str| s.chars().count() as f64 * per_char,
+                f(&a["gap"]),
+            );
+            let out: Vec<Value> = (out.iter())
+                .map(|n| {
+                    json!({"note": n.note, "lane": n.lane, "x0": num(n.x0), "x1": num(n.x1),
+                        "point": n.point, "label": n.label, "label_x": num(n.label_x),
+                        "left": num(n.left), "right": num(n.right)})
+                })
+                .collect();
+            Value::Array(out)
+        }
+        "elide" => {
+            let per_char = f(&a["measure_per_char"]);
+            let text = a["text"].as_str().unwrap();
+            json!(notes::elide(text, f(&a["room"]), |s: &str| {
+                s.chars().count() as f64 * per_char
+            }))
+        }
+        "takes" => {
+            let named = names(&a["named"]);
+            let named: HashSet<&str> = named.iter().map(String::as_str).collect();
+            json!(notes::takes(
+                &annotation(&a["annotation"]),
+                &names(&a["channels"]),
+                &named
+            ))
+        }
+        "by_time" => {
+            let mut list: Vec<Annotation> = (a["annotations"].as_array().unwrap().iter())
+                .map(annotation)
+                .collect();
+            list.sort_by(notes::by_time);
+            json!(list.iter().map(|x| &x.id).collect::<Vec<_>>())
+        }
+        "text" => json!(notes::text(&annotation(&a["annotation"]))),
+        "around" => {
+            let r = notes::around(
+                int(&a["start"]),
+                a["end"].as_i64(),
+                int(&a["length"]),
+                int(&a["closest"]),
+            );
+            json!([r.start, r.end])
+        }
+        other => panic!("notes has no {other}"),
     });
 }

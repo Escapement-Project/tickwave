@@ -213,8 +213,13 @@ export function indexAnnotations(
   for (const a of list) if (!byId.has(a.id)) byId.set(a.id, a);
   const named = new Set<string>();
   for (const a of list) if (a.ref !== null) named.add(a.ref);
-  const byTime = [...list].sort((a, b) => a.start - b.start || (b.end ?? b.start) - (a.end ?? a.start));
-  return { list, byTime, byId, named, errors, notes, partial, declared, decode };
+  return { list, byTime: [...list].sort(byTime), byId, named, errors, notes, partial, declared, decode };
+}
+
+/** The lane's order: by start, the longer first, a point as long as nothing. Sorting with it is
+ * stable, so annotations that tie keep sidecar order. */
+export function byTime(a: Annotation, b: Annotation): number {
+  return a.start - b.start || (b.end ?? b.start) - (a.end ?? a.start);
 }
 
 /** What the Rust resolver says a sidecar declares, as the page holds it. */
@@ -347,13 +352,28 @@ export function resolveRaw(raw: readonly RawAnnotation[], timebase: Ratio): Reso
  * when given.
  */
 export function laneAnnotations(r: Resolved, channels: ReadonlySet<string>, only: ReadonlySet<string> | null): Annotation[] {
-  return r.byTime.filter(
-    (a) =>
-      (only === null || only.has(a.id)) &&
-      !r.named.has(a.id) &&
-      (a.label !== null || a.paint === null) &&
-      (a.channels === null || a.channels.some((c) => channels.has(c))),
-  );
+  return r.byTime.filter((a) => (only === null || only.has(a.id)) && laneTakes(a, channels, r.named));
+}
+
+/** Whether the lane takes `a` with `channels` shown: one on every channel or on one of them, with a
+ * label or no paint, and not a generated one in `named`, which an alias stands for. */
+export function laneTakes(a: Annotation, channels: ReadonlySet<string>, named: ReadonlySet<string>): boolean {
+  return !named.has(a.id) && (a.label !== null || a.paint === null) && (a.channels === null || a.channels.some((c) => channels.has(c)));
+}
+
+/** A note's text in the lane: the annotation's `number` value, then its label, each where it has
+ * one that isn't empty, a space between. */
+export function noteText(a: Annotation): string {
+  return [a.values?.number, a.label].filter((s) => !!s).join(" ");
+}
+
+/** The ticks a view shows an annotation over: a quarter of its length either side; a point's, or a
+ * span's of no length, the larger of ten of `closest`, the narrowest span the view shows, and a
+ * two-thousandth of `length`, the recording's, either side. */
+export function around(start: number, end: number | null, length: number, closest: number): { start: number; end: number } {
+  const long = end === null ? 0 : end - start;
+  const pad = long > 0 ? long * 0.25 : Math.max(closest * 10, length / 2000);
+  return { start: start - pad, end: (end ?? start) + pad };
 }
 
 /** The annotations of one kind, in time order, to step through. */

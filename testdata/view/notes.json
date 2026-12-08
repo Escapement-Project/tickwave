@@ -1,0 +1,135 @@
+{
+  "about": "The annotation lane: where its notes lie (`layout`, the web's `layoutNotes`), labels cut to their room (`elide`), which annotations it takes (`takes`), their order (`by_time`) and text (`text`), and the ticks a view shows an annotation over (`around`). A layout's ticks are its x, measured at `measure_per_char` a character; its notes are given in the order the lane takes them, each `start`, `end` (none for a point), `text` and, for an alias of a decoded item, its anchor `at`; it gives each note laid out by its place among them (`note`), in order of sub-lane. An annotation names only the fields a row reads. Expected values are worked by hand from the inputs.",
+  "source": "web/src/render/notes.ts, web/src/render/fit.ts, web/src/annotations.ts",
+  "tests": [
+    {
+      "name": "layout: touching brackets share a sub-lane, and labels fit the room between them",
+      "rows": [
+        {"fn":"layout","args":{"notes":[{"start":0,"end":80,"text":"request"},{"start":90,"end":120,"text":"ack OK"},{"start":120,"end":450,"text":"data"}],"left":0,"right":500,"lanes":1,"gap":8,"measure_per_char":6},
+         "expect":[
+           {"note":0,"lane":0,"x0":0,"x1":80,"point":false,"label":"request","label_x":19,"left":0,"right":80},
+           {"note":1,"lane":0,"x0":90,"x1":120,"point":false,"label":null,"label_x":90,"left":90,"right":120},
+           {"note":2,"lane":0,"x0":120,"x1":450,"point":false,"label":"data","label_x":273,"left":120,"right":450}],
+         "note":"The DPIDR read's request, ack and data at 1 px a tick. Data's bracket starts at the tick ack's ends, 120, and takes the one sub-lane. \"request\" is 42 px in the 82 between 0 and 90 − 8, centred on 40: 19. Ack's room is 88 (80 + 8) to 112 (120 − 8), 24 px: \"ack OK\" is 36, and the most that fits cut is \"ack…\", 3 characters, short of six, so it is left off. \"data\" is 24 px centred on 285: 273."}
+      ]
+    },
+    {
+      "name": "layout: a long label is cut rather than pushing a bracket out",
+      "rows": [
+        {"fn":"layout","args":{"notes":[{"start":0,"end":60,"text":"a long label for a short span"},{"start":100,"end":200,"text":"b"}],"left":0,"right":500,"lanes":1,"gap":8,"measure_per_char":6},
+         "expect":[
+           {"note":0,"lane":0,"x0":0,"x1":60,"point":false,"label":"a long label f…","label_x":0,"left":0,"right":90},
+           {"note":1,"lane":0,"x0":100,"x1":200,"point":false,"label":"b","label_x":147,"left":100,"right":200}],
+         "note":"The first label's room is 0 to 92 (100 − 8): 15 characters, so 14 and the ellipsis, 90 px. Centred on 30 it would start at −15; it is held at 0, and reaches 90 past its bracket's 60. \"b\" centred on 150: 147."}
+      ]
+    },
+    {
+      "name": "layout: a bracket takes the free sub-lane free longest, and a point's label goes right, else is cut",
+      "rows": [
+        {"fn":"layout","args":{"notes":[{"start":0,"text":"debug step,0"},{"start":40,"text":"debug step,1"},{"start":80,"text":"debug step,2"}],"left":0,"right":500,"lanes":2,"gap":8,"measure_per_char":6},
+         "expect":[
+           {"note":0,"lane":0,"x0":0,"x1":0,"point":true,"label":"debug step…","label_x":4,"left":-2,"right":70},
+           {"note":2,"lane":0,"x0":80,"x1":80,"point":true,"label":"debug step,2","label_x":84,"left":78,"right":156},
+           {"note":1,"lane":1,"x0":40,"x1":40,"point":true,"label":"debug step,1","label_x":44,"left":38,"right":116}],
+         "note":"Each point takes 2 either side. p0 takes sub-lane 0 (both free; the first wins a tie), p1 sub-lane 1 (free since −∞, sub-lane 0 since 2), p2 sub-lane 0 (free since 2, sub-lane 1 since 42). In sub-lane 0, p0's label has 0 to 70 (78 − 8): 72 px doesn't fit right of 0 + 4 or left of it, so it is cut to 66 px, 0 + 4 to 70: \"debug step\" and the ellipsis. p2 and p1 have room right of them."}
+      ]
+    },
+    {
+      "name": "layout: an alias takes its sub-lane and label at its anchor, its bracket over its item's span",
+      "rows": [
+        {"fn":"layout","args":{"notes":[{"start":0,"end":100,"text":"x"},{"start":50,"end":300,"text":"the alias","at":120}],"left":0,"right":500,"lanes":1,"gap":8,"measure_per_char":6},
+         "expect":[
+           {"note":0,"lane":0,"x0":0,"x1":100,"point":false,"label":"x","label_x":47,"left":0,"right":100},
+           {"note":1,"lane":0,"x0":50,"x1":300,"point":false,"label":"the alias","label_x":124,"left":118,"right":178}],
+         "note":"The alias starts its sub-lane at 120 − 2, past x's 100, so the one sub-lane holds both; its label sits right of the anchor, 124 to 178. x's label, 6 px, centred on 50 in 0 to 110 (118 − 8): 47."},
+        {"fn":"layout","args":{"notes":[{"start":0,"end":100,"text":"x"},{"start":50,"end":300,"text":"the alias"}],"left":0,"right":500,"lanes":1,"gap":8,"measure_per_char":6},
+         "expect":[{"note":0,"lane":0}],
+         "note":"Without its anchor the alias starts at 50, inside x's bracket, and the one sub-lane has no room for it."}
+      ]
+    },
+    {
+      "name": "layout: a label that doesn't fit is cut from its end; one that fits is whole",
+      "rows": [
+        {"fn":"layout","args":{"notes":[{"start":0,"end":228,"text":"30 MHz asked: 17,201 transfers, 84 WAIT"}],"left":0,"right":228,"lanes":1,"gap":8,"measure_per_char":6},
+         "expect":[{"note":0,"lane":0,"x0":0,"x1":228,"label":"30 MHz asked: 17,201 transfers, 84 WA…","label_x":0,"left":0,"right":228}],
+         "note":"228 px holds 38 characters, one short of the label's 39: 37 of it and the ellipsis, centred on 114 from 0."},
+        {"fn":"layout","args":{"notes":[{"start":0,"end":240,"text":"30 MHz asked: 17,201 transfers, 84 WAIT"}],"left":0,"right":240,"lanes":1,"gap":8,"measure_per_char":6},
+         "expect":[{"note":0,"lane":0,"label":"30 MHz asked: 17,201 transfers, 84 WAIT","label_x":3,"left":0,"right":240}],
+         "note":"240 px holds the whole, 234 px, centred on 120: 3."},
+        {"fn":"layout","args":{"notes":[{"start":0,"end":300,"text":"30 MHz asked: 17,201 transfers, 84 WAIT","at":100}],"left":0,"right":220,"lanes":1,"gap":8,"measure_per_char":6},
+         "expect":[{"note":0,"lane":0,"x0":0,"x1":220,"label":"30 MHz asked: 17,2…","label_x":104,"left":98,"right":218}],
+         "note":"At an anchor, as an alias takes its label: 116 px from 104 to 220, 19 characters, 18 of it and the ellipsis; its bracket is held to the plot's 220."}
+      ]
+    },
+    {
+      "name": "layout: notes wholly outside the plot are left out, a span reaching into it is held to it, and an empty text has no label",
+      "rows": [
+        {"fn":"layout","args":{"notes":[{"start":-100,"end":50,"text":"early"},{"start":600,"end":700,"text":"late"},{"start":-10,"text":"gone"},{"start":100,"text":""}],"left":0,"right":500,"lanes":1,"gap":8,"measure_per_char":6},
+         "expect":[
+           {"note":0,"lane":0,"x0":0,"x1":50,"point":false,"label":"early","label_x":10,"left":0,"right":50},
+           {"note":3,"lane":0,"x0":100,"x1":100,"point":true,"label":null,"label_x":100,"left":98,"right":102}],
+         "note":"The span from −100 to 50 draws from the plot's left, its label, 30 px, centred on 25: 10. The span past the right and the point left of the left are left out. The point with no text keeps its tick, 2 either side, and no label."}
+      ]
+    },
+    {
+      "name": "layout: a point's label goes to its left where its right has no room",
+      "rows": [
+        {"fn":"layout","args":{"notes":[{"start":480,"text":"end"}],"left":0,"right":500,"lanes":1,"gap":8,"measure_per_char":6},
+         "expect":[{"note":0,"lane":0,"x0":480,"x1":480,"point":true,"label":"end","label_x":458,"left":458,"right":482}],
+         "note":"\"end\" is 18 px: right of 480 + 4 it would end at 502, past the plot's 500; left of 480 − 4 it starts at 458."}
+      ]
+    },
+    {
+      "name": "elide: at least six characters and the ellipsis, the cut's end trimmed, or nothing",
+      "rows": [
+        {"fn":"elide","args":{"text":"line reset, 51 clocks","room":60,"measure_per_char":6},"expect":"line rese…","note":"60 px holds ten characters: nine and the ellipsis."},
+        {"fn":"elide","args":{"text":"line reset, 51 clocks","room":40,"measure_per_char":6},"expect":null,"note":"40 px holds six characters: five and the ellipsis, one short of six."},
+        {"fn":"elide","args":{"text":"ack","room":18,"measure_per_char":6},"expect":"ack","note":"Whole where it fits, however short."},
+        {"fn":"elide","args":{"text":"abcdef ghij","room":48,"measure_per_char":6},"expect":"abcdef…","note":"48 px holds eight characters: seven of the text are \"abcdef \", whose space is trimmed, and \"abcdef g…\" is nine."}
+      ]
+    },
+    {
+      "name": "takes: on a channel shown or every channel, labelled or unpainted, not named by an alias",
+      "rows": [
+        {"fn":"takes","args":{"annotation":{"id":"all","label":"Reset"},"channels":[],"named":[]},"expect":true,"note":"On every channel: shown whatever channels are."},
+        {"fn":"takes","args":{"annotation":{"id":"clk","label":"Reset","channels":["SWCLK"]},"channels":["SWCLK","SWDIO"],"named":[]},"expect":true},
+        {"fn":"takes","args":{"annotation":{"id":"tdo","label":"Reset","channels":["TDO"]},"channels":["SWCLK","SWDIO"],"named":[]},"expect":false,"note":"On no channel shown."},
+        {"fn":"takes","args":{"annotation":{"id":"both","label":"Reset","channels":["TDO","SWDIO"]},"channels":["SWDIO"],"named":[]},"expect":true,"note":"On one channel shown of two."},
+        {"fn":"takes","args":{"annotation":{"id":"painted","paint":"probe"},"channels":[],"named":[]},"expect":false,"note":"A paint with no label draws only on its rows."},
+        {"fn":"takes","args":{"annotation":{"id":"painted","paint":"probe","label":"Probe drives"},"channels":[],"named":[]},"expect":true},
+        {"fn":"takes","args":{"annotation":{"id":"painted","paint":"probe","label":""},"channels":[],"named":[]},"expect":true,"note":"An empty label is a label here, as the web's `label !== null` has it."},
+        {"fn":"takes","args":{"annotation":{"id":"bare"},"channels":[],"named":[]},"expect":true,"note":"Neither a label nor a paint: a bare bracket or tick."},
+        {"fn":"takes","args":{"annotation":{"id":"swd/transfer/9","label":"Read"},"channels":[],"named":["swd/transfer/9"]},"expect":false,"note":"A generated annotation an alias names: the alias stands for it."}
+      ]
+    },
+    {
+      "name": "by_time: by start, the longer first, then as given",
+      "rows": [
+        {"fn":"by_time","args":{"annotations":[{"id":"b","start":10,"end":20},{"id":"a","start":10,"end":50},{"id":"p","start":10},{"id":"c","start":5,"end":6},{"id":"z","start":10,"end":10},{"id":"q","start":10}]},
+         "expect":["c","a","b","p","z","q"],
+         "note":"c starts first. Of those at 10, a reaches 50 and b 20; p, z (a span of no length) and q end where they start, so they keep the order given."}
+      ]
+    },
+    {
+      "name": "text: the number, then the label, each where it isn't empty",
+      "rows": [
+        {"fn":"text","args":{"annotation":{"id":"m","label":"Reset","values":{"number":"3"}}},"expect":"3 Reset"},
+        {"fn":"text","args":{"annotation":{"id":"m","label":"","values":{"number":"3"}}},"expect":"3","note":"An empty label counts as none: no space after the number."},
+        {"fn":"text","args":{"annotation":{"id":"m","values":{"number":"3"}}},"expect":"3"},
+        {"fn":"text","args":{"annotation":{"id":"m","label":"Reset","values":{"evidence":"17"}}},"expect":"Reset","note":"Values other than number say nothing here."},
+        {"fn":"text","args":{"annotation":{"id":"m"}},"expect":""}
+      ]
+    },
+    {
+      "name": "around: a quarter of a span either side, or a point's pad, out to whole ticks",
+      "rows": [
+        {"fn":"around","args":{"start":100,"end":200,"length":1000000,"closest":3},"expect":[75,225]},
+        {"fn":"around","args":{"start":0,"end":10,"length":1000000,"closest":3},"expect":[-3,13],"note":"2.5 either side: −2.5 and 12.5, out to −3 and 13."},
+        {"fn":"around","args":{"start":1000,"length":4000000,"closest":50},"expect":[-1000,3000],"note":"A point: the larger of 500 (ten of 50) and 2000 (4,000,000 / 2000)."},
+        {"fn":"around","args":{"start":1000,"length":1000,"closest":3},"expect":[970,1030],"note":"A point: 30 against 0.5."},
+        {"fn":"around","args":{"start":500,"end":500,"length":1000,"closest":3},"expect":[470,530],"note":"A span of no length takes a point's pad."},
+        {"fn":"around","args":{"start":1000,"length":3001,"closest":0},"expect":[998,1002],"note":"1.5005 either side: 998.4995 and 1001.5005, out to 998 and 1002."}
+      ]
+    }
+  ]
+}

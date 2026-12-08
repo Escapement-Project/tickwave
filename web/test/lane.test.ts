@@ -1,5 +1,5 @@
 // The empty lane's words: what the plot says, and that it walks the annotations again only when
-// they or the shown channels change.
+// they or the shown channels change. And each note's text as the lane lays it out.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -56,4 +56,15 @@ test("the lane says its words only with no annotation on a shown channel, and wa
   plot.annotations = annotations;
   plot.layout = { laneHeight: 0 } as Layout;
   assert.equal(plot.laneSays(), null);
+});
+
+test("a note's text is its number, then its label, an empty label as none", () => {
+  const plot = new Plot({ getContext: () => ({}) } as unknown as HTMLCanvasElement, {} as never);
+  const note = (id: string, label: string | null, values: Record<string, string> | null) =>
+    ({ id, start: 5, end: null, label, values }) as Annotation;
+  const notes = plot.noteIns([note("both", "Reset", { number: "3" }), note("empty", "", { number: "4" }), note("label", "Attach", null), note("none", null, null)]);
+  assert.deepEqual(
+    notes.map((n) => n.label),
+    ["3 Reset", "4", "Attach", null],
+  );
 });

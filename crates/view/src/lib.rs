@@ -11,6 +11,7 @@ pub mod columns;
 pub mod cursor;
 mod js;
 mod markers;
+pub mod notes;
 mod periods;
 pub mod probe;
 mod query;

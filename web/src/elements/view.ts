@@ -2,7 +2,7 @@
 // a channel and an annotation lane, with zoom, pan, cursors, a selection and its readouts; and where
 // its sidecar has `[[decode]]` tables, a track an analysis under the rows.
 
-import { citesItem, indexAnnotations, ofKind, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
+import { around, citesItem, indexAnnotations, ofKind, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
@@ -1607,9 +1607,7 @@ export class TickwaveView extends TickwaveElement {
   /** A span about `start` to `end`, a quarter of its length either side; a point's, a few of its
    * smallest spans. */
   #around(start: number, end: number | null, length: number): { start: number; end: number } {
-    const long = end === null ? 0 : end - start;
-    const pad = long > 0 ? long * 0.25 : Math.max(this.#plot.minSpan * 10, length / 2000);
-    return { start: start - pad, end: (end ?? start) + pad };
+    return around(start, end, length, this.#plot.minSpan);
   }
 
   /** The focus goes to the plot, where the keys work, or to the Open button while the view is closed. */
