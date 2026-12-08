@@ -1043,7 +1043,7 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     };
     if let Some(notes) = &f.notes {
         let foot = (l.traces.iter().chain(&l.lanes)).map(|r| r.bottom());
-        notes.under_rows(ui, p, f.view, foot.fold(f32::MIN, f32::max));
+        notes.under_rows(ui, p, foot.fold(f32::MIN, f32::max));
     }
     let pens = Pens::of(f);
     for row in f

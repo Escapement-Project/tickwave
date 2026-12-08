@@ -32,8 +32,8 @@ pub use escapement_tickwave_format as format;
 pub use markers::{Marker, MarkerCursor, Page, Paint};
 pub use periods::Periods;
 pub use query::{
-    AnalogColumns, Answer, Crowded, Cut, Drawn, MarkerAnswer, MarkerQuery, Point, Query, SpanEdges,
-    StripAnswer,
+    AnalogColumns, Answer, Crowded, Cut, Drawn, MarkerAnswer, MarkerQuery, NoteLane, Point, Query,
+    SpanEdges, StripAnswer,
 };
 pub use recording::{ChannelInfo, ChannelKind, Error, Recording, Resolution, Revision};
 pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};

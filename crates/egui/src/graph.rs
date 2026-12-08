@@ -14,7 +14,7 @@ use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks, nice_step};
 use escapement_tickwave_view::scale::{
     ScaleLimits, ValueRange, move_range, range_marks, scale_limits, zoom_range,
 };
-use escapement_tickwave_view::{Drawn, MarkerCursor, MarkerQuery, Resolution};
+use escapement_tickwave_view::{Drawn, MarkerCursor, MarkerQuery, NoteLane, Resolution};
 
 use crate::cursors::Cursors;
 use crate::draw::{self, Trace};
@@ -26,7 +26,7 @@ use crate::rows::{self, Sized};
 use crate::state::{ViewState, Window, Y};
 use crate::viewer::{Facts, Held, Landed, Measured, Request, Viewer};
 
-/// The window's markers drawn at most; past it the graph says there are more.
+/// The window's markers a graph with no lane of notes asks for.
 const MARKER_LIMIT: usize = 512;
 /// A focused scale's ↑ and ↓ move its values this share of their span, or the second with Shift.
 const SCALE_STEP: [f64; 2] = [0.125, 0.5];
@@ -696,6 +696,9 @@ pub struct Shown {
     /// Where the reading was painted, before the clip.
     #[cfg(test)]
     pub(crate) placed: Option<Rect>,
+    /// Each note the lane of notes laid out, by id, and its sub-lane.
+    #[cfg(test)]
+    pub(crate) laid: Vec<(String, usize)>,
 }
 
 impl Shown {
@@ -728,6 +731,8 @@ impl Shown {
             },
             #[cfg(test)]
             placed: None,
+            #[cfg(test)]
+            laid: Vec::new(),
         }
     }
 }
@@ -1912,9 +1917,9 @@ impl Graph<'_> {
         };
     }
 
-    /// What the graph asks of its viewer: with `notes`, the channels shown, the window's page as
-    /// the lane of notes takes it.
-    fn request(&self, columns: u32, facts: &Facts, notes: Option<&[String]>) -> Request {
+    /// What the graph asks of its viewer: with `notes`, the window's page of notes for a lane that
+    /// wide in whole points over the channels shown, as many as room thinning can keep.
+    fn request(&self, columns: u32, facts: &Facts, notes: Option<(&[String], u32)>) -> Request {
         let mut channels: Vec<usize> = self.trace_channels().collect();
         let first = channels.first().copied();
         channels.extend_from_slice(self.lanes);
@@ -1929,10 +1934,14 @@ impl Graph<'_> {
         }
         let following = matches!(self.state.window, Window::Follow { .. });
         let mut markers = MarkerQuery::default();
-        markers.limit = MARKER_LIMIT;
+        markers.limit = match notes {
+            Some((_, width)) => NOTE_LANES * (width as usize + 3),
+            None => MARKER_LIMIT,
+        };
         markers.list = self.extras.marker_list;
         markers.successor_of = self.extras.successor_of;
-        markers.notes = notes.map(<[String]>::to_vec);
+        markers.notes =
+            notes.map(|(names, width)| NoteLane::new(names.to_vec(), width, NOTE_LANES));
         // Every paint over the answer's span, however many markers the window holds, where the
         // recording declares a role to draw it in.
         markers.paints = !facts.roles.is_empty();
@@ -2075,11 +2084,14 @@ impl Widget for Graph<'_> {
         let names: Vec<String> = (self.trace_channels().chain(self.lanes.iter().copied()))
             .filter_map(|c| facts.channels.get(c).map(|c| c.name.clone()))
             .collect();
+        // The lane's width in whole points, the scale its page is asked and laid out at.
+        let lane_width = layout.plot.width().round().max(1.0) as u32;
         let notes = layout.notes.map(|rect| {
             let _span = tracing::debug_span!("notes").entered();
             let markers = held.as_ref().map(|h| &h.answer.markers);
             let lane = notes::Lane {
                 rect,
+                width: lane_width,
                 label_row: layout.label_row,
                 page: markers.map(|m| &m.window),
                 anywhere: markers.and_then(|m| m.notes_anywhere),
@@ -2144,7 +2156,8 @@ impl Widget for Graph<'_> {
             let columns = (layout.plot.width() * ui.pixels_per_point())
                 .round()
                 .max(1.0) as u32;
-            let wanted = self.request(columns, &facts, layout.notes.map(|_| &names[..]));
+            let notes = layout.notes.map(|_| (&names[..], lane_width));
+            let wanted = self.request(columns, &facts, notes);
             self.ask(wanted, &view.window, held.as_ref(), asking);
         }
         let paints = held.as_ref().map_or(&[][..], |h| &h.answer.markers.paints);
@@ -2303,6 +2316,16 @@ impl Widget for Graph<'_> {
             layout,
             #[cfg(test)]
             placed,
+            #[cfg(test)]
+            laid: (notes.as_ref())
+                .map(|l| {
+                    l.out
+                        .iter()
+                        .map(|o| (l.notes[o.note].annotation.id.clone(), o.lane))
+                })
+                .into_iter()
+                .flatten()
+                .collect(),
         });
         let easing = memory.ease.is_some();
         memory.costs.rotate_left(1);

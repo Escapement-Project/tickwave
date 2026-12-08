@@ -82,19 +82,45 @@ pub struct MarkerQuery {
     /// Every annotation that paints over the answer's `around` with a declared role, however
     /// many (`Recording::paints`).
     pub paints: bool,
-    /// The window's page as an annotation lane takes it, for the channels shown, by name: the
-    /// markers that meet the window, starting before its end and ending at or after its start (a
-    /// point ends where it starts), a span reaching in from before it included; each on one of
-    /// these channels or on every channel, with a label or no paint, and not a generated one a
-    /// hand-written alias names (`notes::takes`). None: the markers that start in the window.
-    pub notes: Option<Vec<String>>,
+    /// The window's page as an annotation lane lays it out (`NoteLane`). None: the markers that
+    /// start in the window.
+    pub notes: Option<NoteLane>,
+}
+
+/// The lane a query's page of notes is for (`MarkerQuery::notes`). The lane takes the markers
+/// that meet the window, starting before its end and ending at or after its start (a point ends
+/// where it starts), a span reaching in from before it included; each on one of `channels`, by
+/// name, or on every channel, with a label or no paint, and not a generated one a hand-written
+/// alias names (`notes::takes`). The page is those `notes::layout` places in a lane `width` units
+/// wide with `sub_lanes`, in the lane's order (`notes::by_time`), the window across the whole
+/// width. Within a sub-lane, of the notes whose place starts in one whole unit, only the last is
+/// kept: only a run of spans each narrower than a unit loses any, and a page holds at most
+/// `sub_lanes` × (`width` + 3). Its `total` counts every note the lane takes in the window, and its
+/// `next` is None: no query pages a lane. `notes::lane_x` gives the scale the page is placed at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NoteLane {
+    pub channels: Vec<String>,
+    pub width: u32,
+    pub sub_lanes: usize,
+}
+
+impl NoteLane {
+    pub fn new(channels: Vec<String>, width: u32, sub_lanes: usize) -> Self {
+        Self {
+            channels,
+            width,
+            sub_lanes,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct MarkerAnswer {
-    /// The markers that start in the window, or with `MarkerQuery::notes` those the lane takes
-    /// there, at most the query's `limit` of them, in order; `total` counts them all.
+    /// The markers that start in the window, in order, or with `MarkerQuery::notes` those its
+    /// lane lays out there, in the lane's order; at most the query's `limit` of them. `total`
+    /// counts every marker that starts in the window, or every one the lane takes there.
     pub window: Page,
     pub list: Option<Page>,
     /// The cursor asked about, and the marker after it.
@@ -734,7 +760,7 @@ impl Recording {
         let window_markers = match (m.limit, &m.notes) {
             (0, _) => Page::default(),
             (limit, None) => self.try_markers(window.clone(), None, limit)?,
-            (limit, Some(channels)) => self.try_notes(window.clone(), channels, limit)?,
+            (limit, Some(lane)) => self.try_notes(window.clone(), lane, limit)?,
         };
         if m.list.is_some() || m.successor_of.is_some() {
             self.read_markers()?;
@@ -757,7 +783,7 @@ impl Recording {
                 .map(|(after, limit)| self.markers(i64::MIN..i64::MAX, after, limit)),
             successor: q.markers.successor_of.map(|c| (c, self.marker_after(c))),
             paints,
-            notes_anywhere: (m.notes.as_ref()).and_then(|c| self.notes_anywhere(c)),
+            notes_anywhere: (m.notes.as_ref()).and_then(|l| self.notes_anywhere(&l.channels)),
         };
         Ok(Answer {
             window,

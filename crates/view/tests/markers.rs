@@ -17,7 +17,9 @@ use escapement_tickwave_format::header::{
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::parts::PartRow;
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer, generator_file};
-use escapement_tickwave_view::{Cache, ChannelKind, Drawn, Marker, MarkerQuery, Query, Recording};
+use escapement_tickwave_view::{
+    Cache, ChannelKind, Drawn, Marker, MarkerQuery, NoteLane, Page, Query, Recording,
+};
 
 mod common;
 
@@ -660,25 +662,39 @@ fn three_channels(length: i64, marks: &[serde_json::Value], bundle: Option<Bundl
     file
 }
 
-/// What a lane over `window` with `channels` shown takes, by id, at most `limit` of it; and the
-/// page's `total`, and `notes_anywhere`.
+/// What a lane 1,000 wide with three sub-lanes over `window` with `channels` shown lays out, by
+/// id, at most `limit` of it; and the page's `total`, and `notes_anywhere`.
 fn lane(
     rec: &Recording,
     window: Range<i64>,
     channels: &[&str],
     limit: usize,
 ) -> (Vec<String>, usize, Option<bool>) {
+    let channels = channels.iter().map(|c| c.to_string()).collect();
+    let a = answer(rec, window, NoteLane::new(channels, 1000, 3), limit, None);
+    let page = &a.markers.window;
+    let ids = page.entries.iter().map(|m| m.annotation.id.clone());
+    (ids.collect(), page.total, a.markers.notes_anywhere)
+}
+
+/// The markers of `rec`'s answer over `window` with `lane` and `limit`, and the first `list` of
+/// the list of every marker where it is given.
+fn answer(
+    rec: &Recording,
+    window: Range<i64>,
+    lane: NoteLane,
+    limit: usize,
+    list: Option<usize>,
+) -> escapement_tickwave_view::Answer {
     let mut q = Query::new(window, 10);
     q.markers = {
         let mut m = MarkerQuery::default();
         m.limit = limit;
-        m.notes = Some(channels.iter().map(|c| c.to_string()).collect());
+        m.notes = Some(lane);
+        m.list = list.map(|n| (None, n));
         m
     };
-    let a = rec.query(&q, &AtomicBool::new(false)).unwrap();
-    let page = &a.markers.window;
-    let ids = page.entries.iter().map(|m| m.annotation.id.clone());
-    (ids.collect(), page.total, a.markers.notes_anywhere)
+    rec.query(&q, &AtomicBool::new(false)).unwrap()
 }
 
 fn ids(markers: &[Marker]) -> Vec<String> {
@@ -871,5 +887,166 @@ fn a_live_lane_takes_a_span_from_before_the_window() {
             3,
             Some(true)
         )
+    );
+}
+
+/// `three_channels`'s recording with the hand-written `annotations` after its sidecar's head.
+fn annotated(annotations: &str) -> Recording {
+    let plain = three_channels(100_000, &[], None);
+    let id = Footer::parse_file(&plain).unwrap().header.content_id;
+    let hand =
+        format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n{annotations}");
+    Recording::open(Arc::new(plain), Cache::new(1 << 20))
+        .unwrap()
+        .with_sidecar(&hand, &[])
+        .unwrap()
+}
+
+/// A labelled annotation `id` over `start..end`, or at `start` with no end.
+fn note(id: &str, start: i64, end: Option<i64>) -> String {
+    let end = end.map_or(String::new(), |e| format!("end = {e}\n"));
+    format!("[[annotation]]\nid = \"{id}\"\nstart = {start}\n{end}label = \"{id}\"\n")
+}
+
+fn page_ids(page: &Page) -> Vec<String> {
+    ids(&page.entries)
+}
+
+/// The page is the notes the lane places, in its order: the longer of two that start together
+/// first, and a span no sub-lane has room for left out. `total` counts it.
+#[test]
+fn a_lanes_page_is_the_notes_it_places_in_its_order() {
+    // A lane 100 wide over 0..1000: a tenth of a unit a tick. F starts with A and ends later, so
+    // it comes first though the sidecar gives it last: F, A and B take the three sub-lanes, and C
+    // and D find none free; E, far on, takes the one free longest.
+    let sidecar = [
+        note("A", 100, Some(500)),
+        note("B", 100, Some(500)),
+        note("C", 100, Some(500)),
+        note("D", 200, Some(600)),
+        note("E", 800, None),
+        note("F", 100, Some(700)),
+    ]
+    .concat();
+    let rec = annotated(&sidecar);
+    let a = answer(&rec, 0..1000, NoteLane::new(vec![], 100, 3), 100, None);
+    assert_eq!(page_ids(&a.markers.window), ["F", "A", "B", "E"]);
+    assert_eq!(a.markers.window.total, 6);
+    // At most `limit` of them, in the same order; no query pages on from them.
+    let a = answer(&rec, 0..1000, NoteLane::new(vec![], 100, 3), 2, None);
+    assert_eq!(page_ids(&a.markers.window), ["F", "A"]);
+    assert_eq!(a.markers.window.total, 6);
+    assert_eq!(a.markers.window.next, None);
+}
+
+/// A run of spans each narrower than a unit chains in one sub-lane; of those whose place starts in
+/// one whole unit, the page keeps the last. A lone point far on is kept.
+#[test]
+fn a_run_of_spans_narrower_than_a_unit_keeps_the_last_starting_in_each() {
+    // 125 wide over 0..1000: an eighth of a unit a tick, so each 3-tick span is 0.375 wide and
+    // starts at 0.375 k.
+    let mut sidecar: String = (0..20)
+        .map(|k| note(&format!("s{k}"), 3 * k, Some(3 * k + 3)))
+        .collect();
+    sidecar += &note("lone", 900, None);
+    let rec = annotated(&sidecar);
+    let a = answer(&rec, 0..1000, NoteLane::new(vec![], 125, 1), 1000, None);
+    let want = ["s2", "s5", "s7", "s10", "s13", "s15", "s18", "s19", "lone"];
+    assert_eq!(page_ids(&a.markers.window), want);
+    assert_eq!(a.markers.window.total, 21);
+}
+
+/// However many spans narrower than a unit crowd a third of the window, a page holds at most
+/// `sub_lanes` × (`width` + 3), and keeps every note that stands alone elsewhere.
+#[test]
+fn a_flood_of_narrow_spans_keeps_its_page_bounded_and_every_lone_note() {
+    let mut sidecar: String = (0..20_000)
+        .map(|k| note(&format!("f{k}"), 5 * k / 3, Some(5 * k / 3 + 5)))
+        .collect();
+    let lone = [
+        note("p1", 50_000, None),
+        note("s1", 60_000, Some(64_000)),
+        note("p2", 80_000, None),
+        note("p3", 99_000, None),
+    ];
+    sidecar += &lone.concat();
+    let rec = annotated(&sidecar);
+    let (width, sub_lanes) = (50, 3);
+    let a = answer(
+        &rec,
+        0..100_000,
+        NoteLane::new(vec![], width, sub_lanes),
+        usize::MAX,
+        None,
+    );
+    let page = &a.markers.window;
+    assert_eq!(page.total, 20_004);
+    assert!(
+        page.entries.len() <= sub_lanes * (width as usize + 3),
+        "{} on the page",
+        page.entries.len()
+    );
+    let got = page_ids(page);
+    for id in ["p1", "s1", "p2", "p3"] {
+        assert!(got.iter().any(|g| g == id), "{id} left out");
+    }
+}
+
+/// The list of every marker is the same whether the window's page is a lane's or not.
+#[test]
+fn a_lane_leaves_the_list_of_every_marker_as_it_is() {
+    let sidecar: String = (0..20)
+        .map(|k| note(&format!("s{k}"), 3 * k, Some(3 * k + 3)))
+        .collect();
+    let rec = annotated(&sidecar);
+    let mut q = Query::new(0..1000, 10);
+    q.markers.limit = 1000;
+    q.markers.list = Some((None, 1000));
+    let plain = rec.query(&q, &AtomicBool::new(false)).unwrap().markers;
+    let laned = answer(
+        &rec,
+        0..1000,
+        NoteLane::new(vec![], 125, 1),
+        1000,
+        Some(1000),
+    )
+    .markers;
+    assert_eq!(laned.list, plain.list);
+    assert_eq!(laned.list.as_ref().map(|p| p.entries.len()), Some(20));
+    assert_ne!(laned.window, plain.window);
+}
+
+/// Laid out again by `notes::layout` at the lane's own scale, a lane's page places every note on
+/// it: a host draws the whole page.
+#[test]
+fn a_lanes_page_laid_out_again_places_every_note_on_it() {
+    // A lane 100 wide over 0..1000, one sub-lane: a tenth of a unit a tick. q's tick takes 1..5,
+    // and z, 4.6..4.7, fits in the half unit's leeway. Were the sub-lane's right to fall back to
+    // z's 4.7, w would fit from 4.4; z and w start in unit 4, so the page would keep w and not z,
+    // and without z, w finds q's 5 in its way.
+    let sidecar = [
+        note("q", 30, None),
+        note("z", 46, Some(47)),
+        note("w", 64, None),
+    ]
+    .concat();
+    let rec = annotated(&sidecar);
+    let a = answer(&rec, 0..1000, NoteLane::new(vec![], 100, 1), 100, None);
+    let page = &a.markers.window;
+    let ins: Vec<escapement_tickwave_view::notes::NoteIn<'_>> = (page.entries.iter())
+        .map(|m| escapement_tickwave_view::notes::NoteIn {
+            start: m.annotation.start,
+            end: m.annotation.end,
+            text: "",
+            at: None,
+        })
+        .collect();
+    let x_at = |t: i64| t as f64 * (100.0 / 1000.0);
+    let out = escapement_tickwave_view::notes::layout(&ins, x_at, 0.0..100.0, 1, |_| 0.0, 8.0);
+    assert_eq!(
+        out.len(),
+        page.entries.len(),
+        "{:?} on the page",
+        page_ids(page)
     );
 }

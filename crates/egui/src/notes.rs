@@ -4,6 +4,8 @@
 //! beside it; the note the pointer is over, washed, with what it says on hover; the focused note
 //! in ink; and the bounds of those two, or of every note, ruled across the rows.
 
+use std::ops::Range;
+
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2};
 use escapement_tickwave_view::format::annotations::Annotation;
 use escapement_tickwave_view::format::model::Ratio;
@@ -40,12 +42,16 @@ pub(crate) struct Note<'a> {
 /// The lane laid out for a frame: its notes, where each lies, and how many it left out.
 pub(crate) struct Laid<'a> {
     pub rect: Rect,
+    /// The window and the lane's width in whole points that `x` places a tick by.
+    window: Range<i64>,
+    width: u32,
     /// A sub-lane's height.
     pub row: f32,
     pub notes: Vec<Note<'a>>,
     /// Where each note laid out lies, by its place in `notes`, in order of sub-lane.
     pub out: Vec<NoteOut>,
-    /// The notes the window meets that no sub-lane has room for, and those past the page's.
+    /// The notes the lane takes in the window that it doesn't lay out: those the page left out,
+    /// and those no sub-lane has room for.
     pub left_out: usize,
     /// The host's words for an empty lane: where no annotation lies on a channel shown, an alias a
     /// decode resolves among them, anywhere in the recording, as the web's `laneSays` has it.
@@ -56,9 +62,12 @@ pub(crate) struct Laid<'a> {
 pub(crate) struct Lane<'a> {
     /// Where the lane lies, over the first row.
     pub rect: Rect,
+    /// Its width in whole points, which the page was asked for (`NoteLane`): it lays out over that
+    /// many, so that it places the page's notes as the view did, then maps them onto the plot.
+    pub width: u32,
     pub label_row: f32,
-    /// The window's page of markers the lane takes (`MarkerQuery::notes`), and whether any lies
-    /// on the channels shown anywhere (`MarkerAnswer::notes_anywhere`).
+    /// The window's page of notes the view laid out for this lane (`MarkerQuery::notes`), and
+    /// whether any annotation lies on the channels shown anywhere (`MarkerAnswer::notes_anywhere`).
     pub page: Option<&'a Page>,
     pub anywhere: Option<bool>,
     pub cited: &'a [CitedMarker],
@@ -68,10 +77,17 @@ pub(crate) struct Lane<'a> {
     pub empty: Option<&'a str>,
 }
 
+/// Points on the plot, `rect` across, a unit of a lane `width` whole points wide.
+fn per(rect: Rect, width: u32) -> f64 {
+    f64::from(rect.width()) / f64::from(width.max(1))
+}
+
 impl<'a> Lane<'a> {
     /// The lane over `view`: the page's markers, and each alias the decode resolves that the
     /// lane takes and whose anchor lies in the window, in the lane's order (`notes::by_time`, then
-    /// sidecar order), laid out across the plot with labels as `palette` measures them.
+    /// sidecar order), laid out at `width`'s scale with labels as `palette` measures them, and
+    /// mapped onto the plot by its width. With no alias, every note on the page is placed, and in
+    /// the sub-lane the view gave it where the view thinned none.
     pub(crate) fn lay_out(self, ui: &Ui, palette: &Palette, view: &View) -> Laid<'a> {
         let row = self.label_row + 4.0;
         let none = Default::default();
@@ -109,15 +125,22 @@ impl<'a> Lane<'a> {
                 at: n.anchor,
             })
             .collect();
-        let plot = f64::from(view.left)..f64::from(view.left + view.width);
         let measure = |s: &str| {
             let galley =
                 ui.painter()
                     .layout_no_wrap(s.to_owned(), palette.labels.clone(), palette.ink);
             f64::from(galley.size().x)
         };
-        let x_at = |t: i64| f64::from(view.x(t as f64));
-        let out = notes::layout(&ins, x_at, plot, NOTE_LANES, measure, GAP);
+        let x_at = notes::lane_x(window, self.width);
+        let lane = 0.0..f64::from(self.width);
+        let mut out = notes::layout(&ins, x_at, lane, NOTE_LANES, measure, GAP);
+        // Onto the plot, by its scale: the ticks then lie on the trace's x.
+        let (left, per) = (f64::from(self.rect.left()), per(self.rect, self.width));
+        for o in &mut out {
+            let on = |x: f64| left + x * per;
+            (o.x0, o.x1, o.label_x) = (on(o.x0), on(o.x1), on(o.label_x));
+            (o.left, o.right) = (on(o.left), on(o.right));
+        }
         let past = self
             .page
             .map_or(0, |p| p.total.saturating_sub(p.entries.len()));
@@ -131,6 +154,8 @@ impl<'a> Lane<'a> {
         });
         Laid {
             rect: self.rect,
+            window: window.clone(),
+            width: self.width,
             row,
             notes: list,
             out,
@@ -141,6 +166,12 @@ impl<'a> Lane<'a> {
 }
 
 impl Laid<'_> {
+    /// Where tick `t` lies across the lane, in points: the lane's ticks' x, and its rules'.
+    fn x(&self, t: i64) -> f32 {
+        let per = per(self.rect, self.width);
+        self.rect.left() + (notes::lane_x(&self.window, self.width)(t) * per) as f32
+    }
+
     /// The top of sub-lane `lane`.
     fn top(&self, lane: usize) -> f32 {
         self.rect.top() + 2.0 + lane as f32 * self.row
@@ -279,7 +310,7 @@ pub(crate) struct Drawing<'a> {
 impl Drawing<'_> {
     /// Under the rows, from the lane's foot to `foot`: hair rules at the bounds of the focused and
     /// the lit note, or of every note; with every note's, the lit span washed across.
-    pub(crate) fn under_rows(&self, ui: &Ui, palette: &Palette, view: &View, foot: f32) {
+    pub(crate) fn under_rows(&self, ui: &Ui, palette: &Palette, foot: f32) {
         let Laid { rect, notes, .. } = self.laid;
         let top = rect.bottom();
         if foot <= top {
@@ -287,7 +318,7 @@ impl Drawing<'_> {
         }
         let painter = ui.painter();
         let lit = (self.lit.and_then(|i| self.laid.out.get(i))).map(|o| &notes[o.note]);
-        let x = |t: i64| view.x(t as f64);
+        let x = |t: i64| self.laid.x(t);
         if self.every
             && let Some(a) = lit.map(|n| n.annotation)
             && let Some(end) = a.end

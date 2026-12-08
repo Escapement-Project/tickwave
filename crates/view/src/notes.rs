@@ -49,9 +49,10 @@ pub struct NoteOut {
 }
 
 /// A note laid into a sub-lane, before its label is.
-struct Placed {
-    note: usize,
-    lane: usize,
+pub(crate) struct Placed {
+    /// Its place among the notes given.
+    pub note: usize,
+    pub lane: usize,
     x0: f64,
     x1: f64,
     point: bool,
@@ -60,7 +61,7 @@ struct Placed {
 
 impl Placed {
     /// Where it starts in its sub-lane: at an anchor or a point, two units before it.
-    fn start(&self) -> f64 {
+    pub(crate) fn start(&self) -> f64 {
         match self.anchor {
             Some(x) => x - 2.0,
             None if self.point => self.x0 - 2.0,
@@ -92,39 +93,7 @@ pub fn layout(
     gap: f64,
 ) -> Vec<NoteOut> {
     let (left, right) = (plot.start, plot.end);
-    let mut last_right = vec![f64::NEG_INFINITY; lanes];
-    let mut placed: Vec<Placed> = Vec::new();
-    for (note, n) in notes.iter().enumerate() {
-        let a = x_at(n.start);
-        let b = n.end.map_or(a, &x_at);
-        let anchor = n.at.map(&x_at);
-        if anchor.unwrap_or(b) < left || anchor.unwrap_or(a) > right {
-            continue;
-        }
-        let mut p = Placed {
-            note,
-            lane: 0,
-            x0: a.max(left),
-            x1: b.min(right),
-            point: n.end.is_none(),
-            anchor,
-        };
-        // Brackets may touch: one span often ends at the tick the next starts.
-        let lo = p.start();
-        let mut best: Option<usize> = None;
-        for (lane, &r) in last_right.iter().enumerate() {
-            if r <= lo + 0.5 && best.is_none_or(|b| r < last_right[b]) {
-                best = Some(lane);
-            }
-        }
-        if let Some(lane) = best {
-            p.lane = lane;
-            // A sub-lane's right edge never moves back: a note tucked into the leeway ends before
-            // it. So any of the notes placed, laid out again without the rest, are all placed.
-            last_right[lane] = last_right[lane].max(p.end());
-            placed.push(p);
-        }
-    }
+    let placed = place(notes, x_at, plot, lanes);
     let mut out = Vec::with_capacity(placed.len());
     for lane in 0..lanes {
         let row: Vec<&Placed> = placed.iter().filter(|p| p.lane == lane).collect();
@@ -175,6 +144,61 @@ pub fn layout(
         }
     }
     out
+}
+
+/// Where tick `t` lies across a lane `width` units wide over `window`: the scale a query's page of
+/// notes is placed at (`NoteLane`). A host that lays the page out again with it, over `0..width`,
+/// places what the query placed.
+pub fn lane_x(window: &Range<i64>, width: u32) -> impl Fn(i64) -> f64 + use<> {
+    let start = window.start;
+    let per = f64::from(width) / window.end.saturating_sub(start).max(1) as f64;
+    move |t| t.saturating_sub(start) as f64 * per
+}
+
+/// The first of `layout`'s passes: each note into the sub-lane it takes, its label not yet
+/// measured, in the notes' order; a note with no free sub-lane, or wholly outside the plot, left
+/// out. Of the free sub-lanes, a note takes the one free longest.
+pub(crate) fn place(
+    notes: &[NoteIn<'_>],
+    x_at: impl Fn(i64) -> f64,
+    plot: Range<f64>,
+    lanes: usize,
+) -> Vec<Placed> {
+    let (left, right) = (plot.start, plot.end);
+    let mut last_right = vec![f64::NEG_INFINITY; lanes];
+    let mut placed: Vec<Placed> = Vec::new();
+    for (note, n) in notes.iter().enumerate() {
+        let a = x_at(n.start);
+        let b = n.end.map_or(a, &x_at);
+        let anchor = n.at.map(&x_at);
+        if anchor.unwrap_or(b) < left || anchor.unwrap_or(a) > right {
+            continue;
+        }
+        let mut p = Placed {
+            note,
+            lane: 0,
+            x0: a.max(left),
+            x1: b.min(right),
+            point: n.end.is_none(),
+            anchor,
+        };
+        // Brackets may touch: one span often ends at the tick the next starts.
+        let lo = p.start();
+        let mut best: Option<usize> = None;
+        for (lane, &r) in last_right.iter().enumerate() {
+            if r <= lo + 0.5 && best.is_none_or(|b| r < last_right[b]) {
+                best = Some(lane);
+            }
+        }
+        if let Some(lane) = best {
+            p.lane = lane;
+            // A sub-lane's right edge never moves back: a note tucked into the leeway ends before
+            // it. So any of the notes placed, laid out again without the rest, are all placed.
+            last_right[lane] = last_right[lane].max(p.end());
+            placed.push(p);
+        }
+    }
+    placed
 }
 
 /// `text` whole where it fits `room`, else cut, its end trimmed, with an ellipsis, to the most

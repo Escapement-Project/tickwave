@@ -14,7 +14,8 @@ use escapement_tickwave_format::parts::{self, Part, PartRow};
 
 use crate::bytes::read;
 use crate::cache::{Entry, Key, list_size};
-use crate::notes;
+use crate::notes::{self, NoteIn};
+use crate::query::NoteLane;
 use crate::recording::{Error, Markers, Recording, annotations_cause, bundled, marked, widen};
 
 /// Where a marker sits in the order markers are listed: its start tick, then its arrival. A
@@ -203,18 +204,45 @@ struct Parts<'a> {
     noted: BTreeMap<&'a str, BTreeSet<String>>,
 }
 
-/// The first `limit` of `list`, markers held by reference and sorted, each cloned only where the
-/// page takes it; the cursor to ask from for more, and how many `list` holds.
-fn first_of(list: &[(MarkerCursor, &Annotation)], limit: usize) -> Page {
-    let to = list.len().min(limit);
+/// The page `lane` lays out over `window` of `list`, every note the lane takes there in order of
+/// cursor (`NoteLane`): in the lane's order, the notes `notes::place` places, thinned by room, at
+/// most `limit` of them; `total` counts every note in `list`, and no query pages on from it.
+fn lane_page(
+    list: &mut [(MarkerCursor, &Annotation)],
+    window: &Range<i64>,
+    lane: &NoteLane,
+    limit: usize,
+) -> Page {
+    // Stable: notes that tie keep the order of their cursors, as a host's lane has them.
+    list.sort_by(|a, b| notes::by_time(a.1, b.1));
+    let ins: Vec<NoteIn<'_>> = (list.iter())
+        .map(|(_, a)| NoteIn {
+            start: a.start,
+            end: a.end,
+            text: "",
+            at: None,
+        })
+        .collect();
+    let x_at = notes::lane_x(window, lane.width);
+    let placed = notes::place(&ins, x_at, 0.0..f64::from(lane.width), lane.sub_lanes);
+    // In each sub-lane, of the notes whose place starts in one whole unit, the last.
+    let mut last: HashMap<(usize, i64), usize> = HashMap::new();
+    for p in &placed {
+        last.insert((p.lane, p.start().floor() as i64), p.note);
+    }
+    let mut kept: Vec<usize> = last.into_values().collect();
+    // Stable, though no two tie: an unstable sort here brings a second copy of one into the
+    // decode wasm.
+    kept.sort();
+    let to = kept.len().min(limit);
     Page {
-        entries: (list[..to].iter())
-            .map(|&(cursor, a)| Marker {
-                cursor,
-                annotation: a.clone(),
+        entries: (kept[..to].iter())
+            .map(|&i| Marker {
+                cursor: list[i].0,
+                annotation: list[i].1.clone(),
             })
             .collect(),
-        next: (to < list.len() && to > 0).then(|| list[to - 1].0),
+        next: None,
         total: list.len(),
     }
 }
@@ -382,29 +410,30 @@ impl Recording {
         Ok(page_of_refs(&list, interval, after, limit))
     }
 
-    /// The markers an annotation lane takes over `window` with `channels` shown, in order, at most
-    /// `limit` of them (`MarkerQuery::notes`). A finished file's come from the annotation parts
-    /// the window meets until every marker is read, as `try_markers`' do: a part's row spans
-    /// every line in it, so the parts that meet the window hold every line that does. Until then
-    /// a `ref` shows nothing, and the generated annotation it names shows as itself.
+    /// The page of notes `lane` lays out over `window`, at most `limit` of them
+    /// (`MarkerQuery::notes`). A finished file's markers come from the annotation parts the window
+    /// meets until every marker is read, as `try_markers`' do: a part's row spans every line in
+    /// it, so the parts that meet the window hold every line that does. Until then a `ref` shows
+    /// nothing, and the generated annotation it names shows as itself.
     pub(crate) fn try_notes(
         &self,
         window: Range<i64>,
-        channels: &[String],
+        lane: &NoteLane,
         limit: usize,
     ) -> Result<Page, Error> {
+        let channels = &lane.channels[..];
         let meets =
             |a: &Annotation| a.start < window.end && a.end.unwrap_or(a.start) >= window.start;
         if let Some(m) = self.markers.get() {
             let m = m.as_ref().map_err(|e| Error::Annotations(e.clone()))?;
             let named: HashSet<&str> = m.named.iter().map(String::as_str).collect();
             let before = m.list.partition_point(|x| x.cursor.tick < window.end);
-            let list: Vec<(MarkerCursor, &Annotation)> = m.list[..before]
+            let mut list: Vec<(MarkerCursor, &Annotation)> = m.list[..before]
                 .iter()
                 .filter(|x| meets(&x.annotation) && notes::takes(&x.annotation, channels, &named))
                 .map(|x| (x.cursor, &x.annotation))
                 .collect();
-            return Ok(first_of(&list, limit));
+            return Ok(lane_page(&mut list, &window, lane, limit));
         }
         let file = self.file_annotations()?;
         let Some(f) = self.finished() else {
@@ -430,7 +459,7 @@ impl Recording {
                 .filter(|&(_, a)| takes(a) && self.unavailable_in(a).is_none()),
         );
         list.sort_unstable_by_key(|m| m.0);
-        Ok(first_of(&list, limit))
+        Ok(lane_page(&mut list, &window, lane, limit))
     }
 
     /// Whether any marker, painting or not, lies on one of `channels` or on every channel

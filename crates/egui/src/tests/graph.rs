@@ -567,24 +567,25 @@ fn marker_pages_and_the_successor_come_with_the_answer() {
     panic!("no selection");
 }
 
-/// Past a page of markers in the window, the lane says how many it leaves out, beside it in the
-/// names column, and what to do on hover; nothing where it takes them all.
+/// Where the window holds more markers than the lane has room for, the lane says how many it
+/// leaves out, beside it in the names column, and what to do on hover; nothing where it takes
+/// them all.
 #[test]
-fn more_markers_than_a_page_says_how_many_beside_the_lane() {
+fn more_markers_than_the_lane_has_room_for_says_how_many_beside_it() {
     let mut cap = Capture::new(1000, 10_000, |_| 350_000);
     cap.markers = (0..600)
         .map(|n| (n * 10 * MS, n as u64, String::new()))
         .collect();
     let (mut h, _gate) = showing(cap.write(), ViewState::default(), true);
     wait(&mut h);
-    // A page is 512, and of those, the sub-lanes hold the ticks drawn: with the count, every
+    // Ticks 1.6 points apart: the sub-lanes hold the ticks drawn, and with the count, every
     // marker in the window.
     let more: Vec<(String, Rect)> = (texts(&h).into_iter())
         .filter(|(t, _)| t.ends_with(" more"))
         .collect();
     assert_eq!(more.len(), 1, "{more:?}");
     let ticks = super::notes::ticks(&h).len();
-    assert!(ticks < 512, "{ticks} ticks");
+    assert!(ticks < 600, "{ticks} ticks");
     assert_eq!(more[0].0, format!("{} more", 600 - ticks));
     let (l, at) = (drawn(&h).layout, more[0].1);
     let lane = l.notes.expect("the lane of notes");

@@ -2,6 +2,7 @@
 
 use egui::{Shape, pos2};
 use escapement_tickwave_format::decode::Footer;
+use escapement_tickwave_view::notes::{self as view_notes, NoteIn};
 
 use super::live::Live;
 use super::*;
@@ -124,14 +125,25 @@ pub(super) fn annotated(
     annotations: &str,
     window: Range<i64>,
 ) -> Harness<'static, Host> {
+    annotated_in(cap, annotations, window, egui::vec2(1080.0, 700.0))
+}
+
+/// `annotated`, in a harness `size` points.
+fn annotated_in(
+    cap: &Capture,
+    annotations: &str,
+    window: Range<i64>,
+    size: egui::Vec2,
+) -> Harness<'static, Host> {
     let file = cap.write();
     let id = Footer::parse_file(&file).unwrap().header.content_id;
     let hand =
         format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n{annotations}");
-    let mut h = harness(ViewState {
+    let state = ViewState {
         window: Window::At(window),
         ..ViewState::default()
-    });
+    };
+    let mut h = harness_sized(state, size, 1.0, false);
     let bytes: Arc<dyn Bytes> = Arc::new(Arc::<[u8]>::from(file));
     let open = Box::new(move || Ok(Arc::clone(&bytes)));
     h.state_mut().viewer =
@@ -601,5 +613,232 @@ fn a_point_is_shown_inside_the_recording_and_at_least_ten_closest_spans_wide() {
     assert_eq!(
         h.state().state.window,
         Window::At(50_000 - pad..50_000 + pad)
+    );
+}
+
+/// What the last answer's page of notes holds, by id, and its total.
+fn page(h: &Harness<'_, Host>) -> (Vec<String>, usize) {
+    let a = viewer(h).answer().expect("an answer");
+    let page = &a.markers.window;
+    let ids = page.entries.iter().map(|m| m.annotation.id.clone());
+    (ids.collect(), page.total)
+}
+
+/// The count the names column says beside the lane, 0 where it says none.
+fn more(h: &Harness<'_, Host>) -> usize {
+    let said: Vec<String> = (texts(h).into_iter())
+        .filter_map(|(t, _)| t.strip_suffix(" more").map(str::to_owned))
+        .collect();
+    match &said[..] {
+        [] => 0,
+        [n] => n.replace(',', "").parse().unwrap(),
+        _ => panic!("{said:?}"),
+    }
+}
+
+/// An annotation `id` over `start..end`, or at `start` with no end, its label its id.
+fn note(id: &str, start: i64, end: Option<i64>) -> String {
+    let end = end.map_or(String::new(), |e| format!("end = {e}\n"));
+    format!("[[annotation]]\nid = \"{id}\"\nstart = {start}\n{end}label = \"{id}\"\n")
+}
+
+/// On a page the view didn't thin, the lane lays out every note on it, each in the sub-lane the
+/// view's own layout gave it: a lane of the plot's width in whole points over the window, every
+/// note the lane takes in its order, laid out by `notes::layout`. The notes with no sub-lane free
+/// are off the page, and the count says how many.
+#[test]
+fn the_lane_lays_out_an_unthinned_page_as_the_view_placed_it() {
+    // In the lane's order: three spans together take the sub-lanes and a fourth finds none, the
+    // span from before the window and the points after them find room again. Last, a run of
+    // points 1.6 points apart, which three sub-lanes hold at this width and not at half of it.
+    let mut given = vec![
+        ("early".to_owned(), 3_800_000, Some(4_200_000)),
+        ("a".to_owned(), 4_400_000, Some(4_800_000)),
+        ("b".to_owned(), 4_400_000, Some(4_800_000)),
+        ("c".to_owned(), 4_500_000, Some(4_900_000)),
+        ("d".to_owned(), 4_600_000, Some(4_700_000)),
+        ("p".to_owned(), 5_100_000, None),
+        ("q".to_owned(), 5_101_000, None),
+        ("r".to_owned(), 5_300_000, Some(5_301_000)),
+    ];
+    given.extend((0..9).map(|k| (format!("run{k}"), 5_500_000 + 3_300 * k, None)));
+    let sidecar: String = given.iter().map(|(id, s, e)| note(id, *s, *e)).collect();
+    let window = 4 * SECOND..6 * SECOND;
+    let h = annotated(&fixture(), &sidecar, window.clone());
+    let width = drawn(&h).layout.plot.width().round() as u32;
+    let ins: Vec<NoteIn<'_>> = (given.iter())
+        .map(|(id, start, end)| NoteIn {
+            start: *start,
+            end: *end,
+            text: id,
+            at: None,
+        })
+        .collect();
+    let x_at = view_notes::lane_x(&window, width);
+    let placed = view_notes::layout(
+        &ins,
+        x_at,
+        0.0..f64::from(width),
+        3,
+        |s| 7.0 * s.len() as f64,
+        8.0,
+    );
+    let mut want: Vec<(String, usize)> = (placed.iter())
+        .map(|o| (given[o.note].0.clone(), o.lane))
+        .collect();
+    want.sort();
+    assert!(want.len() < given.len(), "every note placed: {want:?}");
+    let (ids, total) = page(&h);
+    assert_eq!(total, given.len());
+    let mut on_page = ids.clone();
+    on_page.sort();
+    let mut placed_ids: Vec<String> = want.iter().map(|w| w.0.clone()).collect();
+    placed_ids.sort();
+    assert_eq!(on_page, placed_ids, "the page is the notes placed");
+    let mut got = drawn(&h).laid;
+    got.sort();
+    assert_eq!(got, want);
+    assert_eq!(more(&h), total - got.len());
+}
+
+/// A second that holds 1,000 of a recording's 36,000 markers: the lane's notes reach across the
+/// whole window, every note on the page is drawn, and the count is the rest.
+#[test]
+fn a_crowded_second_fills_the_lane_across_its_window() {
+    let mut cap = Capture::new(1000, 36_000, |_| 350_000);
+    cap.markers = (0..36_000)
+        .map(|n| (n * MS, n as u64, String::new()))
+        .collect();
+    let window = 10 * SECOND..11 * SECOND;
+    let mut h = harness(ViewState {
+        window: Window::At(window.clone()),
+        ..ViewState::default()
+    });
+    let bytes: Arc<dyn Bytes> = Arc::new(Arc::<[u8]>::from(cap.write()));
+    let open = Box::new(move || Ok(Arc::clone(&bytes)));
+    h.state_mut().viewer = Some(Viewer::with_opener(&h.ctx, open, 64 << 20).unwrap());
+    answered(&mut h, window);
+    h.run_steps(2);
+    let (ids, total) = page(&h);
+    assert_eq!(total, 1000);
+    let drawn_ids: Vec<String> = drawn(&h).laid.into_iter().map(|l| l.0).collect();
+    assert_eq!(drawn_ids.len(), ids.len(), "every note on the page drawn");
+    assert_eq!(more(&h), total - drawn_ids.len());
+    let plot = drawn(&h).layout.plot;
+    let xs = ticks(&h);
+    let (lo, hi) = (
+        xs.iter().copied().fold(f32::MAX, f32::min),
+        xs.iter().copied().fold(f32::MIN, f32::max),
+    );
+    assert!(
+        lo < plot.left() + 10.0 && hi > plot.right() - 10.0,
+        "ticks from {lo} to {hi} across {plot:?}"
+    );
+}
+
+/// A flood of spans narrower than a point, chained back to back over the window's first third,
+/// and a few notes standing alone after it: every lone note is drawn, every note on the page is,
+/// and the count is the rest of what the lane takes.
+#[test]
+fn a_flood_of_narrow_spans_leaves_every_lone_note_drawn() {
+    let mut sidecar: String = (0..2_000)
+        .map(|k| {
+            note(
+                &format!("f{k}"),
+                4 * SECOND + 300 * k,
+                Some(4 * SECOND + 300 * (k + 1)),
+            )
+        })
+        .collect();
+    let lone = [
+        ("p1", 5_000_000, None),
+        ("s1", 5_200_000, Some(5_300_000)),
+        ("p2", 5_500_000, None),
+        ("p3", 5_900_000, None),
+    ];
+    sidecar += &lone
+        .iter()
+        .map(|&(id, s, e)| note(id, s, e))
+        .collect::<String>();
+    let h = annotated(&fixture(), &sidecar, 4 * SECOND..6 * SECOND);
+    let (ids, total) = page(&h);
+    assert_eq!(total, 2_004);
+    let width = drawn(&h).layout.plot.width().round() as usize;
+    assert!(
+        ids.len() < 2_004 && ids.len() <= 3 * (width + 3),
+        "{} on the page",
+        ids.len()
+    );
+    let mut got: Vec<String> = drawn(&h).laid.into_iter().map(|l| l.0).collect();
+    for (id, ..) in lone {
+        assert!(got.iter().any(|g| g == id), "{id} not drawn");
+    }
+    got.sort();
+    let mut on_page = ids;
+    on_page.sort();
+    assert_eq!(got, on_page, "every note on the page drawn");
+    assert_eq!(more(&h), total - got.len());
+}
+
+/// The lane places its notes at the scale its page was asked at, the plot's width in whole points,
+/// so it places them as the view did; it draws them onto the plot by the plot's own width, so a
+/// tick lies on the trace's x, off the whole-point scale's where the width has a fraction, and a
+/// note's rule meets its tick.
+#[test]
+fn the_lane_places_at_its_whole_point_width_and_draws_on_the_traces_x() {
+    // A run of points 2,381 ticks apart: three sub-lanes hold them at 980 points over 2 s, and not
+    // at the plot's 979.6.
+    let mut given = vec![("s".to_owned(), 4_200_000, Some(4_300_000))];
+    given.extend((0..9).map(|k| (format!("run{k}"), 4_500_000 + 2_381 * k, None)));
+    given.push(("p".to_owned(), 5_900_000, None));
+    let sidecar: String = given.iter().map(|(id, s, e)| note(id, *s, *e)).collect();
+    let window = 4 * SECOND..6 * SECOND;
+    let size = egui::vec2(1080.6, 700.0);
+    let mut h = annotated_in(&fixture(), &sidecar, window.clone(), size);
+    let plot = drawn(&h).layout.plot;
+    assert!(
+        (0.1..0.9).contains(&plot.width().fract()),
+        "{}",
+        plot.width()
+    );
+    let width = plot.width().round() as u32;
+    // Placed as the view's layout at the whole-point width places every note.
+    let ins: Vec<NoteIn<'_>> = (given.iter())
+        .map(|(id, start, end)| NoteIn {
+            start: *start,
+            end: *end,
+            text: id,
+            at: None,
+        })
+        .collect();
+    let x_at_width = view_notes::lane_x(&window, width);
+    let measure = |s: &str| 7.0 * s.len() as f64;
+    let placed = view_notes::layout(&ins, &x_at_width, 0.0..f64::from(width), 3, measure, 8.0);
+    assert_eq!(placed.len(), given.len());
+    let mut want: Vec<(String, usize)> = (placed.iter())
+        .map(|o| (given[o.note].0.clone(), o.lane))
+        .collect();
+    want.sort();
+    let mut got = drawn(&h).laid;
+    got.sort();
+    assert_eq!(got, want);
+    // Drawn on the trace's x, which the whole-point scale shifted by the plot's left edge is not.
+    let trace = x_at(&h, 5_900_000);
+    let shifted = plot.left() + x_at_width(5_900_000) as f32;
+    assert!(
+        (shifted - trace).abs() > 0.1,
+        "{shifted} and the trace's {trace}"
+    );
+    let drawn_at = ticks(&h);
+    assert!(
+        drawn_at.iter().any(|&x| (x - trace).abs() < 0.01),
+        "{drawn_at:?} at {trace}"
+    );
+    h.state_mut().state.note = Some("p".into());
+    h.run_steps(2);
+    let ruled = rules(&h);
+    assert!(
+        ruled.len() == 1 && (ruled[0] - trace).abs() < 0.01,
+        "{ruled:?} at {trace}"
     );
 }
