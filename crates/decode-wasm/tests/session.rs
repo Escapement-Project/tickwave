@@ -140,6 +140,11 @@ fn swd_bits(reads: u32) -> (Vec<bool>, Vec<usize>) {
 /// from 115 to 135 ns, as `web/scripts/generate.ts`'s swd-long does, so the channels take many
 /// blocks.
 fn synthetic(reads: u32, spread: bool) -> Vec<u8> {
+    synthetic_quiet(reads, spread, PERIOD)
+}
+
+/// `synthetic`, its channels quiet for `quiet` ticks after their last edge.
+fn synthetic_quiet(reads: u32, spread: bool, quiet: i64) -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
     let digital = |n: &str| {
         DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
@@ -177,7 +182,7 @@ fn synthetic(reads: u32, spread: bool) -> Vec<u8> {
         wr.edge(0, at).unwrap();
         file.extend(wr.take_output());
     }
-    let end = at + PERIOD;
+    let end = at + quiet;
     file.extend(wr.take_output());
     file.extend(&wr.finish(end, &[end; 2], Finish::default()).unwrap().tail);
     file
@@ -1215,6 +1220,52 @@ fn a_window_after_an_analysis_is_added_derives_at_a_narrow_width() {
             "{start}..{end}: SWD's transfers"
         );
     }
+}
+
+/// A window crowded on screen, its columns wider than the longest transfer, that holds no item
+/// is derived, not left to the counts. From the pass, over the synthetic capture's transfers and
+/// then 100 ms with no edge: 10 ms in the quiet at 400 points.
+#[test]
+fn a_crowded_window_holding_no_item_is_derived() {
+    let quiet = 100_000_000;
+    let bytes = synthetic_quiet(20, false, quiet);
+    let length = Recording::open(Arc::new(bytes.clone()), Cache::new(64 << 20))
+        .unwrap()
+        .length();
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    passed(&mut s);
+    let middle = length - quiet / 2;
+    s.window(&window(middle - 5_000_000, middle + 5_000_000, 400.0))
+        .unwrap();
+    assert!(s.deriving(), "no derive started");
+    let a = settled_answer(&mut s);
+    assert!(
+        a[0]["skipped"] == false && a[0]["items"].as_array().is_none_or(Vec::is_empty),
+        "{}",
+        shape(&a)
+    );
+}
+
+/// From the record's overview without its checkpoints, as once ADIv5 is added to the SWD chain
+/// the record holds alone, a window inside one of the overview's buckets is judged by each
+/// bucket's share of it, as an estimate's are. Checkpoints spaced past all the work leave the
+/// buckets as wide as they go, one holding all 52,003 transfers, more than a window may hold for
+/// a chain to derive it; a window of 100 µs near the start still derives.
+#[test]
+fn a_window_inside_an_overview_bucket_is_judged_by_its_share() {
+    let bytes = recorded_every(&synthetic(26_000, true), SYNTHETIC, u64::MAX);
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    s.change(&json!({"add": [{"id": "adi", "decoder": "adiv5", "version": 1, "label": null, "inputs": {"transfers": {"analysis": "wire"}}, "settings": {}}]}))
+        .unwrap();
+    s.window(&window(1_000_000, 1_100_000, 1200.0)).unwrap();
+    let a = settled_answer(&mut s);
+    assert!(
+        a[0]["skipped"] == false && !a[0]["items"].as_array().is_none_or(Vec::is_empty),
+        "{}",
+        shape(&a)
+    );
 }
 
 /// SWD and its sessions, one chain.
