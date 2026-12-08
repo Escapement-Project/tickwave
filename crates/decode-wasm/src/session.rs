@@ -1415,73 +1415,8 @@ impl Session {
     /// Why a change was refused shows in `analyses`.
     pub fn change(&mut self, change: &Json) -> Result<(), String> {
         self.refused_setting = None;
-        let r = &self.running;
-        let change = if let Some(s) = change.get("settings") {
-            let k = (s.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
-            let values = (s.get("values").and_then(Json::as_object)).ok_or("no values")?;
-            // A value the reader gave, typed or not: one its setting doesn't take is refused with
-            // what it takes.
-            match self.given_settings(k, values)? {
-                Ok(settings) => Change::Settings(k, settings),
-                Err(r) => {
-                    self.refuse(r);
-                    return Ok(());
-                }
-            }
-        } else if let Some(e) = change.get("edit") {
-            let k = (e.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
-            let none = serde_json::Map::new();
-            let values = e.get("values").and_then(Json::as_object).unwrap_or(&none);
-            let inputs: Vec<(String, Option<String>)> = (e.get("inputs").and_then(Json::as_object))
-                .unwrap_or(&none)
-                .iter()
-                .map(|(port, c)| (port.clone(), c.as_str().map(str::to_owned)))
-                .collect();
-            let settings = match values.is_empty() {
-                true => vec![],
-                false => match self.given_settings(k, values)? {
-                    Ok(settings) => settings,
-                    Err(r) => {
-                        self.refuse(r);
-                        return Ok(());
-                    }
-                },
-            };
-            Change::Edit(k, inputs, settings)
-        } else if let Some(t) = change.get("add") {
-            let tables: Vec<Table> =
-                serde_json::from_value(t.clone()).map_err(|e| format!("the tables: {e}"))?;
-            let tables = match self.given_tables(tables) {
-                Ok(tables) => tables,
-                Err(r) => {
-                    self.refuse(r);
-                    return Ok(());
-                }
-            };
-            Change::Add(Recipe::from_tables(&tables).map_err(|e| e.to_string())?)
-        } else if let Some(k) = change.get("remove").and_then(Json::as_u64) {
-            Change::Remove(k as usize)
-        } else if let Some(m) = change.get("move") {
-            let k = (m.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
-            let to = (m.get("to").and_then(Json::as_u64)).ok_or("no place to move it to")?;
-            Change::Move(k, usize::try_from(to).unwrap_or(usize::MAX))
-        } else if let Some(i) = change.get("input") {
-            let k = (i.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
-            let port = (i.get("port").and_then(Json::as_str)).ok_or("no port")?;
-            let channel = i.get("channel").and_then(Json::as_str).map(str::to_owned);
-            Change::Input(k, port.to_owned(), channel)
-        } else if let Some(p) = change.get("preset").and_then(Json::as_str) {
-            let preset = (self.registry.presets.iter())
-                .find(|x| x.name == p)
-                .ok_or_else(|| format!("no preset {p:?}"))?;
-            Change::Add(on_channels(
-                &preset.recipe,
-                &self.registry,
-                &r.channels,
-                |c| r.edges_of(c),
-            ))
-        } else {
-            return Err(format!("not a change: {change}"));
+        let Some(change) = self.asked(change)? else {
+            return Ok(());
         };
         if change
             .analysis()
@@ -1522,6 +1457,80 @@ impl Session {
             self.mine = None;
         }
         Ok(())
+    }
+
+    /// The change `change` asks for, read from its JSON: none where it is refused, with why in
+    /// `refused`, as a setting's value its setting doesn't take or tables that don't check are.
+    fn asked(&mut self, change: &Json) -> Result<Option<Change>, String> {
+        let r = &self.running;
+        let change = if let Some(s) = change.get("settings") {
+            let k = (s.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            let values = (s.get("values").and_then(Json::as_object)).ok_or("no values")?;
+            // A value the reader gave, typed or not: one its setting doesn't take is refused with
+            // what it takes.
+            match self.given_settings(k, values)? {
+                Ok(settings) => Change::Settings(k, settings),
+                Err(r) => {
+                    self.refuse(r);
+                    return Ok(None);
+                }
+            }
+        } else if let Some(e) = change.get("edit") {
+            let k = (e.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            let none = serde_json::Map::new();
+            let values = e.get("values").and_then(Json::as_object).unwrap_or(&none);
+            let inputs: Vec<(String, Option<String>)> = (e.get("inputs").and_then(Json::as_object))
+                .unwrap_or(&none)
+                .iter()
+                .map(|(port, c)| (port.clone(), c.as_str().map(str::to_owned)))
+                .collect();
+            let settings = match values.is_empty() {
+                true => vec![],
+                false => match self.given_settings(k, values)? {
+                    Ok(settings) => settings,
+                    Err(r) => {
+                        self.refuse(r);
+                        return Ok(None);
+                    }
+                },
+            };
+            Change::Edit(k, inputs, settings)
+        } else if let Some(t) = change.get("add") {
+            let tables: Vec<Table> =
+                serde_json::from_value(t.clone()).map_err(|e| format!("the tables: {e}"))?;
+            let tables = match self.given_tables(tables) {
+                Ok(tables) => tables,
+                Err(r) => {
+                    self.refuse(r);
+                    return Ok(None);
+                }
+            };
+            Change::Add(Recipe::from_tables(&tables).map_err(|e| e.to_string())?)
+        } else if let Some(k) = change.get("remove").and_then(Json::as_u64) {
+            Change::Remove(k as usize)
+        } else if let Some(m) = change.get("move") {
+            let k = (m.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            let to = (m.get("to").and_then(Json::as_u64)).ok_or("no place to move it to")?;
+            Change::Move(k, usize::try_from(to).unwrap_or(usize::MAX))
+        } else if let Some(i) = change.get("input") {
+            let k = (i.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            let port = (i.get("port").and_then(Json::as_str)).ok_or("no port")?;
+            let channel = i.get("channel").and_then(Json::as_str).map(str::to_owned);
+            Change::Input(k, port.to_owned(), channel)
+        } else if let Some(p) = change.get("preset").and_then(Json::as_str) {
+            let preset = (self.registry.presets.iter())
+                .find(|x| x.name == p)
+                .ok_or_else(|| format!("no preset {p:?}"))?;
+            Change::Add(on_channels(
+                &preset.recipe,
+                &self.registry,
+                &r.channels,
+                |c| r.edges_of(c),
+            ))
+        } else {
+            return Err(format!("not a change: {change}"));
+        };
+        Ok(Some(change))
     }
 
     /// Refused, and the setting where a form's value for one was.
