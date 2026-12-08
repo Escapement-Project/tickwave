@@ -23,9 +23,15 @@ table, with no part read. `roles` gives the paint roles the sidecar declares, in
 `stored_view` its stored view (ANNOTATIONS.md, "Roles" and "The stored view"): both read the bundle
 alone, or a host's sidecar. `paints` gives every annotation that paints over a span with a declared
 role, from the parts the span meets, and a query's `MarkerQuery::paints` asks for those over its
-columns. A hand-written `ref` shows once every part is read, as `load_markers`, `marker_count`,
-`markers_left_out` and a query's marker list read them, and `load_markers` says why they don't read,
-where they don't.
+columns. A query's `MarkerQuery::notes` asks for the window's markers as an annotation lane lays
+them out (`NoteLane`). The page holds those `notes::layout` places in a lane of the width and
+sub-lanes the query gives, in the lane's order. Of a run of spans narrower than a unit, it keeps the
+last to start in each unit, so it holds at most `sub_lanes` × (`width` + 3). Its `total` counts
+every marker the lane takes. Its `next` is None: no query pages a lane. `notes::lane_x` gives the
+scale it was placed at. The answer says too whether any annotation lies on the lane's channels
+anywhere in the recording. A hand-written `ref` shows once every part is read, as `load_markers`,
+`marker_count`, `markers_left_out` and a query's marker list read them, and `load_markers` says why
+they don't read, where they don't.
 
 A query's `strip` and `fallbacks` ask for channels' columns over the whole extent, which a host
 draws past `around` while a newer answer is on the way. Each comes with the parts outside `around`

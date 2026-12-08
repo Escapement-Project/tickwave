@@ -227,12 +227,14 @@ The lane takes the annotations that meet the window, a span from before it too, 
 channel shown or on every channel and have a label or paint nothing; and the aliases a decode
 resolves ([Decoding](#decoding)). A span is a bracket over its ticks and a point a tick. A point's
 label sits beside its tick, and a span's over its middle, cut short where its neighbours leave less
-room. The notes go into the sub-lanes in time order, each into the one free longest. A note no
-sub-lane has room for is left out, as are those past the window's first 512, and the names column
-beside the lane says how many: "37 more". The pointer over that count says "Zoom in or use the
-list". Where no annotation lies on a channel shown, anywhere in the recording, the lane says the
-host's words, `Graph::empty_notes`; with none given, it says nothing. The aliases a decode resolves
-count wherever their anchors are, and an annotation that names no channel lies on every one.
+room. The notes go into the sub-lanes in time order, each into the one free longest, across the
+whole window. A note no sub-lane has room for is left out. So is each of a run of spans narrower
+than a point in one sub-lane, but for the last to start in each point: they overlap there anyway.
+The names column beside the lane says how many it leaves out: "37 more". The pointer over that count
+says "Zoom in or use the list". Where no annotation lies on a channel shown, anywhere in the
+recording, the lane says the host's words, `Graph::empty_notes`; with none given, it says nothing.
+The aliases a decode resolves count wherever their anchors are, and an annotation that names no
+channel lies on every one.
 
 The pointer within 3 points of a note washes it, and a tooltip gives its time at the recording's
 tick, then its words; an alias's says where it stands. A click on a note shows it, as the web view's
