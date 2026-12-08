@@ -8,7 +8,7 @@ use egui::{Color32, Pos2, Shape, pos2, vec2};
 use escapement_tickwave_view::{Answer, Drawn, MarkerCursor};
 
 use super::*;
-use crate::graph::{fitted, headroom};
+use crate::graph::fitted;
 use crate::{Window, Y};
 
 fn at(window: std::ops::Range<i64>) -> ViewState {
@@ -107,30 +107,10 @@ fn a_zoom_to_an_item_is_no_closer_than_the_closest_zoom_and_stays_inside_the_rec
     );
 }
 
+/// Notes' labels sit in a lane of their own over the rows, so a first trace keeps no room for
+/// them: its fit is the one the same recording without markers has, and the labels lie above it.
 #[test]
-fn fitted_range_leaves_the_label_rows_above_the_trace() {
-    assert_eq!(headroom((0.0, 16.0), 0, 16.0, 200.0), (0.0, 16.0));
-    assert_eq!(headroom((0.0, 16.0), 3, 16.0, 80.0), (0.0, 16.0));
-    let (lo, hi) = headroom((-1.0, 16.0), 3, 16.0, 208.0);
-    let band = f64::from(crate::graph::LABEL_TOP + 3.0 * 16.0);
-    let below_top = (hi - 16.0) / (hi - lo) * 208.0;
-    assert!((below_top - band).abs() < 1e-9, "{below_top}");
-}
-
-/// The highest point of the trace drawn, from the top of the plot.
-fn trace_top(h: &Harness<'_, Host>) -> f32 {
-    let plot = plot(h);
-    let p = palette();
-    let mut ys: Vec<f32> = vertices_of(h, plot, p.trace.unwrap())
-        .iter()
-        .map(|v| v.y)
-        .collect();
-    ys.extend(vertices_of(h, plot, fill(&p)).iter().map(|v| v.y));
-    ys.into_iter().fold(f32::INFINITY, f32::min) - plot.top()
-}
-
-#[test]
-fn marker_labels_keep_clear_of_the_fitted_trace() {
+fn a_first_traces_fit_keeps_no_room_for_notes() {
     // Labels long enough that four markers 50 ms apart fill all three rows.
     let markers: Vec<_> = (0..4)
         .map(|n| {
@@ -146,36 +126,27 @@ fn marker_labels_keep_clear_of_the_fitted_trace() {
     let window = 4 * SECOND..6 * SECOND;
     let (mut h, _gate) = showing(cap.write(), at(window.clone()), true);
     wait(&mut h);
-    let plot = plot(&h);
+    let l = drawn(&h).layout;
     let labels: Vec<Rect> = texts(&h)
         .into_iter()
         .filter(|(t, _)| t.contains("a label of some length"))
         .map(|(_, r)| r)
         .collect();
-    let rows: std::collections::BTreeSet<i32> = labels.iter().map(|r| r.top() as i32).collect();
-    assert_eq!(rows.len(), 3, "{labels:?}");
-    let under_labels = labels.iter().map(|r| r.bottom()).fold(0.0, f32::max) - plot.top();
-    let top = trace_top(&h);
+    assert!(!labels.is_empty());
     assert!(
-        top >= under_labels,
-        "the trace's top {top} under the labels' {under_labels}"
+        labels
+            .iter()
+            .all(|r| r.bottom() <= l.traces[0].top() + 0.01),
+        "{labels:?} over the trace at {:?}",
+        l.traces[0]
     );
-
-    // The same recording with its markers out of view keeps the same room for them.
     let fitted = drawn(&h).y;
-    h.state_mut().state.window = Window::At(14 * SECOND..16 * SECOND);
-    answered(&mut h, 14 * SECOND..16 * SECOND);
-    h.state_mut().state.window = Window::At(window.clone());
-    answered(&mut h, window.clone());
-    assert_eq!(drawn(&h).y, fitted);
 
-    // Without markers the trace would have reached into the labels' rows.
     let mut bare = Capture::new(1000, 20_000, noisy);
     bare.markers.clear();
     let (mut h, _gate) = showing(bare.write(), at(window), true);
     wait(&mut h);
-    let top = trace_top(&h);
-    assert!(top < under_labels, "the trace's top {top} with no markers");
+    assert_eq!(fitted, drawn(&h).y);
 }
 
 #[test]
@@ -488,8 +459,7 @@ fn the_fit_follows_the_window_on_screen_while_its_answer_is_pending() {
     let (mut h, gate) = showing(cap.write(), at(window.clone()), false);
     let _opens = Opens(Arc::clone(&gate));
     let a = answered(&mut h, window);
-    let layout = drawn(&h).layout;
-    let fit = |raw: (f64, f64)| fitted(raw, true, 0, layout.label_row, layout.traced().height());
+    let fit = |raw: (f64, f64)| fitted(raw, true);
     let own = |a: &Answer| match &a.channels[0] {
         Drawn::Analog { fit: Some(f), .. } => *f,
         _ => panic!("a fit"),

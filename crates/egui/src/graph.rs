@@ -51,7 +51,8 @@ const SHIFT_SELECTS: &str = "Shift-drag to select a span";
 const MAX_POINTS_PER_TICK: f64 = 40.0;
 const MAX_TICKS: f64 = (1u64 << 62) as f64;
 pub(crate) const AXIS_HEIGHT: f32 = 24.0;
-const LABEL_ROWS: usize = 3;
+/// The notes' lane holds this many sub-lanes, each a label's row and its bracket under it.
+pub(crate) const NOTE_LANES: usize = 3;
 pub(crate) const LABEL_TOP: f32 = 4.0;
 /// Room above and below the key's labels.
 const KEY_PAD: f32 = 3.0;
@@ -74,6 +75,20 @@ pub struct Extras {
     pub marker_list: Option<(Option<MarkerCursor>, usize)>,
     /// The marker after this one, wherever it starts.
     pub successor_of: Option<MarkerCursor>,
+}
+
+/// When a graph shows the lane of notes, the recording's annotations as brackets and ticks, over
+/// its rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Notes {
+    /// Where the recording has annotations as the graph first lays it out, a decode's aliases of
+    /// decoded items among them: kept for the graph's viewer, so the lane never comes or goes
+    /// under the reader. A recording a writer is still adding annotations to wants `Always`.
+    #[default]
+    Annotated,
+    Always,
+    Never,
 }
 
 /// One or more analog or derived traces and digital lanes on a shared time axis, the traces first
@@ -144,6 +159,7 @@ pub struct Graph<'a> {
     handles: bool,
     /// A decoded item's span on the axis, which the window zooms to this frame.
     framing: Option<Range<i64>>,
+    notes: Notes,
 }
 
 /// An analog or derived row's channel index and value scale.
@@ -245,13 +261,14 @@ impl<'a> Graph<'a> {
             values: true,
             handles: true,
             framing: None,
+            notes: Notes::Annotated,
         }
     }
 
     /// Digital channels alone, in the lanes `lanes` gives, with no trace: the graph is its lanes,
-    /// a band over them for the markers' labels where the recording has markers, and the time
-    /// axis, and its height is what those take unless `height` gives one. A flag, with no samples
-    /// to draw, does nothing, and there is no value scale.
+    /// the lane of notes over them where it shows (`notes`), and the time axis, and its height is
+    /// what those take unless `height` gives one. A flag, with no samples to draw, does nothing,
+    /// and there is no value scale.
     pub fn lanes_only(viewer: &'a Viewer, state: &'a mut ViewState, palette: &'a Palette) -> Self {
         Self {
             trace: None,
@@ -487,12 +504,21 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// When the lane of notes shows over the rows; `Notes::Annotated` by default.
+    pub fn notes(mut self, notes: Notes) -> Self {
+        self.notes = notes;
+        self
+    }
+
     /// The least height the graph takes, in points: its rows' least, a lane's 24 in a graph of a
-    /// fixed height, the time axis, the key of the roles, and the band of marker labels where the
-    /// first row is a lane. It draws this tall where `height`, or the space left, is less.
+    /// fixed height, the time axis, the key of the roles, and the lane of notes where it shows.
+    /// For `Notes::Annotated`, before the graph's first frame and after, that is where the
+    /// recording has annotations now. It draws this tall where `height`, or the space left, is
+    /// less.
     pub fn least_height(&self, ctx: &egui::Context) -> f32 {
         let label_row = (ctx.fonts_mut(|f| f.row_height(&self.palette.labels)) + 2.0).ceil();
-        self.plan(label_row, &self.viewer.facts()).least
+        let facts = self.viewer.facts();
+        self.plan(label_row, &facts, self.notes_now(&facts)).least
     }
 
     /// A key the host presses for the reader this frame, taken as the focused plot takes it,
@@ -528,15 +554,17 @@ pub(crate) struct Layout {
     /// the lanes' names, and the rows' handles.
     pub gutter: Rect,
     /// Right of the names column, from the graph's top to the time axis: every row, and above
-    /// them any band of marker labels.
+    /// them the lane of notes where it shows.
     pub plot: Rect,
     pub traces: Vec<Rect>,
     pub lanes: Vec<Rect>,
     /// The rows from the top.
     pub order: Vec<Row>,
     pub axis: Rect,
-    /// A marker label's row.
+    /// A label's row, a sub-lane's label among them.
     pub label_row: f32,
+    /// The lane of notes, across the plot right over the first row, where it shows.
+    pub notes: Option<Rect>,
     /// The key of the recording's paint roles, under the time axis: kept whenever the recording
     /// declares a role, so its height never changes as the reader moves.
     pub key: Option<Rect>,
@@ -550,14 +578,17 @@ impl Layout {
         }
     }
 
-    /// Where marker lines draw: the band over the rows, where it has room, and each trace.
+    /// Over the rows, from the plot's top to the first row: the lane of notes, where it shows.
+    pub(crate) fn over_rows(&self) -> Rect {
+        let first = (self.order.first()).map_or(self.plot.bottom(), |&r| self.row(r).top());
+        Rect::from_min_max(self.plot.min, pos2(self.plot.right(), first))
+    }
+
+    /// Where marker lines draw: over the rows where the first is a lane, and each trace.
     pub(crate) fn marked(&self) -> impl Iterator<Item = Rect> + '_ {
-        let first = self
-            .order
-            .first()
-            .map_or(self.plot.bottom(), |&r| self.row(r).top());
-        let band = Rect::from_min_max(self.plot.min, pos2(self.plot.right(), first));
-        (band.height() > 0.0)
+        let band = self.over_rows();
+        let trace_first = matches!(self.order.first(), Some(Row::Trace(_)));
+        (band.height() > 0.0 && !trace_first)
             .then_some(band)
             .into_iter()
             .chain(self.traces.iter().copied())
@@ -580,8 +611,8 @@ impl Layout {
     }
 }
 
-/// The rows a graph lays out: in order, how each is sized, the band of marker labels over them,
-/// the key's height, and the least height the graph takes.
+/// The rows a graph lays out: in order, how each is sized, the band of the lane of notes over
+/// them, the key's height, and the least height the graph takes.
 struct Plan {
     order: Vec<Row>,
     sized: Vec<Sized>,
@@ -684,6 +715,7 @@ impl Shown {
                 order: Vec::new(),
                 axis: Rect::NOTHING,
                 label_row: 0.0,
+                notes: None,
                 key: None,
             },
             #[cfg(test)]
@@ -796,6 +828,9 @@ struct Memory {
     measured: Option<Measured>,
     /// The viewer `rest`'s ask and `measured` came from: a host may hand the graph's id another.
     viewer: u64,
+    /// Whether the lane of notes shows, as `Notes::Annotated` decided it at the first layout of
+    /// this viewer, by its id.
+    notes: Option<(u64, bool)>,
 }
 
 /// A pulse the pointer rests in, as the probe read it first, with the window the reader had then;
@@ -820,33 +855,22 @@ fn ordered((lo, hi): (f64, f64)) -> (f64, f64) {
     }
 }
 
-/// The fitted range from the values shown: zero where the graph includes it, a twentieth either
-/// side, and the top raised so `rows` of marker labels sit above the values.
-pub(crate) fn fitted(
-    (lo, hi): (f64, f64),
-    include_zero: bool,
-    rows: usize,
-    row: f32,
-    height: f32,
-) -> (f64, f64) {
+/// The fitted range from the values shown: zero where the graph includes it, and a twentieth
+/// either side.
+pub(crate) fn fitted((lo, hi): (f64, f64), include_zero: bool) -> (f64, f64) {
     let (lo, hi) = if include_zero {
         (lo.min(0.0), hi.max(0.0))
     } else {
         (lo, hi)
     };
     let margin = if hi > lo { (hi - lo) * 0.05 } else { 1.0 };
-    headroom((lo - margin, hi + margin), rows, row, height)
+    (lo - margin, hi + margin)
 }
 
-/// `range` raised so that its top lies below `rows` of marker labels in a plot `height` tall.
-pub(crate) fn headroom((lo, hi): (f64, f64), rows: usize, row: f32, height: f32) -> (f64, f64) {
-    let band = f64::from(LABEL_TOP + rows as f32 * row);
-    let height = f64::from(height);
-    if rows == 0 || height <= 2.0 * band {
-        return (lo, hi);
-    }
-    let share = band / height;
-    (lo, (hi - lo * share) / (1.0 - share))
+/// The height of the lane of notes: its sub-lanes, each a label's row and four points for its
+/// bracket, and two points over and under them.
+pub(crate) fn notes_height(label_row: f32) -> f32 {
+    NOTE_LANES as f32 * (label_row + 4.0) + 4.0
 }
 
 /// A trace row's value scale in a frame: where the row is, the range it shows, whether the reader
@@ -1033,7 +1057,7 @@ fn take_keys(ui: &Ui, keys: &[Key]) -> Vec<(Key, bool)> {
 }
 
 impl Graph<'_> {
-    fn layout(&self, ui: &mut Ui, facts: &Facts) -> Layout {
+    fn layout(&self, ui: &mut Ui, facts: &Facts, notes: bool) -> Layout {
         let _span = tracing::debug_span!("layout").entered();
         let p = self.palette;
         let measure = |text: String, font: &egui::FontId| {
@@ -1060,7 +1084,7 @@ impl Graph<'_> {
         }
         let gutter = (gutter + 12.0).ceil().max(40.0).max(self.gutter);
         let label_row = (ui.fonts_mut(|f| f.row_height(&p.labels)) + 2.0).ceil();
-        let plan = self.plan(label_row, facts);
+        let plan = self.plan(label_row, facts, notes);
         let height = match self.fixed() {
             true => self.height.unwrap_or_else(|| ui.available_height()),
             false => plan.least,
@@ -1079,6 +1103,11 @@ impl Graph<'_> {
         let over = room.map_or(0.0, |r| (r - heights.iter().sum::<f32>()).max(0.0));
         let mut traces = vec![Rect::NOTHING; self.trace_channels().count()];
         let mut lanes = vec![Rect::NOTHING; self.lanes.len()];
+        // The lane of notes right over the first row.
+        let notes = (plan.band > 0.0).then(|| {
+            let top = rect.top() + over;
+            Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + plan.band))
+        });
         let mut top = rect.top() + plan.band + over;
         for (&r, &h) in plan.order.iter().zip(&heights) {
             let row = Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + h));
@@ -1106,6 +1135,7 @@ impl Graph<'_> {
             lanes,
             order: plan.order,
             label_row,
+            notes,
         }
     }
 
@@ -1114,24 +1144,46 @@ impl Graph<'_> {
         self.height.is_some() || self.trace_channels().next().is_some()
     }
 
+    /// Whether the lane of notes shows, as `Notes` asks, `Annotated` by whether the recording has
+    /// annotations now.
+    fn notes_now(&self, facts: &Facts) -> bool {
+        match self.notes {
+            Notes::Always => true,
+            Notes::Never => false,
+            Notes::Annotated => facts.markers || !self.decoded.cited.is_empty(),
+        }
+    }
+
+    /// Whether the lane of notes shows this frame: `notes_now`, but for `Notes::Annotated` as
+    /// the graph's first layout of its viewer decided it, which `memory` keeps.
+    fn notes_laid_out(&self, facts: &Facts, memory: &mut Memory) -> bool {
+        if self.notes != Notes::Annotated {
+            return self.notes_now(facts);
+        }
+        let viewer = self.viewer.id();
+        match memory.notes {
+            Some((v, shown)) if v == viewer => shown,
+            _ => {
+                let shown = self.notes_now(facts);
+                memory.notes = Some((viewer, shown));
+                shown
+            }
+        }
+    }
+
     /// The rows in order, each sized by the height the reader set for its channel, if any, and
-    /// the least height the graph takes: each row's least, the band of marker labels where the
-    /// first row is no trace, the time axis and the key.
-    fn plan(&self, label_row: f32, facts: &Facts) -> Plan {
+    /// the least height the graph takes: each row's least, the lane of notes where `notes` has
+    /// it show, the time axis and the key.
+    fn plan(&self, label_row: f32, facts: &Facts, notes: bool) -> Plan {
         let traces: Vec<usize> = self.trace_channels().collect();
         let order = rows::ordered(&traces, self.lanes, self.order);
         let key = match facts.roles.is_empty() {
             true => 0.0,
             false => label_row + 2.0 * KEY_PAD,
         };
-        let marker_band = if facts.markers || !self.decoded.cited.is_empty() {
-            LABEL_TOP + LABEL_ROWS as f32 * label_row
-        } else {
-            0.0
-        };
         let least = match self.trace {
             Some(_) => MIN_TRACE,
-            None => MIN_NAMED_TRACE.max(2.0 * marker_band + label_row),
+            None => MIN_NAMED_TRACE,
         };
         let sized: Vec<Sized> = (order.iter())
             .map(|&r| {
@@ -1142,11 +1194,9 @@ impl Graph<'_> {
                 Sized::new(trace, self.state.heights.get(&channel).copied(), least)
             })
             .collect();
-        // A first trace keeps room at its top for the marker labels; over a lane they take a
-        // band of their own.
-        let band = match order.first() {
-            Some(Row::Trace(_)) => 0.0,
-            _ => marker_band,
+        let band = match notes {
+            true => notes_height(label_row),
+            false => 0.0,
         };
         let rows = rows::least(&sized, self.fixed());
         Plan {
@@ -1163,25 +1213,11 @@ impl Graph<'_> {
         row: usize,
         trace: &draw::TraceRow<'_>,
         view: &View,
-        layout: &Layout,
-        facts: &Facts,
         before: Option<&Shown>,
     ) -> ((f64, f64), Option<(f64, f64)>) {
-        let first = layout.order.first() == Some(&Row::Trace(row));
-        let rows = if first && (facts.markers || !self.decoded.cited.is_empty()) {
-            LABEL_ROWS
-        } else {
-            0
-        };
-        let fit = trace.data.as_ref().and_then(|t| t.fit(view)).map(|raw| {
-            fitted(
-                raw,
-                self.include_zero,
-                rows,
-                layout.label_row,
-                trace.rect.height(),
-            )
-        });
+        let fit = (trace.data.as_ref())
+            .and_then(|t| t.fit(view))
+            .map(|raw| fitted(raw, self.include_zero));
         let (scale, previous) = if self.trace.is_some() {
             (self.state.y, before.map(|s| s.y))
         } else {
@@ -1460,14 +1496,9 @@ impl Graph<'_> {
         frame: &Frame,
         shown: Option<&Shown>,
     ) -> Scale {
-        let Frame {
-            layout,
-            facts,
-            held,
-            ..
-        } = *frame;
+        let Frame { facts, held, .. } = *frame;
         let trace = &traces[row];
-        let (drawn, fit) = self.trace_range(row, trace, view, layout, facts, shown);
+        let (drawn, fit) = self.trace_range(row, trace, view, shown);
         let whole = held.and_then(|h| self.whole(h, facts, trace.channel));
         let (now, fixed) = match self.y_of(row) {
             Y::Fixed { low, high } => (ordered((low, high)), true),
@@ -1730,7 +1761,7 @@ impl Graph<'_> {
         facts: &Facts,
         memory: &mut Memory,
     ) -> Vec<(Rect, bool)> {
-        let plan = self.plan(layout.label_row, facts);
+        let plan = self.plan(layout.label_row, facts, layout.notes.is_some());
         let room = self.fixed().then(|| layout.plot.height() - plan.band);
         let traces: Vec<usize> = self.trace_channels().collect();
         let channel = |r: Row| match r {
@@ -1942,12 +1973,13 @@ impl Widget for Graph<'_> {
         let id = ui.make_persistent_id(self.id_salt);
         let facts = self.viewer.facts();
         let (held, asking) = self.viewer.held_asking();
-        let layout = self.layout(ui, &facts);
+        let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        let notes = self.notes_laid_out(&facts, &mut memory);
+        let layout = self.layout(ui, &facts, notes);
         if self.handles {
             self.flicked(ui, id, &layout);
         }
         let (mut response, drag, tracks, scales) = self.interact(ui, id, &layout);
-        let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         // After the scales, so a handle takes the press over a scale's edge.
         let handles = match self.handles {
             true => self.handles(ui, id, &layout, &facts, &mut memory),
@@ -2018,9 +2050,7 @@ impl Widget for Graph<'_> {
         let entered = self.cursor_input(ui, &mut response, &layout, &view, enter);
         self.hint_and_name(ui, &response, &layout, &mut memory, time);
         for (i, trace) in traces.iter_mut().enumerate() {
-            trace.y = self
-                .trace_range(i, trace, &view, &layout, &facts, memory.shown.as_ref())
-                .0;
+            trace.y = self.trace_range(i, trace, &view, memory.shown.as_ref()).0;
         }
         self.name_scales(&scales, &traces, &facts);
         if let Some(rect) = live {

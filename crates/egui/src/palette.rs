@@ -36,7 +36,7 @@ pub struct Palette {
     pub wash: Color32,
     /// The axes' figures.
     pub figures: FontId,
-    /// Lane names, marker labels and the graph's one note.
+    /// Lane names, the notes' labels and the graph's hints.
     pub labels: FontId,
     /// The opacity of a column that touches a loss, and of a flagged sample.
     pub pale: f32,

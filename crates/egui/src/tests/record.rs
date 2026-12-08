@@ -239,7 +239,8 @@ pub(super) fn view_of(
     view_with(bytes, None, recipe, channels, window, width)
 }
 
-/// `view_of`, the decode's recording read with the hand-written file `sidecar` where given.
+/// `view_of`, the viewer's recording and the decode's read with the hand-written file `sidecar`
+/// where given, as a host reads both.
 pub(super) fn view_with(
     bytes: Arc<dyn Bytes>,
     sidecar: Option<String>,
@@ -252,8 +253,12 @@ pub(super) fn view_with(
     let lanes = channels.iter().map(|c| rec.channel(c).unwrap()).collect();
     let ctx = egui::Context::default();
     let opener = Arc::clone(&bytes);
-    let viewer =
-        Viewer::with_opener(&ctx, Box::new(move || Ok(Arc::clone(&opener))), 64 << 20).unwrap();
+    let open = Box::new(move || Ok(Arc::clone(&opener)));
+    let viewer = match &sidecar {
+        Some(hand) => Viewer::annotated_with_opener(&ctx, open, 64 << 20, hand),
+        None => Viewer::with_opener(&ctx, open, 64 << 20),
+    }
+    .unwrap();
     Harness::builder()
         .with_size(egui::vec2(width, 700.0))
         .build_ui_state(

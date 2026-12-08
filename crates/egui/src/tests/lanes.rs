@@ -8,7 +8,7 @@ use escapement_tickwave_format::snapshot::Snapshot;
 
 use super::*;
 use crate::Window;
-use crate::graph::{AXIS_HEIGHT, LABEL_TOP};
+use crate::graph::AXIS_HEIGHT;
 use crate::rows::LANE_HEIGHT;
 
 /// DIO0 to DIO3 on a 1 MHz axis: DIO0 a 100 Hz square wave, DIO1 a 10 Hz one, DIO2 a 1 ms pulse
@@ -141,9 +141,9 @@ fn a_graph_of_lanes_alone_asks_for_its_lanes_and_draws_no_value_axis() {
         (sent.channels.clone(), sent.strip, sent.flags.clone()),
         (vec![0, 1, 2, 3], None, Vec::new())
     );
-    // Its height: the markers' label rows, the four lanes and the time axis.
+    // Its height: the lane of notes, the four lanes and the time axis.
     let l = drawn(&h).layout;
-    let band = LABEL_TOP + 3.0 * l.label_row;
+    let band = l.notes.expect("the lane of notes").height();
     assert!(
         (l.traced().height() - band).abs() < 0.01,
         "{:?}",

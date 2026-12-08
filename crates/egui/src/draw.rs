@@ -1700,9 +1700,8 @@ fn markers(ui: &Ui, f: &Frame) {
     let p = f.palette;
     let rect = f.layout.plot;
     let marked: Vec<Rect> = f.layout.marked().collect();
-    let plot = ui
-        .painter()
-        .with_clip_rect(marked.iter().copied().fold(Rect::NOTHING, Rect::union));
+    let clip = (marked.iter().copied()).fold(f.layout.over_rows(), Rect::union);
+    let plot = ui.painter().with_clip_rect(clip);
     let page = f.held.map(|h| &h.answer.markers.window);
     let own = page.into_iter().flat_map(|page| &page.entries);
     let mut all: Vec<(i64, u64, String, CitedLook, bool)> = (own.enumerate())
@@ -1824,7 +1823,7 @@ pub(crate) fn strip(
             .map(|piece| (piece.min, piece.max))
             .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)));
         if let Some(raw) = raw {
-            let (lo, hi) = fitted(raw, include_zero, 0, 0.0, rect.height());
+            let (lo, hi) = fitted(raw, include_zero);
             let y_at = |v: f64| rect.bottom() - ((v - lo) / (hi - lo)) as f32 * rect.height();
             let mut ink = Ink::default();
             bands(&pieces, &view, y_at, p, &mut ink, &mut 0);

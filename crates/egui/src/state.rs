@@ -18,8 +18,7 @@ pub enum Window {
 /// The trace's value range, in its unit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Y {
-    /// What the window shows, with zero where the graph includes it, a margin, and room for the
-    /// marker labels.
+    /// What the window shows, with zero where the graph includes it, and a margin.
     Fit,
     Fixed {
         low: f64,

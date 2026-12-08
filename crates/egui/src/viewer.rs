@@ -139,7 +139,8 @@ pub(crate) enum Landed {
 pub(crate) struct Facts {
     pub timebase: Ratio,
     pub channels: Arc<[ChannelInfo]>,
-    /// The recording has markers, read or not: the graph keeps room for their labels.
+    /// The recording has annotations, read or not, its aliases of decoded items among them: the
+    /// graph shows its lane of notes where `Notes::Annotated` asks.
     pub markers: bool,
     /// Made from a writer's snapshot, and not reopened since.
     pub live: bool,
@@ -160,7 +161,10 @@ impl Facts {
         Self {
             timebase: r.timebase(),
             channels: r.channels().into(),
-            markers: r.has_markers(),
+            // A sidecar of aliases alone has no marker until a decode resolves one. Where there is
+            // no marker, `decoded_aliases` reads nothing: a file without a bundle has none to read,
+            // and a host's sidecar or a writer's annotations are read already.
+            markers: r.has_markers() || r.decoded_aliases().is_ok_and(|a| !a.is_empty()),
             live,
             length: r.length(),
             roles: r.roles().unwrap_or_default().into(),
@@ -854,6 +858,17 @@ impl Viewer {
         cache_bytes: usize,
     ) -> Result<Self, Error> {
         Self::opened(ctx, open, cache_bytes, None)
+    }
+
+    /// `with_opener`, the annotations read from the hand-written file `hand`, as `open_annotated`.
+    #[cfg(all(test, feature = "decode"))]
+    pub(crate) fn annotated_with_opener(
+        ctx: &egui::Context,
+        open: Opener,
+        cache_bytes: usize,
+        hand: &str,
+    ) -> Result<Self, Error> {
+        Self::opened(ctx, open, cache_bytes, Some((hand, &[])))
     }
 
     #[cfg(all(test, feature = "live"))]

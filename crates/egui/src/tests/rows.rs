@@ -102,76 +102,49 @@ fn rows_interleave_in_the_order_the_host_gives() {
     assert!((l.traces[0].top() - l.rect.top()).abs() < 0.01);
 }
 
-/// Vertical ink lines at `x`, a marker's: the y spans they cover.
-fn lines_at(h: &Harness<'_, Host>, x: f32) -> Vec<(f32, f32)> {
-    let ink = palette().ink;
-    (shapes(h).into_iter())
-        .filter_map(|s| match s.shape {
-            egui::Shape::LineSegment {
-                points: [a, b],
-                stroke,
-            } if stroke.color == ink && (a.x - x).abs() < 1.0 && (b.x - x).abs() < 1.0 => {
-                Some((a.y.min(b.y), a.y.max(b.y)))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// With markers, labels sit at the top of a first trace, which keeps room for them, or over a
-/// first lane in a band of their own, where a lane leaves the trace no label room. Marker lines
-/// cross the band and the trace, not the lanes.
+/// With markers, the notes take a band of their own over the first row, a trace or a lane alike,
+/// and the graph's least height counts it; a first trace keeps its whole height for its values,
+/// fitted as under a lane.
 #[test]
-fn a_first_lane_takes_the_marker_labels_band_and_a_first_trace_keeps_their_room() {
+fn the_notes_take_a_band_over_the_first_row_whichever_it_is() {
     let mut cap = fixture();
     cap.markers = vec![(2 * SECOND, 1, "one".into())];
     let (mut h, _gate) = showing(cap.write(), ViewState::default(), true);
     wait(&mut h);
     h.step();
     let l = drawn(&h).layout;
+    let band = l.traces[0].top() - l.rect.top();
     assert!(
-        (l.traces[0].top() - l.rect.top()).abs() < 0.01,
-        "first trace"
+        band > 3.0 * l.label_row,
+        "a band of {band} over the first trace"
     );
-    let headroom = drawn(&h).y;
+    let fit = drawn(&h).y;
+    let least = h.state().least;
     h.state_mut().order = vec![DIO[0]];
     h.run_steps(2);
-    assert!(
-        drawn(&h).y.1 < headroom.1,
-        "{:?} with no label room under {headroom:?}",
-        drawn(&h).y
-    );
     let l = drawn(&h).layout;
-    let x = {
-        let w = drawn(&h).window;
-        l.plot.left() + (2 * SECOND - w.start) as f32 / (w.end - w.start) as f32 * l.plot.width()
-    };
-    let lines = lines_at(&h, x);
-    assert!(!lines.is_empty(), "the marker's line at {x}");
-    for (a, b) in &lines {
-        for lane in &l.lanes {
-            assert!(
-                *b <= lane.top() + 0.01 || *a >= lane.bottom() - 0.01,
-                "{a}..{b} over {lane:?}"
-            );
-        }
-    }
-    assert!(
-        lines
-            .iter()
-            .any(|(a, b)| *a <= l.traces[0].top() + 0.01 && *b >= l.traces[0].bottom() - 0.01)
-    );
-    let band = crate::graph::LABEL_TOP + 3.0 * l.label_row;
     assert!(
         (l.lanes[0].top() - l.rect.top() - band).abs() < 0.01,
         "{:?} under a band of {band}",
         l.lanes[0]
     );
-    let label = painted(&h, "one");
+    assert_eq!(drawn(&h).y, fit, "the trace's values fitted alike");
+    let label: Vec<Rect> = (texts(&h).into_iter())
+        .filter(|(t, _)| t.contains("one"))
+        .map(|(_, r)| r)
+        .collect();
     assert!(
-        label.iter().all(|r| r.bottom() <= l.lanes[0].top()),
+        !label.is_empty() && label.iter().all(|r| r.bottom() <= l.lanes[0].top()),
         "{label:?} over {:?}",
         l.lanes[0]
+    );
+    let (mut bare, _gate) = showing(fixture().write(), ViewState::default(), true);
+    wait(&mut bare);
+    bare.step();
+    let less = bare.state().least;
+    assert!(
+        (least - less - band).abs() < 0.01,
+        "least {least} with the band, {less} without"
     );
 }
 

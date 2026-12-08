@@ -2163,6 +2163,7 @@ fn placing() -> crate::graph::Layout {
         ],
         axis: r(100.0, 360.0, 1000.0, 384.0),
         label_row: 0.0,
+        notes: None,
         key: None,
     }
 }
@@ -2314,6 +2315,7 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
         order: vec![Row::Lane(0)],
         axis: Rect::from_min_max(Pos2::new(100.0, 30.0), Pos2::new(1000.0, 54.0)),
         label_row: 0.0,
+        notes: None,
         key: None,
     };
     let cut = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1000.0, 40.0));

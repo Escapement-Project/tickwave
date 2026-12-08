@@ -16,6 +16,7 @@ mod lanes;
 mod live;
 #[cfg(feature = "decode")]
 mod measure;
+mod notes;
 mod probe;
 #[cfg(feature = "decode")]
 mod record;
@@ -496,6 +497,8 @@ pub struct Host {
     pub height: Option<f32>,
     /// What `Graph::least_height` said in the last frame.
     pub least: f32,
+    /// When the graph shows its lane of notes, where the test sets it (`Graph::notes`).
+    pub notes: Option<crate::Notes>,
     /// A decoded item's span the graph zooms to in the next frame (`Graph::frame`).
     #[cfg_attr(
         not(feature = "decode"),
@@ -561,6 +564,7 @@ pub fn harness_sized(
         value_gestures: true,
         height: None,
         least: 0.0,
+        notes: None,
         frame: None,
     };
     let builder = Harness::builder()
@@ -624,6 +628,9 @@ pub fn harness_sized(
             }
             if let Some(height) = host.height {
                 graph = graph.height(height);
+            }
+            if let Some(notes) = host.notes {
+                graph = graph.notes(notes);
             }
             #[cfg(feature = "decode")]
             if let Some(item) = host.frame.take() {

@@ -2305,7 +2305,7 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
     #[test]
     fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zooms() {
         let ctx = egui::Context::default();
-        let size = egui::vec2(1000.0, 260.0);
+        let size = egui::vec2(1000.0, 330.0);
         let mut capture = energy(&ctx, size);
         // One trace, so the first lane's name is in sight under its scale, the rows still running
         // past the window.
