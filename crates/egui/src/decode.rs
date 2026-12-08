@@ -8,7 +8,9 @@
 //! chain of its own (`Running::list_span`).
 
 use crate::dialog::{Configured, Dialog, DialogState, Stack};
-use crate::graph::{self as graphs, CitedLook, CitedMarker, DecodedPaint, EASE, Graph, Shown};
+use crate::graph::{
+    self as graphs, CitedLook, CitedMarker, DecodedPaint, Driven, EASE, Graph, Shown,
+};
 use crate::keyboard;
 use crate::palette::{Palette, mix};
 use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans, Tab};
@@ -26,6 +28,7 @@ use escapement_tickwave_present::Kept;
 use escapement_tickwave_present::decoding::Open;
 use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_view::Recording;
+use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::model::Ratio;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -879,50 +882,8 @@ fn tracked(
 ) -> Response {
     let (viewer, palette) = graph.borrows();
     let (motion, cursors) = (graph.eases(), graph.has_cursors());
-    let (mut gutter, mut cited, mut sets) = (0.0f32, vec![], vec![]);
-    let mut tracked = false;
-    let g = decode.lock();
-    if let Phase::Running(r) = &g.phase {
-        tracked = !r.lanes.is_empty();
-        for lane in &r.lanes {
-            gutter = gutter.max(track::gutter(ui, palette, &lane.name, &lane.schema));
-        }
-        cited = (r.cited_markers().into_iter()).map(cited_marker).collect();
-        // Who paints which channels: the host's from the first analysis, else each analysis the
-        // decode paints with, on the channels it paints.
-        let mut by: Vec<(usize, Vec<String>)> = vec![];
-        match painted {
-            Some(on) if !r.lanes.is_empty() => by.push((0, on.to_vec())),
-            Some(_) => {}
-            None => {
-                for (c, k) in r.painted() {
-                    match by.iter_mut().find(|(a, _)| *a == k) {
-                        Some((_, on)) => on.push(c),
-                        None => by.push((k, vec![c])),
-                    }
-                }
-            }
-        }
-        // Each one's paint on the window drawn last frame. A set naming no channel would paint
-        // every one.
-        if let Some(s) = &state.shown {
-            for (k, on) in by.into_iter().filter(|(_, on)| !on.is_empty()) {
-                let lane = &r.lanes[k];
-                let src = r.source(k, &s.window);
-                let paints = driver_paints(
-                    &lane.schema,
-                    src.items,
-                    src.density,
-                    &lane.map,
-                    &s.window,
-                    s.plot.end - s.plot.start,
-                );
-                sets.push((paints, on, decoder_roles(&lane.schema), src.provisional));
-            }
-        }
-    }
-    drop(g);
-    let paints: Vec<DecodedPaint<'_>> = (sets.iter())
+    let painting = painting(ui, palette, decode, state.shown.as_ref(), painted);
+    let paints: Vec<DecodedPaint<'_>> = (painting.sets.iter())
         .map(|(paints, channels, roles, provisional)| DecodedPaint {
             paints,
             channels,
@@ -930,32 +891,18 @@ fn tracked(
             provisional: *provisional,
         })
         .collect();
-    let mut graph = (graph.decoded_paint(&paints).cited(&cited).gutter(gutter))
+    let mut graph = (graph.decoded_paint(&paints))
+        .cited(&painting.cited)
+        .gutter(painting.gutter)
         .tracks_under(decode.tracks_height());
-    if tracked {
+    if painting.tracked {
         graph = graph.items_on_enter();
     }
     let response = ui.add(graph);
     let Some(shown) = Graph::shown(&response) else {
         return response;
     };
-    if let Some(tick) = shown.entered {
-        let seen = shown.window.clone();
-        state.seek = Some(Seek {
-            tick,
-            fresh: true,
-            seen,
-        });
-    }
-    // The reader moving the window, other than by the seek's own zoom, ends it.
-    if (state.seek.as_ref()).is_some_and(|s| state.zoom.is_none() && s.seen != shown.window) {
-        state.seek = None;
-    }
-    let w = &shown.window;
-    let seek_x = state.seek.as_ref().map(|s| {
-        let per = (w.end - w.start) as f64 / f64::from(shown.plot.end - shown.plot.start);
-        shown.plot.start + ((s.tick - w.start) as f64 / per) as f32
-    });
+    let seek_x = start_seek(state, &shown);
     // The topmost track's item under the seek's tick, and the first column counted there.
     let (mut item, mut column) = (None, None);
     let tb = viewer.recording(|r| r.timebase());
@@ -995,105 +942,28 @@ fn tracked(
         let faded = (tracks.preview.as_ref())
             .map_or(&[][..], |p| &p.faded[..])
             .to_vec();
+        let rows = Rows {
+            r,
+            shown: &shown,
+            stack: &stack,
+            palette,
+            tb,
+            seek_x,
+            response: &response,
+            origin,
+            now,
+            motion,
+            named,
+            reordered,
+            slid,
+            faded: &faded,
+        };
         // What the last frame kept is updated in place: a frame in the same order allocates none.
         for (i, &k) in order.iter().enumerate() {
-            let (lane, id) = (&r.lanes[k], id_of(k));
-            let src = r.source(k, &shown.window);
-            let selected = (state.panel.selected)
-                .filter(|(s, _)| *s == k)
-                .map(|(_, id)| id);
-            let track = Track::new(
-                &shown,
-                &lane.name,
-                &lane.schema,
-                src.items,
-                src.density,
-                &lane.labels,
-                palette,
-                lane.map,
-            )
-            .settled(src.settled)
-            .lost(src.lost)
-            .parts(lane.reads.is_none())
-            .provisional(src.provisional)
-            .summaries((r.summaries_of(k)).map(|s| (s.items(), r.summary_reach(k))))
-            .to_counts(src.to_counts)
-            .selected(selected)
-            .lit(state.panel.lit)
-            .timebase(tb)
-            .kept(state.kept.entry(lane.id).or_default())
-            .under(seek_x);
-            let top = ui.cursor().top() - origin;
-            if let Some(s) = &mut tracks.slide
-                && reordered
-                && let Some(&drawn) = tracks.drawn.get(id)
-                && drawn != top
-            {
-                s.from.insert(id.to_owned(), drawn - top);
-            }
-            let offset = match (&tracks.slide, slid) {
-                (Some(s), Some(f)) => s.from.get(id).map_or(0.0, |d| d * (1.0 - f)),
-                _ => 0.0,
-            };
-            let alpha = tracks.alpha(id, faded.iter().any(|f| f == id), now, motion);
-            let t = shifted(ui, track, offset, alpha);
-            match tracks.drawn.get_mut(id) {
-                Some(drawn) => *drawn = top + offset,
-                None => _ = tracks.drawn.insert(id.to_owned(), top + offset),
-            }
-            let middle = t.rect.center().y - origin;
-            match tracks.laid.get_mut(i) {
-                Some((was, m)) if was == id => *m = middle,
-                Some(slot) => *slot = (id.to_owned(), middle),
-                None => tracks.laid.push((id.to_owned(), middle)),
-            }
-            // The tracks are the plot's, as in the web view: a click there gives it the keys.
-            if t.clicked() {
-                response.request_focus();
-            }
-            if let Some(id) = Track::clicked(&t) {
-                state.panel.selected = Some((k, id));
-            }
-            // A double click zooms to the item it selected, as Zoom to it does.
-            let doubled = Track::double_clicked(&t).and_then(|id| {
-                let summaries = r.summaries_of(k).map(|s| s.items());
-                (src.items.get(&id)).or_else(|| summaries?.get(&id))
-            });
-            if let Some(item) = doubled {
-                let end = item.end.unwrap_or(item.start);
-                state.framing =
-                    Some(lane.map.axis_saturating(item.start)..lane.map.axis_saturating(end));
-                ui.ctx()
-                    .request_discard("a double click zoomed to a decoded item");
-            }
-            match Track::found(&t) {
+            match track_row(ui, &rows, i, k, &mut tracks, state) {
                 Some(Under::Item(id)) if item.is_none() => item = Some((k, id)),
                 Some(Under::Counted(at)) if column.is_none() => column = Some((k, at)),
                 _ => {}
-            }
-            if let Some(at) = Track::zoomed(&t) {
-                state.zoom = Some(Zoom {
-                    lane: k,
-                    at,
-                    left: ZOOM_ROUNDS,
-                    shown: Some(shown.window.clone()),
-                });
-            }
-            if named {
-                let siblings = siblings(r, &stack, k);
-                let among = Among {
-                    place: siblings.iter().position(|&j| j == k),
-                    count: siblings.len(),
-                    reads: lane.reads.map_or("the channels", |j| &r.lanes[j].name),
-                };
-                let rect = t.rect.translate(vec2(0.0, offset));
-                let row_name =
-                    track::first_row_name(ui, palette, &lane.schema, rect, shown.plot.start);
-                match name_controls(ui, palette, rect, &lane.name, row_name, id, &among, state) {
-                    Some(Named::Move(to)) => state.dialog.change = Some(Change::Move(k, to)),
-                    Some(Named::Remove) => state.dialog.change = Some(Change::Remove(k)),
-                    None => {}
-                }
             }
         }
         if (tracks.slide.as_ref()).is_some_and(|s| s.from.is_empty()) {
@@ -1107,37 +977,12 @@ fn tracked(
             ui.ctx().request_repaint();
         }
         state.tracks = tracks;
-        // Enter selects the topmost item under its tick; where a crowded track counts items
-        // there, it zooms in on them first, as a click on the column does, and selects once one
-        // is drawn there. Until the worker has decoded the window shown, an item may yet come.
+        // Until the worker has decoded the window shown, an item may yet come.
         let taken = g.shown.as_ref().is_some_and(|a| a.window == shown.window);
         let settled = taken && (0..r.lanes.len()).all(|k| !r.deriving(k, &shown.window));
-        if let Some(mut seek) = state.seek.take() {
-            seek.seen = shown.window.clone();
-            match (item, column) {
-                (Some(found), _) => {
-                    state.panel.selected = Some(found);
-                    state.zoom = None;
-                }
-                (None, _) if state.zoom.is_some() || !settled => state.seek = Some(seek),
-                (None, Some((lane, at))) if seek.fresh => {
-                    let shown = Some(shown.window.clone());
-                    state.zoom = Some(Zoom {
-                        lane,
-                        at,
-                        left: ZOOM_ROUNDS,
-                        shown,
-                    });
-                    state.seek = Some(Seek {
-                        fresh: false,
-                        ..seek
-                    });
-                }
-                (None, _) => {
-                    let said = NO_ITEM[usize::from(cursors)];
-                    graphs::say(ui.ctx(), response.id, said, graphs::HINT_SHOWN);
-                }
-            }
+        if resolve_seek(state, &shown.window, item, column, settled) {
+            let said = NO_ITEM[usize::from(cursors)];
+            graphs::say(ui.ctx(), response.id, said, graphs::HINT_SHOWN);
         }
         if let Some(z) = state.zoom.take() {
             let width = shown.plot.end - shown.plot.start;
@@ -1151,6 +996,281 @@ fn tracked(
     drop(g);
     state.shown = Some(shown);
     response
+}
+
+/// What `tracked`'s graph draws from the decode (`painting`).
+struct Painting {
+    /// The decode has tracks.
+    tracked: bool,
+    gutter: f32,
+    cited: Vec<CitedMarker>,
+    sets: Vec<PaintSet>,
+}
+
+/// An analysis's paint, the channels it paints, its roles, and whether it is provisional.
+type PaintSet = (Vec<Driven>, Vec<String>, Vec<annotations::Role>, bool);
+
+/// What the graph draws from the decode, read under its lock: whether it has tracks, the gutter
+/// its tracks' names take, the markers it resolves from decoded items, and each analysis's paint
+/// on `shown`, what the graph drew last frame.
+fn painting(
+    ui: &Ui,
+    palette: &Palette,
+    decode: &Decode,
+    shown: Option<&Shown>,
+    painted: Option<&[String]>,
+) -> Painting {
+    let (mut gutter, mut cited, mut sets) = (0.0f32, vec![], vec![]);
+    let mut tracked = false;
+    let g = decode.lock();
+    if let Phase::Running(r) = &g.phase {
+        tracked = !r.lanes.is_empty();
+        for lane in &r.lanes {
+            gutter = gutter.max(track::gutter(ui, palette, &lane.name, &lane.schema));
+        }
+        cited = (r.cited_markers().into_iter()).map(cited_marker).collect();
+        // Who paints which channels: the host's from the first analysis, else each analysis the
+        // decode paints with, on the channels it paints.
+        let mut by: Vec<(usize, Vec<String>)> = vec![];
+        match painted {
+            Some(on) if !r.lanes.is_empty() => by.push((0, on.to_vec())),
+            Some(_) => {}
+            None => {
+                for (c, k) in r.painted() {
+                    match by.iter_mut().find(|(a, _)| *a == k) {
+                        Some((_, on)) => on.push(c),
+                        None => by.push((k, vec![c])),
+                    }
+                }
+            }
+        }
+        // Each one's paint on the window drawn last frame. A set naming no channel would paint
+        // every one.
+        if let Some(s) = shown {
+            for (k, on) in by.into_iter().filter(|(_, on)| !on.is_empty()) {
+                let lane = &r.lanes[k];
+                let src = r.source(k, &s.window);
+                let paints = driver_paints(
+                    &lane.schema,
+                    src.items,
+                    src.density,
+                    &lane.map,
+                    &s.window,
+                    s.plot.end - s.plot.start,
+                );
+                sets.push((paints, on, decoder_roles(&lane.schema), src.provisional));
+            }
+        }
+    }
+    drop(g);
+    Painting {
+        tracked,
+        gutter,
+        cited,
+        sets,
+    }
+}
+
+/// The seek Enter on the plot starts at `shown.entered`, which the reader moving the window, other
+/// than by the seek's own zoom, ends. Where its tick sits on the plot, in points.
+fn start_seek(state: &mut DecodeState, shown: &Shown) -> Option<f32> {
+    if let Some(tick) = shown.entered {
+        let seen = shown.window.clone();
+        state.seek = Some(Seek {
+            tick,
+            fresh: true,
+            seen,
+        });
+    }
+    if (state.seek.as_ref()).is_some_and(|s| state.zoom.is_none() && s.seen != shown.window) {
+        state.seek = None;
+    }
+    let w = &shown.window;
+    state.seek.as_ref().map(|s| {
+        let per = (w.end - w.start) as f64 / f64::from(shown.plot.end - shown.plot.start);
+        shown.plot.start + ((s.tick - w.start) as f64 / per) as f32
+    })
+}
+
+/// What each track's row reads that the frame fixes: the decode, the window drawn, the stack's
+/// order, the palette and the recording's timebase; where the seek's tick sits on the plot, and the
+/// plot's response; the tracks' top on the screen, the time, and the slide and fades under way.
+#[derive(Clone, Copy)]
+struct Rows<'f> {
+    r: &'f Running,
+    shown: &'f Shown,
+    stack: &'f [usize],
+    palette: &'f Palette,
+    tb: Ratio,
+    seek_x: Option<f32>,
+    response: &'f Response,
+    origin: f32,
+    now: f64,
+    motion: bool,
+    named: bool,
+    reordered: bool,
+    slid: Option<f32>,
+    faded: &'f [String],
+}
+
+/// Lane `k`'s track, the `i`th laid out: slid and faded as `tracks` has it, what a click, a double
+/// click or a column's zoom on it asks of `state`, and its name's controls where they show. What it
+/// finds under the seek's tick.
+fn track_row(
+    ui: &mut Ui,
+    rows: &Rows<'_>,
+    i: usize,
+    k: usize,
+    tracks: &mut Tracks,
+    state: &mut DecodeState,
+) -> Option<Under> {
+    let Rows {
+        r,
+        shown,
+        stack,
+        palette,
+        tb,
+        seek_x,
+        response,
+        origin,
+        now,
+        motion,
+        named,
+        reordered,
+        slid,
+        faded,
+    } = *rows;
+    let (lane, id) = (&r.lanes[k], r.host.name(r.lanes[k].id));
+    let src = r.source(k, &shown.window);
+    let selected = (state.panel.selected)
+        .filter(|(s, _)| *s == k)
+        .map(|(_, id)| id);
+    let track = Track::new(
+        shown,
+        &lane.name,
+        &lane.schema,
+        src.items,
+        src.density,
+        &lane.labels,
+        palette,
+        lane.map,
+    )
+    .settled(src.settled)
+    .lost(src.lost)
+    .parts(lane.reads.is_none())
+    .provisional(src.provisional)
+    .summaries((r.summaries_of(k)).map(|s| (s.items(), r.summary_reach(k))))
+    .to_counts(src.to_counts)
+    .selected(selected)
+    .lit(state.panel.lit)
+    .timebase(tb)
+    .kept(state.kept.entry(lane.id).or_default())
+    .under(seek_x);
+    let top = ui.cursor().top() - origin;
+    if let Some(s) = &mut tracks.slide
+        && reordered
+        && let Some(&drawn) = tracks.drawn.get(id)
+        && drawn != top
+    {
+        s.from.insert(id.to_owned(), drawn - top);
+    }
+    let offset = match (&tracks.slide, slid) {
+        (Some(s), Some(f)) => s.from.get(id).map_or(0.0, |d| d * (1.0 - f)),
+        _ => 0.0,
+    };
+    let alpha = tracks.alpha(id, faded.iter().any(|f| f == id), now, motion);
+    let t = shifted(ui, track, offset, alpha);
+    match tracks.drawn.get_mut(id) {
+        Some(drawn) => *drawn = top + offset,
+        None => _ = tracks.drawn.insert(id.to_owned(), top + offset),
+    }
+    let middle = t.rect.center().y - origin;
+    match tracks.laid.get_mut(i) {
+        Some((was, m)) if was == id => *m = middle,
+        Some(slot) => *slot = (id.to_owned(), middle),
+        None => tracks.laid.push((id.to_owned(), middle)),
+    }
+    // The tracks are the plot's, as in the web view: a click there gives it the keys.
+    if t.clicked() {
+        response.request_focus();
+    }
+    if let Some(id) = Track::clicked(&t) {
+        state.panel.selected = Some((k, id));
+    }
+    // A double click zooms to the item it selected, as Zoom to it does.
+    let doubled = Track::double_clicked(&t).and_then(|id| {
+        let summaries = r.summaries_of(k).map(|s| s.items());
+        (src.items.get(&id)).or_else(|| summaries?.get(&id))
+    });
+    if let Some(item) = doubled {
+        let end = item.end.unwrap_or(item.start);
+        state.framing = Some(lane.map.axis_saturating(item.start)..lane.map.axis_saturating(end));
+        ui.ctx()
+            .request_discard("a double click zoomed to a decoded item");
+    }
+    let under = Track::found(&t);
+    if let Some(at) = Track::zoomed(&t) {
+        state.zoom = Some(Zoom {
+            lane: k,
+            at,
+            left: ZOOM_ROUNDS,
+            shown: Some(shown.window.clone()),
+        });
+    }
+    if named {
+        let siblings = siblings(r, stack, k);
+        let among = Among {
+            place: siblings.iter().position(|&j| j == k),
+            count: siblings.len(),
+            reads: lane.reads.map_or("the channels", |j| &r.lanes[j].name),
+        };
+        let rect = t.rect.translate(vec2(0.0, offset));
+        let row_name = track::first_row_name(ui, palette, &lane.schema, rect, shown.plot.start);
+        match name_controls(ui, palette, rect, &lane.name, row_name, id, &among, state) {
+            Some(Named::Move(to)) => state.dialog.change = Some(Change::Move(k, to)),
+            Some(Named::Remove) => state.dialog.change = Some(Change::Remove(k)),
+            None => {}
+        }
+    }
+    under
+}
+
+/// Enter selects the topmost item under its tick, `item`. Where a crowded track counts items
+/// there, `column`, it zooms in on them first, as a click on the column does, and selects once one
+/// is drawn there. Until the decode has `settled` on `window`, the window shown, an item may yet
+/// come. Whether the seek ends finding none, which the plot says.
+fn resolve_seek(
+    state: &mut DecodeState,
+    window: &Range<i64>,
+    item: Option<(usize, escapement_tickwave_decode::Id)>,
+    column: Option<(usize, i64)>,
+    settled: bool,
+) -> bool {
+    if let Some(mut seek) = state.seek.take() {
+        seek.seen = window.clone();
+        match (item, column) {
+            (Some(found), _) => {
+                state.panel.selected = Some(found);
+                state.zoom = None;
+            }
+            (None, _) if state.zoom.is_some() || !settled => state.seek = Some(seek),
+            (None, Some((lane, at))) if seek.fresh => {
+                let shown = Some(window.clone());
+                state.zoom = Some(Zoom {
+                    lane,
+                    at,
+                    left: ZOOM_ROUNDS,
+                    shown,
+                });
+                state.seek = Some(Seek {
+                    fresh: false,
+                    ..seek
+                });
+            }
+            (None, _) => return true,
+        }
+    }
+    false
 }
 
 /// `track` added to `ui`, drawn `offset` points down at `alpha` of `ui`'s opacity. Only its drawing
