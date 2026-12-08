@@ -2,7 +2,7 @@
 // a channel and an annotation lane, with zoom, pan, cursors, a selection and its readouts; and where
 // its sidecar has `[[decode]]` tables, a track an analysis under the rows.
 
-import { citesItem, fromCore, indexAnnotations, ofKind, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
+import { citesItem, indexAnnotations, ofKind, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
@@ -11,21 +11,21 @@ import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
 import { channelIndices, EASE_MS, Plot } from "../render/plot.ts";
 import { clampRange, fitRange, moveRange, scaleLimits, zoomRange, type ScaleLimits, type ValueRange } from "../render/scale.ts";
-import { isAbort, named, readingStep, type RecordingInfo } from "../source.ts";
+import { named, readingStep, type RecordingInfo } from "../source.ts";
 import { parseTime, toTicks, type TimeSpec } from "../time.ts";
 import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { browserKey } from "../keys.ts";
 import { GRIP_PX, SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape } from "./shaping.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.ts";
-import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
-import { countedAt, LANE_PX, NAME_LEFT, sameKey, type Box, type Picked } from "../render/decoded.ts";
+import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
-import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, RecordLine, Selected } from "../decode/protocol.ts";
+import type { AliasState } from "../decode/protocol.ts";
 import { rank } from "../decode/client.ts";
-import { BESIDE_LINES, DecodePanel, PANEL_CSS, PANEL_ROW } from "./panel.ts";
+import { DecodePanel, PANEL_CSS } from "./panel.ts";
 import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
-import { el } from "./dom.ts";
+import { Decoding, DECODING_CSS } from "./decoding.ts";
+import { scroller } from "./dom.ts";
 import { PointerLabel } from "./label.ts";
 import { Readout } from "./readout.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
@@ -35,21 +35,10 @@ import type { Palette } from "../palette.ts";
 import { SUMMARY_CSS } from "./summary-style.ts";
 import { shownExtent, shownStart, summaryFacts } from "../summary.ts";
 
-/** A decoded track's grip and ⋯ over its name's row, CSS pixels wide, and the least its name
- * takes, so the grip over its start leaves its middle to the pointer. */
-const TRACK_GRIP_PX = 14;
-const TRACK_MORE_PX = 24;
-const TRACK_NAME_PX = 28;
-/** The gap before each of the grip and the ⋯, which its focus ring keeps within. */
-const TRACK_GAP_PX = 2;
-/** A decoded track's name row in any of these shows its grip and its ⋯: under the pointer, with the
- * focus, while it moves, and while its menu is open, whose list lies outside it, so the focus can
- * come back to the ⋯. */
-const CONTROLS_SHOWN = [":hover", ":focus-within", ".moving", ":has(> [aria-expanded=true])"];
-
 const CSS = `
-/* The view keeps its panel in place itself as a track comes in above it (#readerChange): the
-   browser's scroll anchoring, choosing a node inside it, would make up for the same move again. */
+/* The view keeps its panel in place itself as a track comes in above it (readerChange in
+   decoding.ts): the browser's scroll anchoring, choosing a node inside it, would make up for the
+   same move again. */
 :host { display: flex; flex-direction: column; overflow-anchor: none; }
 .box { background: var(--surface, Canvas); border: 1px solid var(--hair, GrayText); border-radius: 10px; }
 ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; box-sizing: border-box; padding: 0 0 8px;
@@ -74,8 +63,6 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
 .key > :first-child { margin-left: auto; }
 .key svg { vertical-align: middle; margin-right: 5px; }
 .plot { position: relative; flex: 1 1 auto; min-height: 0; touch-action: pan-y; cursor: crosshair; }
-.column-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
-.box-wash { position: absolute; left: 0; top: 0; pointer-events: none; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
 .plot:focus-visible { outline-offset: -2px; border-radius: 4px; }
 .plot.panning { cursor: grabbing; }
 canvas { display: block; }
@@ -126,25 +113,7 @@ canvas { display: block; }
 .grip:hover, .grip.dragging { background-color: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .grip.dragging { cursor: grabbing; }
 .grip:focus-visible { outline-offset: -2px; }
-/* A decoded track's name opens its decoder dialog; its grip and its ⋯ show after it, over its
-   row's label, which the plot leaves off while they show, while the name has the pointer or the
-   focus, so the name stays whole. */
-.track-name { position: absolute; left: 0; }
-.track-name > button { position: absolute; top: 2px; bottom: 2px; min-height: 0; min-width: 0; margin: 0; box-sizing: border-box; }
-.track-name > .name { left: ${NAME_LEFT}px; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
-.track-name > .name:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
-/* After the name, where they show. */
-.track-name > .track-grip, .track-name > .menu-button { visibility: hidden; z-index: 1; padding: 0 3px; line-height: 1; letter-spacing: 0;
-  border: 1px solid var(--hair, GrayText); border-radius: 4px; background: var(--page, Canvas); color: var(--ink, CanvasText); }
-.track-name > .track-grip { width: ${TRACK_GRIP_PX}px; cursor: grab; touch-action: none; }
-.track-name > .track-grip.dragging { cursor: grabbing; }
-/* Dimmed as a menu's item that can't be chosen is, but opaque: it lies over the track's name. */
-.track-name > .track-grip[aria-disabled=true] { cursor: default; color: color-mix(in srgb, var(--ink, CanvasText) 45%, var(--page, Canvas)); }
-.track-name > .menu-button { width: ${TRACK_MORE_PX}px; }
-/* A ring wider than the gap grows inward, so it doesn't cover the name's last letter or the grip. */
-.track-name > .track-grip:focus-visible, .track-name > .menu-button:focus-visible { outline-offset: calc(${TRACK_GAP_PX}px - var(--focus-width, 2px)); }
-${CONTROLS_SHOWN.flatMap((s) => [`.track-name${s} > .track-grip`, `.track-name${s} > .menu-button`]).join(", ")} { visibility: visible; }
-/* A recording's alignment beside the pointer while its grip is dragged. */
+${DECODING_CSS}/* A recording's alignment beside the pointer while its grip is dragged. */
 .align-says { position: absolute; z-index: 3; pointer-events: none; white-space: nowrap; padding: 2px 6px; border-radius: 4px;
   font: 12px/16px var(--font-figures, inherit); font-variant-numeric: tabular-nums; color: var(--ink, CanvasText);
   background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); }
@@ -164,17 +133,6 @@ ${CONTROLS_SHOWN.flatMap((s) => [`.track-name${s} > .track-grip`, `.track-name${
 .files:focus { outline: none; }
 .files .note { margin: 4px 8px; font-size: 12px; color: var(--ink-2, GrayText); }
 ${MENU_CSS}
-/* Under the toolbar: the record line and the plot, as one column with the stage's; where the view
-   is wide enough, the panel beside them in a column of its own and the readout under the plot. */
-.split, .main { display: contents; }
-.viewer.beside .split { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel-width, 400px); align-items: start;
-  flex: 1 1 auto; min-height: 0; }
-.viewer.beside .main { display: flex; flex-direction: column; min-width: 0; }
-.viewer.beside .panel { position: sticky; top: var(--panel-top, 0px); margin: 6px 10px 0 4px; }
-/* Why the decode record doesn't give every analysis, and the passes' progress: one line, its
-   figures tabular so a count going up moves nothing. */
-.record-line { padding: 0 14px 4px; font-size: 12px; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 ${PANEL_CSS}
 ${DIALOG_CSS}`;
 
@@ -209,8 +167,6 @@ const HTML = `
 
 /** What a kept annotation lane says once its annotations are in and none falls on a shown channel. */
 const EMPTY_LANE = "No annotations on the channels shown";
-/** What the plot says when a tap opens the panel under the screen's foot. */
-const DETAILS_BELOW = "The item's details are below";
 
 /** What the plot says as the keyboard brings the focus to it, until a key is pressed there: the
  * keys its label names. */
@@ -220,18 +176,10 @@ const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, 
 const AXIS_SELECTS = "Drag along the time axis, or Shift-drag on the plot, to select a span";
 /** What the plot says to a drag that can't pan, the whole capture shown. */
 const SHIFT_SELECTS = "Shift-drag to select a span";
-/** The most windows the stepper's ‹ and › move the view through past its own for an item of the
- * selected one's kind. */
-const SEEK_MOVES = 24;
 /** The kind dropdown's value while it shows the selected item's kind: no annotation kind's. */
 const ITEM_KIND = "\u0000item";
-/** The view's width at which the panel opens beside the plot, where the page sets no
- * `--tickwave-panel-beside`. */
-const BESIDE_AT = "1200px";
 /** Whether a reader has selected a span by dragging along a view's time axis on this page. */
 let axisSelected = false;
-/** Why nothing is selected where a decoder change left the selected item undecoded. */
-const GONE = "The decoders' change leaves no such item here.";
 
 /** The heights a reader can give a row, in CSS pixels. */
 const ROW_LIMITS = { digital: [24, 400], analog: [40, 600], unavailable: [24, 400] } as const;
@@ -288,24 +236,6 @@ export interface DecoderState {
 /** The keys that scroll a page, which `reveal` takes as the reader's own scroll. */
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
-/** The element that scrolls `from` into view: its nearest ancestor, across shadow roots, whose
- * content overflows it, else the page. */
-function scroller(from: Element): Element | null {
-  for (let e: Element | null = from.parentElement ?? ((from.getRootNode() as ShadowRoot).host ?? null); e; ) {
-    const y = getComputedStyle(e).overflowY;
-    if ((y === "auto" || y === "scroll") && e.scrollHeight > e.clientHeight) return e;
-    e = e.parentElement ?? ((e.getRootNode() as ShadowRoot).host ?? null);
-  }
-  return document.scrollingElement;
-}
-
-/** `v` as JSON with each object's keys in order, so tables that hold the same read the same. */
-function ordered(v: unknown): string {
-  return JSON.stringify(v, (_, x: unknown) =>
-    x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x,
-  );
-}
-
 /** Whether `a` and `b` are the same item, or both none. */
 function sameItem(a: Picked | null, b: Picked | null): boolean {
   return a === null || b === null ? a === b : a.analysis === b.analysis && sameKey(a.key, b.key);
@@ -330,18 +260,6 @@ export class TickwaveView extends TickwaveElement {
   readonly #files: FilesMenu;
   readonly #viewer: HTMLElement;
   readonly #plotBox: HTMLElement;
-  /** The wash over `#hoverColumn`, across its track: an element over the plot, so a column change
-   * draws no plot. A pixel wide, placed and stretched by its transform alone, so moving it lays
-   * nothing out and paints nothing. */
-  readonly #columnWash: HTMLElement;
-  /** Its transform and height as last written. */
-  #washAt = "";
-  #washHeight = -1;
-  /** The wash over the box under the pointer, an element over the plot as the column's is, so
-   * moving onto a box draws no plot. */
-  readonly #boxWash: HTMLElement;
-  /** Its place and size as last written. */
-  #boxWashAt = "";
   readonly #editor: ShapingEditor;
   readonly #prober: Prober;
   readonly #label: PointerLabel;
@@ -394,58 +312,19 @@ export class TickwaveView extends TickwaveElement {
    * collapsed view read of it, or a load's sidecar declared. Settled once that read is done,
    * failed or not; the facts wait for it. */
   #storedRead: { key: string; view: StoredView | null; settled: boolean } | null = null;
-  /** The recording's decode where its sidecar has `[[decode]]` tables, and the recording and tables
-   * it binds. */
-  #decode: ViewDecode | null = null;
-  #decodeKey = "";
-  /** The recording and the aliases the decode was bound for, apart from its tables. */
-  #decodeAt = "";
-  /** The tables of each `tickwave-recipe` the decode has fired, `ordered`, from the first that no
-   * sidecar's text has named since. */
-  #recipes: string[] = [];
-  /** The recording with no tables to decode that "Add decoder…" or a recipe set bound a decode of
-   * none over, which the reader's decoders join. */
-  #bareFor: string | null = null;
-  /** The item selected on a track, and the box the pointer is on. */
-  #selectedItem: SelectedItem | null = null;
-  /** The selected item in full, as the panel shows it: what the stepper steps from. */
-  #selectedFull: Selected | null = null;
-  /** The steps the stepper looked past the window for and found nothing, for the item selected. */
-  #seekedNone = new Set<"previous" | "next">();
   /** The annotation kind the stepper went back to once no item is selected. */
   #annotationKind = "";
   /** What the kind dropdown is held as wide as, and the width that gives it. */
   #kindForms = "";
-  /** Whether the panel stands beside the plot; and the page's `--tickwave-panel-beside` as last
-   * read, with the view's width it gives in pixels, null for never. */
-  #beside = false;
-  /** The item a select opens the panel for, which the plot keeps whole as the panel moves beside. */
-  #opening: { readonly start: number; readonly end: number } | null = null;
-  #besideSaid = "";
-  #besidePx: number | null = null;
+  /** The box the pointer is on. */
   #hoverBox: Box | null = null;
   /** The column a crowded track counts under the pointer, which a click zooms in on: its analysis,
    * and its ticks. */
   #hoverColumn: { readonly analysis: number; readonly start: number; readonly end: number } | null = null;
-  #selectSeq = 0;
-  /** A citation `selectedItem` was set to before the decode bound, applied once it has. */
-  #pendingCite: string | null = null;
-  /** The id of the analysis each track drew, by its place, as last laid out. */
-  #trackIds: readonly string[] = [];
-  /** Tables `recipe` was set to before the decode bound, taken once it has. */
-  #pendingRecipe: string | null = null;
-  /** The sidecar's annotations with the decode's aliases at their places, by what they came from. */
-  #merged: { readonly from: Resolved; readonly aliases: readonly AliasAnnotation[]; readonly out: Resolved } | null = null;
-  /** What a reference has asked to hear of alias changes (`WATCH`). */
-  readonly #watchers = new Set<() => void>();
   readonly #panel: DecodePanel;
+  readonly #decoding: Decoding;
   /** The decoder dialog: adding a decoder, and an analysis's ports and settings. */
   readonly #dialog: DecoderDialog;
-  /** The toolbar's ⋯ menu: what opens the dialog to add a decoder gets the focus back. */
-  #more: Menu | null = null;
-  /** Each decoded track's controls over its name, by its analysis's id, and the top they're at. */
-  readonly #trackNames = new Map<string, { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number }>();
-  readonly #recordLine: HTMLElement;
   #key!: HTMLElement;
   /** What the key shows: the roles it was built from, and the palette. */
   #keyShown: { roles: string; palette: Palette } | null = null;
@@ -484,48 +363,45 @@ export class TickwaveView extends TickwaveElement {
     this.#files = new FilesMenu(this.root.querySelector(".download.annotations")!, this.root.querySelector(".files")!);
     this.#viewer = this.root.querySelector(".viewer")!;
     this.#plotBox = this.root.querySelector(".plot")!;
-    this.#columnWash = this.root.querySelector(".column-wash")!;
-    this.#boxWash = this.root.querySelector(".box-wash")!;
     this.#steps = this.root.querySelector(".steps")!;
     this.#key = this.root.querySelector(".key")!;
     this.#kind = this.root.querySelector(".kind")!;
-    this.#recordLine = this.root.querySelector(".record-line")!;
     this.#panel = new DecodePanel({
-      analyses: () => this.#decode?.analyses?.analyses ?? [],
-      list: (a, hidden, conditions, rows, item, span) => this.#decode?.list(a, hidden, conditions, rows, item, span) ?? Promise.resolve(null),
-      text: (a, lines, columns) => this.#decode?.text(a, lines, columns) ?? Promise.resolve(null),
-      go: (at) => void this.#select(at, true),
+      analyses: () => this.#decoding.decode?.analyses?.analyses ?? [],
+      list: (a, hidden, conditions, rows, item, span) => this.#decoding.decode?.list(a, hidden, conditions, rows, item, span) ?? Promise.resolve(null),
+      text: (a, lines, columns) => this.#decoding.decode?.text(a, lines, columns) ?? Promise.resolve(null),
+      go: (at) => void this.#decoding.select(at, true),
       widestTime: () => {
         const l = this.#loaded;
         return l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : null;
       },
-      frame: () => this.#frameSelected(),
+      frame: () => this.#decoding.frameSelected(),
       back: () => this.#plotBox.focus(),
       copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
       shown: (open) => {
         this.#panelButton.setAttribute("aria-expanded", String(open));
-        this.#placePanel();
+        this.#decoding.placePanel();
       },
       boundary: () => this.#viewer,
       spans: () => {
         const sel = this.#plot.selection;
         const { a, b } = this.#plot.cursors;
-        const item = this.#selectedFull;
+        const item = this.#decoding.selectedFull;
         return {
           selection: sel ? [Math.min(sel.start, sel.end), Math.max(sel.start, sel.end)] : null,
           cursors: a !== null && b !== null && a !== b ? [Math.min(a, b), Math.max(a, b)] : null,
           item: item?.summary && item.end > item.start ? { kind: item.kind, span: [item.start, item.end] } : null,
         };
       },
-      listSpan: (a, span) => this.#decode?.listSpan(a, span) ?? Promise.resolve(null),
-      listing: () => this.#decode?.listing ?? null,
+      listSpan: (a, span) => this.#decoding.decode?.listSpan(a, span) ?? Promise.resolve(null),
+      listing: () => this.#decoding.decode?.listing ?? null,
       rank: (typed, choices) => rank(typed, choices),
-      decodes: () => (this.#decode?.analyses?.analyses.length ?? 0) > 0,
+      decodes: () => (this.#decoding.decode?.analyses?.analyses.length ?? 0) > 0,
     });
     this.root.querySelector(".readout")!.before(this.#panel.el);
     this.#dialog = new DecoderDialog({
-      decoding: () => ({ analyses: this.#decode?.analyses ?? null, aliases: this.#decode?.aliases ?? null, progress: this.#decode?.progress ?? [] }),
-      change: (c) => this.#readerChange((d) => d.change(c)),
+      decoding: () => ({ analyses: this.#decoding.decode?.analyses ?? null, aliases: this.#decoding.decode?.aliases ?? null, progress: this.#decoding.decode?.progress ?? [] }),
+      change: (c) => this.#decoding.readerChange((d) => d.change(c)),
       rank: (typed, choices) => rank(typed, choices),
     });
     this.root.append(this.#dialog.el);
@@ -541,15 +417,33 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.onRange = () => this.#layout(true);
     this.#plot.onRecovered = (m) => this.forgetProblem(m);
     this.#plot.onStall = (ms) => this.waiting(ms);
-    this.#plot.onTracksNeed = (w, width, columns, bit) => this.#decode?.ask(w, width, columns, bit);
-    this.#plot.pruneKept = (drawn) => {
-      const d = this.#decode;
-      if (!d) return null;
-      if (d.prune(drawn)) this.#plot.decodedPaint = d.paint;
-      return d.kept;
-    };
-    // The tracks for the window, and no alias's item still deriving from a record's checkpoint.
-    this.#plot.tracksSettled = () => (this.#decode?.settled(this.#plot.view) ?? true) && !(this.#decode?.aliases?.annotations ?? []).some((a) => a.deriving);
+    this.#decoding = new Decoding({
+      element: this,
+      root: this.root,
+      plot: this.#plot,
+      plotBox: this.#plotBox,
+      viewer: this.#viewer,
+      panel: this.#panel,
+      dialog: this.#dialog,
+      loaded: () => this.#loaded,
+      open: () => this.open,
+      hoverColumn: () => this.#hoverColumn,
+      layout: (force) => this.#layout(force),
+      sized: () => this.#sized(),
+      viewChanged: () => this.#viewChanged(),
+      clamped: (w) => this.#clamped(w),
+      around: (start, end, length) => this.#around(start, end, length),
+      setWindow: (start, end) => this.setWindow(start, end),
+      settled: () => this.settled(),
+      placeCursorAt: (tick) => this.#placeCursorAt(tick),
+      forgetReadoutRoom: () => this.#readout.forgetRoom(),
+      renderKinds: () => this.#renderKinds(),
+      renderSteps: () => this.#renderSteps(),
+      picked: () => this.#stepFromItem(),
+      say: (text) => this.#say(text),
+      emit: (name, detail) => this.emit(name, detail),
+      fail: (e) => this.fail(e),
+    });
     this.#label = new PointerLabel({
       plot: this.#plot,
       plotBox: this.#plotBox,
@@ -579,7 +473,7 @@ export class TickwaveView extends TickwaveElement {
         const moved = l.annotations !== this.#loaded?.annotations;
         this.#loaded = l;
         // A note on one channel moves with it while the view shapes.
-        if (moved) this.#aliased();
+        if (moved) this.#decoding.aliased();
       },
       hideProbe: () => this.#prober.hide(),
       local: (e) => this.#local(e),
@@ -601,7 +495,7 @@ export class TickwaveView extends TickwaveElement {
     });
     this.#plot.onDraw = () => {
       this.#followFit();
-      this.#followTrackNames();
+      this.#decoding.followTrackNames();
       this.#drawn();
       this.#rehover();
       this.#editor.placeTrims();
@@ -620,28 +514,27 @@ export class TickwaveView extends TickwaveElement {
       "toolbar",
       "More for the view",
       () => {
-        const a = this.#decode?.analyses ?? null;
+        const a = this.#decoding.decode?.analyses ?? null;
         return [
           { label: "Fit the whole capture", keys: "Home", run: () => this.#fit() },
           { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#zoomBy(1 / 1.6, null) },
           { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#zoomBy(1.6, null) },
-          { label: "Add decoder…", disabled: !this.#loaded, run: () => void this.#addDecoder() },
+          { label: "Add decoder…", disabled: !this.#loaded, run: () => void this.#decoding.addDecoder(() => more.button) },
           {
             label: a?.mine ? "Use my settings" : "Use the recording's settings",
             // A recording without tables has no settings of its own to go back to.
             disabled: !a || (!a.differs && !a.mine) || (!a.recordingTables && !a.mine),
             run: () => {
-              if (a) void this.#readerChange((d) => d.useRecordingAll(!a.mine));
+              if (a) void this.#decoding.readerChange((d) => d.useRecordingAll(!a.mine));
             },
           },
         ];
       },
       () => this.#viewer,
     );
-    this.#more = more;
     this.root.querySelector(".toolbar .group")!.append(more.button);
     this.root.append(more.list);
-    on(".panel-open", () => this.#togglePanel());
+    on(".panel-open", () => this.#decoding.togglePanel());
     on(".prev", () => this.#stepBy(-1));
     on(".next", () => this.#stepBy(1));
     this.#kind.addEventListener("change", () => {
@@ -1136,18 +1029,18 @@ export class TickwaveView extends TickwaveElement {
       }
     }
     // Another sidecar for the same recording: its lane, its paint and its steps.
-    const shown = this.#annotationsOf(l);
+    const shown = this.#decoding.annotationsOf(l);
     const annotated = this.#plot.annotations !== shown;
     if (annotated) {
       this.#plot.annotations = shown;
-      this.#plot.aliasNotes = this.#aliasNotes();
+      this.#plot.aliasNotes = this.#decoding.aliasNotes();
       this.storedColourChanged();
       this.#renderKey();
       this.#plot.focus = null;
       this.#stepIndex = -1;
     }
     this.#renderKinds();
-    this.#decodeFor(l);
+    this.#decoding.decodeFor(l);
     this.#layout(fresh || annotated);
     this.#describeLane();
     const w = this.getAttribute("window");
@@ -1168,322 +1061,40 @@ export class TickwaveView extends TickwaveElement {
     if (pending) this.#showTicks(pending[0], pending[1]);
   }
 
-  /**
-   * The recording's decode, bound once its sidecar's `[[decode]]` tables are known, and again for
-   * another recording or other tables. Until it binds, the plot holds its layout, so its first
-   * frame lays every track out with its rows. Tables that are the decode's own as the reader has
-   * them, as an editor writes a reader's change back into the sidecar, bind nothing: the decode
-   * goes on, its passes, selection and panel as they are. Nor do the tables of a change the reader
-   * has made another since: the view can read the text written for one after the next is made.
-   */
-  #decodeFor(l: Loaded): void {
-    const d = l.annotations.decode;
-    // No tables decode nothing, unless a decode of none was asked for, or a recipe waits for one.
-    const none = d.analyses.length === 0 && this.#bareFor !== l.src.href && this.#pendingRecipe === null;
-    // The aliases without their places, which move as more of a bundled sidecar is read and bind
-    // nothing: the lane takes them from the annotations as read (`#annotationsOf`). With them, the
-    // generators' names, which the session holds for an analysis a reader adds.
-    const aliasesAndGenerators = `${JSON.stringify(d.pending.map((w) => w.alias))}\n${JSON.stringify(d.generators)}`;
-    const key = none ? "" : `${l.src.href}\n${JSON.stringify(d.analyses)}\n${aliasesAndGenerators}`;
-    if (key === this.#decodeKey) return;
-    const at = `${l.src.href}\n${aliasesAndGenerators}`;
-    const own = this.#decode?.analyses?.tables;
-    if (key !== "" && at === this.#decodeAt && own) {
-      const tables = ordered(d.analyses);
-      const k = this.#recipes.indexOf(tables);
-      if (k >= 0 || tables === ordered(own)) {
-        this.#recipes.splice(0, k + 1);
-        this.#decodeKey = key;
-        return;
-      }
-    }
-    this.#decodeKey = key;
-    this.#decodeAt = at;
-    this.#recipes = [];
-    this.#decode?.close();
-    this.#decode = null;
-    const plot = this.#plot;
-    plot.tracksShown = [];
-    plot.trackOrder = null;
-    plot.trackPreview = null;
-    this.#trackIds = [];
-    plot.trackAnswers = [];
-    plot.trackKept = null;
-    plot.decodedPaint = new Map();
-    plot.decodedRoles = [];
-    plot.hoverItem = null;
-    this.#placeBoxWash();
-    this.#selectItem(null);
-    this.#panel.reset();
-    this.#showRecordLine(null, true);
-    this.#merged = null;
-    plot.annotations = l.annotations;
-    plot.aliasNotes = new Map();
-    const target = key ? decodeTarget(l.src) : null;
-    plot.decodeHeld = target !== null;
-    if (!target) return;
-    const decode = new ViewDecode(target, d.analyses, d.pending, {
-      changed: () => {
-        if (this.#decode !== decode) return;
-        plot.trackAnswers = decode.answers;
-        plot.trackKept = decode.kept;
-        plot.decodedPaint = decode.paint;
-        plot.invalidate();
-        this.#panel.refresh();
-      },
-      progressed: () => {
-        if (this.#decode !== decode) return;
-        this.#showRecordLine(decode.line);
-        this.#panel.refresh();
-        this.#panel.progressed();
-        this.#dialog.refresh();
-      },
-      decoders: () => {
-        if (this.#decode !== decode) return;
-        // What was drawn before a change of the analyses stands for none of them now.
-        plot.trackKept = decode.kept;
-        plot.decodedPaint = decode.paint;
-        // A track being moved was placed among analyses that may be others now.
-        plot.trackPreview = null;
-        this.#tracksOf(decode);
-        this.#placeTrackNames();
-        void this.#reselect(decode);
-        this.#panel.analysesChanged();
-        this.#dialog.refresh();
-        this.#renderKinds();
-        this.emit("tickwave-decode", this.decoders);
-        for (const w of this.#watchers) w();
-      },
-      aliased: () => {
-        if (this.#decode === decode) this.#aliased();
-      },
-      failed: (e) => {
-        if (this.#decode === decode) this.fail(e);
-      },
-    }, { generators: d.generators });
-    this.#decode = decode;
-    void decode.ready.then((bound) => {
-      if (this.#decode !== decode) return;
-      if (bound) {
-        plot.tracksShown = decode.specs;
-        plot.trackOrder = decode.order;
-        this.#trackIds = bound.analyses.analyses.map((a) => a.id);
-        plot.trackAnswers = decode.answers;
-        plot.decodedRoles = bound.analyses.analyses.flatMap((a) => a.roles);
-        this.#showRecordLine(decode.line);
-      }
-      plot.decodeHeld = false;
-      this.#layout(true);
-      if (bound) {
-        this.#aliased();
-        this.emit("tickwave-decode", this.decoders);
-        void this.#applyRecipe();
-        void this.#applyCite();
-      }
-    });
-  }
-
-  /** The tracks laid out again where the analyses changed: one added, left out or bound afresh,
-   * as `recipe` can make them. The selection and the panel's analyses keep what they stood for,
-   * at its place now, where it is still bound; the panel keeps its tab. */
-  #tracksOf(decode: ViewDecode): void {
-    const plot = this.#plot;
-    const specs = decode.specs;
-    if (JSON.stringify([specs, decode.order]) === JSON.stringify([plot.tracksShown, plot.trackOrder])) return;
-    const ids = (decode.analyses?.analyses ?? []).map((a) => a.id);
-    const was = this.#trackIds;
-    const place = (k: number): number | null => {
-      const at = ids.indexOf(was[k] ?? "");
-      return at < 0 ? null : at;
-    };
-    plot.tracksShown = specs;
-    plot.trackOrder = decode.order;
-    plot.trackAnswers = decode.answers;
-    plot.trackKept = decode.kept;
-    plot.decodedPaint = decode.paint;
-    plot.decodedRoles = (decode.analyses?.analyses ?? []).flatMap((a) => a.roles);
-    this.#trackIds = ids;
-    const s = plot.selectedItem;
-    const at = s ? place(s.analysis) : null;
-    if (s && at === null) this.#selectItem(null);
-    else if (s && at !== null) plot.selectedItem = { ...s, analysis: at };
-    this.#panel.tracksChanged(place);
-    this.#layout(true);
-  }
-
-  /** `l`'s annotations with the decode's aliases of decoded items among them, each at its place
-   * in sidecar order: annotations like any other, for the lane, the stepper, `window=` and
-   * `show()`. */
-  #annotationsOf(l: Loaded): Resolved {
-    const aliases = this.#decode?.aliases?.annotations ?? [];
-    if (aliases.length === 0) return l.annotations;
-    const m = this.#merged;
-    if (m && m.from === l.annotations && m.aliases === aliases) return m.out;
-    const list = [...l.annotations.list];
-    // Each at its place among the annotations as now read, which moves as more are: the decode
-    // keeps the place it was bound with.
-    const places = new Map(l.annotations.decode.pending.map((w) => [w.alias.id, w.place]));
-    const place = (a: AliasAnnotation) => places.get(a.annotation.id) ?? a.place;
-    for (const a of [...aliases].sort((x, y) => place(x) - place(y))) list.splice(Math.min(place(a), list.length), 0, fromCore(a.annotation));
-    const r = l.annotations;
-    const out = indexAnnotations(list, r.errors, r.partial, r.declared, r.notes, r.decode);
-    this.#merged = { from: r, aliases, out };
-    return out;
-  }
-
-  /** Each alias among the annotations, by id: its anchor and its look. */
-  #aliasNotes(): Map<string, { anchor: number; look: AliasAnnotation["look"] }> {
-    const aliases = this.#decode?.aliases?.annotations ?? [];
-    return new Map(aliases.map((a) => [a.annotation.id, { anchor: a.anchor, look: a.look }]));
-  }
-
-  /** An alias's state changed: the lane, the stepper and a reference listening take it in. */
-  #aliased(): void {
-    const l = this.#loaded;
-    if (l) {
-      this.#plot.annotations = this.#annotationsOf(l);
-      this.#plot.aliasNotes = this.#aliasNotes();
-      this.#plot.invalidate();
-      this.#renderKinds();
-      this.#renderSteps();
-    }
-    this.#dialog.refresh();
-    for (const w of this.#watchers) w();
-  }
-
   /** The view's `[[decode]]` tables as TOML, the reader's changes in them; null where it decodes
    * nothing. Setting it takes what its tables give: settings, analyses added, and analyses left
    * out or bound otherwise; tables the decoders refuse leave the decode as it was, with why in the
    * view's notice. Set before the decode binds, it applies once it has. */
   get recipe(): string | null {
-    return this.#decode?.analyses?.recipe ?? null;
+    return this.#decoding.recipe;
   }
 
   set recipe(text: string) {
-    this.#pendingRecipe = String(text);
-    // Over a recording with no tables and nothing decoded yet, a decode of none to take it.
-    const l = this.#loaded;
-    if (l && !this.#decode) this.#bareDecode(l);
-    void this.#applyRecipe();
+    this.#decoding.recipe = text;
   }
 
-  /** Binds a decode of no tables over `l`, a recording with none, where none is bound, as a recipe
-   * set or a decoder added needs one: the panel stays as it was. */
-  #bareDecode(l: Loaded): void {
-    if (this.#decode || l.annotations.decode.analyses.length > 0) return;
-    const shown = this.#panel.shown;
-    this.#bareFor = l.src.href;
-    this.#decodeFor(l);
-    if (shown) this.#panel.open();
-  }
-
-  async #applyRecipe(): Promise<void> {
-    const text = this.#pendingRecipe;
-    const decode = this.#decode;
-    if (text === null || !decode?.bound) return;
-    this.#pendingRecipe = null;
-    try {
-      await decode.setRecipe(text);
-    } catch (e) {
-      if (this.#decode === decode && !isAbort(e)) this.fail(named("TickwaveRecipeError", e instanceof Error ? e.message : String(e)));
-    }
-  }
-
-  async [ALIAS](id: string): Promise<AliasState | null> {
-    const l = this.#loaded;
-    const decode = this.#decode;
-    if (!l || !decode?.bound) return null;
-    if (!l.annotations.decode.pending.some((w) => w.alias.id === id)) {
-      // A decoded item cited directly: watched, as an alias with no fields of its own.
-      if (l.annotations.byId.has(id) || !citesItem(id, l.annotations.decode.analyses)) return null;
-      await decode.watch(id);
-    }
-    return decode.aliasState(id);
-  }
-
-  /** A reader's change, from the decoder dialog or a track's name: fires `tickwave-recipe` once
-   * made. One refused changes nothing; the dialog says why of a change it sent. The panel keeps its
-   * place on screen: the record line takes its room at once, as the change may have the record
-   * give less, and the page scrolls by what grew above the panel, a track added or the line. */
-  async #readerChange(make: (d: ViewDecode) => Promise<void>): Promise<void> {
-    const decode = this.#decode;
-    if (!decode?.bound) return;
-    const top = this.#panel.el.getBoundingClientRect().top;
-    if (this.#recordLine.hidden) {
-      this.#recordLine.hidden = false;
-      this.#recordLine.style.visibility = "hidden";
-      // A line's height before it has its words.
-      if (this.#recordLine.textContent === "") this.#recordLine.textContent = "\u00a0";
-      // Made up for at once, not with the rest once the change is made: the frames meanwhile would
-      // show the panel a line lower.
-      const lined = this.#panel.el.getBoundingClientRect().top - top;
-      if (lined !== 0) scroller(this)?.scrollBy(0, lined);
-    }
-    try {
-      await make(decode);
-    } catch (e) {
-      if (this.#decode === decode && !isAbort(e)) this.fail(e);
-      return;
-    } finally {
-      const grew = this.#panel.el.getBoundingClientRect().top - top;
-      if (grew !== 0) scroller(this)?.scrollBy(0, grew);
-    }
-    if (this.#decode === decode && decode.analyses?.refused === null) this.#fireRecipe(decode.analyses);
+  [ALIAS](id: string): Promise<AliasState | null> {
+    return this.#decoding.alias(id);
   }
 
   /** A reader's change, from a reference's control: fires `tickwave-recipe`. */
-  async [USE_RECORDING](id: string, on: boolean): Promise<void> {
-    const decode = this.#decode;
-    if (!decode?.bound) return;
-    try {
-      await decode.useRecording(id, on);
-    } catch (e) {
-      if (this.#decode === decode && !isAbort(e)) this.fail(e);
-      return;
-    }
-    if (this.#decode === decode && decode.analyses) this.#fireRecipe(decode.analyses);
-  }
-
-  #fireRecipe(analyses: Analyses): void {
-    this.#recipes.push(ordered(analyses.tables));
-    this.emit("tickwave-recipe", { recipe: analyses.recipe });
+  [USE_RECORDING](id: string, on: boolean): Promise<void> {
+    return this.#decoding.useRecording(id, on);
   }
 
   [WATCH](f: () => void): () => void {
-    this.#watchers.add(f);
-    return () => this.#watchers.delete(f);
-  }
-
-  /** The line on the decode record, where it doesn't give every analysis whole: shown from the
-   * first frame, as the decode binds before it. Once shown, it keeps its room for this decode: a
-   * change that has the record give every analysis again moves nothing under the reader. */
-  #showRecordLine(line: RecordLine | null, fresh = false): void {
-    if (fresh) this.#recordLine.hidden = true;
-    if (line === null) {
-      this.#recordLine.style.visibility = "hidden";
-      return;
-    }
-    this.#recordLine.hidden = false;
-    this.#recordLine.style.visibility = "";
-    if (this.#recordLine.textContent !== line.said) this.#recordLine.textContent = line.said;
-    this.#recordLine.title = line.worker;
+    return this.#decoding.watch(f);
   }
 
   /** Each analysis, `{id, decoder, settings, from, why}`: where its result comes from, "record"
    * where the decode record gives it whole, else "pass", with why not the record. */
   get decoders(): DecoderState[] {
-    return (this.#decode?.analyses?.analyses ?? []).map((a) => ({
-      id: a.id,
-      decoder: a.decoder,
-      settings: Object.fromEntries(a.settings.map((s) => [s.name, s.value])),
-      from: a.from,
-      why: a.why,
-    }));
+    return this.#decoding.decoders;
   }
 
   /** The item selected on a track, `{citation, analysis, kind, start, end, label}`, or null. */
   get selectedItem(): SelectedItem | null {
-    return this.#selectedItem;
+    return this.#decoding.selectedItem;
   }
 
   /** Selects the item a citation names, bringing it into view, or with null clears the selection.
@@ -1491,282 +1102,7 @@ export class TickwaveView extends TickwaveElement {
    * or null, with why in the panel, where the citation names none. Set before the decode binds, it
    * applies once it has. */
   set selectedItem(item: string | { readonly citation: string } | null) {
-    this.#pendingCite = null;
-    if (item === null) {
-      this.#selectItem(null);
-      return;
-    }
-    this.#pendingCite = typeof item === "object" ? String(item.citation) : String(item);
-    void this.#applyCite();
-  }
-
-  /** The selection kept across a change of the analyses, read again once the change has decoded
-   * its analysis over a window holding it: the item as the change leaves it, or none, with why,
-   * where it leaves no such item. Until then, as where the change leaves the window counted
-   * rather than decoded, it stays as it was. */
-  async #reselect(decode: ViewDecode): Promise<void> {
-    const seq = this.#selectSeq;
-    const kept = this.#plot.selectedItem;
-    if (!kept) return;
-    await decode.decodedAt(kept.analysis, kept.start);
-    // A later change waits for its own answer, where it moved the selection to another place.
-    const s = this.#plot.selectedItem;
-    const info = s && decode.analyses?.analyses[s.analysis];
-    if (this.#decode !== decode || seq !== this.#selectSeq || !s || !info || s.analysis !== kept.analysis) return;
-    try {
-      const again = await decode.select(s.analysis, s.key);
-      if (this.#decode !== decode || seq !== this.#selectSeq) return;
-      if (again) this.#picked(again, info, false);
-      else {
-        ++this.#selectSeq;
-        this.#none(GONE, false);
-      }
-    } catch (e) {
-      if (!isAbort(e)) this.fail(e);
-    }
-  }
-
-  /** The Panel button: opens the panel, or puts it away, and the page brings it into sight. With
-   * nothing decoded, it says where to add a decoder. */
-  #togglePanel(): void {
-    if (this.#panel.shown) {
-      this.#panel.close();
-      return;
-    }
-    this.#panel.open();
-    this.#panel.el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
-  }
-
-  /** "Add decoder…": the decoder dialog on the list of what can be added. Over a recording with
-   * nothing decoded, it binds a decode of no tables first, where there is none. */
-  async #addDecoder(): Promise<void> {
-    const l = this.#loaded;
-    if (!l) return;
-    this.#bareDecode(l);
-    const decode = this.#decode;
-    if (!decode || !(await decode.ready) || this.#decode !== decode) return;
-    this.#dialog.openAdd(() => this.#more?.button ?? null);
-  }
-
-  /** Clears the selection, or selects the item in `box`, which stays where it is drawn: where the
-   * panel it opens lies under the screen's foot, as on a phone, the plot says the details are
-   * below, and the page stays where it is. */
-  #selectItem(box: Box | null): void {
-    if (box) {
-      this.#opening = box;
-      this.#panel.openForItem();
-      this.#opening = null;
-      void this.#select({ analysis: box.analysis, key: box.key, start: box.start, end: box.end }, false);
-      if (this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight)) this.#say(DETAILS_BELOW);
-      return;
-    }
-    ++this.#selectSeq;
-    this.#none(null, false);
-  }
-
-  /** Nothing selected, with `why` in the panel; `tickwave-item` null where an item was selected,
-   * or `always`. */
-  #none(why: string | null, always: boolean): void {
-    const plot = this.#plot;
-    if (plot.selectedItem) {
-      plot.selectedItem = null;
-      plot.invalidate();
-    }
-    this.#panel.setSelected(null, why);
-    const was = this.#selectedItem;
-    this.#selectedItem = null;
-    if (this.#selectedFull) {
-      this.#selectedFull = null;
-      this.#seekedNone.clear();
-      this.#renderKinds();
-    }
-    if (was || always) this.emit("tickwave-item", null);
-  }
-
-  /** `s`, of analysis `info`, selected: outlined on its track, in full in the panel. */
-  #picked(s: Selected, info: AnalysisInfo, emit: boolean): void {
-    this.#plot.selectedItem = { analysis: s.analysis, key: s.key, start: s.start };
-    this.#plot.invalidate();
-    this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: s.start, end: s.end, label: s.heading };
-    if (this.#selectedFull?.citation !== s.citation) this.#seekedNone.clear();
-    this.#selectedFull = s;
-    // The stepper goes on from it where an annotation of the kind it shows names it, as an alias
-    // names a session; else it steps through the item's own kind.
-    const annotations = this.#kind.value !== ITEM_KIND && this.#kind.value !== "";
-    const named = annotations ? this.#namedSelection(this.#ofKind()) : -1;
-    if (named >= 0) this.#stepIndex = named;
-    this.#renderKinds(named < 0);
-    this.#panel.setSelected(s);
-    this.#panel.marksChanged();
-    if (emit) this.emit("tickwave-item", this.#selectedItem);
-  }
-
-  /**
-   * The selected item's previous or next of its kind, where the window's items hold none, as at a
-   * narrow window. The view jumps, at its own width, to the nearest stretch past it where the
-   * row's counts (the record's overview, or the pass's tally) say items start, and lists them,
-   * halving the width where the track counts its items there rather than drawing them. Where none
-   * is of the kind, it goes on past. Within a stretch wider than the window, as counts a bucket
-   * coarser than the view give, and past where the pass has come, which its tally can't say, each
-   * window is twice as wide as the last. `SEEK_MOVES` moves at most. The one found is selected,
-   * at the view's width; where none turns up, the view goes back and the plot says so.
-   */
-  async #seek(which: "previous" | "next"): Promise<boolean> {
-    const sel = this.#selectedItem;
-    const picked = this.#plot.selectedItem;
-    const decode = this.#decode;
-    const length = this.#loaded?.info.length;
-    if (!sel || !picked || !decode || length === undefined) return false;
-    const k = picked.analysis;
-    const kinds = decode.analyses?.analyses[k]?.kinds ?? [];
-    const kind = kinds.indexOf(sel.kind);
-    const hidden = kinds.flatMap((name, i) => (name === sel.kind ? [] : [i]));
-    const next = which === "next";
-    const from = { ...this.#plot.view };
-    const width = from.end - from.start;
-    let at = next ? from.end : from.start;
-    // The stretch the last window lay in, and that window's width.
-    let last: readonly [number, number] | null = null;
-    let wide = width;
-    for (let moves = 0; moves < SEEK_MOVES && at > 0 && at < length; ) {
-      const counted = kind < 0 ? null : await decode.stretch(k, kind, at, next);
-      if (this.#selectedItem?.citation !== sel.citation) return true;
-      const stretch = counted?.stretch ?? null;
-      if (!stretch && counted?.whole) break;
-      // Unknown ahead of the pass: a stretch from here on.
-      const [a, b] = stretch ?? (next ? [at, length] : [0, at]);
-      const near = next ? Math.max(at, a) : Math.min(at, b);
-      wide = last && last[0] === a && last[1] === b ? wide * 2 : width;
-      last = [a, b];
-      let [start, end] = [near, near];
-      for (;;) {
-        [start, end] = next ? [near, Math.min(length, near + wide)] : [Math.max(0, near - wide), near];
-        this.setWindow(start, end);
-        moves++;
-        await this.settled();
-        // The reader chose another item meanwhile.
-        if (this.#selectedItem?.citation !== sel.citation) return true;
-        if (!this.#plot.trackAnswers[k]?.lane.density || moves >= SEEK_MOVES) break;
-        wide /= 2;
-      }
-      const first = await decode.list(k, hidden, false, [0, 1], null);
-      const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
-      const rows = (page?.rows ?? []).filter((r) => (next ? r.start > sel.start : r.start < sel.start));
-      const row = next ? rows[0] : rows.at(-1);
-      if (row) {
-        const middle = (row.start + row.end) / 2;
-        this.setWindow(middle - width / 2, middle + width / 2);
-        await this.#select({ analysis: k, key: row.key, start: row.start, end: row.end }, true);
-        return true;
-      }
-      at = next ? end : start;
-    }
-    this.setWindow(from.start, from.end);
-    this.#say(`No ${which} ${sel.kind} found past this one`);
-    return false;
-  }
-
-  /**
-   * Selects item `at` and opens the panel. With `move`, as a panel action does, an item the window
-   * doesn't show whole is brought into view, and shown again from the window it is then in; a
-   * click on a track doesn't move the plot. `known` is the item in full where it is.
-   */
-  async #select(at: ItemAt, move: boolean, known: Selected | null = null): Promise<void> {
-    const seq = ++this.#selectSeq;
-    const decode = this.#decode;
-    // The analyses as they stand, not as bound: a recipe may have added one since.
-    const info = decode?.analyses?.analyses[at.analysis];
-    if (!decode || !info) {
-      this.#none(null, false);
-      return;
-    }
-    const start = at.start ?? known?.start ?? null;
-    const end = at.end ?? known?.end ?? null;
-    this.#opening = start !== null && end !== null ? { start, end } : null;
-    this.#panel.open();
-    this.#opening = null;
-    this.#plot.selectedItem = { analysis: at.analysis, key: at.key, start: start ?? 0 };
-    this.#plot.invalidate();
-    try {
-      // An item the window doesn't hold, as a row of a span the List decoded for itself, is
-      // brought into view first: the decode finds it in the window it then shows.
-      if (move && !known && at.start !== null && at.end !== null && this.#bringIntoView(at.start, at.end)) {
-        await this.#plot.whenSettled();
-        if (seq !== this.#selectSeq) return;
-      }
-      const s = known ?? (await decode.select(at.analysis, at.key));
-      if (seq !== this.#selectSeq) return;
-      if (!s) {
-        this.#none("The item selected is not decoded here.", false);
-        return;
-      }
-      this.#picked(s, info, true);
-      if (!move || !this.#bringIntoView(s.start, s.end)) return;
-      await this.#plot.whenSettled();
-      if (seq !== this.#selectSeq) return;
-      const again = await decode.select(at.analysis, at.key);
-      if (seq === this.#selectSeq && again) this.#picked(again, info, false);
-    } catch (e) {
-      if (seq !== this.#selectSeq) return;
-      this.#none(null, false);
-      if (!isAbort(e)) this.fail(e);
-    }
-  }
-
-  /** Selects the item the citation set last names, once the decode has bound: from the window as
-   * it is, else from the windows the decode answers for it at the view's width, shown and decoded
-   * in turn (`ViewDecode.follow`). Missing only then. */
-  async #applyCite(): Promise<void> {
-    const citation = this.#pendingCite;
-    const decode = this.#decode;
-    if (citation === null || !decode?.bound) return;
-    this.#pendingCite = null;
-    const seq = ++this.#selectSeq;
-    this.#panel.open();
-    try {
-      const c = await decode.follow(
-        citation,
-        () => this.#shownForCite(),
-        async (start, end) => {
-          this.#plot.view = { start, end };
-          this.#viewChanged();
-          await this.#plot.whenSettled();
-          return seq === this.#selectSeq;
-        },
-      );
-      if (seq !== this.#selectSeq) return;
-      if (!c || c.analysis === undefined || !c.selected) {
-        this.#none(c?.why ?? null, true);
-        return;
-      }
-      await this.#select({ analysis: c.analysis, key: c.key, start: c.selected.start, end: c.selected.end }, true, c.selected);
-    } catch (e) {
-      if (seq !== this.#selectSeq) return;
-      this.#none(null, true);
-      if (!isAbort(e)) this.fail(e);
-    }
-  }
-
-  /** The window the view is going to and the plot's width, as the decode asks for windows: what a
-   * citation's window narrows from. None before the first layout. */
-  #shownForCite(): Shown | undefined {
-    const l = this.#plot.layout;
-    const t = this.#plot.target;
-    return l ? { start: t.start, end: t.end, width: l.plotRight - l.plotLeft } : undefined;
-  }
-
-  /** Brings ticks [start, end] into view where the window doesn't show them whole: the window
-   * keeps its span with them in its middle, or fits a span longer than it with a quarter of its
-   * length either side. Whether the window moved. */
-  #bringIntoView(start: number, end: number): boolean {
-    const v = this.#plot.target;
-    if (start >= v.start && end <= v.end) return false;
-    const span = v.end - v.start;
-    const length = end - start;
-    const mid = (start + end) / 2;
-    this.#plot.view = length <= span ? { start: mid - span / 2, end: mid + span / 2 } : { start: start - length / 4, end: end + length / 4 };
-    this.#viewChanged();
-    return true;
+    this.#decoding.selectedItem = item;
   }
 
   /**
@@ -1796,7 +1132,7 @@ export class TickwaveView extends TickwaveElement {
   /** A new recording starts clean: the last one's cursors, selection and place among its
    * annotations mean nothing in it. */
   #forget(): void {
-    this.#selectItem(null);
+    this.#decoding.selectItem(null);
     this.#panel.reset();
     this.#setCursors(null, null);
     this.#plot.selection = null;
@@ -1837,97 +1173,13 @@ export class TickwaveView extends TickwaveElement {
   #sized(): void {
     this.#label.forget();
     this.#onScrolled();
-    this.#placePanel();
+    this.#decoding.placePanel();
     const width = this.#plotBox.clientWidth;
     const height = this.#plotBox.clientHeight;
     if (width === this.#size.width && Math.abs(height - this.#size.height) < 1) return;
     this.#size = { width, height };
     this.#layout(true);
-    this.#fitPanel();
-  }
-
-  /** The view's width from which the panel stands beside the plot: the page's
-   * `--tickwave-panel-beside`, read through the cascade, else `BESIDE_AT`; null for `none`, or a
-   * value that isn't a length. */
-  #besideAt(): number | null {
-    const said = getComputedStyle(this).getPropertyValue("--tickwave-panel-beside").trim() || BESIDE_AT;
-    if (said === this.#besideSaid) return this.#besidePx;
-    this.#besideSaid = said;
-    if (said === "none") return (this.#besidePx = null);
-    const probe = document.createElement("div");
-    probe.style.cssText = "position: absolute; visibility: hidden; height: 0";
-    probe.style.width = said;
-    this.root.append(probe);
-    const px = probe.style.width === "" ? 0 : probe.getBoundingClientRect().width;
-    probe.remove();
-    return (this.#besidePx = px > 0 ? px : null);
-  }
-
-  /**
-   * The panel beside the plot where it shows and the view is at least `#besideAt` wide: a third
-   * of the view, 360 to 480 px, beside the record line, the plot and the readout, under the
-   * toolbar. Else under the plot, as the view's own order has it. Moved beside, the plot keeps its
-   * scale and its start, its end coming in, shifting only to keep the selected item whole; moved
-   * back under, its end goes back out.
-   */
-  #placePanel(): void {
-    const at = this.#besideAt();
-    const width = this.getBoundingClientRect().width;
-    const beside = this.#panel.shown && this.open && at !== null && width >= at;
-    if (beside) this.#viewer.style.setProperty("--panel-width", `${Math.round(Math.min(480, Math.max(360, width / 3)))}px`);
-    if (beside === this.#beside) {
-      if (beside) this.#fitPanel();
-      return;
-    }
-    this.#beside = beside;
-    const l = this.#plot.layout;
-    const traces = l ? l.plotRight - l.plotLeft : 0;
-    const before = this.#plotBox.clientWidth;
-    const view = { ...this.#plot.target };
-    const readout = this.root.querySelector<HTMLElement>(".readout")!;
-    this.#viewer.classList.toggle("beside", beside);
-    if (beside) {
-      this.root.querySelector(".main")!.append(readout);
-      this.root.querySelector(".split")!.append(this.#panel.el);
-    } else {
-      this.root.querySelector(".stage")!.after(this.#panel.el, readout);
-    }
-    this.#readout.forgetRoom();
-    const after = this.#plotBox.clientWidth;
-    if (l && traces > 0 && after > 0 && after !== before) {
-      const per = (view.end - view.start) / traces;
-      let start = view.start;
-      let end = start + per * Math.max(1, traces + after - before);
-      // The selected item kept whole where it was and the narrower window would cut it.
-      const s = this.#opening ?? this.#selectedItem;
-      if (s && s.start >= view.start && s.end <= view.end && s.end > end) {
-        const by = Math.min(s.end - end, s.start - start);
-        start += by;
-        end += by;
-      }
-      this.#plot.view = { start, end };
-      this.#viewChanged();
-    }
-    this.#sized();
-  }
-
-  /** The panel's height: under the plot, as `--tickwave-panel-lines` says; beside it, the plot's
-   * column's, at most the screen under the toolbar, at least `BESIDE_LINES` lines, sticking under
-   * the toolbar as the page scrolls. */
-  #fitPanel(): void {
-    if (!this.#beside) {
-      this.#panel.layout();
-      return;
-    }
-    const bar = this.root.querySelector<HTMLElement>(".toolbar")!;
-    const top = parseFloat(getComputedStyle(bar).top);
-    const under = (Number.isFinite(top) ? top : 0) + bar.offsetHeight;
-    this.#viewer.style.setProperty("--panel-top", `${under}px`);
-    const screen = (window.visualViewport?.height ?? window.innerHeight) - under;
-    const column = this.root.querySelector<HTMLElement>(".main")!.getBoundingClientRect().height;
-    const body = this.#panel.el.querySelector<HTMLElement>(".body")!;
-    const chrome = this.#panel.el.getBoundingClientRect().height - body.getBoundingClientRect().height + 6;
-    this.#panel.layout(Math.max(BESIDE_LINES * PANEL_ROW, Math.min(column, screen) - chrome));
+    this.#decoding.fitPanel();
   }
 
   #layout(force: boolean): void {
@@ -1953,281 +1205,11 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.resize(this.#size.width, given);
     this.#describeLane();
     this.#placeHandles();
-    this.#placeTrackNames();
+    this.#decoding.placeTrackNames();
     this.#placeScales();
     this.#editor.place();
     this.#clampView();
     this.#plot.invalidate();
-  }
-
-  // Decoded tracks' names -----------------------------------------------------------------------
-
-  /**
-   * Each decoded track's controls over its name in the names column: the name, a button that opens
-   * its decoder dialog; a grip after it, which a drag up or down, or ArrowUp and ArrowDown, moves
-   * among its siblings; and a ⋯ after that with Move up, Move down and Remove. The grip and the ⋯
-   * show over the row's label while the name has the pointer or the focus, so the name stays whole,
-   * and the plot leaves off the label they lie over (`#showControls`); on a touch screen a first tap
-   * on a name shows them, and the next opens its dialog.
-   */
-  #placeTrackNames(): void {
-    const l = this.#plot.layout;
-    const a = this.#decode?.analyses ?? null;
-    const seen = new Set<string>();
-    for (const row of a && l ? l.decoded : []) {
-      const info = a!.analyses[row.analysis];
-      if (!info) continue;
-      seen.add(info.id);
-      let t = this.#trackNames.get(info.id);
-      if (!t) {
-        t = this.#trackName(info.id);
-        this.#trackNames.set(info.id, t);
-        this.#plotBox.append(t.box);
-        this.root.append(t.more.list);
-      }
-      const width = Math.max(this.#plot.trackNameWidth(row.spec), TRACK_NAME_PX);
-      t.top = this.#plot.drawnTrackTop(info.id) ?? row.top;
-      t.box.style.top = `${t.top}px`;
-      t.box.style.height = `${LANE_PX}px`;
-      const grip = NAME_LEFT + width + TRACK_GAP_PX;
-      const more = grip + TRACK_GRIP_PX + TRACK_GAP_PX;
-      t.box.style.width = `${more + TRACK_MORE_PX}px`;
-      t.box.dataset.analysis = info.id;
-      t.name.style.width = `${width}px`;
-      t.name.setAttribute("aria-label", info.label);
-      t.name.title = `${info.label}: its ports and settings`;
-      t.grip.setAttribute("aria-label", `Move ${info.label}`);
-      // A track alone among those reading what it reads has nowhere to move to.
-      const alone = (this.#siblingsOf(info.id)?.siblings.length ?? 0) < 2;
-      if (alone) t.grip.setAttribute("aria-disabled", "true");
-      else t.grip.removeAttribute("aria-disabled");
-      const reads = info.reads === null ? "the channels" : (a!.analyses[info.reads]?.label ?? "its input");
-      t.grip.title = alone ? `Nothing to move ${info.label} among: no other decoder reads ${reads}` : `Move ${info.label}: drag it up or down, or press ↑ or ↓`;
-      t.grip.style.left = `${grip}px`;
-      t.more.button.style.left = `${more}px`;
-      t.more.button.setAttribute("aria-label", `More for ${info.label}`);
-      t.more.list.setAttribute("aria-label", `More for ${info.label}`);
-    }
-    for (const [id, t] of this.#trackNames) {
-      if (seen.has(id)) continue;
-      t.more.close(false);
-      t.box.remove();
-      t.more.list.remove();
-      this.#trackNames.delete(id);
-    }
-    this.#showControls();
-  }
-
-  /** Tells the plot where each decoded track's grip and ⋯ end while they show, so it leaves off the
-   * row's label they lie over rather than a piece of it; it draws again where that changes. */
-  #showControls(): void {
-    const shown = new Map<string, number>();
-    for (const [id, t] of this.#trackNames) if (t.box.matches(CONTROLS_SHOWN.join(", "))) shown.set(id, parseFloat(t.box.style.width));
-    const was = this.#plot.trackControls;
-    if (shown.size === was.size && [...shown].every(([id, end]) => was.get(id) === end)) return;
-    this.#plot.trackControls = shown;
-    this.#plot.invalidate();
-  }
-
-  /** Analysis `id`'s place among the analyses as bound, and its siblings' in their tracks' order:
-   * those reading the analysis it reads, or the wire analyses. */
-  #siblingsOf(id: string): { k: number; siblings: number[] } | null {
-    const a = this.#decode?.analyses;
-    const k = a?.analyses.findIndex((x) => x.id === id) ?? -1;
-    if (!a || k < 0) return null;
-    const reads = a.analyses[k].reads;
-    return { k, siblings: a.order.filter((j) => a.analyses[j]?.reads === reads) };
-  }
-
-  /** Moves analysis `id` to place `to` among its siblings, as a reader's change. */
-  async #moveTrack(id: string, to: number): Promise<void> {
-    const at = this.#siblingsOf(id);
-    if (!at) return;
-    const from = at.siblings.indexOf(at.k);
-    const place = Math.max(0, Math.min(at.siblings.length - 1, to));
-    if (place === from) return;
-    await this.#readerChange((d) => d.change({ move: { analysis: at.k, to: place } }));
-  }
-
-  #trackName(id: string): { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number } {
-    const box = el("div", "track-name");
-    box.setAttribute("part", "track-name");
-    const grip = el("button", "track-grip", "⠿");
-    grip.type = "button";
-    grip.setAttribute("part", "button track-grip");
-    const name = el("button", "name");
-    name.type = "button";
-    name.setAttribute("part", "button track-name-button");
-    const more = new Menu(
-      "track",
-      "More for the track",
-      () => {
-        const at = this.#siblingsOf(id);
-        const label = (at && this.#decode?.analyses?.analyses[at.k]?.label) ?? id;
-        const i = at ? at.siblings.indexOf(at.k) : -1;
-        return [
-          { label: "Move up", disabled: !at || i <= 0, run: () => void this.#moveTrack(id, i - 1) },
-          { label: "Move down", disabled: !at || i < 0 || i >= at.siblings.length - 1, run: () => void this.#moveTrack(id, i + 1) },
-          {
-            label: "Remove",
-            title: `Remove ${label}, and every decoder that reads it`,
-            disabled: !at,
-            run: () => {
-              if (at) void this.#readerChange((d) => d.change({ remove: at.k }));
-            },
-          },
-        ];
-      },
-      () => this.#viewer,
-    );
-    box.append(name, grip, more.button);
-    // Whatever shows or hides the grip and the ⋯: the pointer, the focus, a move, the menu.
-    for (const type of ["pointerenter", "pointerleave", "focusin", "focusout"]) box.addEventListener(type, () => this.#showControls());
-    new MutationObserver(() => this.#showControls()).observe(box, { subtree: true, attributeFilter: ["class", "aria-expanded"] });
-    // The plot's own handlers pan, measure and zoom: none of that on a name's controls.
-    box.addEventListener("pointerdown", (e) => e.stopPropagation());
-    box.addEventListener("dblclick", (e) => e.stopPropagation());
-    const open = () => {
-      const at = this.#siblingsOf(id);
-      if (at) this.#dialog.openEdit(at.k, () => this.#trackNames.get(id)?.name ?? null);
-    };
-    // A first tap shows the grip and the ⋯ by the focus it gives the name; the next opens it.
-    let reveal = false;
-    name.addEventListener("pointerdown", (e) => (reveal = e.pointerType === "touch" && !box.matches(":focus-within")));
-    name.addEventListener("click", () => {
-      if (reveal) {
-        reveal = false;
-        name.focus();
-        return;
-      }
-      open();
-    });
-    name.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter") return;
-      e.preventDefault();
-      open();
-    });
-    // A drag up or down: the track, faded, takes the place among its siblings of the rows the
-    // pointer is past, by their middles as they were when it began, the tracks between sliding
-    // aside; let go, it lands there. Escape puts it back.
-    let drag: { pointer: number; y: number; moved: boolean; middles: number[] } | null = null;
-    const placeOf = (d: { middles: number[] }, clientY: number) => {
-      const y = clientY - this.#plotBox.getBoundingClientRect().top;
-      return d.middles.filter((m) => m < y).length;
-    };
-    const stop = () => {
-      drag = null;
-      grip.classList.remove("dragging");
-      box.classList.remove("moving");
-    };
-    grip.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && drag) {
-        e.preventDefault();
-        grip.releasePointerCapture(drag.pointer);
-        stop();
-        this.#previewTrack(id, null);
-        return;
-      }
-      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-      e.preventDefault();
-      const at = this.#siblingsOf(id);
-      if (at) void this.#moveTrack(id, at.siblings.indexOf(at.k) + (e.key === "ArrowUp" ? -1 : 1));
-    });
-    grip.addEventListener("pointerdown", (e) => {
-      const at = this.#siblingsOf(id);
-      const l = this.#plot.layout;
-      if (e.button !== 0 || !at || at.siblings.length < 2 || !l) return;
-      const middle = (k: number) => {
-        const r = l.decoded.find((x) => x.analysis === k);
-        return r ? r.top + r.height / 2 : Infinity;
-      };
-      drag = { pointer: e.pointerId, y: e.clientY, moved: false, middles: at.siblings.filter((k) => k !== at.k).map(middle) };
-      grip.setPointerCapture(e.pointerId);
-      // Escape reaches the grip only with the focus, which Safari doesn't give a pressed button.
-      grip.focus({ preventScroll: true });
-      grip.classList.add("dragging");
-      box.classList.add("moving");
-    });
-    grip.addEventListener("pointermove", (e) => {
-      if (drag?.pointer !== e.pointerId) return;
-      if (!drag.moved && Math.abs(e.clientY - drag.y) < DRAG_PX) return;
-      drag.moved = true;
-      this.#previewTrack(id, placeOf(drag, e.clientY));
-    });
-    const end = (e: PointerEvent) => {
-      if (drag?.pointer !== e.pointerId) return;
-      const d = drag;
-      stop();
-      if (d.moved && e.type === "pointerup") void this.#landTrack(id, placeOf(d, e.clientY));
-      else this.#previewTrack(id, null);
-    };
-    grip.addEventListener("pointerup", end);
-    grip.addEventListener("pointercancel", end);
-    return { box, grip, name, more, top: 0 };
-  }
-
-  /** Shows analysis `id`'s track, and those under it, faded at place `to` among its siblings, the
-   * tracks between sliding aside; null puts every track back in the order the decode gives. */
-  #previewTrack(id: string, to: number | null): void {
-    const a = this.#decode?.analyses;
-    const at = this.#siblingsOf(id);
-    const plot = this.#plot;
-    if (to === null || !a || !at) {
-      if (plot.trackPreview === null) return;
-      plot.trackPreview = null;
-      this.#layout(true);
-      return;
-    }
-    // Whether analysis `j` reads `k`, at any remove.
-    const under = (j: number, k: number) => {
-      for (let r = a.analyses[j]?.reads ?? null; r !== null; r = a.analyses[r]?.reads ?? null) if (r === k) return true;
-      return false;
-    };
-    const block = a.order.filter((j) => j === at.k || under(j, at.k));
-    const rest = a.order.filter((j) => !block.includes(j));
-    const others = at.siblings.filter((j) => j !== at.k);
-    // Before the sibling at `to`, or after the last sibling and those under it.
-    let i = rest.length;
-    if (to < others.length) i = rest.indexOf(others[to]);
-    else if (others.length > 0) {
-      const last = others[others.length - 1];
-      i = rest.indexOf(last) + 1;
-      while (i < rest.length && under(rest[i], last)) i++;
-    }
-    const order = [...rest.slice(0, i), ...block, ...rest.slice(i)];
-    const faded = new Set(block.map((j) => a.analyses[j].id));
-    const was = plot.trackPreview;
-    if (was && was.order.join() === order.join() && [...was.faded].join() === [...faded].join()) return;
-    plot.trackPreview = { order, faded };
-    this.#layout(true);
-  }
-
-  /** Lands a dragged track at place `to` among its siblings: its preview's order stays, opaque,
-   * until the move is made, so the tracks don't go back first; refused, they slide back. */
-  async #landTrack(id: string, to: number): Promise<void> {
-    const plot = this.#plot;
-    const preview = plot.trackPreview;
-    if (preview) {
-      plot.trackPreview = { order: preview.order, faded: new Set() };
-      plot.invalidate();
-    }
-    const landing = plot.trackPreview;
-    try {
-      await this.#moveTrack(id, to);
-    } finally {
-      if (plot.trackPreview === landing) this.#previewTrack(id, null);
-    }
-  }
-
-  /** Each track's controls over its name where the frame drew it: with it as it slides to its
-   * row. */
-  #followTrackNames(): void {
-    for (const [id, t] of this.#trackNames) {
-      const top = this.#plot.drawnTrackTop(id);
-      if (top === undefined || top === t.top) continue;
-      t.top = top;
-      t.box.style.top = `${top}px`;
-    }
   }
 
   // Row heights ----------------------------------------------------------------------------------
@@ -2601,11 +1583,11 @@ export class TickwaveView extends TickwaveElement {
     // An annotation not yet read may be in a part not read: every one is read before it is missed.
     if (this.#loaded && !this.#loaded.annotations.byId.has(id) && this.#loaded.annotations.partial) await this.#readAnnotations(null);
     // An alias of a decoded item is among them once the decode has bound.
-    if (this.#loaded?.annotations.decode.pending.some((w) => w.alias.id === id)) await this.#decode?.ready;
+    if (this.#loaded?.annotations.decode.pending.some((w) => w.alias.id === id)) await this.#decoding.decode?.ready;
     const loaded = this.#loaded;
     if (!loaded) return;
-    const a = this.#annotationsOf(loaded).byId.get(id);
-    if (!a && citesItem(id, loaded.annotations.decode.analyses)) return this.#showCited(id, span);
+    const a = this.#decoding.annotationsOf(loaded).byId.get(id);
+    if (!a && citesItem(id, loaded.annotations.decode.analyses)) return this.#decoding.showCited(id, span);
     if (!a) {
       this.fail(new Error(`no annotation ${id}`));
       return;
@@ -2628,21 +1610,6 @@ export class TickwaveView extends TickwaveElement {
     const long = end === null ? 0 : end - start;
     const pad = long > 0 ? long * 0.25 : Math.max(this.#plot.minSpan * 10, length / 2000);
     return { start: start - pad, end: (end ?? start) + pad };
-  }
-
-  /** Shows a decoded item a page cites directly: selected, as `selectedItem` selects it, and over
-   * `span`, else about it as an annotation shows. One the citation names none of stays unselected,
-   * with why in the panel. */
-  async #showCited(citation: string, span?: { start: number; end: number } | null): Promise<void> {
-    await this.#decode?.ready;
-    this.#pendingCite = citation;
-    await this.#applyCite();
-    const s = this.#selectedItem;
-    const loaded = this.#loaded;
-    if (!loaded || s?.citation !== citation) return;
-    this.#plot.view = span ? { start: span.start, end: span.end } : this.#around(s.start, s.end, loaded.info.length);
-    this.#viewChanged();
-    await this.#plot.whenSettled();
   }
 
   /** The focus goes to the plot, where the keys work, or to the Open button while the view is closed. */
@@ -2679,7 +1646,7 @@ export class TickwaveView extends TickwaveElement {
     const inner = page && page !== document.scrollingElement ? page.getBoundingClientRect() : null;
     const [top, bottom] = inner ? [inner.top, inner.bottom] : [0, window.visualViewport?.height ?? window.innerHeight];
     const plot = this.#plot.canvas.getBoundingClientRect();
-    const selected = this.#selectedItem !== null && !this.#panel.el.hidden;
+    const selected = this.#decoding.selectedItem !== null && !this.#panel.el.hidden;
     const inSight = plot.top >= top - 0.5 && plot.bottom <= bottom + 0.5 && (!selected || this.#panel.el.getBoundingClientRect().top < bottom);
     if (!moved && !inSight) {
       const tall = this.getBoundingClientRect().height > bottom - top;
@@ -2834,7 +1801,7 @@ export class TickwaveView extends TickwaveElement {
     this.#editor.annotate(annotations);
     this.#reportSidecar(annotations);
     this.#apply();
-    this.#plot.focus = focus !== null && this.#annotationsOf(this.#loaded).byId.has(focus) ? focus : null;
+    this.#plot.focus = focus !== null && this.#decoding.annotationsOf(this.#loaded).byId.has(focus) ? focus : null;
     this.#stepIndex = at === undefined ? -1 : this.#ofKind().findIndex((a) => a.id === at);
     this.#renderSteps();
   }
@@ -2973,11 +1940,11 @@ export class TickwaveView extends TickwaveElement {
       // The lane between its notes places a cursor as the rows do, on no row's edges.
       else if (hit.area === "lane" && inPlot) this.#placeCursorAt(Math.round(this.#plot.tickAt(p.x)), e.pointerType === "touch");
       else if (hit.area === "row" && inPlot) this.#placeCursor(p.x, hit.row, e.pointerType === "touch");
-      else if (hit.area === "track" && hit.box) this.#selectItem(hit.box);
+      else if (hit.area === "track" && hit.box) this.#decoding.selectItem(hit.box);
       else if (hit.area === "axis" && !axisSelected) this.#say(AXIS_SELECTS);
       else if (hit.area === "track") {
-        const column = this.#countedAt(hit.analysis, p.x);
-        if (column) void this.#zoomTo(hit.analysis, column);
+        const column = this.#decoding.countedAt(hit.analysis, p.x);
+        if (column) void this.#decoding.zoomTo(hit.analysis, column);
       }
     };
     box.addEventListener("pointerup", end);
@@ -2987,7 +1954,7 @@ export class TickwaveView extends TickwaveElement {
       if (!this.#plot.layout) return;
       const p = this.#local(e);
       const hit = this.#plot.hit(p.x, p.y);
-      if (hit.area === "track" && hit.box) this.#frame(hit.box.start, hit.box.end);
+      if (hit.area === "track" && hit.box) this.#decoding.frame(hit.box.start, hit.box.end);
     });
     box.addEventListener("pointerleave", () => {
       this.#wheelZooms = false;
@@ -2996,9 +1963,9 @@ export class TickwaveView extends TickwaveElement {
       this.#prober.hide();
       this.#hoverBox = null;
       this.#hoverColumn = null;
-      this.#placeWash();
+      this.#decoding.placeWash();
       this.#plot.hoverItem = null;
-      this.#placeBoxWash();
+      this.#decoding.placeBoxWash();
       if (this.#plot.hoverRow !== null || this.#plot.hoverNote !== null) {
         this.#plot.hoverRow = null;
         this.#plot.hoverNote = null;
@@ -3060,7 +2027,7 @@ export class TickwaveView extends TickwaveElement {
           break;
         case "Enter":
           if (e.shiftKey) this.#placeB();
-          else void this.#enter();
+          else void this.#decoding.enter();
           break;
         case "Escape":
           this.#clearMarks();
@@ -3104,7 +2071,7 @@ export class TickwaveView extends TickwaveElement {
     const row = hit.area === "row" ? hit.row : null;
     const note = hit.area === "lane" ? (hit.note?.id ?? null) : null;
     const box = hit.area === "track" ? hit.box : null;
-    const counted = hit.area === "track" && !box ? this.#countedAt(hit.analysis, x) : null;
+    const counted = hit.area === "track" && !box ? this.#decoding.countedAt(hit.analysis, x) : null;
     const column = counted && hit.area === "track" ? { analysis: hit.analysis, ...counted } : null;
     this.#hoverBox = box;
     this.#plotBox.style.cursor = note || box ? "pointer" : column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
@@ -3113,11 +2080,11 @@ export class TickwaveView extends TickwaveElement {
     const wasColumn = this.#hoverColumn;
     if (wasColumn !== column && !(wasColumn && column && wasColumn.analysis === column.analysis && wasColumn.start === column.start)) {
       this.#hoverColumn = column;
-      this.#placeWash();
+      this.#decoding.placeWash();
     }
     if (!sameItem(was, item)) {
       this.#plot.hoverItem = item;
-      this.#placeBoxWash();
+      this.#decoding.placeBoxWash();
     }
     if (row !== this.#plot.hoverRow || note !== this.#plot.hoverNote) {
       this.#plot.hoverRow = row;
@@ -3132,70 +2099,8 @@ export class TickwaveView extends TickwaveElement {
   #rehover(): void {
     const p = this.#prober.pointer;
     if (p && !this.#drag) this.#hover(p.x, p.y);
-    this.#placeWash();
-    this.#placeBoxWash();
-  }
-
-  /** The wash over the item under the pointer, where the plot drew its box last. */
-  #placeBoxWash(): void {
-    const el = this.#boxWash;
-    const item = this.#plot.hoverItem;
-    const b = item && this.#plot.boxOf(item);
-    if (!b) {
-      if (!el.hidden) el.hidden = true;
-      return;
-    }
-    if (el.hidden) el.hidden = false;
-    const at = `${b.x0} ${b.y0} ${b.x1 - b.x0} ${b.y1 - b.y0}`;
-    if (at === this.#boxWashAt) return;
-    this.#boxWashAt = at;
-    Object.assign(el.style, { transform: `translate(${b.x0}px, ${b.y0}px)`, width: `${b.x1 - b.x0}px`, height: `${b.y1 - b.y0}px` });
-  }
-
-  /** The wash over `#hoverColumn`, across its track, where the plot draws them now. */
-  #placeWash(): void {
-    const el = this.#columnWash;
-    const c = this.#hoverColumn;
-    const l = this.#plot.layout;
-    const track = c && l?.decoded.find((r) => r.analysis === c.analysis);
-    const x0 = c && l ? Math.max(l.plotLeft, this.#plot.xAt(c.start)) : 0;
-    const x1 = c && l ? Math.min(l.plotRight, this.#plot.xAt(c.end)) : 0;
-    if (!track || x1 <= x0) {
-      if (!el.hidden) el.hidden = true;
-      return;
-    }
-    if (el.hidden) el.hidden = false;
-    const at = `translate(${x0}px, ${track.top}px) scaleX(${Math.max(1, x1 - x0)})`;
-    if (at !== this.#washAt) el.style.transform = this.#washAt = at;
-    if (track.height !== this.#washHeight) el.style.height = `${(this.#washHeight = track.height)}px`;
-  }
-
-  /**
-   * Enter on the plot: with a decode, selects the decoded item under cursor A, highest first,
-   * placing A at the view's middle where none is, and opens the panel, whose previous and next go
-   * on from it; where a track counts its items there, zooms in on them first (`#zoomTo`). Without
-   * one, places cursor A, then B, at the view's middle.
-   */
-  async #enter(): Promise<void> {
-    const middle = Math.round((this.#plot.view.start + this.#plot.view.end) / 2);
-    const tracks = this.#plot.layout?.decoded ?? [];
-    if (tracks.length === 0) {
-      this.#placeCursorAt(middle);
-      return;
-    }
-    if (this.#plot.cursors.a === null) this.#placeCursorAt(middle);
-    const a = this.#plot.cursors.a!;
-    let box = this.#plot.boxOver(a);
-    if (!box) {
-      const x = this.#plot.xAt(a);
-      const counted = tracks.map((t) => ({ k: t.analysis, column: this.#countedAt(t.analysis, x) })).find((t) => t.column);
-      if (counted?.column) {
-        await this.#zoomTo(counted.k, counted.column);
-        box = this.#plot.boxOver(a);
-      }
-    }
-    if (box) this.#selectItem(box);
-    else this.#say("No decoded item at cursor A");
+    this.#decoding.placeWash();
+    this.#decoding.placeBoxWash();
   }
 
   /** Shift+Enter on the plot: places cursor B at the view's middle, or A where none is placed. */
@@ -3203,61 +2108,6 @@ export class TickwaveView extends TickwaveElement {
     const middle = Math.round((this.#plot.view.start + this.#plot.view.end) / 2);
     if (this.#plot.cursors.a !== null) this.#nextCursor = "b";
     this.#placeCursorAt(middle);
-  }
-
-  /** The column track `k` counts items in at `x`, in the plot, as a crowded track draws them. */
-  #countedAt(k: number, x: number): { start: number; end: number } | null {
-    const l = this.#plot.layout;
-    if (!l || x < l.plotLeft || x > l.plotRight) return null;
-    return countedAt(this.#plot.trackAnswers[k] ?? null, x, (t) => this.#plot.xAt(t));
-  }
-
-  /**
-   * Zooms in on the items track `k` counts in `column`: to the window in which the decode draws
-   * them apart, as boxes, and again where its answer there still counts them, `CITE_ROUNDS` at
-   * most. A move of the reader's in the meantime ends it.
-   */
-  async #zoomTo(k: number, column: { start: number; end: number }): Promise<void> {
-    const decode = this.#decode;
-    const at = (column.start + column.end) / 2;
-    for (let round = 0; round < CITE_ROUNDS; round++) {
-      const shown = this.#shownForCite();
-      if (!decode || !shown) return;
-      const to = await decode.apart(k, at, shown);
-      const now = this.#plot.target;
-      if (!to || this.#decode !== decode || now.start !== shown.start || now.end !== shown.end) return;
-      const eased = this.#clamped({ start: to[0], end: to[1] });
-      if (eased.start === now.start && eased.end === now.end) return;
-      if (reducedMotion()) this.#plot.view = eased;
-      else this.#plot.easeTo(eased, EASE_MS);
-      this.#viewChanged();
-      const went = { ...this.#plot.target };
-      await this.#plot.whenSettled();
-      const after = this.#plot.target;
-      if (after.start !== went.start || after.end !== went.end) return;
-      if (!this.#countedAt(k, this.#plot.xAt(at))) return;
-    }
-  }
-
-  /** Zooms to the selected item, eased there as a zoom step is: its span with a quarter of its
-   * length either side, so its label has most of the plot's width. An item with no length keeps
-   * the window's span, about its start. */
-  #frameSelected(): void {
-    const s = this.#selectedItem;
-    if (s) this.#frame(s.start, s.end);
-  }
-
-  /** Zooms to ticks [start, end], eased there as a zoom step is, as `#frameSelected` does an
-   * item's: a double click on an item's box. */
-  #frame(start: number, end: number): void {
-    const now = this.#plot.target;
-    const length = end - start;
-    const span = length > 0 ? Math.max(this.#plot.minSpan, length * 1.5) : now.end - now.start;
-    const mid = (start + end) / 2;
-    const to = this.#clamped({ start: mid - span / 2, end: mid + span / 2 });
-    if (reducedMotion()) this.#plot.view = to;
-    else this.#plot.easeTo(to, EASE_MS);
-    this.#viewChanged();
   }
 
   /** A cursor snaps to the nearest edge of the clicked row within a few pixels, else to a tick. */
@@ -3336,7 +2186,7 @@ export class TickwaveView extends TickwaveElement {
     const l = this.#loaded;
     const kind = this.#kind.value;
     if (!l || !kind || kind === ITEM_KIND) return [];
-    return ofKind(this.#annotationsOf(l), kind);
+    return ofKind(this.#decoding.annotationsOf(l), kind);
   }
 
   /**
@@ -3347,8 +2197,8 @@ export class TickwaveView extends TickwaveElement {
   #renderKinds(toItem = false): void {
     const l = this.#loaded;
     if (!l) return;
-    const kinds = [...new Set(this.#annotationsOf(l).list.map((a) => a.kind).filter((k): k is string => k !== null))];
-    const item = this.#selectedFull;
+    const kinds = [...new Set(this.#decoding.annotationsOf(l).list.map((a) => a.kind).filter((k): k is string => k !== null))];
+    const item = this.#decoding.selectedFull;
     const options: [string, string][] = [...kinds.map((k) => [k, k] as [string, string]), ...(item ? [[ITEM_KIND, item.kind] as [string, string]] : [])];
     this.#steps.hidden = options.length === 0;
     const was = this.#kind.value;
@@ -3357,7 +2207,7 @@ export class TickwaveView extends TickwaveElement {
     }
     const annotation = kinds.includes(this.#annotationKind) ? this.#annotationKind : (kinds[0] ?? "");
     this.#kind.value = item && (toItem || was === ITEM_KIND) ? ITEM_KIND : annotation;
-    if (this.#kind.value !== was) this.#stepIndex = this.#kind.value === ITEM_KIND ? -1 : this.#namedSelection(this.#ofKind());
+    if (this.#kind.value !== was) this.#stepIndex = this.#kind.value === ITEM_KIND ? -1 : this.#decoding.namedSelection(this.#ofKind());
     this.#holdKindWidth(kinds);
     this.#renderSteps();
   }
@@ -3365,7 +2215,7 @@ export class TickwaveView extends TickwaveElement {
   /** The kind dropdown as wide as the widest of `kinds` and every analysis's kinds, so it holds
    * its width as it moves between them. Measured where the stepper is laid out. */
   #holdKindWidth(kinds: readonly string[]): void {
-    const all = [...new Set([...kinds, ...(this.#decode?.analyses?.analyses ?? []).flatMap((a) => a.kinds)])];
+    const all = [...new Set([...kinds, ...(this.#decoding.decode?.analyses?.analyses ?? []).flatMap((a) => a.kinds)])];
     const key = all.join("\n");
     if (key === this.#kindForms || this.#steps.hidden || this.#steps.getClientRects().length === 0) return;
     const probe = document.createElement("select");
@@ -3389,12 +2239,8 @@ export class TickwaveView extends TickwaveElement {
       // The decode counts a row's items, and a row may hold other kinds: no count of this one.
       if (count.textContent !== "\u2013") count.textContent = "\u2013";
       count.classList.remove("partial");
-      const s = this.#selectedFull;
-      // Where the window's items hold no other of its kind, the step looks past the window, if the
-      // decode's tally of the whole recording says its row has one there.
-      const can = (w: "previous" | "next") => !!s && (s[w] !== null || (s.beyond[w] && !this.#seekedNone.has(w)));
-      this.#enable(prev, can("previous"));
-      this.#enable(next, can("next"));
+      this.#enable(prev, this.#decoding.canStep("previous"));
+      this.#enable(next, this.#decoding.canStep("next"));
       return;
     }
     const list = this.#ofKind();
@@ -3417,33 +2263,19 @@ export class TickwaveView extends TickwaveElement {
     if (had && !on) this.#kind.focus({ preventScroll: true });
   }
 
+  /** An item selected: the stepper goes on from it where an annotation of the kind it shows names
+   * it, as an alias names a session; else it steps through the item's own kind. */
+  #stepFromItem(): void {
+    const annotations = this.#kind.value !== ITEM_KIND && this.#kind.value !== "";
+    const named = annotations ? this.#decoding.namedSelection(this.#ofKind()) : -1;
+    if (named >= 0) this.#stepIndex = named;
+    this.#renderKinds(named < 0);
+  }
+
   /** ‹ or ›: the annotation before or after, or the selected item's previous or next of its kind. */
   #stepBy(by: number): void {
-    if (this.#kind.value === ITEM_KIND) void this.#stepItem(by < 0 ? "previous" : "next");
+    if (this.#kind.value === ITEM_KIND) void this.#decoding.stepItem(by < 0 ? "previous" : "next");
     else this.#step(by);
-  }
-
-  /** The selected item's previous or next of its kind: among the window's items, else looked for
-   * past the window (`#seek`). Where that finds none, the step is disabled for this item. */
-  async #stepItem(which: "previous" | "next"): Promise<void> {
-    const s = this.#selectedFull;
-    if (!s) return;
-    const at = s[which];
-    if (at) {
-      await this.#select(at, true);
-      return;
-    }
-    if (!s.beyond[which] || this.#seekedNone.has(which)) return;
-    const found = await this.#seek(which);
-    if (found || this.#selectedFull?.citation !== s.citation) return;
-    this.#seekedNone.add(which);
-    this.#renderSteps();
-  }
-
-  /** The place in `list` of the annotation that names the selected decoded item, else -1. */
-  #namedSelection(list: readonly Annotation[]): number {
-    const sel = this.#selectedItem;
-    return sel ? list.findIndex((a) => a.ref === sel.citation || (a.start === sel.start && a.end === sel.end)) : -1;
   }
 
   #step(by: number): void {

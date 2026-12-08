@@ -1,5 +1,5 @@
-// The panel's small DOM pieces: an element with a class and its text, and a word set as wide as
-// the widest of its forms, so it holds its place as it changes.
+// Small DOM pieces: an element with a class and its text, a word set as wide as the widest of its
+// forms, so it holds its place as it changes, and the element that scrolls one into view.
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string | null, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -18,4 +18,15 @@ export function held(shown: string, forms: readonly string[], cls = ""): HTMLSpa
   });
   h.append(el("span", null, shown), ...widest);
   return h;
+}
+
+/** The element that scrolls `from` into view: its nearest ancestor, across shadow roots, whose
+ * content overflows it, else the page. */
+export function scroller(from: Element): Element | null {
+  for (let e: Element | null = from.parentElement ?? ((from.getRootNode() as ShadowRoot).host ?? null); e; ) {
+    const y = getComputedStyle(e).overflowY;
+    if ((y === "auto" || y === "scroll") && e.scrollHeight > e.clientHeight) return e;
+    e = e.parentElement ?? ((e.getRootNode() as ShadowRoot).host ?? null);
+  }
+  return document.scrollingElement;
 }
