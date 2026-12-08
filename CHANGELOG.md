@@ -109,6 +109,9 @@ gaps, the readout says how many beside each channel's edge count and periods. Th
 in one block, as the default block size gives a channel with many short losses, where they refused
 it.
 
+`tickwave repair` finishes a recording cut off just before one of its index's pages, where the copy
+it wrote didn't read.
+
 ## v0.2.0
 
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
