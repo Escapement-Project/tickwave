@@ -1672,22 +1672,17 @@ fn aliased_json(a: cite::Aliased) -> Json {
     })
 }
 
-/// A setting as a recipe's table writes it.
+/// A setting as a recipe's table writes it (`recipe::Analysis::to_table`).
 fn setting_json(v: &Setting) -> Json {
-    match v {
-        Setting::Flag(b) => json!(b),
-        Setting::Int(i) => json!(i),
-        Setting::Name(n) => json!(n),
-        Setting::List(l) => json!(l),
-        Setting::Time(t) => json!(t.to_string()),
-        // A whole number as one, else the number its text reads as, which a TOML float writes
-        // back in as few places.
-        Setting::Decimal(d) if d.places() == 0 => json!(d.units()),
-        Setting::Decimal(d) => (d.to_string().parse::<f64>().ok())
-            .and_then(serde_json::Number::from_f64)
-            .map_or(Json::Null, Json::Number),
-        _ => Json::Null,
-    }
+    let one = recipe::Analysis {
+        id: String::new(),
+        decoder: String::new(),
+        version: 0,
+        label: None,
+        inputs: vec![],
+        settings: vec![(String::new(), v.clone())],
+    };
+    one.to_table().settings.remove("").unwrap_or_default()
 }
 
 /// Setting `d` as the decoder dialog shows it: its label, its type's bounds, its default, the value
@@ -1776,19 +1771,7 @@ fn setting_info(
 
 /// A `[[decode]]` table as a page reads it.
 fn table_json(a: &recipe::Analysis) -> Json {
-    let inputs: serde_json::Map<String, Json> = (a.inputs.iter())
-        .map(|(n, i)| {
-            let v = match i {
-                recipe::Input::Channel(c) => json!(c),
-                recipe::Input::Analysis(x) => json!({"analysis": x}),
-            };
-            (n.clone(), v)
-        })
-        .collect();
-    let settings: serde_json::Map<String, Json> = (a.settings.iter())
-        .map(|(n, v)| (n.clone(), setting_json(v)))
-        .collect();
-    json!({"id": a.id, "decoder": a.decoder, "version": a.version, "label": a.label, "inputs": inputs, "settings": settings})
+    serde_json::to_value(a.to_table()).unwrap_or_default()
 }
 
 /// A setting's value as a decoder dialog's form holds it (`settings::typed`).

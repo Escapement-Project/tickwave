@@ -365,6 +365,11 @@ impl Recipe {
         Ok(Self { analyses })
     }
 
+    /// Its analyses as `[[decode]]` tables, in its order (`Analysis::to_table`).
+    pub fn to_tables(&self) -> Vec<annotations::Analysis> {
+        self.analyses.iter().map(Analysis::to_table).collect()
+    }
+
     /// Binds its analyses over `recording`, each after those it reads, through `registry`; each
     /// wire decoder reads windows of `window` ticks, and each analysis keeps whole items in
     /// `keep`.
@@ -553,6 +558,48 @@ impl Analysis {
             inputs,
             settings,
         })
+    }
+
+    /// Its `[[decode]]` table, as a page and a sidecar write it: each setting a flag, a whole
+    /// number, a name, a list of whole numbers, a time as its text with its unit, or a decimal, as
+    /// a whole number where it has no places, else as the float its text reads as, which a TOML
+    /// float writes back in as few places. `from_table` reads it back as this analysis, except a
+    /// whole-number decimal, which it reads as a whole number, and a time, which it reads as a name.
+    pub fn to_table(&self) -> annotations::Analysis {
+        let inputs = (self.inputs.iter())
+            .map(|(port, i)| {
+                let i = match i {
+                    Input::Channel(c) => annotations::Input::Channel(c.clone()),
+                    Input::Analysis(a) => annotations::Input::Analysis {
+                        analysis: a.clone(),
+                    },
+                };
+                (port.clone(), i)
+            })
+            .collect();
+        let settings = (self.settings.iter())
+            .map(|(name, v)| {
+                let v = match v {
+                    Setting::Flag(b) => (*b).into(),
+                    Setting::Int(i) => (*i).into(),
+                    Setting::Name(n) => n.to_string().into(),
+                    Setting::List(l) => l.clone().into(),
+                    Setting::Time(t) => t.to_string().into(),
+                    Setting::Decimal(d) if d.places() == 0 => d.units().into(),
+                    Setting::Decimal(d) => (d.to_string().parse::<f64>())
+                        .map_or_else(|_| Default::default(), Into::into),
+                };
+                (name.clone(), v)
+            })
+            .collect();
+        annotations::Analysis {
+            id: self.id.clone(),
+            decoder: self.decoder.clone(),
+            version: self.version,
+            label: self.label.clone(),
+            inputs,
+            settings,
+        }
     }
 
     /// The channel it binds wire port `port` to, by the channel's name: None for a port it leaves

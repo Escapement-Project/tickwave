@@ -3,7 +3,8 @@
 //! --record` writes it: binding, the open's two rounds, a window's plan and answer, the panel's
 //! queries, a reader's changes, aliases, and a read that fails.
 
-use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_decode::Setting;
+use escapement_tickwave_decode::recipe::{self, Recipe};
 use escapement_tickwave_decode::record::{self, Options};
 use escapement_tickwave_decode_wasm::bytes::{Fetch, Held};
 use escapement_tickwave_decode_wasm::session::{
@@ -3982,4 +3983,180 @@ fn each_analysis_answers_a_new_window_once_its_own_run_is_ready() {
     let mut alone = bind();
     alone.window(&next).unwrap();
     assert_eq!(settled_answer(&mut s), settled_answer(&mut alone));
+}
+
+/// A `[[decode]]` table as the session wrote one before the decode crate's `Analysis::to_table`
+/// wrote it: the oracle the session's tables are held to, byte for byte.
+fn table_json_before(a: &recipe::Analysis) -> Value {
+    let inputs: serde_json::Map<String, Value> = (a.inputs.iter())
+        .map(|(n, i)| {
+            let v = match i {
+                recipe::Input::Channel(c) => json!(c),
+                recipe::Input::Analysis(x) => json!({"analysis": x}),
+            };
+            (n.clone(), v)
+        })
+        .collect();
+    let settings: serde_json::Map<String, Value> = (a.settings.iter())
+        .map(|(n, v)| (n.clone(), setting_json_before(v)))
+        .collect();
+    json!({"id": a.id, "decoder": a.decoder, "version": a.version, "label": a.label, "inputs": inputs, "settings": settings})
+}
+
+fn setting_json_before(v: &Setting) -> Value {
+    match v {
+        Setting::Flag(b) => json!(b),
+        Setting::Int(i) => json!(i),
+        Setting::Name(n) => json!(n),
+        Setting::List(l) => json!(l),
+        Setting::Time(t) => json!(t.to_string()),
+        Setting::Decimal(d) if d.places() == 0 => json!(d.units()),
+        Setting::Decimal(d) => (d.to_string().parse::<f64>().ok())
+            .and_then(serde_json::Number::from_f64)
+            .map_or(Value::Null, Value::Number),
+        _ => Value::Null,
+    }
+}
+
+/// Every fixture recipe with a recording that has its channels: the decoders' presets, the web's
+/// recipe files, and the tables each fixture recording bundles, of those `web/scripts/generate.ts`
+/// has written.
+fn fixture_recipes() -> Vec<(String, Vec<u8>, Vec<Analysis>)> {
+    let text = |path: &str| String::from_utf8(file(path)).unwrap();
+    let mut out: Vec<(String, Vec<u8>, Vec<Analysis>)> = [
+        (
+            "crates/decoders/recipes/swd.toml",
+            "web/fixtures/identify-swd.tickwave",
+        ),
+        (
+            "crates/decoders/recipes/jtag.toml",
+            "testdata/decoders/jtag-dap.tickwave",
+        ),
+        (
+            "crates/decoders/recipes/jtag-adi.toml",
+            "testdata/decoders/jtag-dap.tickwave",
+        ),
+        (
+            "crates/decoders/recipes/cjtag.toml",
+            "testdata/decoders/cjtag.tickwave",
+        ),
+        (
+            "crates/decoders/recipes/cjtag-adi.toml",
+            "testdata/decoders/cjtag.tickwave",
+        ),
+        (
+            "web/fixtures/cjtag.recipe.toml",
+            "testdata/decoders/cjtag.tickwave",
+        ),
+        (
+            "web/fixtures/jtag-dap.recipe.toml",
+            "testdata/decoders/jtag-dap.tickwave",
+        ),
+    ]
+    .into_iter()
+    .map(|(recipe, recording)| (recipe.to_owned(), file(recording), tables(&text(recipe))))
+    .collect();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut bundles = Vec::new();
+    for dir in ["web/fixtures", "testdata/decoders"] {
+        for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "tickwave") {
+                bundles.push(format!(
+                    "{dir}/{}",
+                    path.file_name().unwrap().to_string_lossy()
+                ));
+            }
+        }
+    }
+    bundles.sort();
+    for path in bundles {
+        let bytes = file(&path);
+        let Ok(rec) = Recording::open(Arc::new(bytes.clone()), Cache::new(64 << 20)) else {
+            continue;
+        };
+        let Ok((t, _)) = rec.analyses() else {
+            continue;
+        };
+        if !t.is_empty() {
+            out.push((path, bytes, t));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_sessions_tables_are_written_as_they_were() {
+    // Worked by hand: a label given and one left to the decoder, a whole number and a flag, inputs
+    // from channels and from an analysis, each object's keys in order.
+    const GIVEN: &str = r#"
+[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+label = "SWD"
+inputs = { SWDIO = "SWDIO", SWCLK = "SWCLK" }
+settings = { turnaround = 2, orundetect = true }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "wire" } }
+"#;
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let s = Session::bind(held, &tables(GIVEN), vec![]).unwrap();
+    assert_eq!(
+        serde_json::to_string(&s.tables()).unwrap(),
+        concat!(
+            r#"[{"decoder":"swd","id":"wire","inputs":{"SWCLK":"SWCLK","SWDIO":"SWDIO"},"#,
+            r#""label":"SWD","settings":{"orundetect":true,"turnaround":2},"version":1},"#,
+            r#"{"decoder":"adiv5","id":"adi","inputs":{"transfers":{"analysis":"wire"}},"#,
+            r#""label":null,"settings":{},"version":1}]"#,
+        )
+    );
+    for (name, bytes, t) in &fixture_recipes() {
+        let (_, held) = served(bytes.clone());
+        let s = Session::bind(held, t, vec![]).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let before: Vec<Value> = (Recipe::from_tables(t).unwrap().analyses.iter())
+            .map(table_json_before)
+            .collect();
+        assert_eq!(
+            serde_json::to_string(&s.tables()).unwrap(),
+            serde_json::to_string(&before).unwrap(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn each_kind_of_setting_is_written_as_it_was() {
+    use escapement_tickwave_decode::{Decimal, Name, Time};
+    let a = recipe::Analysis {
+        id: "wire".into(),
+        decoder: "clock".into(),
+        version: 1,
+        label: None,
+        inputs: vec![("TCK".into(), recipe::Input::Channel("TCK".into()))],
+        settings: vec![
+            ("flag".into(), Setting::Flag(false)),
+            ("int".into(), Setting::Int(-7)),
+            ("name".into(), Setting::Name(Name::Borrowed("rising"))),
+            ("list".into(), Setting::List(vec![0, 255])),
+            ("time".into(), Setting::Time(Time::ns(1500))),
+            (
+                "whole".into(),
+                Setting::Decimal(Decimal::new(300, 2).unwrap()),
+            ),
+            (
+                "places".into(),
+                Setting::Decimal(Decimal::new(-125, 3).unwrap()),
+            ),
+        ],
+    };
+    let now = serde_json::to_value(a.to_table()).unwrap();
+    assert_eq!(
+        serde_json::to_string(&now).unwrap(),
+        serde_json::to_string(&table_json_before(&a)).unwrap()
+    );
 }
