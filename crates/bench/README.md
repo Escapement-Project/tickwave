@@ -24,6 +24,8 @@ round of measurement on full-size captures:
   three traces, each on its own scale, with the pointer resting on one; and the traces and lanes
   interleaved, some with heights set;
 - the probe's reading with the pointer resting or moved;
+- a frame of the graph over a second that holds 1,000 of a recording's 36,000 markers, its lane of
+  notes crowded;
 - a span's periods: a counter's two passes over a clock's edges and over many distinct periods, and
   a span over many blocks, its blocks held for the second pass where they are few enough, and read
   again where they aren't.

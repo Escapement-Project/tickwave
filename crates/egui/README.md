@@ -31,8 +31,7 @@ their heights again as the graph grows. A handle moved while they give way keeps
 height it is drawn. A graph with no trace and no height given is as tall as its rows, and a handle
 makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
 `Graph::least_height` gives the least the graph draws at: its rows, each lane at 24 points where
-the graph's height is fixed, the time axis, the key, and the band of marker labels over a first
-lane.
+the graph's height is fixed, the time axis, the key, and the lane of notes where it shows.
 
 A channel this version can't read (FORMAT.md, "Unavailable channels") among the lanes keeps its
 row, with its name and "unavailable to this version", and draws nothing.
@@ -80,8 +79,9 @@ Queries run on a thread of their own. A newer query replaces one that hasn't sta
 that has, so only the newest answer is kept, and its arrival asks egui for a frame. Until the first
 answer arrives, the graph and the strip draw a sketch of the first query from each channel's
 coarsest level. A finished file's footer holds that level, so the first frame waits on nothing past
-the footer. From that frame on, the graph keeps room for the marker labels whenever the recording
-has markers, read or not.
+the footer. That frame also settles whether the graph shows the lane of notes, with
+`Notes::Annotated`, the default: it does where the recording has annotations then, read or not, and
+keeps to that, so the lane never comes or goes under the reader.
 
 A graph following a recording as it's written draws every frame. After each snapshot the viewer
 answers the last request again itself, at once, whatever its window: it keeps the columns of the
@@ -137,8 +137,8 @@ What you do for a viewer of a recording that its writer is still writing:
 
 ## The view the host keeps
 
-A `ViewState` holds the window, the value range, the selection, whether a drag selects, and the
-rows' heights the reader set. The
+A `ViewState` holds the window, the value range, the selection, whether a drag selects, the
+rows' heights the reader set, and the focused note. The
 window follows the recording's end, or stays where it was put. The value range fits what the window
 shows, or stays where it was moved. The graph and the strip change the state as the reader moves
 them, and you can change it too. A pan, a zoom or a selection gives the window a place of its own,
@@ -181,8 +181,7 @@ and now: the trace and the lanes stop where the data does. A finished recording 
   columns fall. A line with neighbours near is faded towards the shade their spacing gives; a
   pulse counts no pulse as a neighbour, so pulses near each other stay full ink. The view core's
   `shade` module holds the model, which the web's drawing ports.
-- Marker lines, with their labels in up to three rows across the plot's top. A fitted value
-  range keeps those rows clear once the recording has a marker.
+- Over the first row, the lane of notes ([below](#the-lane-of-notes)).
 - The selection, washed across the plot and the lanes.
 - The time axis and two value labels, with the digits their source carries and no more, both
   value labels in one unit.
@@ -201,17 +200,14 @@ and now: the trace and the lanes stop where the data does. A finished recording 
   A click, or Space or Enter while it has the focus, stops following at the window drawn, or
   follows again at its span. It shows a followed window the host sets from the next frame, and
   makes the response `changed()` when it toggles. AccessKit reads it as a toggled button.
-- Near a marker's line, over the plot and the lanes, the pointer reads the marker: its time at
-  the recording's tick, then its number and label.
 
 A dash whose period comes to less than a device pixel, as a tiny `line_weight` makes it, draws
 solid.
 
-A graph from `Graph::lanes_only` draws its lanes, a band above them for the markers' labels where
-the recording has markers, and the time axis: no trace, no value scale, and no flag. Its height is
-what those take unless the host gives one. It has no strip either: the strip is the trace's
-overview, so a view of digital channels alone has none. A graph whose first row is a lane has the
-band too, and marker lines cross the band and the traces, not the lanes.
+A graph from `Graph::lanes_only` draws its lanes, the lane of notes over them where it shows, and
+the time axis: no trace, no value scale, and no flag. Its height is what those take unless the host
+gives one. It has no strip either: the strip is the trace's overview, so a view of digital channels
+alone has none.
 
 While a query runs, the graph draws the latest answer moved to the window on screen. An answer
 covers the window and a width either side, so a pan draws at once and a zoom stretches what is
@@ -219,6 +215,35 @@ held. Past that, the trace comes from the strip's columns and each lane from its
 the extent, which the graph asks for with every query, so no column goes blank. A column of those
 that the answer's span cuts draws the levels of its part outside the span, read again, not the
 whole column's. A drag never waits for a query.
+
+## The lane of notes
+
+Over the first row, a trace or a lane, the graph keeps a lane for the recording's annotations:
+three sub-lanes, each a label's row with room for a bracket. `Graph::notes` says when:
+`Notes::Annotated` where the recording has annotations at the graph's first frame, `Notes::Always`
+or `Notes::Never`. Shown, the lane keeps its height whatever the window holds.
+
+The lane takes the annotations that meet the window, a span from before it too, that lie on a
+channel shown or on every channel and have a label or paint nothing; and the aliases a decode
+resolves ([Decoding](#decoding)). A span is a bracket over its ticks and a point a tick. A point's
+label sits beside its tick, and a span's over its middle, cut short where its neighbours leave less
+room. The notes go into the sub-lanes in time order, each into the one free longest. A note no
+sub-lane has room for is left out, as are those past the window's first 512, and the names column
+beside the lane says how many: "37 more". The pointer over that count says "Zoom in or use the
+list". Where no annotation lies on a channel shown, anywhere in the recording, the lane says the
+host's words, `Graph::empty_notes`; with none given, it says nothing. The aliases a decode resolves
+count wherever their anchors are, and an annotation that names no channel lies on every one.
+
+The pointer within 3 points of a note washes it, and a tooltip gives its time at the recording's
+tick, then its words; an alias's says where it stands. A click on a note shows it, as the web view's
+label click does. The window goes to a quarter of a span's length either side of it, or for a point
+to the larger of ten of the closest span the view shows and a two-thousandth of the recording, held
+inside the recording and eased there. The note becomes the focused one, `ViewState::note`, and
+`Shown::clicked_note` gives its id, its cursor and its span in the frame of the click. With
+`Graph::cursors`, a click between notes places a cursor where it is, snapped to no edge; without,
+it does nothing. The focused note draws in `ink`, the others in `ink_2`, and the focused and the
+hovered note have their bounds ruled across the rows in `hair`. `Graph::note_rules(true)` rules
+every note's, as the web's inset does, and washes the hovered span across the rows.
 
 ## The probe
 
@@ -258,26 +283,24 @@ frame waits on a query.
   old one measured.
 - **Where it sits.** The reading sits beside the row it reads, on the side toward the middle of the
   rows. A measured pulse's is centred under the pulse. Any other sits beside the pointer's x, as far
-  from it on either side. It takes the side away from a marker's tooltip where one shows, else the
-  left, or the right where the left has no room on screen, and the neighbour it covers stays in view
-  at the pointer. It never covers the row it reads, but may cover a neighbour. A row is tall when it
-  is at least three times as tall as the tallest reading it gives: on the trace a value, and the
-  flag word's line where the host names one; on a lane a measured pulse's six lines. In a tall row,
-  whatever it reads, the reading sits inside the part of the row on screen at the pointer's height,
-  beside the pointer on the side on screen, moved up or down to clear the trace there. Where the
-  trace leaves no clear place on either side, it sits beside the row as in a short one. Where no
-  side of the row has room inside the graph, it goes on one line beside the row, or over the time
-  axis clear of the Live toggle: in a graph of the trace alone, that is where a reading the trace
-  leaves no room for goes. Wherever it goes, it stays inside the part of the graph on screen, the
-  graph's rect within the `Ui`'s clip, at its left or top where it is wider or taller than that
-  part, so a graph in a scroll area keeps it on screen. It is painted over everything else, so it
-  takes no room. Its ground is the palette's `surface` with a `hair` edge. Its first line is in
-  `ink` and the rest in `ink_2`, its figures tabular, and a level word as wide as "high".
+  from it on either side. It takes the left, or the right where the left has no room on screen, and
+  the neighbour it covers stays in view at the pointer. It never covers the row it reads, but may
+  cover a neighbour. A row is tall when it is at least three times as tall as the tallest reading it
+  gives: on the trace a value, and the flag word's line where the host names one; on a lane a
+  measured pulse's six lines. In a tall row, whatever it reads, the reading sits inside the part of
+  the row on screen at the pointer's height, beside the pointer on the side on screen, moved up or
+  down to clear the trace there. Where the trace leaves no clear place on either side, it sits
+  beside the row as in a short one. Where no side of the row has room inside the graph, it goes on
+  one line beside the row, or over the time axis clear of the Live toggle: in a graph of the trace
+  alone, that is where a reading the trace leaves no room for goes. Wherever it goes, it stays
+  inside the part of the graph on screen, the graph's rect within the `Ui`'s clip, at its left or
+  top where it is wider or taller than that part, so a graph in a scroll area keeps it on screen. It
+  is painted over everything else, so it takes no room. Its ground is the palette's `surface` with a
+  `hair` edge. Its first line is in `ink` and the rest in `ink_2`, its figures tabular, and a level
+  word as wide as "high".
 - **Around it.** A lane read is washed across the plot in `wash`, and its name is drawn in `ink`.
   A tall row isn't washed, wherever the reading sits; in a graph that is the trace, which has no
-  name drawn. The marker within reach of the pointer is washed too. Where markers sit closer than
-  the pointer's reach, that is the first of them, and its tooltip is the only one asked for, so
-  the tooltip showing names the marker washed.
+  name drawn.
 - **When it hides.** The reading hides while a drag holds the graph: a pan, a select drag or a drag
   on a value scale. It comes back when the drag ends. An ease, a scroll and a zoom step read again
   every frame instead. A drag, a move of the window by the reader, or a zoom step's ease ends a
@@ -431,7 +454,7 @@ none.
 ## Spans
 
 A frame's work is in `tracing` spans at debug level: `graph`, and in it `layout`,
-`build query`, `axes`, `trace`, `lane`, `markers` and `tessellate`, and `strip`. The query
+`build query`, `axes`, `trace`, `lane`, `notes` and `tessellate`, and `strip`. The query
 thread's are `sketch job`, `query job` and `snapshot`, around the view core's own: `sketch`,
 `query`, and `extend` where a snapshot's answer extends the one held, followed by `query` where
 it can't.
@@ -481,13 +504,13 @@ while that happens: `said` in plain words, which analysis decodes from the start
 come and why the record doesn't give it, and `worker` in the record's own terms, for a tooltip.
 None where the record gives every analysis.
 
-The sidecar's aliases of decoded items are markers, drawn with the recording's own and their labels
-in the same rows. The decode reads them from the recording its open function returns: a sidecar
-bundled in it, or one given with `Recording::with_sidecar`. Each resolves as
+The sidecar's aliases of decoded items are notes in the lane of notes, laid out with the recording's
+own, each at its anchor. The decode reads them from the recording its open function returns: a
+sidecar bundled in it, or one given with `Recording::with_sidecar`. Each resolves as
 `tickwave annotations check --decode` resolves it, from the record where it is current, else from
-the pass. A marker is current; or pending, drawn pale and dashed, until a result under the view's
-settings reaches its anchor; or missing, dashed in the attention ink. It keeps its label in its row
-in each, and the pointer resting near its line says where it stands.
+the pass. An alias is current; or pending, drawn pale and dashed, until a result under the view's
+settings reaches its anchor; or missing, dashed in the attention ink. It keeps its sub-lane in each,
+and the pointer resting on it says where it stands.
 
 `Graph::decoded` draws a graph with a decode's tracks under it, from a `DecodeState` you keep as you
 keep the `ViewState`. A channel on a port that several drivers take turns on, such as SWD's SWDIO,
