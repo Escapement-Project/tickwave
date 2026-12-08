@@ -440,11 +440,12 @@ fn a_paint_naming_no_declared_role_draws_as_none_and_shows_what_lies_under_it() 
 #[test]
 fn every_paint_over_the_window_draws_however_many_markers_it_holds() {
     // 520 painted spans in the first 5.2 s, then one at 8 s: the window's markers stop at 512,
-    // before the last.
+    // before the last. Labelled, as the lane of notes takes them.
     let mut body = ROLES.to_owned();
     for k in 0..520 {
         let at = k as f64 * 0.01;
-        body.push_str(&paint(&format!("e{k}"), at, at + 0.005, "DIO0", "probe"));
+        let paint = paint(&format!("e{k}"), at, at + 0.005, "DIO0", "probe");
+        body.push_str(&paint.replace("paint = ", &format!("label = \"e{k}\"\npaint = ")));
     }
     body.push_str(&paint("late", 8.0, 9.0, "DIO3", "neither"));
     let h = shown(&body, |_| {});

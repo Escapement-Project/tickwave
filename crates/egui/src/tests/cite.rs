@@ -7,6 +7,7 @@ use super::record::{
     MS, Opening, SPACING, View, cpu_cap, decoded, decoded_by, fixture, kept, open, opening_with,
     pace, peak_rss, stepped, view_with,
 };
+use crate::Window;
 use crate::decode::cite::Cited;
 use crate::decode::{DecodeOptions, Phase, Running};
 use egui_kittest::Harness;
@@ -451,12 +452,11 @@ fn a_cited_item_of_an_analysis_added_in_the_decoder_dialog_resolves() {
     });
 }
 
-/// Resting the pointer near a cited marker's line, over the lanes, shows its label and where it
-/// stands, as a marker's hover does: current from the record, then, once a setting changes,
-/// pending, or current from the pass where the pass has got there while the pointer rests.
-/// Further off, nothing.
+/// Resting the pointer at a cited note's anchor, in the lane of notes, shows its label and where it
+/// stands: current from the record, then, once a setting changes, pending, or current from the
+/// pass where the pass has got there while the pointer rests. Further off, nothing.
 #[test]
-fn the_pointer_resting_near_a_cited_marker_says_where_it_stands() {
+fn the_pointer_resting_on_a_cited_note_says_where_it_stands() {
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, TABLES, SPACING);
     let cited = cited(&swd);
@@ -489,10 +489,17 @@ fn the_pointer_resting_near_a_cited_marker_says_where_it_stands() {
             _ => None,
         })
     };
-    // A marker's label starts 3 points right of its line.
-    let x = place("an SWD transfer", &h).expect("its label").x - 3.0;
-    let y = place("SWCLK", &h).expect("the first lane's name").y + 4.0;
-    let rest = |h: &mut Harness<'_, View>, x: f32| {
+    // A note's label starts 4 points right of its anchor, at its sub-lane's top.
+    let label = place("an SWD transfer", &h).expect("its label");
+    let (x, y) = (label.x - 4.0, label.y + 4.0);
+    let width = (h.output().shapes.iter())
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.pos == label => Some(t.galley.size().x),
+            _ => None,
+        })
+        .expect("its label");
+    let row = place("SWCLK", &h).expect("the first row's name").y + 4.0;
+    let rest = |h: &mut Harness<'_, View>, x: f32, y: f32| {
         h.event(egui::Event::PointerMoved(egui::pos2(x, y)));
         for _ in 0..60 {
             h.step();
@@ -509,15 +516,21 @@ fn the_pointer_resting_near_a_cited_marker_says_where_it_stands() {
             .collect()
     };
     let cite = &cited[0].1;
-    rest(&mut h, x + 1.0);
-    let now = said(&h, &format!("{cite}: current, from the decode record"));
-    assert_eq!(now.len(), 1, "{now:?}");
-    assert!(now[0].starts_with("an SWD transfer: "), "{now:?}");
-    rest(&mut h, x + 40.0);
+    // At its anchor, then at its label's far end.
+    for at in [x + 1.0, label.x + width - 2.0] {
+        rest(&mut h, at, y);
+        let now = said(&h, &format!("{cite}: current, from the decode record"));
+        assert_eq!(now.len(), 1, "{now:?} at {at}");
+        assert!(now[0].starts_with("an SWD transfer: "), "{now:?}");
+    }
+    // Over the rows, or further off in the lane, nothing.
+    rest(&mut h, x + 1.0, row);
+    assert!(said(&h, &format!("{cite}: ")).is_empty());
+    rest(&mut h, x - 10.0, y);
     assert!(said(&h, &format!("{cite}: ")).is_empty());
     super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
     assert!(matches!(state(h.state()), Some(Cited::Pending(_))));
-    rest(&mut h, x + 1.0);
+    rest(&mut h, x + 1.0, y);
     let now = said(&h, &format!("{cite}: "));
     let changed = [
         format!("{cite}: pending, "),
@@ -812,12 +825,119 @@ fn a_cited_summary_that_does_not_hold_its_anchor_is_missing() {
     assert!(matches!(s[1], Cited::Missing(_)), "{:?}", s[1]);
 }
 
-/// The cited marker draws its label from the first frame its alias resolves, in the band the graph
-/// keeps above the lanes, and keeps it in its row while it is pending after a setting changes:
-/// the alias's own label, at the same height. Its line is solid while current and dashed while
+/// The host's words for an empty lane wait, as the web's do, for no alias a decode resolves to lie
+/// on a channel shown, wherever its anchor: with one there, none in its window or in a window
+/// without it, though no marker lies on the channels shown. Dropped from the sidecar, the words.
+#[test]
+fn a_cited_note_on_a_channel_shown_keeps_the_hosts_words_away_from_every_window() {
+    let words = "No annotations on the channels shown";
+    let swd = fixture("identify-swd.tickwave");
+    let with = decoded(&swd, TABLES, SPACING);
+    let cited = cited(&swd);
+    // A marker on SWDIO, which isn't shown: the lane shows, and no marker lies on SWCLK.
+    let elsewhere = r#"
+[[annotation]]
+id = "on-swdio"
+start = 389_000_000
+label = "on SWDIO"
+channels = ["SWDIO"]
+"#;
+    let shown = |aliased: usize| {
+        let hand = sidecar(&swd, TABLES, &aliases(&cited[..aliased])) + elsewhere;
+        let bytes: Arc<dyn escapement_tickwave_view::Bytes> =
+            Arc::new(Arc::<[u8]>::from(&with[..]));
+        let window = 388 * MS..390 * MS;
+        let mut h = view_with(bytes, Some(hand), TABLES, &["SWCLK"], window, 1400.0);
+        h.state_mut().empty_notes = Some(words);
+        h
+    };
+    let texts = |h: &Harness<'_, View>| super::texts_of(&h.output().shapes);
+    let said = |h: &Harness<'_, View>| texts(h).iter().any(|t| t == words);
+    let anywhere =
+        |h: &Harness<'_, View>| (h.state().viewer.answer()).and_then(|a| a.markers.notes_anywhere);
+    let until =
+        |h: &mut Harness<'_, View>, what: &str, done: &dyn Fn(&Harness<'_, View>) -> bool| {
+            let t = Instant::now();
+            while !done(h) {
+                assert!(t.elapsed() < Duration::from_secs(10), "{what}");
+                h.step();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+    // Without the alias, the words.
+    let mut h = shown(0);
+    until(&mut h, "the words", &|h| said(h));
+    assert_eq!(anywhere(&h), Some(false));
+    // With it, current and drawn in its window: none.
+    let mut h = shown(1);
+    let current = |v: &View| {
+        let g = v.decode.lock();
+        matches!(&g.phase, Phase::Running(r) if matches!(r.cites[0].state, Cited::Current { .. }))
+    };
+    stepped(&mut h, "the cited item current", current);
+    h.run_steps(2);
+    assert_eq!(anywhere(&h), Some(false));
+    let drawn = texts(&h);
+    assert!(
+        drawn.iter().any(|t| t.starts_with("an SWD transfer")),
+        "{drawn:?}"
+    );
+    assert!(!said(&h), "{drawn:?}");
+    // In a window without it, the answer for it in: none still.
+    h.state_mut().state.window = Window::At(0..MS);
+    let asked =
+        |h: &Harness<'_, View>| (h.state().viewer.answer()).is_some_and(|a| a.window == (0..MS));
+    until(&mut h, "the answer for 0..1 ms", &asked);
+    h.run_steps(5);
+    assert_eq!(anywhere(&h), Some(false));
+    assert!(!said(&h), "{:?}", texts(&h));
+}
+
+/// The lane lays out the cited notes and the recording's own in time order: the cited transfer,
+/// first, takes the first sub-lane, and a marker after it the one free longest, the second.
+#[test]
+fn a_cited_note_and_a_marker_after_it_take_sub_lanes_in_time_order() {
+    let swd = fixture("identify-swd.tickwave");
+    let with = decoded(&swd, TABLES, SPACING);
+    let cited = cited(&swd);
+    let mut hand = sidecar(&swd, TABLES, &aliases(&cited[..1]));
+    hand += "\n[[annotation]]\nid = \"later\"\nstart = 389_700_000\nlabel = \"later\"\n";
+    let bytes: Arc<dyn escapement_tickwave_view::Bytes> = Arc::new(Arc::<[u8]>::from(&with[..]));
+    let mut h = view_with(
+        bytes,
+        Some(hand),
+        TABLES,
+        &["SWCLK", "SWDIO"],
+        388 * MS..390 * MS,
+        1400.0,
+    );
+    let current = |v: &View| {
+        let g = v.decode.lock();
+        matches!(&g.phase, Phase::Running(r) if matches!(r.cites[0].state, Cited::Current { .. }))
+    };
+    stepped(&mut h, "the cited item current", current);
+    h.run_steps(2);
+    let at = |h: &Harness<'_, View>, words: &str| {
+        (h.output().shapes.iter()).find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with(words) => Some(t.pos),
+            _ => None,
+        })
+    };
+    let (cited, later) = (at(&h, "an SWD transfer"), at(&h, "later"));
+    assert!(
+        cited
+            .zip(later)
+            .is_some_and(|(c, l)| c.y < l.y && c.x < l.x),
+        "{cited:?} and {later:?}"
+    );
+}
+
+/// The cited note draws its label from the first frame its alias resolves, in the lane of notes
+/// over the rows, and keeps it in its sub-lane while it is pending after a setting changes: the
+/// alias's own label, at the same height. Its bracket is solid while current and dashed while
 /// pending. SWD's dialog says where it stands.
 #[test]
-fn a_cited_marker_keeps_its_label_row_while_pending_and_draws_its_line_dashed() {
+fn a_cited_note_keeps_its_sub_lane_while_pending_and_draws_its_bracket_dashed() {
     use egui_kittest::kittest::Queryable;
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, TABLES, SPACING);
@@ -846,41 +966,51 @@ fn a_cited_marker_keeps_its_label_row_while_pending_and_draws_its_line_dashed() 
             _ => None,
         })
     };
-    // The marker's line, 3 points left of its label: how many solid lines across the plot, many
-    // dashes long, and how many dashes it draws.
-    let line = |h: &Harness<'_, View>| -> (usize, usize) {
-        let x = (h.output().shapes.iter())
+    // The note's bracket, in the lane of notes with its label: drawn whole, in how many pieces,
+    // and in what ink.
+    let mark = |h: &Harness<'_, View>| -> (usize, usize, Vec<egui::Color32>) {
+        let clip = (h.output().shapes.iter())
             .find_map(|s| match &s.shape {
                 egui::Shape::Text(t) if t.galley.text().starts_with("an SWD transfer") => {
-                    Some(t.pos.x - 3.0)
+                    Some(s.clip_rect)
                 }
                 _ => None,
             })
             .expect("its label");
-        let [dash, _] = crate::draw::PROVISIONAL_DASH;
-        let lengths: Vec<f32> = (h.output().shapes.iter())
-            .filter_map(|s| match &s.shape {
-                egui::Shape::LineSegment {
-                    points: [a, b],
-                    stroke,
-                } if stroke.width == 1.0 && (a.x - x).abs() < 1.0 && (b.x - x).abs() < 1.0 => {
-                    Some((b.y - a.y).abs())
+        let (mut whole, mut pieces, mut inks) = (0, 0, Vec::new());
+        for s in (h.output().shapes.iter()).filter(|s| s.clip_rect == clip) {
+            let solid = |c: &egui::epaint::ColorMode| match c {
+                egui::epaint::ColorMode::Solid(c) => *c,
+                _ => egui::Color32::TRANSPARENT,
+            };
+            match &s.shape {
+                egui::Shape::Path(p) if p.points.len() == 4 => {
+                    whole += 1;
+                    inks.push(solid(&p.stroke.color));
                 }
-                _ => None,
-            })
-            .collect();
-        let solid = lengths.iter().filter(|&&l| l > 8.0 * dash).count();
-        let dashes = lengths.iter().filter(|&&l| (l - dash).abs() < 0.01).count();
-        (solid, dashes)
+                egui::Shape::Path(p) => {
+                    pieces += 1;
+                    inks.push(solid(&p.stroke.color));
+                }
+                egui::Shape::LineSegment { stroke, .. } => {
+                    pieces += 1;
+                    inks.push(stroke.color);
+                }
+                _ => {}
+            }
+        }
+        (whole, pieces, inks)
     };
+    let p = super::palette();
     let (text, y) = label(&h).expect("its label drawn");
-    let (solid, dashes) = line(&h);
+    let (whole, pieces, inks) = mark(&h);
     assert!(
-        solid == 1 && dashes == 0,
-        "current: {solid} solid, {dashes} dashes"
+        whole == 1 && pieces == 0,
+        "current: {whole} whole, {pieces} pieces"
     );
+    assert_eq!(inks, [p.ink_2], "current in ink-2");
     assert!(text.starts_with("an SWD transfer: "), "{text}");
-    // The lanes under the band the graph keeps for the labels' rows.
+    // The rows under the lane of notes.
     let lane = (h.output().shapes.iter()).find_map(|s| match &s.shape {
         egui::Shape::Text(t) if t.galley.text() == "SWCLK" && t.pos.x < 500.0 => Some(t.pos.y),
         _ => None,
@@ -902,15 +1032,17 @@ fn a_cited_marker_keeps_its_label_row_while_pending_and_draws_its_line_dashed() 
     };
     assert!(pending, "pending after the change");
     let (text, at) = label(&h).expect("its label drawn while pending");
-    let (solid, dashes) = line(&h);
+    let (whole, pieces, inks) = mark(&h);
     assert!(
-        solid == 0 && dashes >= 5,
-        "pending: {solid} solid, {dashes} dashes"
+        whole == 0 && pieces >= 2,
+        "pending: {whole} whole, {pieces} pieces"
     );
+    let pale = p.ink_2.gamma_multiply(p.pale);
+    assert!(inks.iter().all(|&c| c == pale), "pending pale: {inks:?}");
     assert_eq!(
         (text.as_str(), at),
         ("an SWD transfer", y),
-        "its own label, in its row"
+        "its own label, in its sub-lane"
     );
     // SWD's dialog again: the transfer stands on the pass with these settings now, pending or,
     // where the pass has passed it as the dialog opened, current.

@@ -89,35 +89,40 @@ fn said(h: &Harness<'_, Host>, part: &str) -> Vec<String> {
         .collect()
 }
 
+/// A note under the pointer in the lane, its tick or its label, says its time at the recording's
+/// tick and its label; over the rows, or further off, nothing. A drag from it pans.
 #[test]
-fn a_marker_under_the_pointer_says_its_time_and_label() {
+fn a_note_under_the_pointer_says_its_time_and_label() {
     let mut cap = fixture();
     cap.markers = vec![(5 * SECOND + 250 * MS, 7, "seven".into())];
     let (mut h, _gate) = showing(cap.write(), at(4 * SECOND..6 * SECOND), true);
     wait(&mut h);
     h.step();
     let l = drawn(&h).layout;
-    let s = drawn(&h).window;
-    let x = l.traced().left()
-        + ((5 * SECOND + 250 * MS - s.start) as f32 / (s.end - s.start) as f32)
-            * l.traced().width();
-    // Over the plot, a point from its line: its time at the recording's tick, then its label.
-    hover(&mut h, pos2(x + 1.0, l.traced().center().y));
+    let x = super::notes::x_at(&h, 5 * SECOND + 250 * MS);
+    let label = (texts(&h).into_iter())
+        .find(|(t, _)| t == "7 seven")
+        .expect("its label")
+        .1;
+    let y = label.center().y;
+    // Over its tick, then over its label.
+    hover(&mut h, pos2(x + 1.0, y));
     let reading = "5.250000\u{a0}s · 7 seven";
     assert_eq!(said(&h, " · "), [reading]);
-    // Over a lane too.
-    hover(&mut h, pos2(x - 2.0, l.lanes[1].center().y));
+    hover(&mut h, pos2(label.right() - 2.0, y));
     assert_eq!(said(&h, " · "), [reading]);
-    // Further off, nothing.
-    hover(&mut h, pos2(x + 10.0, l.traced().center().y));
+    // Over the rows, nothing.
+    hover(&mut h, pos2(x + 1.0, l.traced().center().y));
     assert!(said(&h, " · ").is_empty(), "{:?}", said(&h, " · "));
-    // A drag from the line pans, as from anywhere on the plot.
-    drag(
-        &mut h,
-        pos2(x, l.traced().center().y),
-        egui::vec2(-100.0, 0.0),
-        4,
-    );
+    hover(&mut h, pos2(x + 1.0, l.lanes[1].center().y));
+    assert!(said(&h, " · ").is_empty(), "{:?}", said(&h, " · "));
+    // Within 3 points of its tick's 2 either side, it; further off, nothing.
+    hover(&mut h, pos2(x - 4.5, y));
+    assert_eq!(said(&h, " · "), [reading]);
+    hover(&mut h, pos2(x - 10.0, y));
+    assert!(said(&h, " · ").is_empty(), "{:?}", said(&h, " · "));
+    // A drag from the note pans, as from anywhere on the plot.
+    drag(&mut h, pos2(x, y), egui::vec2(-100.0, 0.0), 4);
     assert_ne!(h.state().state.window, Window::At(4 * SECOND..6 * SECOND));
 }
 

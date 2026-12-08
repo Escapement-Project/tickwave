@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use egui_kittest::Harness;
-use escapement_tickwave_egui::{Graph, Palette, ViewState, Viewer};
+use escapement_tickwave_egui::{Graph, Notes, Palette, ViewState, Viewer};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
     SourceHeader,
@@ -119,6 +119,7 @@ fn a_frame_works_in_spans_at_debug_level() {
                     ui.add(
                         Graph::new(viewer, &mut host.state, &host.palette, 0)
                             .motion(false)
+                            .notes(Notes::Always)
                             .lanes(&[1, 2]),
                     );
                 }
@@ -145,7 +146,7 @@ fn a_frame_works_in_spans_at_debug_level() {
         "trace",
         "tessellate",
         "lane",
-        "markers",
+        "notes",
     ] {
         assert!(
             seen.contains(&(name, tracing::Level::DEBUG)),

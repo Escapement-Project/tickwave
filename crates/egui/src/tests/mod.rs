@@ -499,6 +499,8 @@ pub struct Host {
     pub least: f32,
     /// When the graph shows its lane of notes, where the test sets it (`Graph::notes`).
     pub notes: Option<crate::Notes>,
+    /// What the lane says where it takes nothing (`Graph::empty_notes`).
+    pub empty_notes: Option<&'static str>,
     /// A decoded item's span the graph zooms to in the next frame (`Graph::frame`).
     #[cfg_attr(
         not(feature = "decode"),
@@ -565,6 +567,7 @@ pub fn harness_sized(
         height: None,
         least: 0.0,
         notes: None,
+        empty_notes: None,
         frame: None,
     };
     let builder = Harness::builder()
@@ -631,6 +634,9 @@ pub fn harness_sized(
             }
             if let Some(notes) = host.notes {
                 graph = graph.notes(notes);
+            }
+            if let Some(words) = host.empty_notes {
+                graph = graph.empty_notes(words);
             }
             #[cfg(feature = "decode")]
             if let Some(item) = host.frame.take() {

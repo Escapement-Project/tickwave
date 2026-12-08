@@ -645,10 +645,9 @@ pub(crate) fn tallest(ui: &Ui, row: Row, flag_word: Option<&str>, palette: &Pale
 /// rows' middle, never over the row. Where no side of the row holds it inside `visible`, it goes
 /// on one line beside the row, or else over the time axis, clear of the Live toggle, as it does in
 /// a graph of one row with no room above or below it. Across, a marked pulse's reading is centred
-/// under the pulse; any other sits beside the pointer's x, `CURSOR` and `GAP` from it, on the side
-/// away from the marker's `tooltip` where one shows, else to its left, the right where the left
-/// has no room on screen. Always inside `visible`, its left and top edges on `visible`'s where it
-/// is wider or taller. Whether it is on one line.
+/// under the pulse; any other sits beside the pointer's x, `CURSOR` and `GAP` from it, to its left,
+/// or to its right where the left has no room on screen. Always inside `visible`, its left and top
+/// edges on `visible`'s where it is wider or taller. Whether it is on one line.
 #[expect(
     clippy::too_many_arguments,
     reason = "a reading's sizes, the row it reads and where the graph's parts are"
@@ -662,7 +661,6 @@ pub(crate) fn place(
     layout: &Layout,
     visible: Rect,
     live: Option<Rect>,
-    tooltip: Option<Rect>,
     trace_y: impl Fn(f32, f32) -> Vec<(f32, f32)>,
 ) -> (Rect, bool) {
     let row = probed.rect;
@@ -727,10 +725,7 @@ pub(crate) fn place(
         }
         let (lo, hi) = (plot.left().max(visible.left()), right.min(visible.right()));
         let (left, right) = (p.x - CURSOR - GAP - w, p.x + CURSOR + GAP);
-        let sides = match tooltip {
-            Some(t) if t.center().x < p.x => [right, left],
-            _ => [left, right],
-        };
+        let sides = [left, right];
         (sides.into_iter())
             .find(|&x| x >= lo && x + w <= hi)
             .unwrap_or_else(|| sides[0].clamp(lo, (hi - w).max(lo)))

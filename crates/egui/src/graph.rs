@@ -9,9 +9,8 @@ use egui::{
     StrokeKind, Ui, Vec2, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_view::columns::Grid;
-use escapement_tickwave_view::format::annotations::Role;
-use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::readouts::{MINUS, NBSP, format_interval, format_marks, nice_step};
+use escapement_tickwave_view::format::annotations::{Annotation, Role};
+use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks, nice_step};
 use escapement_tickwave_view::scale::{
     ScaleLimits, ValueRange, move_range, range_marks, scale_limits, zoom_range,
 };
@@ -20,6 +19,7 @@ use escapement_tickwave_view::{Drawn, MarkerCursor, MarkerQuery, Resolution};
 use crate::cursors::Cursors;
 use crate::draw::{self, Trace};
 use crate::keyboard;
+use crate::notes;
 use crate::palette::Palette;
 use crate::probe::{self, Probed, REST, Reading, Row};
 use crate::rows::{self, Sized};
@@ -53,15 +53,12 @@ const MAX_TICKS: f64 = (1u64 << 62) as f64;
 pub(crate) const AXIS_HEIGHT: f32 = 24.0;
 /// The notes' lane holds this many sub-lanes, each a label's row and its bracket under it.
 pub(crate) const NOTE_LANES: usize = 3;
-pub(crate) const LABEL_TOP: f32 = 4.0;
 /// Room above and below the key's labels.
 const KEY_PAD: f32 = 3.0;
 const MIN_TRACE: f32 = 40.0;
 const MIN_NAMED_TRACE: f32 = 112.0;
 /// A zoom step's ease, in seconds: a decode view's tracks slide and fade over it too.
 pub(crate) const EASE: f64 = 0.15;
-/// How near a marker's line, in points, the pointer reads it.
-const MARKER_REACH: f32 = 3.0;
 /// The Live toggle's word, and the room around it.
 const LIVE: &str = "Live";
 const LIVE_PAD: Vec2 = vec2(7.0, 2.0);
@@ -160,6 +157,8 @@ pub struct Graph<'a> {
     /// A decoded item's span on the axis, which the window zooms to this frame.
     framing: Option<Range<i64>>,
     notes: Notes,
+    /// What the lane of notes says where it takes nothing.
+    empty_notes: Option<&'a str>,
 }
 
 /// An analog or derived row's channel index and value scale.
@@ -190,7 +189,7 @@ pub struct DecodedPaint<'a> {
     pub provisional: bool,
 }
 
-/// Paint from decoded output, an analysis's at a time; and the markers a decode resolves from a
+/// Paint from decoded output, an analysis's at a time; and the aliases a decode resolves from a
 /// sidecar's aliases of decoded items.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Decoded<'a> {
@@ -198,20 +197,21 @@ pub(crate) struct Decoded<'a> {
     pub cited: &'a [CitedMarker],
 }
 
-/// A marker a decode resolves from a sidecar's alias of a decoded item (ANNOTATIONS.md, "Decoded
-/// items"): where it draws, on the axis, its place in sidecar order, its label, how it looks, and
-/// what the pointer resting on it shows.
+/// A sidecar's alias of a decoded item as a decode resolves it (ANNOTATIONS.md, "Decoded items"):
+/// the annotation it stands for, resolved while current, else its own fields at its anchor; the
+/// anchor, where it takes its sub-lane and its label in every state; its place in sidecar order;
+/// how it looks; and what the pointer resting on it shows.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CitedMarker {
-    pub tick: i64,
+    pub annotation: Annotation,
+    pub anchor: i64,
     pub arrival: u64,
-    pub text: String,
     pub look: CitedLook,
     pub hover: String,
 }
 
-/// How a cited marker draws: current, as any marker; pending, pale and dashed, as a provisional
-/// window's items; missing, dashed in the attention ink. Each keeps its label in its row.
+/// How a cited alias draws: current, as any note; pending, pale and dashed, as a provisional
+/// window's items; missing, dashed in the attention ink. Each keeps its place in the lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
     not(feature = "decode"),
@@ -262,6 +262,7 @@ impl<'a> Graph<'a> {
             handles: true,
             framing: None,
             notes: Notes::Annotated,
+            empty_notes: None,
         }
     }
 
@@ -510,6 +511,15 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// What the lane of notes says, in its first sub-lane, where no annotation, painting or not,
+    /// lies on a channel shown anywhere in the recording, an alias a decode resolves among them
+    /// wherever its anchor is; one naming no channel lies on every one. Without it the lane says
+    /// nothing.
+    pub fn empty_notes(mut self, words: &'a str) -> Self {
+        self.empty_notes = Some(words);
+        self
+    }
+
     /// The least height the graph takes, in points: its rows' least, a lane's 24 in a graph of a
     /// fixed height, the time axis, the key of the roles, and the lane of notes where it shows.
     /// For `Notes::Annotated`, before the graph's first frame and after, that is where the
@@ -576,22 +586,6 @@ impl Layout {
             Row::Trace(i) => self.traces[i],
             Row::Lane(k) => self.lanes[k],
         }
-    }
-
-    /// Over the rows, from the plot's top to the first row: the lane of notes, where it shows.
-    pub(crate) fn over_rows(&self) -> Rect {
-        let first = (self.order.first()).map_or(self.plot.bottom(), |&r| self.row(r).top());
-        Rect::from_min_max(self.plot.min, pos2(self.plot.right(), first))
-    }
-
-    /// Where marker lines draw: over the rows where the first is a lane, and each trace.
-    pub(crate) fn marked(&self) -> impl Iterator<Item = Rect> + '_ {
-        let band = self.over_rows();
-        let trace_first = matches!(self.order.first(), Some(Row::Trace(_)));
-        (band.height() > 0.0 && !trace_first)
-            .then_some(band)
-            .into_iter()
-            .chain(self.traces.iter().copied())
     }
 }
 
@@ -1891,7 +1885,9 @@ impl Graph<'_> {
         };
     }
 
-    fn request(&self, columns: u32, facts: &Facts) -> Request {
+    /// What the graph asks of its viewer: with `notes`, the channels shown, the window's page as
+    /// the lane of notes takes it.
+    fn request(&self, columns: u32, facts: &Facts, notes: Option<&[String]>) -> Request {
         let mut channels: Vec<usize> = self.trace_channels().collect();
         let first = channels.first().copied();
         channels.extend_from_slice(self.lanes);
@@ -1909,6 +1905,7 @@ impl Graph<'_> {
         markers.limit = MARKER_LIMIT;
         markers.list = self.extras.marker_list;
         markers.successor_of = self.extras.successor_of;
+        markers.notes = notes.map(<[String]>::to_vec);
         // Every paint over the answer's span, however many markers the window holds, where the
         // recording declares a role to draw it in.
         markers.paints = !facts.roles.is_empty();
@@ -2056,14 +2053,34 @@ impl Widget for Graph<'_> {
         if let Some(rect) = live {
             self.live_toggle(ui, id, rect, &view);
         }
-        // What the probe reads at the pointer, from the answer held, while no drag holds the
-        // graph; and the marker there, whose tooltip shows.
-        let probing = tracing::debug_span!("probe").entered();
         let hover = ui
             .input(|i| i.pointer.hover_pos())
             .filter(|p| layout.rect.intersect(ui.clip_rect()).contains(*p));
-        // The marker whose tooltip shows: the only one asked for a tooltip, so it is the one lit.
-        let marker = (hover.zip(held.as_ref())).and_then(|(p, h)| marker_at(p, h, &view, &layout));
+        // The channels shown, by name, which the lane of notes takes annotations on.
+        let names: Vec<String> = (self.trace_channels().chain(self.lanes.iter().copied()))
+            .filter_map(|c| facts.channels.get(c).map(|c| c.name.clone()))
+            .collect();
+        let notes = layout.notes.map(|rect| {
+            let _span = tracing::debug_span!("notes").entered();
+            let markers = held.as_ref().map(|h| &h.answer.markers);
+            let lane = notes::Lane {
+                rect,
+                label_row: layout.label_row,
+                page: markers.map(|m| &m.window),
+                anywhere: markers.and_then(|m| m.notes_anywhere),
+                cited: self.decoded.cited,
+                channels: &names,
+                empty: self.empty_notes,
+            };
+            lane.lay_out(ui, self.palette, &view)
+        });
+        // The note under the pointer, while no drag holds the graph: washed, and its words shown.
+        let lit = (notes.as_ref().zip(hover))
+            .filter(|_| !drag.dragged())
+            .and_then(|(l, p)| l.at(p));
+        // What the probe reads at the pointer, from the answer held, while no drag holds the
+        // graph.
+        let probing = tracing::debug_span!("probe").entered();
         let pointer = hover.filter(|_| self.probe);
         let pointer = pointer.filter(|_| !drag.dragged() && axis_drag.is_none());
         if memory.viewer != self.viewer.id() {
@@ -2087,14 +2104,13 @@ impl Widget for Graph<'_> {
             )
         });
         self.rest(ui, &mut memory, probed.as_mut(), held.as_ref(), time);
-        let lit_marker = marker.filter(|_| pointer.is_some());
         drop(probing);
         {
             let _span = tracing::debug_span!("build query").entered();
             let columns = (layout.plot.width() * ui.pixels_per_point())
                 .round()
                 .max(1.0) as u32;
-            let wanted = self.request(columns, &facts);
+            let wanted = self.request(columns, &facts, layout.notes.map(|_| &names[..]));
             self.ask(wanted, &view.window, held.as_ref(), asking);
         }
         let paints = held.as_ref().map_or(&[][..], |h| &h.answer.markers.paints);
@@ -2155,7 +2171,7 @@ impl Widget for Graph<'_> {
                     .filter(|_| {
                         matches!(probed.as_ref().map(|x| x.row), Some(probe::Row::Lane(_)))
                     }),
-                lit_marker,
+                notes: notes.as_ref().map(|l| (l, lit)),
             },
         );
         if let Some(cursors) = &self.cursors {
@@ -2172,10 +2188,12 @@ impl Widget for Graph<'_> {
         if let Some(rect) = live {
             self.paint_live(ui, id.with("live"), rect);
         }
-        if let (Some(h), Some(i)) = (&held, marker) {
-            hover_marker(ui, id, h, i, &view, &layout, facts.timebase);
+        if let Some(lane) = &notes {
+            if let Some(i) = lit {
+                lane.hover(ui, id, i, facts.timebase);
+            }
+            lane.count(ui, id, layout.gutter, self.palette);
         }
-        hover_cited(ui, id, self.decoded.cited, &view, &layout);
         #[cfg(test)]
         let mut placed = None;
         if let (Some(probed), Some(p), Some((many, one, size, one_size))) = (&probed, pointer, laid)
@@ -2196,18 +2214,8 @@ impl Widget for Graph<'_> {
                     .map(|(lo, hi)| (row.y_at(hi), row.y_at(lo)))
                     .collect()
             };
-            // The marker's tooltip as the last frame showed it, which the reading keeps clear of.
-            let tooltip = marker.and_then(|i| {
-                let w = id.with(("marker", i));
-                (egui::Tooltip::was_tooltip_open_last_frame(ui.ctx(), w))
-                    .then(|| {
-                        ui.ctx()
-                            .memory(|m| m.area_rect(egui::Tooltip::tooltip_id(w, 0)))
-                    })
-                    .flatten()
-            });
             let (rect, on_one) = probe::place(
-                size, one_size, probed, tall, p, &layout, visible, live, tooltip, band,
+                size, one_size, probed, tall, p, &layout, visible, live, band,
             );
             let galleys = if on_one { one } else { many };
             probe::paint(ui, id, probed, galleys, rect, visible, self.palette);
@@ -2623,67 +2631,6 @@ impl Graph<'_> {
             );
         }
     }
-}
-
-/// Each cited marker in the window answers the pointer near its line, as a marker does, with what
-/// its decode says of it.
-fn hover_cited(ui: &Ui, id: egui::Id, cited: &[CitedMarker], view: &View, layout: &Layout) {
-    let (plot, bottom) = (layout.plot, layout.plot.bottom());
-    for (i, m) in cited.iter().enumerate() {
-        let x = view.x(m.tick as f64);
-        if x < plot.left() || x > plot.right() {
-            continue;
-        }
-        let near = Rect::from_min_max(
-            pos2(x - MARKER_REACH, plot.top()),
-            pos2(x + MARKER_REACH, bottom),
-        );
-        ui.interact(near, id.with(("cited", i)), Sense::hover())
-            .on_hover_text(&m.hover);
-    }
-}
-
-/// The first marker in the window's page whose line `p` is within reach of: the only one asked
-/// for a tooltip, and the one lit.
-fn marker_at(p: Pos2, held: &Held, view: &View, layout: &Layout) -> Option<usize> {
-    let plot = layout.plot;
-    if p.y < plot.top() || p.y > plot.bottom() {
-        return None;
-    }
-    let page = &held.answer.markers.window.entries;
-    page.iter().position(|m| {
-        let x = view.x(m.cursor.tick as f64);
-        x >= plot.left() && x <= plot.right() && (p.x - x).abs() <= MARKER_REACH
-    })
-}
-
-/// Marker `i` of the window's page answers the pointer near its line, over the plot and the
-/// lanes, with its time and its label: `marker_at`'s pick, so no other marker's tooltip shows, nor
-/// one kept open from the frame before.
-fn hover_marker(
-    ui: &Ui,
-    id: egui::Id,
-    held: &Held,
-    i: usize,
-    view: &View,
-    layout: &Layout,
-    timebase: Ratio,
-) {
-    let Some(m) = held.answer.markers.window.entries.get(i) else {
-        return;
-    };
-    let (plot, x) = (layout.plot, view.x(m.cursor.tick as f64));
-    let near = Rect::from_min_max(
-        pos2(x - MARKER_REACH, plot.top()),
-        pos2(x + MARKER_REACH, plot.bottom()),
-    );
-    let time = format_interval(m.cursor.tick, timebase, Ratio::ONE);
-    let text = match draw::marker_text(m) {
-        label if label.is_empty() => time,
-        label => format!("{time} · {label}"),
-    };
-    ui.interact(near, id.with(("marker", i)), Sense::hover())
-        .on_hover_text(text);
 }
 
 impl Graph<'_> {

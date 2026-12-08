@@ -873,30 +873,64 @@ fn in_a_tall_row_the_reading_sits_beside_the_pointer_at_its_height_clear_of_the_
     }
 }
 
+/// Where the label `words` lies in the last frame.
+fn label_of(h: &Harness<'_, Host>, words: &str) -> Rect {
+    (texts(h).into_iter())
+        .find(|(t, _)| t == words)
+        .unwrap_or_else(|| panic!("{words} drawn"))
+        .1
+}
+
+/// What the pointer reads of a note: the tooltips that say a time and a note's words.
+fn note_said(h: &Harness<'_, Host>) -> Vec<String> {
+    (texts(h).into_iter())
+        .map(|(t, _)| t)
+        .filter(|t| t.contains("\u{a0}s · "))
+        .collect()
+}
+
 #[test]
-fn the_marker_under_the_pointer_is_washed_the_one_its_tooltip_names() {
+fn the_note_under_the_pointer_is_washed_the_one_its_tooltip_names() {
     let mut cap = Capture::new(1000, 20_000, noisy);
-    // Two markers 0.1 ms apart, under a point at this zoom: egui shows one tooltip, the first's.
+    // Two markers 0.1 ms apart, under a point at this zoom: in sub-lanes of their own.
     cap.markers = vec![
         (4_025 * MS, 7, "breakpoint".into()),
         (4_025 * MS + 100, 8, "next".into()),
     ];
     let (mut h, _gate) = energy(cap, 4 * SECOND..4 * SECOND + 50 * MS);
-    let plot = drawn(&h).layout.traced();
+    let lane = drawn(&h).layout.notes.expect("the lane of notes");
     let x = x_of(&h, 4_025 * MS);
+    let (first, second) = (label_of(&h, "7 breakpoint"), label_of(&h, "8 next"));
+    assert!(first.bottom() <= second.top(), "{first:?} over {second:?}");
+    for (on, off, words) in [(second, first, "8 next"), (first, second, "7 breakpoint")] {
+        h.event(egui::Event::PointerMoved(Pos2::new(x + 1.0, on.center().y)));
+        for _ in 0..60 {
+            h.step();
+        }
+        let washes = rects_of(&h, lane, palette().wash);
+        assert!(
+            washes.len() == 1
+                && washes[0].contains(on.center())
+                && !washes[0].contains(off.center()),
+            "{washes:?} over {words}"
+        );
+        let said = note_said(&h);
+        assert!(said.len() == 1 && said[0].ends_with(words), "{said:?}");
+    }
+    // Over the rows, or off in the lane, nothing is washed.
+    let plot = drawn(&h).layout.traced();
     point(&mut h, Pos2::new(x + 1.0, plot.center().y));
-    let bands: Vec<Rect> = rects_of(&h, plot, palette().wash)
-        .into_iter()
-        .filter(|r| (r.width() - 6.0).abs() < 0.5)
-        .collect();
-    assert_eq!(bands.len(), 1, "{bands:?}");
-    assert!((bands[0].center().x - x).abs() < 1.0, "{bands:?} at {x}");
-    point(&mut h, Pos2::new(x + 30.0, plot.center().y));
-    assert!(
-        rects_of(&h, plot, palette().wash)
-            .iter()
-            .all(|r| (r.width() - 6.0).abs() > 0.5)
-    );
+    assert!(rects_of(&h, lane, palette().wash).is_empty());
+    point(&mut h, Pos2::new(x - 30.0, first.center().y));
+    assert!(rects_of(&h, lane, palette().wash).is_empty());
+    // Nor while a drag from the note holds the graph.
+    let at = Pos2::new(x + 1.0, first.center().y);
+    drag_with(&mut h, at, egui::vec2(-40.0, 0.0), 4, |h| {
+        assert!(
+            rects_of(h, lane, palette().wash).is_empty(),
+            "washed in a drag"
+        );
+    });
 }
 
 #[test]
@@ -1419,47 +1453,45 @@ fn a_graph_handed_another_viewer_reads_neither_the_old_ones_measurement_nor_its_
 }
 
 #[test]
-fn the_marker_lit_is_the_one_whose_tooltip_shows_coming_from_another() {
+fn the_note_lit_is_the_one_whose_tooltip_shows_coming_from_another() {
     use egui_kittest::kittest::Queryable;
     let mut cap = Capture::new(1000, 20_000, noisy);
-    // A quarter of a millisecond apart, about 4.5 points at this zoom: within 3 points of both
-    // between them.
+    // A quarter of a millisecond apart, about 4.5 points at this zoom: in sub-lanes of their own,
+    // the second under the first.
     cap.markers = vec![
         (4_025 * MS, 7, "breakpoint".into()),
         (4_025 * MS + 250, 8, "next".into()),
     ];
     let (mut h, _gate) = energy(cap, 4 * SECOND..4 * SECOND + 50 * MS);
-    let plot = drawn(&h).layout.traced();
+    let lane = drawn(&h).layout.notes.expect("the lane of notes");
     let (x7, x8) = (x_of(&h, 4_025 * MS), x_of(&h, 4_025 * MS + 250));
     assert!((4.0..6.0).contains(&(x8 - x7)), "{x7} {x8}");
+    let (first, second) = (label_of(&h, "7 breakpoint"), label_of(&h, "8 next"));
     let shown = |h: &Harness<'_, Host>, label: &str| h.query_by_label_contains(label).is_some();
-    // On the second's line alone, until its tooltip shows.
+    // On the second, until its tooltip shows.
     h.event(egui::Event::PointerMoved(Pos2::new(
         x8 + 2.5,
-        plot.center().y,
+        second.center().y,
     )));
     for _ in 0..60 {
         h.step();
     }
-    assert!(shown(&h, "8 next"), "the second's tooltip");
-    // Between them, the first in reach: lit, and its tooltip the one showing.
+    assert!(shown(&h, " · 8 next"), "the second's tooltip");
+    // Up to the first, between their ticks: lit, and its tooltip the one showing.
     h.event(egui::Event::PointerMoved(Pos2::new(
         (x7 + x8) / 2.0,
-        plot.center().y,
+        first.center().y,
     )));
     for _ in 0..60 {
         h.step();
     }
-    let bands: Vec<Rect> = rects_of(&h, plot, palette().wash)
-        .into_iter()
-        .filter(|r| (r.width() - 6.0).abs() < 0.5)
-        .collect();
+    let washes = rects_of(&h, lane, palette().wash);
     assert!(
-        bands.len() == 1 && (bands[0].center().x - x7).abs() < 1.0,
-        "{bands:?} at {x7}"
+        washes.len() == 1 && washes[0].contains(first.center()),
+        "{washes:?} over {first:?}"
     );
     assert!(
-        shown(&h, "7 breakpoint") && !shown(&h, "8 next"),
+        shown(&h, " · 7 breakpoint") && !shown(&h, " · 8 next"),
         "the first's tooltip alone"
     );
 }
@@ -2065,8 +2097,10 @@ fn under_a_short_trace_an_analog_reading_sits_beside_the_pointer_clear_of_the_la
     assert!(r.right() < p.x, "{r:?} left of the pointer at {p:?}");
 }
 
+/// A reading beside the pointer goes to its left, or to its right where the left has no room; a
+/// marked pulse's is centred under the pulse.
 #[test]
-fn a_reading_beside_the_pointer_takes_the_side_away_from_a_markers_tooltip() {
+fn a_reading_beside_the_pointer_goes_left_unless_the_left_has_no_room() {
     let (h, _gate) = energy(
         Capture::new(1000, 20_000, noisy),
         4 * SECOND..4 * SECOND + 50 * MS,
@@ -2090,7 +2124,7 @@ fn a_reading_beside_the_pointer_takes_the_side_away_from_a_markers_tooltip() {
         wants: None,
         stale: None,
     };
-    let place = |probed: &crate::probe::Probed, p: Pos2, tooltip: Option<Rect>| {
+    let place = |probed: &crate::probe::Probed, p: Pos2| {
         let (size, one) = (egui::vec2(100.0, 40.0), egui::vec2(200.0, 20.0));
         let none = |_: f32, _: f32| Vec::new();
         crate::probe::place(
@@ -2102,30 +2136,17 @@ fn a_reading_beside_the_pointer_takes_the_side_away_from_a_markers_tooltip() {
             &layout,
             layout.rect,
             None,
-            tooltip,
             none,
         )
         .0
     };
-    // No tooltip: to the left. A tooltip to the pointer's right: still left; to its left: right.
-    let tip =
-        |x: f32| Rect::from_min_size(Pos2::new(x, layout.axis.top()), egui::vec2(150.0, 20.0));
-    for (tooltip, left) in [
-        (None, true),
-        (Some(tip(p.x + 4.0)), true),
-        (Some(tip(p.x - 200.0)), false),
-    ] {
-        let r = place(&probed, p, tooltip);
-        match left {
-            true => assert!(r.right() < p.x, "{r:?} left of {p:?} with {tooltip:?}"),
-            false => assert!(r.left() > p.x, "{r:?} right of {p:?} with {tooltip:?}"),
-        }
-    }
+    let r = place(&probed, p);
+    assert!(r.right() < p.x, "{r:?} left of {p:?}");
     // Near the plot's left edge, no room to the left: to the right.
     let near = Pos2::new(plot.left() + 20.0, p.y);
     probed.under = near.x;
-    assert!(place(&probed, near, None).left() > near.x);
-    // A marked pulse's reading, centred under the pulse, tooltip or not.
+    assert!(place(&probed, near).left() > near.x);
+    // A marked pulse's reading, centred under the pulse.
     probed.mark = Some(crate::probe::Mark {
         level: true,
         start: 4_010 * MS,
@@ -2133,7 +2154,7 @@ fn a_reading_beside_the_pointer_takes_the_side_away_from_a_markers_tooltip() {
         next: None,
     });
     probed.under = plot.center().x - 100.0;
-    let r = place(&probed, p, Some(tip(p.x - 200.0)));
+    let r = place(&probed, p);
     assert!(
         (r.center().x - probed.under).abs() < 0.5,
         "{r:?} under {}",
@@ -2198,18 +2219,9 @@ fn placed_in(
     trace: &[(f32, f32)],
 ) -> Rect {
     let (size, one) = (egui::vec2(100.0, 40.0), egui::vec2(200.0, 20.0));
-    crate::probe::place(
-        size,
-        one,
-        probed,
-        tall,
-        p,
-        layout,
-        visible,
-        None,
-        None,
-        |_, _| trace.to_vec(),
-    )
+    crate::probe::place(size, one, probed, tall, p, layout, visible, None, |_, _| {
+        trace.to_vec()
+    })
     .0
 }
 
@@ -2323,8 +2335,7 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
     let probed = probed_in(Row::Lane(0), one.lanes[0], p.x);
     let (size, wide) = (egui::vec2(100.0, 40.0), egui::vec2(200.0, 20.0));
     let none = |_: f32, _: f32| Vec::new();
-    let (r, on_one) =
-        crate::probe::place(size, wide, &probed, false, p, &one, cut, None, None, none);
+    let (r, on_one) = crate::probe::place(size, wide, &probed, false, p, &one, cut, None, none);
     assert!(on_one, "over the axis, on one line");
     assert!(cut.contains_rect(r), "{r:?} in {cut:?}");
     // Wider than what shows: its left edge on what shows's.

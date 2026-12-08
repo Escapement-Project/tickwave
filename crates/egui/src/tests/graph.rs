@@ -528,13 +528,8 @@ fn marker_pages_and_the_successor_come_with_the_answer() {
     };
     let c23: MarkerCursor = list.entries[23].cursor;
     assert_eq!(number(&list.entries[23]), "23");
-    // Every marker in the window has its line.
-    let ink = palette().ink;
-    let lines = shapes(&h)
-        .iter()
-        .filter(|s| matches!(&s.shape, Shape::LineSegment { stroke, .. } if stroke.color == ink))
-        .count();
-    assert_eq!(lines, 30);
+    // Every marker in the window has its tick in the lane of notes.
+    assert_eq!(super::notes::ticks(&h).len(), 30);
 
     h.state_mut().extras = Extras {
         marker_list: Some((Some(c23), 24)),
@@ -572,20 +567,45 @@ fn marker_pages_and_the_successor_come_with_the_answer() {
     panic!("no selection");
 }
 
+/// Past a page of markers in the window, the lane says how many it leaves out, beside it in the
+/// names column, and what to do on hover; nothing where it takes them all.
 #[test]
-fn more_markers_than_a_page_says_so() {
-    let note = "More markers: zoom in or use the list";
+fn more_markers_than_a_page_says_how_many_beside_the_lane() {
     let mut cap = Capture::new(1000, 10_000, |_| 350_000);
     cap.markers = (0..600)
         .map(|n| (n * 10 * MS, n as u64, String::new()))
         .collect();
     let (mut h, _gate) = showing(cap.write(), ViewState::default(), true);
     wait(&mut h);
-    assert!(texts(&h).iter().any(|(t, _)| t == note));
-    let window = 0..2 * SECOND;
+    // A page is 512, and of those, the sub-lanes hold the ticks drawn: with the count, every
+    // marker in the window.
+    let more: Vec<(String, Rect)> = (texts(&h).into_iter())
+        .filter(|(t, _)| t.ends_with(" more"))
+        .collect();
+    assert_eq!(more.len(), 1, "{more:?}");
+    let ticks = super::notes::ticks(&h).len();
+    assert!(ticks < 512, "{ticks} ticks");
+    assert_eq!(more[0].0, format!("{} more", 600 - ticks));
+    let (l, at) = (drawn(&h).layout, more[0].1);
+    let lane = l.notes.expect("the lane of notes");
+    assert!(
+        at.right() <= l.plot.left()
+            && l.gutter.contains_rect(at)
+            && lane.y_range().contains(at.center().y),
+        "{at:?} beside {lane:?}, in {:?}",
+        l.gutter
+    );
+    h.event(egui::Event::PointerMoved(at.center()));
+    for _ in 0..60 {
+        h.step();
+    }
+    assert!(texts(&h).iter().any(|(t, _)| t == crate::notes::LEFT_OUT));
+    // Fifty, a tick each.
+    let window = 0..SECOND / 2;
     h.state_mut().state.window = Window::At(window.clone());
     answered(&mut h, window);
-    assert!(!texts(&h).iter().any(|(t, _)| t == note));
+    assert_eq!(super::notes::ticks(&h).len(), 50);
+    assert!(!texts(&h).iter().any(|(t, _)| t.ends_with(" more")));
 }
 
 #[test]

@@ -213,6 +213,8 @@ pub(super) struct View {
     pub(super) lanes: Vec<usize>,
     /// The plot as the last frame laid it out.
     pub(super) plot: Option<egui::Rect>,
+    /// What the lane of notes says where it takes nothing (`Graph::empty_notes`).
+    pub(super) empty_notes: Option<&'static str>,
 }
 
 /// A view of `file` at `window`, `width` points wide, its tracks decoding `recipe`, under
@@ -264,9 +266,13 @@ pub(super) fn view_with(
         .build_ui_state(
             |ui, v: &mut View| {
                 let palette = palette();
+                let mut graph =
+                    Graph::lanes_only(&v.viewer, &mut v.state, &palette).lanes(&v.lanes);
+                if let Some(words) = v.empty_notes {
+                    graph = graph.empty_notes(words);
+                }
                 let r = ui.add(
-                    Graph::lanes_only(&v.viewer, &mut v.state, &palette)
-                        .lanes(&v.lanes)
+                    graph
                         .decoded(&v.decode, &mut v.decoded)
                         .panel(Place::Beside(360.0)),
                 );
@@ -283,6 +289,7 @@ pub(super) fn view_with(
                 decoded: DecodeState::default(),
                 lanes,
                 plot: None,
+                empty_notes: None,
             },
         )
 }
@@ -1769,6 +1776,7 @@ fn shots() {
                     decoded: DecodeState::default(),
                     lanes,
                     plot: None,
+                    empty_notes: None,
                 },
             )
     };

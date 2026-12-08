@@ -1028,7 +1028,9 @@ fn painting(
         for lane in &r.lanes {
             gutter = gutter.max(track::gutter(ui, palette, &lane.name, &lane.schema));
         }
-        cited = (r.cited_markers().into_iter()).map(cited_marker).collect();
+        // Both in sidecar order, one an alias.
+        let markers = r.cited_markers().into_iter();
+        cited = markers.zip(r.aliased()).map(cited_marker).collect();
         // Who paints which channels: the host's from the first analysis, else each analysis the
         // decode paints with, on the channels it paints.
         let mut by: Vec<(usize, Vec<String>)> = vec![];
@@ -1827,17 +1829,18 @@ fn name_controls(
     asked
 }
 
-/// An alias's marker as the graph draws it.
-fn cited_marker(m: Marker) -> CitedMarker {
+/// An alias as the graph's lane of notes draws it: what `aliased` gives, and the hover `marker`'s
+/// words and state make.
+fn cited_marker((marker, aliased): (Marker, Aliased)) -> CitedMarker {
     CitedMarker {
-        tick: m.tick,
-        arrival: m.arrival,
-        text: m.text,
-        look: match m.look {
+        annotation: aliased.annotation,
+        anchor: aliased.anchor,
+        arrival: marker.arrival,
+        look: match aliased.look {
             Look::Current => CitedLook::Current,
             Look::Pending => CitedLook::Pending,
             Look::Missing => CitedLook::Missing,
         },
-        hover: m.hover,
+        hover: marker.hover,
     }
 }

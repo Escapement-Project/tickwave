@@ -861,7 +861,7 @@ impl Viewer {
     }
 
     /// `with_opener`, the annotations read from the hand-written file `hand`, as `open_annotated`.
-    #[cfg(all(test, feature = "decode"))]
+    #[cfg(test)]
     pub(crate) fn annotated_with_opener(
         ctx: &egui::Context,
         open: Opener,

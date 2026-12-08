@@ -1,0 +1,269 @@
+//! The lane of notes over a graph's rows: the annotations that meet the window on the channels
+//! shown, and the aliases a decode resolves, as brackets for spans and ticks for points, each with
+//! its label where it fits (`view::notes::layout`), in sub-lanes; how many it leaves out, said
+//! beside it; and the note the pointer is over, washed, with what it says on hover.
+
+use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2};
+use escapement_tickwave_view::Page;
+use escapement_tickwave_view::format::annotations::Annotation;
+use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::notes::{self, NoteIn, NoteOut};
+use escapement_tickwave_view::readouts::{format_count, format_interval};
+
+use crate::draw::PROVISIONAL_DASH;
+use crate::graph::{CitedLook, CitedMarker, NOTE_LANES, View};
+use crate::palette::Palette;
+
+/// Room kept between two labels in a sub-lane.
+const GAP: f64 = 8.0;
+/// How far past a note's extent the pointer still reads it, in points.
+const REACH: f32 = 3.0;
+/// What the pointer over the count of the notes left out says.
+pub(crate) const LEFT_OUT: &str = "Zoom in or use the list";
+
+/// An annotation the lane takes: a marker of the recording's, or an alias a decode resolves.
+pub(crate) struct Note<'a> {
+    pub annotation: &'a Annotation,
+    /// Where an alias takes its sub-lane and its label, whatever its span.
+    pub anchor: Option<i64>,
+    /// Its place in sidecar order, which keeps notes that tie in the lane's order in it.
+    arrival: u64,
+    pub look: CitedLook,
+    /// What an alias's hover says: its words and where it stands.
+    pub hover: Option<&'a str>,
+    pub text: String,
+}
+
+/// The lane laid out for a frame: its notes, where each lies, and how many it left out.
+pub(crate) struct Laid<'a> {
+    pub rect: Rect,
+    /// A sub-lane's height.
+    pub row: f32,
+    pub notes: Vec<Note<'a>>,
+    /// Where each note laid out lies, by its place in `notes`, in order of sub-lane.
+    pub out: Vec<NoteOut>,
+    /// The notes the window meets that no sub-lane has room for, and those past the page's.
+    pub left_out: usize,
+    /// The host's words for an empty lane: where no annotation lies on a channel shown, an alias a
+    /// decode resolves among them, anywhere in the recording, as the web's `laneSays` has it.
+    pub says: Option<&'a str>,
+}
+
+/// What a frame lays the lane out from.
+pub(crate) struct Lane<'a> {
+    /// Where the lane lies, over the first row.
+    pub rect: Rect,
+    pub label_row: f32,
+    /// The window's page of markers the lane takes (`MarkerQuery::notes`), and whether any lies
+    /// on the channels shown anywhere (`MarkerAnswer::notes_anywhere`).
+    pub page: Option<&'a Page>,
+    pub anywhere: Option<bool>,
+    pub cited: &'a [CitedMarker],
+    /// The channels shown, by name.
+    pub channels: &'a [String],
+    /// What the host has the lane say where it takes nothing.
+    pub empty: Option<&'a str>,
+}
+
+impl<'a> Lane<'a> {
+    /// The lane over `view`: the page's markers, and each alias the decode resolves that the
+    /// lane takes and whose anchor lies in the window, in the lane's order (`notes::by_time`, then
+    /// sidecar order), laid out across the plot with labels as `palette` measures them.
+    pub(crate) fn lay_out(self, ui: &Ui, palette: &Palette, view: &View) -> Laid<'a> {
+        let row = self.label_row + 4.0;
+        let none = Default::default();
+        let window = &view.window;
+        let own = (self.page.into_iter().flat_map(|p| &p.entries)).map(|m| Note {
+            annotation: &m.annotation,
+            anchor: None,
+            arrival: m.cursor.arrival,
+            look: CitedLook::Current,
+            hover: None,
+            text: notes::text(&m.annotation),
+        });
+        let cited = (self.cited.iter())
+            .filter(|c| window.contains(&c.anchor))
+            .filter(|c| notes::takes(&c.annotation, self.channels, &none))
+            .map(|c| Note {
+                annotation: &c.annotation,
+                anchor: Some(c.anchor),
+                arrival: c.arrival,
+                look: c.look,
+                hover: Some(&c.hover),
+                text: notes::text(&c.annotation),
+            });
+        let mut list: Vec<Note<'a>> = own.chain(cited).collect();
+        list.sort_by(|a, b| {
+            notes::by_time(a.annotation, b.annotation).then(a.arrival.cmp(&b.arrival))
+        });
+        let ins: Vec<NoteIn<'_>> = (list.iter())
+            .map(|n| NoteIn {
+                start: n.annotation.start,
+                end: n.annotation.end,
+                text: &n.text,
+                at: n.anchor,
+            })
+            .collect();
+        let plot = f64::from(view.left)..f64::from(view.left + view.width);
+        let measure = |s: &str| {
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(s.to_owned(), palette.labels.clone(), palette.ink);
+            f64::from(galley.size().x)
+        };
+        let x_at = |t: i64| f64::from(view.x(t as f64));
+        let out = notes::layout(&ins, x_at, plot, NOTE_LANES, measure, GAP);
+        let past = self
+            .page
+            .map_or(0, |p| p.total.saturating_sub(p.entries.len()));
+        let left_out = past + list.len().saturating_sub(out.len());
+        // One naming no channel lies on every one. `notes_anywhere` counts the recording's own.
+        let shown = |a: &Annotation| {
+            a.channels.is_empty() || a.channels.iter().any(|c| self.channels.contains(c))
+        };
+        let says = (self.empty).filter(|_| {
+            self.anywhere == Some(false) && !self.cited.iter().any(|c| shown(&c.annotation))
+        });
+        Laid {
+            rect: self.rect,
+            row,
+            notes: list,
+            out,
+            left_out,
+            says,
+        }
+    }
+}
+
+impl Laid<'_> {
+    /// The top of sub-lane `lane`.
+    fn top(&self, lane: usize) -> f32 {
+        self.rect.top() + 2.0 + lane as f32 * self.row
+    }
+
+    /// What note `o` takes in its sub-lane, its bracket and its label, and the reach around them.
+    fn extent(&self, o: &NoteOut) -> Rect {
+        let top = self.top(o.lane);
+        Rect::from_min_max(
+            pos2(o.left as f32 - REACH, top),
+            pos2(o.right as f32 + REACH, top + self.row),
+        )
+    }
+
+    /// The note laid out under `p`, by its place in `out`: the first whose extent holds it.
+    pub(crate) fn at(&self, p: Pos2) -> Option<usize> {
+        if !self.rect.contains(p) {
+            return None;
+        }
+        self.out.iter().position(|o| self.extent(o).contains(p))
+    }
+
+    /// Note `i` of `out` answers the pointer resting on it with its time and its words, or an
+    /// alias with what its decode says of it.
+    pub(crate) fn hover(&self, ui: &Ui, id: egui::Id, i: usize, timebase: Ratio) {
+        let Some(o) = self.out.get(i) else {
+            return;
+        };
+        let n = &self.notes[o.note];
+        let text = match n.hover {
+            Some(said) => said.to_owned(),
+            None => {
+                let at = |t: i64| format_interval(t, timebase, Ratio::ONE);
+                let a = n.annotation;
+                let when = match a.end {
+                    Some(end) if end > a.start => format!("{} to {}", at(a.start), at(end)),
+                    _ => at(a.start),
+                };
+                match n.text.is_empty() {
+                    true => when,
+                    false => format!("{when} · {}", n.text),
+                }
+            }
+        };
+        ui.interact(self.extent(o), id.with(("note", i)), Sense::hover())
+            .on_hover_text(text);
+    }
+
+    /// Draws the lane, the note `lit` washed: each note's bracket or tick and its label, an alias's
+    /// look as a provisional window's items have it where it is pending or missing; the host's
+    /// words where it takes nothing.
+    pub(crate) fn paint(&self, ui: &Ui, palette: &Palette, lit: Option<usize>) {
+        let p = palette;
+        let painter = ui.painter().with_clip_rect(self.rect);
+        if let Some(o) = lit.and_then(|i| self.out.get(i)) {
+            painter.rect_filled(self.extent(o).shrink2(egui::vec2(0.0, 0.5)), 0.0, p.wash);
+        }
+        for o in &self.out {
+            let n = &self.notes[o.note];
+            let ink = match n.look {
+                CitedLook::Missing => p.attention_ink,
+                _ => p.ink_2,
+            };
+            let ink = match n.look {
+                CitedLook::Pending => ink.gamma_multiply(p.pale),
+                _ => ink,
+            };
+            let top = self.top(o.lane);
+            let foot = top + self.row - 0.5;
+            let (x0, x1) = (o.x0 as f32, o.x1 as f32);
+            let mark = match o.point {
+                true => vec![pos2(x0, top + 3.0), pos2(x0, foot)],
+                false => {
+                    let by = foot - 2.5;
+                    vec![pos2(x0, foot), pos2(x0, by), pos2(x1, by), pos2(x1, foot)]
+                }
+            };
+            stroke_mark(&painter, mark, ink, n.look);
+            if let Some(label) = &o.label {
+                let galley = painter.layout_no_wrap(label.clone(), p.labels.clone(), ink);
+                painter.galley(pos2(o.label_x as f32, top), galley, ink);
+            }
+        }
+        if let Some(words) = self.says {
+            let at = pos2(self.rect.left() + 4.0, self.top(0));
+            painter.text(at, Align2::LEFT_TOP, words, p.labels.clone(), p.ink_2);
+        }
+    }
+
+    /// Says how many notes the lane left out, beside it in the names column `gutter`, the remedy
+    /// on hover; nothing where it left none out.
+    pub(crate) fn count(&self, ui: &Ui, id: egui::Id, gutter: Rect, palette: &Palette) {
+        if self.left_out == 0 {
+            return;
+        }
+        let beside = Rect::from_min_max(
+            pos2(gutter.left(), self.rect.top()),
+            pos2(gutter.right(), self.rect.bottom()),
+        );
+        let words = format!("{} more", format_count(self.left_out as i64));
+        let painter = ui.painter().with_clip_rect(beside);
+        let galley = painter.layout_no_wrap(words, palette.labels.clone(), palette.ink_2);
+        let at = pos2(beside.right() - 6.0 - galley.size().x, self.top(0));
+        let rect = Rect::from_min_size(at, galley.size());
+        painter.galley(at, galley, palette.ink_2);
+        ui.interact(
+            rect.intersect(beside),
+            id.with("notes left out"),
+            Sense::hover(),
+        )
+        .on_hover_text(LEFT_OUT);
+    }
+}
+
+/// A note's bracket or tick through `points`: solid where it is current, dashed as a provisional
+/// window's items are where it is pending or missing.
+fn stroke_mark(painter: &egui::Painter, points: Vec<Pos2>, ink: Color32, look: CitedLook) {
+    let stroke = Stroke::new(1.0, ink);
+    match look {
+        CitedLook::Current if points.len() == 2 => {
+            painter.line_segment([points[0], points[1]], stroke);
+        }
+        CitedLook::Current => {
+            painter.add(Shape::line(points, stroke));
+        }
+        _ => {
+            let [dash, gap] = PROVISIONAL_DASH;
+            painter.extend(Shape::dashed_line(&points, stroke, dash, gap));
+        }
+    }
+}
