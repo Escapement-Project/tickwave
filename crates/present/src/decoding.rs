@@ -1423,40 +1423,34 @@ impl Running {
             want.counted = counted;
             let estimated = self.lanes[root].estimate.is_some();
             let recorded = self.checkpoints(root).is_some();
+            // Too full to derive: more items than a window may hold for a chain to derive it, or
+            // any where they crowd it. Counted whole, or by each bucket's share of the window,
+            // from the counting `counted` picks (`Lane::counting`).
+            let full = |items: f64, crowded: bool| {
+                items > WINDOW_ITEMS_AT_MOST as f64 || (crowded && items > 0.0)
+            };
+            let whole = |counted| {
+                (lanes().map(|l| l.counting(counted).count(wide.start, wide.end, 0.0).0))
+                    .sum::<u64>() as f64
+            };
+            let share = |counted| {
+                (lanes().map(|l| l.counting(counted).share(wide.start, wide.end))).sum::<f64>()
+            };
+            let own = |counted| self.lanes[root].counting(counted);
             let skip = if recorded {
-                let items: u64 = lanes()
-                    .map(|l| l.counting(true).count(wide.start, wide.end, 0.0).0)
-                    .sum();
-                let drawn = self.lanes[root].counting(true).draws(window, width);
-                items > WINDOW_ITEMS_AT_MOST || (drawn && items > 0)
+                full(whole(true), own(true).draws(window, width))
             } else if counted && self.lanes[root].overview.is_some() {
                 // The record's overview without its checkpoints, as where the record holds the
                 // chain with other analyses: its buckets can be far wider than a window zoomed in,
                 // so each counts its share of the window, as an estimate's do (A5).
-                let items: f64 = lanes()
-                    .map(|l| l.counting(true).share(wide.start, wide.end))
-                    .sum();
-                let crowded = self.lanes[root]
-                    .counting(true)
-                    .crowded_by_share(window, width);
-                items > WINDOW_ITEMS_AT_MOST as f64 || (crowded && items > 0.0)
+                full(share(true), own(true).crowded_by_share(window, width))
             } else if counted {
-                let items: u64 = lanes()
-                    .map(|l| l.counting(true).count(wide.start, wide.end, 0.0).0)
-                    .sum();
-                let crowded = self.lanes[root].counting(true).crowded(window, width);
-                items > WINDOW_ITEMS_AT_MOST || (crowded && items > 0)
+                full(whole(true), own(true).crowded(window, width))
             } else if estimated {
                 // An estimate, such as the overview a record gave before a change: its buckets can
                 // be far wider than a window zoomed in, so each counts its share of the window,
                 // and the window on screen derives at once, ahead of the pass (A5).
-                let items: f64 = lanes()
-                    .map(|l| l.counting(false).share(wide.start, wide.end))
-                    .sum();
-                let crowded = self.lanes[root]
-                    .counting(false)
-                    .crowded_by_share(window, width);
-                items > WINDOW_ITEMS_AT_MOST as f64 || (crowded && items > 0.0)
+                full(share(false), own(false).crowded_by_share(window, width))
             } else {
                 let seconds = wide.end.saturating_sub(wide.start) as f64 / asked.per_second;
                 seconds > AHEAD_AT_MOST.as_secs_f64()
