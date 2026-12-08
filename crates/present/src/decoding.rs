@@ -1589,7 +1589,32 @@ impl Running {
     /// pending chain whose window is drawn replaces the drawn one; and each cited item as far as
     /// it resolves. Whether a chain or a cited marker changed.
     pub fn after_step(&mut self) -> bool {
-        // By root, whether a lane of its chain had summaries handed over.
+        let fresh = self.tally_lanes();
+        let mut swapped = false;
+        for (root, fresh) in fresh.into_iter().enumerate().take(self.chains.len()) {
+            self.redo_provisional(root);
+            let (ready, took) = self.take_pending(root);
+            swapped |= ready || took;
+            // The pass's summaries close what the drawn chain holds open, as the record's do: when
+            // the chain is drawn, and when the pass hands more over, which can be later.
+            if (ready || fresh) && self.close_passed(root) {
+                swapped = true;
+            }
+            self.grow_densities(root);
+        }
+        let cited = self.cite();
+        // A span that fails to derive is let go, and the List lists the window again.
+        if self.list_step().is_err() {
+            self.drop_list();
+        }
+        swapped || cited
+    }
+
+    /// Tallies what each lane's forward run closed since the last step, afresh where the run is a
+    /// new one, and keeps what the pass handed over; drops each lane's estimate once its root's run
+    /// has finished, and shrinks a finished run's tally. By root, whether a lane of its chain had
+    /// summaries handed over.
+    fn tally_lanes(&mut self) -> Vec<bool> {
         let mut fresh = vec![false; self.lanes.len()];
         for l in &mut self.lanes {
             let run = self.host.run_id(l.id);
@@ -1618,105 +1643,100 @@ impl Running {
                 self.lanes[k].tally.shrink();
             }
         }
-        let mut swapped = false;
-        for root in 0..self.chains.len() {
-            // A window derived ahead of the forward pass, without context, is derived again from a
-            // checkpoint once the pass is past it, or has finished short of its end, as a window
-            // reaching past the recording's end leaves it; it stays drawn until the new one is.
-            let id = self.lanes[root].id;
-            let redo = (self.chains[root].drawn.as_ref())
-                .filter(|c| c.provisional && self.chains[root].pending.is_none())
-                .filter(|c| {
-                    self.host.finished(id).is_some() || self.host.consumed(id) >= c.span.end
-                })
-                .map(|c| (c.span, c.axis.clone()));
-            if let Some((span, axis)) = redo
-                && let Ok(d) = self.host.derive(self.lanes[root].id, span)
-            {
-                let densities = (self.lanes.iter())
-                    .map(|l| (l.root == root).then(|| Density::within(&l.schema, &axis)))
-                    .collect();
-                self.chains[root].pending = Some(Chain {
-                    id: d.window,
-                    span,
-                    axis,
-                    provisional: d.provisional,
-                    densities,
-                    taken: vec![false; self.lanes.len()],
-                });
-            }
-            // Each lane takes the chain being derived once its run will emit no item starting
-            // before the window's end, before the lanes stacked on it do: a decoder can hold what
-            // it has read past, as SWD's recogniser holds rises ahead. Once every lane has, it is
-            // the one drawn.
-            let mut took = false;
-            if let Some(p) = self.chains[root].pending.as_mut() {
-                for (k, l) in self.lanes.iter().enumerate() {
-                    let ready = || {
-                        (self.host.window_run(p.id, l.id)).is_some_and(|r| {
-                            r.finished().is_some() || r.start_frontier() >= p.span.end
-                        })
-                    };
-                    if l.root == root && !p.taken[k] && ready() {
-                        p.taken[k] = true;
-                        took = true;
-                    }
-                }
-            }
-            let ready = (self.chains[root].pending.as_ref()).is_some_and(|p| {
-                (self.lanes.iter().enumerate()).all(|(k, l)| l.root != root || p.taken[k])
+        fresh
+    }
+
+    /// Derives root `root`'s drawn chain again from a checkpoint where it is a window derived ahead
+    /// of the forward pass, without context, once the pass is past it or has finished short of its
+    /// end, as a window reaching past the recording's end leaves it. It stays drawn until the new
+    /// one is.
+    fn redo_provisional(&mut self, root: usize) {
+        let id = self.lanes[root].id;
+        let redo = (self.chains[root].drawn.as_ref())
+            .filter(|c| c.provisional && self.chains[root].pending.is_none())
+            .filter(|c| self.host.finished(id).is_some() || self.host.consumed(id) >= c.span.end)
+            .map(|c| (c.span, c.axis.clone()));
+        if let Some((span, axis)) = redo
+            && let Ok(d) = self.host.derive(self.lanes[root].id, span)
+        {
+            let densities = (self.lanes.iter())
+                .map(|l| (l.root == root).then(|| Density::within(&l.schema, &axis)))
+                .collect();
+            self.chains[root].pending = Some(Chain {
+                id: d.window,
+                span,
+                axis,
+                provisional: d.provisional,
+                densities,
+                taken: vec![false; self.lanes.len()],
             });
-            if ready {
-                let new = self.chains[root].pending.take();
-                if let (Some(c), Record::Read { reading, .. }) = (&new, &self.record) {
-                    reading.close_summaries(&mut self.host, c.id);
-                }
-                if let Some(old) = std::mem::replace(&mut self.chains[root].drawn, new) {
-                    self.host.retire(old.id);
-                }
-                for old in std::mem::take(&mut self.chains[root].held) {
-                    self.host.retire(old.id);
-                }
-                swapped = true;
-            } else if took {
-                self.let_go(root);
-                swapped = true;
-            }
-            // The pass's summaries close what the drawn chain holds open, as the record's do: when
-            // the chain is drawn, and when the pass hands more over, which can be later.
-            if (ready || fresh[root]) && self.close_passed(root) {
-                swapped = true;
-            }
-            let Chains {
-                drawn,
-                pending,
-                held,
-                ..
-            } = &mut self.chains[root];
-            for c in (drawn.iter_mut())
-                .chain(pending.iter_mut())
-                .chain(held.iter_mut())
-            {
-                for (k, d) in c.densities.iter_mut().enumerate() {
-                    let (Some(d), Some(run)) = (d, self.host.window_run(c.id, self.lanes[k].id))
-                    else {
-                        continue;
-                    };
-                    // Finished, a run has emitted every item, past its last frontier too.
-                    let frontier = match run.finished() {
-                        Some(_) => Tick::MAX,
-                        None => run.start_frontier(),
-                    };
-                    d.grow(run.store().items(), &self.lanes[k].map, condition, frontier);
+        }
+    }
+
+    /// Each of root `root`'s lanes takes the chain being derived once its run will emit no item
+    /// starting before the window's end, before the lanes stacked on it do: a decoder can hold what
+    /// it has read past, as SWD's recogniser holds rises ahead. Once every lane has, it is the one
+    /// drawn, and the chains it replaces are retired; until then, a lane taking it lets go of the
+    /// held chains no lane draws (`let_go`). Whether it is drawn now, and whether a lane took it.
+    fn take_pending(&mut self, root: usize) -> (bool, bool) {
+        let mut took = false;
+        if let Some(p) = self.chains[root].pending.as_mut() {
+            for (k, l) in self.lanes.iter().enumerate() {
+                let ready = || {
+                    (self.host.window_run(p.id, l.id))
+                        .is_some_and(|r| r.finished().is_some() || r.start_frontier() >= p.span.end)
+                };
+                if l.root == root && !p.taken[k] && ready() {
+                    p.taken[k] = true;
+                    took = true;
                 }
             }
         }
-        let cited = self.cite();
-        // A span that fails to derive is let go, and the List lists the window again.
-        if self.list_step().is_err() {
-            self.drop_list();
+        let ready = (self.chains[root].pending.as_ref()).is_some_and(|p| {
+            (self.lanes.iter().enumerate()).all(|(k, l)| l.root != root || p.taken[k])
+        });
+        if ready {
+            let new = self.chains[root].pending.take();
+            if let (Some(c), Record::Read { reading, .. }) = (&new, &self.record) {
+                reading.close_summaries(&mut self.host, c.id);
+            }
+            if let Some(old) = std::mem::replace(&mut self.chains[root].drawn, new) {
+                self.host.retire(old.id);
+            }
+            for old in std::mem::take(&mut self.chains[root].held) {
+                self.host.retire(old.id);
+            }
+        } else if took {
+            self.let_go(root);
         }
-        swapped || cited
+        (ready, took)
+    }
+
+    /// Grows each of root `root`'s chains' densities, lane by lane, by what the lane's run in it
+    /// has emitted up to its start frontier.
+    fn grow_densities(&mut self, root: usize) {
+        let Chains {
+            drawn,
+            pending,
+            held,
+            ..
+        } = &mut self.chains[root];
+        for c in (drawn.iter_mut())
+            .chain(pending.iter_mut())
+            .chain(held.iter_mut())
+        {
+            for (k, d) in c.densities.iter_mut().enumerate() {
+                let (Some(d), Some(run)) = (d, self.host.window_run(c.id, self.lanes[k].id)) else {
+                    continue;
+                };
+                // Finished, a run has emitted every item, past its last frontier too.
+                let frontier = match run.finished() {
+                    Some(_) => Tick::MAX,
+                    None => run.start_frontier(),
+                };
+                d.grow(run.store().items(), &self.lanes[k].map, condition, frontier);
+            }
+        }
     }
 
     /// Puts each item root's drawn chain holds open, where its lane's pass has handed the same
