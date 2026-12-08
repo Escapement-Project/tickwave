@@ -504,6 +504,22 @@ impl<'a> Graph<'a> {
     }
 }
 
+/// What a frame's gestures and keys read and none of them changes: the rows laid out, the
+/// recording's facts, the answer held and its extent, the plot's response and the drag's over it
+/// and a decode's tracks, the Live toggle while the recording is being written, and the tracks'
+/// rect.
+#[derive(Clone, Copy)]
+struct Frame<'f> {
+    layout: &'f Layout,
+    facts: &'f Facts,
+    held: Option<&'f Held>,
+    extent: Option<&'f Range<i64>>,
+    response: &'f Response,
+    drag: &'f Response,
+    toggle: Option<Rect>,
+    tracks: Option<Rect>,
+}
+
 /// Where the graph's parts sit, in points.
 #[derive(Clone, Debug)]
 pub(crate) struct Layout {
@@ -1313,21 +1329,24 @@ impl Graph<'_> {
     /// `Ui`. A drag on the graph, or on a decode's tracks across the plot (`tracks`), pans, or
     /// selects as `selects_from` says; `drag` is the two's response. `toggle` is the Live toggle,
     /// there while the recording is being written.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a frame's gestures read all of it"
-    )]
     fn gestures(
         &mut self,
         ui: &Ui,
-        (response, drag): (&Response, &Response),
-        layout: &Layout,
-        (view, target): (&View, &View),
-        (toggle, tracks): (Option<Rect>, Option<Rect>),
-        extent: Option<&Range<i64>>,
+        frame: &Frame,
+        view: &View,
+        target: &View,
         on_scale: bool,
         memory: &mut Memory,
     ) {
+        let Frame {
+            layout,
+            extent,
+            response,
+            drag,
+            toggle,
+            tracks,
+            ..
+        } = *frame;
         let (plot, live) = (layout.plot, toggle.is_some());
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let r = response.rect;
@@ -1433,20 +1452,20 @@ impl Graph<'_> {
 
     /// Row `row`'s scale as drawn over `view`: its range, and how far it may move and zoom, within
     /// the channel's whole range where the answer held gives it.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a row's range reads the frame's layout, answer and memory"
-    )]
     fn scale_of(
         &self,
         row: usize,
         traces: &[draw::TraceRow<'_>],
         view: &View,
-        layout: &Layout,
-        facts: &Facts,
-        held: Option<&Held>,
+        frame: &Frame,
         shown: Option<&Shown>,
     ) -> Scale {
+        let Frame {
+            layout,
+            facts,
+            held,
+            ..
+        } = *frame;
         let trace = &traces[row];
         let (drawn, fit) = self.trace_range(row, trace, view, layout, facts, shown);
         let whole = held.and_then(|h| self.whole(h, facts, trace.channel));
@@ -1471,26 +1490,18 @@ impl Graph<'_> {
     /// the pointer, a drag moves them, and a double click fits them; while it has the focus, its
     /// keys (`SCALE_KEYS`). A drag on the plot that starts on a trace whose values are zoomed in
     /// from the channel's whole range moves them too.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a frame's scale gestures read all of it"
-    )]
     fn scale_gestures(
         &mut self,
         ui: &Ui,
-        response: &Response,
+        frame: &Frame,
         scales: &[Response],
         traces: &[draw::TraceRow<'_>],
         view: &View,
-        layout: &Layout,
-        facts: &Facts,
-        held: Option<&Held>,
         memory: &mut Memory,
     ) {
+        let response = frame.response;
         let shown = memory.shown.take();
-        let scale_of = |this: &Self, row| {
-            this.scale_of(row, traces, view, layout, facts, held, shown.as_ref())
-        };
+        let scale_of = |this: &Self, row| this.scale_of(row, traces, view, frame, shown.as_ref());
         let (pointer, origin) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.press_origin()));
         let row_at = |y: f32| traces.iter().position(|t| t.rect.y_range().contains(y));
         let plot_drag = response.dragged_by(PointerButton::Primary)
@@ -1590,21 +1601,22 @@ impl Graph<'_> {
     /// glide the window an eighth of its span, or half with Shift, held inside the recording; ↑ +
     /// and ↓ − are zoom steps about its middle; Home shows the whole recording and each trace's
     /// whole range. Enter, for the cursors, is returned with whether Shift was held.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a key reads the frame's window, rows and answer"
-    )]
     fn plot_keys(
         &mut self,
         ui: &Ui,
-        response: &Response,
-        plot: Rect,
-        (live, extent): (bool, Option<&Range<i64>>),
+        frame: &Frame,
         traces: &[draw::TraceRow<'_>],
-        facts: &Facts,
-        held: Option<&Held>,
         memory: &mut Memory,
     ) -> Option<bool> {
+        let Frame {
+            layout,
+            facts,
+            held,
+            extent,
+            response,
+            ..
+        } = *frame;
+        let (plot, live) = (layout.plot, facts.live);
         let mut keys = match response.has_focus() {
             true => take_keys(ui, &PLOT_KEYS),
             false => Vec::new(),
@@ -2016,28 +2028,20 @@ impl Widget for Graph<'_> {
             layout.plot,
         );
         let live = facts.live.then(|| self.live_rect(ui, &layout));
-        self.gestures(
-            ui,
-            (&response, &drag),
-            &layout,
-            (&view, &target),
-            (live, tracks),
-            extent.as_ref(),
-            self.values && scales.iter().any(|s| ui.rect_contains_pointer(s.rect)),
-            &mut memory,
-        );
+        let frame = Frame {
+            layout: &layout,
+            facts: &facts,
+            held: held.as_ref(),
+            extent: extent.as_ref(),
+            response: &response,
+            drag: &drag,
+            toggle: live,
+            tracks,
+        };
+        let on_scale = self.values && scales.iter().any(|s| ui.rect_contains_pointer(s.rect));
+        self.gestures(ui, &frame, &view, &target, on_scale, &mut memory);
         if self.values {
-            self.scale_gestures(
-                ui,
-                &response,
-                &scales,
-                &traces,
-                &view,
-                &layout,
-                &facts,
-                held.as_ref(),
-                &mut memory,
-            );
+            self.scale_gestures(ui, &frame, &scales, &traces, &view, &mut memory);
         }
         let axis_drag = scales.iter().position(Response::dragged);
         // A press takes the focus, as a browser gives it, so the keys work after a click. A drag
@@ -2046,16 +2050,7 @@ impl Widget for Graph<'_> {
         if response.clicked() || (drag.drag_started() && !from_live) {
             response.request_focus();
         }
-        let enter = self.plot_keys(
-            ui,
-            &response,
-            layout.plot,
-            (facts.live, extent.as_ref()),
-            &traces,
-            &facts,
-            held.as_ref(),
-            &mut memory,
-        );
+        let enter = self.plot_keys(ui, &frame, &traces, &mut memory);
         if self.state.window != before.0 {
             memory.ease = ((self.zoomed || self.glide) && self.motion).then(|| Ease {
                 from: view.window.clone(),
