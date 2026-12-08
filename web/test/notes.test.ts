@@ -33,7 +33,8 @@ runTable("notes", {
       ...(n.at === undefined ? {} : { at: n.at }),
     }));
     const measure = (s: string) => s.length * a.measure_per_char;
-    return layoutNotes(notes, (t) => t, a.left, a.right, a.lanes, measure, a.gap).map((o) => ({
+    const perTick = a.per_tick ?? 1;
+    return layoutNotes(notes, (t) => t * perTick, a.left, a.right, a.lanes, measure, a.gap).map((o) => ({
       note: Number(o.id),
       lane: o.lane,
       x0: o.x0,

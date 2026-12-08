@@ -987,9 +987,10 @@ fn notes() {
                 })
                 .collect();
             let per_char = f(&a["measure_per_char"]);
+            let per_tick = a.get("per_tick").map_or(1.0, f);
             let out = notes::layout(
                 &notes,
-                |t| t as f64,
+                |t| t as f64 * per_tick,
                 f(&a["left"])..f(&a["right"]),
                 uint(&a["lanes"]) as usize,
                 |s: &str| s.chars().count() as f64 * per_char,

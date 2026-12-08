@@ -119,7 +119,9 @@ pub fn layout(
         }
         if let Some(lane) = best {
             p.lane = lane;
-            last_right[lane] = p.end();
+            // A sub-lane's right edge never moves back: a note tucked into the leeway ends before
+            // it. So any of the notes placed, laid out again without the rest, are all placed.
+            last_right[lane] = last_right[lane].max(p.end());
             placed.push(p);
         }
     }

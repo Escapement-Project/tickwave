@@ -1,5 +1,5 @@
 {
-  "about": "The annotation lane: where its notes lie (`layout`, the web's `layoutNotes`), labels cut to their room (`elide`), which annotations it takes (`takes`), their order (`by_time`) and text (`text`), and the ticks a view shows an annotation over (`around`). A layout's ticks are its x, measured at `measure_per_char` a character; its notes are given in the order the lane takes them, each `start`, `end` (none for a point), `text` and, for an alias of a decoded item, its anchor `at`; it gives each note laid out by its place among them (`note`), in order of sub-lane. An annotation names only the fields a row reads. Expected values are worked by hand from the inputs.",
+  "about": "The annotation lane: where its notes lie (`layout`, the web's `layoutNotes`), labels cut to their room (`elide`), which annotations it takes (`takes`), their order (`by_time`) and text (`text`), and the ticks a view shows an annotation over (`around`). A layout's x is its tick times `per_tick`, 1 where a row gives none, measured at `measure_per_char` a character; its notes are given in the order the lane takes them, each `start`, `end` (none for a point), `text` and, for an alias of a decoded item, its anchor `at`; it gives each note laid out by its place among them (`note`), in order of sub-lane. An annotation names only the fields a row reads. Expected values are worked by hand from the inputs.",
   "source": "web/src/render/notes.ts, web/src/render/fit.ts, web/src/annotations.ts",
   "tests": [
     {
@@ -77,6 +77,16 @@
         {"fn":"layout","args":{"notes":[{"start":480,"text":"end"}],"left":0,"right":500,"lanes":1,"gap":8,"measure_per_char":6},
          "expect":[{"note":0,"lane":0,"x0":480,"x1":480,"point":true,"label":"end","label_x":458,"left":458,"right":482}],
          "note":"\"end\" is 18 px: right of 480 + 4 it would end at 502, past the plot's 500; left of 480 − 4 it starts at 458."}
+      ]
+    },
+    {
+      "name": "layout: a sub-lane's right edge never moves back, so a note tucked into the leeway lets none in over what it tucked against",
+      "rows": [
+        {"fn":"layout","args":{"notes":[{"start":24,"text":"q"},{"start":37,"end":38,"text":"z"},{"start":51,"text":"w"}],"left":0,"right":100,"lanes":1,"gap":8,"measure_per_char":6,"per_tick":0.125},
+         "expect":[
+           {"note":0,"lane":0,"x0":3,"x1":3,"point":true,"label":null,"label_x":3,"left":1,"right":5},
+           {"note":1,"lane":0,"x0":4.625,"x1":4.75,"point":false,"label":"z","label_x":13,"left":4.625,"right":19}],
+         "note":"An eighth of a unit a tick. q's tick takes 1 to 5. z, 4.625 to 4.75, starts within the half unit's leeway of 5 and takes the sub-lane, whose right edge stays at 5. w's tick would take 4.375 to 8.375: 5 is past 4.375 + 0.5, so it finds no room. Had z's end set the edge back to 4.75, w would fit and draw over q's tick. q's label has no room before z (4.625 − 8); z's, 6 wide, goes as far left as the room from q's 5 + 8 allows, 13."}
       ]
     },
     {

@@ -60,7 +60,8 @@ export function layoutNotes(
       if (lastRight[lane] <= lo + 0.5 && (best < 0 || lastRight[lane] < lastRight[best])) best = lane;
     }
     if (best >= 0) {
-      lastRight[best] = ax !== null ? ax + 2 : point ? x0 + 2 : x1;
+      // A sub-lane's right edge never moves back: a note tucked into the leeway ends before it.
+      lastRight[best] = Math.max(lastRight[best], ax !== null ? ax + 2 : point ? x0 + 2 : x1);
       placed.push({ n, lane: best, x0, x1, point, ax });
     }
   }
