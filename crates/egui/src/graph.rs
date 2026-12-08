@@ -1946,42 +1946,7 @@ impl Widget for Graph<'_> {
         if self.handles {
             self.flicked(ui, id, &layout);
         }
-        let mut response = ui.interact(layout.rect, id, Sense::click_and_drag());
-        // A decode's tracks across the plot: a drag there is the plot's, a click the track's.
-        let tracks = (self.tracks > 0.0).then(|| {
-            let top = layout.rect.bottom();
-            Rect::from_min_max(
-                pos2(layout.plot.left(), top),
-                pos2(layout.plot.right(), top + self.tracks),
-            )
-        });
-        // The plot's drags and clicks reach over the tracks, but the plot is the Tab stop.
-        let drag = match tracks {
-            Some(r) => {
-                response.union(ui.interact(r, id.with("tracks"), Sense::CLICK | Sense::DRAG))
-            }
-            None => response.clone(),
-        };
-        // Each trace's value scale, beside it in the gutter: a Tab stop of its own, while it takes
-        // its gestures.
-        let scales: Vec<Response> = (layout.traces.iter().zip(self.trace_channels()))
-            .map(|(rect, channel)| {
-                let gutter = Rect::from_min_max(
-                    pos2(layout.gutter.left(), rect.top()),
-                    pos2(layout.gutter.right(), rect.bottom()),
-                );
-                let scale_id = scale_id(id, channel);
-                if !self.values {
-                    return ui.interact(gutter, scale_id, Sense::hover());
-                }
-                let scale = ui.interact(gutter, scale_id, Sense::click_and_drag());
-                let icon = match scale.dragged() {
-                    true => CursorIcon::Grabbing,
-                    false => CursorIcon::Grab,
-                };
-                scale.on_hover_and_drag_cursor(icon)
-            })
-            .collect();
+        let (mut response, drag, tracks, scales) = self.interact(ui, id, &layout);
         let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         // After the scales, so a handle takes the press over a scale's edge.
         let handles = match self.handles {
@@ -2011,17 +1976,7 @@ impl Widget for Graph<'_> {
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
         // After the window drawn is read, so the zoom eases from it.
         if let Some(item) = self.framing.take() {
-            let length = item.end - item.start;
-            let least = (f64::from(layout.plot.width()) / MAX_POINTS_PER_TICK).ceil() as i64;
-            let now = self.state.window.resolve(extent.as_ref(), self.now);
-            let span = match length > 0 {
-                true => (length + length / 2).max(least.max(1)),
-                false => now.end - now.start,
-            };
-            let start = item.start + length / 2 - span / 2;
-            let held = self.recorded(extent.as_ref());
-            self.moved(inside(start..start.saturating_add(span), held.as_ref()));
-            self.zoomed = true;
+            self.frame_item(item, layout.plot, extent.as_ref());
         }
         let target = View::new(
             self.state.window.resolve(extent.as_ref(), self.now),
@@ -2060,98 +2015,14 @@ impl Widget for Graph<'_> {
         }
 
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
-        let middle = view.window.start + (view.window.end - view.window.start) / 2;
-        // Enter selecting a decoded item reads at cursor A, or the middle with no cursors.
-        let mut entered = (enter == Some(false) && self.items_on_enter).then_some(middle);
-        if let Some(cursors) = &mut self.cursors {
-            let before = (cursors.ticks(), cursors.span());
-            cursors.poll();
-            if response.lost_focus()
-                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-            {
-                cursors.clear();
-                self.state.selection = None;
-            } else if response.clicked_by(PointerButton::Primary)
-                && let Some(p) = response.interact_pointer_pos()
-                && layout.plot.contains(p)
-            {
-                let lane = layout
-                    .lanes
-                    .iter()
-                    .position(|r| r.contains(p))
-                    .map(|i| self.lanes[i]);
-                cursors.place(p.x, &view, lane, self.viewer);
-            }
-            match enter {
-                Some(true) => cursors.place_b_at(middle),
-                Some(false) if self.items_on_enter => {
-                    if cursors.ticks()[0].is_none() {
-                        cursors.place_at(middle);
-                    }
-                    entered = cursors.ticks()[0];
-                }
-                Some(false) => cursors.place_at(middle),
-                None => {}
-            }
-            if (cursors.ticks(), cursors.span()) != before {
-                response.mark_changed();
-            }
-        }
-        if response.clicked_by(PointerButton::Primary)
-            && let Some(p) = response.interact_pointer_pos()
-            && layout.axis.contains(p)
-            && !selected_by_drag(ui.ctx())
-        {
-            memory.hint = Some(Hint::said(AXIS_SELECTS, time, HINT_SHOWN));
-        }
-        // Called every frame, so the input is watched from the graph's first frame on.
-        let keyboard = keyboard::keyboard_last(ui.ctx());
-        let gained = response.has_focus() && !memory.focused;
-        memory.focused = response.has_focus();
-        if gained && keyboard {
-            memory.hint = Some(Hint {
-                text: self.keys_said(keyboard::draws_arrows(ui, &self.palette.labels)),
-                keys: true,
-                since: time,
-                until: time + KEYS_SHOWN,
-            });
-        }
-        response.widget_info(|| {
-            let said = self.keys_said(true);
-            WidgetInfo::labeled(egui::Role::Group, true, format!("Plot. {said}"))
-        });
+        let entered = self.cursor_input(ui, &mut response, &layout, &view, enter);
+        self.hint_and_name(ui, &response, &layout, &mut memory, time);
         for (i, trace) in traces.iter_mut().enumerate() {
             trace.y = self
                 .trace_range(i, trace, &view, &layout, &facts, memory.shown.as_ref())
                 .0;
         }
-        for (scale, row) in scales.iter().zip(&traces) {
-            scale.widget_info(|| {
-                let info = facts.channels.get(row.channel);
-                let unit = info.map_or("", |c| c.unit.as_str());
-                let range = range_marks(ValueRange {
-                    lo: row.y.0,
-                    hi: row.y.1,
-                })
-                .and_then(|m| format_marks(m.top, m.bottom, m.place, unit))
-                .map_or(String::new(), |(top, bottom)| {
-                    format!(", {bottom} to {top}")
-                });
-                let name = info.map_or("", |c| c.name.as_str());
-                let keys = match self.values {
-                    true => {
-                        " Up and down move it, plus and minus zoom it, Enter fits it to the \
-                         values in view, Home shows the whole range."
-                    }
-                    false => "",
-                };
-                WidgetInfo::labeled(
-                    egui::Role::Group,
-                    true,
-                    format!("Scale of {name}{range}.{keys}"),
-                )
-            });
-        }
+        self.name_scales(&scales, &traces, &facts);
         if let Some(rect) = live {
             self.live_toggle(ui, id, rect, &view);
         }
@@ -2371,6 +2242,189 @@ impl Widget for Graph<'_> {
 }
 
 impl Graph<'_> {
+    /// The plot's response, the drag's over it and over a decode's tracks, the tracks' rect, and
+    /// each trace's value scale's response.
+    fn interact(
+        &self,
+        ui: &Ui,
+        id: egui::Id,
+        layout: &Layout,
+    ) -> (Response, Response, Option<Rect>, Vec<Response>) {
+        let response = ui.interact(layout.rect, id, Sense::click_and_drag());
+        // A decode's tracks across the plot: a drag there is the plot's, a click the track's.
+        let tracks = (self.tracks > 0.0).then(|| {
+            let top = layout.rect.bottom();
+            Rect::from_min_max(
+                pos2(layout.plot.left(), top),
+                pos2(layout.plot.right(), top + self.tracks),
+            )
+        });
+        // The plot's drags and clicks reach over the tracks, but the plot is the Tab stop.
+        let drag = match tracks {
+            Some(r) => {
+                response.union(ui.interact(r, id.with("tracks"), Sense::CLICK | Sense::DRAG))
+            }
+            None => response.clone(),
+        };
+        // Each trace's value scale, beside it in the gutter: a Tab stop of its own, while it takes
+        // its gestures.
+        let scales: Vec<Response> = (layout.traces.iter().zip(self.trace_channels()))
+            .map(|(rect, channel)| {
+                let gutter = Rect::from_min_max(
+                    pos2(layout.gutter.left(), rect.top()),
+                    pos2(layout.gutter.right(), rect.bottom()),
+                );
+                let scale_id = scale_id(id, channel);
+                if !self.values {
+                    return ui.interact(gutter, scale_id, Sense::hover());
+                }
+                let scale = ui.interact(gutter, scale_id, Sense::click_and_drag());
+                let icon = match scale.dragged() {
+                    true => CursorIcon::Grabbing,
+                    false => CursorIcon::Grab,
+                };
+                scale.on_hover_and_drag_cursor(icon)
+            })
+            .collect();
+        (response, drag, tracks, scales)
+    }
+
+    /// Zooms to a decoded item's span `item` on the axis, as a double click or Zoom to it asks: the
+    /// window half as wide again as the span and centred on it, at least as wide as `plot` shows at
+    /// the closest zoom, held inside the recording so far. A point keeps the window's width.
+    fn frame_item(&mut self, item: Range<i64>, plot: Rect, extent: Option<&Range<i64>>) {
+        let length = item.end - item.start;
+        let least = (f64::from(plot.width()) / MAX_POINTS_PER_TICK).ceil() as i64;
+        let now = self.state.window.resolve(extent, self.now);
+        let span = match length > 0 {
+            true => (length + length / 2).max(least.max(1)),
+            false => now.end - now.start,
+        };
+        let start = item.start + length / 2 - span / 2;
+        let held = self.recorded(extent);
+        self.moved(inside(start..start.saturating_add(span), held.as_ref()));
+        self.zoomed = true;
+    }
+
+    /// The cursors' input: Escape on the plot, as it lets the focus go, clears them and the
+    /// selection; a click on the plot places one, snapped to a lane's edge on a lane; Enter places
+    /// A at the middle of the window, Shift+Enter B. Gives the tick Enter selects a decoded item
+    /// at, where it does.
+    fn cursor_input(
+        &mut self,
+        ui: &Ui,
+        response: &mut Response,
+        layout: &Layout,
+        view: &View,
+        enter: Option<bool>,
+    ) -> Option<i64> {
+        let middle = view.window.start + (view.window.end - view.window.start) / 2;
+        // Enter selecting a decoded item reads at cursor A, or the middle with no cursors.
+        let mut entered = (enter == Some(false) && self.items_on_enter).then_some(middle);
+        if let Some(cursors) = &mut self.cursors {
+            let before = (cursors.ticks(), cursors.span());
+            cursors.poll();
+            if response.lost_focus()
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                cursors.clear();
+                self.state.selection = None;
+            } else if response.clicked_by(PointerButton::Primary)
+                && let Some(p) = response.interact_pointer_pos()
+                && layout.plot.contains(p)
+            {
+                let lane = layout
+                    .lanes
+                    .iter()
+                    .position(|r| r.contains(p))
+                    .map(|i| self.lanes[i]);
+                cursors.place(p.x, view, lane, self.viewer);
+            }
+            match enter {
+                Some(true) => cursors.place_b_at(middle),
+                Some(false) if self.items_on_enter => {
+                    if cursors.ticks()[0].is_none() {
+                        cursors.place_at(middle);
+                    }
+                    entered = cursors.ticks()[0];
+                }
+                Some(false) => cursors.place_at(middle),
+                None => {}
+            }
+            if (cursors.ticks(), cursors.span()) != before {
+                response.mark_changed();
+            }
+        }
+        entered
+    }
+
+    /// The hint a click on the time axis gives, and the keys' hint when the plot takes the focus
+    /// after a key press; and the plot's accessible name.
+    fn hint_and_name(
+        &self,
+        ui: &Ui,
+        response: &Response,
+        layout: &Layout,
+        memory: &mut Memory,
+        time: f64,
+    ) {
+        if response.clicked_by(PointerButton::Primary)
+            && let Some(p) = response.interact_pointer_pos()
+            && layout.axis.contains(p)
+            && !selected_by_drag(ui.ctx())
+        {
+            memory.hint = Some(Hint::said(AXIS_SELECTS, time, HINT_SHOWN));
+        }
+        // Called every frame, so the input is watched from the graph's first frame on.
+        let keyboard = keyboard::keyboard_last(ui.ctx());
+        let gained = response.has_focus() && !memory.focused;
+        memory.focused = response.has_focus();
+        if gained && keyboard {
+            memory.hint = Some(Hint {
+                text: self.keys_said(keyboard::draws_arrows(ui, &self.palette.labels)),
+                keys: true,
+                since: time,
+                until: time + KEYS_SHOWN,
+            });
+        }
+        response.widget_info(|| {
+            let said = self.keys_said(true);
+            WidgetInfo::labeled(egui::Role::Group, true, format!("Plot. {said}"))
+        });
+    }
+
+    /// Each value scale's accessible name: its channel, the range it shows, and its keys where it
+    /// takes them.
+    fn name_scales(&self, scales: &[Response], traces: &[draw::TraceRow<'_>], facts: &Facts) {
+        for (scale, row) in scales.iter().zip(traces) {
+            scale.widget_info(|| {
+                let info = facts.channels.get(row.channel);
+                let unit = info.map_or("", |c| c.unit.as_str());
+                let range = range_marks(ValueRange {
+                    lo: row.y.0,
+                    hi: row.y.1,
+                })
+                .and_then(|m| format_marks(m.top, m.bottom, m.place, unit))
+                .map_or(String::new(), |(top, bottom)| {
+                    format!(", {bottom} to {top}")
+                });
+                let name = info.map_or("", |c| c.name.as_str());
+                let keys = match self.values {
+                    true => {
+                        " Up and down move it, plus and minus zoom it, Enter fits it to the \
+                         values in view, Home shows the whole range."
+                    }
+                    false => "",
+                };
+                WidgetInfo::labeled(
+                    egui::Role::Group,
+                    true,
+                    format!("Scale of {name}{range}.{keys}"),
+                )
+            });
+        }
+    }
+
     /// The rest before a pulse whose edges lie past the answer is measured: it goes on while the
     /// pointer stays within one pulse, the reader leaves the window be and no zoom step eases
     /// it, and anything else ends it, cancelling its measurement. A measured pulse that runs to
