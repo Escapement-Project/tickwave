@@ -1633,46 +1633,8 @@ export class Plot {
         const c = spanned(r.track.channel, tile.data.listed);
         for (const [a, b] of knownSpans(c, start, end)) {
           if (b <= t0 || a >= t1) continue;
-          if (c.kind === "analog" && r.range) {
-            const y = (v: number) => this.valueY(r, v);
-            if (tile.kind === "samples" && this.perPx / this.#dpr < axisPeriod(c)) {
-              // A line through the samples: each segment's part over lo..hi.
-              const s = tile.data;
-              const tickOf = sampleTicks(c);
-              const [k0, k1] = lineSamples(grid, s, c, a, b, 0);
-              let last: [number, number] | null = null;
-              for (let k = k0; k < k1; k++) {
-                if (Number.isNaN(s.values[k])) continue;
-                const p: [number, number] = [this.xAt(tickOf(s.first + k)), y(s.values[k])];
-                if (last && meets(last[0], p[0])) {
-                  const at = (x: number) => (p[0] === last![0] ? p[1] : last![1] + ((p[1] - last![1]) * (x - last![0])) / (p[0] - last![0]));
-                  const [ya, yb] = [at(Math.max(lo, last[0])), at(Math.min(hi, p[0]))];
-                  spans.push([Math.min(ya, yb), Math.max(ya, yb)]);
-                } else if (meets(p[0], p[0])) spans.push([p[1], p[1]]);
-                last = p;
-              }
-            } else {
-              const cols =
-                tile.kind === "samples" ? analogFromSamples(grid, tile.data, c, a, b) : tile.kind === "analog-overview" ? analogFromOverview(grid, tile.data, a, b) : null;
-              if (cols) for (let k = 0; k < grid.count; k++) if (cols.min[k] <= cols.max[k]) spans.push([y(cols.max[k]), y(cols.min[k])]);
-            }
-          } else if (c.kind === "digital") {
-            // Past a gap in the tile the level is the gap's, as the drawing has it.
-            let t: Tile = tile;
-            if (tile.kind === "edges") {
-              const at = rebased(c, tile.start, tile.data, a);
-              t = { ...tile, start: at.start, data: at.edges };
-            }
-            const cols = t.kind === "edges" ? digitalFromEdges(grid, t.data, a, b) : t.kind === "digital-overview" ? digitalFromLevels(grid, t.data, a, b) : null;
-            if (cols) {
-              for (let k = 0; k < grid.count; k++) {
-                const st = cols.state[k];
-                if (st === LOW) spans.push([yL, yL]);
-                else if (st === HIGH) spans.push([yH, yH]);
-                else if (st !== NONE) spans.push([yH, yL]);
-              }
-            }
-          }
+          if (c.kind === "analog" && r.range) this.#analogSpans(spans, r, c, tile, a, b, grid, lo, hi);
+          else if (c.kind === "digital") this.#digitalSpans(spans, c, tile, a, b, grid, yH, yL);
         }
       }
     }
@@ -1684,6 +1646,54 @@ export class Plot {
       if (f && meets(f.x - f.w / 2, f.x + f.w / 2)) spans.push([f.y - FIGURE_BOX / 2, f.y + FIGURE_BOX / 2]);
     }
     return spans;
+  }
+
+  /** `traceSpans` of analog row `r` over lo..hi, from channel `c`'s `tile` over ticks a..b: a line
+   * through its samples, or each column's least to greatest value. */
+  #analogSpans(spans: [number, number][], r: Row, c: AnalogChannel, tile: Tile, a: number, b: number, grid: Grid, lo: number, hi: number): void {
+    const meets = (a: number, b: number) => a <= hi && b >= lo;
+    const y = (v: number) => this.valueY(r, v);
+    if (tile.kind === "samples" && this.perPx / this.#dpr < axisPeriod(c)) {
+      // A line through the samples: each segment's part over lo..hi.
+      const s = tile.data;
+      const tickOf = sampleTicks(c);
+      const [k0, k1] = lineSamples(grid, s, c, a, b, 0);
+      let last: [number, number] | null = null;
+      for (let k = k0; k < k1; k++) {
+        if (Number.isNaN(s.values[k])) continue;
+        const p: [number, number] = [this.xAt(tickOf(s.first + k)), y(s.values[k])];
+        if (last && meets(last[0], p[0])) {
+          const at = (x: number) => (p[0] === last![0] ? p[1] : last![1] + ((p[1] - last![1]) * (x - last![0])) / (p[0] - last![0]));
+          const [ya, yb] = [at(Math.max(lo, last[0])), at(Math.min(hi, p[0]))];
+          spans.push([Math.min(ya, yb), Math.max(ya, yb)]);
+        } else if (meets(p[0], p[0])) spans.push([p[1], p[1]]);
+        last = p;
+      }
+    } else {
+      const cols =
+        tile.kind === "samples" ? analogFromSamples(grid, tile.data, c, a, b) : tile.kind === "analog-overview" ? analogFromOverview(grid, tile.data, a, b) : null;
+      if (cols) for (let k = 0; k < grid.count; k++) if (cols.min[k] <= cols.max[k]) spans.push([y(cols.max[k]), y(cols.min[k])]);
+    }
+  }
+
+  /** `traceSpans` of a digital row between levels yH and yL, from channel `c`'s `tile` over ticks
+   * a..b: its levels, edges and crowded columns. */
+  #digitalSpans(spans: [number, number][], c: Channel, tile: Tile, a: number, b: number, grid: Grid, yH: number, yL: number): void {
+    // Past a gap in the tile the level is the gap's, as the drawing has it.
+    let t: Tile = tile;
+    if (tile.kind === "edges") {
+      const at = rebased(c, tile.start, tile.data, a);
+      t = { ...tile, start: at.start, data: at.edges };
+    }
+    const cols = t.kind === "edges" ? digitalFromEdges(grid, t.data, a, b) : t.kind === "digital-overview" ? digitalFromLevels(grid, t.data, a, b) : null;
+    if (cols) {
+      for (let k = 0; k < grid.count; k++) {
+        const st = cols.state[k];
+        if (st === LOW) spans.push([yL, yL]);
+        else if (st === HIGH) spans.push([yH, yH]);
+        else if (st !== NONE) spans.push([yH, yL]);
+      }
+    }
   }
 
   get pointMark(): PointMark | null {
