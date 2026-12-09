@@ -1,13 +1,18 @@
 use std::fs::File;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::panel::{Export, Panel};
+use escapement_tickwave_egui::view::format::annotations::MeasureKind;
 use escapement_tickwave_egui::view::format::{mapping::axis_ratio, model::Ratio};
-use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
+use escapement_tickwave_egui::view::readouts::{
+    Measure, Reading, format_interval, format_rate, measure_reading,
+};
 use escapement_tickwave_egui::view::{Answer, Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
     Cursors, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Shown, Step, Strip,
@@ -15,7 +20,7 @@ use escapement_tickwave_egui::{
 };
 
 use crate::annotation_edit::Editor;
-use crate::lines::{Line, NONE, figures, live, words};
+use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
 use crate::sidecar::Sidecar;
@@ -48,7 +53,10 @@ pub struct Capture {
     /// it, analog and digital interleaved, and the Channels menu lists each kind in it.
     order: Vec<usize>,
     sidecar: Option<Arc<Sidecar>>,
-    annotation_problem: Option<String>,
+    /// The sidecar that didn't resolve, the capture shown without it.
+    sidecar_problems: Option<SidecarProblems>,
+    /// The measure reading of the annotation the Annotations panel shows.
+    measure: measurements::Read<MeasureAsk, Result<Option<Reading>, Error>>,
     decode_problem: Option<String>,
     decode: Option<(Decode, DecodeState)>,
     /// The decode's record line has been shown: its row stays until another decode starts, so
@@ -104,6 +112,65 @@ fn scroll_names(ui: &egui::Ui, shown: &Shown) {
     }
 }
 
+/// The web's lead over a sidecar's problems.
+const PROBLEMS_LEAD: &str =
+    "The sidecar has problems, so the recording shows without its annotations:";
+/// The lead over the problems of a sidecar opened over the capture shown, which keeps its own.
+const REFUSED_LEAD: &str = "The sidecar has problems, so it wasn't opened:";
+/// The most the problems' list takes of the window's height; past it, it scrolls.
+const PROBLEMS_HEIGHT: f32 = 96.0;
+
+/// A sidecar that didn't resolve: where it is, a line a problem, the lead over them, and whether
+/// its box is shown.
+struct SidecarProblems {
+    path: PathBuf,
+    lines: Vec<String>,
+    lead: &'static str,
+    shown: bool,
+}
+
+/// A measure to read: a digital channel's edges over a span.
+#[derive(Clone, PartialEq)]
+struct MeasureAsk {
+    channel: usize,
+    span: Range<i64>,
+    what: Measure,
+}
+
+/// A measure's reading, as the web's insets read it: the span's edges and gaps, to the digit of
+/// the channel's source's tick.
+fn read_measure(
+    r: &Recording,
+    ask: &MeasureAsk,
+    cancel: &AtomicBool,
+) -> Result<Option<Reading>, Error> {
+    let MeasureAsk {
+        channel,
+        span,
+        what,
+    } = ask;
+    let (level, ticks) = r.edges(*channel, span.start, span.end, cancel)?;
+    let gaps = r.gap_ends(*channel, span.clone(), cancel)?;
+    let step = r.mapping(*channel).map_or(Ratio::ONE, |m| m.m());
+    Ok(measure_reading(
+        *what,
+        level,
+        &ticks,
+        &gaps,
+        r.timebase(),
+        step,
+    ))
+}
+
+/// A measure's name in the panel's line: "rate of SWCLK".
+fn measure_word(what: Measure) -> &'static str {
+    match what {
+        Measure::Rate => "rate",
+        Measure::Period => "period",
+        Measure::Duration => "duration",
+    }
+}
+
 pub fn filename(path: &Path) -> String {
     path.file_name()
         .unwrap_or(path.as_os_str())
@@ -123,20 +190,42 @@ impl Capture {
         }
         let required = annotations.is_some();
         let sidecar = annotations.unwrap_or_else(|| Sidecar::adjacent(&path));
-        let (viewer, sidecar, annotation_problem) = match Sidecar::load(sidecar, required) {
+        let problems = |path: PathBuf, lines| {
+            Some(SidecarProblems {
+                path,
+                lines,
+                lead: PROBLEMS_LEAD,
+                shown: true,
+            })
+        };
+        let (viewer, sidecar, sidecar_problems) = match Sidecar::load(sidecar.clone(), required) {
             Ok(Some(sidecar)) => {
                 match Viewer::open_annotated(ctx, &path, &sidecar.hand, &sidecar.included()) {
                     Ok(viewer) => (Ok(viewer), Some(Arc::new(sidecar)), None),
-                    Err(Error::Annotations(problem)) => (
-                        Viewer::open(ctx, &path),
-                        None,
-                        Some(format!("{}: {problem}", sidecar.path.display())),
-                    ),
+                    Err(Error::Annotations(problem)) => {
+                        let viewer = Viewer::open(ctx, &path);
+                        // `open_annotated` joins the problems on one line; `check_sidecar` gives
+                        // one a line.
+                        let check = (viewer.as_ref().ok()).map(|v| {
+                            v.recording(|r| r.check_sidecar(&sidecar.hand, &sidecar.included()))
+                        });
+                        let lines = match check {
+                            Some(Err(Error::Annotations(list))) => {
+                                list.lines().map(str::to_owned).collect()
+                            }
+                            _ => vec![problem],
+                        };
+                        (viewer, None, problems(sidecar.path.clone(), lines))
+                    }
                     Err(error) => (Err(error), None, None),
                 }
             }
             Ok(None) => (Viewer::open(ctx, &path), None, None),
-            Err(error) => (Viewer::open(ctx, &path), None, Some(error)),
+            Err(error) => (
+                Viewer::open(ctx, &path),
+                None,
+                problems(sidecar, vec![error]),
+            ),
         };
         let viewer = viewer.map_err(|error| error.to_string())?;
         let (state, channels, traces, lanes, order) = viewer.recording(|recording| {
@@ -213,7 +302,8 @@ impl Capture {
             lanes,
             order,
             sidecar,
-            annotation_problem,
+            sidecar_problems,
+            measure: Default::default(),
             decode_problem,
             decode: None,
             record_shown: false,
@@ -358,7 +448,12 @@ impl Capture {
         self.stepper = Stepper::carried(&previous.stepper);
     }
 
-    pub fn annotation_panel(&mut self, ui: &mut egui::Ui, edit_enabled: bool) -> bool {
+    pub fn annotation_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        edit_enabled: bool,
+    ) -> bool {
         if !self.navigation.open {
             return false;
         }
@@ -371,7 +466,24 @@ impl Capture {
                 edit = ui
                     .add_enabled(edit_enabled, egui::Button::new("Edit annotations…"))
                     .clicked();
-                if let Some(target) = self.navigation.panel(ui) {
+                self.navigation.left_out_ui(ui);
+                // The list beside the annotation it shows, each keeping its width.
+                let spacing = ui.spacing().item_spacing.x;
+                let details = (ui.available_width() * 0.4).clamp(200.0, 520.0);
+                let list = (ui.available_width() - details - 2.0 * spacing).max(0.0);
+                let mut target = None;
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(list);
+                        target = self.navigation.panel(ui);
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.set_width(details);
+                        self.annotation_details(ui, palette);
+                    });
+                });
+                if let Some(target) = target {
                     // A pick: the stepper takes its kind and place, as the web view's `show`.
                     if let (DestinationRequest::Destination(_), Some(id)) =
                         (&target, self.navigation.selected_id())
@@ -386,6 +498,68 @@ impl Capture {
                 }
             });
         edit
+    }
+
+    /// The annotation the panel shows: its title, its text, and its measure with the reading,
+    /// read on a worker.
+    fn annotation_details(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        let shown = self.navigation.selected();
+        let mut ask = None;
+        if let Some(shown) = &shown {
+            ui.label(egui::RichText::new(shown.title).strong());
+            if let Some(text) = shown.text {
+                ui.label(text);
+            }
+        }
+        let measured = shown
+            .as_ref()
+            .and_then(|s| Some((s.id, s.measure.clone()?)));
+        if let Some((id, (measure, span))) = measured {
+            let channel = (self.channels.iter())
+                .position(|c| c.name == measure.channel && c.kind == ChannelKind::Digital);
+            match channel {
+                Some(channel) => {
+                    let what = match measure.what {
+                        MeasureKind::Rate => Measure::Rate,
+                        MeasureKind::Period => Measure::Period,
+                        MeasureKind::Duration => Measure::Duration,
+                    };
+                    let name = format!("{} of {}:", measure_word(what), measure.channel);
+                    ask = Some((
+                        MeasureAsk {
+                            channel,
+                            span,
+                            what,
+                        },
+                        name,
+                    ));
+                }
+                // The web view's words.
+                None => {
+                    let problem = format!(
+                        "annotation {id} measures {}, which is not a digital channel",
+                        measure.channel
+                    );
+                    Line(vec![words(problem)]).show(ui, palette);
+                }
+            }
+        }
+        let (ask, name) = ask.unzip();
+        let ctx = ui.ctx().clone();
+        (self.measure).ask(&ctx, &self.viewer, ask, "tickwave measure", read_measure);
+        let Some(name) = name else {
+            return;
+        };
+        let reading = match (&self.measure.answer, &self.measure.problem) {
+            (Some(Ok(Some(r))), _) => vec![figures(r.value.clone()), words(r.note.clone())],
+            (Some(Ok(None)), _) => vec![figures(NONE)],
+            (Some(Err(error)), _) => vec![words(error.to_string())],
+            (None, Some(problem)) => vec![words(problem.clone())],
+            (None, None) => vec![figures(WAITING)],
+        };
+        let mut parts = vec![words(name)];
+        parts.extend(reading);
+        Line(parts).show(ui, palette);
     }
 
     fn start_decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
@@ -523,6 +697,7 @@ impl Capture {
             .ui(ui, palette, &self.navigation, &decoded, &window)
         {
             Some(Go::Annotation { id, span }) => {
+                self.navigation.select_id(&id);
                 self.state.note = Some(id);
                 self.keep_window = false;
                 self.focus_span(span);
@@ -583,7 +758,6 @@ impl Capture {
     pub fn failure(&self) -> Option<String> {
         self.viewer
             .failure()
-            .or_else(|| self.annotation_failure())
             .or_else(|| self.navigation_problem.clone())
             .or_else(|| {
                 self.decode_problem
@@ -598,10 +772,74 @@ impl Capture {
             })
     }
 
+    /// The sidecar's problems on one line.
     pub fn annotation_failure(&self) -> Option<String> {
-        self.annotation_problem
-            .as_ref()
-            .map(|problem| format!("Could not load annotations from {problem}"))
+        let p = self.sidecar_problems.as_ref()?;
+        let path = p.path.display();
+        Some(format!(
+            "Could not load annotations from {path}: {}",
+            p.lines.join("; ")
+        ))
+    }
+
+    /// "3 left out of the annotations", once the catalog is read and it left any out.
+    pub fn left_out_line(&self) -> Option<String> {
+        let n = self.navigation.left_out().len();
+        (n > 0).then(|| navigation::left_out_words(n))
+    }
+
+    /// A sidecar opened over this capture, `opened` the capture read with it: where it has
+    /// problems, this capture keeps its own annotations and its box lists the other's, and it
+    /// says so. Where the sidecar opened, false, and `opened` takes this capture's place.
+    pub fn refuse_sidecar(&mut self, opened: &mut Capture) -> bool {
+        let Some(problems) = opened.sidecar_problems.take() else {
+            return false;
+        };
+        self.sidecar_problems = Some(SidecarProblems {
+            lead: REFUSED_LEAD,
+            shown: true,
+            ..problems
+        });
+        true
+    }
+
+    /// The sidecar's problems under the toolbar, from the capture's first frame until closed: the
+    /// lead, then a line a problem, scrolling past a few.
+    pub fn sidecar_problems(&mut self, ui: &mut egui::Ui) {
+        let Some(problems) = self.sidecar_problems.as_mut().filter(|p| p.shown) else {
+            return;
+        };
+        egui::Panel::top("sidecar problems")
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(egui::Margin::symmetric(16, 8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let lead =
+                        egui::RichText::new(problems.lead).color(ui.visuals().error_fg_color);
+                    ui.label(lead)
+                        .on_hover_text(problems.path.display().to_string());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            problems.shown = false;
+                        }
+                    });
+                });
+                // At least its bound where the lines fill it: the panel is as tall as its first
+                // frame's content, which a scroll area otherwise sizes to the room it is offered.
+                egui::ScrollArea::vertical()
+                    .id_salt("sidecar problems")
+                    .max_height(PROBLEMS_HEIGHT)
+                    .min_scrolled_height(PROBLEMS_HEIGHT)
+                    .show(ui, |ui| {
+                        for line in &problems.lines {
+                            ui.label(line);
+                        }
+                    });
+            });
     }
 
     pub fn sidecar_path(&self) -> Option<&Path> {
@@ -701,9 +939,11 @@ impl Capture {
                 };
                 if let Some(shown) = Graph::shown(&response) {
                     scroll_names(ui, &shown);
-                    // A note clicked: the stepper takes its kind and place, as the web view's.
+                    // A note clicked: the stepper takes its kind and place, as the web view's, and
+                    // the Annotations panel shows it.
                     if let Some(note) = &shown.clicked_note {
                         self.stepper.show(&self.navigation, &note.id);
+                        self.navigation.select_id(&note.id);
                     }
                     #[cfg(feature = "figures")]
                     {
@@ -1760,6 +2000,461 @@ label = "Long"
         let (nodes, focused) = frame(&mut capture, vec![]);
         assert_eq!(count(&nodes), "1 of 16");
         assert_eq!(focused.as_deref(), Some("Step through"));
+    }
+
+    /// A frame as the app draws one: the toolbar, the sidecar's problems, the Annotations panel,
+    /// the capture.
+    fn whole_output(
+        capture: &mut Capture,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
+        capture.poll_navigation();
+        ctx.run_ui(input, |ui| {
+            ui.horizontal_wrapped(|ui| capture.controls(ui, &palette));
+            capture.sidecar_problems(ui);
+            capture.annotation_panel(ui, &palette, true);
+            capture.show(ui, &palette);
+        })
+    }
+
+    /// A frame as `whole_output` draws one. Returns the labelled nodes.
+    fn whole(
+        capture: &mut Capture,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Rect)> {
+        let output = whole_output(capture, ctx, size, events);
+        let nodes = labelled(&output);
+        output.drop_without_applying_deltas();
+        nodes
+    }
+
+    /// `nodes`' labels from the top of the screen, each no-break space a space, as a reader
+    /// hears them.
+    fn heard(nodes: &[(String, egui::Rect)]) -> Vec<String> {
+        let mut nodes = nodes.to_vec();
+        nodes.sort_by(|a, b| {
+            (a.1.top(), a.1.left())
+                .partial_cmp(&(b.1.top(), b.1.left()))
+                .unwrap()
+        });
+        nodes
+            .iter()
+            .map(|(l, _)| l.replace('\u{a0}', " "))
+            .collect()
+    }
+
+    /// Once the catalog is read, the count of what reading the markers left out speaks in the
+    /// status line, and the list heads the Annotations panel: unavailable.tickwave's three, one
+    /// past the length and two naming channels this version can't read; later.bundle.tickwave's
+    /// note of a table a later version holds.
+    #[test]
+    fn what_reading_left_out_is_counted_and_listed() {
+        let cases = [
+            (
+                "unavailable.tickwave",
+                "3 left out of the annotations",
+                &[
+                    "verge/z: starts at or past the length, 100000",
+                    "verge/a: names channel \"V\", which this version can't read",
+                    "verge/b: names channel \"E\", which this version can't read",
+                ][..],
+            ),
+            (
+                "later.bundle.tickwave",
+                "1 left out of the annotations",
+                &[
+                    "the TOML file: \"tickwave-annotations/1.2\" is newer than this reader, \
+                     which leaves out chart",
+                ][..],
+            ),
+        ];
+        for (name, line, listed) in cases {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let size = egui::vec2(1600.0, 900.0);
+            let mut capture = Capture::open(&ctx, fixture(name), None).unwrap();
+            assert_eq!(capture.left_out_line(), None, "{name} before the catalog");
+            catalogued(&mut capture, &ctx, size);
+            assert_eq!(capture.left_out_line().as_deref(), Some(line), "{name}");
+            capture.navigation.open = true;
+            whole(&mut capture, &ctx, size, vec![]);
+            let labels = heard(&whole(&mut capture, &ctx, size, vec![]));
+            let head = labels.iter().position(|l| *l == format!("{line}:"));
+            let head = head.unwrap_or_else(|| panic!("{name}: no head in {labels:?}"));
+            let shown: Vec<&String> = (labels.iter())
+                .filter(|l| listed.contains(&l.as_str()))
+                .collect();
+            assert_eq!(shown, listed, "{name}: {labels:?}");
+            let search = labels.iter().position(|l| l == "Search or enter an ID");
+            assert!(
+                search.is_none_or(|s| s > head),
+                "{name}: the list heads the panel"
+            );
+        }
+    }
+
+    /// A sidecar with three problems opens the capture without it, and lists them under the
+    /// toolbar from the first frame, under the web's lead, a line each, in place of the toolbar's
+    /// one-line notice. Close puts the box away.
+    #[test]
+    fn a_sidecars_problems_are_listed_a_line_each_and_the_box_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("capture.tickwave");
+        fs::copy(fixture("identify-swd.tickwave"), &recording).unwrap();
+        fs::write(
+            Sidecar::adjacent(&recording),
+            format!(
+                r#"format = "tickwave-annotations/1"
+recording_id = "{CONTENT}"
+
+[[annotation]]
+id = "nowhere"
+start = 376800000
+channels = ["NOPE"]
+
+[[annotation]]
+id = "backwards"
+start = 376800000
+end = 376700000
+
+[[annotation]]
+id = "late"
+start = 999999999999
+"#
+            ),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        // The desktop face, whose Close is taller than the lead: the box cut its list off in it.
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        assert_eq!(capture.failure(), None, "no toolbar notice");
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        let labels = heard(&nodes);
+        let lead = (labels.iter())
+            .position(|l| l == PROBLEMS_LEAD)
+            .unwrap_or_else(|| panic!("no lead in {labels:?}"));
+        let problems: Vec<&str> = (labels.iter())
+            .filter(|l| l.starts_with("annotation "))
+            .map(String::as_str)
+            .collect();
+        let three = [
+            "annotation 1: no channel \"NOPE\"",
+            "annotation 2: ends before it starts",
+            "annotation 3: ticks 999999999999 to 999999999999 fall outside the capture, 0..523583100",
+        ];
+        assert_eq!(problems, three, "{labels:?}");
+        let first = labels.iter().position(|l| l.starts_with("annotation "));
+        assert!(
+            first.is_some_and(|f| f > lead),
+            "under the lead: {labels:?}"
+        );
+        // Drawn whole, frames on: AccessKit gives a line the box cuts off too.
+        for _ in 0..3 {
+            whole(&mut capture, &ctx, size, vec![]);
+        }
+        let out = whole_output(&mut capture, &ctx, size, vec![]);
+        let mut drawn = 0;
+        for s in &out.shapes {
+            if let egui::Shape::Text(text) = &s.shape
+                && text.galley.text().starts_with("annotation ")
+            {
+                let bounds = text.visual_bounding_rect();
+                assert!(
+                    s.clip_rect.contains_rect(bounds),
+                    "{:?} cut off: {bounds:?} in {:?}",
+                    text.galley.text(),
+                    s.clip_rect
+                );
+                drawn += 1;
+            }
+        }
+        out.drop_without_applying_deltas();
+        assert_eq!(drawn, 3);
+        for events in click(at(&nodes, "Close").center()) {
+            whole(&mut capture, &ctx, size, events);
+        }
+        let labels = heard(&whole(&mut capture, &ctx, size, vec![]));
+        assert!(!labels.iter().any(|l| l == PROBLEMS_LEAD), "{labels:?}");
+        assert!(
+            !labels.iter().any(|l| l.starts_with("annotation ")),
+            "{labels:?}"
+        );
+    }
+
+    /// A sidecar opened over the capture shown that has problems isn't opened: the capture keeps
+    /// its own annotations, and its box lists the other's problems under "The sidecar has
+    /// problems, so it wasn't opened:", a line each, in place of a one-line error. Close puts the
+    /// box away. A sidecar that opens takes the capture's place.
+    #[test]
+    fn a_sidecar_with_problems_opened_over_a_capture_is_listed_and_not_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = dir.path().join("problems.annotations.toml");
+        fs::write(
+            &sidecar,
+            format!(
+                r#"format = "tickwave-annotations/1"
+recording_id = "{CONTENT}"
+
+[[annotation]]
+id = "nowhere"
+start = 376800000
+channels = ["NOPE"]
+
+[[annotation]]
+id = "backwards"
+start = 376800000
+end = 376700000
+
+[[annotation]]
+id = "late"
+start = 999999999999
+"#
+            ),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let recording = fixture("identify-swd.tickwave");
+        let own = Sidecar::adjacent(&recording);
+        let mut shown = Capture::open(&ctx, recording.clone(), None).unwrap();
+        catalogued(&mut shown, &ctx, size);
+        let mut good = Capture::open(&ctx, recording.clone(), Some(own.clone())).unwrap();
+        assert!(!shown.refuse_sidecar(&mut good), "one that opens");
+        let mut opened = Capture::open(&ctx, recording, Some(sidecar)).unwrap();
+        assert!(shown.refuse_sidecar(&mut opened));
+        let nodes = whole(&mut shown, &ctx, size, vec![]);
+        let labels = heard(&nodes);
+        let lead = (labels.iter())
+            .position(|l| l == REFUSED_LEAD)
+            .unwrap_or_else(|| panic!("no lead in {labels:?}"));
+        assert!(!labels.iter().any(|l| l == PROBLEMS_LEAD), "{labels:?}");
+        let problems: Vec<&str> = (labels.iter())
+            .filter(|l| l.starts_with("annotation "))
+            .map(String::as_str)
+            .collect();
+        let three = [
+            "annotation 1: no channel \"NOPE\"",
+            "annotation 2: ends before it starts",
+            "annotation 3: ticks 999999999999 to 999999999999 fall outside the capture, 0..523583100",
+        ];
+        assert_eq!(problems, three, "{labels:?}");
+        let first = labels.iter().position(|l| l.starts_with("annotation "));
+        assert!(
+            first.is_some_and(|f| f > lead),
+            "under the lead: {labels:?}"
+        );
+        assert_eq!(shown.failure(), None, "no one-line error");
+        assert_eq!(shown.sidecar_path(), Some(own.as_path()));
+        assert_eq!(count(&nodes), "\u{2013} of 16", "its own annotations");
+        for events in click(at(&nodes, "Close").center()) {
+            whole(&mut shown, &ctx, size, events);
+        }
+        let nodes = whole(&mut shown, &ctx, size, vec![]);
+        let labels = heard(&nodes);
+        assert!(!labels.iter().any(|l| l == REFUSED_LEAD), "{labels:?}");
+        assert!(
+            !labels.iter().any(|l| l.starts_with("annotation ")),
+            "{labels:?}"
+        );
+        assert_eq!(count(&nodes), "\u{2013} of 16");
+    }
+
+    /// The Annotations panel shows the annotation picked from its list: its title, its text, and
+    /// its measure with the reading the web's insets give for it (web/e2e/dev.spec.ts and
+    /// site.spec.ts): dpidr-read's rate and line-reset's duration, on identify-swd.
+    #[test]
+    fn the_panel_shows_the_picked_annotations_text_and_measure() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, fixture("identify-swd.tickwave"), None).unwrap();
+        catalogued(&mut capture, &ctx, size);
+        capture.navigation.open = true;
+        whole(&mut capture, &ctx, size, vec![]);
+        let dpidr = "A DP read of DPIDR. The probe drives the request; the target drives the \
+                     acknowledge and the data, 0x6BA02477.";
+        let cases = [
+            (
+                "dpidr-read",
+                "Reading the debug port's ID register",
+                Some(dpidr),
+                "rate of SWCLK: 999.93 kHz mean of 45 periods",
+            ),
+            (
+                "line-reset",
+                "Line reset: SWDIO held high for 51 clocks",
+                None,
+                "duration of SWCLK: 54.644 µs first edge to last",
+            ),
+        ];
+        let select_all = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        for (id, title, text, reading) in cases {
+            // The search field, left of Go: the id typed there leaves the row first in the list.
+            let nodes = whole(&mut capture, &ctx, size, vec![]);
+            let go = at(&nodes, "Go");
+            for events in click(egui::pos2(go.left() - 40.0, go.center().y)) {
+                whole(&mut capture, &ctx, size, events);
+            }
+            whole(&mut capture, &ctx, size, vec![select_all.clone()]);
+            whole(&mut capture, &ctx, size, vec![egui::Event::Text(id.into())]);
+            let nodes = whole(&mut capture, &ctx, size, vec![]);
+            let row = (nodes.iter())
+                .filter(|(l, r)| l == title && r.bottom() <= size.y)
+                .min_by(|a, b| a.1.left().total_cmp(&b.1.left()))
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| panic!("no row {title} in {nodes:?}"));
+            for events in click(row) {
+                whole(&mut capture, &ctx, size, events);
+            }
+            let t = Instant::now();
+            let labels = loop {
+                let labels = heard(&whole(&mut capture, &ctx, size, vec![]));
+                if labels.iter().any(|l| l == reading) {
+                    break labels;
+                }
+                assert!(
+                    t.elapsed() < Duration::from_secs(20),
+                    "{reading} in {labels:?}"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            };
+            assert_eq!(
+                labels.iter().filter(|l| *l == title).count(),
+                2,
+                "row and title"
+            );
+            if let Some(text) = text {
+                assert!(labels.iter().any(|l| l == text), "{text} in {labels:?}");
+            }
+        }
+    }
+
+    /// A measure over a gap sets the gap aside, as the Measurements panel's periods do: on
+    /// middle-gap.tickwave, A's rate from 500 µs to 900 µs, 59 edges and a gap, reads the clock
+    /// `a_gap_in_the_span_is_said` gives the same span.
+    #[test]
+    fn a_measure_over_a_gap_sets_the_gap_aside() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let bare = Capture::open(&ctx, fixture("middle-gap.tickwave"), None).unwrap();
+        let id = bare.viewer.recording(|r| r.content_id()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("capture.tickwave");
+        fs::copy(fixture("middle-gap.tickwave"), &recording).unwrap();
+        fs::write(
+            Sidecar::adjacent(&recording),
+            format!(
+                r#"format = "tickwave-annotations/1"
+recording_id = "{id}"
+
+[[annotation]]
+id = "clock"
+start = 500000
+end = 900000
+label = "A's clock"
+measure = {{ channel = "A", what = "rate" }}
+"#
+            ),
+        )
+        .unwrap();
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        assert_eq!(capture.failure(), None);
+        catalogued(&mut capture, &ctx, size);
+        capture.navigation.open = true;
+        capture.navigation.select_id("clock");
+        let reading = "rate of A: 100.0000 kHz mean of 27 periods";
+        let t = Instant::now();
+        loop {
+            let labels = heard(&whole(&mut capture, &ctx, size, vec![]));
+            if labels.iter().any(|l| l == reading) {
+                break;
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "{reading} in {labels:?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// A measure takes its rising edges from the channel's level at the span's start. SWDIO's
+    /// edges are irregular, so its rising edges' periods are not its falling edges': a rate of
+    /// SWDIO over dpidr-read's span reads the clock the cursor readout gives SWDIO between cursors
+    /// at the span's ends.
+    #[test]
+    fn a_measure_reads_its_rising_edges_from_the_level_at_its_start() {
+        let span = 377_094_557..377_140_560;
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("capture.tickwave");
+        fs::copy(fixture("identify-swd.tickwave"), &recording).unwrap();
+        fs::write(
+            Sidecar::adjacent(&recording),
+            format!(
+                r#"format = "tickwave-annotations/1"
+recording_id = "{CONTENT}"
+
+[[annotation]]
+id = "dio"
+start = {}
+end = {}
+label = "SWDIO's edges"
+measure = {{ channel = "SWDIO", what = "rate" }}
+"#,
+                span.start, span.end
+            ),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        capture.measurements.open = true;
+        capture.cursors.place_at(span.start);
+        capture.cursors.place_at(span.end);
+        let lines = settled(&mut capture, &ctx, size);
+        let swdio = (lines.iter())
+            .find(|l| l.starts_with("SWDIO from A to B"))
+            .unwrap_or_else(|| panic!("no SWDIO periods in {lines:?}"));
+        let (_, clock) = swdio.split_once(" clock ").expect("a clock");
+        let reading = format!("rate of SWDIO: {}", clock.replace('\u{a0}', " "));
+        capture.measurements.open = false;
+        catalogued(&mut capture, &ctx, size);
+        capture.navigation.open = true;
+        capture.navigation.select_id("dio");
+        let t = Instant::now();
+        loop {
+            let labels = heard(&whole(&mut capture, &ctx, size, vec![]));
+            if labels.contains(&reading) {
+                break;
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "{reading} in {labels:?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     /// A decoded item an annotation of the stepper's kind names moves its place there, the kind

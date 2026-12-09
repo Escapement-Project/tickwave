@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use eframe::egui;
 use escapement_tickwave_desktop::{Pending, Stopped};
-use escapement_tickwave_egui::view::format::{annotations::Citation, model::Ratio};
+use escapement_tickwave_egui::view::format::annotations::{Citation, Measure};
+use escapement_tickwave_egui::view::format::model::Ratio;
+use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_time, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
 
@@ -54,6 +56,9 @@ struct Entry {
     kind: Option<String>,
     place: u64,
     target: EntryTarget,
+    text: Option<String>,
+    /// A span's measure, and the span: an alias's comes with its item.
+    measure: Option<(Measure, Range<i64>)>,
 }
 
 enum EntryTarget {
@@ -83,6 +88,23 @@ impl Entry {
         self.decoded()
             .and_then(|alias| alias.annotation.kind.as_deref())
             .or(self.kind.as_deref())
+    }
+
+    fn text(&self) -> Option<&str> {
+        (self.decoded())
+            .and_then(|alias| alias.annotation.text.as_deref())
+            .or(self.text.as_deref())
+    }
+
+    fn measure(&self) -> Option<(&Measure, Range<i64>)> {
+        match self.decoded() {
+            Some(alias) if alias.look == Look::Current => {
+                let a = &alias.annotation;
+                Some((a.measure.as_ref()?, a.start..a.end?))
+            }
+            Some(_) => None,
+            None => (self.measure.as_ref()).map(|(m, span)| (m, span.clone())),
+        }
     }
 
     fn start(&self) -> Option<i64> {
@@ -133,6 +155,8 @@ struct Catalog {
     /// The markers in sidecar order, as the stepper reads them, before the aliases a decode
     /// resolves join them.
     marks: Arc<[Mark]>,
+    /// The annotations reading the markers left out, each with why (`markers_left_out`).
+    left_out: Vec<String>,
     aliases: BTreeMap<String, usize>,
     order: Vec<usize>,
     kinds: BTreeSet<String>,
@@ -167,6 +191,8 @@ impl Catalog {
                         kind: a.kind,
                         place: marker.cursor.arrival,
                         target: EntryTarget::Marker(a.start..a.end.unwrap_or(a.start)),
+                        text: a.text,
+                        measure: a.measure.zip(a.end).map(|(m, end)| (m, a.start..end)),
                     });
                 }
                 after = page.next;
@@ -199,8 +225,11 @@ impl Catalog {
                         citation: alias.citation,
                         decoded: None,
                     },
+                    text: alias.text,
+                    measure: None,
                 });
             }
+            catalog.left_out = r.markers_left_out().to_vec();
             catalog.reindex();
             Ok(catalog)
         })
@@ -341,6 +370,58 @@ impl Navigation {
             markers: Arc::clone(&catalog.marks),
             aliases,
         })
+    }
+
+    /// The annotations reading the markers left out, each with why; none until the catalog is
+    /// read.
+    pub fn left_out(&self) -> &[String] {
+        match &self.list {
+            List::Ready(catalog) => &catalog.left_out,
+            _ => &[],
+        }
+    }
+
+    /// The annotation picked in the panel, shown by the stepper or clicked in the lane.
+    pub fn selected(&self) -> Option<Selected<'_>> {
+        let List::Ready(catalog) = &self.list else {
+            return None;
+        };
+        let entry = catalog.entries.get(self.selected?)?;
+        Some(Selected {
+            id: &entry.id,
+            title: entry.title(),
+            text: entry.text(),
+            measure: entry.measure(),
+        })
+    }
+
+    /// Selects the annotation `id` in the panel's list, and brings its row into view.
+    pub fn select_id(&mut self, id: &str) {
+        let List::Ready(catalog) = &self.list else {
+            return;
+        };
+        if let Some(index) = catalog.entries.iter().position(|e| e.id == id) {
+            self.select(index);
+            self.scroll_to = Some(index);
+        }
+    }
+
+    /// The left-out list at the head of the panel, its height bounded.
+    pub fn left_out_ui(&self, ui: &mut egui::Ui) {
+        let left = self.left_out();
+        if left.is_empty() {
+            return;
+        }
+        ui.label(format!("{}:", left_out_words(left.len())));
+        egui::ScrollArea::vertical()
+            .id_salt("left out")
+            .max_height(LEFT_OUT_HEIGHT)
+            .min_scrolled_height(LEFT_OUT_HEIGHT)
+            .show(ui, |ui| {
+                for line in left {
+                    ui.label(line);
+                }
+            });
     }
 
     pub fn locate(&mut self, id: &str) -> Option<Result<Destination, String>> {
@@ -523,6 +604,23 @@ impl Navigation {
     }
 }
 
+/// The most of the panel's height the left-out list takes; past it, it scrolls.
+const LEFT_OUT_HEIGHT: f32 = 64.0;
+
+/// "3 left out of the annotations", the count thousands separated: one form for one and for
+/// many, as the list holds later versions' notes as well as annotations.
+pub fn left_out_words(n: usize) -> String {
+    format!("{} left out of the annotations", format_count(n as i64))
+}
+
+/// What `Navigation::selected` gives.
+pub struct Selected<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub text: Option<&'a str>,
+    pub measure: Option<(&'a Measure, Range<i64>)>,
+}
+
 /// What `Navigation::marks` gives.
 pub struct Marks {
     pub markers: Arc<[Mark]>,
@@ -552,6 +650,8 @@ mod tests {
                 kind: Some("transfer".into()),
                 place: index as u64,
                 target: EntryTarget::Marker(tick..tick),
+                text: None,
+                measure: None,
             });
         }
         let citation = "wire/transfer/100";
@@ -566,6 +666,8 @@ mod tests {
                 citation: citation.into(),
                 decoded: None,
             },
+            text: None,
+            measure: None,
         });
         catalog.reindex();
         assert_eq!(catalog.order, [0, 1, 2]);

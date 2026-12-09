@@ -35,11 +35,11 @@ pub struct Measurements {
 
 /// A read of the recording off the frame: the ask it answers or is under way for, its job, and
 /// its answer. A newer ask overtakes it.
-struct Read<Q, A> {
+pub(crate) struct Read<Q, A> {
     asked: Option<Q>,
     job: Option<Pending<A>>,
-    answer: Option<A>,
-    problem: Option<String>,
+    pub(crate) answer: Option<A>,
+    pub(crate) problem: Option<String>,
 }
 
 impl<Q, A> Default for Read<Q, A> {
@@ -57,7 +57,7 @@ impl<Q: Clone + PartialEq + Send + 'static, A: Send + 'static> Read<Q, A> {
     /// Asks `ask`. The same ask keeps its job or its answer; another drops them, cancels the job
     /// under way and starts its own once that has stopped, so one reader at a time reads the file
     /// however fast the asks change.
-    fn ask(
+    pub(crate) fn ask(
         &mut self,
         ctx: &egui::Context,
         viewer: &Arc<Viewer>,

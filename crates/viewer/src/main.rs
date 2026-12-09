@@ -299,6 +299,13 @@ impl App {
     }
 }
 
+/// Whether a capture that finished opening takes the shown one's place. One read `over` the
+/// shown capture with a sidecar Open annotations chose doesn't where the sidecar has problems:
+/// the shown capture keeps its annotations and lists them (`Capture::refuse_sidecar`).
+fn takes_place(shown: Option<&mut Capture>, opened: &mut Capture, over: bool) -> bool {
+    !(over && shown.is_some_and(|shown| shown.refuse_sidecar(opened)))
+}
+
 fn write_export(path: &Path, text: &str) -> io::Result<()> {
     stage(path, text)?.persist(path)?;
     Ok(())
@@ -343,17 +350,17 @@ impl eframe::App for App {
             Some(Err(Stopped)) => Err("The file reader stopped".into()),
         };
         match result {
-            Ok(capture) => {
-                if opening.replace_annotations
-                    && let Some(error) = capture.annotation_failure()
-                {
-                    self.error = Some(error);
+            Ok(mut capture) => {
+                if !takes_place(
+                    self.capture.as_mut(),
+                    &mut capture,
+                    opening.replace_annotations,
+                ) {
                     self.opening = None;
                     return;
                 }
                 let name = filename(&capture.path);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{name} · {TITLE}")));
-                let mut capture = capture;
                 capture.keep_fitted(self.settings.keep_values_fitted);
                 self.capture = Some(capture);
             }
@@ -453,9 +460,16 @@ impl eframe::App for App {
                     } else if let Some(notice) = &self.notice {
                         ui.add(egui::Label::new(notice).truncate())
                             .on_hover_text(notice);
+                    } else if let Some(left) =
+                        self.capture.as_ref().and_then(Capture::left_out_line)
+                    {
+                        ui.add(egui::Label::new(left).truncate());
                     }
                 });
             });
+        if let Some(capture) = &mut self.capture {
+            capture.sidecar_problems(ui);
+        }
         if idle && self.editor.is_none() {
             if let Some(path) = dropped {
                 self.open(&ctx, path, None, OpenAt::default());
@@ -468,7 +482,7 @@ impl eframe::App for App {
         let idle = self.opening.is_none() && self.dialog.is_none();
 
         if let Some(capture) = &mut self.capture
-            && capture.annotation_panel(ui, idle && self.editor.is_none())
+            && capture.annotation_panel(ui, &self.palettes[theme], idle && self.editor.is_none())
         {
             self.editor = Some(capture.edit_annotations(&ctx));
             self.notice = None;
@@ -557,6 +571,36 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A capture read with a sidecar Open annotations chose over the shown one takes its place
+    /// where the sidecar opened, and not where it has problems; a capture opened afresh always
+    /// does.
+    #[test]
+    fn a_sidecar_with_problems_opened_over_a_capture_leaves_it_shown() {
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let recording = fixtures.join("identify-swd.tickwave");
+        let dir = tempfile::tempdir().unwrap();
+        let problems = dir.path().join("problems.annotations.toml");
+        std::fs::write(
+            &problems,
+            "format = \"tickwave-annotations/1\"\n\n[[annotation]]\nid = \"late\"\nstart = 999999999999\n",
+        )
+        .unwrap();
+        let ctx = Context::default();
+        let open =
+            |sidecar: Option<PathBuf>| Capture::open(&ctx, recording.clone(), sidecar).unwrap();
+        let mut shown = open(None);
+        let mut good = open(Some(fixtures.join("identify-swd.annotations.toml")));
+        assert!(takes_place(Some(&mut shown), &mut good, true));
+        let mut bad = open(Some(problems.clone()));
+        assert!(
+            takes_place(Some(&mut shown), &mut bad, false),
+            "opened afresh"
+        );
+        let mut bad = open(Some(problems));
+        assert!(takes_place(None, &mut bad, true), "nothing shown");
+        assert!(!takes_place(Some(&mut shown), &mut bad, true));
+    }
 
     #[test]
     fn the_icon_decodes() {
