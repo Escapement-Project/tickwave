@@ -114,7 +114,7 @@ cargo build --locked --release -p escapement-tickwave-viewer
 target/release/tickwave-viewer web/fixtures/energy.tickwave
 ```
 
-Start without a path to open a capture from the window. Drop a file onto the window or use Open
+Start without a path to open a capture from the window. Drop a file onto the window or use Open…
 (Ctrl+O). The window wears day or night as the desktop is set, or as you choose in the toolbar's
 last menu, which it keeps across launches. It holds still when the desktop asks for reduced motion.
 Use Channels to show or hide analog traces, derived traces and digital lanes. The rows share a time
@@ -172,65 +172,34 @@ leave them out. A figure still being read shows "…". The panel stays as tall a
 made it until you close the capture, up to almost half the window, and scrolls past that. Copy,
 beside Clear, copies every line the readout shows.
 
-The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the
-capture, including its JSONL files and stored starting view. Use Open annotations or
-`tickwave-viewer --annotations notes.toml capture.tickwave` to choose another sidecar.
-A sidecar with problems doesn't stop the capture opening: it opens without the sidecar, and a
-box under the toolbar lists each problem on a line of its own until you close it. A sidecar with
-problems that you open over a capture already shown isn't opened: the capture keeps its
-annotations, and the same box lists the problems. Anything reading the annotations leaves out,
-such as an annotation past the end of the recording, one on a channel this version can't read, or
-a table from a newer version of the format, is counted at the end of the toolbar when nothing else
-shows there, as "3 left out of the annotations", and listed at the top of the Annotations panel.
+The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the capture,
+including its JSONL files and stored starting view. Use Open annotations… or
+`tickwave-viewer --annotations notes.toml capture.tickwave` to choose another sidecar. A sidecar
+with problems doesn't stop the capture opening: it opens without the sidecar, and a box under the
+toolbar lists each problem on a line of its own until you close it. A sidecar with problems that
+you open over a capture already shown isn't opened: the capture keeps its annotations, and the
+same box lists the problems.
 
-Choose Edit to open the editor beside the plot, where you add, change, move or delete
-hand-written notes; Edit again closes it, and the plot stays in use meanwhile. Under the form, a
-list holds every annotation in the sidecar's order, the hand-written ones first, each with its
-times and, for an alias, the annotation it names, or for a generated one, where it comes from and
-the alias that names it. Click a row, or a note in the lane, to show it in the form; a row's click
-shows it in the plot too. Generated annotations are read-only there: ⋯ → Name it starts an alias
-of one, its label, kind and text shown faintly in the empty fields until you write your own. ↑ and
-↓ beside a hand-written row move it in the file. If the form has changes you haven't applied when
-you pick another annotation, the editor asks whether to apply them, discard them or keep editing.
+The annotations on the channels shown sit in a lane over the first row, as in the web viewer: a
+span as a bracket and a point as a tick, each labelled where its label fits. Where the lane has no
+room for every note in the window, the names column beside it says how many it left out, such as
+"37 more". Point at a note for its time and its words. Click it to show it: the window moves to
+it, and the note is drawn in full ink with its bounds ruled across the rows.
 
-New annotation takes the span you selected on the waveform, or a point at cursor A, so select a
-span or place A first; ⋯ → Take the selection puts a new span in the form. Use Reference to name a
-generated annotation or a decoded citation. An alias takes its span and channels from what it
-names, so those fields are off. Channels lists the capture's channels, filtered as you type, and
-says "Every channel", the channel's name or how many. Kind offers the kinds the sidecar already
-uses that match what you type. Each edit you apply shows in the plot at once, before any save, and
-the lane of notes stays while the editor is open, saying so where no note lies on the channels
-shown. Save sidecar writes the active TOML, or creates one beside the capture, and the view stays
-where it is. Discard changes puts the sidecar back as it was last saved, its decoders too. The
-line under the editor's title says whether the sidecar is saved: "New sidecar, not saved yet",
-"Changes not saved", or "Saved" and its name. With the editor closed, the toolbar says the same
-while there are changes not saved. Closing the window, Open…, Open annotations… or dropping a
-file asks first while there are changes not saved. Save a copy can write the sidecar with its
-included files or make a new `.tickwave` capture with the sidecar built in.
-
-Decoder settings from the active sidecar open with the capture. Use Decoders to add an
-analysis. A decoder you add, change or remove goes into the sidecar's `[[decode]]` tables, read
-first if the editor hasn't read it, as a change not saved; where the sidecar can't take it, as
-with a `decode = [...]` array written inline, the line under the editor's title says why, and so
-does the toolbar with the editor closed, and the change stays in the view only. Where the
-capture's decode record doesn't give an analysis, a line above the plot says
-which one decodes from the start, how far it has come and why; point at it for the record's own
-words. Select a decoded item in its track to inspect it in the Selected, List and Text panel.
-Double-click it to zoom to it.
-Choose A to B in List to see decoded items between the cursors.
-Each tab's menu can save the same data it copies. List and Text save TSV files, and
-Selected saves the item's details and citation as text.
-
-The stepper after View steps through the annotations of one kind. Choose the kind in its menu,
+The stepper after View steps through the annotations of one kind. Choose the kind in its dropdown,
 and ‹ and › go to the one before and the one after. The count between them says where you are,
 such as 3 of 16. Click a note in the lane, or pick one in the Annotations panel, and the stepper
-moves to it and its kind. Decoded aliases join the steps at their places. Select a decoded item
-that an annotation of the stepper's kind names, and the stepper moves to that annotation.
-Otherwise it takes the item's kind, and ‹ and › step through the decoded items of that kind.
+moves to it and its kind. Decoded aliases join the steps at their places. Select a decoded item that
+an annotation of the stepper's kind names, and the stepper moves to that annotation. Otherwise it
+takes the item's kind, and ‹ and › step through the decoded items of that kind.
 
-Open Annotations to search by label or ID. Select a row to jump to it. The panel shows the
-selected annotation's text, and its measure with the reading, such as the rate of a clock over the
-annotation's span. Enter an exact annotation ID or decoded citation and choose Go to open it.
+Open Annotations to search by label or ID, or to list one kind. Select a row to jump to it. Beside
+the list, the panel shows the selected annotation's text, and its measure with the reading, such
+as the rate of a clock over the annotation's span. Enter an exact annotation ID or decoded citation
+and choose Go to open it. Anything reading the annotations leaves out, such as an annotation past
+the end of the recording, one on a channel this version can't read, or a table from a newer version
+of the format, is listed at the top of the panel. The toolbar counts it at its end too, when
+nothing else shows there, as "3 left out of the annotations".
 
 ```sh
 tickwave-viewer --at first-read capture.tickwave
@@ -239,6 +208,48 @@ tickwave-viewer --window '377.09 ms..377.25 ms' capture.tickwave
 
 The window accepts ticks or times with units. Give both options to open the target in that
 window.
+
+Choose Edit to open the editor beside the plot, where you add, change, move or delete
+hand-written notes; Edit again closes it, and the plot stays in use meanwhile. Its head names the
+sidecar's file and says whether it is saved: "New sidecar, not saved yet", "Changes not saved", or
+"Saved" and the file's name. Under the form, a list holds every annotation in the sidecar's order,
+the hand-written ones first. Each row gives what an alias names, and the annotation's times unless
+it is an alias of a decoded item; a generated annotation's says where it comes from and the alias
+that names it. Click a row, or a note in the lane, to show it in the form; a row's click shows it in
+the plot too. ↑ and ↓ beside a hand-written row move it in the file. Generated annotations are
+read-only there: ⋯ → Name it starts an alias of one, its label, kind and text shown faintly in the
+empty fields until you write your own. If the form has changes you haven't applied when you pick
+another annotation, the editor asks whether to apply them, discard them or keep editing.
+
+New annotation takes the span you selected on the waveform, or a point at cursor A, so select a
+span or place A first. ⋯ → Take the selection does the same for the annotation in the form. Use
+Reference to name a generated annotation or a decoded citation. An alias takes its span and
+channels from what it names, so those fields are off. Channels lists the capture's channels,
+filtered as you type, and says "Every channel", the channel's name or how many. Kind offers the
+kinds the sidecar already uses that match what you type. Each edit you apply shows at once in the
+plot, the stepper and the Annotations panel, before any save. While the editor is open the lane
+stays over the first row, and where no annotation lies on the channels shown anywhere in the
+recording it says "No annotations on the channels shown". Save sidecar writes the active TOML, or
+creates one beside the capture, and the view stays where it is. Discard changes… puts the sidecar
+back as it was last saved, its decoders too. With the editor closed, the toolbar gives the editor's
+words while there are changes not saved. Closing the window, Open…, Open annotations… or dropping a
+file asks first while there are changes not saved. Save a copy can write the sidecar with its
+included files or make a new `.tickwave` capture with the sidecar built in.
+
+Decoder settings from the active sidecar open with the capture. To add an analysis, choose
+Decoders, then Add decoder…; with nothing decoded yet, the same press starts decoding. A decoder
+you add, change, move or remove goes into the sidecar's `[[decode]]` tables as a change not saved,
+the sidecar read first if the editor hasn't read it. Where the sidecar can't take it, as with a
+`decode = [...]` array written inline, the editor's head says why, and so does the toolbar with the
+editor closed, and the change stays in the view only. Where the capture's decode record doesn't
+give an analysis, a line above the plot says which one decodes from the start, how far it has come
+and why; point at it for the record's own words.
+
+Select a decoded item in its track to inspect it in the Selected, List and Text panel, and
+double-click it to zoom to it. Choose A to B in List to see decoded items between the cursors. Each
+tab's ⋯ menu can save what it copies, in a file named after the analysis: the List's rows as TSV,
+such as `swd.tsv`, the Text's lines as `mem.txt`, and the selected item's details and citation as
+`swd-item.txt`.
 
 With the CLI installed, run `tickwave open --native capture.tickwave`. Place
 `tickwave-viewer` beside `tickwave` or on PATH. The launcher works with any CLI build,
