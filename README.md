@@ -184,20 +184,36 @@ a table from a newer version of the format, is counted at the end of the toolbar
 shows there, as "3 left out of the annotations", and listed at the top of the Annotations panel.
 
 Choose Edit to open the editor beside the plot, where you add, change, move or delete
-hand-written notes; Edit again closes it, and the plot stays in use meanwhile. New annotation
-takes the span you selected on the waveform, or a point at cursor A, so select a span or place A
-first. Use Reference to name a generated annotation or a decoded citation. Each edit you apply
-shows in the plot at once, before any save, and the lane of notes stays while the editor is open,
-saying so where no note lies on the channels shown. Save sidecar writes the active TOML, or creates one
-beside the capture, and the view stays where it is. Discard changes puts the sidecar back as it
-was last saved. The line under the editor's title says whether the sidecar is saved: "New
-sidecar, not saved yet", "Changes not saved", or "Saved" and its name. With the editor closed,
-the toolbar says the same while there are changes not saved. Until they're saved or discarded,
-Open…, Open annotations… and dropping a file are off. Save a copy can write the sidecar with its
+hand-written notes; Edit again closes it, and the plot stays in use meanwhile. Under the form, a
+list holds every annotation in the sidecar's order, the hand-written ones first, each with its
+times and, for an alias, the annotation it names, or for a generated one, where it comes from and
+the alias that names it. Click a row, or a note in the lane, to show it in the form; a row's click
+shows it in the plot too. Generated annotations are read-only there: ⋯ → Name it starts an alias
+of one, its label, kind and text shown faintly in the empty fields until you write your own. ↑ and
+↓ beside a hand-written row move it in the file. If the form has changes you haven't applied when
+you pick another annotation, the editor asks whether to apply them, discard them or keep editing.
+
+New annotation takes the span you selected on the waveform, or a point at cursor A, so select a
+span or place A first; ⋯ → Take the selection puts a new span in the form. Use Reference to name a
+generated annotation or a decoded citation. An alias takes its span and channels from what it
+names, so those fields are off. Channels lists the capture's channels, filtered as you type, and
+says "Every channel", the channel's name or how many. Kind offers the kinds the sidecar already
+uses that match what you type. Each edit you apply shows in the plot at once, before any save, and
+the lane of notes stays while the editor is open, saying so where no note lies on the channels
+shown. Save sidecar writes the active TOML, or creates one beside the capture, and the view stays
+where it is. Discard changes puts the sidecar back as it was last saved, its decoders too. The
+line under the editor's title says whether the sidecar is saved: "New sidecar, not saved yet",
+"Changes not saved", or "Saved" and its name. With the editor closed, the toolbar says the same
+while there are changes not saved. Closing the window, Open…, Open annotations… or dropping a
+file asks first while there are changes not saved. Save a copy can write the sidecar with its
 included files or make a new `.tickwave` capture with the sidecar built in.
 
 Decoder settings from the active sidecar open with the capture. Use Decoders to add an
-analysis. Where the capture's decode record doesn't give an analysis, a line above the plot says
+analysis. A decoder you add, change or remove goes into the sidecar's `[[decode]]` tables, read
+first if the editor hasn't read it, as a change not saved; where the sidecar can't take it, as
+with a `decode = [...]` array written inline, the line under the editor's title says why, and so
+does the toolbar with the editor closed, and the change stays in the view only. Where the
+capture's decode record doesn't give an analysis, a line above the plot says
 which one decodes from the start, how far it has come and why; point at it for the record's own
 words. Select a decoded item in its track to inspect it in the Selected, List and Text panel.
 Double-click it to zoom to it.

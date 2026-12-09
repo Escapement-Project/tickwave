@@ -633,6 +633,11 @@ each port on the channel of its name, and the clock that no channel is named for
 clearly the most edges; one added that is there already is refused, saying so. A track added later
 lies right under the one it reads.
 
+The filtered list is yours to use behind a button of your own, from `panel::pick`: `pick` draws
+the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is
+typed, each a checkbox where the list takes several at once. It gives the place of the choice taken
+that frame.
+
 A track's name opens its analysis's form, which says the decoder and what it reads; what it takes
 from the decode record, in plain words with the worker's on hover, wrapped where the dialog is
 narrow; what it has decoded, or while it has decoded nothing, why where its channels tell: two
