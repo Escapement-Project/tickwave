@@ -175,6 +175,13 @@ beside Clear, copies every line the readout shows.
 The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the
 capture, including its JSONL files and stored starting view. Use Open annotations or
 `tickwave-viewer --annotations notes.toml capture.tickwave` to choose another sidecar.
+A sidecar with problems doesn't stop the capture opening: it opens without the sidecar, and a
+box under the toolbar lists each problem on a line of its own until you close it. A sidecar with
+problems that you open over a capture already shown isn't opened: the capture keeps its
+annotations, and the same box lists the problems. Anything reading the annotations leaves out,
+such as an annotation past the end of the recording, one on a channel this version can't read, or
+a table from a newer version of the format, is counted at the end of the toolbar when nothing else
+shows there, as "3 left out of the annotations", and listed at the top of the Annotations panel.
 
 Open Annotations and choose Edit annotations to add, change, move or delete hand-written notes.
 Select a span on the waveform before opening the editor to use it for a new annotation.
@@ -192,9 +199,16 @@ Choose A to B in List to see decoded items between the cursors.
 Each tab's menu can save the same data it copies. List and Text save TSV files, and
 Selected saves the item's details and citation as text.
 
-Open Annotations to search by label or ID. Select a row to jump to it, and use Previous
-and Next to step through annotations of the same kind. Decoded aliases join that order
-once they resolve. Enter an exact annotation ID or decoded citation and choose Go to open it.
+The stepper after View steps through the annotations of one kind. Choose the kind in its menu,
+and ‹ and › go to the one before and the one after. The count between them says where you are,
+such as 3 of 16. Click a note in the lane, or pick one in the Annotations panel, and the stepper
+moves to it and its kind. Decoded aliases join the steps at their places. Select a decoded item
+that an annotation of the stepper's kind names, and the stepper moves to that annotation.
+Otherwise it takes the item's kind, and ‹ and › step through the decoded items of that kind.
+
+Open Annotations to search by label or ID. Select a row to jump to it. The panel shows the
+selected annotation's text, and its measure with the reading, such as the rate of a clock over the
+annotation's span. Enter an exact annotation ID or decoded citation and choose Go to open it.
 
 ```sh
 tickwave-viewer --at first-read capture.tickwave
