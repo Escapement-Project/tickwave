@@ -1757,6 +1757,152 @@ fn the_tab_row_is_one_tab_stop_its_arrows_choose_a_tab() {
     assert_eq!(tabs, 1, "{stops:?}");
 }
 
+/// The List is one Tab stop, however many rows it shows. Its keys move its active row as the web
+/// view's do, and Enter selects it: ↓ ↓ from none selected reaches the second row; from the
+/// selected item's row where none is active; a page the rows it shows whole less one; Home End the
+/// first and last; held at either end. A click on a row selects it and gives the List the keys.
+#[test]
+fn the_lists_keys_move_its_active_row_and_enter_selects_it() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT as _, Queryable};
+    use escapement_tickwave_egui::panel::Tab;
+    let (decoded, map, _) = decode(&fixture());
+    let t = transfers(&decoded);
+    // The List's rows: the analysis's items in id order, every kind shown.
+    let rows: Vec<Id> = decoded[0].store.items().keys().copied().collect();
+    let last = rows.len() - 1;
+    let mut h = panel(&decoded, 0, t[0], map, &fixture());
+    h.state_mut().selected = None;
+    h.state_mut().tab = Tab::List;
+    h.run();
+    // The rows the list box shows whole, by their nodes.
+    let boxed = h.get_by_role(Role::ListBox).rect();
+    let whole = (h.query_all_by_role(Role::ListBoxOption))
+        .filter(|n| boxed.contains_rect(n.rect()))
+        .count();
+    assert!(whole > 3, "{whole}");
+    h.get_by_role(Role::ListBox).focus();
+    h.run();
+    let stops = tab_stops(&mut h);
+    let of = |role: Role| stops.iter().filter(|(r, _)| *r == role).count();
+    let one = (of(Role::ListBox), of(Role::ListBoxOption));
+    assert_eq!(one, (1, 0), "one Tab stop: {stops:?}");
+    let keys = |h: &mut Harness<'_, PanelState>, keys: &[egui::Key]| {
+        for &k in keys.iter().chain([&egui::Key::Enter]) {
+            h.key_press(k);
+            h.run();
+        }
+        let s = h.state().selected;
+        rows.iter().position(|&id| s == Some((0, id)))
+    };
+    use egui::Key::{ArrowDown, ArrowUp, End, Home, PageDown, PageUp};
+    assert_eq!(keys(&mut h, &[ArrowDown, ArrowDown]), Some(1), "from none");
+    assert_eq!(keys(&mut h, &[PageDown]), Some(1 + whole - 1), "a page");
+    assert_eq!(keys(&mut h, &[PageUp]), Some(1), "a page back");
+    assert_eq!(
+        keys(&mut h, &[ArrowUp, ArrowUp, ArrowUp]),
+        Some(0),
+        "held at the first"
+    );
+    assert_eq!(
+        keys(&mut h, &[End, ArrowDown, PageDown]),
+        Some(last),
+        "held at the last"
+    );
+    assert_eq!(keys(&mut h, &[Home]), Some(0));
+    // ↑ from none to the first.
+    let mut h = panel(&decoded, 0, t[0], map, &fixture());
+    h.state_mut().selected = None;
+    h.state_mut().tab = Tab::List;
+    h.run();
+    h.get_by_role(Role::ListBox).focus();
+    h.run();
+    assert_eq!(keys(&mut h, &[ArrowUp]), Some(0), "↑ from none");
+    // From the selected item's row, where none is active.
+    let mut h = panel(&decoded, 0, t[0], map, &fixture());
+    h.state_mut().selected = Some((0, rows[5]));
+    h.state_mut().tab = Tab::List;
+    h.run();
+    h.get_by_role(Role::ListBox).focus();
+    h.run();
+    assert_eq!(keys(&mut h, &[ArrowDown]), Some(6), "from the selected row");
+    // A click on a row selects it and gives the List the keys, which go on from it. Its focus
+    // reads as the row's, the List's active one.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(focused(&h), None);
+    let row = h.get_all_by_role(Role::ListBoxOption).nth(3).unwrap();
+    let label = row.accesskit_node().label().unwrap();
+    row.click();
+    h.run();
+    let at = (rows.iter())
+        .position(|&id| h.state().selected == Some((0, id)))
+        .expect("a row selected");
+    assert_eq!(
+        focused(&h),
+        Some((Role::ListBoxOption, label)),
+        "the List has the keys"
+    );
+    assert_eq!(
+        keys(&mut h, &[ArrowDown]),
+        Some(at + 1),
+        "on from the clicked row"
+    );
+}
+
+/// The Text is one Tab stop, its lines none, and its keys scroll it.
+#[test]
+fn the_text_is_one_tab_stop_its_keys_scroll_it() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT as _, Queryable};
+    use escapement_tickwave_egui::panel::Tab;
+    let byte = |b: u8| Value::Word {
+        value: u64::from(b),
+        bits: 8,
+    };
+    // A hundred lines, more than the panel shows, and a last.
+    let text: Vec<Value> = ((0..100).flat_map(|k| [byte(b'0' + (k % 10) as u8), byte(b'\n')]))
+        .chain([byte(b'z'), byte(b'\n')])
+        .collect();
+    let ty = escapement_tickwave_decode::FieldType::Word { bits: 8 };
+    let decoded = vec![text_decoded("uart", ty, text)];
+    let items: Vec<_> = decoded[0].store.items().values().cloned().collect();
+    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+    let mut h = panel(&decoded, 0, &items[0], map, &fixture());
+    h.state_mut().tab = Tab::Text;
+    h.run();
+    h.get_by_label("Lines").focus();
+    h.run();
+    let stops = tab_stops(&mut h);
+    let region = |s: &(Role, String)| s.0 == Role::ScrollView;
+    assert_eq!(stops.iter().filter(|s| region(s)).count(), 1, "{stops:?}");
+    assert!(
+        stops.iter().all(|s| !s.1.contains("\\n")),
+        "no line a stop: {stops:?}"
+    );
+    let first = |h: &Harness<'_, PanelState>| {
+        let lines = h.query_all_by_role(Role::Button).filter(|n| {
+            n.accesskit_node()
+                .label()
+                .is_some_and(|l| l.ends_with("\\n"))
+        });
+        lines.map(|n| n.rect().top()).fold(f32::INFINITY, f32::min)
+    };
+    h.get_by_role(Role::ScrollView).focus();
+    h.run();
+    let before = first(&h);
+    h.key_press(egui::Key::PageDown);
+    h.run();
+    let paged = first(&h);
+    h.key_press(egui::Key::End);
+    h.run();
+    h.get_by_label_contains("z\\n");
+    h.key_press(egui::Key::Home);
+    h.run();
+    assert_eq!(first(&h), before, "back at the top");
+    assert!(paged != before, "a page down");
+}
+
 /// An export is named after its analysis's id, as the web view's downloads are: the List's rows
 /// `<id>.tsv`, the Text's lines `<id>.txt`, the selected item `<id>-item.txt`. Where no id names
 /// the analysis: `items.tsv`, `text.txt` and `item.txt`.

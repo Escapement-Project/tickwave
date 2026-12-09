@@ -1979,10 +1979,12 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     );
 }
 
-/// Escape in the panel gives the plot the focus, as the web view's does, from a tab. With a menu of
-/// the panel's open, it closes the menu alone.
+/// Escape in the panel gives the plot the focus, as the web view's does: from a tab, and from the
+/// List with a row clicked. With a menu of the panel's open, it closes the menu alone.
 #[test]
 fn escape_in_the_panel_gives_the_plot_the_focus() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT as _, by};
     let rec = open();
     let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
     let window = transfers[0].1.start - 10_000..transfers[2].1.end + 10_000;
@@ -2000,6 +2002,16 @@ fn escape_in_the_panel_gives_the_plot_the_focus() {
     assert!(plot(&h), "from a tab");
     h.get_by_label("List").click();
     h.run_steps(2);
+    let row = h.get_all_by_role(Role::ListBoxOption).next().unwrap();
+    row.click();
+    h.run_steps(2);
+    let focused = h.query(by().predicate(|n| n.is_focused()));
+    assert_eq!(
+        focused.map(|n| n.accesskit_node().role()),
+        Some(Role::ListBoxOption)
+    );
+    escape(&mut h);
+    assert!(plot(&h), "from the List");
     // The List's menu, opened from the keys: Escape closes it, and the plot is left alone.
     let panel = h.get_by_label("List").rect();
     let more = (h.get_all_by_label("⋯"))
