@@ -73,7 +73,7 @@ use escapement_tickwave_view::readouts::format_interval;
 use crate::decode::Step;
 use crate::palette::Palette;
 
-pub(crate) mod pick;
+pub mod pick;
 
 pub use escapement_tickwave_present::{LINE_AT_MOST, READ_AT_MOST};
 

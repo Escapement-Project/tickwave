@@ -1,8 +1,8 @@
 //! A list of choices filtered as the reader types, ranked as the browser's lists rank theirs
 //! (`present::rank`): the List's kinds, behind a button that opens it, and the decoder dialog's add
-//! list, in place. The field takes the focus as the list opens; the arrows light a choice and Enter
-//! takes it. A button's list closes on Escape or a press off it, and one of several choices at once
-//! stays open as each is taken.
+//! list, in place. A host shows one behind a button of its own with `pick`. The field takes the
+//! focus as the list opens; the arrows light a choice and Enter takes it. A button's list closes on
+//! Escape or a press off it, and one of several choices at once stays open as each is taken.
 
 use egui::text::LayoutJob;
 use egui::{
@@ -14,10 +14,34 @@ use crate::palette::Palette;
 
 /// A choice in a filtered list: its words, whether it is ticked in a list of several choices at
 /// once, and words beside it.
-pub(crate) struct Choice<'a> {
-    pub label: &'a str,
-    pub ticked: Option<bool>,
-    pub hint: Option<&'a str>,
+#[non_exhaustive]
+pub struct Choice<'a> {
+    pub(crate) label: &'a str,
+    pub(crate) ticked: Option<bool>,
+    pub(crate) hint: Option<&'a str>,
+}
+
+impl<'a> Choice<'a> {
+    /// A choice that says `label`, taken as the list closes.
+    pub fn new(label: &'a str) -> Self {
+        Self {
+            label,
+            ticked: None,
+            hint: None,
+        }
+    }
+
+    /// A checkbox, ticked where `on`: a choice in a list of several choices at once.
+    pub fn ticked(mut self, on: bool) -> Self {
+        self.ticked = Some(on);
+        self
+    }
+
+    /// Words beside the choice, in the secondary ink.
+    pub fn hint(mut self, hint: &'a str) -> Self {
+        self.hint = Some(hint);
+        self
+    }
 }
 
 /// What a filtered list keeps between frames: what is typed in its field, and the choice lit.
@@ -31,24 +55,66 @@ struct Typed {
 const WIDTH: f32 = 260.0;
 
 /// What a filtered list shows and how it takes a choice.
-pub(crate) struct Pick<'a> {
+#[non_exhaustive]
+pub struct Pick<'a> {
     /// What it keeps between frames is kept under it.
-    pub id: Id,
+    pub(crate) id: Id,
     /// The button's words, and the least width it keeps, so it holds its place as they change.
-    pub text: RichText,
-    pub width: f32,
+    pub(crate) text: RichText,
+    pub(crate) width: f32,
     /// The field's hint, which names the list.
-    pub name: &'a str,
-    pub choices: &'a [Choice<'a>],
+    pub(crate) name: &'a str,
+    pub(crate) choices: &'a [Choice<'a>],
     /// With nothing typed, the choices at these places lead, in this order.
-    pub first: &'a [usize],
+    pub(crate) first: &'a [usize],
     /// The list stays open as a choice is taken, for several at once.
-    pub multi: bool,
+    pub(crate) multi: bool,
+}
+
+impl<'a> Pick<'a> {
+    /// A list of `choices` behind a button that says `text`, its field's hint `name`, keeping
+    /// what is typed and lit under `id` between frames. The button is as wide as its words; one
+    /// choice is taken at a time, the list closing as it is.
+    pub fn new(
+        id: Id,
+        text: impl Into<RichText>,
+        name: &'a str,
+        choices: &'a [Choice<'a>],
+    ) -> Self {
+        Self {
+            id,
+            text: text.into(),
+            width: 0.0,
+            name,
+            choices,
+            first: &[],
+            multi: false,
+        }
+    }
+
+    /// The least width the button keeps: as wide as the widest words it can say, it holds its
+    /// place as they change.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// With nothing typed, the choices at these places lead, in this order: the recent ones.
+    pub fn first(mut self, first: &'a [usize]) -> Self {
+        self.first = first;
+        self
+    }
+
+    /// The list stays open as a choice is taken, for several at once.
+    pub fn multi(mut self, multi: bool) -> Self {
+        self.multi = multi;
+        self
+    }
 }
 
 /// The button `p.text` names, and under it while it is open, the field and the choices that match
 /// what is typed there, best first. The place among the choices of the one taken this frame.
-pub(crate) fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<usize>) {
+pub fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<usize>) {
     let (id, width, multi) = (p.id, p.width, p.multi);
     let button = ui.add(Button::new(p.text.clone()).min_size(egui::vec2(width, 0.0)));
     let opening = button.clicked() && !Popup::is_id_open(ui.ctx(), id.with("popup"));
