@@ -104,6 +104,9 @@ struct Columns {
     label: f32,
 }
 
+/// What Selected says where a change of the decoders leaves no item where the one selected was.
+const GONE: &str = "The decoders' change leaves no such item here.";
+
 /// What a key in the List asked: the active row moved to this row, or this row selected.
 enum Listed {
     Move(usize),
@@ -281,6 +284,9 @@ pub struct PanelState {
     /// The focus was in the panel as the last frame ended. egui lets go of the focus as Escape
     /// comes, so the frame Escape comes in reads where it was.
     focus_in: bool,
+    /// A change of the decoders left no item where the one selected was: Selected says so
+    /// (`GONE`) until another is selected.
+    pub(crate) gone: bool,
     /// Each analysis's store as the panel has read it, by its place.
     indexes: Vec<Index>,
     /// The frame it last read them in: a frame of several passes reads once.
@@ -1143,6 +1149,7 @@ impl<'a> Panel<'a> {
                 None if self.analyses.is_empty() => {
                     "Nothing decoded yet: add a decoder with Add decoder…."
                 }
+                None if self.state.gone => GONE,
                 None => "Select an item on a track to see it here.",
                 Some(_) => "The item selected is not decoded here.",
             };
@@ -1377,6 +1384,9 @@ impl<'a> Panel<'a> {
 impl Widget for Panel<'_> {
     fn ui(mut self, ui: &mut Ui) -> Response {
         self.read(ui.ctx());
+        if self.state.selected.is_some() {
+            self.state.gone = false;
+        }
         // A popup or menu open as the frame began takes this frame's Escape.
         let popup = Popup::is_any_open(ui.ctx());
         let back = self.spans.as_ref().map(|s| s.back);

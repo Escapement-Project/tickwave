@@ -523,6 +523,9 @@ pub struct DecodeState {
     /// The item a step looked past the window from and found nothing, and which ways, previous
     /// then next: `can_step` is false that way while it stays selected.
     vain: Option<((usize, ItemId), [bool; 2])>,
+    /// The selection across a change of the analyses, until the decode says whether the change
+    /// left it.
+    reselect: Option<Reselect>,
     /// The lanes each analysis's items took on its track last frame, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
     /// Where the tracks were laid out and drawn last frame, and a track the reader moves by its
@@ -809,6 +812,15 @@ impl DecodeState {
     }
 }
 
+/// The selection across a change of the analyses, as the web view's `#reselect` keeps it.
+#[derive(Clone, Debug)]
+enum Reselect {
+    /// The analyses bound afresh: the item, and its analysis's id, for its place once bound.
+    Rebinding(String, ItemId),
+    /// Its lane decodes again: the item at its place.
+    Decoding(usize, ItemId),
+}
+
 /// What the plot says where Enter finds no decoded item, without cursors and with them.
 const NO_ITEM: [&str; 2] = [
     "No decoded item in the middle",
@@ -816,6 +828,13 @@ const NO_ITEM: [&str; 2] = [
 ];
 
 impl DecodeState {
+    /// The selection held while a change made in place decodes its lane again (`reselect`).
+    fn hold_selection(&mut self) {
+        if let Some((k, id)) = self.panel.selected {
+            self.reselect = Some(Reselect::Decoding(k, id));
+        }
+    }
+
     /// Whether a panel control's window waits to be set.
     #[cfg(test)]
     pub(crate) fn jumping(&self) -> bool {
@@ -1097,6 +1116,7 @@ fn tracked(
             let said = NO_ITEM[usize::from(cursors)];
             graphs::say(ui.ctx(), response.id, said, graphs::HINT_SHOWN);
         }
+        reselect(r, state, &shown.window, settled);
         if let Some(said) = stepped(r, state, &shown, settled) {
             graphs::say(ui.ctx(), response.id, &said, graphs::HINT_SHOWN);
         }
@@ -1212,6 +1232,52 @@ fn start_seek(state: &mut DecodeState, shown: &Shown) -> Option<f32> {
         let per = (w.end - w.start) as f64 / f64::from(shown.plot.end - shown.plot.start);
         shown.plot.start + ((s.tick - w.start) as f64 / per) as f32
     })
+}
+
+/// The selected item, by its analysis's id, to find at its place once the analyses are bound
+/// afresh.
+fn carry(r: &Running, panel: &PanelState) -> Option<Reselect> {
+    let (k, id) = panel.selected?;
+    let lane = r.lanes.get(k)?;
+    Some(Reselect::Rebinding(r.host.name(lane.id).to_owned(), id))
+}
+
+/// The selection across a change of the analyses, as the web view's `#reselect` keeps it. Bound
+/// afresh, it goes to the place of the analysis of its id, or is let go where none is bound. Then
+/// it is kept while its lane decodes again, until the decode has settled on the window `window`
+/// holding the item's anchor, and the lane has decoded past it. Where the item isn't there then,
+/// nothing is selected, and the panel says the change left none (`PanelState::gone`).
+fn reselect(r: &Running, state: &mut DecodeState, window: &Range<i64>, settled: bool) {
+    let Some(kept) = state.reselect.take() else {
+        return;
+    };
+    let (k, id) = match kept {
+        Reselect::Rebinding(name, id) => {
+            let Some(k) = (0..r.lanes.len()).find(|&k| r.host.name(r.lanes[k].id) == name) else {
+                return;
+            };
+            state.panel.selected.get_or_insert((k, id));
+            (k, id)
+        }
+        Reselect::Decoding(k, id) => (k, id),
+    };
+    // Another item selected meanwhile ends it.
+    if state.panel.selected != Some((k, id)) {
+        return;
+    }
+    let Some(lane) = r.lanes.get(k) else {
+        return;
+    };
+    let src = r.source(k, window);
+    let at = lane.map.axis(id.anchor);
+    let held = at.is_some_and(|at| window.contains(&at));
+    let decoded = settled && !src.provisional && !src.to_counts && src.settled > id.anchor;
+    if !(held && decoded) {
+        state.reselect = Some(Reselect::Decoding(k, id));
+    } else if !src.store.items().contains_key(&id) {
+        state.panel.selected = None;
+        state.panel.gone = true;
+    }
 }
 
 /// Whether a step may look past the window from item `at`, selected, which starts at `start` in
@@ -1817,7 +1883,9 @@ fn dialog(ui: &mut Ui, decode: &Decode, state: &mut DecodeState, palette: &Palet
         };
         if let Some(to) = to {
             let theirs = recipe.clone();
+            let carried = carry(r, &state.panel);
             let afresh = r.take_recipe(recipe, &to, refused, registry);
+            let made = refused.is_none() && afresh.is_none() && *recipe != theirs;
             if refused.is_none() {
                 match on {
                     true => {
@@ -1829,8 +1897,12 @@ fn dialog(ui: &mut Ui, decode: &Decode, state: &mut DecodeState, palette: &Palet
             drop(g);
             if let Some(to) = afresh {
                 state.panel.forget();
+                state.reselect = carried;
                 decode.rebuild(to);
             } else {
+                if made {
+                    state.hold_selection();
+                }
                 decode.wake();
             }
             ui.ctx().request_repaint();
@@ -1853,18 +1925,26 @@ fn dialog(ui: &mut Ui, decode: &Decode, state: &mut DecodeState, palette: &Palet
         other => other,
     };
     let unchanged = r.unchanged(&change);
+    let carried = carry(r, &state.panel);
     let rebound = r.apply(change, recipe, refused, registry);
+    let made = refused.is_none() && !unchanged;
     // A change of the reader's own lets go of what "Use the recording's settings" kept.
-    if refused.is_none() && !unchanged {
+    if made {
         *mine = None;
     }
     drop(g);
     match rebound {
         Some(without) => {
             state.panel.forget();
+            state.reselect = carried;
             decode.rebuild(without);
         }
-        None => decode.wake(),
+        None => {
+            if made {
+                state.hold_selection();
+            }
+            decode.wake();
+        }
     }
     ui.ctx().request_repaint();
 }

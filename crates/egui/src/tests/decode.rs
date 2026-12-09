@@ -2653,6 +2653,310 @@ fn stepped(h: &mut Harness<'_, Configuring>, what: &str, done: impl Fn(&Decode) 
     }
 }
 
+/// SESSIONS with a session wherever the transfers pause 50 µs: sessions start at the first
+/// transfer, 377.095 ms, and at the second, 377.231 ms, which the default pause of 20 ms joins.
+const SESSIONS_APART: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+settings = { pause = "50 us" }
+"#;
+
+/// The sessions' pause back to its default, 20 ms, and their stretch at its own.
+fn sessions_joined() -> crate::decode::Change {
+    use escapement_tickwave_decode::Time;
+    let settings = vec![
+        ("pause".to_owned(), Setting::Time(Time::ms(20))),
+        ("stretch".to_owned(), Setting::Time(Time::ns(4))),
+    ];
+    crate::decode::Change::Settings(1, settings)
+}
+
+/// What Selected says where a change of the decoders leaves no item where the one selected was.
+const GONE: &str = "The decoders' change leaves no such item here.";
+
+/// The decode view's selection after `change`, frame by frame: the frames, `held` of them at
+/// least, the selection is as it was, and the first that differs, or `still` frames more of it.
+fn selected_across(
+    h: &mut Harness<'static, Configuring>,
+    change: crate::decode::Change,
+) -> (usize, Option<(usize, escapement_tickwave_decode::Id)>) {
+    let was = h.state().decoded.panel.selected;
+    h.state_mut().decoded.dialog.change = Some(change);
+    let t = Instant::now();
+    let mut held = 0;
+    loop {
+        h.step();
+        let now = h.state().decoded.panel.selected;
+        if now != was {
+            return (held, now);
+        }
+        held += 1;
+        // Decoded again and settled with it kept, a hundred frames more of it.
+        if finished(&h.state().decode) && held > 100 {
+            return (held, now);
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "the change decoded");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// A setting changed keeps the selection while its lane decodes again, the web view's
+/// `#reselect`: the session starting at the second transfer, which the default pause joins to the
+/// first, goes once the lane has decoded past its anchor, and Selected says why. The first
+/// session, and a transfer under the sessions, stay selected.
+#[test]
+fn a_change_that_leaves_no_such_item_says_so_and_one_that_keeps_it_keeps_it() {
+    use escapement_tickwave_decode::{Id, KindId};
+    let window = 377_000_000..377_600_000;
+    let second = Id::new(KindId(0), 377_230_978);
+    let mut h = configuring(SESSIONS_APART, window.clone());
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.selected = Some((1, second));
+    h.run_steps(3);
+    assert!(
+        h.state().decode.selected(&h.state().decoded).is_some(),
+        "decoded"
+    );
+    let (held, now) = selected_across(&mut h, sessions_joined());
+    assert!(held >= 1, "held while the lane decodes again");
+    assert_eq!(now, None);
+    h.run_steps(2);
+    h.get_by_label(GONE);
+    // Another item selected, the words go.
+    let transfer = Id::new(escapement_tickwave_decoders::swd::TRANSFER, 377_095_057);
+    h.state_mut().decoded.panel.selected = Some((0, transfer));
+    h.run_steps(2);
+    h.state_mut().decoded.panel.selected = None;
+    h.run_steps(2);
+    assert!(h.query_by_label(GONE).is_none());
+    h.get_by_label("Select an item on a track to see it here.");
+    // The window away from it as the change decodes: kept until the window holds it again.
+    let mut h = configuring(SESSIONS_APART, window.clone());
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.selected = Some((1, second));
+    h.run_steps(3);
+    h.state_mut().state.window = Window::At(380_000_000..380_600_000);
+    h.run_steps(2);
+    stepped(&mut h, "decoded away", finished);
+    let (_, now) = selected_across(&mut h, sessions_joined());
+    assert_eq!(
+        now,
+        Some((1, second)),
+        "kept while the window leaves it out"
+    );
+    h.state_mut().state.window = Window::At(window.clone());
+    let t = Instant::now();
+    while h.state().decoded.panel.selected.is_some() {
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "the window back on it"
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(2);
+    h.get_by_label(GONE);
+    // A transfer, which the change keeps, the same way: kept while the window leaves it out, and
+    // kept once it holds it again and the decode has settled there.
+    let mut h = configuring(SESSIONS_APART, window.clone());
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.selected = Some((0, transfer));
+    h.run_steps(3);
+    h.state_mut().state.window = Window::At(380_000_000..380_600_000);
+    h.run_steps(2);
+    stepped(&mut h, "decoded away", finished);
+    let (_, now) = selected_across(&mut h, sessions_joined());
+    assert_eq!(
+        now,
+        Some((0, transfer)),
+        "kept while the window leaves it out"
+    );
+    h.state_mut().state.window = Window::At(window.clone());
+    for _ in 0..200 {
+        h.step();
+        assert_eq!(
+            h.state().decoded.panel.selected,
+            Some((0, transfer)),
+            "kept"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        h.state().decode.selected(&h.state().decoded).is_some(),
+        "shown"
+    );
+    // Another item selected as the change decodes: it stays.
+    let mut h = configuring(SESSIONS_APART, window.clone());
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.selected = Some((1, second));
+    h.run_steps(3);
+    h.state_mut().decoded.dialog.change = Some(sessions_joined());
+    h.step();
+    h.state_mut().decoded.panel.selected = Some((0, transfer));
+    stepped(&mut h, "decoded again", finished);
+    h.run_steps(3);
+    assert_eq!(h.state().decoded.panel.selected, Some((0, transfer)));
+    assert!(h.query_by_label(GONE).is_none());
+    // The first session stays, as does a transfer the sessions read.
+    for (k, kept) in [
+        (1, Id::new(KindId(0), 377_095_057)),
+        (
+            0,
+            Id::new(escapement_tickwave_decoders::swd::TRANSFER, 377_095_057),
+        ),
+    ] {
+        let mut h = configuring(SESSIONS_APART, window.clone());
+        stepped(&mut h, "decoded", finished);
+        h.state_mut().decoded.panel.selected = Some((k, kept));
+        h.run_steps(3);
+        let (held, now) = selected_across(&mut h, sessions_joined());
+        assert_eq!(now, Some((k, kept)), "kept, {held} frames");
+        assert!(h.query_by_label(GONE).is_none());
+        assert!(
+            h.state().decode.selected(&h.state().decoded).is_some(),
+            "shown"
+        );
+    }
+}
+
+/// The SWD analysis's table, and sessions on it.
+const SWD_TABLE: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+"#;
+const SESSIONS_TABLE: &str = r#"
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+"#;
+
+/// Two SWD analyses on the same wire, and sessions on the second.
+const AGAIN: &str = r#"
+[[decode]]
+id = "again"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+"#;
+
+/// Across a change that binds the analyses afresh, the selection stays where an analysis of its
+/// id is still bound, at its place there, once bound: the first of two SWD analyses removed, the
+/// second's transfer is selected at the first place. An analysis added keeps it where it is. Its
+/// own analysis removed, nothing is selected, with no word of a change.
+#[test]
+fn a_rebind_keeps_the_selection_at_its_analysis_new_place_or_lets_it_go() {
+    use escapement_tickwave_decode::Id;
+    let transfer = Id::new(escapement_tickwave_decoders::swd::TRANSFER, 377_095_057);
+    let mut h = configuring(AGAIN, 377_000_000..377_600_000);
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.selected = Some((1, transfer));
+    h.run_steps(3);
+    // The selection once `change` is bound and decoded.
+    let after = |h: &mut Harness<'static, Configuring>, change| {
+        h.state_mut().decoded.dialog.change = Some(change);
+        h.run_steps(2);
+        stepped(h, "bound and decoded", finished);
+        h.run_steps(3);
+        h.state().decoded.panel.selected
+    };
+    let now = after(&mut h, crate::decode::Change::Remove(0));
+    assert_eq!(now, Some((0, transfer)), "at its new place");
+    let cited = h
+        .state()
+        .decode
+        .selected(&h.state().decoded)
+        .map(|s| s.citation);
+    assert_eq!(cited.as_deref(), Some("swd/transfer/377095057"));
+    // A second sessions analysis on the SWD analysis left, parsed with it, which is there.
+    let with = Recipe::parse(&format!("{SWD_TABLE}{SESSIONS_TABLE}")).unwrap();
+    let sessions = Recipe {
+        analyses: with.analyses[1..].to_vec(),
+    };
+    let now = after(&mut h, crate::decode::Change::Add(sessions));
+    assert_eq!(now, Some((0, transfer)), "an analysis added");
+    let now = after(&mut h, crate::decode::Change::Remove(0));
+    assert_eq!(now, None, "let go");
+    assert!(h.query_by_label(GONE).is_none());
+}
+
+/// "Use the recording's settings" taken in place holds the selection as a setting changed does:
+/// with the reader's pause of 50 µs, the session from the second transfer, which the recording's
+/// own pause joins to the first, goes once its lane has decoded again, and Selected says why; the
+/// first session stays.
+#[test]
+fn the_recordings_settings_taken_in_place_hold_the_selection_as_a_change_does() {
+    use escapement_tickwave_decode::{Id, KindId, Time};
+    let window = 377_000_000..377_600_000;
+    let apart = vec![
+        ("pause".to_owned(), Setting::Time(Time::us(50))),
+        ("stretch".to_owned(), Setting::Time(Time::ns(4))),
+    ];
+    for (session, gone) in [(377_230_978, true), (377_095_057, false)] {
+        let item = Id::new(KindId(0), session);
+        let mut h = configuring(SESSIONS, window.clone());
+        stepped(&mut h, "decoded", finished);
+        let reader = crate::decode::Change::Settings(1, apart.clone());
+        h.state_mut().decoded.dialog.change = Some(reader);
+        h.run_steps(2);
+        stepped(&mut h, "decoded apart", finished);
+        h.state_mut().decoded.panel.selected = Some((1, item));
+        h.run_steps(3);
+        assert!(
+            h.state().decode.selected(&h.state().decoded).is_some(),
+            "{session}"
+        );
+        h.state_mut().decoded.dialog.switch = Some(true);
+        h.run_steps(2);
+        assert_eq!(
+            h.state().decode.recipe(),
+            Recipe::parse(SESSIONS).unwrap(),
+            "the recording's, in place"
+        );
+        stepped(&mut h, "decoded again", finished);
+        for _ in 0..100 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        match gone {
+            true => {
+                assert_eq!(h.state().decoded.panel.selected, None, "{session}");
+                h.get_by_label(GONE);
+            }
+            false => {
+                assert_eq!(h.state().decoded.panel.selected, Some((1, item)));
+                assert!(h.state().decode.selected(&h.state().decoded).is_some());
+                assert!(h.query_by_label(GONE).is_none());
+            }
+        }
+    }
+}
+
 /// Each lane's name, and the items its forward pass has counted.
 fn counted(d: &Decode) -> Vec<(String, u64)> {
     match &d.lock().phase {
