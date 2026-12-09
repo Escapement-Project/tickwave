@@ -237,7 +237,7 @@ impl App {
         let mut dialog = AsyncFileDialog::new()
             .set_parent(frame)
             .set_title("Save decoded data")
-            .set_file_name(export.filename);
+            .set_file_name(&export.filename);
         dialog = if export.filename.ends_with(".tsv") {
             dialog.add_filter("Tab-separated values", &["tsv"])
         } else {

@@ -938,7 +938,10 @@ fn an_analysis_labelled_apart_from_its_id_is_cited_by_its_id() {
     assert!(!text.contains("SWD/"), "the tab copied as text: {text}");
     super::from_menu(&mut h, 0, "Save item as text…");
     let export = h.state_mut().decoded.panel.take_export().unwrap();
-    assert_eq!(export.filename, "decoded-item.txt");
+    assert_eq!(
+        export.filename, "wire-item.txt",
+        "named by its id, not its label"
+    );
     assert_eq!(export.text, text);
 }
 

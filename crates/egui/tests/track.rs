@@ -1677,6 +1677,49 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     h.get_by_label("No analysis here reads as text.");
 }
 
+/// An export is named after its analysis's id, as the web view's downloads are: the List's rows
+/// `<id>.tsv`, the Text's lines `<id>.txt`, the selected item `<id>-item.txt`. Where no id names
+/// the analysis: `items.tsv`, `text.txt` and `item.txt`.
+#[test]
+fn an_export_is_named_after_its_analysis() {
+    use egui_kittest::kittest::Queryable;
+    let ty = || escapement_tickwave_decode::FieldType::Word { bits: 8 };
+    let byte = |b: u8| Value::Word {
+        value: u64::from(b),
+        bits: 8,
+    };
+    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+    for (id, names) in [
+        ("uart", ["uart.tsv", "uart.txt", "uart-item.txt"]),
+        ("", ["items.tsv", "text.txt", "item.txt"]),
+    ] {
+        let decoded = vec![text_decoded(
+            id,
+            ty(),
+            b"hi\n".iter().map(|&b| byte(b)).collect(),
+        )];
+        let items: Vec<_> = decoded[0].store.items().values().cloned().collect();
+        let mut h = panel(&decoded, 0, &items[0], map, &fixture());
+        h.state_mut().enable_export(true);
+        let mut saved = vec![];
+        for (tab, save) in [
+            ("List", "Save rows as TSV…"),
+            ("Text", "Save the text…"),
+            ("Selected", "Save item as text…"),
+        ] {
+            h.get_by_label(tab).click();
+            h.run();
+            h.get_by_label("⋯").click();
+            h.run();
+            h.get_by_label(save).click();
+            h.run();
+            let export = h.state_mut().take_export().expect(save);
+            saved.push(export.filename);
+        }
+        assert_eq!(saved, names, "{id:?}");
+    }
+}
+
 #[test]
 fn a_narrow_panel_sits_under_the_plot_and_scrolls_inside() {
     use egui_kittest::kittest::Queryable;

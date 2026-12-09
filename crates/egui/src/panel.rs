@@ -160,11 +160,22 @@ pub enum Tab {
     Text,
 }
 
-/// Text to save after the panel has drawn.
+/// Text to save after the panel has drawn, and the name it offers: the List's rows as
+/// `<analysis id>.tsv`, the Text's lines as `<analysis id>.txt`, the selected item as
+/// `<analysis id>-item.txt`; `items.tsv`, `text.txt` and `item.txt` where no id names the analysis.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Export {
-    pub filename: &'static str,
+    pub filename: String,
     pub text: String,
+}
+
+/// An export's name: `ending` after analysis `id`, or `alone` where it has no id.
+fn export_name(id: &str, ending: &str, alone: &str) -> String {
+    match id.is_empty() {
+        true => alone.to_owned(),
+        false => format!("{id}{ending}"),
+    }
 }
 
 enum Output {
@@ -177,7 +188,7 @@ impl Output {
         self,
         ctx: &egui::Context,
         export: &mut Option<Export>,
-        filename: &'static str,
+        filename: String,
         text: String,
     ) {
         match self {
@@ -533,7 +544,8 @@ impl<'a> Panel<'a> {
                 .chain(rows)
                 .map(|l| l + "\n")
                 .collect();
-            output.write(ui.ctx(), &mut self.state.export, "decoded-rows.tsv", text);
+            let name = export_name(an.id, ".tsv", "items.tsv");
+            output.write(ui.ctx(), &mut self.state.export, name, text);
         }
         if let Some(none) = list_empty(true, total, span, counted) {
             ui.label(self.quiet(none));
@@ -808,7 +820,7 @@ impl<'a> Panel<'a> {
                 ui.menu_button(self.text("⋯"), |ui| {
                     output = self
                         .state
-                        .output_menu(ui, "Copy the text", "Save text as TSV…");
+                        .output_menu(ui, "Copy the text", "Save the text…");
                 })
                 .response
                 .on_hover_text("More for the Text");
@@ -822,7 +834,8 @@ impl<'a> Panel<'a> {
             let text: String = (index.lines().iter())
                 .map(|l| format!("{}\t{}\n", self.time(chosen, l.start), l.text))
                 .collect();
-            output.write(ui.ctx(), &mut self.state.export, "decoded-text.tsv", text);
+            let name = export_name(self.analyses[chosen].id, ".txt", "text.txt");
+            output.write(ui.ctx(), &mut self.state.export, name, text);
         }
         if let Some(none) = text_empty(index.read(), index.lines().len()) {
             ui.label(self.quiet(none));
@@ -1001,12 +1014,8 @@ impl<'a> Panel<'a> {
                     self.state
                         .output_menu(ui, "Copy as text", "Save item as text…")
                 {
-                    output.write(
-                        ui.ctx(),
-                        &mut self.state.export,
-                        "decoded-item.txt",
-                        sel.as_text(),
-                    );
+                    let name = export_name(self.analyses[a].id, "-item.txt", "item.txt");
+                    output.write(ui.ctx(), &mut self.state.export, name, sel.as_text());
                 }
                 if ui.button("Zoom to it").clicked() {
                     frame = true;
