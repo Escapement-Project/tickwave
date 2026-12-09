@@ -61,6 +61,7 @@ use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 
+use crate::decode::Step;
 use crate::palette::Palette;
 
 pub(crate) mod pick;
@@ -139,6 +140,12 @@ pub(crate) struct Spans<'a> {
     /// with none, the span it decoded let go. A span the decode refuses puts the List back on the
     /// window (`PanelState::span`).
     pub ask: &'a mut Option<Option<(usize, Range<i64>)>>,
+    /// Whether previous, then next, may look past the window from the selected item, where the
+    /// window's items hold none that way (`Decode::can_step`).
+    pub beyond: [bool; 2],
+    /// Previous or next pressed in the Selected tab this frame, which the decode view takes
+    /// (`Decode::step`) in place of the panel's own step among the window's items.
+    pub step: &'a mut Option<Step>,
 }
 
 /// The panel's tabs.
@@ -231,6 +238,14 @@ impl PanelState {
             return Some(Output::Copy);
         }
         (self.export_enabled && ui.button(save).clicked()).then_some(Output::Save)
+    }
+
+    /// The items of `id`'s kind just before and after it, as the panel's index of analysis `a`'s
+    /// store holds them (`Index::neighbours`).
+    pub(crate) fn neighbours(&self, (a, id): (usize, Id)) -> (Option<Id>, Option<Id>) {
+        self.indexes
+            .get(a)
+            .map_or((None, None), |i| i.neighbours(id))
     }
 
     /// Lets go of what it read of each analysis and what it selected: for analyses bound anew,
@@ -902,19 +917,33 @@ impl<'a> Panel<'a> {
         let f = self.found((a, item.id));
         let sel = selected::selected(&self.panelled(), &f, a, item, self.timebase);
         let kind = &sel.kind;
-        // Fixed above the item, so stepping through a run keeps the pointer on the control.
+        // Fixed above the item, so stepping through a run keeps the pointer on the control. In the
+        // decode view, a step may look past the window, and goes through the view.
+        let beyond = self.spans.as_ref().map_or([false; 2], |s| s.beyond);
+        let mut pressed = None;
         ui.horizontal(|ui| {
             let previous = Button::new(self.text(format!("◂ previous {kind}"))).frame(false);
-            if ui.add_enabled(sel.previous.is_some(), previous).clicked() {
-                *go = sel.previous.map(|id| (a, id));
+            if ui
+                .add_enabled(sel.previous.is_some() || beyond[0], previous)
+                .clicked()
+            {
+                pressed = Some((Step::Previous, sel.previous));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let next = Button::new(self.text(format!("next {kind} ▸"))).frame(false);
-                if ui.add_enabled(sel.next.is_some(), next).clicked() {
-                    *go = sel.next.map(|id| (a, id));
+                if ui
+                    .add_enabled(sel.next.is_some() || beyond[1], next)
+                    .clicked()
+                {
+                    pressed = Some((Step::Next, sel.next));
                 }
             });
         });
+        match (pressed, self.spans.as_mut()) {
+            (Some((step, _)), Some(spans)) => *spans.step = Some(step),
+            (Some((_, near)), None) => *go = near.map(|id| (a, id)),
+            (None, _) => {}
+        }
         ui.separator();
         let framed = ScrollArea::vertical()
             .auto_shrink(false)

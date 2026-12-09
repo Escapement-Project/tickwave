@@ -7,6 +7,8 @@
 //! decodes nothing again. A span the panel's List asks for is decoded on the same worker, in a
 //! chain of its own (`Running::list_span`).
 
+mod seek;
+
 use crate::dialog::{Configured, Dialog, DialogState, Stack};
 use crate::graph::{
     self as graphs, CitedLook, CitedMarker, DecodedPaint, Driven, EASE, Graph, Shown,
@@ -22,8 +24,8 @@ use egui::{
     Button, Color32, CursorIcon, EventFilter, Id, Key, Modifiers, Popup, Rect, Response, Role,
     Sense, Stroke, StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
 };
-use escapement_tickwave_decode::AnalysisId;
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
+use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, citation};
 use escapement_tickwave_present::Kept;
 use escapement_tickwave_present::decoding::Open;
 use escapement_tickwave_present::decoding::cite::Marker;
@@ -36,6 +38,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{JoinHandle, Thread};
 use std::time::Instant;
+
+use seek::{Ask, Counted, Planner};
 
 pub use escapement_tickwave_present::decoding::cite::{Aliased, Look};
 pub use escapement_tickwave_present::decoding::{
@@ -307,6 +311,53 @@ impl Decode {
         }
     }
 
+    /// The decoded item selected, as the panel shows it: None with none selected, or one the
+    /// window's decode doesn't hold.
+    pub fn selected(&self, state: &DecodeState) -> Option<SelectedItem> {
+        let at @ (k, id) = state.panel.selected?;
+        let window = &state.shown.as_ref()?.window;
+        let g = self.lock();
+        let Phase::Running(r) = &g.phase else {
+            return None;
+        };
+        let item = held(r, window, at)?;
+        let lane = &r.lanes[k];
+        Some(SelectedItem {
+            citation: citation(r.host.name(lane.id), &lane.schema, &id),
+            kind: lane.schema.kind(id.kind)?.name.to_string(),
+            span: lane.map.axis_saturating(item.start)
+                ..lane.map.axis_saturating(item.end.unwrap_or(item.start)),
+        })
+    }
+
+    /// Selects the item before or after the selected one, of its kind, as the decode view next
+    /// draws, and shows it: the panel opens on Selected. One among the window's items is brought
+    /// into view. Else the view looks past the window over the frames that follow: one window
+    /// after another where its row's counts say items start, 24 at most. The one found is
+    /// selected, shown and centred at the window's width. Where none turns up, the window goes
+    /// back, the plot says so, and `can_step` is false that way for the item until another is
+    /// selected. Another window drawn meanwhile, the reader's or the host's, or another item
+    /// selected, ends the look where it is. A step while one is under way does nothing.
+    pub fn step(&self, state: &mut DecodeState, step: Step) {
+        let g = self.lock();
+        if let Phase::Running(r) = &g.phase {
+            step_with(r, state, step);
+        }
+        drop(g);
+        self.ctx.request_repaint();
+    }
+
+    /// Whether `step` can step that way from the selected item: the window's items hold one of
+    /// its kind that way, or its row's counts say one may lie past the window and no look there
+    /// from it has found none.
+    pub fn can_step(&self, state: &DecodeState, step: Step) -> bool {
+        let g = self.lock();
+        let Phase::Running(r) = &g.phase else {
+            return false;
+        };
+        can_step_with(r, state, step)
+    }
+
     /// What the checkpoints hold now, in bytes.
     pub fn checkpoint_bytes(&self) -> usize {
         let g = self.lock();
@@ -467,6 +518,11 @@ pub struct DecodeState {
     zoom: Option<Zoom>,
     /// Enter on the plot, while it looks for the decoded item under its tick.
     seek: Option<Seek>,
+    /// `Decode::step` looking past the window, while it does.
+    stepping: Option<Stepping>,
+    /// The item a step looked past the window from and found nothing, and which ways, previous
+    /// then next: `can_step` is false that way while it stays selected.
+    vain: Option<((usize, ItemId), [bool; 2])>,
     /// The lanes each analysis's items took on its track last frame, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
     /// Where the tracks were laid out and drawn last frame, and a track the reader moves by its
@@ -696,6 +752,61 @@ struct Seek {
     fresh: bool,
     /// The window it last looked in: the reader moving it ends the seek.
     seen: Range<i64>,
+}
+
+/// Which way `Decode::step` goes from the selected decoded item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Previous,
+    Next,
+}
+
+impl Step {
+    fn index(self) -> usize {
+        match self {
+            Step::Previous => 0,
+            Step::Next => 1,
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Step::Previous => "previous",
+            Step::Next => "next",
+        }
+    }
+}
+
+/// The decoded item selected: its citation, its kind's name, and its span on the axis.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct SelectedItem {
+    pub citation: String,
+    pub kind: String,
+    pub span: Range<i64>,
+}
+
+/// A step looking past the window (`Decode::step`): its planner and what it asked last, which a
+/// `Show` asks while it waits for the decode to settle on the window it set; the item it steps
+/// from and its kind's name; the window it started from; and the window it expects drawn, which
+/// another ends it.
+#[derive(Clone, Debug)]
+struct Stepping {
+    plan: Planner,
+    ask: Ask,
+    step: Step,
+    item: (usize, ItemId),
+    kind: String,
+    from: Range<i64>,
+    seen: Range<i64>,
+}
+
+#[cfg(test)]
+impl DecodeState {
+    /// The windows a look past the window has shown, while one is under way.
+    pub(crate) fn stepping(&self) -> Option<u32> {
+        self.stepping.as_ref().map(|s| s.plan.moves())
+    }
 }
 
 /// What the plot says where Enter finds no decoded item, without cursors and with them.
@@ -984,6 +1095,13 @@ fn tracked(
             let said = NO_ITEM[usize::from(cursors)];
             graphs::say(ui.ctx(), response.id, said, graphs::HINT_SHOWN);
         }
+        if let Some(said) = stepped(r, state, &shown, settled) {
+            graphs::say(ui.ctx(), response.id, &said, graphs::HINT_SHOWN);
+        }
+        if state.jump.is_some() {
+            ui.ctx().request_discard("a step looked past the window");
+            ui.ctx().request_repaint();
+        }
         if let Some(z) = state.zoom.take() {
             let width = shown.plot.end - shown.plot.start;
             state.zoom = zoomed(r, z, &shown.window, width, per_second, &mut state.jump);
@@ -1092,6 +1210,174 @@ fn start_seek(state: &mut DecodeState, shown: &Shown) -> Option<f32> {
         let per = (w.end - w.start) as f64 / f64::from(shown.plot.end - shown.plot.start);
         shown.plot.start + ((s.tick - w.start) as f64 / per) as f32
     })
+}
+
+/// Whether a step may look past the window from item `at`, selected, which starts at `start` in
+/// its analysis's ticks, previous then next: its row's counts say one may lie that way
+/// (`Running::row_beyond`), and no look that way from it has found none.
+fn beyond(r: &Running, state: &DecodeState, at: (usize, ItemId), start: i64) -> [bool; 2] {
+    let (before, after) = r.row_beyond(at.0, at.1.kind, start);
+    let vain = (state.vain.filter(|(v, _)| *v == at)).map_or([false; 2], |(_, ways)| ways);
+    [before && !vain[0], after && !vain[1]]
+}
+
+/// The selected item, of analysis `k`, as the window `window` holds it.
+fn held<'r>(r: &'r Running, window: &Range<i64>, (k, id): (usize, ItemId)) -> Option<&'r Item> {
+    r.lanes.get(k)?;
+    r.source(k, window).store.items().get(&id)
+}
+
+/// `Decode::can_step` on the decode `r`.
+fn can_step_with(r: &Running, state: &DecodeState, step: Step) -> bool {
+    let (Some(shown), Some(at)) = (&state.shown, state.panel.selected) else {
+        return false;
+    };
+    let Some(item) = held(r, &shown.window, at) else {
+        return false;
+    };
+    let (previous, next) = state.panel.neighbours(at);
+    [previous, next][step.index()].is_some() || beyond(r, state, at, item.start)[step.index()]
+}
+
+/// Selects item `at`, a step's, and shows it: the panel open on Selected, as the web view's
+/// `select` with `move` opens it.
+fn stepped_to(panel: &mut PanelState, at: (usize, ItemId)) {
+    panel.selected = Some(at);
+    panel.lit = None;
+    panel.tab = Tab::Selected;
+    panel.collapsed = false;
+}
+
+/// `Decode::step` on the decode `r`: the neighbour the panel's index holds, brought into view, else
+/// a look past the window, which `stepped` takes on frame by frame.
+fn step_with(r: &Running, state: &mut DecodeState, step: Step) {
+    let (Some(window), Some(at)) = (
+        state.shown.as_ref().map(|s| &s.window),
+        state.panel.selected,
+    ) else {
+        return;
+    };
+    if (state.stepping.as_ref()).is_some_and(|s| s.item == at) {
+        return;
+    }
+    state.stepping = None;
+    let Some(item) = held(r, window, at) else {
+        return;
+    };
+    let (k, id) = at;
+    let lane = &r.lanes[k];
+    let span = |i: &Item| {
+        lane.map.axis_saturating(i.start)..lane.map.axis_saturating(i.end.unwrap_or(i.start))
+    };
+    let (previous, next) = state.panel.neighbours(at);
+    if let Some(near) = [previous, next][step.index()] {
+        stepped_to(&mut state.panel, (k, near));
+        let items = r.source(k, window).store.items();
+        if let Some(to) = items.get(&near).and_then(|i| bring(window, span(i))) {
+            state.jump = Some(to);
+        }
+        return;
+    }
+    let Some(kind) = lane.schema.kind(id.kind) else {
+        return;
+    };
+    if !beyond(r, state, at, item.start)[step.index()] {
+        return;
+    }
+    let from = (window.start as f64, window.end as f64);
+    let length = r.recording.length() as f64;
+    let selected = lane.map.axis_saturating(item.start) as f64;
+    let mut plan = Planner::new(step, from, length, selected);
+    let ask = plan.begin();
+    state.stepping = Some(Stepping {
+        plan,
+        ask,
+        step,
+        item: at,
+        kind: kind.name.to_string(),
+        from: window.clone(),
+        seen: window.clone(),
+    });
+}
+
+/// A step past the window (`Decode::step`) taken on as far as this frame lets it, `shown` the
+/// window drawn and the decode `settled` on it. Another window drawn than the one the step set, as
+/// the reader moving it or a host setting one gives, or another item selected, ends it where it
+/// is, nothing said. Where it ends finding none, what the plot says.
+fn stepped(r: &Running, state: &mut DecodeState, shown: &Shown, settled: bool) -> Option<String> {
+    if (state.vain).is_some_and(|(at, _)| state.panel.selected != Some(at)) {
+        state.vain = None;
+    }
+    let mut s = state.stepping.take()?;
+    let (k, id) = s.item;
+    let window = &shown.window;
+    if state.panel.selected != Some(s.item) || *window != s.seen || k >= r.lanes.len() {
+        return None;
+    }
+    let map = r.lanes[k].map;
+    // The window's items of the kind, as the last `List` read them.
+    let mut listed: Vec<(ItemId, Range<i64>)> = vec![];
+    loop {
+        s.ask = match s.ask {
+            Ask::Show(..) if !settled => break,
+            Ask::Show(..) => {
+                let width = shown.plot.end - shown.plot.start;
+                s.plan.shown(r.source(k, window).counted(window, width))
+            }
+            Ask::Stretch(at) => {
+                let next = s.step == Step::Next;
+                let (stretch, whole) = r.row_stretch(k, id.kind, at.round() as i64, next);
+                let stretch = stretch.map(|r| (r.start as f64, r.end as f64));
+                s.plan.stretched(Some(Counted { stretch, whole }))
+            }
+            Ask::List => {
+                let items = r.source(k, window).store.items().values();
+                listed = (items.filter(|i| i.id.kind == id.kind))
+                    .map(|i| {
+                        let end = i.end.unwrap_or(i.start);
+                        (i.id, map.axis_saturating(i.start)..map.axis_saturating(end))
+                    })
+                    .collect();
+                let rows: Vec<_> = (listed.iter())
+                    .map(|(_, w)| (w.start as f64, w.end as f64))
+                    .collect();
+                s.plan.listed(&rows)
+            }
+            Ask::Found(i, start, _) => {
+                let (found, span) = listed.get(i)?.clone();
+                let start = start.round() as i64;
+                let centred = start..start.saturating_add(s.from.end - s.from.start);
+                state.jump = Some(bring(&centred, span).unwrap_or(centred));
+                stepped_to(&mut state.panel, (k, found));
+                return None;
+            }
+            Ask::NotFound(..) => {
+                if *window != s.from {
+                    state.jump = Some(s.from.clone());
+                }
+                let way = s.step.index();
+                match &mut state.vain {
+                    Some((at, ways)) if *at == s.item => ways[way] = true,
+                    vain => *vain = Some((s.item, [way == 0, way == 1])),
+                }
+                return Some(format!(
+                    "No {} {} found past this one",
+                    s.step.word(),
+                    s.kind
+                ));
+            }
+        };
+        // A window set out to whole ticks, at least one wide, as `Window::At` draws it.
+        if let Ask::Show(start, end) = s.ask {
+            let start = start.floor() as i64;
+            let to = start..(end.ceil() as i64).max(start.saturating_add(1));
+            state.jump = Some(to.clone());
+            s.seen = to;
+            break;
+        }
+    }
+    state.stepping = Some(s);
+    None
 }
 
 /// What each track's row reads that the frame fixes: the decode, the window drawn, the stack's
@@ -1395,6 +1681,10 @@ fn panel(
         (span.end > span.start).then(|| (kind.name.to_string(), span))
     });
     let mut ask = None;
+    let mut step = None;
+    let beyond = (state.panel.selected)
+        .and_then(|at| Some(beyond(r, state, at, held(r, &window, at)?.start)))
+        .unwrap_or_default();
     let spans = Spans {
         selection: marks.selection,
         cursors: marks.cursors,
@@ -1406,6 +1696,8 @@ fn panel(
             .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
             .collect(),
         ask: &mut ask,
+        beyond,
+        step: &mut step,
     };
     let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase).spans(spans);
     let response = ui.add(match under {
@@ -1438,6 +1730,10 @@ fn panel(
         state.framing = Some(item);
     } else if let Some(to) = chosen.and_then(|item| bring(&window, item)) {
         state.jump = Some(to);
+    }
+    if let Some(step) = step {
+        step_with(r, state, step);
+        ui.ctx().request_repaint();
     }
     if state.framing.is_some() || state.jump.is_some() {
         ui.ctx().request_discard("a panel control moved the window");

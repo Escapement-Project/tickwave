@@ -1,5 +1,5 @@
 // The look past the window for a selected decoded item's previous or next of its kind, from
-// testdata/view/seek.json.
+// testdata/view/seek.json, which egui's decode view's planner is held to too.
 
 import { Seek, type Counted, type SeekRow, type SeekStep } from "../src/decode/seek.ts";
 import { runTable } from "./tables.ts";

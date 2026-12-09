@@ -1976,6 +1976,298 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     );
 }
 
+/// The SWD fixture's items of `kind`, in order: each one's id and span.
+fn of_kind(
+    kind: escapement_tickwave_decode::KindId,
+) -> Vec<(escapement_tickwave_decode::Id, Range<i64>)> {
+    let all = kept();
+    let mut items: Vec<_> = (all.store(all.index("swd").unwrap()).items().values())
+        .filter(|i| i.id.kind == kind)
+        .map(|i| (i.id, i.start..i.end.unwrap_or(i.start)))
+        .collect();
+    items.sort_by_key(|(_, s)| s.start);
+    items
+}
+
+/// Selects item `id` of SWD's analysis and draws frames until the decode holds it, and two more
+/// for the panel's index to read it.
+fn select(h: &mut Harness<'static, Stepped>, id: escapement_tickwave_decode::Id) {
+    h.state_mut().decoded.panel.selected = Some((0, id));
+    frames_until(h, "the decode holds the item", |v| {
+        v.decode.selected(&v.decoded).is_some()
+    });
+    h.run_steps(2);
+}
+
+/// Draws frames until `done` holds, the decode's worker given time between them.
+fn frames_until(h: &mut Harness<'static, Stepped>, what: &str, done: impl Fn(&Stepped) -> bool) {
+    let t = Instant::now();
+    while !done(h.state()) {
+        assert!(t.elapsed() < Duration::from_secs(20), "{what}");
+        h.step();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn step(h: &mut Harness<'static, Stepped>, step: crate::Step) {
+    let v = h.state_mut();
+    v.decode.step(&mut v.decoded, step);
+}
+
+fn can(h: &Harness<'static, Stepped>, step: crate::Step) -> bool {
+    h.state().decode.can_step(&h.state().decoded, step)
+}
+
+/// Whether the last frame painted `words`.
+fn says(h: &Harness<'static, Stepped>, words: &str) -> bool {
+    (h.output().shapes.iter())
+        .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == words))
+}
+
+/// Whether the panel's step button labelled `label` is enabled.
+fn enabled(h: &Harness<'static, Stepped>, label: &str) -> bool {
+    use egui_kittest::kittest::NodeT as _;
+    !h.get_by_label(label).accesskit_node().is_disabled()
+}
+
+/// `Decode::selected` gives the selected item's citation, kind and span, and none with nothing
+/// selected. `Decode::step` goes from item to item among the window's, which the window shows
+/// whole, so nothing moves.
+#[test]
+fn selected_names_the_item_and_a_step_goes_among_the_windows_items() {
+    use crate::Step;
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let window = transfers[0].1.start - 10_000..transfers[2].1.end + 10_000;
+    let mut h = stepping(&rec, window.clone());
+    assert_eq!(h.state().decode.selected(&h.state().decoded), None);
+    select(&mut h, transfers[0].0);
+    let selected = h.state().decode.selected(&h.state().decoded).unwrap();
+    assert_eq!(selected.citation, "swd/transfer/377095057");
+    assert_eq!(selected.kind, "transfer");
+    assert_eq!(selected.span, 377_094_557..377_140_560);
+    assert!(can(&h, Step::Next));
+    step(&mut h, Step::Next);
+    h.run_steps(2);
+    assert_eq!(h.state().decoded.panel.selected, Some((0, transfers[1].0)));
+    assert!(can(&h, Step::Previous) && can(&h, Step::Next));
+    step(&mut h, Step::Next);
+    h.run_steps(2);
+    assert_eq!(h.state().decoded.panel.selected, Some((0, transfers[2].0)));
+    step(&mut h, Step::Previous);
+    h.run_steps(2);
+    assert_eq!(h.state().decoded.panel.selected, Some((0, transfers[1].0)));
+    assert_eq!(h.state().state.window, Window::At(window), "nothing moved");
+    h.state_mut().decoded.panel.selected = None;
+    h.step();
+    assert_eq!(h.state().decode.selected(&h.state().decoded), None);
+    assert!(!can(&h, Step::Next));
+}
+
+/// The transfer after the widest gap between two, a window round the one before it: the panel's
+/// next looks past the window, where the pass's counts say transfers start, and selects the next,
+/// the window centred on it at its own width.
+#[test]
+fn the_panels_next_looks_past_the_window_and_centres_what_it_finds() {
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let i = (0..transfers.len() - 1)
+        .max_by_key(|&i| transfers[i + 1].1.start - transfers[i].1.start)
+        .unwrap();
+    let from = transfers[i].clone();
+    assert_eq!(from.1, 381_875_374..381_921_377);
+    let window = from.1.start - 5_000..from.1.end + 5_000;
+    let mut h = stepping(&rec, window.clone());
+    select(&mut h, from.0);
+    assert!(enabled(&h, "next transfer \u{25b8}"));
+    h.get_by_label("next transfer \u{25b8}").click();
+    frames_until(&mut h, "the next transfer", |v| {
+        v.decoded.panel.selected != Some((0, from.0))
+    });
+    h.run_steps(2);
+    let found = h.state().decode.selected(&h.state().decoded).unwrap();
+    assert_eq!(found.citation, "swd/transfer/384245612");
+    assert_eq!(found.span, 384_245_112..384_291_141);
+    // Its middle, 384_268_126.5, less half of the window's 56_003 ticks, rounded.
+    assert_eq!(h.state().state.window, Window::At(384_240_125..384_296_128));
+}
+
+/// A step shows the item it selects, as the web view's does: from a collapsed panel, or one on its
+/// List, the panel opens on Selected, showing the item. So does a neighbour among the window's
+/// items, and one a look past the window finds.
+#[test]
+fn a_step_opens_the_panel_on_selected_showing_its_item() {
+    use crate::Step;
+    use crate::panel::Tab;
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let widest = (0..transfers.len() - 1)
+        .max_by_key(|&i| transfers[i + 1].1.start - transfers[i].1.start)
+        .unwrap();
+    let shown = "next transfer \u{25b8}";
+    for past in [false, true] {
+        for collapsed in [true, false] {
+            let case = format!("past the window {past}, collapsed {collapsed}");
+            let i = if past { widest } else { 0 };
+            let (from, to) = (&transfers[i], &transfers[i + 1]);
+            let window = match past {
+                true => from.1.start - 5_000..from.1.end + 5_000,
+                false => from.1.start - 10_000..transfers[2].1.end + 10_000,
+            };
+            let mut h = stepping(&rec, window);
+            select(&mut h, from.0);
+            match collapsed {
+                true => h.state_mut().decoded.panel.collapsed = true,
+                false => h.state_mut().decoded.panel.tab = Tab::List,
+            }
+            h.run_steps(2);
+            assert!(
+                h.query_by_label(shown).is_none(),
+                "{case}: Selected not shown"
+            );
+            step(&mut h, Step::Next);
+            frames_until(&mut h, &case, |v| {
+                v.decode.selected(&v.decoded).is_some()
+                    && v.decoded.panel.selected == Some((0, to.0))
+            });
+            h.run_steps(2);
+            let panel = &h.state().decoded.panel;
+            assert_eq!(
+                (panel.tab, panel.collapsed),
+                (Tab::Selected, false),
+                "{case}"
+            );
+            assert!(h.query_by_label(shown).is_some(), "{case}: the item shown");
+        }
+    }
+}
+
+/// The first ack, a window round it that leaves out its transfer's request before it: the row of
+/// a transfer's parts holds that request, so the panel's previous looks past the window, and finds
+/// no ack. The window goes back, the plot says so, and previous is off for the ack until another
+/// item is selected and it again.
+#[test]
+fn a_look_past_the_window_that_finds_none_puts_it_back_and_says_so() {
+    use crate::Step;
+    let rec = open();
+    let first = of_kind(escapement_tickwave_decoders::swd::ACK_PART)[0].clone();
+    let request = of_kind(escapement_tickwave_decoders::swd::REQUEST_PART)[0].clone();
+    assert_eq!(
+        (&request.1, &first.1),
+        (&(377_095_057..377_102_059), &(377_103_058..377_106_059))
+    );
+    let window = 377_102_500..377_110_000;
+    let mut h = stepping(&rec, window.clone());
+    select(&mut h, first.0);
+    let previous = "\u{25c2} previous ack";
+    assert!(can(&h, Step::Previous) && enabled(&h, previous));
+    h.get_by_label(previous).click();
+    let words = "No previous ack found past this one";
+    let mut windows = vec![];
+    let t = Instant::now();
+    while !says(&h, words) {
+        assert!(t.elapsed() < Duration::from_secs(20), "the plot says so");
+        h.step();
+        let drawn = h.state().drawn.as_ref().unwrap().0.window.clone();
+        if windows.last() != Some(&drawn) {
+            windows.push(drawn);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // One window as wide, ending where the counts' stretch holding the request's start ends, and
+    // back.
+    assert_eq!(
+        windows,
+        [window.clone(), 377_087_573..377_095_073, window.clone()],
+        "the windows drawn"
+    );
+    assert_eq!(h.state().state.window, Window::At(window.clone()));
+    assert_eq!(h.state().decoded.panel.selected, Some((0, first.0)));
+    assert_eq!(h.state().decoded.stepping(), None);
+    frames_until(&mut h, "the decode holds it again", |v| {
+        v.decode.selected(&v.decoded).is_some()
+    });
+    h.run_steps(2);
+    assert!(!can(&h, Step::Previous));
+    assert!(!enabled(&h, previous));
+    assert!(can(&h, Step::Next) && enabled(&h, "next ack \u{25b8}"));
+    // Another item, then the ack again: previous may look once more.
+    h.state_mut().state.window = Window::At(request.1.start - 1_000..window.end);
+    select(&mut h, request.0);
+    select(&mut h, first.0);
+    assert!(can(&h, Step::Previous) && enabled(&h, previous));
+}
+
+/// A look past the window under way ends where it is when the reader moves the window, here with
+/// →, when the host sets one, or when another item is selected: nothing more selected, nothing
+/// said, the window left where it went. A step while it looks does nothing.
+#[test]
+fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
+    use crate::Step;
+    #[derive(Clone, Copy, Debug)]
+    enum End {
+        Reader,
+        Host,
+        Selects,
+    }
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let i = (0..transfers.len() - 1)
+        .max_by_key(|&i| transfers[i + 1].1.start - transfers[i].1.start)
+        .unwrap();
+    let from = transfers[i].clone();
+    let window = from.1.start - 5_000..from.1.end + 5_000;
+    let mut h = stepping(&rec, window.clone());
+    let words = "No next transfer found past this one";
+    for end in [End::Reader, End::Host, End::Selects] {
+        h.state_mut().state.window = Window::At(window.clone());
+        select(&mut h, from.0);
+        h.get_by_label_contains("Plot.").focus();
+        h.run_steps(2);
+        step(&mut h, Step::Next);
+        h.step();
+        // The look's first window, drawn, the decode not yet settled on it.
+        assert_eq!(h.state().decoded.stepping(), Some(1), "{end:?}");
+        let looked = h.state().drawn.as_ref().unwrap().0.window.clone();
+        assert_ne!(looked, window);
+        // A step while it looks does nothing.
+        step(&mut h, Step::Next);
+        assert_eq!(
+            h.state().decoded.stepping(),
+            Some(1),
+            "still the first look"
+        );
+        let selected = match end {
+            End::Reader => {
+                h.key_press(egui::Key::ArrowRight);
+                from.0
+            }
+            End::Host => {
+                h.state_mut().state.window = Window::At(window.clone());
+                from.0
+            }
+            End::Selects => {
+                h.state_mut().decoded.panel.selected = Some((0, transfers[0].0));
+                transfers[0].0
+            }
+        };
+        h.step();
+        assert_eq!(h.state().decoded.stepping(), None, "{end:?} ended it");
+        let moved = h.state().state.window.clone();
+        match end {
+            End::Selects => assert_eq!(moved, Window::At(looked)),
+            _ => assert_ne!(moved, Window::At(looked)),
+        }
+        for _ in 0..40 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(1));
+            assert!(!says(&h, words));
+        }
+        assert_eq!(h.state().decoded.panel.selected, Some((0, selected)));
+        assert_eq!(h.state().state.window, moved, "left where it went");
+    }
+}
+
 /// The whole capture, SWD's track crowded: the pointer on a column it counts washes it under a
 /// zoom-in cursor, and a click there zooms in until the track draws boxes, among them the
 /// transfer the column counts.

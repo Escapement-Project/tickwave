@@ -1,7 +1,7 @@
 // The look for a selected decoded item's previous or next of its kind past the window, as the
 // stepper's ‹ and › ask where the window's items hold none: where to look, in what order, and when
 // to stop. It does no looking itself: its host answers each step it asks for, and it says what to
-// ask next. Held to testdata/view/seek.json.
+// ask next. Held to testdata/view/seek.json, which egui's planner reads too.
 
 /** The most windows a seek moves the view through past its own. */
 export const SEEK_MOVES = 24;
